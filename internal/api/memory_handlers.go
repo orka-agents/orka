@@ -650,8 +650,8 @@ func rejectClientProposalDecision(proposal store.MemoryProposal) error {
 }
 
 func memoryStoreError(action, resource string, err error) error {
-	if temporary := temporaryStorageHTTPError(err); temporary != nil {
-		return temporary
+	if mapped := storageHTTPError(err); mapped != nil {
+		return mapped
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return fiber.NewError(fiber.StatusNotFound, fmt.Sprintf("%s not found", resource))

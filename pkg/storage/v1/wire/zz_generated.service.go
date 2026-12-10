@@ -7,130 +7,477 @@ import (
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb"
 	"google.golang.org/grpc"
+	"time"
 )
 
 var (
-	methodDeleteArtifacts                      = method{name: "DeleteArtifacts", fullName: "/orka.storage.v1.Artifacts/DeleteArtifacts", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 2, stream: streamNone, contract: storagev1.ArtifactsContract}
-	methodGetArtifact                          = method{name: "GetArtifact", fullName: "/orka.storage.v1.Artifacts/GetArtifact", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.ArtifactsContract}
-	methodListArtifacts                        = method{name: "ListArtifacts", fullName: "/orka.storage.v1.Artifacts/ListArtifacts", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 2, stream: streamList, contract: storagev1.ArtifactsContract}
-	methodSaveArtifact                         = method{name: "SaveArtifact", fullName: "/orka.storage.v1.Artifacts/SaveArtifact", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.ArtifactsContract}
-	methodDescribe                             = method{name: "Describe", fullName: "/orka.storage.v1.Dataset/Describe", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 1, stream: streamNone, contract: ""}
-	methodHealthCheck                          = method{name: "HealthCheck", fullName: "/orka.storage.v1.Dataset/HealthCheck", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 1, stream: streamNone, contract: ""}
-	methodAppendExecutionEvent                 = method{name: "AppendExecutionEvent", fullName: "/orka.storage.v1.Events/AppendExecutionEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodAppendExecutionEventIfAbsent         = method{name: "AppendExecutionEventIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodAppendExecutionEventWithPlanIfAbsent = method{name: "AppendExecutionEventWithPlanIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventWithPlanIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodAppendExecutionEventsIfAbsent        = method{name: "AppendExecutionEventsIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventsIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodDeleteExecutionEvents                = method{name: "DeleteExecutionEvents", fullName: "/orka.storage.v1.Events/DeleteExecutionEvents", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodGetLatestExecutionEventSeq           = method{name: "GetLatestExecutionEventSeq", fullName: "/orka.storage.v1.Events/GetLatestExecutionEventSeq", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodGetLatestExecutionEventSeqs          = method{name: "GetLatestExecutionEventSeqs", fullName: "/orka.storage.v1.Events/GetLatestExecutionEventSeqs", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract}
-	methodListExecutionEvents                  = method{name: "ListExecutionEvents", fullName: "/orka.storage.v1.Events/ListExecutionEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamList, contract: storagev1.StateContract}
-	methodListSessionExecutionEvents           = method{name: "ListSessionExecutionEvents", fullName: "/orka.storage.v1.Events/ListSessionExecutionEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamList, contract: storagev1.StateContract}
-	methodConsumeMessages                      = method{name: "ConsumeMessages", fullName: "/orka.storage.v1.Messages/ConsumeMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodDeleteParentMessages                 = method{name: "DeleteParentMessages", fullName: "/orka.storage.v1.Messages/DeleteParentMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodDeleteTaskMessages                   = method{name: "DeleteTaskMessages", fullName: "/orka.storage.v1.Messages/DeleteTaskMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodListUnreadMessages                   = method{name: "ListUnreadMessages", fullName: "/orka.storage.v1.Messages/ListUnreadMessages", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodSendMessage                          = method{name: "SendMessage", fullName: "/orka.storage.v1.Messages/SendMessage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodAdvanceControllerEpoch               = method{name: "AdvanceControllerEpoch", fullName: "/orka.storage.v1.Ownership/AdvanceControllerEpoch", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodAdvanceWriteWatermark                = method{name: "AdvanceWriteWatermark", fullName: "/orka.storage.v1.Ownership/AdvanceWriteWatermark", kind: storagev1.MethodWrite, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodBindDataset                          = method{name: "BindDataset", fullName: "/orka.storage.v1.Ownership/BindDataset", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodCompleteDatasetBootstrap             = method{name: "CompleteDatasetBootstrap", fullName: "/orka.storage.v1.Ownership/CompleteDatasetBootstrap", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodDetachDatasetBinding                 = method{name: "DetachDatasetBinding", fullName: "/orka.storage.v1.Ownership/DetachDatasetBinding", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodGetControllerEpochMirror             = method{name: "GetControllerEpochMirror", fullName: "/orka.storage.v1.Ownership/GetControllerEpochMirror", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodGetDatasetBinding                    = method{name: "GetDatasetBinding", fullName: "/orka.storage.v1.Ownership/GetDatasetBinding", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodGetWriteWatermark                    = method{name: "GetWriteWatermark", fullName: "/orka.storage.v1.Ownership/GetWriteWatermark", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodPruneOperationReceipts               = method{name: "PruneOperationReceipts", fullName: "/orka.storage.v1.Ownership/PruneOperationReceipts", kind: storagev1.MethodAdmin, class: storagev1.CallBackground, since: 4, stream: streamNone, contract: ""}
-	methodResolveOperation                     = method{name: "ResolveOperation", fullName: "/orka.storage.v1.Ownership/ResolveOperation", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodUpdateBindingKeyFingerprint          = method{name: "UpdateBindingKeyFingerprint", fullName: "/orka.storage.v1.Ownership/UpdateBindingKeyFingerprint", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: ""}
-	methodDeletePlan                           = method{name: "DeletePlan", fullName: "/orka.storage.v1.Results/DeletePlan", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodDeleteResult                         = method{name: "DeleteResult", fullName: "/orka.storage.v1.Results/DeleteResult", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 2, stream: streamNone, contract: storagev1.StateContract}
-	methodGetPlan                              = method{name: "GetPlan", fullName: "/orka.storage.v1.Results/GetPlan", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodGetPromptResultReceipt               = method{name: "GetPromptResultReceipt", fullName: "/orka.storage.v1.Results/GetPromptResultReceipt", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.StateContract}
-	methodGetResult                            = method{name: "GetResult", fullName: "/orka.storage.v1.Results/GetResult", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.StateContract}
-	methodSavePlan                             = method{name: "SavePlan", fullName: "/orka.storage.v1.Results/SavePlan", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract}
-	methodSavePromptResultReceipt              = method{name: "SavePromptResultReceipt", fullName: "/orka.storage.v1.Results/SavePromptResultReceipt", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.StateContract}
-	methodSaveResult                           = method{name: "SaveResult", fullName: "/orka.storage.v1.Results/SaveResult", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.StateContract}
+	methodDeleteArtifacts                           = method{name: "DeleteArtifacts", fullName: "/orka.storage.v1.Artifacts/DeleteArtifacts", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 2, stream: streamNone, contract: storagev1.ArtifactsContract, family: "ArtifactStore"}
+	methodGetArtifact                               = method{name: "GetArtifact", fullName: "/orka.storage.v1.Artifacts/GetArtifact", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.ArtifactsContract, family: "ArtifactStore"}
+	methodListArtifacts                             = method{name: "ListArtifacts", fullName: "/orka.storage.v1.Artifacts/ListArtifacts", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 2, stream: streamList, contract: storagev1.ArtifactsContract, family: "ArtifactStore"}
+	methodSaveArtifact                              = method{name: "SaveArtifact", fullName: "/orka.storage.v1.Artifacts/SaveArtifact", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.ArtifactsContract, family: "ArtifactStore"}
+	methodBindSessionCleanupIdentity                = method{name: "BindSessionCleanupIdentity", fullName: "/orka.storage.v1.Control/BindSessionCleanupIdentity", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodCheckTaskDataFence                        = method{name: "CheckTaskDataFence", fullName: "/orka.storage.v1.Control/CheckTaskDataFence", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "TaskDataFenceStore"}
+	methodCheckTaskJobAuthority                     = method{name: "CheckTaskJobAuthority", fullName: "/orka.storage.v1.Control/CheckTaskJobAuthority", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 5, stream: streamNone, contract: storagev1.StateContract, family: "TaskJobAuthorityStore"}
+	methodClaimOutboxProjectionRecords              = method{name: "ClaimOutboxProjectionRecords", fullName: "/orka.storage.v1.Control/ClaimOutboxProjectionRecords", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "OutboxPersistenceStore"}
+	methodCompleteOutboxProjectionRecord            = method{name: "CompleteOutboxProjectionRecord", fullName: "/orka.storage.v1.Control/CompleteOutboxProjectionRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "OutboxPersistenceStore"}
+	methodCompleteSessionCleanup                    = method{name: "CompleteSessionCleanup", fullName: "/orka.storage.v1.Control/CompleteSessionCleanup", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodCountUnsettledOutboxProjections           = method{name: "CountUnsettledOutboxProjections", fullName: "/orka.storage.v1.Control/CountUnsettledOutboxProjections", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "OutboxBacklogReader"}
+	methodDeleteTaskJobRevocations                  = method{name: "DeleteTaskJobRevocations", fullName: "/orka.storage.v1.Control/DeleteTaskJobRevocations", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 5, stream: streamNone, contract: storagev1.StateContract, family: "TaskJobAuthorityStore"}
+	methodEnqueueOutboxProjectionRecord             = method{name: "EnqueueOutboxProjectionRecord", fullName: "/orka.storage.v1.Control/EnqueueOutboxProjectionRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "OutboxPersistenceStore"}
+	methodGetOutboxProjection                       = method{name: "GetOutboxProjection", fullName: "/orka.storage.v1.Control/GetOutboxProjection", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "OutboxPersistenceStore"}
+	methodGetSessionCleanupCompletion               = method{name: "GetSessionCleanupCompletion", fullName: "/orka.storage.v1.Control/GetSessionCleanupCompletion", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodGetSessionCleanupIdentity                 = method{name: "GetSessionCleanupIdentity", fullName: "/orka.storage.v1.Control/GetSessionCleanupIdentity", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodGetSessionCleanupIntent                   = method{name: "GetSessionCleanupIntent", fullName: "/orka.storage.v1.Control/GetSessionCleanupIntent", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodGetSessionTurnCleanupReceipt              = method{name: "GetSessionTurnCleanupReceipt", fullName: "/orka.storage.v1.Control/GetSessionTurnCleanupReceipt", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 5, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodHasSessionCleanupFenceForUID              = method{name: "HasSessionCleanupFenceForUID", fullName: "/orka.storage.v1.Control/HasSessionCleanupFenceForUID", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodHasSessionCleanupIntent                   = method{name: "HasSessionCleanupIntent", fullName: "/orka.storage.v1.Control/HasSessionCleanupIntent", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodListSessionCleanupIntents                 = method{name: "ListSessionCleanupIntents", fullName: "/orka.storage.v1.Control/ListSessionCleanupIntents", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 6, stream: streamList, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodListSessionCleanupTurns                   = method{name: "ListSessionCleanupTurns", fullName: "/orka.storage.v1.Control/ListSessionCleanupTurns", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamList, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodPrepareSessionCleanup                     = method{name: "PrepareSessionCleanup", fullName: "/orka.storage.v1.Control/PrepareSessionCleanup", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "SessionCleanupPersistenceStore"}
+	methodRegisterTaskDataFence                     = method{name: "RegisterTaskDataFence", fullName: "/orka.storage.v1.Control/RegisterTaskDataFence", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "TaskDataFenceStore"}
+	methodReleaseTaskDataFence                      = method{name: "ReleaseTaskDataFence", fullName: "/orka.storage.v1.Control/ReleaseTaskDataFence", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "TaskDataFenceStore"}
+	methodResolveTaskDataFence                      = method{name: "ResolveTaskDataFence", fullName: "/orka.storage.v1.Control/ResolveTaskDataFence", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 6, stream: streamNone, contract: storagev1.StateContract, family: "TaskDataFenceStore"}
+	methodRevokeTaskJob                             = method{name: "RevokeTaskJob", fullName: "/orka.storage.v1.Control/RevokeTaskJob", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 5, stream: streamNone, contract: storagev1.StateContract, family: "TaskJobAuthorityStore"}
+	methodSyncControllerEpochMirror                 = method{name: "SyncControllerEpochMirror", fullName: "/orka.storage.v1.Control/SyncControllerEpochMirror", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 5, stream: streamNone, contract: storagev1.StateContract, family: "ControllerEpochMirror"}
+	methodDescribe                                  = method{name: "Describe", fullName: "/orka.storage.v1.Dataset/Describe", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 1, stream: streamNone, contract: "", family: "ProviderDescriber"}
+	methodHealthCheck                               = method{name: "HealthCheck", fullName: "/orka.storage.v1.Dataset/HealthCheck", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 1, stream: streamNone, contract: "", family: "HealthChecker"}
+	methodAppendExecutionEvent                      = method{name: "AppendExecutionEvent", fullName: "/orka.storage.v1.Events/AppendExecutionEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodAppendExecutionEventIfAbsent              = method{name: "AppendExecutionEventIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodAppendExecutionEventWithPlanIfAbsent      = method{name: "AppendExecutionEventWithPlanIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventWithPlanIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodAppendExecutionEventsIfAbsent             = method{name: "AppendExecutionEventsIfAbsent", fullName: "/orka.storage.v1.Events/AppendExecutionEventsIfAbsent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "GroupedExecutionEventStore"}
+	methodDeleteExecutionEvents                     = method{name: "DeleteExecutionEvents", fullName: "/orka.storage.v1.Events/DeleteExecutionEvents", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodGetLatestExecutionEventSeq                = method{name: "GetLatestExecutionEventSeq", fullName: "/orka.storage.v1.Events/GetLatestExecutionEventSeq", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodGetLatestExecutionEventSeqs               = method{name: "GetLatestExecutionEventSeqs", fullName: "/orka.storage.v1.Events/GetLatestExecutionEventSeqs", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamNone, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodListExecutionEvents                       = method{name: "ListExecutionEvents", fullName: "/orka.storage.v1.Events/ListExecutionEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamList, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodListSessionExecutionEvents                = method{name: "ListSessionExecutionEvents", fullName: "/orka.storage.v1.Events/ListSessionExecutionEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 3, stream: streamList, contract: storagev1.StateContract, family: "AtomicExecutionEventPlanStore"}
+	methodCountAgentExecutionSnapshotReferences     = method{name: "CountAgentExecutionSnapshotReferences", fullName: "/orka.storage.v1.ExecutionSnapshots/CountAgentExecutionSnapshotReferences", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 10, stream: streamNone, contract: storagev1.StateContract, family: "AgentExecutionSnapshotLifecycleStore"}
+	methodCreateSealedAgentExecutionSnapshot        = method{name: "CreateSealedAgentExecutionSnapshot", fullName: "/orka.storage.v1.ExecutionSnapshots/CreateSealedAgentExecutionSnapshot", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 10, stream: streamUpload, contract: storagev1.StateContract, family: "SealedAgentExecutionSnapshotStore"}
+	methodDeleteAgentExecutionSnapshot              = method{name: "DeleteAgentExecutionSnapshot", fullName: "/orka.storage.v1.ExecutionSnapshots/DeleteAgentExecutionSnapshot", kind: storagev1.MethodWrite, class: storagev1.CallBackground, since: 10, stream: streamNone, contract: storagev1.StateContract, family: "AgentExecutionSnapshotLifecycleStore"}
+	methodDeleteAgentExecutionSnapshots             = method{name: "DeleteAgentExecutionSnapshots", fullName: "/orka.storage.v1.ExecutionSnapshots/DeleteAgentExecutionSnapshots", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 10, stream: streamNone, contract: storagev1.StateContract, family: "SealedAgentExecutionSnapshotStore"}
+	methodGetSealedAgentExecutionSnapshot           = method{name: "GetSealedAgentExecutionSnapshot", fullName: "/orka.storage.v1.ExecutionSnapshots/GetSealedAgentExecutionSnapshot", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 10, stream: streamDownload, contract: storagev1.StateContract, family: "SealedAgentExecutionSnapshotStore"}
+	methodListAgentExecutionSnapshotMetadataBefore  = method{name: "ListAgentExecutionSnapshotMetadataBefore", fullName: "/orka.storage.v1.ExecutionSnapshots/ListAgentExecutionSnapshotMetadataBefore", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 10, stream: streamList, contract: storagev1.StateContract, family: "AgentExecutionSnapshotLifecycleStore"}
+	methodListSealedAgentExecutionSnapshots         = method{name: "ListSealedAgentExecutionSnapshots", fullName: "/orka.storage.v1.ExecutionSnapshots/ListSealedAgentExecutionSnapshots", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 10, stream: streamList, contract: storagev1.StateContract, family: "SealedAgentExecutionSnapshotStore"}
+	methodAdmitGatewayEvent                         = method{name: "AdmitGatewayEvent", fullName: "/orka.storage.v1.Gateway/AdmitGatewayEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodClaimNextGatewayDelivery                  = method{name: "ClaimNextGatewayDelivery", fullName: "/orka.storage.v1.Gateway/ClaimNextGatewayDelivery", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodClaimNextGatewayEvent                     = method{name: "ClaimNextGatewayEvent", fullName: "/orka.storage.v1.Gateway/ClaimNextGatewayEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodCreateGatewayDelivery                     = method{name: "CreateGatewayDelivery", fullName: "/orka.storage.v1.Gateway/CreateGatewayDelivery", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodDeferGatewayEventProjection               = method{name: "DeferGatewayEventProjection", fullName: "/orka.storage.v1.Gateway/DeferGatewayEventProjection", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodDeleteGatewayTaskCleanupReceipt           = method{name: "DeleteGatewayTaskCleanupReceipt", fullName: "/orka.storage.v1.Gateway/DeleteGatewayTaskCleanupReceipt", kind: storagev1.MethodWrite, class: storagev1.CallBackground, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayTaskCleanupReceiptMaintenanceStore"}
+	methodEnqueueGatewayMessage                     = method{name: "EnqueueGatewayMessage", fullName: "/orka.storage.v1.Gateway/EnqueueGatewayMessage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodExpireGatewayEvent                        = method{name: "ExpireGatewayEvent", fullName: "/orka.storage.v1.Gateway/ExpireGatewayEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodExpireGatewayEventWithDelivery            = method{name: "ExpireGatewayEventWithDelivery", fullName: "/orka.storage.v1.Gateway/ExpireGatewayEventWithDelivery", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodFreezeGatewayEventTaskRuntimeAllowedTools = method{name: "FreezeGatewayEventTaskRuntimeAllowedTools", fullName: "/orka.storage.v1.Gateway/FreezeGatewayEventTaskRuntimeAllowedTools", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodGetGatewayDelivery                        = method{name: "GetGatewayDelivery", fullName: "/orka.storage.v1.Gateway/GetGatewayDelivery", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodGetGatewayEvent                           = method{name: "GetGatewayEvent", fullName: "/orka.storage.v1.Gateway/GetGatewayEvent", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodGetGatewayEventDuplicate                  = method{name: "GetGatewayEventDuplicate", fullName: "/orka.storage.v1.Gateway/GetGatewayEventDuplicate", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodGetGatewayEventForTask                    = method{name: "GetGatewayEventForTask", fullName: "/orka.storage.v1.Gateway/GetGatewayEventForTask", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodGetGatewayMessageBudget                   = method{name: "GetGatewayMessageBudget", fullName: "/orka.storage.v1.Gateway/GetGatewayMessageBudget", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodGetGatewayQueueStats                      = method{name: "GetGatewayQueueStats", fullName: "/orka.storage.v1.Gateway/GetGatewayQueueStats", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodGetGatewayTaskCleanupReceipt              = method{name: "GetGatewayTaskCleanupReceipt", fullName: "/orka.storage.v1.Gateway/GetGatewayTaskCleanupReceipt", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayTaskCleanupReceiptStore"}
+	methodHasGatewayTaskTombstone                   = method{name: "HasGatewayTaskTombstone", fullName: "/orka.storage.v1.Gateway/HasGatewayTaskTombstone", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodListGatewayDeliveries                     = method{name: "ListGatewayDeliveries", fullName: "/orka.storage.v1.Gateway/ListGatewayDeliveries", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodListGatewayEvents                         = method{name: "ListGatewayEvents", fullName: "/orka.storage.v1.Gateway/ListGatewayEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodListGatewayEventsForTasks                 = method{name: "ListGatewayEventsForTasks", fullName: "/orka.storage.v1.Gateway/ListGatewayEventsForTasks", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 13, stream: streamList, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodListGatewaySessionCleanupCandidates       = method{name: "ListGatewaySessionCleanupCandidates", fullName: "/orka.storage.v1.Gateway/ListGatewaySessionCleanupCandidates", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewaySessionCleanupCandidateStore"}
+	methodListGatewayTaskCleanupReceipts            = method{name: "ListGatewayTaskCleanupReceipts", fullName: "/orka.storage.v1.Gateway/ListGatewayTaskCleanupReceipts", kind: storagev1.MethodRead, class: storagev1.CallBackground, since: 12, stream: streamList, contract: storagev1.StateContract, family: "GatewayTaskCleanupReceiptMaintenanceStore"}
+	methodMaintainGatewayRecords                    = method{name: "MaintainGatewayRecords", fullName: "/orka.storage.v1.Gateway/MaintainGatewayRecords", kind: storagev1.MethodWrite, class: storagev1.CallBackground, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodMarkExpiredGatewayEventDeadLettered       = method{name: "MarkExpiredGatewayEventDeadLettered", fullName: "/orka.storage.v1.Gateway/MarkExpiredGatewayEventDeadLettered", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodMarkGatewayDeliveryDelivered              = method{name: "MarkGatewayDeliveryDelivered", fullName: "/orka.storage.v1.Gateway/MarkGatewayDeliveryDelivered", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodMarkGatewayDeliveryTerminal               = method{name: "MarkGatewayDeliveryTerminal", fullName: "/orka.storage.v1.Gateway/MarkGatewayDeliveryTerminal", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodMarkGatewayEventTaskCreated               = method{name: "MarkGatewayEventTaskCreated", fullName: "/orka.storage.v1.Gateway/MarkGatewayEventTaskCreated", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodProjectGatewayTerminal                    = method{name: "ProjectGatewayTerminal", fullName: "/orka.storage.v1.Gateway/ProjectGatewayTerminal", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodRenewGatewayEventClaim                    = method{name: "RenewGatewayEventClaim", fullName: "/orka.storage.v1.Gateway/RenewGatewayEventClaim", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodRetryGatewayDelivery                      = method{name: "RetryGatewayDelivery", fullName: "/orka.storage.v1.Gateway/RetryGatewayDelivery", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodRetryGatewayEvent                         = method{name: "RetryGatewayEvent", fullName: "/orka.storage.v1.Gateway/RetryGatewayEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayEventStore"}
+	methodScheduleGatewayDeliveryRetry              = method{name: "ScheduleGatewayDeliveryRetry", fullName: "/orka.storage.v1.Gateway/ScheduleGatewayDeliveryRetry", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 12, stream: streamNone, contract: storagev1.StateContract, family: "GatewayDeliveryStore"}
+	methodConsumeMessages                           = method{name: "ConsumeMessages", fullName: "/orka.storage.v1.Messages/ConsumeMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "MessageStore"}
+	methodDeleteParentMessages                      = method{name: "DeleteParentMessages", fullName: "/orka.storage.v1.Messages/DeleteParentMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "MessageStore"}
+	methodDeleteTaskMessages                        = method{name: "DeleteTaskMessages", fullName: "/orka.storage.v1.Messages/DeleteTaskMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "MessageStore"}
+	methodListUnreadMessages                        = method{name: "ListUnreadMessages", fullName: "/orka.storage.v1.Messages/ListUnreadMessages", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "MessageStore"}
+	methodSendMessage                               = method{name: "SendMessage", fullName: "/orka.storage.v1.Messages/SendMessage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "MessageStore"}
+	methodCancelWorkActions                         = method{name: "CancelWorkActions", fullName: "/orka.storage.v1.Monitors/CancelWorkActions", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCountImplementationJobs                   = method{name: "CountImplementationJobs", fullName: "/orka.storage.v1.Monitors/CountImplementationJobs", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateActionRecord                        = method{name: "CreateActionRecord", fullName: "/orka.storage.v1.Monitors/CreateActionRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateCommandEvent                        = method{name: "CreateCommandEvent", fullName: "/orka.storage.v1.Monitors/CreateCommandEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateGitHubMutationRecord                = method{name: "CreateGitHubMutationRecord", fullName: "/orka.storage.v1.Monitors/CreateGitHubMutationRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateImplementationJob                   = method{name: "CreateImplementationJob", fullName: "/orka.storage.v1.Monitors/CreateImplementationJob", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateMonitorEvent                        = method{name: "CreateMonitorEvent", fullName: "/orka.storage.v1.Monitors/CreateMonitorEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateMonitorRun                          = method{name: "CreateMonitorRun", fullName: "/orka.storage.v1.Monitors/CreateMonitorRun", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateRepairJob                           = method{name: "CreateRepairJob", fullName: "/orka.storage.v1.Monitors/CreateRepairJob", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateReviewPublishRecord                 = method{name: "CreateReviewPublishRecord", fullName: "/orka.storage.v1.Monitors/CreateReviewPublishRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateReviewRecord                        = method{name: "CreateReviewRecord", fullName: "/orka.storage.v1.Monitors/CreateReviewRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodCreateWorkAction                          = method{name: "CreateWorkAction", fullName: "/orka.storage.v1.Monitors/CreateWorkAction", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodDeleteRepositoryMonitor                   = method{name: "DeleteRepositoryMonitor", fullName: "/orka.storage.v1.Monitors/DeleteRepositoryMonitor", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetActionRecord                           = method{name: "GetActionRecord", fullName: "/orka.storage.v1.Monitors/GetActionRecord", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetCommandEvent                           = method{name: "GetCommandEvent", fullName: "/orka.storage.v1.Monitors/GetCommandEvent", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetGitHubMutationRecord                   = method{name: "GetGitHubMutationRecord", fullName: "/orka.storage.v1.Monitors/GetGitHubMutationRecord", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetImplementationJob                      = method{name: "GetImplementationJob", fullName: "/orka.storage.v1.Monitors/GetImplementationJob", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetMonitorItem                            = method{name: "GetMonitorItem", fullName: "/orka.storage.v1.Monitors/GetMonitorItem", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetMonitorRun                             = method{name: "GetMonitorRun", fullName: "/orka.storage.v1.Monitors/GetMonitorRun", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetRepairJob                              = method{name: "GetRepairJob", fullName: "/orka.storage.v1.Monitors/GetRepairJob", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetRepositoryMonitor                      = method{name: "GetRepositoryMonitor", fullName: "/orka.storage.v1.Monitors/GetRepositoryMonitor", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetReviewPublishRecord                    = method{name: "GetReviewPublishRecord", fullName: "/orka.storage.v1.Monitors/GetReviewPublishRecord", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetReviewRecord                           = method{name: "GetReviewRecord", fullName: "/orka.storage.v1.Monitors/GetReviewRecord", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodGetWorkAction                             = method{name: "GetWorkAction", fullName: "/orka.storage.v1.Monitors/GetWorkAction", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListActionRecords                         = method{name: "ListActionRecords", fullName: "/orka.storage.v1.Monitors/ListActionRecords", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListCommandEvents                         = method{name: "ListCommandEvents", fullName: "/orka.storage.v1.Monitors/ListCommandEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListGitHubMutationRecords                 = method{name: "ListGitHubMutationRecords", fullName: "/orka.storage.v1.Monitors/ListGitHubMutationRecords", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListImplementationJobs                    = method{name: "ListImplementationJobs", fullName: "/orka.storage.v1.Monitors/ListImplementationJobs", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListMonitorEvents                         = method{name: "ListMonitorEvents", fullName: "/orka.storage.v1.Monitors/ListMonitorEvents", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListMonitorItems                          = method{name: "ListMonitorItems", fullName: "/orka.storage.v1.Monitors/ListMonitorItems", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListMonitorRuns                           = method{name: "ListMonitorRuns", fullName: "/orka.storage.v1.Monitors/ListMonitorRuns", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListRepairJobs                            = method{name: "ListRepairJobs", fullName: "/orka.storage.v1.Monitors/ListRepairJobs", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListReviewPublishRecords                  = method{name: "ListReviewPublishRecords", fullName: "/orka.storage.v1.Monitors/ListReviewPublishRecords", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListReviewRecords                         = method{name: "ListReviewRecords", fullName: "/orka.storage.v1.Monitors/ListReviewRecords", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodListWorkActions                           = method{name: "ListWorkActions", fullName: "/orka.storage.v1.Monitors/ListWorkActions", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 11, stream: streamList, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodMarkWorkActionRetryPending                = method{name: "MarkWorkActionRetryPending", fullName: "/orka.storage.v1.Monitors/MarkWorkActionRetryPending", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateActionRecord                        = method{name: "UpdateActionRecord", fullName: "/orka.storage.v1.Monitors/UpdateActionRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateCommandEvent                        = method{name: "UpdateCommandEvent", fullName: "/orka.storage.v1.Monitors/UpdateCommandEvent", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateGitHubMutationRecord                = method{name: "UpdateGitHubMutationRecord", fullName: "/orka.storage.v1.Monitors/UpdateGitHubMutationRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateImplementationJob                   = method{name: "UpdateImplementationJob", fullName: "/orka.storage.v1.Monitors/UpdateImplementationJob", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateMonitorRun                          = method{name: "UpdateMonitorRun", fullName: "/orka.storage.v1.Monitors/UpdateMonitorRun", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateRepairJob                           = method{name: "UpdateRepairJob", fullName: "/orka.storage.v1.Monitors/UpdateRepairJob", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateReviewPublishRecord                 = method{name: "UpdateReviewPublishRecord", fullName: "/orka.storage.v1.Monitors/UpdateReviewPublishRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpdateWorkAction                          = method{name: "UpdateWorkAction", fullName: "/orka.storage.v1.Monitors/UpdateWorkAction", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpsertMonitorItem                         = method{name: "UpsertMonitorItem", fullName: "/orka.storage.v1.Monitors/UpsertMonitorItem", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodUpsertRepositoryMonitor                   = method{name: "UpsertRepositoryMonitor", fullName: "/orka.storage.v1.Monitors/UpsertRepositoryMonitor", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 11, stream: streamNone, contract: storagev1.StateContract, family: "RepositoryMonitorStore"}
+	methodAdvanceControllerEpoch                    = method{name: "AdvanceControllerEpoch", fullName: "/orka.storage.v1.Ownership/AdvanceControllerEpoch", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "ControllerEpochAdvancer"}
+	methodAdvanceWriteWatermark                     = method{name: "AdvanceWriteWatermark", fullName: "/orka.storage.v1.Ownership/AdvanceWriteWatermark", kind: storagev1.MethodWrite, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "WriteWatermarkStore"}
+	methodBindDataset                               = method{name: "BindDataset", fullName: "/orka.storage.v1.Ownership/BindDataset", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "DatasetBindingStore"}
+	methodCompleteDatasetBootstrap                  = method{name: "CompleteDatasetBootstrap", fullName: "/orka.storage.v1.Ownership/CompleteDatasetBootstrap", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "DatasetBindingStore"}
+	methodDetachDatasetBinding                      = method{name: "DetachDatasetBinding", fullName: "/orka.storage.v1.Ownership/DetachDatasetBinding", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "DatasetBindingStore"}
+	methodGetControllerEpochMirror                  = method{name: "GetControllerEpochMirror", fullName: "/orka.storage.v1.Ownership/GetControllerEpochMirror", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "ControllerEpochAdvancer"}
+	methodGetDatasetBinding                         = method{name: "GetDatasetBinding", fullName: "/orka.storage.v1.Ownership/GetDatasetBinding", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "DatasetBindingStore"}
+	methodGetWriteWatermark                         = method{name: "GetWriteWatermark", fullName: "/orka.storage.v1.Ownership/GetWriteWatermark", kind: storagev1.MethodRead, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "WriteWatermarkStore"}
+	methodPruneOperationReceipts                    = method{name: "PruneOperationReceipts", fullName: "/orka.storage.v1.Ownership/PruneOperationReceipts", kind: storagev1.MethodAdmin, class: storagev1.CallBackground, since: 4, stream: streamNone, contract: "", family: "OperationReceiptStore"}
+	methodResolveOperation                          = method{name: "ResolveOperation", fullName: "/orka.storage.v1.Ownership/ResolveOperation", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "OperationReceiptStore"}
+	methodUpdateBindingKeyFingerprint               = method{name: "UpdateBindingKeyFingerprint", fullName: "/orka.storage.v1.Ownership/UpdateBindingKeyFingerprint", kind: storagev1.MethodAdmin, class: storagev1.CallControl, since: 4, stream: streamNone, contract: "", family: "DatasetBindingStore"}
+	methodDeletePlan                                = method{name: "DeletePlan", fullName: "/orka.storage.v1.Results/DeletePlan", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "PlanStore"}
+	methodDeleteResult                              = method{name: "DeleteResult", fullName: "/orka.storage.v1.Results/DeleteResult", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 2, stream: streamNone, contract: storagev1.StateContract, family: "ResultStore"}
+	methodGetPlan                                   = method{name: "GetPlan", fullName: "/orka.storage.v1.Results/GetPlan", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "PlanStore"}
+	methodGetPromptResultReceipt                    = method{name: "GetPromptResultReceipt", fullName: "/orka.storage.v1.Results/GetPromptResultReceipt", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.StateContract, family: "PromptResultReceiptStore"}
+	methodGetResult                                 = method{name: "GetResult", fullName: "/orka.storage.v1.Results/GetResult", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 2, stream: streamDownload, contract: storagev1.StateContract, family: "ResultStore"}
+	methodSavePlan                                  = method{name: "SavePlan", fullName: "/orka.storage.v1.Results/SavePlan", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 1, stream: streamNone, contract: storagev1.StateContract, family: "PlanStore"}
+	methodSavePromptResultReceipt                   = method{name: "SavePromptResultReceipt", fullName: "/orka.storage.v1.Results/SavePromptResultReceipt", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.StateContract, family: "PromptResultReceiptStore"}
+	methodSaveResult                                = method{name: "SaveResult", fullName: "/orka.storage.v1.Results/SaveResult", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 2, stream: streamUpload, contract: storagev1.StateContract, family: "ResultStore"}
+	methodAcquireChatTurn                           = method{name: "AcquireChatTurn", fullName: "/orka.storage.v1.Sessions/AcquireChatTurn", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnCommitter"}
+	methodAcquireLock                               = method{name: "AcquireLock", fullName: "/orka.storage.v1.Sessions/AcquireLock", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodActivateSessionTurnProjection             = method{name: "ActivateSessionTurnProjection", fullName: "/orka.storage.v1.Sessions/ActivateSessionTurnProjection", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 8, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnRecordStore"}
+	methodAppendMessages                            = method{name: "AppendMessages", fullName: "/orka.storage.v1.Sessions/AppendMessages", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodAppendMessagesWithLock                    = method{name: "AppendMessagesWithLock", fullName: "/orka.storage.v1.Sessions/AppendMessagesWithLock", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "FencedSessionWriteStore"}
+	methodCommitSealedSessionTurnFinalization       = method{name: "CommitSealedSessionTurnFinalization", fullName: "/orka.storage.v1.Sessions/CommitSealedSessionTurnFinalization", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 8, stream: streamUpload, contract: storagev1.StateContract, family: "SessionTurnRecordStore"}
+	methodCommitSessionTurn                         = method{name: "CommitSessionTurn", fullName: "/orka.storage.v1.Sessions/CommitSessionTurn", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnCommitter"}
+	methodCreateSession                             = method{name: "CreateSession", fullName: "/orka.storage.v1.Sessions/CreateSession", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodCreateSessionTurnRecord                   = method{name: "CreateSessionTurnRecord", fullName: "/orka.storage.v1.Sessions/CreateSessionTurnRecord", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 8, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnRecordStore"}
+	methodDeleteSession                             = method{name: "DeleteSession", fullName: "/orka.storage.v1.Sessions/DeleteSession", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodEnsureSessionSoulWithLock                 = method{name: "EnsureSessionSoulWithLock", fullName: "/orka.storage.v1.Sessions/EnsureSessionSoulWithLock", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionSoulWriter"}
+	methodGetSealedNativeSession                    = method{name: "GetSealedNativeSession", fullName: "/orka.storage.v1.Sessions/GetSealedNativeSession", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 10, stream: streamDownload, contract: storagev1.StateContract, family: "SealedNativeSessionStore"}
+	methodGetSession                                = method{name: "GetSession", fullName: "/orka.storage.v1.Sessions/GetSession", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamList, contract: storagev1.StateContract, family: "SessionStore"}
+	methodGetSessionCreatedAt                       = method{name: "GetSessionCreatedAt", fullName: "/orka.storage.v1.Sessions/GetSessionCreatedAt", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionCreationReader"}
+	methodGetSessionLineage                         = method{name: "GetSessionLineage", fullName: "/orka.storage.v1.Sessions/GetSessionLineage", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionLineageStore"}
+	methodGetSessionTurn                            = method{name: "GetSessionTurn", fullName: "/orka.storage.v1.Sessions/GetSessionTurn", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 8, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnRecordStore"}
+	methodGetSessionType                            = method{name: "GetSessionType", fullName: "/orka.storage.v1.Sessions/GetSessionType", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionTypeReader"}
+	methodIsLocked                                  = method{name: "IsLocked", fullName: "/orka.storage.v1.Sessions/IsLocked", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodListSealedNativeSessions                  = method{name: "ListSealedNativeSessions", fullName: "/orka.storage.v1.Sessions/ListSealedNativeSessions", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 10, stream: streamList, contract: storagev1.StateContract, family: "SealedNativeSessionStore"}
+	methodListSessions                              = method{name: "ListSessions", fullName: "/orka.storage.v1.Sessions/ListSessions", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamList, contract: storagev1.StateContract, family: "SessionStore"}
+	methodListSessionsPage                          = method{name: "ListSessionsPage", fullName: "/orka.storage.v1.Sessions/ListSessionsPage", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodLoadTranscript                            = method{name: "LoadTranscript", fullName: "/orka.storage.v1.Sessions/LoadTranscript", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamList, contract: storagev1.StateContract, family: "SessionStore"}
+	methodLoadTranscriptThrough                     = method{name: "LoadTranscriptThrough", fullName: "/orka.storage.v1.Sessions/LoadTranscriptThrough", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamList, contract: storagev1.StateContract, family: "SessionStore"}
+	methodProjectSessionLineage                     = method{name: "ProjectSessionLineage", fullName: "/orka.storage.v1.Sessions/ProjectSessionLineage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionLineageStore"}
+	methodReadSessionSoul                           = method{name: "ReadSessionSoul", fullName: "/orka.storage.v1.Sessions/ReadSessionSoul", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionSoulReader"}
+	methodReadSessionTurnFinalizationBasis          = method{name: "ReadSessionTurnFinalizationBasis", fullName: "/orka.storage.v1.Sessions/ReadSessionTurnFinalizationBasis", kind: storagev1.MethodRead, class: storagev1.CallBulk, since: 8, stream: streamDownload, contract: storagev1.StateContract, family: "SessionTurnRecordStore"}
+	methodReleaseChatTurn                           = method{name: "ReleaseChatTurn", fullName: "/orka.storage.v1.Sessions/ReleaseChatTurn", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionTurnCommitter"}
+	methodReleaseLock                               = method{name: "ReleaseLock", fullName: "/orka.storage.v1.Sessions/ReleaseLock", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodReleaseLockWithTokenUsage                 = method{name: "ReleaseLockWithTokenUsage", fullName: "/orka.storage.v1.Sessions/ReleaseLockWithTokenUsage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "FencedSessionWriteStore"}
+	methodSaveSealedNativeSession                   = method{name: "SaveSealedNativeSession", fullName: "/orka.storage.v1.Sessions/SaveSealedNativeSession", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 10, stream: streamUpload, contract: storagev1.StateContract, family: "SealedNativeSessionStore"}
+	methodSearchTranscript                          = method{name: "SearchTranscript", fullName: "/orka.storage.v1.Sessions/SearchTranscript", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodStageSealedNativeSessionImport            = method{name: "StageSealedNativeSessionImport", fullName: "/orka.storage.v1.Sessions/StageSealedNativeSessionImport", kind: storagev1.MethodWrite, class: storagev1.CallBulk, since: 10, stream: streamUpload, contract: storagev1.StateContract, family: "SealedNativeSessionStore"}
+	methodUpdateTokenCounts                         = method{name: "UpdateTokenCounts", fullName: "/orka.storage.v1.Sessions/UpdateTokenCounts", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "SessionStore"}
+	methodUpdateTokenCountsWithLock                 = method{name: "UpdateTokenCountsWithLock", fullName: "/orka.storage.v1.Sessions/UpdateTokenCountsWithLock", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 7, stream: streamNone, contract: storagev1.StateContract, family: "FencedSessionWriteStore"}
+	methodLinkUsagePullRequest                      = method{name: "LinkUsagePullRequest", fullName: "/orka.storage.v1.Usage/LinkUsagePullRequest", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodListTaskCounterObservations               = method{name: "ListTaskCounterObservations", fullName: "/orka.storage.v1.Usage/ListTaskCounterObservations", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 9, stream: streamList, contract: storagev1.StateContract, family: "TaskUsageObservationReader"}
+	methodListUsagePullRequestLinks                 = method{name: "ListUsagePullRequestLinks", fullName: "/orka.storage.v1.Usage/ListUsagePullRequestLinks", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodListUsageTasksInSessions                  = method{name: "ListUsageTasksInSessions", fullName: "/orka.storage.v1.Usage/ListUsageTasksInSessions", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 9, stream: streamList, contract: storagev1.StateContract, family: "UsageStore"}
+	methodLoadUsage                                 = method{name: "LoadUsage", fullName: "/orka.storage.v1.Usage/LoadUsage", kind: storagev1.MethodRead, class: storagev1.CallInteractive, since: 9, stream: streamList, contract: storagev1.StateContract, family: "UsageStore"}
+	methodPruneUsage                                = method{name: "PruneUsage", fullName: "/orka.storage.v1.Usage/PruneUsage", kind: storagev1.MethodWrite, class: storagev1.CallBackground, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodRecordUsage                               = method{name: "RecordUsage", fullName: "/orka.storage.v1.Usage/RecordUsage", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodRecordUsagePullRequest                    = method{name: "RecordUsagePullRequest", fullName: "/orka.storage.v1.Usage/RecordUsagePullRequest", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodRegisterUsageTask                         = method{name: "RegisterUsageTask", fullName: "/orka.storage.v1.Usage/RegisterUsageTask", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
+	methodRegisterUsageWork                         = method{name: "RegisterUsageWork", fullName: "/orka.storage.v1.Usage/RegisterUsageWork", kind: storagev1.MethodWrite, class: storagev1.CallInteractive, since: 9, stream: streamNone, contract: storagev1.StateContract, family: "UsageStore"}
 )
 
 var methodsByFullName = map[string]*method{
-	methodDeleteArtifacts.fullName:                      &methodDeleteArtifacts,
-	methodGetArtifact.fullName:                          &methodGetArtifact,
-	methodListArtifacts.fullName:                        &methodListArtifacts,
-	methodSaveArtifact.fullName:                         &methodSaveArtifact,
-	methodDescribe.fullName:                             &methodDescribe,
-	methodHealthCheck.fullName:                          &methodHealthCheck,
-	methodAppendExecutionEvent.fullName:                 &methodAppendExecutionEvent,
-	methodAppendExecutionEventIfAbsent.fullName:         &methodAppendExecutionEventIfAbsent,
-	methodAppendExecutionEventWithPlanIfAbsent.fullName: &methodAppendExecutionEventWithPlanIfAbsent,
-	methodAppendExecutionEventsIfAbsent.fullName:        &methodAppendExecutionEventsIfAbsent,
-	methodDeleteExecutionEvents.fullName:                &methodDeleteExecutionEvents,
-	methodGetLatestExecutionEventSeq.fullName:           &methodGetLatestExecutionEventSeq,
-	methodGetLatestExecutionEventSeqs.fullName:          &methodGetLatestExecutionEventSeqs,
-	methodListExecutionEvents.fullName:                  &methodListExecutionEvents,
-	methodListSessionExecutionEvents.fullName:           &methodListSessionExecutionEvents,
-	methodConsumeMessages.fullName:                      &methodConsumeMessages,
-	methodDeleteParentMessages.fullName:                 &methodDeleteParentMessages,
-	methodDeleteTaskMessages.fullName:                   &methodDeleteTaskMessages,
-	methodListUnreadMessages.fullName:                   &methodListUnreadMessages,
-	methodSendMessage.fullName:                          &methodSendMessage,
-	methodAdvanceControllerEpoch.fullName:               &methodAdvanceControllerEpoch,
-	methodAdvanceWriteWatermark.fullName:                &methodAdvanceWriteWatermark,
-	methodBindDataset.fullName:                          &methodBindDataset,
-	methodCompleteDatasetBootstrap.fullName:             &methodCompleteDatasetBootstrap,
-	methodDetachDatasetBinding.fullName:                 &methodDetachDatasetBinding,
-	methodGetControllerEpochMirror.fullName:             &methodGetControllerEpochMirror,
-	methodGetDatasetBinding.fullName:                    &methodGetDatasetBinding,
-	methodGetWriteWatermark.fullName:                    &methodGetWriteWatermark,
-	methodPruneOperationReceipts.fullName:               &methodPruneOperationReceipts,
-	methodResolveOperation.fullName:                     &methodResolveOperation,
-	methodUpdateBindingKeyFingerprint.fullName:          &methodUpdateBindingKeyFingerprint,
-	methodDeletePlan.fullName:                           &methodDeletePlan,
-	methodDeleteResult.fullName:                         &methodDeleteResult,
-	methodGetPlan.fullName:                              &methodGetPlan,
-	methodGetPromptResultReceipt.fullName:               &methodGetPromptResultReceipt,
-	methodGetResult.fullName:                            &methodGetResult,
-	methodSavePlan.fullName:                             &methodSavePlan,
-	methodSavePromptResultReceipt.fullName:              &methodSavePromptResultReceipt,
-	methodSaveResult.fullName:                           &methodSaveResult,
+	methodDeleteArtifacts.fullName:                           &methodDeleteArtifacts,
+	methodGetArtifact.fullName:                               &methodGetArtifact,
+	methodListArtifacts.fullName:                             &methodListArtifacts,
+	methodSaveArtifact.fullName:                              &methodSaveArtifact,
+	methodBindSessionCleanupIdentity.fullName:                &methodBindSessionCleanupIdentity,
+	methodCheckTaskDataFence.fullName:                        &methodCheckTaskDataFence,
+	methodCheckTaskJobAuthority.fullName:                     &methodCheckTaskJobAuthority,
+	methodClaimOutboxProjectionRecords.fullName:              &methodClaimOutboxProjectionRecords,
+	methodCompleteOutboxProjectionRecord.fullName:            &methodCompleteOutboxProjectionRecord,
+	methodCompleteSessionCleanup.fullName:                    &methodCompleteSessionCleanup,
+	methodCountUnsettledOutboxProjections.fullName:           &methodCountUnsettledOutboxProjections,
+	methodDeleteTaskJobRevocations.fullName:                  &methodDeleteTaskJobRevocations,
+	methodEnqueueOutboxProjectionRecord.fullName:             &methodEnqueueOutboxProjectionRecord,
+	methodGetOutboxProjection.fullName:                       &methodGetOutboxProjection,
+	methodGetSessionCleanupCompletion.fullName:               &methodGetSessionCleanupCompletion,
+	methodGetSessionCleanupIdentity.fullName:                 &methodGetSessionCleanupIdentity,
+	methodGetSessionCleanupIntent.fullName:                   &methodGetSessionCleanupIntent,
+	methodGetSessionTurnCleanupReceipt.fullName:              &methodGetSessionTurnCleanupReceipt,
+	methodHasSessionCleanupFenceForUID.fullName:              &methodHasSessionCleanupFenceForUID,
+	methodHasSessionCleanupIntent.fullName:                   &methodHasSessionCleanupIntent,
+	methodListSessionCleanupIntents.fullName:                 &methodListSessionCleanupIntents,
+	methodListSessionCleanupTurns.fullName:                   &methodListSessionCleanupTurns,
+	methodPrepareSessionCleanup.fullName:                     &methodPrepareSessionCleanup,
+	methodRegisterTaskDataFence.fullName:                     &methodRegisterTaskDataFence,
+	methodReleaseTaskDataFence.fullName:                      &methodReleaseTaskDataFence,
+	methodResolveTaskDataFence.fullName:                      &methodResolveTaskDataFence,
+	methodRevokeTaskJob.fullName:                             &methodRevokeTaskJob,
+	methodSyncControllerEpochMirror.fullName:                 &methodSyncControllerEpochMirror,
+	methodDescribe.fullName:                                  &methodDescribe,
+	methodHealthCheck.fullName:                               &methodHealthCheck,
+	methodAppendExecutionEvent.fullName:                      &methodAppendExecutionEvent,
+	methodAppendExecutionEventIfAbsent.fullName:              &methodAppendExecutionEventIfAbsent,
+	methodAppendExecutionEventWithPlanIfAbsent.fullName:      &methodAppendExecutionEventWithPlanIfAbsent,
+	methodAppendExecutionEventsIfAbsent.fullName:             &methodAppendExecutionEventsIfAbsent,
+	methodDeleteExecutionEvents.fullName:                     &methodDeleteExecutionEvents,
+	methodGetLatestExecutionEventSeq.fullName:                &methodGetLatestExecutionEventSeq,
+	methodGetLatestExecutionEventSeqs.fullName:               &methodGetLatestExecutionEventSeqs,
+	methodListExecutionEvents.fullName:                       &methodListExecutionEvents,
+	methodListSessionExecutionEvents.fullName:                &methodListSessionExecutionEvents,
+	methodCountAgentExecutionSnapshotReferences.fullName:     &methodCountAgentExecutionSnapshotReferences,
+	methodCreateSealedAgentExecutionSnapshot.fullName:        &methodCreateSealedAgentExecutionSnapshot,
+	methodDeleteAgentExecutionSnapshot.fullName:              &methodDeleteAgentExecutionSnapshot,
+	methodDeleteAgentExecutionSnapshots.fullName:             &methodDeleteAgentExecutionSnapshots,
+	methodGetSealedAgentExecutionSnapshot.fullName:           &methodGetSealedAgentExecutionSnapshot,
+	methodListAgentExecutionSnapshotMetadataBefore.fullName:  &methodListAgentExecutionSnapshotMetadataBefore,
+	methodListSealedAgentExecutionSnapshots.fullName:         &methodListSealedAgentExecutionSnapshots,
+	methodAdmitGatewayEvent.fullName:                         &methodAdmitGatewayEvent,
+	methodClaimNextGatewayDelivery.fullName:                  &methodClaimNextGatewayDelivery,
+	methodClaimNextGatewayEvent.fullName:                     &methodClaimNextGatewayEvent,
+	methodCreateGatewayDelivery.fullName:                     &methodCreateGatewayDelivery,
+	methodDeferGatewayEventProjection.fullName:               &methodDeferGatewayEventProjection,
+	methodDeleteGatewayTaskCleanupReceipt.fullName:           &methodDeleteGatewayTaskCleanupReceipt,
+	methodEnqueueGatewayMessage.fullName:                     &methodEnqueueGatewayMessage,
+	methodExpireGatewayEvent.fullName:                        &methodExpireGatewayEvent,
+	methodExpireGatewayEventWithDelivery.fullName:            &methodExpireGatewayEventWithDelivery,
+	methodFreezeGatewayEventTaskRuntimeAllowedTools.fullName: &methodFreezeGatewayEventTaskRuntimeAllowedTools,
+	methodGetGatewayDelivery.fullName:                        &methodGetGatewayDelivery,
+	methodGetGatewayEvent.fullName:                           &methodGetGatewayEvent,
+	methodGetGatewayEventDuplicate.fullName:                  &methodGetGatewayEventDuplicate,
+	methodGetGatewayEventForTask.fullName:                    &methodGetGatewayEventForTask,
+	methodGetGatewayMessageBudget.fullName:                   &methodGetGatewayMessageBudget,
+	methodGetGatewayQueueStats.fullName:                      &methodGetGatewayQueueStats,
+	methodGetGatewayTaskCleanupReceipt.fullName:              &methodGetGatewayTaskCleanupReceipt,
+	methodHasGatewayTaskTombstone.fullName:                   &methodHasGatewayTaskTombstone,
+	methodListGatewayDeliveries.fullName:                     &methodListGatewayDeliveries,
+	methodListGatewayEvents.fullName:                         &methodListGatewayEvents,
+	methodListGatewayEventsForTasks.fullName:                 &methodListGatewayEventsForTasks,
+	methodListGatewaySessionCleanupCandidates.fullName:       &methodListGatewaySessionCleanupCandidates,
+	methodListGatewayTaskCleanupReceipts.fullName:            &methodListGatewayTaskCleanupReceipts,
+	methodMaintainGatewayRecords.fullName:                    &methodMaintainGatewayRecords,
+	methodMarkExpiredGatewayEventDeadLettered.fullName:       &methodMarkExpiredGatewayEventDeadLettered,
+	methodMarkGatewayDeliveryDelivered.fullName:              &methodMarkGatewayDeliveryDelivered,
+	methodMarkGatewayDeliveryTerminal.fullName:               &methodMarkGatewayDeliveryTerminal,
+	methodMarkGatewayEventTaskCreated.fullName:               &methodMarkGatewayEventTaskCreated,
+	methodProjectGatewayTerminal.fullName:                    &methodProjectGatewayTerminal,
+	methodRenewGatewayEventClaim.fullName:                    &methodRenewGatewayEventClaim,
+	methodRetryGatewayDelivery.fullName:                      &methodRetryGatewayDelivery,
+	methodRetryGatewayEvent.fullName:                         &methodRetryGatewayEvent,
+	methodScheduleGatewayDeliveryRetry.fullName:              &methodScheduleGatewayDeliveryRetry,
+	methodConsumeMessages.fullName:                           &methodConsumeMessages,
+	methodDeleteParentMessages.fullName:                      &methodDeleteParentMessages,
+	methodDeleteTaskMessages.fullName:                        &methodDeleteTaskMessages,
+	methodListUnreadMessages.fullName:                        &methodListUnreadMessages,
+	methodSendMessage.fullName:                               &methodSendMessage,
+	methodCancelWorkActions.fullName:                         &methodCancelWorkActions,
+	methodCountImplementationJobs.fullName:                   &methodCountImplementationJobs,
+	methodCreateActionRecord.fullName:                        &methodCreateActionRecord,
+	methodCreateCommandEvent.fullName:                        &methodCreateCommandEvent,
+	methodCreateGitHubMutationRecord.fullName:                &methodCreateGitHubMutationRecord,
+	methodCreateImplementationJob.fullName:                   &methodCreateImplementationJob,
+	methodCreateMonitorEvent.fullName:                        &methodCreateMonitorEvent,
+	methodCreateMonitorRun.fullName:                          &methodCreateMonitorRun,
+	methodCreateRepairJob.fullName:                           &methodCreateRepairJob,
+	methodCreateReviewPublishRecord.fullName:                 &methodCreateReviewPublishRecord,
+	methodCreateReviewRecord.fullName:                        &methodCreateReviewRecord,
+	methodCreateWorkAction.fullName:                          &methodCreateWorkAction,
+	methodDeleteRepositoryMonitor.fullName:                   &methodDeleteRepositoryMonitor,
+	methodGetActionRecord.fullName:                           &methodGetActionRecord,
+	methodGetCommandEvent.fullName:                           &methodGetCommandEvent,
+	methodGetGitHubMutationRecord.fullName:                   &methodGetGitHubMutationRecord,
+	methodGetImplementationJob.fullName:                      &methodGetImplementationJob,
+	methodGetMonitorItem.fullName:                            &methodGetMonitorItem,
+	methodGetMonitorRun.fullName:                             &methodGetMonitorRun,
+	methodGetRepairJob.fullName:                              &methodGetRepairJob,
+	methodGetRepositoryMonitor.fullName:                      &methodGetRepositoryMonitor,
+	methodGetReviewPublishRecord.fullName:                    &methodGetReviewPublishRecord,
+	methodGetReviewRecord.fullName:                           &methodGetReviewRecord,
+	methodGetWorkAction.fullName:                             &methodGetWorkAction,
+	methodListActionRecords.fullName:                         &methodListActionRecords,
+	methodListCommandEvents.fullName:                         &methodListCommandEvents,
+	methodListGitHubMutationRecords.fullName:                 &methodListGitHubMutationRecords,
+	methodListImplementationJobs.fullName:                    &methodListImplementationJobs,
+	methodListMonitorEvents.fullName:                         &methodListMonitorEvents,
+	methodListMonitorItems.fullName:                          &methodListMonitorItems,
+	methodListMonitorRuns.fullName:                           &methodListMonitorRuns,
+	methodListRepairJobs.fullName:                            &methodListRepairJobs,
+	methodListReviewPublishRecords.fullName:                  &methodListReviewPublishRecords,
+	methodListReviewRecords.fullName:                         &methodListReviewRecords,
+	methodListWorkActions.fullName:                           &methodListWorkActions,
+	methodMarkWorkActionRetryPending.fullName:                &methodMarkWorkActionRetryPending,
+	methodUpdateActionRecord.fullName:                        &methodUpdateActionRecord,
+	methodUpdateCommandEvent.fullName:                        &methodUpdateCommandEvent,
+	methodUpdateGitHubMutationRecord.fullName:                &methodUpdateGitHubMutationRecord,
+	methodUpdateImplementationJob.fullName:                   &methodUpdateImplementationJob,
+	methodUpdateMonitorRun.fullName:                          &methodUpdateMonitorRun,
+	methodUpdateRepairJob.fullName:                           &methodUpdateRepairJob,
+	methodUpdateReviewPublishRecord.fullName:                 &methodUpdateReviewPublishRecord,
+	methodUpdateWorkAction.fullName:                          &methodUpdateWorkAction,
+	methodUpsertMonitorItem.fullName:                         &methodUpsertMonitorItem,
+	methodUpsertRepositoryMonitor.fullName:                   &methodUpsertRepositoryMonitor,
+	methodAdvanceControllerEpoch.fullName:                    &methodAdvanceControllerEpoch,
+	methodAdvanceWriteWatermark.fullName:                     &methodAdvanceWriteWatermark,
+	methodBindDataset.fullName:                               &methodBindDataset,
+	methodCompleteDatasetBootstrap.fullName:                  &methodCompleteDatasetBootstrap,
+	methodDetachDatasetBinding.fullName:                      &methodDetachDatasetBinding,
+	methodGetControllerEpochMirror.fullName:                  &methodGetControllerEpochMirror,
+	methodGetDatasetBinding.fullName:                         &methodGetDatasetBinding,
+	methodGetWriteWatermark.fullName:                         &methodGetWriteWatermark,
+	methodPruneOperationReceipts.fullName:                    &methodPruneOperationReceipts,
+	methodResolveOperation.fullName:                          &methodResolveOperation,
+	methodUpdateBindingKeyFingerprint.fullName:               &methodUpdateBindingKeyFingerprint,
+	methodDeletePlan.fullName:                                &methodDeletePlan,
+	methodDeleteResult.fullName:                              &methodDeleteResult,
+	methodGetPlan.fullName:                                   &methodGetPlan,
+	methodGetPromptResultReceipt.fullName:                    &methodGetPromptResultReceipt,
+	methodGetResult.fullName:                                 &methodGetResult,
+	methodSavePlan.fullName:                                  &methodSavePlan,
+	methodSavePromptResultReceipt.fullName:                   &methodSavePromptResultReceipt,
+	methodSaveResult.fullName:                                &methodSaveResult,
+	methodAcquireChatTurn.fullName:                           &methodAcquireChatTurn,
+	methodAcquireLock.fullName:                               &methodAcquireLock,
+	methodActivateSessionTurnProjection.fullName:             &methodActivateSessionTurnProjection,
+	methodAppendMessages.fullName:                            &methodAppendMessages,
+	methodAppendMessagesWithLock.fullName:                    &methodAppendMessagesWithLock,
+	methodCommitSealedSessionTurnFinalization.fullName:       &methodCommitSealedSessionTurnFinalization,
+	methodCommitSessionTurn.fullName:                         &methodCommitSessionTurn,
+	methodCreateSession.fullName:                             &methodCreateSession,
+	methodCreateSessionTurnRecord.fullName:                   &methodCreateSessionTurnRecord,
+	methodDeleteSession.fullName:                             &methodDeleteSession,
+	methodEnsureSessionSoulWithLock.fullName:                 &methodEnsureSessionSoulWithLock,
+	methodGetSealedNativeSession.fullName:                    &methodGetSealedNativeSession,
+	methodGetSession.fullName:                                &methodGetSession,
+	methodGetSessionCreatedAt.fullName:                       &methodGetSessionCreatedAt,
+	methodGetSessionLineage.fullName:                         &methodGetSessionLineage,
+	methodGetSessionTurn.fullName:                            &methodGetSessionTurn,
+	methodGetSessionType.fullName:                            &methodGetSessionType,
+	methodIsLocked.fullName:                                  &methodIsLocked,
+	methodListSealedNativeSessions.fullName:                  &methodListSealedNativeSessions,
+	methodListSessions.fullName:                              &methodListSessions,
+	methodListSessionsPage.fullName:                          &methodListSessionsPage,
+	methodLoadTranscript.fullName:                            &methodLoadTranscript,
+	methodLoadTranscriptThrough.fullName:                     &methodLoadTranscriptThrough,
+	methodProjectSessionLineage.fullName:                     &methodProjectSessionLineage,
+	methodReadSessionSoul.fullName:                           &methodReadSessionSoul,
+	methodReadSessionTurnFinalizationBasis.fullName:          &methodReadSessionTurnFinalizationBasis,
+	methodReleaseChatTurn.fullName:                           &methodReleaseChatTurn,
+	methodReleaseLock.fullName:                               &methodReleaseLock,
+	methodReleaseLockWithTokenUsage.fullName:                 &methodReleaseLockWithTokenUsage,
+	methodSaveSealedNativeSession.fullName:                   &methodSaveSealedNativeSession,
+	methodSearchTranscript.fullName:                          &methodSearchTranscript,
+	methodStageSealedNativeSessionImport.fullName:            &methodStageSealedNativeSessionImport,
+	methodUpdateTokenCounts.fullName:                         &methodUpdateTokenCounts,
+	methodUpdateTokenCountsWithLock.fullName:                 &methodUpdateTokenCountsWithLock,
+	methodLinkUsagePullRequest.fullName:                      &methodLinkUsagePullRequest,
+	methodListTaskCounterObservations.fullName:               &methodListTaskCounterObservations,
+	methodListUsagePullRequestLinks.fullName:                 &methodListUsagePullRequestLinks,
+	methodListUsageTasksInSessions.fullName:                  &methodListUsageTasksInSessions,
+	methodLoadUsage.fullName:                                 &methodLoadUsage,
+	methodPruneUsage.fullName:                                &methodPruneUsage,
+	methodRecordUsage.fullName:                               &methodRecordUsage,
+	methodRecordUsagePullRequest.fullName:                    &methodRecordUsagePullRequest,
+	methodRegisterUsageTask.fullName:                         &methodRegisterUsageTask,
+	methodRegisterUsageWork.fullName:                         &methodRegisterUsageWork,
 }
 
 // clientStubs holds one generated stub per service.
 type clientStubs struct {
-	artifacts storagepb.ArtifactsClient
-	dataset   storagepb.DatasetClient
-	events    storagepb.EventsClient
-	messages  storagepb.MessagesClient
-	ownership storagepb.OwnershipClient
-	results   storagepb.ResultsClient
+	artifacts          storagepb.ArtifactsClient
+	control            storagepb.ControlClient
+	dataset            storagepb.DatasetClient
+	events             storagepb.EventsClient
+	executionSnapshots storagepb.ExecutionSnapshotsClient
+	gateway            storagepb.GatewayClient
+	messages           storagepb.MessagesClient
+	monitors           storagepb.MonitorsClient
+	ownership          storagepb.OwnershipClient
+	results            storagepb.ResultsClient
+	sessions           storagepb.SessionsClient
+	usage              storagepb.UsageClient
 }
 
 func newClientStubs(conn grpc.ClientConnInterface) clientStubs {
 	return clientStubs{
-		artifacts: storagepb.NewArtifactsClient(conn),
-		dataset:   storagepb.NewDatasetClient(conn),
-		events:    storagepb.NewEventsClient(conn),
-		messages:  storagepb.NewMessagesClient(conn),
-		ownership: storagepb.NewOwnershipClient(conn),
-		results:   storagepb.NewResultsClient(conn),
+		artifacts:          storagepb.NewArtifactsClient(conn),
+		control:            storagepb.NewControlClient(conn),
+		dataset:            storagepb.NewDatasetClient(conn),
+		events:             storagepb.NewEventsClient(conn),
+		executionSnapshots: storagepb.NewExecutionSnapshotsClient(conn),
+		gateway:            storagepb.NewGatewayClient(conn),
+		messages:           storagepb.NewMessagesClient(conn),
+		monitors:           storagepb.NewMonitorsClient(conn),
+		ownership:          storagepb.NewOwnershipClient(conn),
+		results:            storagepb.NewResultsClient(conn),
+		sessions:           storagepb.NewSessionsClient(conn),
+		usage:              storagepb.NewUsageClient(conn),
 	}
 }
 
 // The Client implements every contract interface that has a wire service.
 var (
-	_ storagev1.ArtifactStore                    = (*Client)(nil)
-	_ storagev1.HealthChecker                    = (*Client)(nil)
-	_ storagev1.ProviderDescriber                = (*Client)(nil)
-	_ storagev1.ExecutionEventStore              = (*Client)(nil)
-	_ storagev1.DeduplicatingExecutionEventStore = (*Client)(nil)
-	_ storagev1.AtomicExecutionEventPlanStore    = (*Client)(nil)
-	_ storagev1.GroupedExecutionEventStore       = (*Client)(nil)
-	_ storagev1.MessageStore                     = (*Client)(nil)
-	_ storagev1.OperationReceiptStore            = (*Client)(nil)
-	_ storagev1.ControllerEpochAdvancer          = (*Client)(nil)
-	_ storagev1.DatasetBindingStore              = (*Client)(nil)
-	_ storagev1.WriteWatermarkStore              = (*Client)(nil)
-	_ storagev1.ResultStore                      = (*Client)(nil)
-	_ storagev1.PromptResultReceiptStore         = (*Client)(nil)
-	_ storagev1.PlanStore                        = (*Client)(nil)
+	_ storagev1.ArtifactStore                             = (*Client)(nil)
+	_ storagev1.SessionCleanupPersistenceStore            = (*Client)(nil)
+	_ storagev1.ControllerEpochMirror                     = (*Client)(nil)
+	_ storagev1.TaskJobAuthorityStore                     = (*Client)(nil)
+	_ storagev1.TaskDataFenceStore                        = (*Client)(nil)
+	_ storagev1.OutboxPersistenceStore                    = (*Client)(nil)
+	_ storagev1.OutboxBacklogReader                       = (*Client)(nil)
+	_ storagev1.HealthChecker                             = (*Client)(nil)
+	_ storagev1.ProviderDescriber                         = (*Client)(nil)
+	_ storagev1.ExecutionEventStore                       = (*Client)(nil)
+	_ storagev1.DeduplicatingExecutionEventStore          = (*Client)(nil)
+	_ storagev1.AtomicExecutionEventPlanStore             = (*Client)(nil)
+	_ storagev1.GroupedExecutionEventStore                = (*Client)(nil)
+	_ storagev1.SealedAgentExecutionSnapshotStore         = (*Client)(nil)
+	_ storagev1.AgentExecutionSnapshotLifecycleStore      = (*Client)(nil)
+	_ storagev1.GatewayEventStore                         = (*Client)(nil)
+	_ storagev1.GatewayDeliveryStore                      = (*Client)(nil)
+	_ storagev1.GatewayTaskCleanupReceiptStore            = (*Client)(nil)
+	_ storagev1.GatewayTaskCleanupReceiptMaintenanceStore = (*Client)(nil)
+	_ storagev1.GatewaySessionCleanupCandidateStore       = (*Client)(nil)
+	_ storagev1.MessageStore                              = (*Client)(nil)
+	_ storagev1.RepositoryMonitorStore                    = (*Client)(nil)
+	_ storagev1.OperationReceiptStore                     = (*Client)(nil)
+	_ storagev1.ControllerEpochAdvancer                   = (*Client)(nil)
+	_ storagev1.DatasetBindingStore                       = (*Client)(nil)
+	_ storagev1.WriteWatermarkStore                       = (*Client)(nil)
+	_ storagev1.ResultStore                               = (*Client)(nil)
+	_ storagev1.PromptResultReceiptStore                  = (*Client)(nil)
+	_ storagev1.PlanStore                                 = (*Client)(nil)
+	_ storagev1.SessionStore                              = (*Client)(nil)
+	_ storagev1.SessionTypeReader                         = (*Client)(nil)
+	_ storagev1.SessionCreationReader                     = (*Client)(nil)
+	_ storagev1.SessionTurnCommitter                      = (*Client)(nil)
+	_ storagev1.FencedSessionWriteStore                   = (*Client)(nil)
+	_ storagev1.SessionSoulReader                         = (*Client)(nil)
+	_ storagev1.SessionSoulWriter                         = (*Client)(nil)
+	_ storagev1.SessionLineageStore                       = (*Client)(nil)
+	_ storagev1.SessionTurnRecordStore                    = (*Client)(nil)
+	_ storagev1.SealedNativeSessionStore                  = (*Client)(nil)
+	_ storagev1.UsageStore                                = (*Client)(nil)
+	_ storagev1.TaskUsageObservationReader                = (*Client)(nil)
 )
 
 // DeleteArtifacts calls orka.storage.v1.Artifacts.DeleteArtifacts.
@@ -218,6 +565,547 @@ func (client *Client) SaveArtifact(ctx context.Context, request storagev1.SaveAr
 	return nil
 }
 
+// BindSessionCleanupIdentity calls orka.storage.v1.Control.BindSessionCleanupIdentity.
+func (client *Client) BindSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string, sessionUID string) error {
+	wireRequest := &storagepb.BindSessionCleanupIdentityRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	wireRequest.SessionUid = sessionUID
+	_ = err
+	if err := client.invoke(ctx, &methodBindSessionCleanupIdentity, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.BindSessionCleanupIdentity(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CheckTaskDataFence calls orka.storage.v1.Control.CheckTaskDataFence.
+func (client *Client) CheckTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	wireRequest := &storagepb.CheckTaskDataFenceRequest{}
+	var err error
+	if wireRequest.Fence, err = toWireTaskDataFence(fence); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodCheckTaskDataFence, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.CheckTaskDataFence(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CheckTaskJobAuthority calls orka.storage.v1.Control.CheckTaskJobAuthority.
+func (client *Client) CheckTaskJobAuthority(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	wireRequest := &storagepb.CheckTaskJobAuthorityRequest{}
+	var err error
+	if wireRequest.Identity, err = toWireTaskJobIdentity(identity); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodCheckTaskJobAuthority, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.CheckTaskJobAuthority(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ClaimOutboxProjectionRecords calls orka.storage.v1.Control.ClaimOutboxProjectionRecords.
+func (client *Client) ClaimOutboxProjectionRecords(ctx context.Context, request storagev1.ClaimOutboxProjectionsRequest) ([]storagev1.OutboxProjection, error) {
+	wireRequest := &storagepb.ClaimOutboxProjectionRecordsRequest{}
+	var err error
+	if wireRequest.Request, err = toWireClaimOutboxProjectionsRequest(request); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.ClaimOutboxProjectionRecordsResponse
+	if err := client.invoke(ctx, &methodClaimOutboxProjectionRecords, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.ClaimOutboxProjectionRecords(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.OutboxProjection
+	if len(wireResponse.Projections) > 0 {
+		r0 = make([]storagev1.OutboxProjection, 0, len(wireResponse.Projections))
+	}
+	for _, e3 := range wireResponse.Projections {
+		g4, err := fromWireOutboxProjection(e3, false)
+		if err != nil {
+			return nil, client.responseError(&methodClaimOutboxProjectionRecords, err)
+		}
+		r0 = append(r0, g4)
+	}
+	return r0, nil
+}
+
+// CompleteOutboxProjectionRecord calls orka.storage.v1.Control.CompleteOutboxProjectionRecord.
+func (client *Client) CompleteOutboxProjectionRecord(ctx context.Context, request storagev1.CompleteOutboxProjectionRequest) (*storagev1.OutboxProjection, error) {
+	wireRequest := &storagepb.CompleteOutboxProjectionRecordRequest{}
+	var err error
+	if wireRequest.Request, err = toWireCompleteOutboxProjectionRequest(request); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.CompleteOutboxProjectionRecordResponse
+	if err := client.invoke(ctx, &methodCompleteOutboxProjectionRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.CompleteOutboxProjectionRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	if wireResponse.Projection != nil {
+		var v5 storagev1.OutboxProjection
+		if v5, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
+			return nil, client.responseError(&methodCompleteOutboxProjectionRecord, err)
+		}
+		r0 = &v5
+	}
+	return r0, nil
+}
+
+// CompleteSessionCleanup calls orka.storage.v1.Control.CompleteSessionCleanup.
+func (client *Client) CompleteSessionCleanup(ctx context.Context, request storagev1.CompleteSessionCleanupRequest) error {
+	wireRequest, err := toWireCompleteSessionCleanupRequest(request)
+	if err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodCompleteSessionCleanup, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.CompleteSessionCleanup(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CountUnsettledOutboxProjections calls orka.storage.v1.Control.CountUnsettledOutboxProjections.
+func (client *Client) CountUnsettledOutboxProjections(ctx context.Context) (int64, error) {
+	wireRequest := &storagepb.CountUnsettledOutboxProjectionsRequest{}
+	var err error
+	_ = err
+	var wireResponse *storagepb.CountUnsettledOutboxProjectionsResponse
+	if err := client.invoke(ctx, &methodCountUnsettledOutboxProjections, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.CountUnsettledOutboxProjections(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return 0, err
+	}
+	var r0 int64
+	r0 = wireResponse.Count
+	return r0, nil
+}
+
+// DeleteTaskJobRevocations calls orka.storage.v1.Control.DeleteTaskJobRevocations.
+func (client *Client) DeleteTaskJobRevocations(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	wireRequest := &storagepb.DeleteTaskJobRevocationsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteTaskJobRevocations, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.DeleteTaskJobRevocations(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnqueueOutboxProjectionRecord calls orka.storage.v1.Control.EnqueueOutboxProjectionRecord.
+func (client *Client) EnqueueOutboxProjectionRecord(ctx context.Context, projection *storagev1.OutboxProjection, fence storagev1.ControllerEpochFence) (*storagev1.OutboxProjection, error) {
+	wireRequest := &storagepb.EnqueueOutboxProjectionRecordRequest{}
+	var err error
+	if projection != nil {
+		if wireRequest.Projection, err = toWireOutboxProjection(*projection); err != nil {
+			return nil, err
+		}
+	}
+	if wireRequest.Fence, err = toWireControllerEpochFence(fence); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.EnqueueOutboxProjectionRecordResponse
+	if err := client.invoke(ctx, &methodEnqueueOutboxProjectionRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.EnqueueOutboxProjectionRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	if wireResponse.Projection != nil {
+		var v6 storagev1.OutboxProjection
+		if v6, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
+			return nil, client.responseError(&methodEnqueueOutboxProjectionRecord, err)
+		}
+		r0 = &v6
+	}
+	return r0, nil
+}
+
+// GetOutboxProjection calls orka.storage.v1.Control.GetOutboxProjection.
+func (client *Client) GetOutboxProjection(ctx context.Context, id string) (*storagev1.OutboxProjection, error) {
+	wireRequest := &storagepb.GetOutboxProjectionRequest{}
+	var err error
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetOutboxProjectionResponse
+	if err := client.invoke(ctx, &methodGetOutboxProjection, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.GetOutboxProjection(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	if wireResponse.Projection != nil {
+		var v7 storagev1.OutboxProjection
+		if v7, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
+			return nil, client.responseError(&methodGetOutboxProjection, err)
+		}
+		r0 = &v7
+	}
+	return r0, nil
+}
+
+// GetSessionCleanupCompletion calls orka.storage.v1.Control.GetSessionCleanupCompletion.
+func (client *Client) GetSessionCleanupCompletion(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupCompletion, error) {
+	wireRequest := &storagepb.GetSessionCleanupCompletionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	var wireResponse *storagepb.GetSessionCleanupCompletionResponse
+	if err := client.invoke(ctx, &methodGetSessionCleanupCompletion, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.GetSessionCleanupCompletion(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionCleanupCompletion
+	if wireResponse.Completion != nil {
+		var v8 storagev1.SessionCleanupCompletion
+		if v8, err = fromWireSessionCleanupCompletion(wireResponse.Completion, false); err != nil {
+			return nil, client.responseError(&methodGetSessionCleanupCompletion, err)
+		}
+		r0 = &v8
+	}
+	return r0, nil
+}
+
+// GetSessionCleanupIdentity calls orka.storage.v1.Control.GetSessionCleanupIdentity.
+func (client *Client) GetSessionCleanupIdentity(ctx context.Context, namespace string, sessionName string) (string, error) {
+	wireRequest := &storagepb.GetSessionCleanupIdentityRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	var wireResponse *storagepb.GetSessionCleanupIdentityResponse
+	if err := client.invoke(ctx, &methodGetSessionCleanupIdentity, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.GetSessionCleanupIdentity(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return "", err
+	}
+	var r0 string
+	r0 = wireResponse.SessionUid
+	return r0, nil
+}
+
+// GetSessionCleanupIntent calls orka.storage.v1.Control.GetSessionCleanupIntent.
+func (client *Client) GetSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionCleanupIntent, error) {
+	wireRequest := &storagepb.GetSessionCleanupIntentRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	var wireResponse *storagepb.GetSessionCleanupIntentResponse
+	if err := client.invoke(ctx, &methodGetSessionCleanupIntent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.GetSessionCleanupIntent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionCleanupIntent
+	if wireResponse.Intent != nil {
+		var v9 storagev1.SessionCleanupIntent
+		if v9, err = fromWireSessionCleanupIntent(wireResponse.Intent, false); err != nil {
+			return nil, client.responseError(&methodGetSessionCleanupIntent, err)
+		}
+		r0 = &v9
+	}
+	return r0, nil
+}
+
+// GetSessionTurnCleanupReceipt calls orka.storage.v1.Control.GetSessionTurnCleanupReceipt.
+func (client *Client) GetSessionTurnCleanupReceipt(ctx context.Context, namespace string, sessionName string, promptAttemptID string) (*storagev1.SessionTurnCleanupReceipt, error) {
+	wireRequest := &storagepb.GetSessionTurnCleanupReceiptRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	wireRequest.PromptAttemptId = promptAttemptID
+	_ = err
+	var wireResponse *storagepb.GetSessionTurnCleanupReceiptResponse
+	if err := client.invoke(ctx, &methodGetSessionTurnCleanupReceipt, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.GetSessionTurnCleanupReceipt(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurnCleanupReceipt
+	if wireResponse.Receipt != nil {
+		var v10 storagev1.SessionTurnCleanupReceipt
+		if v10, err = fromWireSessionTurnCleanupReceipt(wireResponse.Receipt, false); err != nil {
+			return nil, client.responseError(&methodGetSessionTurnCleanupReceipt, err)
+		}
+		r0 = &v10
+	}
+	return r0, nil
+}
+
+// HasSessionCleanupFenceForUID calls orka.storage.v1.Control.HasSessionCleanupFenceForUID.
+func (client *Client) HasSessionCleanupFenceForUID(ctx context.Context, sessionUID string) (bool, error) {
+	wireRequest := &storagepb.HasSessionCleanupFenceForUIDRequest{}
+	var err error
+	wireRequest.SessionUid = sessionUID
+	_ = err
+	var wireResponse *storagepb.HasSessionCleanupFenceForUIDResponse
+	if err := client.invoke(ctx, &methodHasSessionCleanupFenceForUID, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.HasSessionCleanupFenceForUID(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Fenced
+	return r0, nil
+}
+
+// HasSessionCleanupIntent calls orka.storage.v1.Control.HasSessionCleanupIntent.
+func (client *Client) HasSessionCleanupIntent(ctx context.Context, namespace string, sessionName string) (bool, error) {
+	wireRequest := &storagepb.HasSessionCleanupIntentRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	var wireResponse *storagepb.HasSessionCleanupIntentResponse
+	if err := client.invoke(ctx, &methodHasSessionCleanupIntent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.HasSessionCleanupIntent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Exists
+	return r0, nil
+}
+
+// ListSessionCleanupIntents calls orka.storage.v1.Control.ListSessionCleanupIntents.
+func (client *Client) ListSessionCleanupIntents(ctx context.Context) ([]storagev1.SessionCleanupIntent, error) {
+	wireRequest := &storagepb.ListSessionCleanupIntentsRequest{}
+	var err error
+	_ = err
+	wireResponse := &storagepb.ListSessionCleanupIntentsResponse{}
+	if err := client.list(ctx, &methodListSessionCleanupIntents, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.control.ListSessionCleanupIntents(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.SessionCleanupIntent
+	if len(wireResponse.Intents) > 0 {
+		r0 = make([]storagev1.SessionCleanupIntent, 0, len(wireResponse.Intents))
+	}
+	for _, e11 := range wireResponse.Intents {
+		g12, err := fromWireSessionCleanupIntent(e11, false)
+		if err != nil {
+			return nil, client.responseError(&methodListSessionCleanupIntents, err)
+		}
+		r0 = append(r0, g12)
+	}
+	return r0, nil
+}
+
+// ListSessionCleanupTurns calls orka.storage.v1.Control.ListSessionCleanupTurns.
+func (client *Client) ListSessionCleanupTurns(ctx context.Context, intent storagev1.SessionCleanupIntent) ([]storagev1.SessionTurn, error) {
+	wireRequest := &storagepb.ListSessionCleanupTurnsRequest{}
+	var err error
+	if wireRequest.Intent, err = toWireSessionCleanupIntent(intent); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListSessionCleanupTurnsResponse{}
+	if err := client.list(ctx, &methodListSessionCleanupTurns, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.control.ListSessionCleanupTurns(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.SessionTurn
+	if len(wireResponse.Turns) > 0 {
+		r0 = make([]storagev1.SessionTurn, 0, len(wireResponse.Turns))
+	}
+	for _, e13 := range wireResponse.Turns {
+		g14, err := fromWireSessionTurn(e13, false)
+		if err != nil {
+			return nil, client.responseError(&methodListSessionCleanupTurns, err)
+		}
+		r0 = append(r0, g14)
+	}
+	return r0, nil
+}
+
+// PrepareSessionCleanup calls orka.storage.v1.Control.PrepareSessionCleanup.
+func (client *Client) PrepareSessionCleanup(ctx context.Context, intent storagev1.SessionCleanupIntent) (*storagev1.SessionCleanupIntent, error) {
+	wireRequest := &storagepb.PrepareSessionCleanupRequest{}
+	var err error
+	if wireRequest.Intent, err = toWireSessionCleanupIntent(intent); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.PrepareSessionCleanupResponse
+	if err := client.invoke(ctx, &methodPrepareSessionCleanup, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.PrepareSessionCleanup(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionCleanupIntent
+	if wireResponse.Intent != nil {
+		var v15 storagev1.SessionCleanupIntent
+		if v15, err = fromWireSessionCleanupIntent(wireResponse.Intent, false); err != nil {
+			return nil, client.responseError(&methodPrepareSessionCleanup, err)
+		}
+		r0 = &v15
+	}
+	return r0, nil
+}
+
+// RegisterTaskDataFence calls orka.storage.v1.Control.RegisterTaskDataFence.
+func (client *Client) RegisterTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	wireRequest := &storagepb.RegisterTaskDataFenceRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	_ = err
+	var wireResponse *storagepb.RegisterTaskDataFenceResponse
+	if err := client.invoke(ctx, &methodRegisterTaskDataFence, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.RegisterTaskDataFence(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.TaskDataFence{}, false, err
+	}
+	var r0 storagev1.TaskDataFence
+	if wireResponse.Fence == nil {
+		err = missingResult("fence")
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodRegisterTaskDataFence, err)
+	}
+	if r0, err = fromWireTaskDataFence(wireResponse.Fence, false); err != nil {
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodRegisterTaskDataFence, err)
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	return r0, r1, nil
+}
+
+// ReleaseTaskDataFence calls orka.storage.v1.Control.ReleaseTaskDataFence.
+func (client *Client) ReleaseTaskDataFence(ctx context.Context, fence storagev1.TaskDataFence) error {
+	wireRequest := &storagepb.ReleaseTaskDataFenceRequest{}
+	var err error
+	if wireRequest.Fence, err = toWireTaskDataFence(fence); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodReleaseTaskDataFence, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.ReleaseTaskDataFence(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ResolveTaskDataFence calls orka.storage.v1.Control.ResolveTaskDataFence.
+func (client *Client) ResolveTaskDataFence(ctx context.Context, namespace string, taskName string) (storagev1.TaskDataFence, bool, error) {
+	wireRequest := &storagepb.ResolveTaskDataFenceRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	_ = err
+	var wireResponse *storagepb.ResolveTaskDataFenceResponse
+	if err := client.invoke(ctx, &methodResolveTaskDataFence, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.control.ResolveTaskDataFence(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.TaskDataFence{}, false, err
+	}
+	var r0 storagev1.TaskDataFence
+	if wireResponse.Fence == nil {
+		err = missingResult("fence")
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodResolveTaskDataFence, err)
+	}
+	if r0, err = fromWireTaskDataFence(wireResponse.Fence, false); err != nil {
+		return storagev1.TaskDataFence{}, false, client.responseError(&methodResolveTaskDataFence, err)
+	}
+	var r1 bool
+	r1 = wireResponse.Registered
+	return r0, r1, nil
+}
+
+// RevokeTaskJob calls orka.storage.v1.Control.RevokeTaskJob.
+func (client *Client) RevokeTaskJob(ctx context.Context, identity storagev1.TaskJobIdentity) error {
+	wireRequest := &storagepb.RevokeTaskJobRequest{}
+	var err error
+	if wireRequest.Identity, err = toWireTaskJobIdentity(identity); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRevokeTaskJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.RevokeTaskJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SyncControllerEpochMirror calls orka.storage.v1.Control.SyncControllerEpochMirror.
+func (client *Client) SyncControllerEpochMirror(ctx context.Context, epoch storagev1.ControllerEpoch) error {
+	wireRequest := &storagepb.SyncControllerEpochMirrorRequest{}
+	var err error
+	if wireRequest.Epoch, err = toWireControllerEpoch(epoch); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodSyncControllerEpochMirror, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.control.SyncControllerEpochMirror(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
 // Describe calls orka.storage.v1.Dataset.Describe.
 func (client *Client) Describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	wireRequest := &storagepb.DescribeRequest{}
@@ -232,6 +1120,10 @@ func (client *Client) Describe(ctx context.Context) (storagev1.ProviderInfo, err
 		return storagev1.ProviderInfo{}, err
 	}
 	var r0 storagev1.ProviderInfo
+	if wireResponse.Provider == nil {
+		err = missingResult("provider")
+		return storagev1.ProviderInfo{}, client.responseError(&methodDescribe, err)
+	}
 	if r0, err = fromWireProviderInfo(wireResponse.Provider, false); err != nil {
 		return storagev1.ProviderInfo{}, client.responseError(&methodDescribe, err)
 	}
@@ -272,11 +1164,11 @@ func (client *Client) AppendExecutionEvent(ctx context.Context, event *storagev1
 	}
 	var r0 *storagev1.ExecutionEvent
 	if wireResponse.Event != nil {
-		var v3 storagev1.ExecutionEvent
-		if v3, err = fromWireExecutionEvent(wireResponse.Event, false); err != nil {
+		var v16 storagev1.ExecutionEvent
+		if v16, err = fromWireExecutionEvent(wireResponse.Event, false); err != nil {
 			return nil, client.responseError(&methodAppendExecutionEvent, err)
 		}
-		r0 = &v3
+		r0 = &v16
 	}
 	return r0, nil
 }
@@ -302,11 +1194,11 @@ func (client *Client) AppendExecutionEventIfAbsent(ctx context.Context, event *s
 	}
 	var r0 *storagev1.ExecutionEvent
 	if wireResponse.Persisted != nil {
-		var v4 storagev1.ExecutionEvent
-		if v4, err = fromWireExecutionEvent(wireResponse.Persisted, false); err != nil {
+		var v17 storagev1.ExecutionEvent
+		if v17, err = fromWireExecutionEvent(wireResponse.Persisted, false); err != nil {
 			return nil, false, client.responseError(&methodAppendExecutionEventIfAbsent, err)
 		}
-		r0 = &v4
+		r0 = &v17
 	}
 	var r1 bool
 	r1 = wireResponse.Appended
@@ -339,11 +1231,11 @@ func (client *Client) AppendExecutionEventWithPlanIfAbsent(ctx context.Context, 
 	}
 	var r0 *storagev1.ExecutionEvent
 	if wireResponse.Persisted != nil {
-		var v5 storagev1.ExecutionEvent
-		if v5, err = fromWireExecutionEvent(wireResponse.Persisted, false); err != nil {
+		var v18 storagev1.ExecutionEvent
+		if v18, err = fromWireExecutionEvent(wireResponse.Persisted, false); err != nil {
 			return nil, false, client.responseError(&methodAppendExecutionEventWithPlanIfAbsent, err)
 		}
-		r0 = &v5
+		r0 = &v18
 	}
 	var r1 bool
 	r1 = wireResponse.Appended
@@ -354,12 +1246,12 @@ func (client *Client) AppendExecutionEventWithPlanIfAbsent(ctx context.Context, 
 func (client *Client) AppendExecutionEventsIfAbsent(ctx context.Context, appends []storagev1.ExecutionEventAppend) ([]storagev1.ExecutionEventAppendResult, error) {
 	wireRequest := &storagepb.AppendExecutionEventsIfAbsentRequest{}
 	var err error
-	for _, e6 := range appends {
-		w7, err := toWireExecutionEventAppend(e6)
+	for _, e19 := range appends {
+		w20, err := toWireExecutionEventAppend(e19)
 		if err != nil {
 			return nil, err
 		}
-		wireRequest.Appends = append(wireRequest.Appends, w7)
+		wireRequest.Appends = append(wireRequest.Appends, w20)
 	}
 	_ = err
 	var wireResponse *storagepb.AppendExecutionEventsIfAbsentResponse
@@ -374,12 +1266,12 @@ func (client *Client) AppendExecutionEventsIfAbsent(ctx context.Context, appends
 	if len(wireResponse.Results) > 0 {
 		r0 = make([]storagev1.ExecutionEventAppendResult, 0, len(wireResponse.Results))
 	}
-	for _, e8 := range wireResponse.Results {
-		g9, err := fromWireExecutionEventAppendResult(e8, false)
+	for _, e21 := range wireResponse.Results {
+		g22, err := fromWireExecutionEventAppendResult(e21, false)
 		if err != nil {
 			return nil, client.responseError(&methodAppendExecutionEventsIfAbsent, err)
 		}
-		r0 = append(r0, g9)
+		r0 = append(r0, g22)
 	}
 	return r0, nil
 }
@@ -428,8 +1320,8 @@ func (client *Client) GetLatestExecutionEventSeqs(ctx context.Context, namespace
 	var err error
 	wireRequest.Namespace = namespace
 	wireRequest.StreamType = streamType
-	for _, e10 := range streamIDs {
-		wireRequest.StreamIds = append(wireRequest.StreamIds, string(e10))
+	for _, e23 := range streamIDs {
+		wireRequest.StreamIds = append(wireRequest.StreamIds, string(e23))
 	}
 	_ = err
 	var wireResponse *storagepb.GetLatestExecutionEventSeqsResponse
@@ -463,12 +1355,12 @@ func (client *Client) ListExecutionEvents(ctx context.Context, filter storagev1.
 	if len(wireResponse.Events) > 0 {
 		r0 = make([]storagev1.ExecutionEvent, 0, len(wireResponse.Events))
 	}
-	for _, e11 := range wireResponse.Events {
-		g12, err := fromWireExecutionEvent(e11, false)
+	for _, e24 := range wireResponse.Events {
+		g25, err := fromWireExecutionEvent(e24, false)
 		if err != nil {
 			return nil, client.responseError(&methodListExecutionEvents, err)
 		}
-		r0 = append(r0, g12)
+		r0 = append(r0, g25)
 	}
 	return r0, nil
 }
@@ -491,16 +1383,1050 @@ func (client *Client) ListSessionExecutionEvents(ctx context.Context, filter sto
 	if len(wireResponse.Events) > 0 {
 		r0 = make([]storagev1.SessionExecutionEvent, 0, len(wireResponse.Events))
 	}
-	for _, e13 := range wireResponse.Events {
-		g14, err := fromWireSessionExecutionEvent(e13, false)
+	for _, e26 := range wireResponse.Events {
+		g27, err := fromWireSessionExecutionEvent(e26, false)
 		if err != nil {
 			return nil, 0, client.responseError(&methodListSessionExecutionEvents, err)
 		}
-		r0 = append(r0, g14)
+		r0 = append(r0, g27)
 	}
 	var r1 int64
 	r1 = wireResponse.LatestSeq
 	return r0, r1, nil
+}
+
+// CountAgentExecutionSnapshotReferences calls orka.storage.v1.ExecutionSnapshots.CountAgentExecutionSnapshotReferences.
+func (client *Client) CountAgentExecutionSnapshotReferences(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (storagev1.AgentExecutionSnapshotReferenceCounts, error) {
+	wireRequest := &storagepb.CountAgentExecutionSnapshotReferencesRequest{}
+	var err error
+	if wireRequest.Key, err = toWireAgentExecutionSnapshotKey(key); err != nil {
+		return storagev1.AgentExecutionSnapshotReferenceCounts{}, err
+	}
+	_ = err
+	var wireResponse *storagepb.CountAgentExecutionSnapshotReferencesResponse
+	if err := client.invoke(ctx, &methodCountAgentExecutionSnapshotReferences, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.executionSnapshots.CountAgentExecutionSnapshotReferences(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.AgentExecutionSnapshotReferenceCounts{}, err
+	}
+	var r0 storagev1.AgentExecutionSnapshotReferenceCounts
+	if wireResponse.Counts == nil {
+		err = missingResult("counts")
+		return storagev1.AgentExecutionSnapshotReferenceCounts{}, client.responseError(&methodCountAgentExecutionSnapshotReferences, err)
+	}
+	if r0, err = fromWireAgentExecutionSnapshotReferenceCounts(wireResponse.Counts, false); err != nil {
+		return storagev1.AgentExecutionSnapshotReferenceCounts{}, client.responseError(&methodCountAgentExecutionSnapshotReferences, err)
+	}
+	return r0, nil
+}
+
+// CreateSealedAgentExecutionSnapshot calls orka.storage.v1.ExecutionSnapshots.CreateSealedAgentExecutionSnapshot.
+func (client *Client) CreateSealedAgentExecutionSnapshot(ctx context.Context, snapshot storagev1.SealedAgentExecutionSnapshot) error {
+	wireRequest := &storagepb.CreateSealedAgentExecutionSnapshotRequest{}
+	var err error
+	if wireRequest.Snapshot, err = toWireSealedAgentExecutionSnapshot(snapshot); err != nil {
+		return err
+	}
+	_ = err
+	wireResponse := &storagepb.CreateSealedAgentExecutionSnapshotResponse{}
+	if err := client.upload(ctx, &methodCreateSealedAgentExecutionSnapshot, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.executionSnapshots.CreateSealedAgentExecutionSnapshot(ctx, opts...)
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DeleteAgentExecutionSnapshot calls orka.storage.v1.ExecutionSnapshots.DeleteAgentExecutionSnapshot.
+func (client *Client) DeleteAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) error {
+	wireRequest := &storagepb.DeleteAgentExecutionSnapshotRequest{}
+	var err error
+	if wireRequest.Key, err = toWireAgentExecutionSnapshotKey(key); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteAgentExecutionSnapshot, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.executionSnapshots.DeleteAgentExecutionSnapshot(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DeleteAgentExecutionSnapshots calls orka.storage.v1.ExecutionSnapshots.DeleteAgentExecutionSnapshots.
+func (client *Client) DeleteAgentExecutionSnapshots(ctx context.Context, taskUID string) error {
+	wireRequest := &storagepb.DeleteAgentExecutionSnapshotsRequest{}
+	var err error
+	wireRequest.TaskUid = taskUID
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteAgentExecutionSnapshots, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.executionSnapshots.DeleteAgentExecutionSnapshots(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// GetSealedAgentExecutionSnapshot calls orka.storage.v1.ExecutionSnapshots.GetSealedAgentExecutionSnapshot.
+func (client *Client) GetSealedAgentExecutionSnapshot(ctx context.Context, key storagev1.AgentExecutionSnapshotKey) (*storagev1.SealedAgentExecutionSnapshot, error) {
+	wireRequest := &storagepb.GetSealedAgentExecutionSnapshotRequest{}
+	var err error
+	if wireRequest.Key, err = toWireAgentExecutionSnapshotKey(key); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.GetSealedAgentExecutionSnapshotResponse{}
+	if err := client.download(ctx, &methodGetSealedAgentExecutionSnapshot, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.executionSnapshots.GetSealedAgentExecutionSnapshot(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SealedAgentExecutionSnapshot
+	if wireResponse.Snapshot != nil {
+		var v28 storagev1.SealedAgentExecutionSnapshot
+		if v28, err = fromWireSealedAgentExecutionSnapshot(wireResponse.Snapshot, false); err != nil {
+			return nil, client.responseError(&methodGetSealedAgentExecutionSnapshot, err)
+		}
+		r0 = &v28
+	}
+	return r0, nil
+}
+
+// ListAgentExecutionSnapshotMetadataBefore calls orka.storage.v1.ExecutionSnapshots.ListAgentExecutionSnapshotMetadataBefore.
+func (client *Client) ListAgentExecutionSnapshotMetadataBefore(ctx context.Context, cutoff time.Time) ([]storagev1.AgentExecutionSnapshotMetadata, error) {
+	wireRequest := &storagepb.ListAgentExecutionSnapshotMetadataBeforeRequest{}
+	var err error
+	if wireRequest.Cutoff, err = timeToWire(cutoff, "ListAgentExecutionSnapshotMetadataBefore.cutoff"); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListAgentExecutionSnapshotMetadataBeforeResponse{}
+	if err := client.list(ctx, &methodListAgentExecutionSnapshotMetadataBefore, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.executionSnapshots.ListAgentExecutionSnapshotMetadataBefore(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.AgentExecutionSnapshotMetadata
+	if len(wireResponse.Metadata) > 0 {
+		r0 = make([]storagev1.AgentExecutionSnapshotMetadata, 0, len(wireResponse.Metadata))
+	}
+	for _, e29 := range wireResponse.Metadata {
+		g30, err := fromWireAgentExecutionSnapshotMetadata(e29, false)
+		if err != nil {
+			return nil, client.responseError(&methodListAgentExecutionSnapshotMetadataBefore, err)
+		}
+		r0 = append(r0, g30)
+	}
+	return r0, nil
+}
+
+// ListSealedAgentExecutionSnapshots calls orka.storage.v1.ExecutionSnapshots.ListSealedAgentExecutionSnapshots.
+func (client *Client) ListSealedAgentExecutionSnapshots(ctx context.Context, cursor string, limit int) (*storagev1.SealedAgentExecutionSnapshotPage, error) {
+	wireRequest := &storagepb.ListSealedAgentExecutionSnapshotsRequest{}
+	var err error
+	wireRequest.Cursor = cursor
+	wireRequest.Limit = int64(limit)
+	_ = err
+	wireResponse := &storagepb.ListSealedAgentExecutionSnapshotsResponse{}
+	if err := client.list(ctx, &methodListSealedAgentExecutionSnapshots, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.executionSnapshots.ListSealedAgentExecutionSnapshots(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SealedAgentExecutionSnapshotPage
+	if wireResponse.Page != nil {
+		var v31 storagev1.SealedAgentExecutionSnapshotPage
+		if v31, err = fromWireSealedAgentExecutionSnapshotPage(wireResponse.Page, false); err != nil {
+			return nil, client.responseError(&methodListSealedAgentExecutionSnapshots, err)
+		}
+		r0 = &v31
+	}
+	return r0, nil
+}
+
+// AdmitGatewayEvent calls orka.storage.v1.Gateway.AdmitGatewayEvent.
+func (client *Client) AdmitGatewayEvent(ctx context.Context, admission storagev1.GatewayEventAdmission) (*storagev1.GatewayEvent, bool, error) {
+	wireRequest := &storagepb.AdmitGatewayEventRequest{}
+	var err error
+	if wireRequest.Admission, err = toWireGatewayEventAdmission(admission); err != nil {
+		return nil, false, err
+	}
+	_ = err
+	var wireResponse *storagepb.AdmitGatewayEventResponse
+	if err := client.invoke(ctx, &methodAdmitGatewayEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.AdmitGatewayEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v32 storagev1.GatewayEvent
+		if v32, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, false, client.responseError(&methodAdmitGatewayEvent, err)
+		}
+		r0 = &v32
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	return r0, r1, nil
+}
+
+// ClaimNextGatewayDelivery calls orka.storage.v1.Gateway.ClaimNextGatewayDelivery.
+func (client *Client) ClaimNextGatewayDelivery(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayDelivery, error) {
+	wireRequest := &storagepb.ClaimNextGatewayDeliveryRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Owner = owner
+	if wireRequest.Now, err = timeToWire(now, "ClaimNextGatewayDelivery.now"); err != nil {
+		return nil, err
+	}
+	wireRequest.Lease = durationToWire(lease)
+	_ = err
+	var wireResponse *storagepb.ClaimNextGatewayDeliveryResponse
+	if err := client.invoke(ctx, &methodClaimNextGatewayDelivery, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.ClaimNextGatewayDelivery(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v33 storagev1.GatewayDelivery
+		if v33, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, client.responseError(&methodClaimNextGatewayDelivery, err)
+		}
+		r0 = &v33
+	}
+	return r0, nil
+}
+
+// ClaimNextGatewayEvent calls orka.storage.v1.Gateway.ClaimNextGatewayEvent.
+func (client *Client) ClaimNextGatewayEvent(ctx context.Context, namespace string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.ClaimNextGatewayEventRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Owner = owner
+	if wireRequest.Now, err = timeToWire(now, "ClaimNextGatewayEvent.now"); err != nil {
+		return nil, err
+	}
+	wireRequest.Lease = durationToWire(lease)
+	_ = err
+	var wireResponse *storagepb.ClaimNextGatewayEventResponse
+	if err := client.invoke(ctx, &methodClaimNextGatewayEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.ClaimNextGatewayEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v34 storagev1.GatewayEvent
+		if v34, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodClaimNextGatewayEvent, err)
+		}
+		r0 = &v34
+	}
+	return r0, nil
+}
+
+// CreateGatewayDelivery calls orka.storage.v1.Gateway.CreateGatewayDelivery.
+func (client *Client) CreateGatewayDelivery(ctx context.Context, delivery *storagev1.GatewayDelivery) (*storagev1.GatewayDelivery, bool, error) {
+	wireRequest := &storagepb.CreateGatewayDeliveryRequest{}
+	var err error
+	if delivery != nil {
+		if wireRequest.Delivery, err = toWireGatewayDelivery(*delivery); err != nil {
+			return nil, false, err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateGatewayDeliveryResponse
+	if err := client.invoke(ctx, &methodCreateGatewayDelivery, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.CreateGatewayDelivery(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Stored != nil {
+		var v35 storagev1.GatewayDelivery
+		if v35, err = fromWireGatewayDelivery(wireResponse.Stored, false); err != nil {
+			return nil, false, client.responseError(&methodCreateGatewayDelivery, err)
+		}
+		r0 = &v35
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	if delivery != nil {
+		if wireResponse.Delivery == nil {
+			err = missingWriteBack("delivery")
+			return nil, false, client.responseError(&methodCreateGatewayDelivery, err)
+		}
+		written36, err := fromWireGatewayDelivery(wireResponse.Delivery, false)
+		if err != nil {
+			return nil, false, client.responseError(&methodCreateGatewayDelivery, err)
+		}
+		*delivery = written36
+	}
+	return r0, r1, nil
+}
+
+// DeferGatewayEventProjection calls orka.storage.v1.Gateway.DeferGatewayEventProjection.
+func (client *Client) DeferGatewayEventProjection(ctx context.Context, namespace string, id string, nextAttemptAt time.Time) error {
+	wireRequest := &storagepb.DeferGatewayEventProjectionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	if wireRequest.NextAttemptAt, err = timeToWire(nextAttemptAt, "DeferGatewayEventProjection.nextAttemptAt"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodDeferGatewayEventProjection, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.DeferGatewayEventProjection(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DeleteGatewayTaskCleanupReceipt calls orka.storage.v1.Gateway.DeleteGatewayTaskCleanupReceipt.
+func (client *Client) DeleteGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) error {
+	wireRequest := &storagepb.DeleteGatewayTaskCleanupReceiptRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteGatewayTaskCleanupReceipt, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.DeleteGatewayTaskCleanupReceipt(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnqueueGatewayMessage calls orka.storage.v1.Gateway.EnqueueGatewayMessage.
+func (client *Client) EnqueueGatewayMessage(ctx context.Context, request storagev1.GatewayMessageEnqueue) (*storagev1.GatewayDelivery, bool, error) {
+	wireRequest := &storagepb.EnqueueGatewayMessageRequest{}
+	var err error
+	if wireRequest.Request, err = toWireGatewayMessageEnqueue(request); err != nil {
+		return nil, false, err
+	}
+	_ = err
+	var wireResponse *storagepb.EnqueueGatewayMessageResponse
+	if err := client.invoke(ctx, &methodEnqueueGatewayMessage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.EnqueueGatewayMessage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v37 storagev1.GatewayDelivery
+		if v37, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, false, client.responseError(&methodEnqueueGatewayMessage, err)
+		}
+		r0 = &v37
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	return r0, r1, nil
+}
+
+// ExpireGatewayEvent calls orka.storage.v1.Gateway.ExpireGatewayEvent.
+func (client *Client) ExpireGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, now time.Time) error {
+	wireRequest := &storagepb.ExpireGatewayEventRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	wireRequest.Reason = reason
+	if wireRequest.Now, err = timeToWire(now, "ExpireGatewayEvent.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodExpireGatewayEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.ExpireGatewayEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ExpireGatewayEventWithDelivery calls orka.storage.v1.Gateway.ExpireGatewayEventWithDelivery.
+func (client *Client) ExpireGatewayEventWithDelivery(ctx context.Context, projection storagev1.GatewayExpiryProjection) (*storagev1.GatewayDelivery, bool, error) {
+	wireRequest := &storagepb.ExpireGatewayEventWithDeliveryRequest{}
+	var err error
+	if wireRequest.Projection, err = toWireGatewayExpiryProjection(projection); err != nil {
+		return nil, false, err
+	}
+	_ = err
+	var wireResponse *storagepb.ExpireGatewayEventWithDeliveryResponse
+	if err := client.invoke(ctx, &methodExpireGatewayEventWithDelivery, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.ExpireGatewayEventWithDelivery(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v38 storagev1.GatewayDelivery
+		if v38, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, false, client.responseError(&methodExpireGatewayEventWithDelivery, err)
+		}
+		r0 = &v38
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	return r0, r1, nil
+}
+
+// FreezeGatewayEventTaskRuntimeAllowedTools calls orka.storage.v1.Gateway.FreezeGatewayEventTaskRuntimeAllowedTools.
+func (client *Client) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, namespace string, id string, owner string, allowedTools []string, now time.Time) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.FreezeGatewayEventTaskRuntimeAllowedToolsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	for _, e39 := range allowedTools {
+		wireRequest.AllowedTools = append(wireRequest.AllowedTools, string(e39))
+	}
+	if wireRequest.Now, err = timeToWire(now, "FreezeGatewayEventTaskRuntimeAllowedTools.now"); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.FreezeGatewayEventTaskRuntimeAllowedToolsResponse
+	if err := client.invoke(ctx, &methodFreezeGatewayEventTaskRuntimeAllowedTools, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.FreezeGatewayEventTaskRuntimeAllowedTools(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v40 storagev1.GatewayEvent
+		if v40, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodFreezeGatewayEventTaskRuntimeAllowedTools, err)
+		}
+		r0 = &v40
+	}
+	return r0, nil
+}
+
+// GetGatewayDelivery calls orka.storage.v1.Gateway.GetGatewayDelivery.
+func (client *Client) GetGatewayDelivery(ctx context.Context, namespace string, id string) (*storagev1.GatewayDelivery, error) {
+	wireRequest := &storagepb.GetGatewayDeliveryRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetGatewayDeliveryResponse
+	if err := client.invoke(ctx, &methodGetGatewayDelivery, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayDelivery(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v41 storagev1.GatewayDelivery
+		if v41, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayDelivery, err)
+		}
+		r0 = &v41
+	}
+	return r0, nil
+}
+
+// GetGatewayEvent calls orka.storage.v1.Gateway.GetGatewayEvent.
+func (client *Client) GetGatewayEvent(ctx context.Context, namespace string, id string) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.GetGatewayEventRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetGatewayEventResponse
+	if err := client.invoke(ctx, &methodGetGatewayEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v42 storagev1.GatewayEvent
+		if v42, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayEvent, err)
+		}
+		r0 = &v42
+	}
+	return r0, nil
+}
+
+// GetGatewayEventDuplicate calls orka.storage.v1.Gateway.GetGatewayEventDuplicate.
+func (client *Client) GetGatewayEventDuplicate(ctx context.Context, candidate *storagev1.GatewayEvent, now time.Time) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.GetGatewayEventDuplicateRequest{}
+	var err error
+	if candidate != nil {
+		if wireRequest.Candidate, err = toWireGatewayEvent(*candidate); err != nil {
+			return nil, err
+		}
+	}
+	if wireRequest.Now, err = timeToWire(now, "GetGatewayEventDuplicate.now"); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.GetGatewayEventDuplicateResponse
+	if err := client.invoke(ctx, &methodGetGatewayEventDuplicate, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayEventDuplicate(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v43 storagev1.GatewayEvent
+		if v43, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayEventDuplicate, err)
+		}
+		r0 = &v43
+	}
+	return r0, nil
+}
+
+// GetGatewayEventForTask calls orka.storage.v1.Gateway.GetGatewayEventForTask.
+func (client *Client) GetGatewayEventForTask(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.GetGatewayEventForTaskRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	var wireResponse *storagepb.GetGatewayEventForTaskResponse
+	if err := client.invoke(ctx, &methodGetGatewayEventForTask, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayEventForTask(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v44 storagev1.GatewayEvent
+		if v44, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayEventForTask, err)
+		}
+		r0 = &v44
+	}
+	return r0, nil
+}
+
+// GetGatewayMessageBudget calls orka.storage.v1.Gateway.GetGatewayMessageBudget.
+func (client *Client) GetGatewayMessageBudget(ctx context.Context, query storagev1.GatewayMessageBudgetQuery) (*storagev1.GatewayMessageBudget, error) {
+	wireRequest := &storagepb.GetGatewayMessageBudgetRequest{}
+	var err error
+	if wireRequest.Query, err = toWireGatewayMessageBudgetQuery(query); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.GetGatewayMessageBudgetResponse
+	if err := client.invoke(ctx, &methodGetGatewayMessageBudget, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayMessageBudget(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayMessageBudget
+	if wireResponse.Budget != nil {
+		var v45 storagev1.GatewayMessageBudget
+		if v45, err = fromWireGatewayMessageBudget(wireResponse.Budget, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayMessageBudget, err)
+		}
+		r0 = &v45
+	}
+	return r0, nil
+}
+
+// GetGatewayQueueStats calls orka.storage.v1.Gateway.GetGatewayQueueStats.
+func (client *Client) GetGatewayQueueStats(ctx context.Context, namespace string) (storagev1.GatewayQueueStats, error) {
+	wireRequest := &storagepb.GetGatewayQueueStatsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	_ = err
+	var wireResponse *storagepb.GetGatewayQueueStatsResponse
+	if err := client.invoke(ctx, &methodGetGatewayQueueStats, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayQueueStats(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.GatewayQueueStats{}, err
+	}
+	var r0 storagev1.GatewayQueueStats
+	if wireResponse.Stats == nil {
+		err = missingResult("stats")
+		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
+	}
+	if r0, err = fromWireGatewayQueueStats(wireResponse.Stats, false); err != nil {
+		return storagev1.GatewayQueueStats{}, client.responseError(&methodGetGatewayQueueStats, err)
+	}
+	return r0, nil
+}
+
+// GetGatewayTaskCleanupReceipt calls orka.storage.v1.Gateway.GetGatewayTaskCleanupReceipt.
+func (client *Client) GetGatewayTaskCleanupReceipt(ctx context.Context, namespace string, taskName string, taskUID string) (*storagev1.GatewayTaskCleanupReceipt, error) {
+	wireRequest := &storagepb.GetGatewayTaskCleanupReceiptRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	var wireResponse *storagepb.GetGatewayTaskCleanupReceiptResponse
+	if err := client.invoke(ctx, &methodGetGatewayTaskCleanupReceipt, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.GetGatewayTaskCleanupReceipt(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayTaskCleanupReceipt
+	if wireResponse.Receipt != nil {
+		var v46 storagev1.GatewayTaskCleanupReceipt
+		if v46, err = fromWireGatewayTaskCleanupReceipt(wireResponse.Receipt, false); err != nil {
+			return nil, client.responseError(&methodGetGatewayTaskCleanupReceipt, err)
+		}
+		r0 = &v46
+	}
+	return r0, nil
+}
+
+// HasGatewayTaskTombstone calls orka.storage.v1.Gateway.HasGatewayTaskTombstone.
+func (client *Client) HasGatewayTaskTombstone(ctx context.Context, namespace string, taskName string, taskUID string) (bool, error) {
+	wireRequest := &storagepb.HasGatewayTaskTombstoneRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	var wireResponse *storagepb.HasGatewayTaskTombstoneResponse
+	if err := client.invoke(ctx, &methodHasGatewayTaskTombstone, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.HasGatewayTaskTombstone(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Tombstoned
+	return r0, nil
+}
+
+// ListGatewayDeliveries calls orka.storage.v1.Gateway.ListGatewayDeliveries.
+func (client *Client) ListGatewayDeliveries(ctx context.Context, filter storagev1.GatewayDeliveryFilter) ([]storagev1.GatewayDelivery, error) {
+	wireRequest := &storagepb.ListGatewayDeliveriesRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireGatewayDeliveryFilter(filter); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewayDeliveriesResponse{}
+	if err := client.list(ctx, &methodListGatewayDeliveries, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewayDeliveries(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.GatewayDelivery
+	if len(wireResponse.Deliveries) > 0 {
+		r0 = make([]storagev1.GatewayDelivery, 0, len(wireResponse.Deliveries))
+	}
+	for _, e47 := range wireResponse.Deliveries {
+		g48, err := fromWireGatewayDelivery(e47, false)
+		if err != nil {
+			return nil, client.responseError(&methodListGatewayDeliveries, err)
+		}
+		r0 = append(r0, g48)
+	}
+	return r0, nil
+}
+
+// ListGatewayEvents calls orka.storage.v1.Gateway.ListGatewayEvents.
+func (client *Client) ListGatewayEvents(ctx context.Context, filter storagev1.GatewayEventFilter) ([]storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.ListGatewayEventsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireGatewayEventFilter(filter); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewayEventsResponse{}
+	if err := client.list(ctx, &methodListGatewayEvents, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewayEvents(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.GatewayEvent
+	if len(wireResponse.Events) > 0 {
+		r0 = make([]storagev1.GatewayEvent, 0, len(wireResponse.Events))
+	}
+	for _, e49 := range wireResponse.Events {
+		g50, err := fromWireGatewayEvent(e49, false)
+		if err != nil {
+			return nil, client.responseError(&methodListGatewayEvents, err)
+		}
+		r0 = append(r0, g50)
+	}
+	return r0, nil
+}
+
+// ListGatewayEventsForTasks calls orka.storage.v1.Gateway.ListGatewayEventsForTasks.
+func (client *Client) ListGatewayEventsForTasks(ctx context.Context, keys []storagev1.GatewayTaskKey) ([]storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.ListGatewayEventsForTasksRequest{}
+	var err error
+	for _, e51 := range keys {
+		w52, err := toWireGatewayTaskKey(e51)
+		if err != nil {
+			return nil, err
+		}
+		wireRequest.Keys = append(wireRequest.Keys, w52)
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewayEventsForTasksResponse{}
+	if err := client.list(ctx, &methodListGatewayEventsForTasks, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewayEventsForTasks(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.GatewayEvent
+	if len(wireResponse.Events) > 0 {
+		r0 = make([]storagev1.GatewayEvent, 0, len(wireResponse.Events))
+	}
+	for _, e53 := range wireResponse.Events {
+		g54, err := fromWireGatewayEvent(e53, false)
+		if err != nil {
+			return nil, client.responseError(&methodListGatewayEventsForTasks, err)
+		}
+		r0 = append(r0, g54)
+	}
+	return r0, nil
+}
+
+// ListGatewaySessionCleanupCandidates calls orka.storage.v1.Gateway.ListGatewaySessionCleanupCandidates.
+func (client *Client) ListGatewaySessionCleanupCandidates(ctx context.Context, filter storagev1.GatewaySessionCleanupFilter) (storagev1.GatewaySessionCleanupPage, error) {
+	wireRequest := &storagepb.ListGatewaySessionCleanupCandidatesRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireGatewaySessionCleanupFilter(filter); err != nil {
+		return storagev1.GatewaySessionCleanupPage{}, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewaySessionCleanupCandidatesResponse{}
+	if err := client.list(ctx, &methodListGatewaySessionCleanupCandidates, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewaySessionCleanupCandidates(ctx, wireRequest, opts...)
+	}); err != nil {
+		return storagev1.GatewaySessionCleanupPage{}, err
+	}
+	var r0 storagev1.GatewaySessionCleanupPage
+	if wireResponse.Page == nil {
+		err = missingResult("page")
+		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
+	}
+	if r0, err = fromWireGatewaySessionCleanupPage(wireResponse.Page, false); err != nil {
+		return storagev1.GatewaySessionCleanupPage{}, client.responseError(&methodListGatewaySessionCleanupCandidates, err)
+	}
+	return r0, nil
+}
+
+// ListGatewayTaskCleanupReceipts calls orka.storage.v1.Gateway.ListGatewayTaskCleanupReceipts.
+func (client *Client) ListGatewayTaskCleanupReceipts(ctx context.Context, filter storagev1.GatewayTaskCleanupReceiptFilter) ([]storagev1.GatewayTaskCleanupReceipt, error) {
+	wireRequest := &storagepb.ListGatewayTaskCleanupReceiptsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireGatewayTaskCleanupReceiptFilter(filter); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.ListGatewayTaskCleanupReceiptsResponse{}
+	if err := client.list(ctx, &methodListGatewayTaskCleanupReceipts, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.gateway.ListGatewayTaskCleanupReceipts(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.GatewayTaskCleanupReceipt
+	if len(wireResponse.Receipts) > 0 {
+		r0 = make([]storagev1.GatewayTaskCleanupReceipt, 0, len(wireResponse.Receipts))
+	}
+	for _, e55 := range wireResponse.Receipts {
+		g56, err := fromWireGatewayTaskCleanupReceipt(e55, false)
+		if err != nil {
+			return nil, client.responseError(&methodListGatewayTaskCleanupReceipts, err)
+		}
+		r0 = append(r0, g56)
+	}
+	return r0, nil
+}
+
+// MaintainGatewayRecords calls orka.storage.v1.Gateway.MaintainGatewayRecords.
+func (client *Client) MaintainGatewayRecords(ctx context.Context, namespace string, now time.Time, terminalCutoff time.Time) (storagev1.GatewayMaintenanceResult, error) {
+	wireRequest := &storagepb.MaintainGatewayRecordsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	if wireRequest.Now, err = timeToWire(now, "MaintainGatewayRecords.now"); err != nil {
+		return storagev1.GatewayMaintenanceResult{}, err
+	}
+	if wireRequest.TerminalCutoff, err = timeToWire(terminalCutoff, "MaintainGatewayRecords.terminalCutoff"); err != nil {
+		return storagev1.GatewayMaintenanceResult{}, err
+	}
+	_ = err
+	var wireResponse *storagepb.MaintainGatewayRecordsResponse
+	if err := client.invoke(ctx, &methodMaintainGatewayRecords, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.MaintainGatewayRecords(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.GatewayMaintenanceResult{}, err
+	}
+	var r0 storagev1.GatewayMaintenanceResult
+	if wireResponse.Result == nil {
+		err = missingResult("result")
+		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
+	}
+	if r0, err = fromWireGatewayMaintenanceResult(wireResponse.Result, false); err != nil {
+		return storagev1.GatewayMaintenanceResult{}, client.responseError(&methodMaintainGatewayRecords, err)
+	}
+	return r0, nil
+}
+
+// MarkExpiredGatewayEventDeadLettered calls orka.storage.v1.Gateway.MarkExpiredGatewayEventDeadLettered.
+func (client *Client) MarkExpiredGatewayEventDeadLettered(ctx context.Context, namespace string, id string, reason string, now time.Time) error {
+	wireRequest := &storagepb.MarkExpiredGatewayEventDeadLetteredRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Reason = reason
+	if wireRequest.Now, err = timeToWire(now, "MarkExpiredGatewayEventDeadLettered.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodMarkExpiredGatewayEventDeadLettered, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.MarkExpiredGatewayEventDeadLettered(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarkGatewayDeliveryDelivered calls orka.storage.v1.Gateway.MarkGatewayDeliveryDelivered.
+func (client *Client) MarkGatewayDeliveryDelivered(ctx context.Context, namespace string, id string, owner string, providerMessageID string, now time.Time) error {
+	wireRequest := &storagepb.MarkGatewayDeliveryDeliveredRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	wireRequest.ProviderMessageId = providerMessageID
+	if wireRequest.Now, err = timeToWire(now, "MarkGatewayDeliveryDelivered.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodMarkGatewayDeliveryDelivered, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.MarkGatewayDeliveryDelivered(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarkGatewayDeliveryTerminal calls orka.storage.v1.Gateway.MarkGatewayDeliveryTerminal.
+func (client *Client) MarkGatewayDeliveryTerminal(ctx context.Context, namespace string, id string, owner string, state storagev1.GatewayDeliveryState, reason string, now time.Time) error {
+	wireRequest := &storagepb.MarkGatewayDeliveryTerminalRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	wireRequest.State = string(state)
+	wireRequest.Reason = reason
+	if wireRequest.Now, err = timeToWire(now, "MarkGatewayDeliveryTerminal.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodMarkGatewayDeliveryTerminal, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.MarkGatewayDeliveryTerminal(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarkGatewayEventTaskCreated calls orka.storage.v1.Gateway.MarkGatewayEventTaskCreated.
+func (client *Client) MarkGatewayEventTaskCreated(ctx context.Context, namespace string, id string, taskName string, taskUID string, owner string, now time.Time) error {
+	wireRequest := &storagepb.MarkGatewayEventTaskCreatedRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	wireRequest.Owner = owner
+	if wireRequest.Now, err = timeToWire(now, "MarkGatewayEventTaskCreated.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodMarkGatewayEventTaskCreated, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.MarkGatewayEventTaskCreated(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ProjectGatewayTerminal calls orka.storage.v1.Gateway.ProjectGatewayTerminal.
+func (client *Client) ProjectGatewayTerminal(ctx context.Context, projection storagev1.GatewayTerminalProjection) (*storagev1.GatewayDelivery, bool, error) {
+	wireRequest := &storagepb.ProjectGatewayTerminalRequest{}
+	var err error
+	if wireRequest.Projection, err = toWireGatewayTerminalProjection(projection); err != nil {
+		return nil, false, err
+	}
+	_ = err
+	var wireResponse *storagepb.ProjectGatewayTerminalResponse
+	if err := client.invoke(ctx, &methodProjectGatewayTerminal, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.ProjectGatewayTerminal(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v57 storagev1.GatewayDelivery
+		if v57, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, false, client.responseError(&methodProjectGatewayTerminal, err)
+		}
+		r0 = &v57
+	}
+	var r1 bool
+	r1 = wireResponse.Created
+	return r0, r1, nil
+}
+
+// RenewGatewayEventClaim calls orka.storage.v1.Gateway.RenewGatewayEventClaim.
+func (client *Client) RenewGatewayEventClaim(ctx context.Context, namespace string, id string, owner string, now time.Time, lease time.Duration) (*storagev1.GatewayEvent, error) {
+	wireRequest := &storagepb.RenewGatewayEventClaimRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	if wireRequest.Now, err = timeToWire(now, "RenewGatewayEventClaim.now"); err != nil {
+		return nil, err
+	}
+	wireRequest.Lease = durationToWire(lease)
+	_ = err
+	var wireResponse *storagepb.RenewGatewayEventClaimResponse
+	if err := client.invoke(ctx, &methodRenewGatewayEventClaim, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.RenewGatewayEventClaim(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	if wireResponse.Event != nil {
+		var v58 storagev1.GatewayEvent
+		if v58, err = fromWireGatewayEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodRenewGatewayEventClaim, err)
+		}
+		r0 = &v58
+	}
+	return r0, nil
+}
+
+// RetryGatewayDelivery calls orka.storage.v1.Gateway.RetryGatewayDelivery.
+func (client *Client) RetryGatewayDelivery(ctx context.Context, namespace string, id string, now time.Time, expiresAt time.Time) (*storagev1.GatewayDelivery, error) {
+	wireRequest := &storagepb.RetryGatewayDeliveryRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	if wireRequest.Now, err = timeToWire(now, "RetryGatewayDelivery.now"); err != nil {
+		return nil, err
+	}
+	if wireRequest.ExpiresAt, err = timeToWire(expiresAt, "RetryGatewayDelivery.expiresAt"); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.RetryGatewayDeliveryResponse
+	if err := client.invoke(ctx, &methodRetryGatewayDelivery, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.gateway.RetryGatewayDelivery(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	if wireResponse.Delivery != nil {
+		var v59 storagev1.GatewayDelivery
+		if v59, err = fromWireGatewayDelivery(wireResponse.Delivery, false); err != nil {
+			return nil, client.responseError(&methodRetryGatewayDelivery, err)
+		}
+		r0 = &v59
+	}
+	return r0, nil
+}
+
+// RetryGatewayEvent calls orka.storage.v1.Gateway.RetryGatewayEvent.
+func (client *Client) RetryGatewayEvent(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	wireRequest := &storagepb.RetryGatewayEventRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	wireRequest.Reason = reason
+	if wireRequest.NextAttemptAt, err = timeToWire(nextAttemptAt, "RetryGatewayEvent.nextAttemptAt"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRetryGatewayEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.RetryGatewayEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ScheduleGatewayDeliveryRetry calls orka.storage.v1.Gateway.ScheduleGatewayDeliveryRetry.
+func (client *Client) ScheduleGatewayDeliveryRetry(ctx context.Context, namespace string, id string, owner string, reason string, nextAttemptAt time.Time) error {
+	wireRequest := &storagepb.ScheduleGatewayDeliveryRetryRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	wireRequest.Owner = owner
+	wireRequest.Reason = reason
+	if wireRequest.NextAttemptAt, err = timeToWire(nextAttemptAt, "ScheduleGatewayDeliveryRetry.nextAttemptAt"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodScheduleGatewayDeliveryRetry, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.gateway.ScheduleGatewayDeliveryRetry(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ConsumeMessages calls orka.storage.v1.Messages.ConsumeMessages.
@@ -522,12 +2448,12 @@ func (client *Client) ConsumeMessages(ctx context.Context, request storagev1.Con
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.Message, 0, len(wireResponse.Messages))
 	}
-	for _, e15 := range wireResponse.Messages {
-		g16, err := fromWireMessage(e15, false)
+	for _, e60 := range wireResponse.Messages {
+		g61, err := fromWireMessage(e60, false)
 		if err != nil {
 			return nil, client.responseError(&methodConsumeMessages, err)
 		}
-		r0 = append(r0, g16)
+		r0 = append(r0, g61)
 	}
 	return r0, nil
 }
@@ -585,12 +2511,12 @@ func (client *Client) ListUnreadMessages(ctx context.Context, namespace string, 
 	if len(wireResponse.Messages) > 0 {
 		r0 = make([]storagev1.Message, 0, len(wireResponse.Messages))
 	}
-	for _, e17 := range wireResponse.Messages {
-		g18, err := fromWireMessage(e17, false)
+	for _, e62 := range wireResponse.Messages {
+		g63, err := fromWireMessage(e62, false)
 		if err != nil {
 			return nil, client.responseError(&methodListUnreadMessages, err)
 		}
-		r0 = append(r0, g18)
+		r0 = append(r0, g63)
 	}
 	return r0, nil
 }
@@ -618,11 +2544,1354 @@ func (client *Client) SendMessage(ctx context.Context, msg *storagev1.Message) e
 			err = missingWriteBack("msg")
 			return client.responseError(&methodSendMessage, err)
 		}
-		written19, err := fromWireMessage(wireResponse.Msg, false)
+		written64, err := fromWireMessage(wireResponse.Msg, false)
 		if err != nil {
 			return client.responseError(&methodSendMessage, err)
 		}
-		*msg = written19
+		*msg = written64
+	}
+	return nil
+}
+
+// CancelWorkActions calls orka.storage.v1.Monitors.CancelWorkActions.
+func (client *Client) CancelWorkActions(ctx context.Context, namespace string, monitorName string, targetKind string, targetNumber int64, reason string, exceptActionID string) (int, error) {
+	wireRequest := &storagepb.CancelWorkActionsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.MonitorName = monitorName
+	wireRequest.TargetKind = targetKind
+	wireRequest.TargetNumber = targetNumber
+	wireRequest.Reason = reason
+	wireRequest.ExceptActionId = exceptActionID
+	_ = err
+	var wireResponse *storagepb.CancelWorkActionsResponse
+	if err := client.invoke(ctx, &methodCancelWorkActions, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CancelWorkActions(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return 0, err
+	}
+	var r0 int
+	if r0, err = intFromWire(wireResponse.Cancelled, "CancelWorkActions result"); err != nil {
+		return 0, client.responseError(&methodCancelWorkActions, err)
+	}
+	return r0, nil
+}
+
+// CountImplementationJobs calls orka.storage.v1.Monitors.CountImplementationJobs.
+func (client *Client) CountImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) (int, error) {
+	wireRequest := &storagepb.CountImplementationJobsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireImplementationJobFilter(filter); err != nil {
+		return 0, err
+	}
+	_ = err
+	var wireResponse *storagepb.CountImplementationJobsResponse
+	if err := client.invoke(ctx, &methodCountImplementationJobs, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CountImplementationJobs(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return 0, err
+	}
+	var r0 int
+	if r0, err = intFromWire(wireResponse.Count, "CountImplementationJobs result"); err != nil {
+		return 0, client.responseError(&methodCountImplementationJobs, err)
+	}
+	return r0, nil
+}
+
+// CreateActionRecord calls orka.storage.v1.Monitors.CreateActionRecord.
+func (client *Client) CreateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	wireRequest := &storagepb.CreateActionRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireActionRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateActionRecordResponse
+	if err := client.invoke(ctx, &methodCreateActionRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateActionRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodCreateActionRecord, err)
+		}
+		written65, err := fromWireActionRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodCreateActionRecord, err)
+		}
+		*record = written65
+	}
+	return nil
+}
+
+// CreateCommandEvent calls orka.storage.v1.Monitors.CreateCommandEvent.
+func (client *Client) CreateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	wireRequest := &storagepb.CreateCommandEventRequest{}
+	var err error
+	if event != nil {
+		if wireRequest.Event, err = toWireCommandEvent(*event); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateCommandEventResponse
+	if err := client.invoke(ctx, &methodCreateCommandEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateCommandEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if event != nil {
+		if wireResponse.Event == nil {
+			err = missingWriteBack("event")
+			return client.responseError(&methodCreateCommandEvent, err)
+		}
+		written66, err := fromWireCommandEvent(wireResponse.Event, false)
+		if err != nil {
+			return client.responseError(&methodCreateCommandEvent, err)
+		}
+		*event = written66
+	}
+	return nil
+}
+
+// CreateGitHubMutationRecord calls orka.storage.v1.Monitors.CreateGitHubMutationRecord.
+func (client *Client) CreateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	wireRequest := &storagepb.CreateGitHubMutationRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireGitHubMutationRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateGitHubMutationRecordResponse
+	if err := client.invoke(ctx, &methodCreateGitHubMutationRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateGitHubMutationRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodCreateGitHubMutationRecord, err)
+		}
+		written67, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodCreateGitHubMutationRecord, err)
+		}
+		*record = written67
+	}
+	return nil
+}
+
+// CreateImplementationJob calls orka.storage.v1.Monitors.CreateImplementationJob.
+func (client *Client) CreateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	wireRequest := &storagepb.CreateImplementationJobRequest{}
+	var err error
+	if job != nil {
+		if wireRequest.Job, err = toWireImplementationJob(*job); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateImplementationJobResponse
+	if err := client.invoke(ctx, &methodCreateImplementationJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateImplementationJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if job != nil {
+		if wireResponse.Job == nil {
+			err = missingWriteBack("job")
+			return client.responseError(&methodCreateImplementationJob, err)
+		}
+		written68, err := fromWireImplementationJob(wireResponse.Job, false)
+		if err != nil {
+			return client.responseError(&methodCreateImplementationJob, err)
+		}
+		*job = written68
+	}
+	return nil
+}
+
+// CreateMonitorEvent calls orka.storage.v1.Monitors.CreateMonitorEvent.
+func (client *Client) CreateMonitorEvent(ctx context.Context, event *storagev1.MonitorEvent) error {
+	wireRequest := &storagepb.CreateMonitorEventRequest{}
+	var err error
+	if event != nil {
+		if wireRequest.Event, err = toWireMonitorEvent(*event); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateMonitorEventResponse
+	if err := client.invoke(ctx, &methodCreateMonitorEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateMonitorEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if event != nil {
+		if wireResponse.Event == nil {
+			err = missingWriteBack("event")
+			return client.responseError(&methodCreateMonitorEvent, err)
+		}
+		written69, err := fromWireMonitorEvent(wireResponse.Event, false)
+		if err != nil {
+			return client.responseError(&methodCreateMonitorEvent, err)
+		}
+		*event = written69
+	}
+	return nil
+}
+
+// CreateMonitorRun calls orka.storage.v1.Monitors.CreateMonitorRun.
+func (client *Client) CreateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	wireRequest := &storagepb.CreateMonitorRunRequest{}
+	var err error
+	if run != nil {
+		if wireRequest.Run, err = toWireMonitorRun(*run); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateMonitorRunResponse
+	if err := client.invoke(ctx, &methodCreateMonitorRun, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateMonitorRun(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if run != nil {
+		if wireResponse.Run == nil {
+			err = missingWriteBack("run")
+			return client.responseError(&methodCreateMonitorRun, err)
+		}
+		written70, err := fromWireMonitorRun(wireResponse.Run, false)
+		if err != nil {
+			return client.responseError(&methodCreateMonitorRun, err)
+		}
+		*run = written70
+	}
+	return nil
+}
+
+// CreateRepairJob calls orka.storage.v1.Monitors.CreateRepairJob.
+func (client *Client) CreateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	wireRequest := &storagepb.CreateRepairJobRequest{}
+	var err error
+	if job != nil {
+		if wireRequest.Job, err = toWireRepairJob(*job); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateRepairJobResponse
+	if err := client.invoke(ctx, &methodCreateRepairJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateRepairJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if job != nil {
+		if wireResponse.Job == nil {
+			err = missingWriteBack("job")
+			return client.responseError(&methodCreateRepairJob, err)
+		}
+		written71, err := fromWireRepairJob(wireResponse.Job, false)
+		if err != nil {
+			return client.responseError(&methodCreateRepairJob, err)
+		}
+		*job = written71
+	}
+	return nil
+}
+
+// CreateReviewPublishRecord calls orka.storage.v1.Monitors.CreateReviewPublishRecord.
+func (client *Client) CreateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	wireRequest := &storagepb.CreateReviewPublishRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireReviewPublishRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateReviewPublishRecordResponse
+	if err := client.invoke(ctx, &methodCreateReviewPublishRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateReviewPublishRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodCreateReviewPublishRecord, err)
+		}
+		written72, err := fromWireReviewPublishRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodCreateReviewPublishRecord, err)
+		}
+		*record = written72
+	}
+	return nil
+}
+
+// CreateReviewRecord calls orka.storage.v1.Monitors.CreateReviewRecord.
+func (client *Client) CreateReviewRecord(ctx context.Context, record *storagev1.ReviewRecord) error {
+	wireRequest := &storagepb.CreateReviewRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireReviewRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateReviewRecordResponse
+	if err := client.invoke(ctx, &methodCreateReviewRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateReviewRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodCreateReviewRecord, err)
+		}
+		written73, err := fromWireReviewRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodCreateReviewRecord, err)
+		}
+		*record = written73
+	}
+	return nil
+}
+
+// CreateWorkAction calls orka.storage.v1.Monitors.CreateWorkAction.
+func (client *Client) CreateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	wireRequest := &storagepb.CreateWorkActionRequest{}
+	var err error
+	if action != nil {
+		if wireRequest.Action, err = toWireWorkAction(*action); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.CreateWorkActionResponse
+	if err := client.invoke(ctx, &methodCreateWorkAction, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.CreateWorkAction(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if action != nil {
+		if wireResponse.Action == nil {
+			err = missingWriteBack("action")
+			return client.responseError(&methodCreateWorkAction, err)
+		}
+		written74, err := fromWireWorkAction(wireResponse.Action, false)
+		if err != nil {
+			return client.responseError(&methodCreateWorkAction, err)
+		}
+		*action = written74
+	}
+	return nil
+}
+
+// DeleteRepositoryMonitor calls orka.storage.v1.Monitors.DeleteRepositoryMonitor.
+func (client *Client) DeleteRepositoryMonitor(ctx context.Context, namespace string, name string) error {
+	wireRequest := &storagepb.DeleteRepositoryMonitorRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteRepositoryMonitor, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.monitors.DeleteRepositoryMonitor(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// GetActionRecord calls orka.storage.v1.Monitors.GetActionRecord.
+func (client *Client) GetActionRecord(ctx context.Context, namespace string, id string) (*storagev1.ActionRecord, error) {
+	wireRequest := &storagepb.GetActionRecordRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetActionRecordResponse
+	if err := client.invoke(ctx, &methodGetActionRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetActionRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.ActionRecord
+	if wireResponse.Record != nil {
+		var v75 storagev1.ActionRecord
+		if v75, err = fromWireActionRecord(wireResponse.Record, false); err != nil {
+			return nil, client.responseError(&methodGetActionRecord, err)
+		}
+		r0 = &v75
+	}
+	return r0, nil
+}
+
+// GetCommandEvent calls orka.storage.v1.Monitors.GetCommandEvent.
+func (client *Client) GetCommandEvent(ctx context.Context, namespace string, id string) (*storagev1.CommandEvent, error) {
+	wireRequest := &storagepb.GetCommandEventRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetCommandEventResponse
+	if err := client.invoke(ctx, &methodGetCommandEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetCommandEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.CommandEvent
+	if wireResponse.Event != nil {
+		var v76 storagev1.CommandEvent
+		if v76, err = fromWireCommandEvent(wireResponse.Event, false); err != nil {
+			return nil, client.responseError(&methodGetCommandEvent, err)
+		}
+		r0 = &v76
+	}
+	return r0, nil
+}
+
+// GetGitHubMutationRecord calls orka.storage.v1.Monitors.GetGitHubMutationRecord.
+func (client *Client) GetGitHubMutationRecord(ctx context.Context, namespace string, id string) (*storagev1.GitHubMutationRecord, error) {
+	wireRequest := &storagepb.GetGitHubMutationRecordRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetGitHubMutationRecordResponse
+	if err := client.invoke(ctx, &methodGetGitHubMutationRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetGitHubMutationRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GitHubMutationRecord
+	if wireResponse.Record != nil {
+		var v77 storagev1.GitHubMutationRecord
+		if v77, err = fromWireGitHubMutationRecord(wireResponse.Record, false); err != nil {
+			return nil, client.responseError(&methodGetGitHubMutationRecord, err)
+		}
+		r0 = &v77
+	}
+	return r0, nil
+}
+
+// GetImplementationJob calls orka.storage.v1.Monitors.GetImplementationJob.
+func (client *Client) GetImplementationJob(ctx context.Context, namespace string, id string) (*storagev1.ImplementationJob, error) {
+	wireRequest := &storagepb.GetImplementationJobRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetImplementationJobResponse
+	if err := client.invoke(ctx, &methodGetImplementationJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetImplementationJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.ImplementationJob
+	if wireResponse.Job != nil {
+		var v78 storagev1.ImplementationJob
+		if v78, err = fromWireImplementationJob(wireResponse.Job, false); err != nil {
+			return nil, client.responseError(&methodGetImplementationJob, err)
+		}
+		r0 = &v78
+	}
+	return r0, nil
+}
+
+// GetMonitorItem calls orka.storage.v1.Monitors.GetMonitorItem.
+func (client *Client) GetMonitorItem(ctx context.Context, namespace string, monitorName string, kind string, itemKey string) (*storagev1.MonitorItem, error) {
+	wireRequest := &storagepb.GetMonitorItemRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.MonitorName = monitorName
+	wireRequest.Kind = kind
+	wireRequest.ItemKey = itemKey
+	_ = err
+	var wireResponse *storagepb.GetMonitorItemResponse
+	if err := client.invoke(ctx, &methodGetMonitorItem, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetMonitorItem(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.MonitorItem
+	if wireResponse.Item != nil {
+		var v79 storagev1.MonitorItem
+		if v79, err = fromWireMonitorItem(wireResponse.Item, false); err != nil {
+			return nil, client.responseError(&methodGetMonitorItem, err)
+		}
+		r0 = &v79
+	}
+	return r0, nil
+}
+
+// GetMonitorRun calls orka.storage.v1.Monitors.GetMonitorRun.
+func (client *Client) GetMonitorRun(ctx context.Context, namespace string, id string) (*storagev1.MonitorRun, error) {
+	wireRequest := &storagepb.GetMonitorRunRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetMonitorRunResponse
+	if err := client.invoke(ctx, &methodGetMonitorRun, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetMonitorRun(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.MonitorRun
+	if wireResponse.Run != nil {
+		var v80 storagev1.MonitorRun
+		if v80, err = fromWireMonitorRun(wireResponse.Run, false); err != nil {
+			return nil, client.responseError(&methodGetMonitorRun, err)
+		}
+		r0 = &v80
+	}
+	return r0, nil
+}
+
+// GetRepairJob calls orka.storage.v1.Monitors.GetRepairJob.
+func (client *Client) GetRepairJob(ctx context.Context, namespace string, id string) (*storagev1.RepairJob, error) {
+	wireRequest := &storagepb.GetRepairJobRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetRepairJobResponse
+	if err := client.invoke(ctx, &methodGetRepairJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetRepairJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.RepairJob
+	if wireResponse.Job != nil {
+		var v81 storagev1.RepairJob
+		if v81, err = fromWireRepairJob(wireResponse.Job, false); err != nil {
+			return nil, client.responseError(&methodGetRepairJob, err)
+		}
+		r0 = &v81
+	}
+	return r0, nil
+}
+
+// GetRepositoryMonitor calls orka.storage.v1.Monitors.GetRepositoryMonitor.
+func (client *Client) GetRepositoryMonitor(ctx context.Context, namespace string, name string) (*storagev1.RepositoryMonitorRecord, error) {
+	wireRequest := &storagepb.GetRepositoryMonitorRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	_ = err
+	var wireResponse *storagepb.GetRepositoryMonitorResponse
+	if err := client.invoke(ctx, &methodGetRepositoryMonitor, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetRepositoryMonitor(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.RepositoryMonitorRecord
+	if wireResponse.Monitor != nil {
+		var v82 storagev1.RepositoryMonitorRecord
+		if v82, err = fromWireRepositoryMonitorRecord(wireResponse.Monitor, false); err != nil {
+			return nil, client.responseError(&methodGetRepositoryMonitor, err)
+		}
+		r0 = &v82
+	}
+	return r0, nil
+}
+
+// GetReviewPublishRecord calls orka.storage.v1.Monitors.GetReviewPublishRecord.
+func (client *Client) GetReviewPublishRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewPublishRecord, error) {
+	wireRequest := &storagepb.GetReviewPublishRecordRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetReviewPublishRecordResponse
+	if err := client.invoke(ctx, &methodGetReviewPublishRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetReviewPublishRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.ReviewPublishRecord
+	if wireResponse.Record != nil {
+		var v83 storagev1.ReviewPublishRecord
+		if v83, err = fromWireReviewPublishRecord(wireResponse.Record, false); err != nil {
+			return nil, client.responseError(&methodGetReviewPublishRecord, err)
+		}
+		r0 = &v83
+	}
+	return r0, nil
+}
+
+// GetReviewRecord calls orka.storage.v1.Monitors.GetReviewRecord.
+func (client *Client) GetReviewRecord(ctx context.Context, namespace string, id string) (*storagev1.ReviewRecord, error) {
+	wireRequest := &storagepb.GetReviewRecordRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetReviewRecordResponse
+	if err := client.invoke(ctx, &methodGetReviewRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetReviewRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.ReviewRecord
+	if wireResponse.Record != nil {
+		var v84 storagev1.ReviewRecord
+		if v84, err = fromWireReviewRecord(wireResponse.Record, false); err != nil {
+			return nil, client.responseError(&methodGetReviewRecord, err)
+		}
+		r0 = &v84
+	}
+	return r0, nil
+}
+
+// GetWorkAction calls orka.storage.v1.Monitors.GetWorkAction.
+func (client *Client) GetWorkAction(ctx context.Context, namespace string, id string) (*storagev1.WorkAction, error) {
+	wireRequest := &storagepb.GetWorkActionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Id = id
+	_ = err
+	var wireResponse *storagepb.GetWorkActionResponse
+	if err := client.invoke(ctx, &methodGetWorkAction, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.GetWorkAction(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.WorkAction
+	if wireResponse.Action != nil {
+		var v85 storagev1.WorkAction
+		if v85, err = fromWireWorkAction(wireResponse.Action, false); err != nil {
+			return nil, client.responseError(&methodGetWorkAction, err)
+		}
+		r0 = &v85
+	}
+	return r0, nil
+}
+
+// ListActionRecords calls orka.storage.v1.Monitors.ListActionRecords.
+func (client *Client) ListActionRecords(ctx context.Context, filter storagev1.ActionRecordFilter) ([]storagev1.ActionRecord, string, error) {
+	wireRequest := &storagepb.ListActionRecordsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireActionRecordFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListActionRecordsResponse{}
+	if err := client.list(ctx, &methodListActionRecords, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListActionRecords(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.ActionRecord
+	if len(wireResponse.Records) > 0 {
+		r0 = make([]storagev1.ActionRecord, 0, len(wireResponse.Records))
+	}
+	for _, e86 := range wireResponse.Records {
+		g87, err := fromWireActionRecord(e86, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListActionRecords, err)
+		}
+		r0 = append(r0, g87)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListCommandEvents calls orka.storage.v1.Monitors.ListCommandEvents.
+func (client *Client) ListCommandEvents(ctx context.Context, filter storagev1.CommandEventFilter) ([]storagev1.CommandEvent, string, error) {
+	wireRequest := &storagepb.ListCommandEventsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireCommandEventFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListCommandEventsResponse{}
+	if err := client.list(ctx, &methodListCommandEvents, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListCommandEvents(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.CommandEvent
+	if len(wireResponse.Events) > 0 {
+		r0 = make([]storagev1.CommandEvent, 0, len(wireResponse.Events))
+	}
+	for _, e88 := range wireResponse.Events {
+		g89, err := fromWireCommandEvent(e88, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListCommandEvents, err)
+		}
+		r0 = append(r0, g89)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListGitHubMutationRecords calls orka.storage.v1.Monitors.ListGitHubMutationRecords.
+func (client *Client) ListGitHubMutationRecords(ctx context.Context, filter storagev1.GitHubMutationRecordFilter) ([]storagev1.GitHubMutationRecord, string, error) {
+	wireRequest := &storagepb.ListGitHubMutationRecordsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireGitHubMutationRecordFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListGitHubMutationRecordsResponse{}
+	if err := client.list(ctx, &methodListGitHubMutationRecords, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListGitHubMutationRecords(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.GitHubMutationRecord
+	if len(wireResponse.Records) > 0 {
+		r0 = make([]storagev1.GitHubMutationRecord, 0, len(wireResponse.Records))
+	}
+	for _, e90 := range wireResponse.Records {
+		g91, err := fromWireGitHubMutationRecord(e90, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListGitHubMutationRecords, err)
+		}
+		r0 = append(r0, g91)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListImplementationJobs calls orka.storage.v1.Monitors.ListImplementationJobs.
+func (client *Client) ListImplementationJobs(ctx context.Context, filter storagev1.ImplementationJobFilter) ([]storagev1.ImplementationJob, string, error) {
+	wireRequest := &storagepb.ListImplementationJobsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireImplementationJobFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListImplementationJobsResponse{}
+	if err := client.list(ctx, &methodListImplementationJobs, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListImplementationJobs(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.ImplementationJob
+	if len(wireResponse.Jobs) > 0 {
+		r0 = make([]storagev1.ImplementationJob, 0, len(wireResponse.Jobs))
+	}
+	for _, e92 := range wireResponse.Jobs {
+		g93, err := fromWireImplementationJob(e92, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListImplementationJobs, err)
+		}
+		r0 = append(r0, g93)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListMonitorEvents calls orka.storage.v1.Monitors.ListMonitorEvents.
+func (client *Client) ListMonitorEvents(ctx context.Context, filter storagev1.MonitorEventFilter) ([]storagev1.MonitorEvent, string, error) {
+	wireRequest := &storagepb.ListMonitorEventsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireMonitorEventFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListMonitorEventsResponse{}
+	if err := client.list(ctx, &methodListMonitorEvents, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListMonitorEvents(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.MonitorEvent
+	if len(wireResponse.Events) > 0 {
+		r0 = make([]storagev1.MonitorEvent, 0, len(wireResponse.Events))
+	}
+	for _, e94 := range wireResponse.Events {
+		g95, err := fromWireMonitorEvent(e94, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListMonitorEvents, err)
+		}
+		r0 = append(r0, g95)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListMonitorItems calls orka.storage.v1.Monitors.ListMonitorItems.
+func (client *Client) ListMonitorItems(ctx context.Context, filter storagev1.MonitorItemFilter) ([]storagev1.MonitorItem, string, error) {
+	wireRequest := &storagepb.ListMonitorItemsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireMonitorItemFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListMonitorItemsResponse{}
+	if err := client.list(ctx, &methodListMonitorItems, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListMonitorItems(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.MonitorItem
+	if len(wireResponse.Items) > 0 {
+		r0 = make([]storagev1.MonitorItem, 0, len(wireResponse.Items))
+	}
+	for _, e96 := range wireResponse.Items {
+		g97, err := fromWireMonitorItem(e96, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListMonitorItems, err)
+		}
+		r0 = append(r0, g97)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListMonitorRuns calls orka.storage.v1.Monitors.ListMonitorRuns.
+func (client *Client) ListMonitorRuns(ctx context.Context, filter storagev1.MonitorRunFilter) ([]storagev1.MonitorRun, string, error) {
+	wireRequest := &storagepb.ListMonitorRunsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireMonitorRunFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListMonitorRunsResponse{}
+	if err := client.list(ctx, &methodListMonitorRuns, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListMonitorRuns(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.MonitorRun
+	if len(wireResponse.Runs) > 0 {
+		r0 = make([]storagev1.MonitorRun, 0, len(wireResponse.Runs))
+	}
+	for _, e98 := range wireResponse.Runs {
+		g99, err := fromWireMonitorRun(e98, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListMonitorRuns, err)
+		}
+		r0 = append(r0, g99)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListRepairJobs calls orka.storage.v1.Monitors.ListRepairJobs.
+func (client *Client) ListRepairJobs(ctx context.Context, filter storagev1.RepairJobFilter) ([]storagev1.RepairJob, string, error) {
+	wireRequest := &storagepb.ListRepairJobsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireRepairJobFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListRepairJobsResponse{}
+	if err := client.list(ctx, &methodListRepairJobs, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListRepairJobs(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.RepairJob
+	if len(wireResponse.Jobs) > 0 {
+		r0 = make([]storagev1.RepairJob, 0, len(wireResponse.Jobs))
+	}
+	for _, e100 := range wireResponse.Jobs {
+		g101, err := fromWireRepairJob(e100, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListRepairJobs, err)
+		}
+		r0 = append(r0, g101)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListReviewPublishRecords calls orka.storage.v1.Monitors.ListReviewPublishRecords.
+func (client *Client) ListReviewPublishRecords(ctx context.Context, filter storagev1.ReviewPublishRecordFilter) ([]storagev1.ReviewPublishRecord, string, error) {
+	wireRequest := &storagepb.ListReviewPublishRecordsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireReviewPublishRecordFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListReviewPublishRecordsResponse{}
+	if err := client.list(ctx, &methodListReviewPublishRecords, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListReviewPublishRecords(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.ReviewPublishRecord
+	if len(wireResponse.Records) > 0 {
+		r0 = make([]storagev1.ReviewPublishRecord, 0, len(wireResponse.Records))
+	}
+	for _, e102 := range wireResponse.Records {
+		g103, err := fromWireReviewPublishRecord(e102, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListReviewPublishRecords, err)
+		}
+		r0 = append(r0, g103)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListReviewRecords calls orka.storage.v1.Monitors.ListReviewRecords.
+func (client *Client) ListReviewRecords(ctx context.Context, filter storagev1.ReviewRecordFilter) ([]storagev1.ReviewRecord, string, error) {
+	wireRequest := &storagepb.ListReviewRecordsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireReviewRecordFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListReviewRecordsResponse{}
+	if err := client.list(ctx, &methodListReviewRecords, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListReviewRecords(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.ReviewRecord
+	if len(wireResponse.Records) > 0 {
+		r0 = make([]storagev1.ReviewRecord, 0, len(wireResponse.Records))
+	}
+	for _, e104 := range wireResponse.Records {
+		g105, err := fromWireReviewRecord(e104, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListReviewRecords, err)
+		}
+		r0 = append(r0, g105)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// ListWorkActions calls orka.storage.v1.Monitors.ListWorkActions.
+func (client *Client) ListWorkActions(ctx context.Context, filter storagev1.WorkActionFilter) ([]storagev1.WorkAction, string, error) {
+	wireRequest := &storagepb.ListWorkActionsRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireWorkActionFilter(filter); err != nil {
+		return nil, "", err
+	}
+	_ = err
+	wireResponse := &storagepb.ListWorkActionsResponse{}
+	if err := client.list(ctx, &methodListWorkActions, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.monitors.ListWorkActions(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, "", err
+	}
+	var r0 []storagev1.WorkAction
+	if len(wireResponse.Actions) > 0 {
+		r0 = make([]storagev1.WorkAction, 0, len(wireResponse.Actions))
+	}
+	for _, e106 := range wireResponse.Actions {
+		g107, err := fromWireWorkAction(e106, false)
+		if err != nil {
+			return nil, "", client.responseError(&methodListWorkActions, err)
+		}
+		r0 = append(r0, g107)
+	}
+	var r1 string
+	r1 = wireResponse.NextCursor
+	return r0, r1, nil
+}
+
+// MarkWorkActionRetryPending calls orka.storage.v1.Monitors.MarkWorkActionRetryPending.
+func (client *Client) MarkWorkActionRetryPending(ctx context.Context, request storagev1.MarkWorkActionRetryPendingRequest) (bool, error) {
+	wireRequest, err := toWireMarkWorkActionRetryPendingRequest(request)
+	if err != nil {
+		return false, err
+	}
+	_ = err
+	var wireResponse *storagepb.MarkWorkActionRetryPendingResponse
+	if err := client.invoke(ctx, &methodMarkWorkActionRetryPending, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.MarkWorkActionRetryPending(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Parked
+	return r0, nil
+}
+
+// UpdateActionRecord calls orka.storage.v1.Monitors.UpdateActionRecord.
+func (client *Client) UpdateActionRecord(ctx context.Context, record *storagev1.ActionRecord) error {
+	wireRequest := &storagepb.UpdateActionRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireActionRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateActionRecordResponse
+	if err := client.invoke(ctx, &methodUpdateActionRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateActionRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodUpdateActionRecord, err)
+		}
+		written108, err := fromWireActionRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodUpdateActionRecord, err)
+		}
+		*record = written108
+	}
+	return nil
+}
+
+// UpdateCommandEvent calls orka.storage.v1.Monitors.UpdateCommandEvent.
+func (client *Client) UpdateCommandEvent(ctx context.Context, event *storagev1.CommandEvent) error {
+	wireRequest := &storagepb.UpdateCommandEventRequest{}
+	var err error
+	if event != nil {
+		if wireRequest.Event, err = toWireCommandEvent(*event); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateCommandEventResponse
+	if err := client.invoke(ctx, &methodUpdateCommandEvent, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateCommandEvent(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if event != nil {
+		if wireResponse.Event == nil {
+			err = missingWriteBack("event")
+			return client.responseError(&methodUpdateCommandEvent, err)
+		}
+		written109, err := fromWireCommandEvent(wireResponse.Event, false)
+		if err != nil {
+			return client.responseError(&methodUpdateCommandEvent, err)
+		}
+		*event = written109
+	}
+	return nil
+}
+
+// UpdateGitHubMutationRecord calls orka.storage.v1.Monitors.UpdateGitHubMutationRecord.
+func (client *Client) UpdateGitHubMutationRecord(ctx context.Context, record *storagev1.GitHubMutationRecord) error {
+	wireRequest := &storagepb.UpdateGitHubMutationRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireGitHubMutationRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateGitHubMutationRecordResponse
+	if err := client.invoke(ctx, &methodUpdateGitHubMutationRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateGitHubMutationRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodUpdateGitHubMutationRecord, err)
+		}
+		written110, err := fromWireGitHubMutationRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodUpdateGitHubMutationRecord, err)
+		}
+		*record = written110
+	}
+	return nil
+}
+
+// UpdateImplementationJob calls orka.storage.v1.Monitors.UpdateImplementationJob.
+func (client *Client) UpdateImplementationJob(ctx context.Context, job *storagev1.ImplementationJob) error {
+	wireRequest := &storagepb.UpdateImplementationJobRequest{}
+	var err error
+	if job != nil {
+		if wireRequest.Job, err = toWireImplementationJob(*job); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateImplementationJobResponse
+	if err := client.invoke(ctx, &methodUpdateImplementationJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateImplementationJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if job != nil {
+		if wireResponse.Job == nil {
+			err = missingWriteBack("job")
+			return client.responseError(&methodUpdateImplementationJob, err)
+		}
+		written111, err := fromWireImplementationJob(wireResponse.Job, false)
+		if err != nil {
+			return client.responseError(&methodUpdateImplementationJob, err)
+		}
+		*job = written111
+	}
+	return nil
+}
+
+// UpdateMonitorRun calls orka.storage.v1.Monitors.UpdateMonitorRun.
+func (client *Client) UpdateMonitorRun(ctx context.Context, run *storagev1.MonitorRun) error {
+	wireRequest := &storagepb.UpdateMonitorRunRequest{}
+	var err error
+	if run != nil {
+		if wireRequest.Run, err = toWireMonitorRun(*run); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateMonitorRunResponse
+	if err := client.invoke(ctx, &methodUpdateMonitorRun, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateMonitorRun(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if run != nil {
+		if wireResponse.Run == nil {
+			err = missingWriteBack("run")
+			return client.responseError(&methodUpdateMonitorRun, err)
+		}
+		written112, err := fromWireMonitorRun(wireResponse.Run, false)
+		if err != nil {
+			return client.responseError(&methodUpdateMonitorRun, err)
+		}
+		*run = written112
+	}
+	return nil
+}
+
+// UpdateRepairJob calls orka.storage.v1.Monitors.UpdateRepairJob.
+func (client *Client) UpdateRepairJob(ctx context.Context, job *storagev1.RepairJob) error {
+	wireRequest := &storagepb.UpdateRepairJobRequest{}
+	var err error
+	if job != nil {
+		if wireRequest.Job, err = toWireRepairJob(*job); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateRepairJobResponse
+	if err := client.invoke(ctx, &methodUpdateRepairJob, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateRepairJob(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if job != nil {
+		if wireResponse.Job == nil {
+			err = missingWriteBack("job")
+			return client.responseError(&methodUpdateRepairJob, err)
+		}
+		written113, err := fromWireRepairJob(wireResponse.Job, false)
+		if err != nil {
+			return client.responseError(&methodUpdateRepairJob, err)
+		}
+		*job = written113
+	}
+	return nil
+}
+
+// UpdateReviewPublishRecord calls orka.storage.v1.Monitors.UpdateReviewPublishRecord.
+func (client *Client) UpdateReviewPublishRecord(ctx context.Context, record *storagev1.ReviewPublishRecord) error {
+	wireRequest := &storagepb.UpdateReviewPublishRecordRequest{}
+	var err error
+	if record != nil {
+		if wireRequest.Record, err = toWireReviewPublishRecord(*record); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateReviewPublishRecordResponse
+	if err := client.invoke(ctx, &methodUpdateReviewPublishRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateReviewPublishRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if record != nil {
+		if wireResponse.Record == nil {
+			err = missingWriteBack("record")
+			return client.responseError(&methodUpdateReviewPublishRecord, err)
+		}
+		written114, err := fromWireReviewPublishRecord(wireResponse.Record, false)
+		if err != nil {
+			return client.responseError(&methodUpdateReviewPublishRecord, err)
+		}
+		*record = written114
+	}
+	return nil
+}
+
+// UpdateWorkAction calls orka.storage.v1.Monitors.UpdateWorkAction.
+func (client *Client) UpdateWorkAction(ctx context.Context, action *storagev1.WorkAction) error {
+	wireRequest := &storagepb.UpdateWorkActionRequest{}
+	var err error
+	if action != nil {
+		if wireRequest.Action, err = toWireWorkAction(*action); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpdateWorkActionResponse
+	if err := client.invoke(ctx, &methodUpdateWorkAction, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpdateWorkAction(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if action != nil {
+		if wireResponse.Action == nil {
+			err = missingWriteBack("action")
+			return client.responseError(&methodUpdateWorkAction, err)
+		}
+		written115, err := fromWireWorkAction(wireResponse.Action, false)
+		if err != nil {
+			return client.responseError(&methodUpdateWorkAction, err)
+		}
+		*action = written115
+	}
+	return nil
+}
+
+// UpsertMonitorItem calls orka.storage.v1.Monitors.UpsertMonitorItem.
+func (client *Client) UpsertMonitorItem(ctx context.Context, item *storagev1.MonitorItem) error {
+	wireRequest := &storagepb.UpsertMonitorItemRequest{}
+	var err error
+	if item != nil {
+		if wireRequest.Item, err = toWireMonitorItem(*item); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpsertMonitorItemResponse
+	if err := client.invoke(ctx, &methodUpsertMonitorItem, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpsertMonitorItem(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if item != nil {
+		if wireResponse.Item == nil {
+			err = missingWriteBack("item")
+			return client.responseError(&methodUpsertMonitorItem, err)
+		}
+		written116, err := fromWireMonitorItem(wireResponse.Item, false)
+		if err != nil {
+			return client.responseError(&methodUpsertMonitorItem, err)
+		}
+		*item = written116
+	}
+	return nil
+}
+
+// UpsertRepositoryMonitor calls orka.storage.v1.Monitors.UpsertRepositoryMonitor.
+func (client *Client) UpsertRepositoryMonitor(ctx context.Context, monitor *storagev1.RepositoryMonitorRecord) error {
+	wireRequest := &storagepb.UpsertRepositoryMonitorRequest{}
+	var err error
+	if monitor != nil {
+		if wireRequest.Monitor, err = toWireRepositoryMonitorRecord(*monitor); err != nil {
+			return err
+		}
+	}
+	_ = err
+	var wireResponse *storagepb.UpsertRepositoryMonitorResponse
+	if err := client.invoke(ctx, &methodUpsertRepositoryMonitor, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.monitors.UpsertRepositoryMonitor(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if monitor != nil {
+		if wireResponse.Monitor == nil {
+			err = missingWriteBack("monitor")
+			return client.responseError(&methodUpsertRepositoryMonitor, err)
+		}
+		written117, err := fromWireRepositoryMonitorRecord(wireResponse.Monitor, false)
+		if err != nil {
+			return client.responseError(&methodUpsertRepositoryMonitor, err)
+		}
+		*monitor = written117
 	}
 	return nil
 }
@@ -643,6 +3912,10 @@ func (client *Client) AdvanceControllerEpoch(ctx context.Context, request storag
 		return storagev1.ControllerEpochMirrorState{}, err
 	}
 	var r0 storagev1.ControllerEpochMirrorState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodAdvanceControllerEpoch, err)
+	}
 	if r0, err = fromWireControllerEpochMirrorState(wireResponse.State, false); err != nil {
 		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodAdvanceControllerEpoch, err)
 	}
@@ -663,6 +3936,10 @@ func (client *Client) AdvanceWriteWatermark(ctx context.Context) (storagev1.Writ
 		return storagev1.WriteWatermark{}, err
 	}
 	var r0 storagev1.WriteWatermark
+	if wireResponse.Watermark == nil {
+		err = missingResult("watermark")
+		return storagev1.WriteWatermark{}, client.responseError(&methodAdvanceWriteWatermark, err)
+	}
 	if r0, err = fromWireWriteWatermark(wireResponse.Watermark, false); err != nil {
 		return storagev1.WriteWatermark{}, client.responseError(&methodAdvanceWriteWatermark, err)
 	}
@@ -685,6 +3962,10 @@ func (client *Client) BindDataset(ctx context.Context, request storagev1.BindDat
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodBindDataset, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodBindDataset, err)
 	}
@@ -723,6 +4004,10 @@ func (client *Client) DetachDatasetBinding(ctx context.Context, request storagev
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodDetachDatasetBinding, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodDetachDatasetBinding, err)
 	}
@@ -744,6 +4029,10 @@ func (client *Client) GetControllerEpochMirror(ctx context.Context, name string)
 		return storagev1.ControllerEpochMirrorState{}, err
 	}
 	var r0 storagev1.ControllerEpochMirrorState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodGetControllerEpochMirror, err)
+	}
 	if r0, err = fromWireControllerEpochMirrorState(wireResponse.State, false); err != nil {
 		return storagev1.ControllerEpochMirrorState{}, client.responseError(&methodGetControllerEpochMirror, err)
 	}
@@ -765,6 +4054,10 @@ func (client *Client) GetDatasetBinding(ctx context.Context, datasetID string) (
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodGetDatasetBinding, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodGetDatasetBinding, err)
 	}
@@ -785,6 +4078,10 @@ func (client *Client) GetWriteWatermark(ctx context.Context) (storagev1.WriteWat
 		return storagev1.WriteWatermark{}, err
 	}
 	var r0 storagev1.WriteWatermark
+	if wireResponse.Watermark == nil {
+		err = missingResult("watermark")
+		return storagev1.WriteWatermark{}, client.responseError(&methodGetWriteWatermark, err)
+	}
 	if r0, err = fromWireWriteWatermark(wireResponse.Watermark, false); err != nil {
 		return storagev1.WriteWatermark{}, client.responseError(&methodGetWriteWatermark, err)
 	}
@@ -828,6 +4125,10 @@ func (client *Client) ResolveOperation(ctx context.Context, request storagev1.Re
 		return storagev1.OperationOutcome{}, err
 	}
 	var r0 storagev1.OperationOutcome
+	if wireResponse.Outcome == nil {
+		err = missingResult("outcome")
+		return storagev1.OperationOutcome{}, client.responseError(&methodResolveOperation, err)
+	}
 	if r0, err = fromWireOperationOutcome(wireResponse.Outcome, false); err != nil {
 		return storagev1.OperationOutcome{}, client.responseError(&methodResolveOperation, err)
 	}
@@ -851,6 +4152,10 @@ func (client *Client) UpdateBindingKeyFingerprint(ctx context.Context, request s
 		return storagev1.DatasetBinding{}, err
 	}
 	var r0 storagev1.DatasetBinding
+	if wireResponse.Binding == nil {
+		err = missingResult("binding")
+		return storagev1.DatasetBinding{}, client.responseError(&methodUpdateBindingKeyFingerprint, err)
+	}
 	if r0, err = fromWireDatasetBinding(wireResponse.Binding, false); err != nil {
 		return storagev1.DatasetBinding{}, client.responseError(&methodUpdateBindingKeyFingerprint, err)
 	}
@@ -906,11 +4211,11 @@ func (client *Client) GetPlan(ctx context.Context, namespace string, taskName st
 	}
 	var r0 *storagev1.PlanState
 	if wireResponse.Plan != nil {
-		var v20 storagev1.PlanState
-		if v20, err = fromWirePlanState(wireResponse.Plan, false); err != nil {
+		var v118 storagev1.PlanState
+		if v118, err = fromWirePlanState(wireResponse.Plan, false); err != nil {
 			return nil, client.responseError(&methodGetPlan, err)
 		}
-		r0 = &v20
+		r0 = &v118
 	}
 	return r0, nil
 }
@@ -929,11 +4234,11 @@ func (client *Client) GetPromptResultReceipt(ctx context.Context, attemptID stri
 	}
 	var r0 *storagev1.PromptResultReceipt
 	if wireResponse.Receipt != nil {
-		var v21 storagev1.PromptResultReceipt
-		if v21, err = fromWirePromptResultReceipt(wireResponse.Receipt, false); err != nil {
+		var v119 storagev1.PromptResultReceipt
+		if v119, err = fromWirePromptResultReceipt(wireResponse.Receipt, false); err != nil {
 			return nil, client.responseError(&methodGetPromptResultReceipt, err)
 		}
-		r0 = &v21
+		r0 = &v119
 	}
 	return r0, nil
 }
@@ -1014,13 +4319,1030 @@ func (client *Client) SaveResult(ctx context.Context, namespace string, taskName
 	return nil
 }
 
+// AcquireChatTurn calls orka.storage.v1.Sessions.AcquireChatTurn.
+func (client *Client) AcquireChatTurn(ctx context.Context, request storagev1.AcquireChatTurnRequest) (bool, error) {
+	wireRequest, err := toWireAcquireChatTurnRequest(request)
+	if err != nil {
+		return false, err
+	}
+	_ = err
+	var wireResponse *storagepb.AcquireChatTurnResponse
+	if err := client.invoke(ctx, &methodAcquireChatTurn, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.AcquireChatTurn(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Created
+	return r0, nil
+}
+
+// AcquireLock calls orka.storage.v1.Sessions.AcquireLock.
+func (client *Client) AcquireLock(ctx context.Context, namespace string, name string, taskName string, taskUID string, now time.Time) error {
+	wireRequest := &storagepb.AcquireLockRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	if wireRequest.Now, err = timeToWire(now, "AcquireLock.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodAcquireLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.AcquireLock(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ActivateSessionTurnProjection calls orka.storage.v1.Sessions.ActivateSessionTurnProjection.
+func (client *Client) ActivateSessionTurnProjection(ctx context.Context, request storagev1.ActivateSessionTurnProjectionRequest) (*storagev1.OutboxProjection, error) {
+	wireRequest, err := toWireActivateSessionTurnProjectionRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.ActivateSessionTurnProjectionResponse
+	if err := client.invoke(ctx, &methodActivateSessionTurnProjection, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.ActivateSessionTurnProjection(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	if wireResponse.Projection != nil {
+		var v120 storagev1.OutboxProjection
+		if v120, err = fromWireOutboxProjection(wireResponse.Projection, false); err != nil {
+			return nil, client.responseError(&methodActivateSessionTurnProjection, err)
+		}
+		r0 = &v120
+	}
+	return r0, nil
+}
+
+// AppendMessages calls orka.storage.v1.Sessions.AppendMessages.
+func (client *Client) AppendMessages(ctx context.Context, namespace string, name string, messages []storagev1.SessionMessage) error {
+	wireRequest := &storagepb.AppendMessagesRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	for _, e121 := range messages {
+		w122, err := toWireSessionMessage(e121)
+		if err != nil {
+			return err
+		}
+		wireRequest.Messages = append(wireRequest.Messages, w122)
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodAppendMessages, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.AppendMessages(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// AppendMessagesWithLock calls orka.storage.v1.Sessions.AppendMessagesWithLock.
+func (client *Client) AppendMessagesWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, messages []storagev1.SessionMessage) error {
+	wireRequest := &storagepb.AppendMessagesWithLockRequest{}
+	var err error
+	if wireRequest.Owner, err = toWireSessionOwnerWrite(owner); err != nil {
+		return err
+	}
+	for _, e123 := range messages {
+		w124, err := toWireSessionMessage(e123)
+		if err != nil {
+			return err
+		}
+		wireRequest.Messages = append(wireRequest.Messages, w124)
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodAppendMessagesWithLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.AppendMessagesWithLock(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CommitSealedSessionTurnFinalization calls orka.storage.v1.Sessions.CommitSealedSessionTurnFinalization.
+func (client *Client) CommitSealedSessionTurnFinalization(ctx context.Context, finalization storagev1.SealedSessionTurnFinalization) (*storagev1.SessionTurn, error) {
+	wireRequest := &storagepb.CommitSealedSessionTurnFinalizationRequest{}
+	var err error
+	if wireRequest.Finalization, err = toWireSealedSessionTurnFinalization(finalization); err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.CommitSealedSessionTurnFinalizationResponse{}
+	if err := client.upload(ctx, &methodCommitSealedSessionTurnFinalization, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.CommitSealedSessionTurnFinalization(ctx, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurn
+	if wireResponse.Turn != nil {
+		var v125 storagev1.SessionTurn
+		if v125, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+			return nil, client.responseError(&methodCommitSealedSessionTurnFinalization, err)
+		}
+		r0 = &v125
+	}
+	return r0, nil
+}
+
+// CommitSessionTurn calls orka.storage.v1.Sessions.CommitSessionTurn.
+func (client *Client) CommitSessionTurn(ctx context.Context, request storagev1.CommitSessionTurnRequest) error {
+	wireRequest, err := toWireCommitSessionTurnRequest(request)
+	if err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodCommitSessionTurn, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.CommitSessionTurn(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CreateSession calls orka.storage.v1.Sessions.CreateSession.
+func (client *Client) CreateSession(ctx context.Context, session *storagev1.SessionRecord) error {
+	wireRequest := &storagepb.CreateSessionRequest{}
+	var err error
+	if session != nil {
+		if wireRequest.Session, err = toWireSessionRecord(*session); err != nil {
+			return err
+		}
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodCreateSession, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.CreateSession(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CreateSessionTurnRecord calls orka.storage.v1.Sessions.CreateSessionTurnRecord.
+func (client *Client) CreateSessionTurnRecord(ctx context.Context, request storagev1.CreateSessionTurnRecordRequest) (*storagev1.SessionTurn, error) {
+	wireRequest, err := toWireCreateSessionTurnRecordRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.CreateSessionTurnRecordResponse
+	if err := client.invoke(ctx, &methodCreateSessionTurnRecord, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.CreateSessionTurnRecord(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurn
+	if wireResponse.Turn != nil {
+		var v126 storagev1.SessionTurn
+		if v126, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+			return nil, client.responseError(&methodCreateSessionTurnRecord, err)
+		}
+		r0 = &v126
+	}
+	return r0, nil
+}
+
+// DeleteSession calls orka.storage.v1.Sessions.DeleteSession.
+func (client *Client) DeleteSession(ctx context.Context, namespace string, name string, now time.Time) error {
+	wireRequest := &storagepb.DeleteSessionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	if wireRequest.Now, err = timeToWire(now, "DeleteSession.now"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodDeleteSession, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.DeleteSession(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnsureSessionSoulWithLock calls orka.storage.v1.Sessions.EnsureSessionSoulWithLock.
+func (client *Client) EnsureSessionSoulWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, digest string) error {
+	wireRequest := &storagepb.EnsureSessionSoulWithLockRequest{}
+	var err error
+	if wireRequest.Owner, err = toWireSessionOwnerWrite(owner); err != nil {
+		return err
+	}
+	wireRequest.Digest = digest
+	_ = err
+	if err := client.invoke(ctx, &methodEnsureSessionSoulWithLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.EnsureSessionSoulWithLock(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// GetSealedNativeSession calls orka.storage.v1.Sessions.GetSealedNativeSession.
+func (client *Client) GetSealedNativeSession(ctx context.Context, namespace string, sessionName string, sessionUID string) (*storagev1.SealedNativeSession, error) {
+	wireRequest := &storagepb.GetSealedNativeSessionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	wireRequest.SessionUid = sessionUID
+	_ = err
+	wireResponse := &storagepb.GetSealedNativeSessionResponse{}
+	if err := client.download(ctx, &methodGetSealedNativeSession, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.GetSealedNativeSession(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SealedNativeSession
+	if wireResponse.Session != nil {
+		var v127 storagev1.SealedNativeSession
+		if v127, err = fromWireSealedNativeSession(wireResponse.Session, false); err != nil {
+			return nil, client.responseError(&methodGetSealedNativeSession, err)
+		}
+		r0 = &v127
+	}
+	return r0, nil
+}
+
+// GetSession calls orka.storage.v1.Sessions.GetSession.
+func (client *Client) GetSession(ctx context.Context, namespace string, name string) (*storagev1.SessionRecord, error) {
+	wireRequest := &storagepb.GetSessionRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	_ = err
+	wireResponse := &storagepb.GetSessionResponse{}
+	if err := client.list(ctx, &methodGetSession, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.sessions.GetSession(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionRecord
+	if wireResponse.Session != nil {
+		var v128 storagev1.SessionRecord
+		if v128, err = fromWireSessionRecord(wireResponse.Session, false); err != nil {
+			return nil, client.responseError(&methodGetSession, err)
+		}
+		r0 = &v128
+	}
+	return r0, nil
+}
+
+// GetSessionCreatedAt calls orka.storage.v1.Sessions.GetSessionCreatedAt.
+func (client *Client) GetSessionCreatedAt(ctx context.Context, namespace string, name string) (time.Time, error) {
+	wireRequest := &storagepb.GetSessionCreatedAtRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	_ = err
+	var wireResponse *storagepb.GetSessionCreatedAtResponse
+	if err := client.invoke(ctx, &methodGetSessionCreatedAt, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.GetSessionCreatedAt(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return time.Time{}, err
+	}
+	var r0 time.Time
+	if r0, err = timeFromWire(wireResponse.CreatedAt, "GetSessionCreatedAt result"); err != nil {
+		return time.Time{}, client.responseError(&methodGetSessionCreatedAt, err)
+	}
+	return r0, nil
+}
+
+// GetSessionLineage calls orka.storage.v1.Sessions.GetSessionLineage.
+func (client *Client) GetSessionLineage(ctx context.Context, namespace string, sessionName string) (*storagev1.SessionLineage, error) {
+	wireRequest := &storagepb.GetSessionLineageRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	var wireResponse *storagepb.GetSessionLineageResponse
+	if err := client.invoke(ctx, &methodGetSessionLineage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.GetSessionLineage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionLineage
+	if wireResponse.Lineage != nil {
+		var v129 storagev1.SessionLineage
+		if v129, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
+			return nil, client.responseError(&methodGetSessionLineage, err)
+		}
+		r0 = &v129
+	}
+	return r0, nil
+}
+
+// GetSessionTurn calls orka.storage.v1.Sessions.GetSessionTurn.
+func (client *Client) GetSessionTurn(ctx context.Context, turnID string) (*storagev1.SessionTurn, error) {
+	wireRequest := &storagepb.GetSessionTurnRequest{}
+	var err error
+	wireRequest.TurnId = turnID
+	_ = err
+	var wireResponse *storagepb.GetSessionTurnResponse
+	if err := client.invoke(ctx, &methodGetSessionTurn, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.GetSessionTurn(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurn
+	if wireResponse.Turn != nil {
+		var v130 storagev1.SessionTurn
+		if v130, err = fromWireSessionTurn(wireResponse.Turn, false); err != nil {
+			return nil, client.responseError(&methodGetSessionTurn, err)
+		}
+		r0 = &v130
+	}
+	return r0, nil
+}
+
+// GetSessionType calls orka.storage.v1.Sessions.GetSessionType.
+func (client *Client) GetSessionType(ctx context.Context, namespace string, name string) (string, error) {
+	wireRequest := &storagepb.GetSessionTypeRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	_ = err
+	var wireResponse *storagepb.GetSessionTypeResponse
+	if err := client.invoke(ctx, &methodGetSessionType, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.GetSessionType(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return "", err
+	}
+	var r0 string
+	r0 = wireResponse.SessionType
+	return r0, nil
+}
+
+// IsLocked calls orka.storage.v1.Sessions.IsLocked.
+func (client *Client) IsLocked(ctx context.Context, namespace string, name string, currentTask string, currentTaskUID string, now time.Time) (bool, error) {
+	wireRequest := &storagepb.IsLockedRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.CurrentTask = currentTask
+	wireRequest.CurrentTaskUid = currentTaskUID
+	if wireRequest.Now, err = timeToWire(now, "IsLocked.now"); err != nil {
+		return false, err
+	}
+	_ = err
+	var wireResponse *storagepb.IsLockedResponse
+	if err := client.invoke(ctx, &methodIsLocked, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.IsLocked(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return false, err
+	}
+	var r0 bool
+	r0 = wireResponse.Locked
+	return r0, nil
+}
+
+// ListSealedNativeSessions calls orka.storage.v1.Sessions.ListSealedNativeSessions.
+func (client *Client) ListSealedNativeSessions(ctx context.Context, cursor string, limit int) (*storagev1.SealedNativeSessionPage, error) {
+	wireRequest := &storagepb.ListSealedNativeSessionsRequest{}
+	var err error
+	wireRequest.Cursor = cursor
+	wireRequest.Limit = int64(limit)
+	_ = err
+	wireResponse := &storagepb.ListSealedNativeSessionsResponse{}
+	if err := client.list(ctx, &methodListSealedNativeSessions, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.ListSealedNativeSessions(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SealedNativeSessionPage
+	if wireResponse.Page != nil {
+		var v131 storagev1.SealedNativeSessionPage
+		if v131, err = fromWireSealedNativeSessionPage(wireResponse.Page, false); err != nil {
+			return nil, client.responseError(&methodListSealedNativeSessions, err)
+		}
+		r0 = &v131
+	}
+	return r0, nil
+}
+
+// ListSessions calls orka.storage.v1.Sessions.ListSessions.
+func (client *Client) ListSessions(ctx context.Context, namespace string) ([]storagev1.SessionMetadata, error) {
+	wireRequest := &storagepb.ListSessionsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	_ = err
+	wireResponse := &storagepb.ListSessionsResponse{}
+	if err := client.list(ctx, &methodListSessions, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.sessions.ListSessions(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.SessionMetadata
+	if len(wireResponse.Sessions) > 0 {
+		r0 = make([]storagev1.SessionMetadata, 0, len(wireResponse.Sessions))
+	}
+	for _, e132 := range wireResponse.Sessions {
+		g133, err := fromWireSessionMetadata(e132, false)
+		if err != nil {
+			return nil, client.responseError(&methodListSessions, err)
+		}
+		r0 = append(r0, g133)
+	}
+	return r0, nil
+}
+
+// ListSessionsPage calls orka.storage.v1.Sessions.ListSessionsPage.
+func (client *Client) ListSessionsPage(ctx context.Context, namespace string, after *storagev1.SessionPageCursor, limit int, excludeType string) ([]storagev1.SessionMetadata, bool, error) {
+	wireRequest := &storagepb.ListSessionsPageRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	if after != nil {
+		if wireRequest.After, err = toWireSessionPageCursor(*after); err != nil {
+			return nil, false, err
+		}
+	}
+	wireRequest.Limit = int64(limit)
+	wireRequest.ExcludeType = excludeType
+	_ = err
+	var wireResponse *storagepb.ListSessionsPageResponse
+	if err := client.invoke(ctx, &methodListSessionsPage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.ListSessionsPage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, false, err
+	}
+	var r0 []storagev1.SessionMetadata
+	if len(wireResponse.Items) > 0 {
+		r0 = make([]storagev1.SessionMetadata, 0, len(wireResponse.Items))
+	}
+	for _, e134 := range wireResponse.Items {
+		g135, err := fromWireSessionMetadata(e134, false)
+		if err != nil {
+			return nil, false, client.responseError(&methodListSessionsPage, err)
+		}
+		r0 = append(r0, g135)
+	}
+	var r1 bool
+	r1 = wireResponse.More
+	return r0, r1, nil
+}
+
+// LoadTranscript calls orka.storage.v1.Sessions.LoadTranscript.
+func (client *Client) LoadTranscript(ctx context.Context, namespace string, name string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	wireRequest := &storagepb.LoadTranscriptRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.MaxMessages = int64(maxMessages)
+	_ = err
+	wireResponse := &storagepb.LoadTranscriptResponse{}
+	if err := client.list(ctx, &methodLoadTranscript, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.sessions.LoadTranscript(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.SessionMessage
+	if len(wireResponse.Messages) > 0 {
+		r0 = make([]storagev1.SessionMessage, 0, len(wireResponse.Messages))
+	}
+	for _, e136 := range wireResponse.Messages {
+		g137, err := fromWireSessionMessage(e136, false)
+		if err != nil {
+			return nil, client.responseError(&methodLoadTranscript, err)
+		}
+		r0 = append(r0, g137)
+	}
+	return r0, nil
+}
+
+// LoadTranscriptThrough calls orka.storage.v1.Sessions.LoadTranscriptThrough.
+func (client *Client) LoadTranscriptThrough(ctx context.Context, namespace string, name string, throughMessageID string, maxMessages int) ([]storagev1.SessionMessage, error) {
+	wireRequest := &storagepb.LoadTranscriptThroughRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.ThroughMessageId = throughMessageID
+	wireRequest.MaxMessages = int64(maxMessages)
+	_ = err
+	wireResponse := &storagepb.LoadTranscriptThroughResponse{}
+	if err := client.list(ctx, &methodLoadTranscriptThrough, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.sessions.LoadTranscriptThrough(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.SessionMessage
+	if len(wireResponse.Messages) > 0 {
+		r0 = make([]storagev1.SessionMessage, 0, len(wireResponse.Messages))
+	}
+	for _, e138 := range wireResponse.Messages {
+		g139, err := fromWireSessionMessage(e138, false)
+		if err != nil {
+			return nil, client.responseError(&methodLoadTranscriptThrough, err)
+		}
+		r0 = append(r0, g139)
+	}
+	return r0, nil
+}
+
+// ProjectSessionLineage calls orka.storage.v1.Sessions.ProjectSessionLineage.
+func (client *Client) ProjectSessionLineage(ctx context.Context, lineage storagev1.SessionLineage) (*storagev1.SessionLineage, error) {
+	wireRequest := &storagepb.ProjectSessionLineageRequest{}
+	var err error
+	if wireRequest.Lineage, err = toWireSessionLineage(lineage); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.ProjectSessionLineageResponse
+	if err := client.invoke(ctx, &methodProjectSessionLineage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.ProjectSessionLineage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionLineage
+	if wireResponse.Lineage != nil {
+		var v140 storagev1.SessionLineage
+		if v140, err = fromWireSessionLineage(wireResponse.Lineage, false); err != nil {
+			return nil, client.responseError(&methodProjectSessionLineage, err)
+		}
+		r0 = &v140
+	}
+	return r0, nil
+}
+
+// ReadSessionSoul calls orka.storage.v1.Sessions.ReadSessionSoul.
+func (client *Client) ReadSessionSoul(ctx context.Context, namespace string, name string, taskName string, taskUID string) (storagev1.SessionSoulState, error) {
+	wireRequest := &storagepb.ReadSessionSoulRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	var wireResponse *storagepb.ReadSessionSoulResponse
+	if err := client.invoke(ctx, &methodReadSessionSoul, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.ReadSessionSoul(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return storagev1.SessionSoulState{}, err
+	}
+	var r0 storagev1.SessionSoulState
+	if wireResponse.State == nil {
+		err = missingResult("state")
+		return storagev1.SessionSoulState{}, client.responseError(&methodReadSessionSoul, err)
+	}
+	if r0, err = fromWireSessionSoulState(wireResponse.State, false); err != nil {
+		return storagev1.SessionSoulState{}, client.responseError(&methodReadSessionSoul, err)
+	}
+	return r0, nil
+}
+
+// ReadSessionTurnFinalizationBasis calls orka.storage.v1.Sessions.ReadSessionTurnFinalizationBasis.
+func (client *Client) ReadSessionTurnFinalizationBasis(ctx context.Context, turnID string, namespace string, sessionName string) (*storagev1.SessionTurnFinalizationBasis, error) {
+	wireRequest := &storagepb.ReadSessionTurnFinalizationBasisRequest{}
+	var err error
+	wireRequest.TurnId = turnID
+	wireRequest.Namespace = namespace
+	wireRequest.SessionName = sessionName
+	_ = err
+	wireResponse := &storagepb.ReadSessionTurnFinalizationBasisResponse{}
+	if err := client.download(ctx, &methodReadSessionTurnFinalizationBasis, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.ReadSessionTurnFinalizationBasis(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurnFinalizationBasis
+	if wireResponse.Basis != nil {
+		var v141 storagev1.SessionTurnFinalizationBasis
+		if v141, err = fromWireSessionTurnFinalizationBasis(wireResponse.Basis, false); err != nil {
+			return nil, client.responseError(&methodReadSessionTurnFinalizationBasis, err)
+		}
+		r0 = &v141
+	}
+	return r0, nil
+}
+
+// ReleaseChatTurn calls orka.storage.v1.Sessions.ReleaseChatTurn.
+func (client *Client) ReleaseChatTurn(ctx context.Context, namespace string, name string, turnID string, deleteEmptyCreatedSession bool) error {
+	wireRequest := &storagepb.ReleaseChatTurnRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.TurnId = turnID
+	wireRequest.DeleteEmptyCreatedSession = deleteEmptyCreatedSession
+	_ = err
+	if err := client.invoke(ctx, &methodReleaseChatTurn, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.ReleaseChatTurn(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReleaseLock calls orka.storage.v1.Sessions.ReleaseLock.
+func (client *Client) ReleaseLock(ctx context.Context, namespace string, name string, taskName string, taskUID string) error {
+	wireRequest := &storagepb.ReleaseLockRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.TaskName = taskName
+	wireRequest.TaskUid = taskUID
+	_ = err
+	if err := client.invoke(ctx, &methodReleaseLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.ReleaseLock(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReleaseLockWithTokenUsage calls orka.storage.v1.Sessions.ReleaseLockWithTokenUsage.
+func (client *Client) ReleaseLockWithTokenUsage(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	wireRequest := &storagepb.ReleaseLockWithTokenUsageRequest{}
+	var err error
+	if wireRequest.Owner, err = toWireSessionOwnerWrite(owner); err != nil {
+		return err
+	}
+	wireRequest.InputTokens = int64(inputTokens)
+	wireRequest.OutputTokens = int64(outputTokens)
+	_ = err
+	if err := client.invoke(ctx, &methodReleaseLockWithTokenUsage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.ReleaseLockWithTokenUsage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SaveSealedNativeSession calls orka.storage.v1.Sessions.SaveSealedNativeSession.
+func (client *Client) SaveSealedNativeSession(ctx context.Context, request storagev1.SaveSealedNativeSessionRequest) error {
+	wireRequest, err := toWireSaveSealedNativeSessionRequest(request)
+	if err != nil {
+		return err
+	}
+	_ = err
+	wireResponse := &storagepb.SaveSealedNativeSessionResponse{}
+	if err := client.upload(ctx, &methodSaveSealedNativeSession, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.SaveSealedNativeSession(ctx, opts...)
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SearchTranscript calls orka.storage.v1.Sessions.SearchTranscript.
+func (client *Client) SearchTranscript(ctx context.Context, filter storagev1.TranscriptSearchFilter) ([]storagev1.TranscriptSearchResult, error) {
+	wireRequest := &storagepb.SearchTranscriptRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireTranscriptSearchFilter(filter); err != nil {
+		return nil, err
+	}
+	_ = err
+	var wireResponse *storagepb.SearchTranscriptResponse
+	if err := client.invoke(ctx, &methodSearchTranscript, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.sessions.SearchTranscript(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.TranscriptSearchResult
+	if len(wireResponse.Results) > 0 {
+		r0 = make([]storagev1.TranscriptSearchResult, 0, len(wireResponse.Results))
+	}
+	for _, e142 := range wireResponse.Results {
+		g143, err := fromWireTranscriptSearchResult(e142, false)
+		if err != nil {
+			return nil, client.responseError(&methodSearchTranscript, err)
+		}
+		r0 = append(r0, g143)
+	}
+	return r0, nil
+}
+
+// StageSealedNativeSessionImport calls orka.storage.v1.Sessions.StageSealedNativeSessionImport.
+func (client *Client) StageSealedNativeSessionImport(ctx context.Context, request storagev1.StageSealedNativeSessionImportRequest) (*storagev1.NativeSessionImportReceipt, error) {
+	wireRequest, err := toWireStageSealedNativeSessionImportRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	_ = err
+	wireResponse := &storagepb.StageSealedNativeSessionImportResponse{}
+	if err := client.upload(ctx, &methodStageSealedNativeSessionImport, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.bulk.sessions.StageSealedNativeSessionImport(ctx, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.NativeSessionImportReceipt
+	if wireResponse.Receipt != nil {
+		var v144 storagev1.NativeSessionImportReceipt
+		if v144, err = fromWireNativeSessionImportReceipt(wireResponse.Receipt, false); err != nil {
+			return nil, client.responseError(&methodStageSealedNativeSessionImport, err)
+		}
+		r0 = &v144
+	}
+	return r0, nil
+}
+
+// UpdateTokenCounts calls orka.storage.v1.Sessions.UpdateTokenCounts.
+func (client *Client) UpdateTokenCounts(ctx context.Context, namespace string, name string, inputTokens int, outputTokens int) error {
+	wireRequest := &storagepb.UpdateTokenCountsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.Name = name
+	wireRequest.InputTokens = int64(inputTokens)
+	wireRequest.OutputTokens = int64(outputTokens)
+	_ = err
+	if err := client.invoke(ctx, &methodUpdateTokenCounts, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.UpdateTokenCounts(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// UpdateTokenCountsWithLock calls orka.storage.v1.Sessions.UpdateTokenCountsWithLock.
+func (client *Client) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
+	wireRequest := &storagepb.UpdateTokenCountsWithLockRequest{}
+	var err error
+	if wireRequest.Owner, err = toWireSessionOwnerWrite(owner); err != nil {
+		return err
+	}
+	wireRequest.InputTokens = int64(inputTokens)
+	wireRequest.OutputTokens = int64(outputTokens)
+	_ = err
+	if err := client.invoke(ctx, &methodUpdateTokenCountsWithLock, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.sessions.UpdateTokenCountsWithLock(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// LinkUsagePullRequest calls orka.storage.v1.Usage.LinkUsagePullRequest.
+func (client *Client) LinkUsagePullRequest(ctx context.Context, link storagev1.UsagePRLink) error {
+	wireRequest := &storagepb.LinkUsagePullRequestRequest{}
+	var err error
+	if wireRequest.Link, err = toWireUsagePRLink(link); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodLinkUsagePullRequest, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.LinkUsagePullRequest(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ListTaskCounterObservations calls orka.storage.v1.Usage.ListTaskCounterObservations.
+func (client *Client) ListTaskCounterObservations(ctx context.Context, namespace string, taskUID string) ([]storagev1.UsageObservation, error) {
+	wireRequest := &storagepb.ListTaskCounterObservationsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.TaskUid = taskUID
+	_ = err
+	wireResponse := &storagepb.ListTaskCounterObservationsResponse{}
+	if err := client.list(ctx, &methodListTaskCounterObservations, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.usage.ListTaskCounterObservations(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.UsageObservation
+	if len(wireResponse.Observations) > 0 {
+		r0 = make([]storagev1.UsageObservation, 0, len(wireResponse.Observations))
+	}
+	for _, e145 := range wireResponse.Observations {
+		g146, err := fromWireUsageObservation(e145, false)
+		if err != nil {
+			return nil, client.responseError(&methodListTaskCounterObservations, err)
+		}
+		r0 = append(r0, g146)
+	}
+	return r0, nil
+}
+
+// ListUsagePullRequestLinks calls orka.storage.v1.Usage.ListUsagePullRequestLinks.
+func (client *Client) ListUsagePullRequestLinks(ctx context.Context, namespace string, monitorUID string, before time.Time, limit int) ([]storagev1.UsagePRLink, error) {
+	wireRequest := &storagepb.ListUsagePullRequestLinksRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.MonitorUid = monitorUID
+	if wireRequest.Before, err = timeToWire(before, "ListUsagePullRequestLinks.before"); err != nil {
+		return nil, err
+	}
+	wireRequest.Limit = int64(limit)
+	_ = err
+	var wireResponse *storagepb.ListUsagePullRequestLinksResponse
+	if err := client.invoke(ctx, &methodListUsagePullRequestLinks, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		var callErr error
+		wireResponse, callErr = client.stubs.usage.ListUsagePullRequestLinks(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.UsagePRLink
+	if len(wireResponse.Links) > 0 {
+		r0 = make([]storagev1.UsagePRLink, 0, len(wireResponse.Links))
+	}
+	for _, e147 := range wireResponse.Links {
+		g148, err := fromWireUsagePRLink(e147, false)
+		if err != nil {
+			return nil, client.responseError(&methodListUsagePullRequestLinks, err)
+		}
+		r0 = append(r0, g148)
+	}
+	return r0, nil
+}
+
+// ListUsageTasksInSessions calls orka.storage.v1.Usage.ListUsageTasksInSessions.
+func (client *Client) ListUsageTasksInSessions(ctx context.Context, namespace string, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]storagev1.UsageTask, error) {
+	wireRequest := &storagepb.ListUsageTasksInSessionsRequest{}
+	var err error
+	wireRequest.Namespace = namespace
+	wireRequest.NamespaceUid = namespaceUID
+	for _, e149 := range sessions {
+		wireRequest.Sessions = append(wireRequest.Sessions, string(e149))
+	}
+	if wireRequest.StartedBy, err = timeToWire(startedBy, "ListUsageTasksInSessions.startedBy"); err != nil {
+		return nil, err
+	}
+	wireRequest.Limit = int64(limit)
+	_ = err
+	wireResponse := &storagepb.ListUsageTasksInSessionsResponse{}
+	if err := client.list(ctx, &methodListUsageTasksInSessions, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.usage.ListUsageTasksInSessions(ctx, wireRequest, opts...)
+	}); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.UsageTask
+	if len(wireResponse.Tasks) > 0 {
+		r0 = make([]storagev1.UsageTask, 0, len(wireResponse.Tasks))
+	}
+	for _, e150 := range wireResponse.Tasks {
+		g151, err := fromWireUsageTask(e150, false)
+		if err != nil {
+			return nil, client.responseError(&methodListUsageTasksInSessions, err)
+		}
+		r0 = append(r0, g151)
+	}
+	return r0, nil
+}
+
+// LoadUsage calls orka.storage.v1.Usage.LoadUsage.
+func (client *Client) LoadUsage(ctx context.Context, filter storagev1.UsageFilter) (storagev1.UsageData, error) {
+	wireRequest := &storagepb.LoadUsageRequest{}
+	var err error
+	if wireRequest.Filter, err = toWireUsageFilter(filter); err != nil {
+		return storagev1.UsageData{}, err
+	}
+	_ = err
+	wireResponse := &storagepb.LoadUsageResponse{}
+	if err := client.list(ctx, &methodLoadUsage, wireRequest, wireResponse, func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+		return client.stubs.usage.LoadUsage(ctx, wireRequest, opts...)
+	}); err != nil {
+		return storagev1.UsageData{}, err
+	}
+	var r0 storagev1.UsageData
+	if wireResponse.Data == nil {
+		err = missingResult("data")
+		return storagev1.UsageData{}, client.responseError(&methodLoadUsage, err)
+	}
+	if r0, err = fromWireUsageData(wireResponse.Data, false); err != nil {
+		return storagev1.UsageData{}, client.responseError(&methodLoadUsage, err)
+	}
+	return r0, nil
+}
+
+// PruneUsage calls orka.storage.v1.Usage.PruneUsage.
+func (client *Client) PruneUsage(ctx context.Context, before time.Time) error {
+	wireRequest := &storagepb.PruneUsageRequest{}
+	var err error
+	if wireRequest.Before, err = timeToWire(before, "PruneUsage.before"); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodPruneUsage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.PruneUsage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RecordUsage calls orka.storage.v1.Usage.RecordUsage.
+func (client *Client) RecordUsage(ctx context.Context, observation storagev1.UsageObservation) error {
+	wireRequest := &storagepb.RecordUsageRequest{}
+	var err error
+	if wireRequest.Observation, err = toWireUsageObservation(observation); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRecordUsage, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.RecordUsage(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RecordUsagePullRequest calls orka.storage.v1.Usage.RecordUsagePullRequest.
+func (client *Client) RecordUsagePullRequest(ctx context.Context, pullRequest storagev1.UsagePullRequest) error {
+	wireRequest := &storagepb.RecordUsagePullRequestRequest{}
+	var err error
+	if wireRequest.PullRequest, err = toWireUsagePullRequest(pullRequest); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRecordUsagePullRequest, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.RecordUsagePullRequest(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RegisterUsageTask calls orka.storage.v1.Usage.RegisterUsageTask.
+func (client *Client) RegisterUsageTask(ctx context.Context, task storagev1.UsageTask) error {
+	wireRequest := &storagepb.RegisterUsageTaskRequest{}
+	var err error
+	if wireRequest.Task, err = toWireUsageTask(task); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRegisterUsageTask, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.RegisterUsageTask(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RegisterUsageWork calls orka.storage.v1.Usage.RegisterUsageWork.
+func (client *Client) RegisterUsageWork(ctx context.Context, work storagev1.UsageWorkRequest) error {
+	wireRequest := &storagepb.RegisterUsageWorkRequest{}
+	var err error
+	if wireRequest.Work, err = toWireUsageWorkRequest(work); err != nil {
+		return err
+	}
+	_ = err
+	if err := client.invoke(ctx, &methodRegisterUsageWork, wireRequest, func(ctx context.Context, opts ...grpc.CallOption) error {
+		_, callErr := client.stubs.usage.RegisterUsageWork(ctx, wireRequest, opts...)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *Server) registerServices(registrar grpc.ServiceRegistrar) {
 	storagepb.RegisterDatasetServer(registrar, &datasetService{server: s, provider: s.dataset})
 	storagepb.RegisterOwnershipServer(registrar, &ownershipService{server: s, provider: s.dataset})
 	if s.state != nil {
+		storagepb.RegisterControlServer(registrar, &controlService{server: s, provider: s.state})
 		storagepb.RegisterEventsServer(registrar, &eventsService{server: s, provider: s.state})
+		storagepb.RegisterExecutionSnapshotsServer(registrar, &executionSnapshotsService{server: s, provider: s.state})
+		storagepb.RegisterGatewayServer(registrar, &gatewayService{server: s, provider: s.state})
 		storagepb.RegisterMessagesServer(registrar, &messagesService{server: s, provider: s.state})
+		storagepb.RegisterMonitorsServer(registrar, &monitorsService{server: s, provider: s.state})
 		storagepb.RegisterResultsServer(registrar, &resultsService{server: s, provider: s.state})
+		storagepb.RegisterSessionsServer(registrar, &sessionsService{server: s, provider: s.state})
+		storagepb.RegisterUsageServer(registrar, &usageService{server: s, provider: s.state})
 	}
 	if s.artifacts != nil {
 		storagepb.RegisterArtifactsServer(registrar, &artifactsService{server: s, provider: s.artifacts})
@@ -1094,12 +5416,12 @@ func (service *artifactsService) ListArtifacts(wireRequest *storagepb.ListArtifa
 		return service.server.providerError(ctx, &methodListArtifacts, err)
 	}
 	wireResponse := &storagepb.ListArtifactsResponse{}
-	for _, e22 := range r0 {
-		w23, err := toWireArtifactMetadata(e22)
+	for _, e152 := range r0 {
+		w153, err := toWireArtifactMetadata(e152)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListArtifacts, err)
 		}
-		wireResponse.Artifacts = append(wireResponse.Artifacts, w23)
+		wireResponse.Artifacts = append(wireResponse.Artifacts, w153)
 	}
 	return service.server.sendList(stream, &methodListArtifacts, wireResponse)
 }
@@ -1127,6 +5449,548 @@ func (service *artifactsService) SaveArtifact(stream grpc.ClientStreamingServer[
 	}
 	wireResponse := &storagepb.SaveArtifactResponse{}
 	return stream.SendAndClose(wireResponse)
+}
+
+// controlService serves orka.storage.v1.Control from a provider.
+type controlService struct {
+	storagepb.UnimplementedControlServer
+	server   *Server
+	provider interface {
+		storagev1.SessionCleanupPersistenceStore
+		storagev1.ControllerEpochMirror
+		storagev1.TaskJobAuthorityStore
+		storagev1.TaskDataFenceStore
+		storagev1.OutboxPersistenceStore
+		storagev1.OutboxBacklogReader
+	}
+}
+
+func (service *controlService) BindSessionCleanupIdentity(ctx context.Context, wireRequest *storagepb.BindSessionCleanupIdentityRequest) (*storagepb.BindSessionCleanupIdentityResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var a2 string
+	a2 = wireRequest.SessionUid
+	if err := service.server.checkDigest(ctx, &methodBindSessionCleanupIdentity, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.BindSessionCleanupIdentity(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodBindSessionCleanupIdentity, err)
+	}
+	wireResponse := &storagepb.BindSessionCleanupIdentityResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) CheckTaskDataFence(ctx context.Context, wireRequest *storagepb.CheckTaskDataFenceRequest) (*storagepb.CheckTaskDataFenceResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.TaskDataFence
+	if a0, err = fromWireTaskDataFence(wireRequest.Fence, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	err = service.provider.CheckTaskDataFence(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCheckTaskDataFence, err)
+	}
+	wireResponse := &storagepb.CheckTaskDataFenceResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) CheckTaskJobAuthority(ctx context.Context, wireRequest *storagepb.CheckTaskJobAuthorityRequest) (*storagepb.CheckTaskJobAuthorityResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.TaskJobIdentity
+	if a0, err = fromWireTaskJobIdentity(wireRequest.Identity, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	err = service.provider.CheckTaskJobAuthority(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCheckTaskJobAuthority, err)
+	}
+	wireResponse := &storagepb.CheckTaskJobAuthorityResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) ClaimOutboxProjectionRecords(ctx context.Context, wireRequest *storagepb.ClaimOutboxProjectionRecordsRequest) (*storagepb.ClaimOutboxProjectionRecordsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.ClaimOutboxProjectionsRequest
+	if a0, err = fromWireClaimOutboxProjectionsRequest(wireRequest.Request, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodClaimOutboxProjectionRecords, a0); err != nil {
+		return nil, err
+	}
+	var r0 []storagev1.OutboxProjection
+	r0, err = service.provider.ClaimOutboxProjectionRecords(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodClaimOutboxProjectionRecords, err)
+	}
+	wireResponse := &storagepb.ClaimOutboxProjectionRecordsResponse{}
+	for _, e154 := range r0 {
+		w155, err := toWireOutboxProjection(e154)
+		if err != nil {
+			return nil, service.server.encodeError(ctx, &methodClaimOutboxProjectionRecords, err)
+		}
+		wireResponse.Projections = append(wireResponse.Projections, w155)
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) CompleteOutboxProjectionRecord(ctx context.Context, wireRequest *storagepb.CompleteOutboxProjectionRecordRequest) (*storagepb.CompleteOutboxProjectionRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.CompleteOutboxProjectionRequest
+	if a0, err = fromWireCompleteOutboxProjectionRequest(wireRequest.Request, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCompleteOutboxProjectionRecord, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	r0, err = service.provider.CompleteOutboxProjectionRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCompleteOutboxProjectionRecord, err)
+	}
+	wireResponse := &storagepb.CompleteOutboxProjectionRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Projection, err = toWireOutboxProjection(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCompleteOutboxProjectionRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) CompleteSessionCleanup(ctx context.Context, wireRequest *storagepb.CompleteSessionCleanupRequest) (*storagepb.CompleteSessionCleanupResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.CompleteSessionCleanupRequest
+	if a0, err = fromWireCompleteSessionCleanupRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCompleteSessionCleanup, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CompleteSessionCleanup(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCompleteSessionCleanup, err)
+	}
+	wireResponse := &storagepb.CompleteSessionCleanupResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) CountUnsettledOutboxProjections(ctx context.Context, wireRequest *storagepb.CountUnsettledOutboxProjectionsRequest) (*storagepb.CountUnsettledOutboxProjectionsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var r0 int64
+	r0, err = service.provider.CountUnsettledOutboxProjections(ctx)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCountUnsettledOutboxProjections, err)
+	}
+	wireResponse := &storagepb.CountUnsettledOutboxProjectionsResponse{}
+	wireResponse.Count = r0
+	return wireResponse, nil
+}
+
+func (service *controlService) DeleteTaskJobRevocations(ctx context.Context, wireRequest *storagepb.DeleteTaskJobRevocationsRequest) (*storagepb.DeleteTaskJobRevocationsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var a2 string
+	a2 = wireRequest.TaskUid
+	if err := service.server.checkDigest(ctx, &methodDeleteTaskJobRevocations, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteTaskJobRevocations(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteTaskJobRevocations, err)
+	}
+	wireResponse := &storagepb.DeleteTaskJobRevocationsResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) EnqueueOutboxProjectionRecord(ctx context.Context, wireRequest *storagepb.EnqueueOutboxProjectionRecordRequest) (*storagepb.EnqueueOutboxProjectionRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.OutboxProjection
+	if wireRequest.Projection != nil {
+		var v156 storagev1.OutboxProjection
+		if v156, err = fromWireOutboxProjection(wireRequest.Projection, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v156
+	}
+	var a1 storagev1.ControllerEpochFence
+	if a1, err = fromWireControllerEpochFence(wireRequest.Fence, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodEnqueueOutboxProjectionRecord, a0, a1); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	r0, err = service.provider.EnqueueOutboxProjectionRecord(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodEnqueueOutboxProjectionRecord, err)
+	}
+	wireResponse := &storagepb.EnqueueOutboxProjectionRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Projection, err = toWireOutboxProjection(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodEnqueueOutboxProjectionRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) GetOutboxProjection(ctx context.Context, wireRequest *storagepb.GetOutboxProjectionRequest) (*storagepb.GetOutboxProjectionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Id
+	var r0 *storagev1.OutboxProjection
+	r0, err = service.provider.GetOutboxProjection(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetOutboxProjection, err)
+	}
+	wireResponse := &storagepb.GetOutboxProjectionResponse{}
+	if r0 != nil {
+		if wireResponse.Projection, err = toWireOutboxProjection(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetOutboxProjection, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) GetSessionCleanupCompletion(ctx context.Context, wireRequest *storagepb.GetSessionCleanupCompletionRequest) (*storagepb.GetSessionCleanupCompletionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var r0 *storagev1.SessionCleanupCompletion
+	r0, err = service.provider.GetSessionCleanupCompletion(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionCleanupCompletion, err)
+	}
+	wireResponse := &storagepb.GetSessionCleanupCompletionResponse{}
+	if r0 != nil {
+		if wireResponse.Completion, err = toWireSessionCleanupCompletion(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetSessionCleanupCompletion, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) GetSessionCleanupIdentity(ctx context.Context, wireRequest *storagepb.GetSessionCleanupIdentityRequest) (*storagepb.GetSessionCleanupIdentityResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var r0 string
+	r0, err = service.provider.GetSessionCleanupIdentity(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionCleanupIdentity, err)
+	}
+	wireResponse := &storagepb.GetSessionCleanupIdentityResponse{}
+	wireResponse.SessionUid = r0
+	return wireResponse, nil
+}
+
+func (service *controlService) GetSessionCleanupIntent(ctx context.Context, wireRequest *storagepb.GetSessionCleanupIntentRequest) (*storagepb.GetSessionCleanupIntentResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var r0 *storagev1.SessionCleanupIntent
+	r0, err = service.provider.GetSessionCleanupIntent(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionCleanupIntent, err)
+	}
+	wireResponse := &storagepb.GetSessionCleanupIntentResponse{}
+	if r0 != nil {
+		if wireResponse.Intent, err = toWireSessionCleanupIntent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetSessionCleanupIntent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) GetSessionTurnCleanupReceipt(ctx context.Context, wireRequest *storagepb.GetSessionTurnCleanupReceiptRequest) (*storagepb.GetSessionTurnCleanupReceiptResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var a2 string
+	a2 = wireRequest.PromptAttemptId
+	var r0 *storagev1.SessionTurnCleanupReceipt
+	r0, err = service.provider.GetSessionTurnCleanupReceipt(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionTurnCleanupReceipt, err)
+	}
+	wireResponse := &storagepb.GetSessionTurnCleanupReceiptResponse{}
+	if r0 != nil {
+		if wireResponse.Receipt, err = toWireSessionTurnCleanupReceipt(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetSessionTurnCleanupReceipt, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) HasSessionCleanupFenceForUID(ctx context.Context, wireRequest *storagepb.HasSessionCleanupFenceForUIDRequest) (*storagepb.HasSessionCleanupFenceForUIDResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.SessionUid
+	var r0 bool
+	r0, err = service.provider.HasSessionCleanupFenceForUID(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodHasSessionCleanupFenceForUID, err)
+	}
+	wireResponse := &storagepb.HasSessionCleanupFenceForUIDResponse{}
+	wireResponse.Fenced = r0
+	return wireResponse, nil
+}
+
+func (service *controlService) HasSessionCleanupIntent(ctx context.Context, wireRequest *storagepb.HasSessionCleanupIntentRequest) (*storagepb.HasSessionCleanupIntentResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var r0 bool
+	r0, err = service.provider.HasSessionCleanupIntent(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodHasSessionCleanupIntent, err)
+	}
+	wireResponse := &storagepb.HasSessionCleanupIntentResponse{}
+	wireResponse.Exists = r0
+	return wireResponse, nil
+}
+
+func (service *controlService) ListSessionCleanupIntents(wireRequest *storagepb.ListSessionCleanupIntentsRequest, stream grpc.ServerStreamingServer[storagepb.ListSessionCleanupIntentsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var r0 []storagev1.SessionCleanupIntent
+	r0, err = service.provider.ListSessionCleanupIntents(ctx)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListSessionCleanupIntents, err)
+	}
+	wireResponse := &storagepb.ListSessionCleanupIntentsResponse{}
+	for _, e157 := range r0 {
+		w158, err := toWireSessionCleanupIntent(e157)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListSessionCleanupIntents, err)
+		}
+		wireResponse.Intents = append(wireResponse.Intents, w158)
+	}
+	return service.server.sendList(stream, &methodListSessionCleanupIntents, wireResponse)
+}
+
+func (service *controlService) ListSessionCleanupTurns(wireRequest *storagepb.ListSessionCleanupTurnsRequest, stream grpc.ServerStreamingServer[storagepb.ListSessionCleanupTurnsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.SessionCleanupIntent
+	if a0, err = fromWireSessionCleanupIntent(wireRequest.Intent, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.SessionTurn
+	r0, err = service.provider.ListSessionCleanupTurns(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListSessionCleanupTurns, err)
+	}
+	wireResponse := &storagepb.ListSessionCleanupTurnsResponse{}
+	for _, e159 := range r0 {
+		w160, err := toWireSessionTurn(e159)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListSessionCleanupTurns, err)
+		}
+		wireResponse.Turns = append(wireResponse.Turns, w160)
+	}
+	return service.server.sendList(stream, &methodListSessionCleanupTurns, wireResponse)
+}
+
+func (service *controlService) PrepareSessionCleanup(ctx context.Context, wireRequest *storagepb.PrepareSessionCleanupRequest) (*storagepb.PrepareSessionCleanupResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionCleanupIntent
+	if a0, err = fromWireSessionCleanupIntent(wireRequest.Intent, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodPrepareSessionCleanup, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionCleanupIntent
+	r0, err = service.provider.PrepareSessionCleanup(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodPrepareSessionCleanup, err)
+	}
+	wireResponse := &storagepb.PrepareSessionCleanupResponse{}
+	if r0 != nil {
+		if wireResponse.Intent, err = toWireSessionCleanupIntent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodPrepareSessionCleanup, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *controlService) RegisterTaskDataFence(ctx context.Context, wireRequest *storagepb.RegisterTaskDataFenceRequest) (*storagepb.RegisterTaskDataFenceResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	if err := service.server.checkDigest(ctx, &methodRegisterTaskDataFence, a0, a1); err != nil {
+		return nil, err
+	}
+	var r0 storagev1.TaskDataFence
+	var r1 bool
+	r0, r1, err = service.provider.RegisterTaskDataFence(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRegisterTaskDataFence, err)
+	}
+	wireResponse := &storagepb.RegisterTaskDataFenceResponse{}
+	if wireResponse.Fence, err = toWireTaskDataFence(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodRegisterTaskDataFence, err)
+	}
+	wireResponse.Created = r1
+	return wireResponse, nil
+}
+
+func (service *controlService) ReleaseTaskDataFence(ctx context.Context, wireRequest *storagepb.ReleaseTaskDataFenceRequest) (*storagepb.ReleaseTaskDataFenceResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.TaskDataFence
+	if a0, err = fromWireTaskDataFence(wireRequest.Fence, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodReleaseTaskDataFence, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.ReleaseTaskDataFence(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodReleaseTaskDataFence, err)
+	}
+	wireResponse := &storagepb.ReleaseTaskDataFenceResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) ResolveTaskDataFence(ctx context.Context, wireRequest *storagepb.ResolveTaskDataFenceRequest) (*storagepb.ResolveTaskDataFenceResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var r0 storagev1.TaskDataFence
+	var r1 bool
+	r0, r1, err = service.provider.ResolveTaskDataFence(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodResolveTaskDataFence, err)
+	}
+	wireResponse := &storagepb.ResolveTaskDataFenceResponse{}
+	if wireResponse.Fence, err = toWireTaskDataFence(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodResolveTaskDataFence, err)
+	}
+	wireResponse.Registered = r1
+	return wireResponse, nil
+}
+
+func (service *controlService) RevokeTaskJob(ctx context.Context, wireRequest *storagepb.RevokeTaskJobRequest) (*storagepb.RevokeTaskJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.TaskJobIdentity
+	if a0, err = fromWireTaskJobIdentity(wireRequest.Identity, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRevokeTaskJob, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.RevokeTaskJob(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRevokeTaskJob, err)
+	}
+	wireResponse := &storagepb.RevokeTaskJobResponse{}
+	return wireResponse, nil
+}
+
+func (service *controlService) SyncControllerEpochMirror(ctx context.Context, wireRequest *storagepb.SyncControllerEpochMirrorRequest) (*storagepb.SyncControllerEpochMirrorResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.ControllerEpoch
+	if a0, err = fromWireControllerEpoch(wireRequest.Epoch, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	err = service.provider.SyncControllerEpochMirror(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodSyncControllerEpochMirror, err)
+	}
+	wireResponse := &storagepb.SyncControllerEpochMirrorResponse{}
+	return wireResponse, nil
 }
 
 // datasetService serves orka.storage.v1.Dataset from a provider.
@@ -1189,11 +6053,11 @@ func (service *eventsService) AppendExecutionEvent(ctx context.Context, wireRequ
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v24 storagev1.ExecutionEvent
-		if v24, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v161 storagev1.ExecutionEvent
+		if v161, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v24
+		a0 = &v161
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEvent, a0); err != nil {
 		return nil, err
@@ -1219,11 +6083,11 @@ func (service *eventsService) AppendExecutionEventIfAbsent(ctx context.Context, 
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v25 storagev1.ExecutionEvent
-		if v25, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v162 storagev1.ExecutionEvent
+		if v162, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v25
+		a0 = &v162
 	}
 	var a1 string
 	a1 = wireRequest.DedupeKey
@@ -1253,21 +6117,21 @@ func (service *eventsService) AppendExecutionEventWithPlanIfAbsent(ctx context.C
 	var err error
 	var a0 *storagev1.ExecutionEvent
 	if wireRequest.Event != nil {
-		var v26 storagev1.ExecutionEvent
-		if v26, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
+		var v163 storagev1.ExecutionEvent
+		if v163, err = fromWireExecutionEvent(wireRequest.Event, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v26
+		a0 = &v163
 	}
 	var a1 string
 	a1 = wireRequest.DedupeKey
 	var a2 *storagev1.PlanState
 	if wireRequest.Plan != nil {
-		var v27 storagev1.PlanState
-		if v27, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
+		var v164 storagev1.PlanState
+		if v164, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a2 = &v27
+		a2 = &v164
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEventWithPlanIfAbsent, a0, a1, a2); err != nil {
 		return nil, err
@@ -1297,12 +6161,12 @@ func (service *eventsService) AppendExecutionEventsIfAbsent(ctx context.Context,
 	if len(wireRequest.Appends) > 0 {
 		a0 = make([]storagev1.ExecutionEventAppend, 0, len(wireRequest.Appends))
 	}
-	for _, e28 := range wireRequest.Appends {
-		g29, err := fromWireExecutionEventAppend(e28, true)
+	for _, e165 := range wireRequest.Appends {
+		g166, err := fromWireExecutionEventAppend(e165, true)
 		if err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = append(a0, g29)
+		a0 = append(a0, g166)
 	}
 	if err := service.server.checkDigest(ctx, &methodAppendExecutionEventsIfAbsent, a0); err != nil {
 		return nil, err
@@ -1313,12 +6177,12 @@ func (service *eventsService) AppendExecutionEventsIfAbsent(ctx context.Context,
 		return nil, service.server.providerError(ctx, &methodAppendExecutionEventsIfAbsent, err)
 	}
 	wireResponse := &storagepb.AppendExecutionEventsIfAbsentResponse{}
-	for _, e30 := range r0 {
-		w31, err := toWireExecutionEventAppendResult(e30)
+	for _, e167 := range r0 {
+		w168, err := toWireExecutionEventAppendResult(e167)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodAppendExecutionEventsIfAbsent, err)
 		}
-		wireResponse.Results = append(wireResponse.Results, w31)
+		wireResponse.Results = append(wireResponse.Results, w168)
 	}
 	return wireResponse, nil
 }
@@ -1379,8 +6243,8 @@ func (service *eventsService) GetLatestExecutionEventSeqs(ctx context.Context, w
 	if len(wireRequest.StreamIds) > 0 {
 		a2 = make([]string, 0, len(wireRequest.StreamIds))
 	}
-	for _, e32 := range wireRequest.StreamIds {
-		a2 = append(a2, string(e32))
+	for _, e169 := range wireRequest.StreamIds {
+		a2 = append(a2, string(e169))
 	}
 	var r0 map[string]int64
 	r0, err = service.provider.GetLatestExecutionEventSeqs(ctx, a0, a1, a2)
@@ -1408,12 +6272,12 @@ func (service *eventsService) ListExecutionEvents(wireRequest *storagepb.ListExe
 		return service.server.providerError(ctx, &methodListExecutionEvents, err)
 	}
 	wireResponse := &storagepb.ListExecutionEventsResponse{}
-	for _, e33 := range r0 {
-		w34, err := toWireExecutionEvent(e33)
+	for _, e170 := range r0 {
+		w171, err := toWireExecutionEvent(e170)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListExecutionEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w34)
+		wireResponse.Events = append(wireResponse.Events, w171)
 	}
 	return service.server.sendList(stream, &methodListExecutionEvents, wireResponse)
 }
@@ -1435,15 +6299,1124 @@ func (service *eventsService) ListSessionExecutionEvents(wireRequest *storagepb.
 		return service.server.providerError(ctx, &methodListSessionExecutionEvents, err)
 	}
 	wireResponse := &storagepb.ListSessionExecutionEventsResponse{}
-	for _, e35 := range r0 {
-		w36, err := toWireSessionExecutionEvent(e35)
+	for _, e172 := range r0 {
+		w173, err := toWireSessionExecutionEvent(e172)
 		if err != nil {
 			return service.server.encodeError(ctx, &methodListSessionExecutionEvents, err)
 		}
-		wireResponse.Events = append(wireResponse.Events, w36)
+		wireResponse.Events = append(wireResponse.Events, w173)
 	}
 	wireResponse.LatestSeq = r1
 	return service.server.sendList(stream, &methodListSessionExecutionEvents, wireResponse)
+}
+
+// executionSnapshotsService serves orka.storage.v1.ExecutionSnapshots from a provider.
+type executionSnapshotsService struct {
+	storagepb.UnimplementedExecutionSnapshotsServer
+	server   *Server
+	provider interface {
+		storagev1.SealedAgentExecutionSnapshotStore
+		storagev1.AgentExecutionSnapshotLifecycleStore
+	}
+}
+
+func (service *executionSnapshotsService) CountAgentExecutionSnapshotReferences(ctx context.Context, wireRequest *storagepb.CountAgentExecutionSnapshotReferencesRequest) (*storagepb.CountAgentExecutionSnapshotReferencesResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.AgentExecutionSnapshotKey
+	if a0, err = fromWireAgentExecutionSnapshotKey(wireRequest.Key, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 storagev1.AgentExecutionSnapshotReferenceCounts
+	r0, err = service.provider.CountAgentExecutionSnapshotReferences(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCountAgentExecutionSnapshotReferences, err)
+	}
+	wireResponse := &storagepb.CountAgentExecutionSnapshotReferencesResponse{}
+	if wireResponse.Counts, err = toWireAgentExecutionSnapshotReferenceCounts(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodCountAgentExecutionSnapshotReferences, err)
+	}
+	return wireResponse, nil
+}
+
+func (service *executionSnapshotsService) CreateSealedAgentExecutionSnapshot(stream grpc.ClientStreamingServer[storagepb.CreateSealedAgentExecutionSnapshotRequest, storagepb.CreateSealedAgentExecutionSnapshotResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	wireRequest := &storagepb.CreateSealedAgentExecutionSnapshotRequest{}
+	if err := service.server.receiveUpload(stream, &methodCreateSealedAgentExecutionSnapshot, wireRequest); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.SealedAgentExecutionSnapshot
+	if a0, err = fromWireSealedAgentExecutionSnapshot(wireRequest.Snapshot, true); err != nil {
+		return requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateSealedAgentExecutionSnapshot, a0); err != nil {
+		return err
+	}
+	err = service.provider.CreateSealedAgentExecutionSnapshot(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodCreateSealedAgentExecutionSnapshot, err)
+	}
+	wireResponse := &storagepb.CreateSealedAgentExecutionSnapshotResponse{}
+	return stream.SendAndClose(wireResponse)
+}
+
+func (service *executionSnapshotsService) DeleteAgentExecutionSnapshot(ctx context.Context, wireRequest *storagepb.DeleteAgentExecutionSnapshotRequest) (*storagepb.DeleteAgentExecutionSnapshotResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.AgentExecutionSnapshotKey
+	if a0, err = fromWireAgentExecutionSnapshotKey(wireRequest.Key, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodDeleteAgentExecutionSnapshot, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteAgentExecutionSnapshot(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteAgentExecutionSnapshot, err)
+	}
+	wireResponse := &storagepb.DeleteAgentExecutionSnapshotResponse{}
+	return wireResponse, nil
+}
+
+func (service *executionSnapshotsService) DeleteAgentExecutionSnapshots(ctx context.Context, wireRequest *storagepb.DeleteAgentExecutionSnapshotsRequest) (*storagepb.DeleteAgentExecutionSnapshotsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.TaskUid
+	if err := service.server.checkDigest(ctx, &methodDeleteAgentExecutionSnapshots, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteAgentExecutionSnapshots(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteAgentExecutionSnapshots, err)
+	}
+	wireResponse := &storagepb.DeleteAgentExecutionSnapshotsResponse{}
+	return wireResponse, nil
+}
+
+func (service *executionSnapshotsService) GetSealedAgentExecutionSnapshot(wireRequest *storagepb.GetSealedAgentExecutionSnapshotRequest, stream grpc.ServerStreamingServer[storagepb.GetSealedAgentExecutionSnapshotResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.AgentExecutionSnapshotKey
+	if a0, err = fromWireAgentExecutionSnapshotKey(wireRequest.Key, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 *storagev1.SealedAgentExecutionSnapshot
+	r0, err = service.provider.GetSealedAgentExecutionSnapshot(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodGetSealedAgentExecutionSnapshot, err)
+	}
+	wireResponse := &storagepb.GetSealedAgentExecutionSnapshotResponse{}
+	if r0 != nil {
+		if wireResponse.Snapshot, err = toWireSealedAgentExecutionSnapshot(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodGetSealedAgentExecutionSnapshot, err)
+		}
+	}
+	return service.server.sendDownload(stream, &methodGetSealedAgentExecutionSnapshot, wireResponse)
+}
+
+func (service *executionSnapshotsService) ListAgentExecutionSnapshotMetadataBefore(wireRequest *storagepb.ListAgentExecutionSnapshotMetadataBeforeRequest, stream grpc.ServerStreamingServer[storagepb.ListAgentExecutionSnapshotMetadataBeforeResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 time.Time
+	if a0, err = timeFromWire(wireRequest.Cutoff, "ListAgentExecutionSnapshotMetadataBefore.cutoff"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.AgentExecutionSnapshotMetadata
+	r0, err = service.provider.ListAgentExecutionSnapshotMetadataBefore(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListAgentExecutionSnapshotMetadataBefore, err)
+	}
+	wireResponse := &storagepb.ListAgentExecutionSnapshotMetadataBeforeResponse{}
+	for _, e174 := range r0 {
+		w175, err := toWireAgentExecutionSnapshotMetadata(e174)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListAgentExecutionSnapshotMetadataBefore, err)
+		}
+		wireResponse.Metadata = append(wireResponse.Metadata, w175)
+	}
+	return service.server.sendList(stream, &methodListAgentExecutionSnapshotMetadataBefore, wireResponse)
+}
+
+func (service *executionSnapshotsService) ListSealedAgentExecutionSnapshots(wireRequest *storagepb.ListSealedAgentExecutionSnapshotsRequest, stream grpc.ServerStreamingServer[storagepb.ListSealedAgentExecutionSnapshotsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Cursor
+	var a1 int
+	if a1, err = intFromWire(wireRequest.Limit, "ListSealedAgentExecutionSnapshots.limit"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 *storagev1.SealedAgentExecutionSnapshotPage
+	r0, err = service.provider.ListSealedAgentExecutionSnapshots(ctx, a0, a1)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListSealedAgentExecutionSnapshots, err)
+	}
+	wireResponse := &storagepb.ListSealedAgentExecutionSnapshotsResponse{}
+	if r0 != nil {
+		if wireResponse.Page, err = toWireSealedAgentExecutionSnapshotPage(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodListSealedAgentExecutionSnapshots, err)
+		}
+	}
+	return service.server.sendList(stream, &methodListSealedAgentExecutionSnapshots, wireResponse)
+}
+
+// gatewayService serves orka.storage.v1.Gateway from a provider.
+type gatewayService struct {
+	storagepb.UnimplementedGatewayServer
+	server   *Server
+	provider interface {
+		storagev1.GatewayEventStore
+		storagev1.GatewayDeliveryStore
+		storagev1.GatewayTaskCleanupReceiptStore
+		storagev1.GatewayTaskCleanupReceiptMaintenanceStore
+		storagev1.GatewaySessionCleanupCandidateStore
+	}
+}
+
+func (service *gatewayService) AdmitGatewayEvent(ctx context.Context, wireRequest *storagepb.AdmitGatewayEventRequest) (*storagepb.AdmitGatewayEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.GatewayEventAdmission
+	if a0, err = fromWireGatewayEventAdmission(wireRequest.Admission, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodAdmitGatewayEvent, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	var r1 bool
+	r0, r1, err = service.provider.AdmitGatewayEvent(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodAdmitGatewayEvent, err)
+	}
+	wireResponse := &storagepb.AdmitGatewayEventResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodAdmitGatewayEvent, err)
+		}
+	}
+	wireResponse.Created = r1
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ClaimNextGatewayDelivery(ctx context.Context, wireRequest *storagepb.ClaimNextGatewayDeliveryRequest) (*storagepb.ClaimNextGatewayDeliveryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Owner
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.Now, "ClaimNextGatewayDelivery.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 time.Duration
+	if a3, err = durationFromWire(wireRequest.Lease, "ClaimNextGatewayDelivery.lease"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodClaimNextGatewayDelivery, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	r0, err = service.provider.ClaimNextGatewayDelivery(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodClaimNextGatewayDelivery, err)
+	}
+	wireResponse := &storagepb.ClaimNextGatewayDeliveryResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodClaimNextGatewayDelivery, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ClaimNextGatewayEvent(ctx context.Context, wireRequest *storagepb.ClaimNextGatewayEventRequest) (*storagepb.ClaimNextGatewayEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Owner
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.Now, "ClaimNextGatewayEvent.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 time.Duration
+	if a3, err = durationFromWire(wireRequest.Lease, "ClaimNextGatewayEvent.lease"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodClaimNextGatewayEvent, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.ClaimNextGatewayEvent(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodClaimNextGatewayEvent, err)
+	}
+	wireResponse := &storagepb.ClaimNextGatewayEventResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodClaimNextGatewayEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) CreateGatewayDelivery(ctx context.Context, wireRequest *storagepb.CreateGatewayDeliveryRequest) (*storagepb.CreateGatewayDeliveryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.GatewayDelivery
+	if wireRequest.Delivery != nil {
+		var v176 storagev1.GatewayDelivery
+		if v176, err = fromWireGatewayDelivery(wireRequest.Delivery, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v176
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateGatewayDeliveryRequest.delivery is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateGatewayDelivery, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	var r1 bool
+	r0, r1, err = service.provider.CreateGatewayDelivery(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateGatewayDelivery, err)
+	}
+	wireResponse := &storagepb.CreateGatewayDeliveryResponse{}
+	if r0 != nil {
+		if wireResponse.Stored, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateGatewayDelivery, err)
+		}
+	}
+	wireResponse.Created = r1
+	if a0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateGatewayDelivery, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) DeferGatewayEventProjection(ctx context.Context, wireRequest *storagepb.DeferGatewayEventProjectionRequest) (*storagepb.DeferGatewayEventProjectionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.NextAttemptAt, "DeferGatewayEventProjection.nextAttemptAt"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodDeferGatewayEventProjection, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeferGatewayEventProjection(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeferGatewayEventProjection, err)
+	}
+	wireResponse := &storagepb.DeferGatewayEventProjectionResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) DeleteGatewayTaskCleanupReceipt(ctx context.Context, wireRequest *storagepb.DeleteGatewayTaskCleanupReceiptRequest) (*storagepb.DeleteGatewayTaskCleanupReceiptResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var a2 string
+	a2 = wireRequest.TaskUid
+	if err := service.server.checkDigest(ctx, &methodDeleteGatewayTaskCleanupReceipt, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteGatewayTaskCleanupReceipt(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteGatewayTaskCleanupReceipt, err)
+	}
+	wireResponse := &storagepb.DeleteGatewayTaskCleanupReceiptResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) EnqueueGatewayMessage(ctx context.Context, wireRequest *storagepb.EnqueueGatewayMessageRequest) (*storagepb.EnqueueGatewayMessageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.GatewayMessageEnqueue
+	if a0, err = fromWireGatewayMessageEnqueue(wireRequest.Request, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodEnqueueGatewayMessage, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	var r1 bool
+	r0, r1, err = service.provider.EnqueueGatewayMessage(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodEnqueueGatewayMessage, err)
+	}
+	wireResponse := &storagepb.EnqueueGatewayMessageResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodEnqueueGatewayMessage, err)
+		}
+	}
+	wireResponse.Created = r1
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ExpireGatewayEvent(ctx context.Context, wireRequest *storagepb.ExpireGatewayEventRequest) (*storagepb.ExpireGatewayEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 string
+	a3 = wireRequest.Reason
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.Now, "ExpireGatewayEvent.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodExpireGatewayEvent, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	err = service.provider.ExpireGatewayEvent(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodExpireGatewayEvent, err)
+	}
+	wireResponse := &storagepb.ExpireGatewayEventResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ExpireGatewayEventWithDelivery(ctx context.Context, wireRequest *storagepb.ExpireGatewayEventWithDeliveryRequest) (*storagepb.ExpireGatewayEventWithDeliveryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.GatewayExpiryProjection
+	if a0, err = fromWireGatewayExpiryProjection(wireRequest.Projection, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodExpireGatewayEventWithDelivery, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	var r1 bool
+	r0, r1, err = service.provider.ExpireGatewayEventWithDelivery(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodExpireGatewayEventWithDelivery, err)
+	}
+	wireResponse := &storagepb.ExpireGatewayEventWithDeliveryResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodExpireGatewayEventWithDelivery, err)
+		}
+	}
+	wireResponse.Created = r1
+	return wireResponse, nil
+}
+
+func (service *gatewayService) FreezeGatewayEventTaskRuntimeAllowedTools(ctx context.Context, wireRequest *storagepb.FreezeGatewayEventTaskRuntimeAllowedToolsRequest) (*storagepb.FreezeGatewayEventTaskRuntimeAllowedToolsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 []string
+	if len(wireRequest.AllowedTools) > 0 {
+		a3 = make([]string, 0, len(wireRequest.AllowedTools))
+	}
+	for _, e177 := range wireRequest.AllowedTools {
+		a3 = append(a3, string(e177))
+	}
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.Now, "FreezeGatewayEventTaskRuntimeAllowedTools.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodFreezeGatewayEventTaskRuntimeAllowedTools, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.FreezeGatewayEventTaskRuntimeAllowedTools(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodFreezeGatewayEventTaskRuntimeAllowedTools, err)
+	}
+	wireResponse := &storagepb.FreezeGatewayEventTaskRuntimeAllowedToolsResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodFreezeGatewayEventTaskRuntimeAllowedTools, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayDelivery(ctx context.Context, wireRequest *storagepb.GetGatewayDeliveryRequest) (*storagepb.GetGatewayDeliveryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.GatewayDelivery
+	r0, err = service.provider.GetGatewayDelivery(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayDelivery, err)
+	}
+	wireResponse := &storagepb.GetGatewayDeliveryResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayDelivery, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayEvent(ctx context.Context, wireRequest *storagepb.GetGatewayEventRequest) (*storagepb.GetGatewayEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.GetGatewayEvent(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayEvent, err)
+	}
+	wireResponse := &storagepb.GetGatewayEventResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayEventDuplicate(ctx context.Context, wireRequest *storagepb.GetGatewayEventDuplicateRequest) (*storagepb.GetGatewayEventDuplicateResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.GatewayEvent
+	if wireRequest.Candidate != nil {
+		var v178 storagev1.GatewayEvent
+		if v178, err = fromWireGatewayEvent(wireRequest.Candidate, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v178
+	}
+	var a1 time.Time
+	if a1, err = timeFromWire(wireRequest.Now, "GetGatewayEventDuplicate.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.GetGatewayEventDuplicate(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayEventDuplicate, err)
+	}
+	wireResponse := &storagepb.GetGatewayEventDuplicateResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayEventDuplicate, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayEventForTask(ctx context.Context, wireRequest *storagepb.GetGatewayEventForTaskRequest) (*storagepb.GetGatewayEventForTaskResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var a2 string
+	a2 = wireRequest.TaskUid
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.GetGatewayEventForTask(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayEventForTask, err)
+	}
+	wireResponse := &storagepb.GetGatewayEventForTaskResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayEventForTask, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayMessageBudget(ctx context.Context, wireRequest *storagepb.GetGatewayMessageBudgetRequest) (*storagepb.GetGatewayMessageBudgetResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.GatewayMessageBudgetQuery
+	if a0, err = fromWireGatewayMessageBudgetQuery(wireRequest.Query, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 *storagev1.GatewayMessageBudget
+	r0, err = service.provider.GetGatewayMessageBudget(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayMessageBudget, err)
+	}
+	wireResponse := &storagepb.GetGatewayMessageBudgetResponse{}
+	if r0 != nil {
+		if wireResponse.Budget, err = toWireGatewayMessageBudget(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayMessageBudget, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayQueueStats(ctx context.Context, wireRequest *storagepb.GetGatewayQueueStatsRequest) (*storagepb.GetGatewayQueueStatsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var r0 storagev1.GatewayQueueStats
+	r0, err = service.provider.GetGatewayQueueStats(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayQueueStats, err)
+	}
+	wireResponse := &storagepb.GetGatewayQueueStatsResponse{}
+	if wireResponse.Stats, err = toWireGatewayQueueStats(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodGetGatewayQueueStats, err)
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) GetGatewayTaskCleanupReceipt(ctx context.Context, wireRequest *storagepb.GetGatewayTaskCleanupReceiptRequest) (*storagepb.GetGatewayTaskCleanupReceiptResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var a2 string
+	a2 = wireRequest.TaskUid
+	var r0 *storagev1.GatewayTaskCleanupReceipt
+	r0, err = service.provider.GetGatewayTaskCleanupReceipt(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGatewayTaskCleanupReceipt, err)
+	}
+	wireResponse := &storagepb.GetGatewayTaskCleanupReceiptResponse{}
+	if r0 != nil {
+		if wireResponse.Receipt, err = toWireGatewayTaskCleanupReceipt(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGatewayTaskCleanupReceipt, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) HasGatewayTaskTombstone(ctx context.Context, wireRequest *storagepb.HasGatewayTaskTombstoneRequest) (*storagepb.HasGatewayTaskTombstoneResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskName
+	var a2 string
+	a2 = wireRequest.TaskUid
+	var r0 bool
+	r0, err = service.provider.HasGatewayTaskTombstone(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodHasGatewayTaskTombstone, err)
+	}
+	wireResponse := &storagepb.HasGatewayTaskTombstoneResponse{}
+	wireResponse.Tombstoned = r0
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ListGatewayDeliveries(wireRequest *storagepb.ListGatewayDeliveriesRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewayDeliveriesResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.GatewayDeliveryFilter
+	if a0, err = fromWireGatewayDeliveryFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.GatewayDelivery
+	r0, err = service.provider.ListGatewayDeliveries(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewayDeliveries, err)
+	}
+	wireResponse := &storagepb.ListGatewayDeliveriesResponse{}
+	for _, e179 := range r0 {
+		w180, err := toWireGatewayDelivery(e179)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGatewayDeliveries, err)
+		}
+		wireResponse.Deliveries = append(wireResponse.Deliveries, w180)
+	}
+	return service.server.sendList(stream, &methodListGatewayDeliveries, wireResponse)
+}
+
+func (service *gatewayService) ListGatewayEvents(wireRequest *storagepb.ListGatewayEventsRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewayEventsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.GatewayEventFilter
+	if a0, err = fromWireGatewayEventFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.GatewayEvent
+	r0, err = service.provider.ListGatewayEvents(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewayEvents, err)
+	}
+	wireResponse := &storagepb.ListGatewayEventsResponse{}
+	for _, e181 := range r0 {
+		w182, err := toWireGatewayEvent(e181)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGatewayEvents, err)
+		}
+		wireResponse.Events = append(wireResponse.Events, w182)
+	}
+	return service.server.sendList(stream, &methodListGatewayEvents, wireResponse)
+}
+
+func (service *gatewayService) ListGatewayEventsForTasks(wireRequest *storagepb.ListGatewayEventsForTasksRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewayEventsForTasksResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 []storagev1.GatewayTaskKey
+	if len(wireRequest.Keys) > 0 {
+		a0 = make([]storagev1.GatewayTaskKey, 0, len(wireRequest.Keys))
+	}
+	for _, e183 := range wireRequest.Keys {
+		g184, err := fromWireGatewayTaskKey(e183, true)
+		if err != nil {
+			return requestStatus(err)
+		}
+		a0 = append(a0, g184)
+	}
+	var r0 []storagev1.GatewayEvent
+	r0, err = service.provider.ListGatewayEventsForTasks(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewayEventsForTasks, err)
+	}
+	wireResponse := &storagepb.ListGatewayEventsForTasksResponse{}
+	for _, e185 := range r0 {
+		w186, err := toWireGatewayEvent(e185)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGatewayEventsForTasks, err)
+		}
+		wireResponse.Events = append(wireResponse.Events, w186)
+	}
+	return service.server.sendList(stream, &methodListGatewayEventsForTasks, wireResponse)
+}
+
+func (service *gatewayService) ListGatewaySessionCleanupCandidates(wireRequest *storagepb.ListGatewaySessionCleanupCandidatesRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewaySessionCleanupCandidatesResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.GatewaySessionCleanupFilter
+	if a0, err = fromWireGatewaySessionCleanupFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 storagev1.GatewaySessionCleanupPage
+	r0, err = service.provider.ListGatewaySessionCleanupCandidates(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewaySessionCleanupCandidates, err)
+	}
+	wireResponse := &storagepb.ListGatewaySessionCleanupCandidatesResponse{}
+	if wireResponse.Page, err = toWireGatewaySessionCleanupPage(r0); err != nil {
+		return service.server.encodeError(ctx, &methodListGatewaySessionCleanupCandidates, err)
+	}
+	return service.server.sendList(stream, &methodListGatewaySessionCleanupCandidates, wireResponse)
+}
+
+func (service *gatewayService) ListGatewayTaskCleanupReceipts(wireRequest *storagepb.ListGatewayTaskCleanupReceiptsRequest, stream grpc.ServerStreamingServer[storagepb.ListGatewayTaskCleanupReceiptsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.GatewayTaskCleanupReceiptFilter
+	if a0, err = fromWireGatewayTaskCleanupReceiptFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.GatewayTaskCleanupReceipt
+	r0, err = service.provider.ListGatewayTaskCleanupReceipts(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGatewayTaskCleanupReceipts, err)
+	}
+	wireResponse := &storagepb.ListGatewayTaskCleanupReceiptsResponse{}
+	for _, e187 := range r0 {
+		w188, err := toWireGatewayTaskCleanupReceipt(e187)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGatewayTaskCleanupReceipts, err)
+		}
+		wireResponse.Receipts = append(wireResponse.Receipts, w188)
+	}
+	return service.server.sendList(stream, &methodListGatewayTaskCleanupReceipts, wireResponse)
+}
+
+func (service *gatewayService) MaintainGatewayRecords(ctx context.Context, wireRequest *storagepb.MaintainGatewayRecordsRequest) (*storagepb.MaintainGatewayRecordsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 time.Time
+	if a1, err = timeFromWire(wireRequest.Now, "MaintainGatewayRecords.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.TerminalCutoff, "MaintainGatewayRecords.terminalCutoff"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMaintainGatewayRecords, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	var r0 storagev1.GatewayMaintenanceResult
+	r0, err = service.provider.MaintainGatewayRecords(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMaintainGatewayRecords, err)
+	}
+	wireResponse := &storagepb.MaintainGatewayRecordsResponse{}
+	if wireResponse.Result, err = toWireGatewayMaintenanceResult(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodMaintainGatewayRecords, err)
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) MarkExpiredGatewayEventDeadLettered(ctx context.Context, wireRequest *storagepb.MarkExpiredGatewayEventDeadLetteredRequest) (*storagepb.MarkExpiredGatewayEventDeadLetteredResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Reason
+	var a3 time.Time
+	if a3, err = timeFromWire(wireRequest.Now, "MarkExpiredGatewayEventDeadLettered.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMarkExpiredGatewayEventDeadLettered, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	err = service.provider.MarkExpiredGatewayEventDeadLettered(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMarkExpiredGatewayEventDeadLettered, err)
+	}
+	wireResponse := &storagepb.MarkExpiredGatewayEventDeadLetteredResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) MarkGatewayDeliveryDelivered(ctx context.Context, wireRequest *storagepb.MarkGatewayDeliveryDeliveredRequest) (*storagepb.MarkGatewayDeliveryDeliveredResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 string
+	a3 = wireRequest.ProviderMessageId
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.Now, "MarkGatewayDeliveryDelivered.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMarkGatewayDeliveryDelivered, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	err = service.provider.MarkGatewayDeliveryDelivered(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMarkGatewayDeliveryDelivered, err)
+	}
+	wireResponse := &storagepb.MarkGatewayDeliveryDeliveredResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) MarkGatewayDeliveryTerminal(ctx context.Context, wireRequest *storagepb.MarkGatewayDeliveryTerminalRequest) (*storagepb.MarkGatewayDeliveryTerminalResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 storagev1.GatewayDeliveryState
+	a3 = storagev1.GatewayDeliveryState(wireRequest.State)
+	var a4 string
+	a4 = wireRequest.Reason
+	var a5 time.Time
+	if a5, err = timeFromWire(wireRequest.Now, "MarkGatewayDeliveryTerminal.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMarkGatewayDeliveryTerminal, a0, a1, a2, a3, a4, a5); err != nil {
+		return nil, err
+	}
+	err = service.provider.MarkGatewayDeliveryTerminal(ctx, a0, a1, a2, a3, a4, a5)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMarkGatewayDeliveryTerminal, err)
+	}
+	wireResponse := &storagepb.MarkGatewayDeliveryTerminalResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) MarkGatewayEventTaskCreated(ctx context.Context, wireRequest *storagepb.MarkGatewayEventTaskCreatedRequest) (*storagepb.MarkGatewayEventTaskCreatedResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.TaskName
+	var a3 string
+	a3 = wireRequest.TaskUid
+	var a4 string
+	a4 = wireRequest.Owner
+	var a5 time.Time
+	if a5, err = timeFromWire(wireRequest.Now, "MarkGatewayEventTaskCreated.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMarkGatewayEventTaskCreated, a0, a1, a2, a3, a4, a5); err != nil {
+		return nil, err
+	}
+	err = service.provider.MarkGatewayEventTaskCreated(ctx, a0, a1, a2, a3, a4, a5)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMarkGatewayEventTaskCreated, err)
+	}
+	wireResponse := &storagepb.MarkGatewayEventTaskCreatedResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ProjectGatewayTerminal(ctx context.Context, wireRequest *storagepb.ProjectGatewayTerminalRequest) (*storagepb.ProjectGatewayTerminalResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.GatewayTerminalProjection
+	if a0, err = fromWireGatewayTerminalProjection(wireRequest.Projection, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodProjectGatewayTerminal, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	var r1 bool
+	r0, r1, err = service.provider.ProjectGatewayTerminal(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodProjectGatewayTerminal, err)
+	}
+	wireResponse := &storagepb.ProjectGatewayTerminalResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodProjectGatewayTerminal, err)
+		}
+	}
+	wireResponse.Created = r1
+	return wireResponse, nil
+}
+
+func (service *gatewayService) RenewGatewayEventClaim(ctx context.Context, wireRequest *storagepb.RenewGatewayEventClaimRequest) (*storagepb.RenewGatewayEventClaimResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 time.Time
+	if a3, err = timeFromWire(wireRequest.Now, "RenewGatewayEventClaim.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a4 time.Duration
+	if a4, err = durationFromWire(wireRequest.Lease, "RenewGatewayEventClaim.lease"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRenewGatewayEventClaim, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayEvent
+	r0, err = service.provider.RenewGatewayEventClaim(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRenewGatewayEventClaim, err)
+	}
+	wireResponse := &storagepb.RenewGatewayEventClaimResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireGatewayEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodRenewGatewayEventClaim, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) RetryGatewayDelivery(ctx context.Context, wireRequest *storagepb.RetryGatewayDeliveryRequest) (*storagepb.RetryGatewayDeliveryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.Now, "RetryGatewayDelivery.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 time.Time
+	if a3, err = timeFromWire(wireRequest.ExpiresAt, "RetryGatewayDelivery.expiresAt"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRetryGatewayDelivery, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.GatewayDelivery
+	r0, err = service.provider.RetryGatewayDelivery(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRetryGatewayDelivery, err)
+	}
+	wireResponse := &storagepb.RetryGatewayDeliveryResponse{}
+	if r0 != nil {
+		if wireResponse.Delivery, err = toWireGatewayDelivery(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodRetryGatewayDelivery, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) RetryGatewayEvent(ctx context.Context, wireRequest *storagepb.RetryGatewayEventRequest) (*storagepb.RetryGatewayEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 string
+	a3 = wireRequest.Reason
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.NextAttemptAt, "RetryGatewayEvent.nextAttemptAt"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRetryGatewayEvent, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	err = service.provider.RetryGatewayEvent(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRetryGatewayEvent, err)
+	}
+	wireResponse := &storagepb.RetryGatewayEventResponse{}
+	return wireResponse, nil
+}
+
+func (service *gatewayService) ScheduleGatewayDeliveryRetry(ctx context.Context, wireRequest *storagepb.ScheduleGatewayDeliveryRetryRequest) (*storagepb.ScheduleGatewayDeliveryRetryResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var a2 string
+	a2 = wireRequest.Owner
+	var a3 string
+	a3 = wireRequest.Reason
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.NextAttemptAt, "ScheduleGatewayDeliveryRetry.nextAttemptAt"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodScheduleGatewayDeliveryRetry, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	err = service.provider.ScheduleGatewayDeliveryRetry(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodScheduleGatewayDeliveryRetry, err)
+	}
+	wireResponse := &storagepb.ScheduleGatewayDeliveryRetryResponse{}
+	return wireResponse, nil
 }
 
 // messagesService serves orka.storage.v1.Messages from a provider.
@@ -1473,12 +7446,12 @@ func (service *messagesService) ConsumeMessages(ctx context.Context, wireRequest
 		return nil, service.server.providerError(ctx, &methodConsumeMessages, err)
 	}
 	wireResponse := &storagepb.ConsumeMessagesResponse{}
-	for _, e37 := range r0 {
-		w38, err := toWireMessage(e37)
+	for _, e189 := range r0 {
+		w190, err := toWireMessage(e189)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodConsumeMessages, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w38)
+		wireResponse.Messages = append(wireResponse.Messages, w190)
 	}
 	return wireResponse, nil
 }
@@ -1544,12 +7517,12 @@ func (service *messagesService) ListUnreadMessages(ctx context.Context, wireRequ
 		return nil, service.server.providerError(ctx, &methodListUnreadMessages, err)
 	}
 	wireResponse := &storagepb.ListUnreadMessagesResponse{}
-	for _, e39 := range r0 {
-		w40, err := toWireMessage(e39)
+	for _, e191 := range r0 {
+		w192, err := toWireMessage(e191)
 		if err != nil {
 			return nil, service.server.encodeError(ctx, &methodListUnreadMessages, err)
 		}
-		wireResponse.Messages = append(wireResponse.Messages, w40)
+		wireResponse.Messages = append(wireResponse.Messages, w192)
 	}
 	return wireResponse, nil
 }
@@ -1561,11 +7534,14 @@ func (service *messagesService) SendMessage(ctx context.Context, wireRequest *st
 	var err error
 	var a0 *storagev1.Message
 	if wireRequest.Msg != nil {
-		var v41 storagev1.Message
-		if v41, err = fromWireMessage(wireRequest.Msg, true); err != nil {
+		var v193 storagev1.Message
+		if v193, err = fromWireMessage(wireRequest.Msg, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a0 = &v41
+		a0 = &v193
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.SendMessageRequest.msg is required")
 	}
 	if err := service.server.checkDigest(ctx, &methodSendMessage, a0); err != nil {
 		return nil, err
@@ -1578,6 +7554,1311 @@ func (service *messagesService) SendMessage(ctx context.Context, wireRequest *st
 	if a0 != nil {
 		if wireResponse.Msg, err = toWireMessage(*a0); err != nil {
 			return nil, service.server.encodeError(ctx, &methodSendMessage, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+// monitorsService serves orka.storage.v1.Monitors from a provider.
+type monitorsService struct {
+	storagepb.UnimplementedMonitorsServer
+	server   *Server
+	provider interface {
+		storagev1.RepositoryMonitorStore
+	}
+}
+
+func (service *monitorsService) CancelWorkActions(ctx context.Context, wireRequest *storagepb.CancelWorkActionsRequest) (*storagepb.CancelWorkActionsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.MonitorName
+	var a2 string
+	a2 = wireRequest.TargetKind
+	var a3 int64
+	a3 = wireRequest.TargetNumber
+	var a4 string
+	a4 = wireRequest.Reason
+	var a5 string
+	a5 = wireRequest.ExceptActionId
+	if err := service.server.checkDigest(ctx, &methodCancelWorkActions, a0, a1, a2, a3, a4, a5); err != nil {
+		return nil, err
+	}
+	var r0 int
+	r0, err = service.provider.CancelWorkActions(ctx, a0, a1, a2, a3, a4, a5)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCancelWorkActions, err)
+	}
+	wireResponse := &storagepb.CancelWorkActionsResponse{}
+	wireResponse.Cancelled = int64(r0)
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CountImplementationJobs(ctx context.Context, wireRequest *storagepb.CountImplementationJobsRequest) (*storagepb.CountImplementationJobsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.ImplementationJobFilter
+	if a0, err = fromWireImplementationJobFilter(wireRequest.Filter, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 int
+	r0, err = service.provider.CountImplementationJobs(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCountImplementationJobs, err)
+	}
+	wireResponse := &storagepb.CountImplementationJobsResponse{}
+	wireResponse.Count = int64(r0)
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateActionRecord(ctx context.Context, wireRequest *storagepb.CreateActionRecordRequest) (*storagepb.CreateActionRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ActionRecord
+	if wireRequest.Record != nil {
+		var v194 storagev1.ActionRecord
+		if v194, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v194
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateActionRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateActionRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateActionRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateActionRecord, err)
+	}
+	wireResponse := &storagepb.CreateActionRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireActionRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateActionRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateCommandEvent(ctx context.Context, wireRequest *storagepb.CreateCommandEventRequest) (*storagepb.CreateCommandEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.CommandEvent
+	if wireRequest.Event != nil {
+		var v195 storagev1.CommandEvent
+		if v195, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v195
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateCommandEventRequest.event is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateCommandEvent, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateCommandEvent(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateCommandEvent, err)
+	}
+	wireResponse := &storagepb.CreateCommandEventResponse{}
+	if a0 != nil {
+		if wireResponse.Event, err = toWireCommandEvent(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateCommandEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateGitHubMutationRecord(ctx context.Context, wireRequest *storagepb.CreateGitHubMutationRecordRequest) (*storagepb.CreateGitHubMutationRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.GitHubMutationRecord
+	if wireRequest.Record != nil {
+		var v196 storagev1.GitHubMutationRecord
+		if v196, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v196
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateGitHubMutationRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateGitHubMutationRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateGitHubMutationRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateGitHubMutationRecord, err)
+	}
+	wireResponse := &storagepb.CreateGitHubMutationRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireGitHubMutationRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateGitHubMutationRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateImplementationJob(ctx context.Context, wireRequest *storagepb.CreateImplementationJobRequest) (*storagepb.CreateImplementationJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ImplementationJob
+	if wireRequest.Job != nil {
+		var v197 storagev1.ImplementationJob
+		if v197, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v197
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateImplementationJobRequest.job is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateImplementationJob, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateImplementationJob(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateImplementationJob, err)
+	}
+	wireResponse := &storagepb.CreateImplementationJobResponse{}
+	if a0 != nil {
+		if wireResponse.Job, err = toWireImplementationJob(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateImplementationJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateMonitorEvent(ctx context.Context, wireRequest *storagepb.CreateMonitorEventRequest) (*storagepb.CreateMonitorEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.MonitorEvent
+	if wireRequest.Event != nil {
+		var v198 storagev1.MonitorEvent
+		if v198, err = fromWireMonitorEvent(wireRequest.Event, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v198
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorEventRequest.event is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateMonitorEvent, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateMonitorEvent(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateMonitorEvent, err)
+	}
+	wireResponse := &storagepb.CreateMonitorEventResponse{}
+	if a0 != nil {
+		if wireResponse.Event, err = toWireMonitorEvent(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateMonitorEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateMonitorRun(ctx context.Context, wireRequest *storagepb.CreateMonitorRunRequest) (*storagepb.CreateMonitorRunResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.MonitorRun
+	if wireRequest.Run != nil {
+		var v199 storagev1.MonitorRun
+		if v199, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v199
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateMonitorRunRequest.run is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateMonitorRun, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateMonitorRun(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateMonitorRun, err)
+	}
+	wireResponse := &storagepb.CreateMonitorRunResponse{}
+	if a0 != nil {
+		if wireResponse.Run, err = toWireMonitorRun(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateMonitorRun, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateRepairJob(ctx context.Context, wireRequest *storagepb.CreateRepairJobRequest) (*storagepb.CreateRepairJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.RepairJob
+	if wireRequest.Job != nil {
+		var v200 storagev1.RepairJob
+		if v200, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v200
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateRepairJobRequest.job is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateRepairJob, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateRepairJob(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateRepairJob, err)
+	}
+	wireResponse := &storagepb.CreateRepairJobResponse{}
+	if a0 != nil {
+		if wireResponse.Job, err = toWireRepairJob(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateRepairJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateReviewPublishRecord(ctx context.Context, wireRequest *storagepb.CreateReviewPublishRecordRequest) (*storagepb.CreateReviewPublishRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ReviewPublishRecord
+	if wireRequest.Record != nil {
+		var v201 storagev1.ReviewPublishRecord
+		if v201, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v201
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateReviewPublishRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateReviewPublishRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateReviewPublishRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateReviewPublishRecord, err)
+	}
+	wireResponse := &storagepb.CreateReviewPublishRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireReviewPublishRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateReviewPublishRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateReviewRecord(ctx context.Context, wireRequest *storagepb.CreateReviewRecordRequest) (*storagepb.CreateReviewRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ReviewRecord
+	if wireRequest.Record != nil {
+		var v202 storagev1.ReviewRecord
+		if v202, err = fromWireReviewRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v202
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateReviewRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateReviewRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateReviewRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateReviewRecord, err)
+	}
+	wireResponse := &storagepb.CreateReviewRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireReviewRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateReviewRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) CreateWorkAction(ctx context.Context, wireRequest *storagepb.CreateWorkActionRequest) (*storagepb.CreateWorkActionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.WorkAction
+	if wireRequest.Action != nil {
+		var v203 storagev1.WorkAction
+		if v203, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v203
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.CreateWorkActionRequest.action is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateWorkAction, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateWorkAction(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateWorkAction, err)
+	}
+	wireResponse := &storagepb.CreateWorkActionResponse{}
+	if a0 != nil {
+		if wireResponse.Action, err = toWireWorkAction(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateWorkAction, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) DeleteRepositoryMonitor(ctx context.Context, wireRequest *storagepb.DeleteRepositoryMonitorRequest) (*storagepb.DeleteRepositoryMonitorResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	if err := service.server.checkDigest(ctx, &methodDeleteRepositoryMonitor, a0, a1); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteRepositoryMonitor(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteRepositoryMonitor, err)
+	}
+	wireResponse := &storagepb.DeleteRepositoryMonitorResponse{}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetActionRecord(ctx context.Context, wireRequest *storagepb.GetActionRecordRequest) (*storagepb.GetActionRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.ActionRecord
+	r0, err = service.provider.GetActionRecord(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetActionRecord, err)
+	}
+	wireResponse := &storagepb.GetActionRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Record, err = toWireActionRecord(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetActionRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetCommandEvent(ctx context.Context, wireRequest *storagepb.GetCommandEventRequest) (*storagepb.GetCommandEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.CommandEvent
+	r0, err = service.provider.GetCommandEvent(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetCommandEvent, err)
+	}
+	wireResponse := &storagepb.GetCommandEventResponse{}
+	if r0 != nil {
+		if wireResponse.Event, err = toWireCommandEvent(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetCommandEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetGitHubMutationRecord(ctx context.Context, wireRequest *storagepb.GetGitHubMutationRecordRequest) (*storagepb.GetGitHubMutationRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.GitHubMutationRecord
+	r0, err = service.provider.GetGitHubMutationRecord(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetGitHubMutationRecord, err)
+	}
+	wireResponse := &storagepb.GetGitHubMutationRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Record, err = toWireGitHubMutationRecord(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetGitHubMutationRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetImplementationJob(ctx context.Context, wireRequest *storagepb.GetImplementationJobRequest) (*storagepb.GetImplementationJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.ImplementationJob
+	r0, err = service.provider.GetImplementationJob(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetImplementationJob, err)
+	}
+	wireResponse := &storagepb.GetImplementationJobResponse{}
+	if r0 != nil {
+		if wireResponse.Job, err = toWireImplementationJob(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetImplementationJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetMonitorItem(ctx context.Context, wireRequest *storagepb.GetMonitorItemRequest) (*storagepb.GetMonitorItemResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.MonitorName
+	var a2 string
+	a2 = wireRequest.Kind
+	var a3 string
+	a3 = wireRequest.ItemKey
+	var r0 *storagev1.MonitorItem
+	r0, err = service.provider.GetMonitorItem(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetMonitorItem, err)
+	}
+	wireResponse := &storagepb.GetMonitorItemResponse{}
+	if r0 != nil {
+		if wireResponse.Item, err = toWireMonitorItem(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetMonitorItem, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetMonitorRun(ctx context.Context, wireRequest *storagepb.GetMonitorRunRequest) (*storagepb.GetMonitorRunResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.MonitorRun
+	r0, err = service.provider.GetMonitorRun(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetMonitorRun, err)
+	}
+	wireResponse := &storagepb.GetMonitorRunResponse{}
+	if r0 != nil {
+		if wireResponse.Run, err = toWireMonitorRun(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetMonitorRun, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetRepairJob(ctx context.Context, wireRequest *storagepb.GetRepairJobRequest) (*storagepb.GetRepairJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.RepairJob
+	r0, err = service.provider.GetRepairJob(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetRepairJob, err)
+	}
+	wireResponse := &storagepb.GetRepairJobResponse{}
+	if r0 != nil {
+		if wireResponse.Job, err = toWireRepairJob(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetRepairJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetRepositoryMonitor(ctx context.Context, wireRequest *storagepb.GetRepositoryMonitorRequest) (*storagepb.GetRepositoryMonitorResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var r0 *storagev1.RepositoryMonitorRecord
+	r0, err = service.provider.GetRepositoryMonitor(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetRepositoryMonitor, err)
+	}
+	wireResponse := &storagepb.GetRepositoryMonitorResponse{}
+	if r0 != nil {
+		if wireResponse.Monitor, err = toWireRepositoryMonitorRecord(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetRepositoryMonitor, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetReviewPublishRecord(ctx context.Context, wireRequest *storagepb.GetReviewPublishRecordRequest) (*storagepb.GetReviewPublishRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.ReviewPublishRecord
+	r0, err = service.provider.GetReviewPublishRecord(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetReviewPublishRecord, err)
+	}
+	wireResponse := &storagepb.GetReviewPublishRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Record, err = toWireReviewPublishRecord(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetReviewPublishRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetReviewRecord(ctx context.Context, wireRequest *storagepb.GetReviewRecordRequest) (*storagepb.GetReviewRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.ReviewRecord
+	r0, err = service.provider.GetReviewRecord(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetReviewRecord, err)
+	}
+	wireResponse := &storagepb.GetReviewRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Record, err = toWireReviewRecord(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetReviewRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) GetWorkAction(ctx context.Context, wireRequest *storagepb.GetWorkActionRequest) (*storagepb.GetWorkActionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Id
+	var r0 *storagev1.WorkAction
+	r0, err = service.provider.GetWorkAction(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetWorkAction, err)
+	}
+	wireResponse := &storagepb.GetWorkActionResponse{}
+	if r0 != nil {
+		if wireResponse.Action, err = toWireWorkAction(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetWorkAction, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) ListActionRecords(wireRequest *storagepb.ListActionRecordsRequest, stream grpc.ServerStreamingServer[storagepb.ListActionRecordsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.ActionRecordFilter
+	if a0, err = fromWireActionRecordFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.ActionRecord
+	var r1 string
+	r0, r1, err = service.provider.ListActionRecords(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListActionRecords, err)
+	}
+	wireResponse := &storagepb.ListActionRecordsResponse{}
+	for _, e204 := range r0 {
+		w205, err := toWireActionRecord(e204)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListActionRecords, err)
+		}
+		wireResponse.Records = append(wireResponse.Records, w205)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListActionRecords, wireResponse)
+}
+
+func (service *monitorsService) ListCommandEvents(wireRequest *storagepb.ListCommandEventsRequest, stream grpc.ServerStreamingServer[storagepb.ListCommandEventsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.CommandEventFilter
+	if a0, err = fromWireCommandEventFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.CommandEvent
+	var r1 string
+	r0, r1, err = service.provider.ListCommandEvents(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListCommandEvents, err)
+	}
+	wireResponse := &storagepb.ListCommandEventsResponse{}
+	for _, e206 := range r0 {
+		w207, err := toWireCommandEvent(e206)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListCommandEvents, err)
+		}
+		wireResponse.Events = append(wireResponse.Events, w207)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListCommandEvents, wireResponse)
+}
+
+func (service *monitorsService) ListGitHubMutationRecords(wireRequest *storagepb.ListGitHubMutationRecordsRequest, stream grpc.ServerStreamingServer[storagepb.ListGitHubMutationRecordsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.GitHubMutationRecordFilter
+	if a0, err = fromWireGitHubMutationRecordFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.GitHubMutationRecord
+	var r1 string
+	r0, r1, err = service.provider.ListGitHubMutationRecords(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListGitHubMutationRecords, err)
+	}
+	wireResponse := &storagepb.ListGitHubMutationRecordsResponse{}
+	for _, e208 := range r0 {
+		w209, err := toWireGitHubMutationRecord(e208)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListGitHubMutationRecords, err)
+		}
+		wireResponse.Records = append(wireResponse.Records, w209)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListGitHubMutationRecords, wireResponse)
+}
+
+func (service *monitorsService) ListImplementationJobs(wireRequest *storagepb.ListImplementationJobsRequest, stream grpc.ServerStreamingServer[storagepb.ListImplementationJobsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.ImplementationJobFilter
+	if a0, err = fromWireImplementationJobFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.ImplementationJob
+	var r1 string
+	r0, r1, err = service.provider.ListImplementationJobs(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListImplementationJobs, err)
+	}
+	wireResponse := &storagepb.ListImplementationJobsResponse{}
+	for _, e210 := range r0 {
+		w211, err := toWireImplementationJob(e210)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListImplementationJobs, err)
+		}
+		wireResponse.Jobs = append(wireResponse.Jobs, w211)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListImplementationJobs, wireResponse)
+}
+
+func (service *monitorsService) ListMonitorEvents(wireRequest *storagepb.ListMonitorEventsRequest, stream grpc.ServerStreamingServer[storagepb.ListMonitorEventsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.MonitorEventFilter
+	if a0, err = fromWireMonitorEventFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.MonitorEvent
+	var r1 string
+	r0, r1, err = service.provider.ListMonitorEvents(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListMonitorEvents, err)
+	}
+	wireResponse := &storagepb.ListMonitorEventsResponse{}
+	for _, e212 := range r0 {
+		w213, err := toWireMonitorEvent(e212)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListMonitorEvents, err)
+		}
+		wireResponse.Events = append(wireResponse.Events, w213)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListMonitorEvents, wireResponse)
+}
+
+func (service *monitorsService) ListMonitorItems(wireRequest *storagepb.ListMonitorItemsRequest, stream grpc.ServerStreamingServer[storagepb.ListMonitorItemsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.MonitorItemFilter
+	if a0, err = fromWireMonitorItemFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.MonitorItem
+	var r1 string
+	r0, r1, err = service.provider.ListMonitorItems(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListMonitorItems, err)
+	}
+	wireResponse := &storagepb.ListMonitorItemsResponse{}
+	for _, e214 := range r0 {
+		w215, err := toWireMonitorItem(e214)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListMonitorItems, err)
+		}
+		wireResponse.Items = append(wireResponse.Items, w215)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListMonitorItems, wireResponse)
+}
+
+func (service *monitorsService) ListMonitorRuns(wireRequest *storagepb.ListMonitorRunsRequest, stream grpc.ServerStreamingServer[storagepb.ListMonitorRunsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.MonitorRunFilter
+	if a0, err = fromWireMonitorRunFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.MonitorRun
+	var r1 string
+	r0, r1, err = service.provider.ListMonitorRuns(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListMonitorRuns, err)
+	}
+	wireResponse := &storagepb.ListMonitorRunsResponse{}
+	for _, e216 := range r0 {
+		w217, err := toWireMonitorRun(e216)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListMonitorRuns, err)
+		}
+		wireResponse.Runs = append(wireResponse.Runs, w217)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListMonitorRuns, wireResponse)
+}
+
+func (service *monitorsService) ListRepairJobs(wireRequest *storagepb.ListRepairJobsRequest, stream grpc.ServerStreamingServer[storagepb.ListRepairJobsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.RepairJobFilter
+	if a0, err = fromWireRepairJobFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.RepairJob
+	var r1 string
+	r0, r1, err = service.provider.ListRepairJobs(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListRepairJobs, err)
+	}
+	wireResponse := &storagepb.ListRepairJobsResponse{}
+	for _, e218 := range r0 {
+		w219, err := toWireRepairJob(e218)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListRepairJobs, err)
+		}
+		wireResponse.Jobs = append(wireResponse.Jobs, w219)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListRepairJobs, wireResponse)
+}
+
+func (service *monitorsService) ListReviewPublishRecords(wireRequest *storagepb.ListReviewPublishRecordsRequest, stream grpc.ServerStreamingServer[storagepb.ListReviewPublishRecordsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.ReviewPublishRecordFilter
+	if a0, err = fromWireReviewPublishRecordFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.ReviewPublishRecord
+	var r1 string
+	r0, r1, err = service.provider.ListReviewPublishRecords(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListReviewPublishRecords, err)
+	}
+	wireResponse := &storagepb.ListReviewPublishRecordsResponse{}
+	for _, e220 := range r0 {
+		w221, err := toWireReviewPublishRecord(e220)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListReviewPublishRecords, err)
+		}
+		wireResponse.Records = append(wireResponse.Records, w221)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListReviewPublishRecords, wireResponse)
+}
+
+func (service *monitorsService) ListReviewRecords(wireRequest *storagepb.ListReviewRecordsRequest, stream grpc.ServerStreamingServer[storagepb.ListReviewRecordsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.ReviewRecordFilter
+	if a0, err = fromWireReviewRecordFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.ReviewRecord
+	var r1 string
+	r0, r1, err = service.provider.ListReviewRecords(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListReviewRecords, err)
+	}
+	wireResponse := &storagepb.ListReviewRecordsResponse{}
+	for _, e222 := range r0 {
+		w223, err := toWireReviewRecord(e222)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListReviewRecords, err)
+		}
+		wireResponse.Records = append(wireResponse.Records, w223)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListReviewRecords, wireResponse)
+}
+
+func (service *monitorsService) ListWorkActions(wireRequest *storagepb.ListWorkActionsRequest, stream grpc.ServerStreamingServer[storagepb.ListWorkActionsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.WorkActionFilter
+	if a0, err = fromWireWorkActionFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.WorkAction
+	var r1 string
+	r0, r1, err = service.provider.ListWorkActions(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListWorkActions, err)
+	}
+	wireResponse := &storagepb.ListWorkActionsResponse{}
+	for _, e224 := range r0 {
+		w225, err := toWireWorkAction(e224)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListWorkActions, err)
+		}
+		wireResponse.Actions = append(wireResponse.Actions, w225)
+	}
+	wireResponse.NextCursor = r1
+	return service.server.sendList(stream, &methodListWorkActions, wireResponse)
+}
+
+func (service *monitorsService) MarkWorkActionRetryPending(ctx context.Context, wireRequest *storagepb.MarkWorkActionRetryPendingRequest) (*storagepb.MarkWorkActionRetryPendingResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.MarkWorkActionRetryPendingRequest
+	if a0, err = fromWireMarkWorkActionRetryPendingRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodMarkWorkActionRetryPending, a0); err != nil {
+		return nil, err
+	}
+	var r0 bool
+	r0, err = service.provider.MarkWorkActionRetryPending(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodMarkWorkActionRetryPending, err)
+	}
+	wireResponse := &storagepb.MarkWorkActionRetryPendingResponse{}
+	wireResponse.Parked = r0
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateActionRecord(ctx context.Context, wireRequest *storagepb.UpdateActionRecordRequest) (*storagepb.UpdateActionRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ActionRecord
+	if wireRequest.Record != nil {
+		var v226 storagev1.ActionRecord
+		if v226, err = fromWireActionRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v226
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateActionRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateActionRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateActionRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateActionRecord, err)
+	}
+	wireResponse := &storagepb.UpdateActionRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireActionRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateActionRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateCommandEvent(ctx context.Context, wireRequest *storagepb.UpdateCommandEventRequest) (*storagepb.UpdateCommandEventResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.CommandEvent
+	if wireRequest.Event != nil {
+		var v227 storagev1.CommandEvent
+		if v227, err = fromWireCommandEvent(wireRequest.Event, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v227
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateCommandEventRequest.event is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateCommandEvent, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateCommandEvent(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateCommandEvent, err)
+	}
+	wireResponse := &storagepb.UpdateCommandEventResponse{}
+	if a0 != nil {
+		if wireResponse.Event, err = toWireCommandEvent(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateCommandEvent, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateGitHubMutationRecord(ctx context.Context, wireRequest *storagepb.UpdateGitHubMutationRecordRequest) (*storagepb.UpdateGitHubMutationRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.GitHubMutationRecord
+	if wireRequest.Record != nil {
+		var v228 storagev1.GitHubMutationRecord
+		if v228, err = fromWireGitHubMutationRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v228
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateGitHubMutationRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateGitHubMutationRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateGitHubMutationRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateGitHubMutationRecord, err)
+	}
+	wireResponse := &storagepb.UpdateGitHubMutationRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireGitHubMutationRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateGitHubMutationRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateImplementationJob(ctx context.Context, wireRequest *storagepb.UpdateImplementationJobRequest) (*storagepb.UpdateImplementationJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ImplementationJob
+	if wireRequest.Job != nil {
+		var v229 storagev1.ImplementationJob
+		if v229, err = fromWireImplementationJob(wireRequest.Job, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v229
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateImplementationJobRequest.job is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateImplementationJob, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateImplementationJob(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateImplementationJob, err)
+	}
+	wireResponse := &storagepb.UpdateImplementationJobResponse{}
+	if a0 != nil {
+		if wireResponse.Job, err = toWireImplementationJob(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateImplementationJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateMonitorRun(ctx context.Context, wireRequest *storagepb.UpdateMonitorRunRequest) (*storagepb.UpdateMonitorRunResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.MonitorRun
+	if wireRequest.Run != nil {
+		var v230 storagev1.MonitorRun
+		if v230, err = fromWireMonitorRun(wireRequest.Run, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v230
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateMonitorRunRequest.run is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateMonitorRun, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateMonitorRun(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateMonitorRun, err)
+	}
+	wireResponse := &storagepb.UpdateMonitorRunResponse{}
+	if a0 != nil {
+		if wireResponse.Run, err = toWireMonitorRun(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateMonitorRun, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateRepairJob(ctx context.Context, wireRequest *storagepb.UpdateRepairJobRequest) (*storagepb.UpdateRepairJobResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.RepairJob
+	if wireRequest.Job != nil {
+		var v231 storagev1.RepairJob
+		if v231, err = fromWireRepairJob(wireRequest.Job, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v231
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateRepairJobRequest.job is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateRepairJob, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateRepairJob(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateRepairJob, err)
+	}
+	wireResponse := &storagepb.UpdateRepairJobResponse{}
+	if a0 != nil {
+		if wireResponse.Job, err = toWireRepairJob(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateRepairJob, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateReviewPublishRecord(ctx context.Context, wireRequest *storagepb.UpdateReviewPublishRecordRequest) (*storagepb.UpdateReviewPublishRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.ReviewPublishRecord
+	if wireRequest.Record != nil {
+		var v232 storagev1.ReviewPublishRecord
+		if v232, err = fromWireReviewPublishRecord(wireRequest.Record, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v232
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateReviewPublishRecordRequest.record is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateReviewPublishRecord, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateReviewPublishRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateReviewPublishRecord, err)
+	}
+	wireResponse := &storagepb.UpdateReviewPublishRecordResponse{}
+	if a0 != nil {
+		if wireResponse.Record, err = toWireReviewPublishRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateReviewPublishRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpdateWorkAction(ctx context.Context, wireRequest *storagepb.UpdateWorkActionRequest) (*storagepb.UpdateWorkActionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.WorkAction
+	if wireRequest.Action != nil {
+		var v233 storagev1.WorkAction
+		if v233, err = fromWireWorkAction(wireRequest.Action, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v233
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpdateWorkActionRequest.action is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateWorkAction, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateWorkAction(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateWorkAction, err)
+	}
+	wireResponse := &storagepb.UpdateWorkActionResponse{}
+	if a0 != nil {
+		if wireResponse.Action, err = toWireWorkAction(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpdateWorkAction, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpsertMonitorItem(ctx context.Context, wireRequest *storagepb.UpsertMonitorItemRequest) (*storagepb.UpsertMonitorItemResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.MonitorItem
+	if wireRequest.Item != nil {
+		var v234 storagev1.MonitorItem
+		if v234, err = fromWireMonitorItem(wireRequest.Item, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v234
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpsertMonitorItemRequest.item is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpsertMonitorItem, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpsertMonitorItem(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpsertMonitorItem, err)
+	}
+	wireResponse := &storagepb.UpsertMonitorItemResponse{}
+	if a0 != nil {
+		if wireResponse.Item, err = toWireMonitorItem(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpsertMonitorItem, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *monitorsService) UpsertRepositoryMonitor(ctx context.Context, wireRequest *storagepb.UpsertRepositoryMonitorRequest) (*storagepb.UpsertRepositoryMonitorResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.RepositoryMonitorRecord
+	if wireRequest.Monitor != nil {
+		var v235 storagev1.RepositoryMonitorRecord
+		if v235, err = fromWireRepositoryMonitorRecord(wireRequest.Monitor, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v235
+	}
+	if a0 == nil {
+		return nil, validationStatus("the request field orka.storage.v1.UpsertRepositoryMonitorRequest.monitor is required")
+	}
+	if err := service.server.checkDigest(ctx, &methodUpsertRepositoryMonitor, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpsertRepositoryMonitor(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpsertRepositoryMonitor, err)
+	}
+	wireResponse := &storagepb.UpsertRepositoryMonitorResponse{}
+	if a0 != nil {
+		if wireResponse.Monitor, err = toWireRepositoryMonitorRecord(*a0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodUpsertRepositoryMonitor, err)
 		}
 	}
 	return wireResponse, nil
@@ -1936,11 +9217,11 @@ func (service *resultsService) SavePlan(ctx context.Context, wireRequest *storag
 	a1 = wireRequest.TaskName
 	var a2 *storagev1.PlanState
 	if wireRequest.Plan != nil {
-		var v42 storagev1.PlanState
-		if v42, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
+		var v236 storagev1.PlanState
+		if v236, err = fromWirePlanState(wireRequest.Plan, true); err != nil {
 			return nil, requestStatus(err)
 		}
-		a2 = &v42
+		a2 = &v236
 	}
 	if err := service.server.checkDigest(ctx, &methodSavePlan, a0, a1, a2); err != nil {
 		return nil, err
@@ -2006,4 +9287,1164 @@ func (service *resultsService) SaveResult(stream grpc.ClientStreamingServer[stor
 	}
 	wireResponse := &storagepb.SaveResultResponse{}
 	return stream.SendAndClose(wireResponse)
+}
+
+// sessionsService serves orka.storage.v1.Sessions from a provider.
+type sessionsService struct {
+	storagepb.UnimplementedSessionsServer
+	server   *Server
+	provider interface {
+		storagev1.SessionStore
+		storagev1.SessionTypeReader
+		storagev1.SessionCreationReader
+		storagev1.SessionTurnCommitter
+		storagev1.FencedSessionWriteStore
+		storagev1.SessionSoulReader
+		storagev1.SessionSoulWriter
+		storagev1.SessionLineageStore
+		storagev1.SessionTurnRecordStore
+		storagev1.SealedNativeSessionStore
+	}
+}
+
+func (service *sessionsService) AcquireChatTurn(ctx context.Context, wireRequest *storagepb.AcquireChatTurnRequest) (*storagepb.AcquireChatTurnResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.AcquireChatTurnRequest
+	if a0, err = fromWireAcquireChatTurnRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodAcquireChatTurn, a0); err != nil {
+		return nil, err
+	}
+	var r0 bool
+	r0, err = service.provider.AcquireChatTurn(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodAcquireChatTurn, err)
+	}
+	wireResponse := &storagepb.AcquireChatTurnResponse{}
+	wireResponse.Created = r0
+	return wireResponse, nil
+}
+
+func (service *sessionsService) AcquireLock(ctx context.Context, wireRequest *storagepb.AcquireLockRequest) (*storagepb.AcquireLockResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.TaskName
+	var a3 string
+	a3 = wireRequest.TaskUid
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.Now, "AcquireLock.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodAcquireLock, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	err = service.provider.AcquireLock(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodAcquireLock, err)
+	}
+	wireResponse := &storagepb.AcquireLockResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ActivateSessionTurnProjection(ctx context.Context, wireRequest *storagepb.ActivateSessionTurnProjectionRequest) (*storagepb.ActivateSessionTurnProjectionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.ActivateSessionTurnProjectionRequest
+	if a0, err = fromWireActivateSessionTurnProjectionRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodActivateSessionTurnProjection, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.OutboxProjection
+	r0, err = service.provider.ActivateSessionTurnProjection(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodActivateSessionTurnProjection, err)
+	}
+	wireResponse := &storagepb.ActivateSessionTurnProjectionResponse{}
+	if r0 != nil {
+		if wireResponse.Projection, err = toWireOutboxProjection(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodActivateSessionTurnProjection, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) AppendMessages(ctx context.Context, wireRequest *storagepb.AppendMessagesRequest) (*storagepb.AppendMessagesResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 []storagev1.SessionMessage
+	if len(wireRequest.Messages) > 0 {
+		a2 = make([]storagev1.SessionMessage, 0, len(wireRequest.Messages))
+	}
+	for _, e237 := range wireRequest.Messages {
+		g238, err := fromWireSessionMessage(e237, true)
+		if err != nil {
+			return nil, requestStatus(err)
+		}
+		a2 = append(a2, g238)
+	}
+	if err := service.server.checkDigest(ctx, &methodAppendMessages, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.AppendMessages(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodAppendMessages, err)
+	}
+	wireResponse := &storagepb.AppendMessagesResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) AppendMessagesWithLock(ctx context.Context, wireRequest *storagepb.AppendMessagesWithLockRequest) (*storagepb.AppendMessagesWithLockResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionOwnerWrite
+	if a0, err = fromWireSessionOwnerWrite(wireRequest.Owner, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a1 []storagev1.SessionMessage
+	if len(wireRequest.Messages) > 0 {
+		a1 = make([]storagev1.SessionMessage, 0, len(wireRequest.Messages))
+	}
+	for _, e239 := range wireRequest.Messages {
+		g240, err := fromWireSessionMessage(e239, true)
+		if err != nil {
+			return nil, requestStatus(err)
+		}
+		a1 = append(a1, g240)
+	}
+	if err := service.server.checkDigest(ctx, &methodAppendMessagesWithLock, a0, a1); err != nil {
+		return nil, err
+	}
+	err = service.provider.AppendMessagesWithLock(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodAppendMessagesWithLock, err)
+	}
+	wireResponse := &storagepb.AppendMessagesWithLockResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) CommitSealedSessionTurnFinalization(stream grpc.ClientStreamingServer[storagepb.CommitSealedSessionTurnFinalizationRequest, storagepb.CommitSealedSessionTurnFinalizationResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	wireRequest := &storagepb.CommitSealedSessionTurnFinalizationRequest{}
+	if err := service.server.receiveUpload(stream, &methodCommitSealedSessionTurnFinalization, wireRequest); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.SealedSessionTurnFinalization
+	if a0, err = fromWireSealedSessionTurnFinalization(wireRequest.Finalization, true); err != nil {
+		return requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCommitSealedSessionTurnFinalization, a0); err != nil {
+		return err
+	}
+	var r0 *storagev1.SessionTurn
+	r0, err = service.provider.CommitSealedSessionTurnFinalization(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodCommitSealedSessionTurnFinalization, err)
+	}
+	wireResponse := &storagepb.CommitSealedSessionTurnFinalizationResponse{}
+	if r0 != nil {
+		if wireResponse.Turn, err = toWireSessionTurn(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodCommitSealedSessionTurnFinalization, err)
+		}
+	}
+	return stream.SendAndClose(wireResponse)
+}
+
+func (service *sessionsService) CommitSessionTurn(ctx context.Context, wireRequest *storagepb.CommitSessionTurnRequest) (*storagepb.CommitSessionTurnResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.CommitSessionTurnRequest
+	if a0, err = fromWireCommitSessionTurnRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCommitSessionTurn, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CommitSessionTurn(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCommitSessionTurn, err)
+	}
+	wireResponse := &storagepb.CommitSessionTurnResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) CreateSession(ctx context.Context, wireRequest *storagepb.CreateSessionRequest) (*storagepb.CreateSessionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 *storagev1.SessionRecord
+	if wireRequest.Session != nil {
+		var v241 storagev1.SessionRecord
+		if v241, err = fromWireSessionRecord(wireRequest.Session, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a0 = &v241
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateSession, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.CreateSession(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateSession, err)
+	}
+	wireResponse := &storagepb.CreateSessionResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) CreateSessionTurnRecord(ctx context.Context, wireRequest *storagepb.CreateSessionTurnRecordRequest) (*storagepb.CreateSessionTurnRecordResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.CreateSessionTurnRecordRequest
+	if a0, err = fromWireCreateSessionTurnRecordRequest(wireRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodCreateSessionTurnRecord, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionTurn
+	r0, err = service.provider.CreateSessionTurnRecord(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodCreateSessionTurnRecord, err)
+	}
+	wireResponse := &storagepb.CreateSessionTurnRecordResponse{}
+	if r0 != nil {
+		if wireResponse.Turn, err = toWireSessionTurn(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodCreateSessionTurnRecord, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) DeleteSession(ctx context.Context, wireRequest *storagepb.DeleteSessionRequest) (*storagepb.DeleteSessionResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.Now, "DeleteSession.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodDeleteSession, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.DeleteSession(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodDeleteSession, err)
+	}
+	wireResponse := &storagepb.DeleteSessionResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) EnsureSessionSoulWithLock(ctx context.Context, wireRequest *storagepb.EnsureSessionSoulWithLockRequest) (*storagepb.EnsureSessionSoulWithLockResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionOwnerWrite
+	if a0, err = fromWireSessionOwnerWrite(wireRequest.Owner, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a1 string
+	a1 = wireRequest.Digest
+	if err := service.server.checkDigest(ctx, &methodEnsureSessionSoulWithLock, a0, a1); err != nil {
+		return nil, err
+	}
+	err = service.provider.EnsureSessionSoulWithLock(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodEnsureSessionSoulWithLock, err)
+	}
+	wireResponse := &storagepb.EnsureSessionSoulWithLockResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) GetSealedNativeSession(wireRequest *storagepb.GetSealedNativeSessionRequest, stream grpc.ServerStreamingServer[storagepb.GetSealedNativeSessionResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var a2 string
+	a2 = wireRequest.SessionUid
+	var r0 *storagev1.SealedNativeSession
+	r0, err = service.provider.GetSealedNativeSession(ctx, a0, a1, a2)
+	if err != nil {
+		return service.server.providerError(ctx, &methodGetSealedNativeSession, err)
+	}
+	wireResponse := &storagepb.GetSealedNativeSessionResponse{}
+	if r0 != nil {
+		if wireResponse.Session, err = toWireSealedNativeSession(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodGetSealedNativeSession, err)
+		}
+	}
+	return service.server.sendDownload(stream, &methodGetSealedNativeSession, wireResponse)
+}
+
+func (service *sessionsService) GetSession(wireRequest *storagepb.GetSessionRequest, stream grpc.ServerStreamingServer[storagepb.GetSessionResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var r0 *storagev1.SessionRecord
+	r0, err = service.provider.GetSession(ctx, a0, a1)
+	if err != nil {
+		return service.server.providerError(ctx, &methodGetSession, err)
+	}
+	wireResponse := &storagepb.GetSessionResponse{}
+	if r0 != nil {
+		if wireResponse.Session, err = toWireSessionRecord(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodGetSession, err)
+		}
+	}
+	return service.server.sendList(stream, &methodGetSession, wireResponse)
+}
+
+func (service *sessionsService) GetSessionCreatedAt(ctx context.Context, wireRequest *storagepb.GetSessionCreatedAtRequest) (*storagepb.GetSessionCreatedAtResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var r0 time.Time
+	r0, err = service.provider.GetSessionCreatedAt(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionCreatedAt, err)
+	}
+	wireResponse := &storagepb.GetSessionCreatedAtResponse{}
+	if wireResponse.CreatedAt, err = timeToWire(r0, "GetSessionCreatedAt result"); err != nil {
+		return nil, service.server.encodeError(ctx, &methodGetSessionCreatedAt, err)
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) GetSessionLineage(ctx context.Context, wireRequest *storagepb.GetSessionLineageRequest) (*storagepb.GetSessionLineageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.SessionName
+	var r0 *storagev1.SessionLineage
+	r0, err = service.provider.GetSessionLineage(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionLineage, err)
+	}
+	wireResponse := &storagepb.GetSessionLineageResponse{}
+	if r0 != nil {
+		if wireResponse.Lineage, err = toWireSessionLineage(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetSessionLineage, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) GetSessionTurn(ctx context.Context, wireRequest *storagepb.GetSessionTurnRequest) (*storagepb.GetSessionTurnResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.TurnId
+	var r0 *storagev1.SessionTurn
+	r0, err = service.provider.GetSessionTurn(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionTurn, err)
+	}
+	wireResponse := &storagepb.GetSessionTurnResponse{}
+	if r0 != nil {
+		if wireResponse.Turn, err = toWireSessionTurn(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodGetSessionTurn, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) GetSessionType(ctx context.Context, wireRequest *storagepb.GetSessionTypeRequest) (*storagepb.GetSessionTypeResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var r0 string
+	r0, err = service.provider.GetSessionType(ctx, a0, a1)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodGetSessionType, err)
+	}
+	wireResponse := &storagepb.GetSessionTypeResponse{}
+	wireResponse.SessionType = r0
+	return wireResponse, nil
+}
+
+func (service *sessionsService) IsLocked(ctx context.Context, wireRequest *storagepb.IsLockedRequest) (*storagepb.IsLockedResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.CurrentTask
+	var a3 string
+	a3 = wireRequest.CurrentTaskUid
+	var a4 time.Time
+	if a4, err = timeFromWire(wireRequest.Now, "IsLocked.now"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodIsLocked, a0, a1, a2, a3, a4); err != nil {
+		return nil, err
+	}
+	var r0 bool
+	r0, err = service.provider.IsLocked(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodIsLocked, err)
+	}
+	wireResponse := &storagepb.IsLockedResponse{}
+	wireResponse.Locked = r0
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ListSealedNativeSessions(wireRequest *storagepb.ListSealedNativeSessionsRequest, stream grpc.ServerStreamingServer[storagepb.ListSealedNativeSessionsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Cursor
+	var a1 int
+	if a1, err = intFromWire(wireRequest.Limit, "ListSealedNativeSessions.limit"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 *storagev1.SealedNativeSessionPage
+	r0, err = service.provider.ListSealedNativeSessions(ctx, a0, a1)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListSealedNativeSessions, err)
+	}
+	wireResponse := &storagepb.ListSealedNativeSessionsResponse{}
+	if r0 != nil {
+		if wireResponse.Page, err = toWireSealedNativeSessionPage(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodListSealedNativeSessions, err)
+		}
+	}
+	return service.server.sendList(stream, &methodListSealedNativeSessions, wireResponse)
+}
+
+func (service *sessionsService) ListSessions(wireRequest *storagepb.ListSessionsRequest, stream grpc.ServerStreamingServer[storagepb.ListSessionsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var r0 []storagev1.SessionMetadata
+	r0, err = service.provider.ListSessions(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListSessions, err)
+	}
+	wireResponse := &storagepb.ListSessionsResponse{}
+	for _, e242 := range r0 {
+		w243, err := toWireSessionMetadata(e242)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListSessions, err)
+		}
+		wireResponse.Sessions = append(wireResponse.Sessions, w243)
+	}
+	return service.server.sendList(stream, &methodListSessions, wireResponse)
+}
+
+func (service *sessionsService) ListSessionsPage(ctx context.Context, wireRequest *storagepb.ListSessionsPageRequest) (*storagepb.ListSessionsPageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 *storagev1.SessionPageCursor
+	if wireRequest.After != nil {
+		var v244 storagev1.SessionPageCursor
+		if v244, err = fromWireSessionPageCursor(wireRequest.After, true); err != nil {
+			return nil, requestStatus(err)
+		}
+		a1 = &v244
+	}
+	var a2 int
+	if a2, err = intFromWire(wireRequest.Limit, "ListSessionsPage.limit"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 string
+	a3 = wireRequest.ExcludeType
+	var r0 []storagev1.SessionMetadata
+	var r1 bool
+	r0, r1, err = service.provider.ListSessionsPage(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodListSessionsPage, err)
+	}
+	wireResponse := &storagepb.ListSessionsPageResponse{}
+	for _, e245 := range r0 {
+		w246, err := toWireSessionMetadata(e245)
+		if err != nil {
+			return nil, service.server.encodeError(ctx, &methodListSessionsPage, err)
+		}
+		wireResponse.Items = append(wireResponse.Items, w246)
+	}
+	wireResponse.More = r1
+	return wireResponse, nil
+}
+
+func (service *sessionsService) LoadTranscript(wireRequest *storagepb.LoadTranscriptRequest, stream grpc.ServerStreamingServer[storagepb.LoadTranscriptResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 int
+	if a2, err = intFromWire(wireRequest.MaxMessages, "LoadTranscript.maxMessages"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.SessionMessage
+	r0, err = service.provider.LoadTranscript(ctx, a0, a1, a2)
+	if err != nil {
+		return service.server.providerError(ctx, &methodLoadTranscript, err)
+	}
+	wireResponse := &storagepb.LoadTranscriptResponse{}
+	for _, e247 := range r0 {
+		w248, err := toWireSessionMessage(e247)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodLoadTranscript, err)
+		}
+		wireResponse.Messages = append(wireResponse.Messages, w248)
+	}
+	return service.server.sendList(stream, &methodLoadTranscript, wireResponse)
+}
+
+func (service *sessionsService) LoadTranscriptThrough(wireRequest *storagepb.LoadTranscriptThroughRequest, stream grpc.ServerStreamingServer[storagepb.LoadTranscriptThroughResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.ThroughMessageId
+	var a3 int
+	if a3, err = intFromWire(wireRequest.MaxMessages, "LoadTranscriptThrough.maxMessages"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.SessionMessage
+	r0, err = service.provider.LoadTranscriptThrough(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return service.server.providerError(ctx, &methodLoadTranscriptThrough, err)
+	}
+	wireResponse := &storagepb.LoadTranscriptThroughResponse{}
+	for _, e249 := range r0 {
+		w250, err := toWireSessionMessage(e249)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodLoadTranscriptThrough, err)
+		}
+		wireResponse.Messages = append(wireResponse.Messages, w250)
+	}
+	return service.server.sendList(stream, &methodLoadTranscriptThrough, wireResponse)
+}
+
+func (service *sessionsService) ProjectSessionLineage(ctx context.Context, wireRequest *storagepb.ProjectSessionLineageRequest) (*storagepb.ProjectSessionLineageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionLineage
+	if a0, err = fromWireSessionLineage(wireRequest.Lineage, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodProjectSessionLineage, a0); err != nil {
+		return nil, err
+	}
+	var r0 *storagev1.SessionLineage
+	r0, err = service.provider.ProjectSessionLineage(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodProjectSessionLineage, err)
+	}
+	wireResponse := &storagepb.ProjectSessionLineageResponse{}
+	if r0 != nil {
+		if wireResponse.Lineage, err = toWireSessionLineage(*r0); err != nil {
+			return nil, service.server.encodeError(ctx, &methodProjectSessionLineage, err)
+		}
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ReadSessionSoul(ctx context.Context, wireRequest *storagepb.ReadSessionSoulRequest) (*storagepb.ReadSessionSoulResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.TaskName
+	var a3 string
+	a3 = wireRequest.TaskUid
+	var r0 storagev1.SessionSoulState
+	r0, err = service.provider.ReadSessionSoul(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodReadSessionSoul, err)
+	}
+	wireResponse := &storagepb.ReadSessionSoulResponse{}
+	if wireResponse.State, err = toWireSessionSoulState(r0); err != nil {
+		return nil, service.server.encodeError(ctx, &methodReadSessionSoul, err)
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ReadSessionTurnFinalizationBasis(wireRequest *storagepb.ReadSessionTurnFinalizationBasisRequest, stream grpc.ServerStreamingServer[storagepb.ReadSessionTurnFinalizationBasisResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.TurnId
+	var a1 string
+	a1 = wireRequest.Namespace
+	var a2 string
+	a2 = wireRequest.SessionName
+	var r0 *storagev1.SessionTurnFinalizationBasis
+	r0, err = service.provider.ReadSessionTurnFinalizationBasis(ctx, a0, a1, a2)
+	if err != nil {
+		return service.server.providerError(ctx, &methodReadSessionTurnFinalizationBasis, err)
+	}
+	wireResponse := &storagepb.ReadSessionTurnFinalizationBasisResponse{}
+	if r0 != nil {
+		if wireResponse.Basis, err = toWireSessionTurnFinalizationBasis(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodReadSessionTurnFinalizationBasis, err)
+		}
+	}
+	return service.server.sendDownload(stream, &methodReadSessionTurnFinalizationBasis, wireResponse)
+}
+
+func (service *sessionsService) ReleaseChatTurn(ctx context.Context, wireRequest *storagepb.ReleaseChatTurnRequest) (*storagepb.ReleaseChatTurnResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.TurnId
+	var a3 bool
+	a3 = wireRequest.DeleteEmptyCreatedSession
+	if err := service.server.checkDigest(ctx, &methodReleaseChatTurn, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	err = service.provider.ReleaseChatTurn(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodReleaseChatTurn, err)
+	}
+	wireResponse := &storagepb.ReleaseChatTurnResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ReleaseLock(ctx context.Context, wireRequest *storagepb.ReleaseLockRequest) (*storagepb.ReleaseLockResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 string
+	a2 = wireRequest.TaskName
+	var a3 string
+	a3 = wireRequest.TaskUid
+	if err := service.server.checkDigest(ctx, &methodReleaseLock, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	err = service.provider.ReleaseLock(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodReleaseLock, err)
+	}
+	wireResponse := &storagepb.ReleaseLockResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) ReleaseLockWithTokenUsage(ctx context.Context, wireRequest *storagepb.ReleaseLockWithTokenUsageRequest) (*storagepb.ReleaseLockWithTokenUsageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionOwnerWrite
+	if a0, err = fromWireSessionOwnerWrite(wireRequest.Owner, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a1 int
+	if a1, err = intFromWire(wireRequest.InputTokens, "ReleaseLockWithTokenUsage.inputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a2 int
+	if a2, err = intFromWire(wireRequest.OutputTokens, "ReleaseLockWithTokenUsage.outputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodReleaseLockWithTokenUsage, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.ReleaseLockWithTokenUsage(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodReleaseLockWithTokenUsage, err)
+	}
+	wireResponse := &storagepb.ReleaseLockWithTokenUsageResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) SaveSealedNativeSession(stream grpc.ClientStreamingServer[storagepb.SaveSealedNativeSessionRequest, storagepb.SaveSealedNativeSessionResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	wireRequest := &storagepb.SaveSealedNativeSessionRequest{}
+	if err := service.server.receiveUpload(stream, &methodSaveSealedNativeSession, wireRequest); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.SaveSealedNativeSessionRequest
+	if a0, err = fromWireSaveSealedNativeSessionRequest(wireRequest, true); err != nil {
+		return requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodSaveSealedNativeSession, a0); err != nil {
+		return err
+	}
+	err = service.provider.SaveSealedNativeSession(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodSaveSealedNativeSession, err)
+	}
+	wireResponse := &storagepb.SaveSealedNativeSessionResponse{}
+	return stream.SendAndClose(wireResponse)
+}
+
+func (service *sessionsService) SearchTranscript(ctx context.Context, wireRequest *storagepb.SearchTranscriptRequest) (*storagepb.SearchTranscriptResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.TranscriptSearchFilter
+	if a0, err = fromWireTranscriptSearchFilter(wireRequest.Filter, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 []storagev1.TranscriptSearchResult
+	r0, err = service.provider.SearchTranscript(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodSearchTranscript, err)
+	}
+	wireResponse := &storagepb.SearchTranscriptResponse{}
+	for _, e251 := range r0 {
+		w252, err := toWireTranscriptSearchResult(e251)
+		if err != nil {
+			return nil, service.server.encodeError(ctx, &methodSearchTranscript, err)
+		}
+		wireResponse.Results = append(wireResponse.Results, w252)
+	}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) StageSealedNativeSessionImport(stream grpc.ClientStreamingServer[storagepb.StageSealedNativeSessionImportRequest, storagepb.StageSealedNativeSessionImportResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	wireRequest := &storagepb.StageSealedNativeSessionImportRequest{}
+	if err := service.server.receiveUpload(stream, &methodStageSealedNativeSessionImport, wireRequest); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.StageSealedNativeSessionImportRequest
+	if a0, err = fromWireStageSealedNativeSessionImportRequest(wireRequest, true); err != nil {
+		return requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodStageSealedNativeSessionImport, a0); err != nil {
+		return err
+	}
+	var r0 *storagev1.NativeSessionImportReceipt
+	r0, err = service.provider.StageSealedNativeSessionImport(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodStageSealedNativeSessionImport, err)
+	}
+	wireResponse := &storagepb.StageSealedNativeSessionImportResponse{}
+	if r0 != nil {
+		if wireResponse.Receipt, err = toWireNativeSessionImportReceipt(*r0); err != nil {
+			return service.server.encodeError(ctx, &methodStageSealedNativeSessionImport, err)
+		}
+	}
+	return stream.SendAndClose(wireResponse)
+}
+
+func (service *sessionsService) UpdateTokenCounts(ctx context.Context, wireRequest *storagepb.UpdateTokenCountsRequest) (*storagepb.UpdateTokenCountsResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.Name
+	var a2 int
+	if a2, err = intFromWire(wireRequest.InputTokens, "UpdateTokenCounts.inputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 int
+	if a3, err = intFromWire(wireRequest.OutputTokens, "UpdateTokenCounts.outputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateTokenCounts, a0, a1, a2, a3); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateTokenCounts(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateTokenCounts, err)
+	}
+	wireResponse := &storagepb.UpdateTokenCountsResponse{}
+	return wireResponse, nil
+}
+
+func (service *sessionsService) UpdateTokenCountsWithLock(ctx context.Context, wireRequest *storagepb.UpdateTokenCountsWithLockRequest) (*storagepb.UpdateTokenCountsWithLockResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.SessionOwnerWrite
+	if a0, err = fromWireSessionOwnerWrite(wireRequest.Owner, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a1 int
+	if a1, err = intFromWire(wireRequest.InputTokens, "UpdateTokenCountsWithLock.inputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a2 int
+	if a2, err = intFromWire(wireRequest.OutputTokens, "UpdateTokenCountsWithLock.outputTokens"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodUpdateTokenCountsWithLock, a0, a1, a2); err != nil {
+		return nil, err
+	}
+	err = service.provider.UpdateTokenCountsWithLock(ctx, a0, a1, a2)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodUpdateTokenCountsWithLock, err)
+	}
+	wireResponse := &storagepb.UpdateTokenCountsWithLockResponse{}
+	return wireResponse, nil
+}
+
+// usageService serves orka.storage.v1.Usage from a provider.
+type usageService struct {
+	storagepb.UnimplementedUsageServer
+	server   *Server
+	provider interface {
+		storagev1.UsageStore
+		storagev1.TaskUsageObservationReader
+	}
+}
+
+func (service *usageService) LinkUsagePullRequest(ctx context.Context, wireRequest *storagepb.LinkUsagePullRequestRequest) (*storagepb.LinkUsagePullRequestResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.UsagePRLink
+	if a0, err = fromWireUsagePRLink(wireRequest.Link, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodLinkUsagePullRequest, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.LinkUsagePullRequest(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodLinkUsagePullRequest, err)
+	}
+	wireResponse := &storagepb.LinkUsagePullRequestResponse{}
+	return wireResponse, nil
+}
+
+func (service *usageService) ListTaskCounterObservations(wireRequest *storagepb.ListTaskCounterObservationsRequest, stream grpc.ServerStreamingServer[storagepb.ListTaskCounterObservationsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.TaskUid
+	var r0 []storagev1.UsageObservation
+	r0, err = service.provider.ListTaskCounterObservations(ctx, a0, a1)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListTaskCounterObservations, err)
+	}
+	wireResponse := &storagepb.ListTaskCounterObservationsResponse{}
+	for _, e253 := range r0 {
+		w254, err := toWireUsageObservation(e253)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListTaskCounterObservations, err)
+		}
+		wireResponse.Observations = append(wireResponse.Observations, w254)
+	}
+	return service.server.sendList(stream, &methodListTaskCounterObservations, wireResponse)
+}
+
+func (service *usageService) ListUsagePullRequestLinks(ctx context.Context, wireRequest *storagepb.ListUsagePullRequestLinksRequest) (*storagepb.ListUsagePullRequestLinksResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.MonitorUid
+	var a2 time.Time
+	if a2, err = timeFromWire(wireRequest.Before, "ListUsagePullRequestLinks.before"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var a3 int
+	if a3, err = intFromWire(wireRequest.Limit, "ListUsagePullRequestLinks.limit"); err != nil {
+		return nil, requestStatus(err)
+	}
+	var r0 []storagev1.UsagePRLink
+	r0, err = service.provider.ListUsagePullRequestLinks(ctx, a0, a1, a2, a3)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodListUsagePullRequestLinks, err)
+	}
+	wireResponse := &storagepb.ListUsagePullRequestLinksResponse{}
+	for _, e255 := range r0 {
+		w256, err := toWireUsagePRLink(e255)
+		if err != nil {
+			return nil, service.server.encodeError(ctx, &methodListUsagePullRequestLinks, err)
+		}
+		wireResponse.Links = append(wireResponse.Links, w256)
+	}
+	return wireResponse, nil
+}
+
+func (service *usageService) ListUsageTasksInSessions(wireRequest *storagepb.ListUsageTasksInSessionsRequest, stream grpc.ServerStreamingServer[storagepb.ListUsageTasksInSessionsResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 string
+	a0 = wireRequest.Namespace
+	var a1 string
+	a1 = wireRequest.NamespaceUid
+	var a2 []string
+	if len(wireRequest.Sessions) > 0 {
+		a2 = make([]string, 0, len(wireRequest.Sessions))
+	}
+	for _, e257 := range wireRequest.Sessions {
+		a2 = append(a2, string(e257))
+	}
+	var a3 time.Time
+	if a3, err = timeFromWire(wireRequest.StartedBy, "ListUsageTasksInSessions.startedBy"); err != nil {
+		return requestStatus(err)
+	}
+	var a4 int
+	if a4, err = intFromWire(wireRequest.Limit, "ListUsageTasksInSessions.limit"); err != nil {
+		return requestStatus(err)
+	}
+	var r0 []storagev1.UsageTask
+	r0, err = service.provider.ListUsageTasksInSessions(ctx, a0, a1, a2, a3, a4)
+	if err != nil {
+		return service.server.providerError(ctx, &methodListUsageTasksInSessions, err)
+	}
+	wireResponse := &storagepb.ListUsageTasksInSessionsResponse{}
+	for _, e258 := range r0 {
+		w259, err := toWireUsageTask(e258)
+		if err != nil {
+			return service.server.encodeError(ctx, &methodListUsageTasksInSessions, err)
+		}
+		wireResponse.Tasks = append(wireResponse.Tasks, w259)
+	}
+	return service.server.sendList(stream, &methodListUsageTasksInSessions, wireResponse)
+}
+
+func (service *usageService) LoadUsage(wireRequest *storagepb.LoadUsageRequest, stream grpc.ServerStreamingServer[storagepb.LoadUsageResponse]) error {
+	ctx := stream.Context()
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return err
+	}
+	var err error
+	var a0 storagev1.UsageFilter
+	if a0, err = fromWireUsageFilter(wireRequest.Filter, true); err != nil {
+		return requestStatus(err)
+	}
+	var r0 storagev1.UsageData
+	r0, err = service.provider.LoadUsage(ctx, a0)
+	if err != nil {
+		return service.server.providerError(ctx, &methodLoadUsage, err)
+	}
+	wireResponse := &storagepb.LoadUsageResponse{}
+	if wireResponse.Data, err = toWireUsageData(r0); err != nil {
+		return service.server.encodeError(ctx, &methodLoadUsage, err)
+	}
+	return service.server.sendList(stream, &methodLoadUsage, wireResponse)
+}
+
+func (service *usageService) PruneUsage(ctx context.Context, wireRequest *storagepb.PruneUsageRequest) (*storagepb.PruneUsageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 time.Time
+	if a0, err = timeFromWire(wireRequest.Before, "PruneUsage.before"); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodPruneUsage, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.PruneUsage(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodPruneUsage, err)
+	}
+	wireResponse := &storagepb.PruneUsageResponse{}
+	return wireResponse, nil
+}
+
+func (service *usageService) RecordUsage(ctx context.Context, wireRequest *storagepb.RecordUsageRequest) (*storagepb.RecordUsageResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.UsageObservation
+	if a0, err = fromWireUsageObservation(wireRequest.Observation, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRecordUsage, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.RecordUsage(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRecordUsage, err)
+	}
+	wireResponse := &storagepb.RecordUsageResponse{}
+	return wireResponse, nil
+}
+
+func (service *usageService) RecordUsagePullRequest(ctx context.Context, wireRequest *storagepb.RecordUsagePullRequestRequest) (*storagepb.RecordUsagePullRequestResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.UsagePullRequest
+	if a0, err = fromWireUsagePullRequest(wireRequest.PullRequest, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRecordUsagePullRequest, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.RecordUsagePullRequest(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRecordUsagePullRequest, err)
+	}
+	wireResponse := &storagepb.RecordUsagePullRequestResponse{}
+	return wireResponse, nil
+}
+
+func (service *usageService) RegisterUsageTask(ctx context.Context, wireRequest *storagepb.RegisterUsageTaskRequest) (*storagepb.RegisterUsageTaskResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.UsageTask
+	if a0, err = fromWireUsageTask(wireRequest.Task, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRegisterUsageTask, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.RegisterUsageTask(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRegisterUsageTask, err)
+	}
+	wireResponse := &storagepb.RegisterUsageTaskResponse{}
+	return wireResponse, nil
+}
+
+func (service *usageService) RegisterUsageWork(ctx context.Context, wireRequest *storagepb.RegisterUsageWorkRequest) (*storagepb.RegisterUsageWorkResponse, error) {
+	if err := service.server.requireIntercepted(ctx); err != nil {
+		return nil, err
+	}
+	var err error
+	var a0 storagev1.UsageWorkRequest
+	if a0, err = fromWireUsageWorkRequest(wireRequest.Work, true); err != nil {
+		return nil, requestStatus(err)
+	}
+	if err := service.server.checkDigest(ctx, &methodRegisterUsageWork, a0); err != nil {
+		return nil, err
+	}
+	err = service.provider.RegisterUsageWork(ctx, a0)
+	if err != nil {
+		return nil, service.server.providerError(ctx, &methodRegisterUsageWork, err)
+	}
+	wireResponse := &storagepb.RegisterUsageWorkResponse{}
+	return wireResponse, nil
 }

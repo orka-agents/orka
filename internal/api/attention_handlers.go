@@ -443,6 +443,10 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 		if err := h.listPage(ctx, taskList, opts, "tasks"); err != nil {
 			return nil, err
 		}
+		permitted, err := h.permitAttentionTasks(c, action, taskList.Items, min(len(taskList.Items), max(limits.TaskScan-scanned, 0)))
+		if err != nil {
+			return nil, err
+		}
 		for i := range taskList.Items {
 			if scanned >= limits.TaskScan {
 				scan.markIncomplete(attentionIncompleteTaskScanLimit)
@@ -453,7 +457,10 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 				return nil, err
 			}
 			task := &taskList.Items[i]
-			allowed, err := h.attentionTaskVisible(c, action, task, gatewayAuthorizations)
+			if !permitted[i] {
+				continue
+			}
+			allowed, err := h.taskAccess().gatewayTaskReadableCached(c, action, task, gatewayAuthorizations)
 			if err != nil {
 				return nil, err
 			}
@@ -514,22 +521,34 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 	return scan, nil
 }
 
-func (h *Handlers) attentionTaskVisible(c fiber.Ctx, action string, task *corev1alpha1.Task, cache map[gatewayTaskAuthorizationKey]bool) (bool, error) {
+func (h *Handlers) permitAttentionTasks(c fiber.Ctx, action string, tasks []corev1alpha1.Task, budget int) ([]bool, error) {
+	permitted := make([]bool, budget)
+	var candidates []*corev1alpha1.Task
+	for i := range budget {
+		if err := c.Context().Err(); err != nil {
+			return nil, err
+		}
+		allowed, err := h.attentionTaskPermitted(c, action, &tasks[i])
+		if err != nil {
+			return nil, err
+		}
+		permitted[i] = allowed
+		if allowed {
+			candidates = append(candidates, &tasks[i])
+		}
+	}
+	h.prefetchGatewayTaskEvents(c, candidates)
+	return permitted, nil
+}
+
+func (h *Handlers) attentionTaskPermitted(c fiber.Ctx, action string, task *corev1alpha1.Task) (bool, error) {
 	if ahpTaskHidden(GetUserInfo(c), task) {
 		return false, nil
 	}
-	allowed := true
-	if h.contextTokenAuthorization.Enabled() {
-		var err error
-		allowed, err = h.contextTokenAllowsLoadedTask(c, action, task)
-		if err != nil {
-			return false, err
-		}
+	if !h.contextTokenAuthorization.Enabled() {
+		return true, nil
 	}
-	if !allowed {
-		return false, nil
-	}
-	return h.taskAccess().gatewayTaskReadableCached(c, action, task, cache)
+	return h.contextTokenAllowsLoadedTask(c, action, task)
 }
 
 func (h *Handlers) contextTokenAllowsTaskRead(c fiber.Ctx, action string, task *corev1alpha1.Task) (bool, error) {
@@ -575,7 +594,7 @@ func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alp
 	}
 	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
 	if err != nil {
-		return nil, false, fiber.NewError(fiber.StatusInternalServerError, "failed to list approval events")
+		return nil, false, storageFailure(err, "failed to list approval events")
 	}
 	if !complete {
 		return nil, false, nil
@@ -878,7 +897,7 @@ func (h *Handlers) scanAttentionMonitors(c fiber.Ctx, req attentionRequest, scan
 			Cursor:    cursor,
 		})
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to list monitor workflow actions")
+			return storageFailure(err, "failed to list monitor workflow actions")
 		}
 		for i := range actions {
 			action := &actions[i]

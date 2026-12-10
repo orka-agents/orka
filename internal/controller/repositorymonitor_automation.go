@@ -89,6 +89,20 @@ func (r *RepositoryMonitorReconciler) tryRepositoryMonitorAutomaticRepair(ctx co
 	}
 	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
+		gate, err := r.repositoryMonitorPreflightCheckFailureBackoff(ctx, monitor, pr, nil, "", time.Now())
+		if err != nil {
+			return false, err
+		}
+		if !gate.Allowed {
+			reason := firstNonEmptyString(gate.Reason, gate.FailureClass)
+			if gate.NextRetryAt.IsZero() {
+				return r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason)
+			}
+			if _, err := r.refuseRepositoryMonitorAutomaticRepair(ctx, monitor, run, pr, item, reason); err != nil {
+				return false, err
+			}
+			return true, r.Store.UpsertMonitorItem(ctx, item)
+		}
 		if refusal, err := r.repositoryMonitorLabelledRepairRefusal(ctx, monitor, owner, repo, pr, full, labelled); err != nil {
 			return false, err
 		} else if refusal != "" {

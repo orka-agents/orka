@@ -88,6 +88,11 @@ func sealNativeSession(custody *keyCustody, record store.NativeSessionRecord) (s
 	if err != nil {
 		return storagev1.SealedNativeSession{}, fmt.Errorf("seal native session: %w", err)
 	}
+	if len(ciphertext) > storagev1.MaxSealedNativeSessionBytes {
+		return storagev1.SealedNativeSession{}, storagev1.TooLargeError{
+			What: "sealed native session", Size: int64(len(ciphertext)), Limit: storagev1.MaxSealedNativeSessionBytes,
+		}
+	}
 	return storagev1.SealedNativeSession{
 		Namespace:                record.Namespace,
 		SessionName:              record.SessionName,

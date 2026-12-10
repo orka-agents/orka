@@ -166,6 +166,9 @@ type TaskReconciler struct {
 	WebhookDeliveryWorkers                int
 	webhookDeliveries                     *taskWebhookDispatcher
 	MaxConcurrentReconciles               int
+	acpDeletionRetry                      acpDeletionRetryState
+	usageRetained                         taskStoreCache[types.UID, usageTaskRetentionKey]
+	terminalEventRecorded                 taskStoreCache[terminalLifecycleEventKey, struct{}]
 }
 
 const (
@@ -670,12 +673,22 @@ func executionEventSeverityForTaskPhase(phase corev1alpha1.TaskPhase) string {
 	}
 }
 
+type terminalLifecycleEventKey struct {
+	uid       types.UID
+	eventType string
+}
+
 func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.Context, task *corev1alpha1.Task) bool {
 	if r == nil || r.ExecutionEventStore == nil || task == nil {
 		return true
 	}
 	eventType := executionEventTypeForTaskPhase(task.Status.Phase)
 	if eventType == "" {
+		return true
+	}
+	cacheKey := terminalLifecycleEventKey{uid: task.UID, eventType: eventType}
+	signal := r.storeCacheSignal()
+	if task.UID != "" && r.terminalEventRecorded.contains(r.ControllerEpochManager, signal, cacheKey, struct{}{}) {
 		return true
 	}
 	listed, err := r.ExecutionEventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -696,15 +709,27 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 		return false
 	}
 	if len(listed) > 0 {
+		r.markTerminalLifecycleEventRecorded(signal, cacheKey)
 		return true
 	}
-	return r.recordTaskLifecycleEvent(
+	if r.recordTaskLifecycleEvent(
 		ctx,
 		task,
 		eventType,
 		executionEventSeverityForTaskPhase(task.Status.Phase),
 		task.Status.Message,
-	) == nil
+	) != nil {
+		return false
+	}
+	r.markTerminalLifecycleEventRecorded(signal, cacheKey)
+	return true
+}
+
+func (r *TaskReconciler) markTerminalLifecycleEventRecorded(signal <-chan struct{}, key terminalLifecycleEventKey) {
+	if key.uid == "" {
+		return
+	}
+	r.terminalEventRecorded.store(r.ControllerEpochManager, signal, key, struct{}{})
 }
 
 func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
@@ -728,44 +753,18 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 		if active, err := r.parkedWaitActive(ctx, task); err != nil || active {
 			return ctrl.Result{RequeueAfter: time.Second}, err
 		}
-		prepared, err := r.prepareACPClassWorkspaceDeletion(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !prepared {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		ready, err := r.acpTaskDeletionReady(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !ready {
-			if !r.recordTerminalTaskLifecycleEventIfMissing(ctx, task) {
-				return ctrl.Result{RequeueAfter: time.Second}, nil
+		if r.acpDeletionRetry.pending(task.UID) {
+			if remaining := r.acpDeletionRetry.wait(task.UID, r.acpDeletionEvidence(ctx, task, true)); remaining > 0 {
+				return ctrl.Result{RequeueAfter: remaining}, nil
 			}
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 		}
-		reclaimed, err := r.reclaimACPTaskPublicationBundles(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
+		attemptCtx, cancel := context.WithTimeout(ctx, acpDeletionCleanupAttemptTimeout)
+		outcome := r.runACPDeletionCleanupStages(attemptCtx, task)
+		cancel()
+		if outcome.blocked() {
+			return r.acpDeletionRetryResult(ctx, task, outcome)
 		}
-		if !reclaimed {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		retired, err := r.retireACPArtifactIdentities(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !retired {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		settled, err := r.settleACPClassWorkspace(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !settled {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
+		r.acpDeletionRetry.forget(task.UID)
 		if r.ResultStore != nil {
 			if err := r.ResultStore.DeleteResult(ctx, task.Namespace, task.Name); err != nil {
 				return ctrl.Result{}, fmt.Errorf("delete result for task %s/%s: %w", task.Namespace, task.Name, err)
@@ -842,6 +841,50 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) runACPDeletionCleanupStages(ctx context.Context, task *corev1alpha1.Task) acpDeletionOutcome {
+	prepared, err := r.prepareACPClassWorkspaceDeletion(ctx, task)
+	if err != nil || !prepared {
+		return acpDeletionOutcome{stage: "prepare-workspace", hold: "workspace deletion", holdDelay: 2 * time.Second, err: err}
+	}
+	ready, err := r.acpTaskDeletionReady(ctx, task)
+	if err != nil {
+		return acpDeletionOutcome{stage: acpDeletionStageReady, err: err}
+	}
+	if !ready {
+		if !r.recordTerminalTaskLifecycleEventIfMissing(ctx, task) {
+			return acpDeletionOutcome{stage: acpDeletionStageReady, hold: "terminal lifecycle event", holdDelay: time.Second}
+		}
+		return acpDeletionOutcome{stage: acpDeletionStageReady, hold: "deletion readiness", holdDelay: 2 * time.Second}
+	}
+	reclaimed, err := r.reclaimACPTaskPublicationBundles(ctx, task)
+	if err != nil || !reclaimed {
+		return acpDeletionOutcome{stage: "reclaim-publications", hold: "publication bundles", holdDelay: 2 * time.Second, err: err}
+	}
+	hold, err := r.retireACPArtifactIdentitiesWithHold(ctx, task)
+	if err != nil || hold != "" {
+		return acpDeletionOutcome{stage: "retire-artifacts", hold: hold, holdDelay: 2 * time.Second, err: err}
+	}
+	settled, err := r.settleACPClassWorkspace(ctx, task)
+	if err != nil || !settled {
+		return acpDeletionOutcome{stage: "settle-workspace", hold: "workspace settlement", holdDelay: 2 * time.Second, err: err}
+	}
+	return acpDeletionOutcome{}
+}
+
+func (r *TaskReconciler) acpDeletionRetryResult(ctx context.Context, task *corev1alpha1.Task, outcome acpDeletionOutcome) (ctrl.Result, error) {
+	decision := r.acpDeletionRetry.record(task.UID, outcome, r.acpDeletionEvidence(ctx, task, outcome.err != nil))
+	if decision.returnError {
+		return ctrl.Result{}, outcome.err
+	}
+	if decision.log {
+		logf.FromContext(ctx).Info("ACP Task deletion cleanup is backing off after a repeated failure",
+			"namespace", task.Namespace, "task", task.Name, "stage", outcome.stage,
+			"failures", decision.count, "retryAfter", decision.delay.String(),
+			"error", sanitizeStatusMessage(outcome.err.Error()))
+	}
+	return ctrl.Result{RequeueAfter: decision.delay}, nil
 }
 
 //nolint:gocyclo // Pending routing keeps every mutually exclusive execution path in one auditable state machine.
@@ -2746,7 +2789,8 @@ func (r *TaskReconciler) handleCompleted(ctx context.Context, task *corev1alpha1
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil {
+	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil &&
+		(!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) || acpTaskHasUnvalidatedSourceIdentity(task)) {
 		ready, readyErr := r.acpTaskDeletionReady(ctx, task)
 		if readyErr != nil {
 			log.Error(readyErr, "failed to verify ACP artifact retirement readiness")

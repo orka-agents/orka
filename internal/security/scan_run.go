@@ -25,6 +25,8 @@ const (
 
 var ErrScanRunCancellationPending = fmt.Errorf("%w: scan run cancellation is pending", store.ErrConflict)
 
+var ErrScanRunAdmissionNotRolledBack = errors.New("scan run admission was not rolled back")
+
 func NewScanRunID() string {
 	return "scan_" + strings.ToLower(rand.Text())
 }
@@ -77,15 +79,22 @@ func CreateInitialScanTask(ctx context.Context, s store.SecurityStore, c client.
 		reader = c
 	}
 	if err := ValidateScanStageRun(ctx, s, reader, scan, run); err != nil {
-		return errors.Join(err, CancelScanRun(ctx, s, c, reader, scan, run, "initial scan Task admission lost run ownership"))
+		return cancelInitialScanRun(ctx, s, c, reader, scan, run, err, "initial scan Task admission lost run ownership")
 	}
 	if err := c.Create(ctx, task); err != nil {
-		return errors.Join(err, CancelScanRun(ctx, s, c, reader, scan, run, "scan task creation failed"))
+		return cancelInitialScanRun(ctx, s, c, reader, scan, run, err, "scan task creation failed")
 	}
 	if err := ValidateScanStageRun(ctx, s, reader, scan, run); err != nil {
-		return errors.Join(err, CancelScanRun(ctx, s, c, reader, scan, run, "initial scan Task admission lost run ownership"))
+		return cancelInitialScanRun(ctx, s, c, reader, scan, run, err, "initial scan Task admission lost run ownership")
 	}
 	return nil
+}
+
+func cancelInitialScanRun(ctx context.Context, s store.SecurityStore, c client.Client, reader client.Reader, scan *corev1alpha1.RepositoryScan, run *store.ScanRun, cause error, reason string) error {
+	if err := CancelScanRun(ctx, s, c, reader, scan, run, reason); err != nil {
+		return errors.Join(cause, fmt.Errorf("%w: %w", ErrScanRunAdmissionNotRolledBack, err))
+	}
+	return cause
 }
 
 func EnsureRepositoryScanRunFinalizer(ctx context.Context, c client.Client, reader client.Reader, scan *corev1alpha1.RepositoryScan) error {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"reflect"
@@ -27,8 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/metrics"
@@ -95,6 +99,9 @@ type RepositoryMonitorReconciler struct {
 
 	settlePushedMu sync.Mutex
 	settlePushed   map[string]repositoryMonitorRememberedPush
+
+	pollStateOnce sync.Once
+	pollState     *repositoryMonitorPollState
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -826,8 +833,12 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 				return nil, 0, listErr
 			}
 			if len(events) < repositoryMonitorCommandMaxRetries {
+				retryDelay := repositoryMonitorCommandRetryDelay
+				if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok && ghErr.RetryAfter > retryDelay {
+					retryDelay = ghErr.RetryAfter
+				}
 				run.Phase = repositoryMonitorRunPhaseQueued
-				run.StartedAt = time.Now().Add(repositoryMonitorCommandRetryDelay)
+				run.StartedAt = time.Now().Add(retryDelay)
 				run.CompletedAt = nil
 				run.Error = ""
 				if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
@@ -836,7 +847,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 				if eventErr := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(processErr.Error(), "repository monitor run failed; retry scheduled"), map[string]any{stateField: failureState}); eventErr != nil {
 					return nil, 0, eventErr
 				}
-				return &run, repositoryMonitorCommandRetryDelay, nil
+				return &run, retryDelay, nil
 			}
 			failureState = repositoryMonitorRunFailurePermanent
 			processErr = fmt.Errorf("retry_attempts_exhausted: %w", processErr)
@@ -1092,11 +1103,11 @@ type repositoryMonitorStatusCounts struct {
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorStatusCounts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (repositoryMonitorStatusCounts, error) {
-	prItems, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
+	prItems, err := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorPullRequestKind)
 	if err != nil {
 		return repositoryMonitorStatusCounts{}, err
 	}
-	issueItems, err := r.listRepositoryMonitorIssueItems(ctx, monitor)
+	issueItems, err := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorIssueKind)
 	if err != nil {
 		return repositoryMonitorStatusCounts{}, err
 	}
@@ -1204,9 +1215,30 @@ func (r *RepositoryMonitorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
+	return repositoryMonitorControllerBuilder(mgr).Complete(r)
+}
+
+func repositoryMonitorControllerBuilder(mgr ctrl.Manager) *builder.Builder {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.RepositoryMonitor{}).
-		Owns(&corev1alpha1.Task{}).
-		Named("repositorymonitor").
-		Complete(r)
+		Owns(&corev1alpha1.Task{}, builder.WithPredicates(repositoryMonitorOwnedTaskPredicate())).
+		Named("repositorymonitor")
+}
+
+func repositoryMonitorOwnedTaskPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldTask, okOld := e.ObjectOld.(*corev1alpha1.Task)
+			newTask, okNew := e.ObjectNew.(*corev1alpha1.Task)
+			if !okOld || !okNew {
+				return true
+			}
+			return newTask.Status.Phase.IsTerminal() ||
+				oldTask.Status.Phase != newTask.Status.Phase ||
+				oldTask.Generation != newTask.Generation ||
+				!oldTask.DeletionTimestamp.Equal(newTask.DeletionTimestamp) ||
+				!maps.Equal(oldTask.Labels, newTask.Labels) ||
+				!maps.Equal(oldTask.Annotations, newTask.Annotations)
+		},
+	}
 }

@@ -9,8 +9,12 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
+	"time"
+	"unicode"
 
 	yamlv3 "go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -25,15 +29,21 @@ const DefaultStorePath = "/data/orka.db"
 
 const DefaultSQLiteSynchronous = "normal"
 
+const DefaultAdapterConnectTimeout = 2 * time.Minute
+
 const MaxFileBytes = 1 << 20
 
 var adapterURLPattern = regexp.MustCompile(`^https://[^\s@?#]+$`)
 
+var serviceAccountTokenAudiencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:/@+=-]*$`)
+
 type Flags struct {
-	storeBackend      storeBackendFlag
-	StorePath         string
-	SQLiteSynchronous string
-	ConfigPath        string
+	storeBackend          storeBackendFlag
+	StorePath             string
+	SQLiteSynchronous     string
+	ConfigPath            string
+	AllowPartialWire      bool
+	AdapterConnectTimeout time.Duration
 }
 
 type storeBackendFlag struct {
@@ -66,6 +76,12 @@ func (f *Flags) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&f.ConfigPath, "storage-config", "",
 		"Path to a storage configuration file that binds each storage contract to sqlite or to a storage adapter. "+
 			"Empty binds both contracts to embedded SQLite at --store-path.")
+	fs.BoolVar(&f.AllowPartialWire, "storage-allow-partial-wire", false,
+		"Experimental: serve storage from an adapter whose orka.storage.v1 wire does not carry every contract family yet. "+
+			"Calls to a missing family fail as incompatible, and startup still refuses a feature flag whose families are missing. "+
+			"Never enable it in production.")
+	fs.DurationVar(&f.AdapterConnectTimeout, "storage-adapter-connect-timeout", DefaultAdapterConnectTimeout,
+		"How long startup keeps trying to reach a storage adapter that does not answer before the controller exits.")
 }
 
 func (f *Flags) Load() (*Config, error) {
@@ -101,6 +117,11 @@ func (f *Flags) Load() (*Config, error) {
 		cfg.Source = SourceFile
 		cfg.Path = f.ConfigPath
 	}
+	if f.AdapterConnectTimeout <= 0 {
+		return nil, invalidf("--storage-adapter-connect-timeout must be positive")
+	}
+	cfg.AllowPartialWire = f.AllowPartialWire
+	cfg.AdapterConnectTimeout = f.AdapterConnectTimeout
 	digest, err := computeDigest(cfg.Bindings)
 	if err != nil {
 		return nil, err
@@ -151,6 +172,7 @@ func parse(data []byte, storePath string) (*Config, error) {
 	if len(strictErrs) > 0 {
 		return nil, invalidf("decode storage configuration: %w", errors.Join(strictErrs...))
 	}
+	applyDefaults(&decoded)
 	if errs := validateFile(&decoded, storePath); len(errs) > 0 {
 		return nil, &Error{Reason: ReasonInvalidConfiguration, Err: errs.ToAggregate()}
 	}
@@ -197,6 +219,21 @@ func sqliteBinding(contract, path string) Binding {
 	}
 }
 
+func applyDefaults(decoded *file) {
+	for name, adapter := range decoded.Adapters {
+		if adapter == nil || adapter.ClientAuth == nil || adapter.ClientAuth.ServiceAccountToken == nil {
+			continue
+		}
+		token := adapter.ClientAuth.ServiceAccountToken
+		if token.Audience == "" {
+			token.Audience = DefaultServiceAccountTokenAudience(name)
+		}
+		if token.ExpirationSeconds == 0 {
+			token.ExpirationSeconds = DefaultServiceAccountTokenExpirationSeconds
+		}
+	}
+}
+
 func validateFile(decoded *file, storePath string) field.ErrorList {
 	var errs field.ErrorList
 	bindingsPath := field.NewPath("bindings")
@@ -228,6 +265,7 @@ func validateFile(decoded *file, storePath string) field.ErrorList {
 		errs = append(errs, field.Required(bindingsPath, "--store-path must be set when a contract is bound to sqlite"))
 	}
 	adaptersPath := field.NewPath("adapters")
+	audiences := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(decoded.Adapters)) {
 		path := adaptersPath.Key(name)
 		if name == EmbeddedSQLiteBackend {
@@ -246,6 +284,15 @@ func validateFile(decoded *file, storePath string) field.ErrorList {
 			errs = append(errs, field.Invalid(path, name, "is not bound to any contract"))
 		}
 		errs = append(errs, validateAdapter(adapter, path)...)
+		if adapter.ClientAuth != nil && adapter.ClientAuth.ServiceAccountToken != nil {
+			audience := adapter.ClientAuth.ServiceAccountToken.Audience
+			if other, ok := audiences[audience]; ok {
+				errs = append(errs, field.Invalid(path.Child("clientAuth", "serviceAccountToken", "audience"), audience,
+					fmt.Sprintf("is also the audience of adapter %q; each adapter needs its own", other)))
+			} else {
+				audiences[audience] = name
+			}
+		}
 	}
 	return errs
 }
@@ -279,11 +326,60 @@ func validateAdapter(adapter *AdapterSource, path *field.Path) field.ErrorList {
 			errs = append(errs, validateSecretKeyRef(adapter.TLS.CASecretRef, tlsPath.Child("caSecretRef"))...)
 		}
 	}
-	authPath := path.Child("clientAuth", "bearerTokenSecretRef")
-	if adapter.ClientAuth == nil || adapter.ClientAuth.BearerTokenSecretRef == nil {
-		errs = append(errs, field.Required(authPath, "adapters must authenticate Orka with a bearer token"))
-	} else {
-		errs = append(errs, validateSecretKeyRef(adapter.ClientAuth.BearerTokenSecretRef, authPath)...)
+	errs = append(errs, validateClientAuth(adapter, path.Child("clientAuth"))...)
+	return errs
+}
+
+func validateClientAuth(adapter *AdapterSource, path *field.Path) field.ErrorList {
+	const exactlyOne = "exactly one of bearerTokenSecretRef or serviceAccountToken"
+	var bearer *SecretKeyRef
+	var token *ServiceAccountTokenAuth
+	if adapter.ClientAuth != nil {
+		bearer, token = adapter.ClientAuth.BearerTokenSecretRef, adapter.ClientAuth.ServiceAccountToken
+	}
+	switch {
+	case bearer != nil && token != nil:
+		return field.ErrorList{field.Forbidden(path, "set "+exactlyOne)}
+	case bearer != nil:
+		return validateSecretKeyRef(bearer, path.Child("bearerTokenSecretRef"))
+	case token != nil:
+		return validateServiceAccountToken(adapter, token, path.Child("serviceAccountToken"))
+	default:
+		return field.ErrorList{field.Required(path, exactlyOne+": adapters must authenticate Orka")}
+	}
+}
+
+func validateServiceAccountToken(adapter *AdapterSource, token *ServiceAccountTokenAuth, path *field.Path) field.ErrorList {
+	var errs field.ErrorList
+	if adapter.ServiceRef == nil {
+		errs = append(errs, field.Forbidden(path,
+			"requires serviceRef: a ServiceAccount token is never sent to a url endpoint; use bearerTokenSecretRef"))
+	}
+	audiencePath := path.Child("audience")
+	switch audience := token.Audience; {
+	case audience == "":
+		errs = append(errs, field.Required(audiencePath, "the audience the adapter accepts"))
+	case len(audience) > MaxServiceAccountTokenAudienceLength:
+		errs = append(errs, field.TooLong(audiencePath, "", MaxServiceAccountTokenAudienceLength))
+	case !serviceAccountTokenAudiencePattern.MatchString(audience):
+		errs = append(errs, field.Invalid(audiencePath, audience,
+			"must start with a letter or digit and contain only letters, digits and . _ ~ : / @ + = -"))
+	}
+	if token.ExpirationSeconds < MinServiceAccountTokenExpirationSeconds ||
+		token.ExpirationSeconds > MaxServiceAccountTokenExpirationSeconds {
+		errs = append(errs, field.Invalid(path.Child("expirationSeconds"), token.ExpirationSeconds,
+			fmt.Sprintf("must be between %d and %d", MinServiceAccountTokenExpirationSeconds,
+				MaxServiceAccountTokenExpirationSeconds)))
+	}
+	tokenPath := path.Child("tokenPath")
+	switch location := token.TokenPath; {
+	case location == "":
+		errs = append(errs, field.Required(tokenPath, "absolute path of the projected token file"))
+	case len(location) > MaxServiceAccountTokenPathLength:
+		errs = append(errs, field.TooLong(tokenPath, "", MaxServiceAccountTokenPathLength))
+	case !filepath.IsAbs(location) || filepath.Clean(location) != location || location == "/" ||
+		strings.ContainsFunc(location, unicode.IsControl):
+		errs = append(errs, field.Invalid(tokenPath, location, "must be a clean absolute file path"))
 	}
 	return errs
 }
@@ -333,6 +429,10 @@ func cloneAdapter(adapter *AdapterSource) *AdapterSource {
 	}
 	if adapter.ClientAuth != nil {
 		clone.ClientAuth = &ClientAuth{BearerTokenSecretRef: cloneSecretKeyRef(adapter.ClientAuth.BearerTokenSecretRef)}
+		if token := adapter.ClientAuth.ServiceAccountToken; token != nil {
+			copied := *token
+			clone.ClientAuth.ServiceAccountToken = &copied
+		}
 	}
 	return &clone
 }

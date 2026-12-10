@@ -57,6 +57,9 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || base == nil {
 		return full, err
 	}
+	if strings.TrimSpace(base.TaskName) == "" {
+		return full, nil
+	}
 	ledger, err := repositoryMonitorLedgerFromRecord(base)
 	if err != nil {
 		return full, nil //nolint:nilerr // A corrupt earlier record only costs a full review.
@@ -154,6 +157,28 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx con
 	return repositoryMonitorReviewPlan{Mode: mode, Base: base, Ledger: ledger}, nil
 }
 
+func repositoryMonitorValidateAlreadyRaisedFindings(review *repositoryMonitorReviewResult, allowedThreads map[string]string) {
+	if review == nil {
+		return
+	}
+	for i := range review.Findings {
+		threadID := strings.TrimSpace(review.Findings[i].AlreadyRaised)
+		if threadID == "" {
+			review.Findings[i].AlreadyRaised = ""
+			review.Findings[i].AlreadyRaisedURL = ""
+			continue
+		}
+		threadURL, ok := allowedThreads[threadID]
+		if !ok {
+			review.Findings[i].AlreadyRaised = ""
+			review.Findings[i].AlreadyRaisedURL = ""
+			continue
+		}
+		review.Findings[i].AlreadyRaised = threadID
+		review.Findings[i].AlreadyRaisedURL = threadURL
+	}
+}
+
 func repositoryMonitorFindingOpen(finding repositoryMonitorReviewFinding) bool {
 	status := strings.TrimSpace(finding.Status)
 	return status == "" || status == repositoryMonitorFindingStatusOpen
@@ -212,6 +237,12 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 					}
 				}
 			}
+			for j := range ledger {
+				if ledger[j].ID == id {
+					ledger[j].AlreadyRaised = finding.AlreadyRaised
+					ledger[j].AlreadyRaisedURL = finding.AlreadyRaisedURL
+				}
+			}
 			continue
 		}
 		finding.ID = repositoryMonitorFindingID(recordID, i, finding)
@@ -246,13 +277,13 @@ func repositoryMonitorFindingRepeats(finding repositoryMonitorReviewFinding, ope
 }
 
 func repositoryMonitorRepeatedFindingID(finding repositoryMonitorReviewFinding, open []repositoryMonitorReviewFinding) (string, bool) {
-	file := strings.TrimSpace(finding.File)
+	file := repositoryMonitorNormalizeThreadPath(finding.File)
 	title := repositoryMonitorNormalizedFindingText(finding.Title)
 	if file == "" || title == "" {
 		return "", false
 	}
 	for _, other := range open {
-		if file == strings.TrimSpace(other.File) && title == repositoryMonitorNormalizedFindingText(other.Title) &&
+		if file == repositoryMonitorNormalizeThreadPath(other.File) && title == repositoryMonitorNormalizedFindingText(other.Title) &&
 			repositoryMonitorFindingRank(finding) >= repositoryMonitorFindingRank(other) {
 			return other.ID, true
 		}

@@ -271,6 +271,10 @@ func fencedOperations(at time.Time) []fencedOperation {
 			_, err := p.GetGatewayEventForTask(ctx, ns, "task-fenced", "task-uid")
 			return err
 		}},
+		{"ListGatewayEventsForTasks", func(ctx context.Context, p storagev1.StateProvider) error {
+			_, err := p.ListGatewayEventsForTasks(ctx, []storagev1.GatewayTaskKey{{Namespace: ns, TaskName: "task-fenced", TaskUID: "task-uid"}})
+			return err
+		}},
 		{"GetGatewayMessageBudget", func(ctx context.Context, p storagev1.StateProvider) error {
 			_, err := p.GetGatewayMessageBudget(ctx, storagev1.GatewayMessageBudgetQuery{Namespace: ns, NamespaceUID: "namespace-uid",
 				EventID: "event", TaskName: "task-fenced", TaskUID: "task-uid", RequestID: "request"})
