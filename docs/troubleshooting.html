@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Troubleshooting | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/troubleshooting"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Troubleshooting | Orka"><meta data-rh="true" name="description" content="Error messages you are likely to hit, what causes them, and how to fix them."><meta data-rh="true" property="og:description" content="Error messages you are likely to hit, what causes them, and how to fix them."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/troubleshooting"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/troubleshooting" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/troubleshooting" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Troubleshooting","item":"https://orka-agents.github.io/orka/docs/troubleshooting"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.fa4fb51b.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.6a49beb8.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -49,7 +49,11 @@ to already completed key bootstrap or was adopted from an older layout during an
 upgrade. The dataset records that history itself, so this applies even if every
 ordinary record has since been deleted. The controller refuses to mint a new key
 that could not read existing records. Restore the Secret from backup. If the data
-is expendable, delete the data volume and restart the controller to start over.
+is expendable, delete the data volume and restart the controller to start over.</p>
+<p>With a storage adapter the message names <code>the dataset of storage adapter &quot;&lt;name&gt;&quot;</code>
+instead. The controller mints a key only for a dataset the adapter created
+empty that has not finished its first start. Restore the Secret from backup, or
+start from a new, empty dataset.
 See <a class="" href="/orka/docs/upgrading#dataset-identity-and-key-bootstrap">Dataset identity and key bootstrap</a>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="synchronize-sqlite-dataset-metadata-checkpoint-incomplete"><code>synchronize SQLite dataset metadata: checkpoint incomplete</code><a href="#synchronize-sqlite-dataset-metadata-checkpoint-incomplete" class="hash-link" aria-label="Direct link to synchronize-sqlite-dataset-metadata-checkpoint-incomplete" title="Direct link to synchronize-sqlite-dataset-metadata-checkpoint-incomplete" translate="no">​</a></h3>
 <p>At startup the controller forces a full SQLite checkpoint so dataset metadata is
