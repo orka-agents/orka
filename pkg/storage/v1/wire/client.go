@@ -40,6 +40,7 @@ func DialOptions() []grpc.DialOption {
 type ClientConfig struct {
 	Dataset        string
 	ServerRevision int
+	Families       []string
 	Bulk           grpc.ClientConnInterface
 	MaxBlobBytes   int64
 	Limits         storagev1.ProviderLimits
@@ -52,6 +53,7 @@ type Client struct {
 	bulkConn       *grpc.ClientConn
 	dataset        string
 	serverRevision int
+	declared       map[string]bool
 	maxBlobBytes   int64
 	limits         storagev1.ProviderLimits
 }
@@ -98,9 +100,16 @@ func NewClient(conn grpc.ClientConnInterface, config ClientConfig) *Client {
 	}
 	direct, _ := conn.(*grpc.ClientConn)
 	bulkDirect, _ := bulk.(*grpc.ClientConn)
+	var declared map[string]bool
+	if config.Families != nil {
+		declared = make(map[string]bool, len(config.Families))
+		for _, family := range config.Families {
+			declared[family] = true
+		}
+	}
 	return &Client{
 		stubs: newClientStubs(conn), bulk: newClientStubs(bulk), conn: direct, bulkConn: bulkDirect,
-		dataset: config.Dataset, serverRevision: revision, maxBlobBytes: maxBlob, limits: config.Limits,
+		dataset: config.Dataset, serverRevision: revision, declared: declared, maxBlobBytes: maxBlob, limits: config.Limits,
 	}
 }
 
@@ -127,8 +136,10 @@ func (c *Client) prepare(ctx context.Context, m *method, req proto.Message, conn
 		return nil, nil, fmt.Errorf("%w: %s was not sent: %w", storagev1.ErrUnavailable, m.name, err)
 	}
 	if m.since > c.serverRevision {
-		return nil, nil, fmt.Errorf("%w: storage server protocol revision %d does not serve %s",
-			storagev1.ErrIncompatible, c.serverRevision, m.name)
+		return nil, nil, UnservedFamilyError{Family: m.family, Method: m.name, ServerRevision: c.serverRevision}
+	}
+	if c.declared != nil && !c.declared[m.family] {
+		return nil, nil, UnservedFamilyError{Family: m.family, Method: m.name, Undeclared: true}
 	}
 	if field, problem, forbidden := firstForbiddenString(req.ProtoReflect()); forbidden {
 		return nil, nil, storagev1.ValidationErrorf("%s request field %s %s", m.name, field, problem)

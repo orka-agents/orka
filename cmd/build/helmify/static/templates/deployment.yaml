@@ -445,6 +445,9 @@ spec:
             {{- end }}
             {{- if $storageConfigEnabled }}
             - --storage-config=/etc/orka/storage/storage.yaml
+            {{- if dig "experimental" "allowPartialWire" false (.Values.storage | default dict) }}
+            - --storage-allow-partial-wire
+            {{- end }}
             {{- if include "orka.storageUsesSQLite" . }}
             - --store-path={{ .Values.store.path }}
             - --store-sqlite-synchronous={{ .Values.store.sqliteSynchronous | default "normal" }}

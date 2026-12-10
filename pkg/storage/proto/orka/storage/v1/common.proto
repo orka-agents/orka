@@ -208,4 +208,8 @@ message ServerInfo {
   // adapter_name and adapter_version identify the adapter binary.
   string adapter_name = 3;
   string adapter_version = 4;
+  // families lists, sorted, every contract family on this wire whose
+  // methods the server's providers all implement. A server that predates
+  // the list sends none, and the controller refuses it.
+  repeated string families = 5;
 }

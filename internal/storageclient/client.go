@@ -14,10 +14,11 @@ import (
 type Embedded any
 
 type Options struct {
-	State     storagev1.StateProvider
-	Artifacts storagev1.ArtifactProvider
-	Embedded  Embedded
-	Fences    FenceSource
+	State       storagev1.StateProvider
+	Artifacts   storagev1.ArtifactProvider
+	Embedded    Embedded
+	Fences      FenceSource
+	PartialWire bool
 }
 
 type Client struct {
@@ -27,6 +28,7 @@ type Client struct {
 
 	custody               atomic.Pointer[keyCustody]
 	nativeSessionMaxBytes atomic.Int64
+	partialWire           bool
 
 	state     storagev1.StateProvider
 	artifacts storagev1.ArtifactProvider
@@ -72,7 +74,8 @@ func New(options Options) (*Client, error) {
 			storagev1.StateContract:     state,
 			storagev1.ArtifactsContract: artifacts,
 		},
-		ops: ops,
+		ops:         ops,
+		partialWire: options.PartialWire,
 	}, nil
 }
 

@@ -420,8 +420,20 @@ a contract on SQLite.
 {{- fail "storage must be a map with bindings and adapters" -}}
 {{- end -}}
 {{- range $key, $_ := $storage -}}
-{{- if not (has $key (list "bindings" "adapters")) -}}
-{{- fail (printf "storage.%s is not a storage setting; use storage.bindings and storage.adapters" $key) -}}
+{{- if not (has $key (list "bindings" "adapters" "experimental")) -}}
+{{- fail (printf "storage.%s is not a storage setting; use storage.bindings, storage.adapters and storage.experimental" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $experimental := $storage.experimental -}}
+{{- if not (or (kindIs "invalid" $experimental) (kindIs "map" $experimental)) -}}
+{{- fail "storage.experimental must be a map" -}}
+{{- end -}}
+{{- range $key, $value := ($experimental | default dict) -}}
+{{- if ne $key "allowPartialWire" -}}
+{{- fail (printf "storage.experimental.%s is not a storage setting; use storage.experimental.allowPartialWire" $key) -}}
+{{- end -}}
+{{- if not (kindIs "bool" $value) -}}
+{{- fail "storage.experimental.allowPartialWire must be true or false" -}}
 {{- end -}}
 {{- end -}}
 {{- $adapters := $storage.adapters -}}

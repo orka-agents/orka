@@ -61,6 +61,18 @@ func ensureAgentExecutionSnapshotKey(
 	o agentExecutionSnapshotSecretOptions,
 	canBootstrap bool,
 ) ([]byte, error) {
+	return ensureDatasetSnapshotKey(ctx, reader, writer, namespace, o, canBootstrap, "SQLite dataset")
+}
+
+func ensureDatasetSnapshotKey(
+	ctx context.Context,
+	reader client.Reader,
+	writer client.Writer,
+	namespace string,
+	o agentExecutionSnapshotSecretOptions,
+	canBootstrap bool,
+	dataset string,
+) ([]byte, error) {
 	if err := validateAgentExecutionSnapshotSecretOptions(o); err != nil {
 		return nil, err
 	}
@@ -89,9 +101,9 @@ func ensureAgentExecutionSnapshotKey(
 			return key, nil
 		}
 		if !canBootstrap {
-			return nil, fmt.Errorf("the SQLite dataset requires an existing key but snapshot key Secret %s has no %q item; "+
+			return nil, fmt.Errorf("the %s requires an existing key but snapshot key Secret %s has no %q item; "+
 				"restore the Secret from backup rather than minting a new key, which would make every retained "+
-				"execution snapshot unreadable", ref, item)
+				"execution snapshot unreadable", dataset, ref, item)
 		}
 		key := make([]byte, storageclient.SnapshotKeyBytes)
 		if _, err := rand.Read(key); err != nil {

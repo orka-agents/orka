@@ -69,6 +69,7 @@ type Config struct {
 	Limits               wire.Limits
 	MaxBlobBytes         int64
 	MaxConcurrentStreams uint32
+	DescriptionMaxAge    time.Duration
 	SettleTimeout        time.Duration
 	ReloadInterval       time.Duration
 	ReadinessInterval    time.Duration
@@ -171,14 +172,15 @@ func Serve(ctx context.Context, config Config) error {
 		return err
 	}
 	server, err := wire.NewServer(wire.ServerConfig{
-		State:         config.State,
-		Artifacts:     config.Artifacts,
-		Info:          wire.ServerInfo{AdapterName: config.AdapterName, AdapterVersion: config.AdapterVersion},
-		Authenticator: creds,
-		Logger:        logger,
-		Limits:        config.Limits,
-		MaxBlobBytes:  config.MaxBlobBytes,
-		Observer:      metrics,
+		State:             config.State,
+		Artifacts:         config.Artifacts,
+		Info:              wire.ServerInfo{AdapterName: config.AdapterName, AdapterVersion: config.AdapterVersion},
+		Authenticator:     creds,
+		Logger:            logger,
+		Limits:            config.Limits,
+		MaxBlobBytes:      config.MaxBlobBytes,
+		Observer:          metrics,
+		DescriptionMaxAge: config.DescriptionMaxAge,
 	})
 	if err != nil {
 		return err

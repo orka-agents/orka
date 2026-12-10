@@ -463,7 +463,7 @@ func TestServerChecksTheRequestDataset(t *testing.T) {
 	require.Empty(t, provider.callsTo("SavePlan"))
 }
 
-func TestServerRechecksTheDatasetBeforeEachRead(t *testing.T) {
+func TestServerRechecksTheDatasetBeforeEachReadByDefault(t *testing.T) {
 	provider := newRecordingProvider()
 	conn := wiretest.Dial(t, wire.ServerConfig{State: provider})
 	client := wire.NewClient(conn, wire.ClientConfig{Dataset: testDataset})

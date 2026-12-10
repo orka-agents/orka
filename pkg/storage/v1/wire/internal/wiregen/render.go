@@ -100,7 +100,10 @@ func render(m *model) (map[string][]byte, error) {
 	renderCodecs(codecs, m)
 	recorder := newGoFile("wire_test")
 	renderRecorder(recorder, m)
+	provider := newGoFile("wire")
+	renderProvider(provider, m)
 	for name, file := range map[string]*goFile{
+		"zz_generated.provider.go":         provider,
 		"zz_generated.mapping.go":          mapping,
 		"zz_generated.service.go":          service,
 		"zz_generated.codecs_test.go":      codecs,
@@ -302,7 +305,7 @@ func zeroValue(f *goFile, t types.Type) string {
 		default:
 			return "0"
 		}
-	case *types.Struct:
+	case *types.Struct, *types.Array:
 		return f.typeString(t) + "{}"
 	default:
 		return "nil"
@@ -373,9 +376,9 @@ func renderService(f *goFile, m *model) {
 	f.printf("var (\n")
 	for _, svc := range m.services {
 		for _, method := range svc.methods {
-			f.printf("method%s = method{name: %q, fullName: %q, kind: %s, class: %s, since: %d, stream: %s, contract: %s}\n",
+			f.printf("method%s = method{name: %q, fullName: %q, kind: %s, class: %s, since: %d, stream: %s, contract: %s, family: %q}\n",
 				method.name, method.name, "/"+string(svc.desc.FullName())+"/"+method.name, kindName(f, method.kind),
-				className(f, method.class), method.since, streamName(method.stream), contractName(f, svc.contract))
+				className(f, method.class), method.since, streamName(method.stream), contractName(f, svc.contract), method.family)
 		}
 	}
 	f.printf(")\n\nvar methodsByFullName = map[string]*method{\n")
@@ -670,6 +673,59 @@ func renderOverlay(f *goFile, m *model) {
 					overlay.name, method.name, params, results, method.name, args)
 			}
 		}
+	}
+}
+
+func renderProvider(f *goFile, m *model) {
+	f.printf("// unservedFamilies lists, sorted, the contract families with a method that\n")
+	f.printf("// has no wire RPC.\nvar unservedFamilies = []string{\n")
+	var unserved []string
+	for _, fam := range m.families {
+		if fam.since == 0 {
+			unserved = append(unserved, fam.name)
+		}
+	}
+	sort.Strings(unserved)
+	for _, name := range unserved {
+		f.printf("%q,\n", name)
+	}
+	f.printf("}\n\n")
+	f.printf("// familyRevisions gives, for every contract family whose methods all have\n")
+	f.printf("// wire RPCs, the protocol revision from which a server serves all of them.\n")
+	f.printf("var familyRevisions = map[string]int{\n")
+	for _, fam := range m.families {
+		if fam.since > 0 {
+			f.printf("%q: %d,\n", fam.name, fam.since)
+		}
+	}
+	f.printf("}\n\n")
+	f.printf("// unserved answers every contract method that has no wire RPC.\ntype unserved struct{}\n\n")
+	for _, method := range m.unserved {
+		params := make([]string, 0, method.sig.Params().Len())
+		for index := range method.sig.Params().Len() {
+			paramType := method.sig.Params().At(index).Type()
+			if method.sig.Variadic() && index == method.sig.Params().Len()-1 {
+				params = append(params, "..."+f.typeString(paramType.(*types.Slice).Elem()))
+				continue
+			}
+			params = append(params, f.typeString(paramType))
+		}
+		results := make([]string, 0, method.sig.Results().Len())
+		values := make([]string, 0, method.sig.Results().Len())
+		for index := range method.sig.Results().Len() {
+			resultType := method.sig.Results().At(index).Type()
+			results = append(results, f.typeString(resultType))
+			if index == method.sig.Results().Len()-1 {
+				values = append(values, fmt.Sprintf("unservedFamily(%q, %q)", method.family, method.name))
+				continue
+			}
+			values = append(values, zeroValue(f, resultType))
+		}
+		resultList := strings.Join(results, ", ")
+		if len(results) > 1 {
+			resultList = "(" + resultList + ")"
+		}
+		f.printf("func (unserved) %s(%s) %s {\nreturn %s\n}\n\n", method.name, strings.Join(params, ", "), resultList, strings.Join(values, ", "))
 	}
 }
 
