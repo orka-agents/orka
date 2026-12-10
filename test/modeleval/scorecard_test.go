@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestSummarizeCaseAndSuiteMetrics(t *testing.T) {
@@ -73,5 +74,28 @@ func TestSummarizeCaseAndSuiteMetrics(t *testing.T) {
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown summary missing %q:\n%s", want, md)
 		}
+	}
+}
+
+func TestSummarizeCasePreservesUnroundedPassRate(t *testing.T) {
+	c := SummarizeCase("pr-review", "case-a", nil, []TrialResult{
+		{Trial: 1, Passed: true, SchemaValid: true},
+		{Trial: 2, Passed: true, SchemaValid: true},
+		{Trial: 3, Passed: false, SchemaValid: true},
+	})
+	suite := SummarizeSuite("pr-review", 3, []CaseResult{c}, nil)
+	if suite.PassAt1 >= 0.66669 {
+		t.Fatalf("PassAt1 = %.10f, want unrounded 2/3 < 0.66669", suite.PassAt1)
+	}
+}
+
+func TestTruncateUTF8PreservesValidUTF8(t *testing.T) {
+	s := strings.Repeat("a", 176) + "é" + "tail"
+	got := truncateUTF8(s, 177)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8 produced invalid UTF-8: %q", got)
+	}
+	if len(got) != 176 {
+		t.Fatalf("len(truncateUTF8) = %d, want 176", len(got))
 	}
 }

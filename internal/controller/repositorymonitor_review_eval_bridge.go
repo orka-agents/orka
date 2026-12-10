@@ -142,13 +142,13 @@ func ParseAndValidatePullRequestReviewEvalResult(raw []byte, input PullRequestRe
 		})
 	}
 	return &PullRequestReviewEvalResult{
-		SchemaVersion: parsed.SchemaVersion,
-		Repo:          parsed.Repo,
+		SchemaVersion: strings.TrimSpace(parsed.SchemaVersion),
+		Repo:          strings.TrimSpace(parsed.Repo),
 		PRNumber:      parsed.PRNumber,
-		HeadSHA:       parsed.HeadSHA,
-		Verdict:       parsed.Verdict,
-		Confidence:    parsed.Confidence,
-		Summary:       parsed.Summary,
+		HeadSHA:       strings.TrimSpace(parsed.HeadSHA),
+		Verdict:       strings.TrimSpace(parsed.Verdict),
+		Confidence:    strings.TrimSpace(parsed.Confidence),
+		Summary:       strings.TrimSpace(parsed.Summary),
 		Findings:      findings,
 	}, nil
 }

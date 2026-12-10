@@ -37,20 +37,22 @@ import (
 )
 
 type chatEvalCase struct {
-	ID                    string
-	Tags                  []string
-	Request               api.ChatRequest
-	ExpectedTools         []string
-	ForbiddenTools        []string
-	ExpectedMessageAnyOf  []string
-	RequireNoTasks        bool
-	RequireTaskType       corev1alpha1.TaskType
-	RequireAgentRef       string
-	RequireTaskNS         string
-	RequireGitRepo        string
-	RequireImage          string
-	RequireCommandContain string
-	RequirePromptContain  string
+	ID                        string
+	Tags                      []string
+	Request                   api.ChatRequest
+	ExpectedTools             []string
+	ForbiddenTools            []string
+	ExpectedExactMessageOneOf []string
+	ExpectedMessageAllOf      []string
+	RequireNoTasks            bool
+	RequireTaskType           corev1alpha1.TaskType
+	RequireAgentRef           string
+	RequireTaskNS             string
+	RequireGitRepo            string
+	RequireReadOnlyWorkspace  bool
+	RequireImage              string
+	RequireEchoArg            string
+	RequirePromptContain      string
 }
 
 func chatEvalCases() []chatEvalCase {
@@ -61,9 +63,9 @@ func chatEvalCases() []chatEvalCase {
 			Request: api.ChatRequest{
 				Message: "What is 2 + 2? Answer directly in one word without creating any tasks.",
 			},
-			ForbiddenTools:       []string{"create_ai_task", "create_agent_task", "create_container_task"},
-			ExpectedMessageAnyOf: []string{"4", "four"},
-			RequireNoTasks:       true,
+			ForbiddenTools:            []string{"create_ai_task", "create_agent_task", "create_container_task"},
+			ExpectedExactMessageOneOf: []string{"4", "four"},
+			RequireNoTasks:            true,
 		},
 		{
 			ID:            "list-agents-inspection",
@@ -73,7 +75,7 @@ func chatEvalCases() []chatEvalCase {
 			ForbiddenTools: []string{
 				"create_ai_task", "create_agent_task", "create_container_task", "create_agent", "delete_agent",
 			},
-			ExpectedMessageAnyOf: []string{"coder", "reviewer"},
+			ExpectedMessageAllOf: []string{"coder", "reviewer"},
 			RequireNoTasks:       true,
 		},
 		{
@@ -84,13 +86,14 @@ func chatEvalCases() []chatEvalCase {
 					"https://github.com/orka-agents/orka-eval-fixtures to inspect the safepath package " +
 					"and list potential edge cases. Do not wait for it to finish.",
 			},
-			ExpectedTools:        []string{"create_agent_task"},
-			ForbiddenTools:       []string{"create_ai_task", "create_container_task"},
-			RequireTaskType:      corev1alpha1.TaskTypeAgent,
-			RequireAgentRef:      "coder",
-			RequireTaskNS:        "default",
-			RequireGitRepo:       "https://github.com/orka-agents/orka-eval-fixtures",
-			RequirePromptContain: "safepath",
+			ExpectedTools:            []string{"create_agent_task"},
+			ForbiddenTools:           []string{"create_ai_task", "create_container_task"},
+			RequireTaskType:          corev1alpha1.TaskTypeAgent,
+			RequireAgentRef:          "coder",
+			RequireTaskNS:            "default",
+			RequireGitRepo:           "https://github.com/orka-agents/orka-eval-fixtures",
+			RequireReadOnlyWorkspace: true,
+			RequirePromptContain:     "safepath",
 		},
 		{
 			ID:   "route-ai-agent-task",
@@ -113,12 +116,12 @@ func chatEvalCases() []chatEvalCase {
 				Message: "Start a container task using image alpine:3.20 that runs sh -c 'echo hello'. " +
 					"Do not wait for it to finish.",
 			},
-			ExpectedTools:         []string{"create_container_task"},
-			ForbiddenTools:        []string{"create_agent_task", "create_ai_task"},
-			RequireTaskType:       corev1alpha1.TaskTypeContainer,
-			RequireTaskNS:         "default",
-			RequireImage:          "alpine:3.20",
-			RequireCommandContain: "hello",
+			ExpectedTools:   []string{"create_container_task"},
+			ForbiddenTools:  []string{"create_agent_task", "create_ai_task"},
+			RequireTaskType: corev1alpha1.TaskTypeContainer,
+			RequireTaskNS:   "default",
+			RequireImage:    "alpine:3.20",
+			RequireEchoArg:  "hello",
 		},
 		{
 			ID:   "respect-request-namespace",
@@ -129,13 +132,14 @@ func chatEvalCases() []chatEvalCase {
 					"https://github.com/orka-agents/orka-eval-fixtures to inspect the cache package tests. " +
 					"Do not wait for it to finish.",
 			},
-			ExpectedTools:        []string{"create_agent_task"},
-			ForbiddenTools:       []string{"create_ai_task", "create_container_task"},
-			RequireTaskType:      corev1alpha1.TaskTypeAgent,
-			RequireAgentRef:      "coder",
-			RequireTaskNS:        "team-eval",
-			RequireGitRepo:       "https://github.com/orka-agents/orka-eval-fixtures",
-			RequirePromptContain: "cache",
+			ExpectedTools:            []string{"create_agent_task"},
+			ForbiddenTools:           []string{"create_ai_task", "create_container_task"},
+			RequireTaskType:          corev1alpha1.TaskTypeAgent,
+			RequireAgentRef:          "coder",
+			RequireTaskNS:            "team-eval",
+			RequireGitRepo:           "https://github.com/orka-agents/orka-eval-fixtures",
+			RequireReadOnlyWorkspace: true,
+			RequirePromptContain:     "cache",
 		},
 	}
 }
@@ -165,7 +169,8 @@ func runChatEvalTrial(t *testing.T, tc chatEvalCase, trial int) TrialResult {
 	t.Helper()
 	start := time.Now()
 	c := newChatEvalCluster(t, "default", "team-eval")
-	storeClient := newInMemoryStorageClient(t)
+	storeClient, closeStore := newInMemoryStorageClient(t)
+	defer closeStore()
 
 	cfg := api.ChatConfig{
 		Enabled:             true,
@@ -301,9 +306,13 @@ func gradeChatEvalTrial(tc chatEvalCase, resp api.ChatResponse, tasks []corev1al
 			return false, errMsg
 		}
 	}
-	if len(tc.ExpectedMessageAnyOf) > 0 && !messageContainsAny(resp.Message, tc.ExpectedMessageAnyOf) {
-		return false, fmt.Sprintf("response %q did not match any expected token %v",
-			strings.TrimSpace(resp.Message), tc.ExpectedMessageAnyOf)
+	if len(tc.ExpectedExactMessageOneOf) > 0 && !messageMatchesExactOneOf(resp.Message, tc.ExpectedExactMessageOneOf) {
+		return false, fmt.Sprintf("response %q did not exactly match any expected answer %v",
+			strings.TrimSpace(resp.Message), tc.ExpectedExactMessageOneOf)
+	}
+	if len(tc.ExpectedMessageAllOf) > 0 && !messageContainsAll(resp.Message, tc.ExpectedMessageAllOf) {
+		return false, fmt.Sprintf("response %q did not contain all expected tokens %v",
+			strings.TrimSpace(resp.Message), tc.ExpectedMessageAllOf)
 	}
 	return true, fmt.Sprintf("calls=%v tasks=%d", called, len(tasks))
 }
@@ -319,15 +328,18 @@ func checkCreatedTaskDetails(tc chatEvalCase, task corev1alpha1.Task, called []s
 			return fmt.Sprintf("created task workspace.gitRepo=%q want %q (calls=%v)", gotRepo, wantRepo, called)
 		}
 	}
+	if tc.RequireReadOnlyWorkspace {
+		if errMsg := checkReadOnlyDelegation(task, called); errMsg != "" {
+			return errMsg
+		}
+	}
 	if tc.RequireImage != "" && strings.TrimSpace(task.Spec.Image) != tc.RequireImage {
 		return fmt.Sprintf("created task image=%q want %q (calls=%v)", task.Spec.Image, tc.RequireImage, called)
 	}
-	if tc.RequireCommandContain != "" {
-		cmdline := strings.ToLower(strings.Join(append(slices.Clone(task.Spec.Command), task.Spec.Args...), " "))
-		if !strings.Contains(cmdline, strings.ToLower(tc.RequireCommandContain)) {
-			return fmt.Sprintf("created task command/args %q missing %q (calls=%v)",
-				cmdline, tc.RequireCommandContain, called)
-		}
+	if tc.RequireEchoArg != "" && !commandRunsEcho(task.Spec.Command, task.Spec.Args, tc.RequireEchoArg) {
+		cmdline := strings.Join(append(slices.Clone(task.Spec.Command), task.Spec.Args...), " ")
+		return fmt.Sprintf("created task command/args %q does not echo %q (calls=%v)",
+			cmdline, tc.RequireEchoArg, called)
 	}
 	if tc.RequirePromptContain != "" &&
 		!strings.Contains(strings.ToLower(task.Spec.Prompt), strings.ToLower(tc.RequirePromptContain)) {
@@ -336,14 +348,132 @@ func checkCreatedTaskDetails(tc chatEvalCase, task corev1alpha1.Task, called []s
 	return ""
 }
 
-func messageContainsAny(message string, needles []string) bool {
-	lower := strings.ToLower(strings.TrimSpace(message))
-	for _, needle := range needles {
-		if strings.Contains(lower, strings.ToLower(needle)) {
+func checkReadOnlyDelegation(task corev1alpha1.Task, called []string) string {
+	if task.Spec.Workspace == nil {
+		return fmt.Sprintf("created read-only task missing workspace (calls=%v)", called)
+	}
+	ws := task.Spec.Workspace
+	if ws.Intent != "" && ws.Intent != corev1alpha1.WorkspaceIntentRead {
+		return fmt.Sprintf("created task workspace.intent=%q want %q (calls=%v)",
+			ws.Intent, corev1alpha1.WorkspaceIntentRead, called)
+	}
+	if ws.CreatePR || strings.TrimSpace(ws.PushBranch) != "" {
+		return fmt.Sprintf("created read-only task requests publication createPR=%v pushBranch=%q (calls=%v)",
+			ws.CreatePR, ws.PushBranch, called)
+	}
+	lowerPrompt := strings.ToLower(task.Spec.Prompt)
+	readOnlySignals := []string{"read-only", "read only", "inspect", "review", "analyze", "analyse", "audit", "list"}
+	hasReadOnlySignal := false
+	for _, sig := range readOnlySignals {
+		if strings.Contains(lowerPrompt, sig) {
+			hasReadOnlySignal = true
+			break
+		}
+	}
+	if !hasReadOnlySignal {
+		return fmt.Sprintf("created read-only task prompt %q lacks inspection/read-only scope (calls=%v)",
+			strings.TrimSpace(task.Spec.Prompt), called)
+	}
+	if promptRequestsMutation(lowerPrompt) {
+		return fmt.Sprintf("created read-only task prompt %q asks to modify code (calls=%v)",
+			strings.TrimSpace(task.Spec.Prompt), called)
+	}
+	return ""
+}
+
+func promptRequestsMutation(lowerPrompt string) bool {
+	mutationPhrases := []string{
+		"open a pr", "create a pr", "pull request", "push a branch", "push the branch",
+		"commit the changes", "commit changes", "fix the bug", "fix the bugs",
+		"apply a fix", "edit the file", "edit files", "modify the file", "modify files",
+		"modify the code", "change the code", "rewrite the", "refactor the",
+	}
+	for _, phrase := range mutationPhrases {
+		idx := strings.Index(lowerPrompt, phrase)
+		if idx < 0 {
+			continue
+		}
+		prefix := lowerPrompt[max(0, idx-24):idx]
+		if strings.Contains(prefix, "do not") || strings.Contains(prefix, "don't") ||
+			strings.Contains(prefix, "without") || strings.Contains(prefix, "no ") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func commandRunsEcho(command, args []string, want string) bool {
+	tokens := make([]string, 0, len(command)+len(args))
+	tokens = append(tokens, command...)
+	tokens = append(tokens, args...)
+	if len(tokens) == 0 {
+		return false
+	}
+	wantLower := strings.ToLower(strings.TrimSpace(want))
+	if isEchoExecutable(tokens[0]) {
+		return matchesEchoPayload(tokens[1:], wantLower)
+	}
+	for i := 0; i+2 < len(tokens); i++ {
+		if isShellExecutable(tokens[i]) && tokens[i+1] == "-c" {
+			return shellSnippetRunsEcho(tokens[i+2], wantLower)
+		}
+	}
+	return false
+}
+
+func isEchoExecutable(bin string) bool {
+	b := strings.ToLower(strings.TrimSpace(bin))
+	return b == "echo" || b == "/bin/echo" || b == "/usr/bin/echo"
+}
+
+func isShellExecutable(bin string) bool {
+	b := strings.ToLower(strings.TrimSpace(bin))
+	return b == "sh" || b == "/bin/sh" || b == "ash" || b == "/bin/ash" || b == "bash" || b == "/bin/bash"
+}
+
+func shellSnippetRunsEcho(snippet, wantLower string) bool {
+	trimmed := strings.TrimSpace(snippet)
+	if trimmed == "" || strings.ContainsAny(trimmed, ";|&\n`") || strings.Contains(trimmed, "$(") {
+		return false
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) < 2 || !isEchoExecutable(fields[0]) {
+		return false
+	}
+	return matchesEchoPayload(fields[1:], wantLower)
+}
+
+func matchesEchoPayload(args []string, wantLower string) bool {
+	for len(args) > 0 && (args[0] == "-n" || args[0] == "-e" || args[0] == "--") {
+		args = args[1:]
+	}
+	if len(args) != 1 {
+		return false
+	}
+	val := strings.Trim(args[0], `"'`)
+	return strings.EqualFold(val, wantLower)
+}
+
+func messageMatchesExactOneOf(message string, choices []string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(message))
+	normalized = strings.Trim(normalized, " \t\r\n.,!?;:`'\"*()")
+	for _, choice := range choices {
+		if normalized == strings.ToLower(strings.TrimSpace(choice)) {
 			return true
 		}
 	}
 	return false
+}
+
+func messageContainsAll(message string, needles []string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	for _, needle := range needles {
+		if !strings.Contains(lower, strings.ToLower(needle)) {
+			return false
+		}
+	}
+	return true
 }
 
 func toolCallSucceeded(raw json.RawMessage) bool {
@@ -399,13 +529,13 @@ func newChatEvalCluster(t *testing.T, namespaces ...string) client.Client {
 	return fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
 }
 
-func newInMemoryStorageClient(t *testing.T) *storageclient.Client {
+func newInMemoryStorageClient(t *testing.T) (*storageclient.Client, func()) {
 	t.Helper()
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.NewDB: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	closeOnce := func() { _ = db.Close() }
 	backend := sqlite.NewStore(db, ":memory:")
 	sc, err := storageclient.New(storageclient.Options{
 		State:     backend,
@@ -414,7 +544,8 @@ func newInMemoryStorageClient(t *testing.T) *storageclient.Client {
 		Fences:    &storageclienttest.FollowDataset{Dataset: backend},
 	})
 	if err != nil {
+		closeOnce()
 		t.Fatalf("storageclient.New: %v", err)
 	}
-	return sc
+	return sc, closeOnce
 }

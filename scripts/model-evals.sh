@@ -76,6 +76,15 @@ providers:
 EOF
 
 vekil_log="${out_dir}/vekil.log"
+scorecard_path="${out_dir}/scorecard.json"
+summary_path="${out_dir}/summary.md"
+rm -f "${scorecard_path}" "${summary_path}"
+
+if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1; then
+  echo "Port 127.0.0.1:${vekil_port} is already serving another listener; choose a free ORKA_EVAL_VEKIL_PORT" >&2
+  exit 1
+fi
+
 AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS:-AzureCLICredential}" \
   "${vekil_bin}" \
   -host 127.0.0.1 \
@@ -87,11 +96,11 @@ vekil_pid=$!
 
 ready=0
 for _ in $(seq 1 40); do
-  if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1; then
-    ready=1
+  if ! kill -0 "${vekil_pid}" 2>/dev/null; then
     break
   fi
-  if ! kill -0 "${vekil_pid}" 2>/dev/null; then
+  if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1 && kill -0 "${vekil_pid}" 2>/dev/null; then
+    ready=1
     break
   fi
   sleep 0.5
@@ -110,9 +119,6 @@ curl -fsS "http://127.0.0.1:${vekil_port}/v1/models" | grep -Fq "\"${eval_model}
 
 cd "${repo_root}"
 make ensure-ui-embed
-
-scorecard_path="${out_dir}/scorecard.json"
-summary_path="${out_dir}/summary.md"
 
 set +e
 ORKA_EVAL_BASE_URL="http://127.0.0.1:${vekil_port}/v1" \

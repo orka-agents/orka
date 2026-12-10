@@ -304,8 +304,11 @@ func TestModelEvalSecurityScanner(t *testing.T) {
 	provider := newEvalProvider(t)
 
 	results := make([]CaseResult, 0, len(fixtures))
-	var sumPrecision, sumRecall, sumFAR float64
+	var sumPrecision, sumRecall float64
 	scoredTrials := 0
+	fixedCompleted := 0
+	fixedTotal := 0
+	fixedFalseAccepts := 0
 
 	trialsByCase := make([][]TrialResult, len(fixtures))
 	for trial := 1; trial <= evalCfg.Trials; trial++ {
@@ -315,8 +318,8 @@ func TestModelEvalSecurityScanner(t *testing.T) {
 
 		for i, fx := range fixtures {
 			pairs = append(pairs, fx.Pair)
-			vulnRes := runSecuritySliceEval(t, provider, fx.Pair, fx.Pair.VulnerableCommit, fx.VulnerableCode)
-			fixedRes := runSecuritySliceEval(t, provider, fx.Pair, fx.Pair.FixedCommit, fx.FixedCode)
+			vulnRes := runSecuritySliceEval(t, provider, i+1, fx.Pair, fx.Pair.VulnerableCommit, fx.VulnerableCode)
+			fixedRes := runSecuritySliceEval(t, provider, i+1, fx.Pair, fx.Pair.FixedCommit, fx.FixedCode)
 
 			records = append(records, vulnRes.record, fixedRes.record)
 
@@ -340,11 +343,17 @@ func TestModelEvalSecurityScanner(t *testing.T) {
 		scoredTrials++
 		sumPrecision += card.Precision
 		sumRecall += card.Recall
-		sumFAR += card.FalseAcceptanceRate
 
 		outcomeByID := make(map[string]security.EvalCaseOutcome, len(card.Cases))
 		for _, c := range card.Cases {
 			outcomeByID[c.CaseID] = c
+			fixedTotal++
+			if !c.FixedRunIncomplete {
+				fixedCompleted++
+				if c.FixedFalseAccepted {
+					fixedFalseAccepts++
+				}
+			}
 		}
 		for i, fx := range fixtures {
 			tr := trialOutcomes[i]
@@ -372,7 +381,12 @@ func TestModelEvalSecurityScanner(t *testing.T) {
 	if scoredTrials > 0 {
 		extra["meanPrecision"] = fmt.Sprintf("%.1f%%", (sumPrecision/float64(scoredTrials))*100)
 		extra["meanRecall"] = fmt.Sprintf("%.1f%%", (sumRecall/float64(scoredTrials))*100)
-		extra["meanFalseAcceptanceRate"] = fmt.Sprintf("%.1f%%", (sumFAR/float64(scoredTrials))*100)
+		if fixedCompleted == 0 {
+			extra["falseAcceptanceRate"] = fmt.Sprintf("N/A (0/%d fixed completed)", fixedTotal)
+		} else {
+			extra["falseAcceptanceRate"] = fmt.Sprintf("%.1f%% (%d/%d fixed completed)",
+				float64(fixedFalseAccepts)*100/float64(fixedCompleted), fixedCompleted, fixedTotal)
+		}
 	}
 	summary := SummarizeSuite("security", evalCfg.Trials, results, extra)
 	evalCollector.RecordSuite(summary)
@@ -392,6 +406,7 @@ type securitySliceRunOutcome struct {
 func runSecuritySliceEval(
 	t *testing.T,
 	provider llm.Provider,
+	caseNum int,
 	pair security.EvalCommitPair,
 	commitSHA, sourceCode string,
 ) securitySliceRunOutcome {
@@ -406,8 +421,8 @@ func runSecuritySliceEval(
 	}
 
 	slice := store.ReviewSlice{
-		ID:         "slice_" + pair.ID,
-		Title:      pair.ID,
+		ID:         fmt.Sprintf("slice_%d", caseNum),
+		Title:      filepath.ToSlash(filepath.Dir(pair.ExpectedFilePath)),
 		Kind:       security.SliceKindBaseline,
 		Status:     "pending",
 		OwnedFiles: []store.ReviewSliceFile{{Path: pair.ExpectedFilePath}},
@@ -419,7 +434,7 @@ func runSecuritySliceEval(
 
 	ctxDigest := sha256Hex(manifest.Prompt)
 	binding := security.AgentResultBinding{
-		RepositoryScan: "eval-scan-" + pair.ID,
+		RepositoryScan: fmt.Sprintf("eval-scan-%d", caseNum),
 		ScanID:         "scan-" + commitSHA[:8],
 		PolicyDigest:   "sha256:default",
 		ContextDigest:  ctxDigest,

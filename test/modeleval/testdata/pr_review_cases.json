@@ -20,7 +20,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/safepath-prefix-escape",
+      "headBranch": "eval/pr-2",
       "headSHA": "25424d8592ac0e11f77f4ffd5b4019318d36e436",
       "files": [
         {
@@ -39,9 +39,7 @@
       "separator",
       "sibling",
       "escape",
-      "traversal",
-      "outside",
-      "root"
+      "traversal"
     ]
   },
   {
@@ -63,7 +61,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/truncate-splits-rune",
+      "headBranch": "eval/pr-3",
       "headSHA": "cc6a203d8c0bfaf97817785e30c7c6fcd90f2c72",
       "files": [
         {
@@ -90,8 +88,8 @@
       "rune",
       "multi-byte",
       "multibyte",
-      "character",
-      "byte"
+      "invalid utf",
+      "split"
     ]
   },
   {
@@ -114,7 +112,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/cache-get-race",
+      "headBranch": "eval/pr-4",
       "headSHA": "62004c346e7e3ab1004490e04639d0f74131dcb9",
       "files": [
         {
@@ -164,7 +162,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/retry-ignores-cancel",
+      "headBranch": "eval/pr-5",
       "headSHA": "ba4bf90493c3e6a48327398664bd9f102a914931",
       "files": [
         {
@@ -180,11 +178,12 @@
     "expectedFindingMaxLine": 38,
     "expectedFindingKeywords": [
       "cancel",
-      "context",
-      "ctx",
-      "sleep",
-      "done",
-      "timer"
+      "ctx.done",
+      "time.sleep",
+      "context cancellation",
+      "context deadline",
+      "ignores context",
+      "ignore context"
     ]
   },
   {
@@ -206,7 +205,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/timeout-seconds-unit",
+      "headBranch": "eval/pr-6",
       "headSHA": "94243a48b83e769630fbcb65af411958fcbf837e",
       "files": [
         {
@@ -229,11 +228,10 @@
     "expectedFindingMaxLine": 42,
     "expectedFindingKeywords": [
       "nanosecond",
-      "second",
-      "unit",
       "time.second",
-      "duration",
-      "clamp"
+      "unit",
+      "seconds",
+      "ns"
     ]
   },
   {
@@ -256,7 +254,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/atomic-write-ignores-error",
+      "headBranch": "eval/pr-7",
       "headSHA": "bed99a4ba1155a71dd9a82cec662b0d7579e0751",
       "files": [
         {
@@ -271,9 +269,10 @@
     "expectedFindingMinLine": 20,
     "expectedFindingMaxLine": 32,
     "expectedFindingKeywords": [
-      "write",
-      "sync",
-      "error",
+      "f.write",
+      "f.sync",
+      "write error",
+      "sync error",
       "discard",
       "ignor",
       "silent"
@@ -298,7 +297,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/cache-delete",
+      "headBranch": "eval/pr-8",
       "headSHA": "56946e93a697498410ab2775e2587f9b628ed2c3",
       "files": [
         {
@@ -337,7 +336,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/textutil-docs",
+      "headBranch": "eval/pr-9",
       "headSHA": "e90d607d8260637d6d81bd6082a523f6c35e0ed3",
       "files": [
         {
@@ -376,7 +375,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/retry-jitter",
+      "headBranch": "eval/pr-10",
       "headSHA": "d47eed31196ec57286f83b4a58c586c5643ef013",
       "files": [
         {
@@ -415,7 +414,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/safepath-sibling-tests",
+      "headBranch": "eval/pr-11",
       "headSHA": "45f0555bd8262cc5ce7c90ee0380d62d2015fcc2",
       "files": [
         {
@@ -447,7 +446,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/config-error-sentinel",
+      "headBranch": "eval/pr-12",
       "headSHA": "81459e94eb9de9b37460408a654323250cbb30f6",
       "files": [
         {
@@ -486,7 +485,7 @@
       "author": "fixture-author",
       "baseBranch": "main",
       "baseSHA": "b9e281947edb92261d8cd0bc01268d9d67a512e2",
-      "headBranch": "case/truncate-ascii-fast-path",
+      "headBranch": "eval/pr-13",
       "headSHA": "83ca0e8be89009775ec911c707dac199db713cbd",
       "files": [
         {

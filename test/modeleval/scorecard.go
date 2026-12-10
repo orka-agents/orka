@@ -9,7 +9,6 @@ package modeleval
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type TrialResult struct {
@@ -148,9 +148,9 @@ func SummarizeCase(suite, id string, tags []string, trials []TrialResult) CaseRe
 		PassCount:       passCount,
 		SchemaPassCount: schemaCount,
 		InfraErrorCount: infraErrors,
-		PassAt1:         roundMetric(passAt1),
-		PassAtK:         roundMetric(passAtK),
-		PassAllK:        roundMetric(passAllK),
+		PassAt1:         passAt1,
+		PassAtK:         passAtK,
+		PassAllK:        passAllK,
 	}
 }
 
@@ -193,10 +193,10 @@ func SummarizeSuite(suite string, trialsPerCase int, results []CaseResult, extra
 		Suite:           suite,
 		Cases:           cases,
 		TrialsPerCase:   trialsPerCase,
-		PassAt1:         roundMetric(passAt1),
-		PassAtK:         roundMetric(passAtK),
-		PassAllK:        roundMetric(passAllK),
-		SchemaValidRate: roundMetric(schemaRate),
+		PassAt1:         passAt1,
+		PassAtK:         passAtK,
+		PassAllK:        passAllK,
+		SchemaValidRate: schemaRate,
 		InfraErrors:     infraErrors,
 		InputTokens:     inputTokens,
 		OutputTokens:    outputTokens,
@@ -291,9 +291,20 @@ func summarizeCaseNotes(cr CaseResult) string {
 	}
 	joined := strings.Join(parts, "; ")
 	if len(joined) > 180 {
-		return joined[:177] + "..."
+		return truncateUTF8(joined, 177) + "..."
 	}
 	return joined
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func escapeMarkdownCell(s string) string {
@@ -301,8 +312,4 @@ func escapeMarkdownCell(s string) string {
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "|", "\\|")
 	return s
-}
-
-func roundMetric(v float64) float64 {
-	return math.Round(v*10000) / 10000
 }

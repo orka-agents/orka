@@ -94,7 +94,7 @@ func loadEvalConfig() (evalConfig, error) {
 	minPassRate := 0.0
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_MIN_PASS_RATE")); raw != "" {
 		parsed, err := strconv.ParseFloat(raw, 64)
-		if err != nil || parsed < 0 || parsed > 1 {
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > 1 {
 			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_MIN_PASS_RATE=%q: must be a number in [0, 1]", raw)
 		}
 		minPassRate = parsed
@@ -156,8 +156,14 @@ func TestMain(m *testing.M) {
 		if evalCfg.SummaryPath != "" {
 			if err := os.MkdirAll(filepath.Dir(evalCfg.SummaryPath), 0o750); err != nil {
 				fmt.Fprintf(os.Stderr, "modeleval: create summary dir: %v\n", err)
+				if code == 0 {
+					code = 1
+				}
 			} else if err := os.WriteFile(evalCfg.SummaryPath, []byte(summary), 0o600); err != nil {
 				fmt.Fprintf(os.Stderr, "modeleval: write summary: %v\n", err)
+				if code == 0 {
+					code = 1
+				}
 			}
 		}
 		_, _ = fmt.Fprint(os.Stdout, "\n"+summary)
