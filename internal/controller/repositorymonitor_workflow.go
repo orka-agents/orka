@@ -327,7 +327,8 @@ func (r *RepositoryMonitorReconciler) cancelRepositoryMonitorTargetTasks(ctx con
 		return nil
 	}
 	var tasks corev1alpha1.TaskList
-	if err := r.List(ctx, &tasks,
+	reader := uncachedReader(r.APIReader, r.Client)
+	if err := reader.List(ctx, &tasks,
 		crclient.InNamespace(monitor.Namespace),
 		crclient.MatchingLabels{
 			labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
@@ -341,7 +342,7 @@ func (r *RepositoryMonitorReconciler) cancelRepositoryMonitorTargetTasks(ctx con
 		key := types.NamespacedName{Namespace: tasks.Items[i].Namespace, Name: tasks.Items[i].Name}
 		if err := retryTaskStatusOnConflict(retry.DefaultRetry, func() error {
 			var current corev1alpha1.Task
-			if err := r.Get(ctx, key, &current); err != nil {
+			if err := reader.Get(ctx, key, &current); err != nil {
 				if apierrors.IsNotFound(err) {
 					return nil
 				}
