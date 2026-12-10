@@ -159,16 +159,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorFixedFindingComments(ctx 
 
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, record *store.ReviewRecord, target repositoryMonitorFindingComment, threads map[int64]repositoryMonitorReviewThread, owner, repository, token, note string) error {
 	mutationID := repositoryMonitorFindingAddressedMutationID(record, target.findingID)
-	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutationID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		mutation = &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10), Status: repositoryMonitorAutomergeStateStarted}
-		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-			return err
-		}
-	case err != nil:
+	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10)})
+	if err != nil {
 		return err
-	case mutation.Status == repositoryMonitorRunPhaseSucceeded:
+	}
+	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		return nil
 	}
 	markErr := func() error {
@@ -330,6 +325,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 	var decoded struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
@@ -337,7 +333,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 		return fmt.Errorf("failed to parse GitHub GraphQL response: %w", err)
 	}
 	if len(decoded.Errors) > 0 {
-		return fmt.Errorf("GitHub GraphQL error: %s", decoded.Errors[0].Message)
+		return &repositoryMonitorGraphQLError{Type: decoded.Errors[0].Type, Message: decoded.Errors[0].Message}
 	}
 	return json.Unmarshal(decoded.Data, out)
 }
