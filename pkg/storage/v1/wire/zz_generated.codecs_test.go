@@ -747,6 +747,35 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "UsageData",
+		goType:  reflect.TypeFor[storagev1.UsageData](),
+		newWire: func() proto.Message { return &storagepb.UsageData{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsageData(value.(storagev1.UsageData)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageData(message.(*storagepb.UsageData), exact)
+		},
+	},
+	{
+		name:    "UsageFilter",
+		goType:  reflect.TypeFor[storagev1.UsageFilter](),
+		newWire: func() proto.Message { return &storagepb.UsageFilter{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsageFilter(value.(storagev1.UsageFilter)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageFilter(message.(*storagepb.UsageFilter), exact)
+		},
+	},
+	{
+		name:    "UsageGatewayOwner",
+		goType:  reflect.TypeFor[storagev1.UsageGatewayOwner](),
+		newWire: func() proto.Message { return &storagepb.UsageGatewayOwner{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireUsageGatewayOwner(value.(storagev1.UsageGatewayOwner))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageGatewayOwner(message.(*storagepb.UsageGatewayOwner), exact)
+		},
+	},
+	{
 		name:    "UsageObservation",
 		goType:  reflect.TypeFor[storagev1.UsageObservation](),
 		newWire: func() proto.Message { return &storagepb.UsageObservation{} },
@@ -755,6 +784,64 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireUsageObservation(message.(*storagepb.UsageObservation), exact)
+		},
+	},
+	{
+		name:    "UsagePRLink",
+		goType:  reflect.TypeFor[storagev1.UsagePRLink](),
+		newWire: func() proto.Message { return &storagepb.UsagePRLink{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsagePRLink(value.(storagev1.UsagePRLink)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsagePRLink(message.(*storagepb.UsagePRLink), exact)
+		},
+	},
+	{
+		name:    "UsagePullRequest",
+		goType:  reflect.TypeFor[storagev1.UsagePullRequest](),
+		newWire: func() proto.Message { return &storagepb.UsagePullRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireUsagePullRequest(value.(storagev1.UsagePullRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsagePullRequest(message.(*storagepb.UsagePullRequest), exact)
+		},
+	},
+	{
+		name:    "UsageRequester",
+		goType:  reflect.TypeFor[storagev1.UsageRequester](),
+		newWire: func() proto.Message { return &storagepb.UsageRequester{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsageRequester(value.(storagev1.UsageRequester)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageRequester(message.(*storagepb.UsageRequester), exact)
+		},
+	},
+	{
+		name:    "UsageTask",
+		goType:  reflect.TypeFor[storagev1.UsageTask](),
+		newWire: func() proto.Message { return &storagepb.UsageTask{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsageTask(value.(storagev1.UsageTask)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageTask(message.(*storagepb.UsageTask), exact)
+		},
+	},
+	{
+		name:    "UsageTaskPhase",
+		goType:  reflect.TypeFor[storagev1.UsageTaskPhase](),
+		newWire: func() proto.Message { return &storagepb.UsageTaskPhase{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireUsageTaskPhase(value.(storagev1.UsageTaskPhase)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageTaskPhase(message.(*storagepb.UsageTaskPhase), exact)
+		},
+	},
+	{
+		name:    "UsageWorkRequest",
+		goType:  reflect.TypeFor[storagev1.UsageWorkRequest](),
+		newWire: func() proto.Message { return &storagepb.UsageWorkRequest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireUsageWorkRequest(value.(storagev1.UsageWorkRequest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireUsageWorkRequest(message.(*storagepb.UsageWorkRequest), exact)
 		},
 	},
 	{

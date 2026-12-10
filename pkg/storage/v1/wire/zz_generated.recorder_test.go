@@ -103,6 +103,16 @@ var wireMethods = []string{
 	"SearchTranscript",
 	"UpdateTokenCounts",
 	"UpdateTokenCountsWithLock",
+	"LinkUsagePullRequest",
+	"ListTaskCounterObservations",
+	"ListUsagePullRequestLinks",
+	"ListUsageTasksInSessions",
+	"LoadUsage",
+	"PruneUsage",
+	"RecordUsage",
+	"RecordUsagePullRequest",
+	"RegisterUsageTask",
+	"RegisterUsageWork",
 }
 
 // wireWriteBacks lists, for each method that writes back into a record
@@ -606,6 +616,62 @@ func (p *recordingProvider) UpdateTokenCounts(ctx context.Context, namespace str
 
 func (p *recordingProvider) UpdateTokenCountsWithLock(ctx context.Context, owner storagev1.SessionOwnerWrite, inputTokens int, outputTokens int) error {
 	results, err := p.called(ctx, "UpdateTokenCountsWithLock", owner, inputTokens, outputTokens)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) LinkUsagePullRequest(ctx context.Context, link storagev1.UsagePRLink) error {
+	results, err := p.called(ctx, "LinkUsagePullRequest", link)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) ListTaskCounterObservations(ctx context.Context, namespace string, taskUID string) ([]storagev1.UsageObservation, error) {
+	results, err := p.called(ctx, "ListTaskCounterObservations", namespace, taskUID)
+	return resultAs[[]storagev1.UsageObservation](results, 0), err
+}
+
+func (p *recordingProvider) ListUsagePullRequestLinks(ctx context.Context, namespace string, monitorUID string, before time.Time, limit int) ([]storagev1.UsagePRLink, error) {
+	results, err := p.called(ctx, "ListUsagePullRequestLinks", namespace, monitorUID, before, limit)
+	return resultAs[[]storagev1.UsagePRLink](results, 0), err
+}
+
+func (p *recordingProvider) ListUsageTasksInSessions(ctx context.Context, namespace string, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]storagev1.UsageTask, error) {
+	results, err := p.called(ctx, "ListUsageTasksInSessions", namespace, namespaceUID, sessions, startedBy, limit)
+	return resultAs[[]storagev1.UsageTask](results, 0), err
+}
+
+func (p *recordingProvider) LoadUsage(ctx context.Context, filter storagev1.UsageFilter) (storagev1.UsageData, error) {
+	results, err := p.called(ctx, "LoadUsage", filter)
+	return resultAs[storagev1.UsageData](results, 0), err
+}
+
+func (p *recordingProvider) PruneUsage(ctx context.Context, before time.Time) error {
+	results, err := p.called(ctx, "PruneUsage", before)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RecordUsage(ctx context.Context, observation storagev1.UsageObservation) error {
+	results, err := p.called(ctx, "RecordUsage", observation)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RecordUsagePullRequest(ctx context.Context, pullRequest storagev1.UsagePullRequest) error {
+	results, err := p.called(ctx, "RecordUsagePullRequest", pullRequest)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RegisterUsageTask(ctx context.Context, task storagev1.UsageTask) error {
+	results, err := p.called(ctx, "RegisterUsageTask", task)
+	_ = results
+	return err
+}
+
+func (p *recordingProvider) RegisterUsageWork(ctx context.Context, work storagev1.UsageWorkRequest) error {
+	results, err := p.called(ctx, "RegisterUsageWork", work)
 	_ = results
 	return err
 }
