@@ -23,18 +23,8 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// Pre-push repair validation retries (ADR 0038). A repair whose patch fails
-// spec.validation.repairCommand is never pushed; the monitor continues the
-// repair session with a new Task that carries the failure evidence, bounded by
-// spec.repair.maxValidationRetries. The same budget also counts review
-// validation failures after a repair is pushed.
 const (
-	// repositoryMonitorRepairValidationAttemptAnnotation records how many
-	// earlier attempts of the same repair job failed pre-push validation.
-	// The first repair Task has none, which means zero.
-	repositoryMonitorRepairValidationAttemptAnnotation = labels.AnnotationRepairValidationAttempt
-	// repositoryMonitorRepairValidationOriginalTaskAnnotation names the repair
-	// job's first Task, from which every retry name is derived.
+	repositoryMonitorRepairValidationAttemptAnnotation      = labels.AnnotationRepairValidationAttempt
 	repositoryMonitorRepairValidationOriginalTaskAnnotation = labels.AnnotationRepairValidationOriginalTask
 
 	repositoryMonitorRepairValidationFailedError      = "repair_validation_failed"
@@ -55,8 +45,6 @@ func repositoryMonitorMaxValidationRetries(monitor *corev1alpha1.RepositoryMonit
 	return 2
 }
 
-// repositoryMonitorRepairValidationDeliveryReason returns the pre-push gate
-// reason a failed repair Task ended with, or "".
 func repositoryMonitorRepairValidationDeliveryReason(task *corev1alpha1.Task) string {
 	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed || task.Status.Delivery == nil {
 		return ""
@@ -69,8 +57,6 @@ func repositoryMonitorRepairValidationDeliveryReason(task *corev1alpha1.Task) st
 	}
 }
 
-// repositoryMonitorRepairTaskPriorValidationFailures returns how many earlier
-// attempts of task's repair job failed pre-push validation.
 func repositoryMonitorRepairTaskPriorValidationFailures(task *corev1alpha1.Task) int {
 	if task == nil {
 		return 0
@@ -82,9 +68,6 @@ func repositoryMonitorRepairTaskPriorValidationFailures(task *corev1alpha1.Task)
 	return value
 }
 
-// repositoryMonitorRepairJobPrePushValidationFailures returns the pre-push
-// validation failures recorded before the job's current Task. A retry name
-// carries the same count, so the budget survives a deleted Task.
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobPrePushValidationFailures(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob) (int, error) {
 	if job == nil || strings.TrimSpace(job.TaskName) == "" {
 		return 0, nil
@@ -108,25 +91,17 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobPrePushValidatio
 	return 0, nil
 }
 
-// repositoryMonitorRepairValidationRetryTaskName derives the deterministic
-// Task name for the attempt that follows failures pre-push failures.
 func repositoryMonitorRepairValidationRetryTaskName(original string, failures int) string {
 	suffix := repositoryMonitorRepairValidationRetryNameSuffix + strconv.Itoa(failures)
 	return repositoryMonitorBoundedDNSName(original, 63-len(suffix)) + suffix
 }
 
-// repositoryMonitorRepairPromptWithValidationFeedback replaces any earlier
-// feedback section with one for this failure. The section sits before the
-// prompt's input marker so the structured input stays parseable.
 func repositoryMonitorRepairPromptWithValidationFeedback(prompt, command, evidence string, failures, maxRetries int) string {
 	prompt = repositoryMonitorRepairPromptWithoutValidationFeedback(prompt)
 	var section strings.Builder
 	section.WriteString(repositoryMonitorRepairValidationFeedbackStart)
 	fmt.Fprintf(&section, "Your previous repair attempt did not pass Orka's pre-push validation (failed attempt %d; at most %d retries). Nothing was pushed to the pull request.\n", failures, maxRetries)
 	if command = strings.TrimSpace(command); command != "" {
-		// The whole command is repeated: its output is hidden, so the command
-		// is all the repairer has to work out which check failed. Admission
-		// bounds it to 8192 bytes and rejects credential-like values.
 		fmt.Fprintf(&section, "Orka ran the operator's validation command offline against the pull request head with your patch applied:\n%s\n", command)
 	} else {
 		section.WriteString("Orka ran the operator's validation command offline against the pull request head with your patch applied.\n")
@@ -154,14 +129,6 @@ func repositoryMonitorRepairPromptWithoutValidationFeedback(prompt string) strin
 	return before + after
 }
 
-// retryRepositoryMonitorRepairAfterValidation continues a repair whose patch
-// failed pre-push validation. It reports false when the budget is exhausted,
-// leaving the caller to fail the job with repair_validation_failed.
-// repositoryMonitorRepairTaskLabelKeys and repositoryMonitorRepairTaskAnnotationKeys
-// are the metadata createRepositoryMonitorRepairTaskWithEvidence sets. A
-// validation retry carries only these forward: the failed attempt also holds
-// runtime metadata written while it ran (ACP workspace settlement, transaction,
-// trace, and cancellation keys) that belongs to that attempt alone.
 var (
 	repositoryMonitorRepairTaskLabelKeys = []string{
 		labels.LabelManaged, labels.LabelCreatedBy, labels.LabelRepositoryMonitor, labels.LabelMonitorRun,
@@ -268,8 +235,6 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 		fmt.Sprintf("Pull request #%d repair failed pre-push validation; retry %d of %d queued", job.PRNumber, failures, maxRetries), metadata)
 }
 
-// repositoryMonitorRepairValidationReadinessDescription explains a failed
-// pre-push repair gate for the current head, or returns "".
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationReadinessDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, error) {
 	if r == nil || r.Store == nil || monitor == nil {
 		return "", nil

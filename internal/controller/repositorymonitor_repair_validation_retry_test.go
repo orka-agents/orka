@@ -166,7 +166,6 @@ func TestRepositoryMonitorRepairValidationFailThenPass(t *testing.T) {
 		t.Fatalf("item = %+v, %v; want queued repair", item, err)
 	}
 
-	// Re-ingesting before the retry finishes is a no-op.
 	h.ingest()
 	if got := h.job(); got.TaskName != wantRetry || got.Phase != repositoryMonitorRepairPhaseQueued {
 		t.Fatalf("job changed while retry is running: %+v", got)
@@ -181,7 +180,6 @@ func TestRepositoryMonitorRepairValidationFailThenPass(t *testing.T) {
 	if mutation := h.pushMutation(); mutation.Status != repositoryMonitorRunPhaseSucceeded || mutation.ExternalID != "pushed41" {
 		t.Fatalf("push mutation = %+v", mutation)
 	}
-	// The pushed repair keeps its pre-push failure in the shared budget.
 	prePush, err := h.reconciler.repositoryMonitorRepairJobPrePushValidationFailures(h.ctx, h.monitor, job)
 	if err != nil || prePush != 1 {
 		t.Fatalf("pre-push failures = %d, %v; want 1", prePush, err)
@@ -257,8 +255,6 @@ func TestRepositoryMonitorRepairValidationUnavailableFailsClosed(t *testing.T) {
 	}
 }
 
-// A monitor without repairCommand ingests a delivered repair exactly as
-// before: no retry Task, no validation annotations, no validation failures.
 func TestRepositoryMonitorRepairWithoutRepairCommandIsUnchanged(t *testing.T) {
 	h := newRepairValidationRetryHarness(t, "repair-without-command", "", nil)
 	first := h.job().TaskName
@@ -304,8 +300,6 @@ func TestRepositoryMonitorRepairValidationRetryNames(t *testing.T) {
 	}
 }
 
-// The command's output is hidden, so the retry prompt must carry the whole
-// accepted command, not a prefix.
 func TestRepositoryMonitorRepairValidationFeedbackKeepsTheFullCommand(t *testing.T) {
 	command := "make lint && " + strings.Repeat("go test ./pkg/x/... && ", 200) + "make e2e-last-check"
 	if !tools.ValidRepositoryRepairValidationCommand(command) {
@@ -323,7 +317,6 @@ func TestRepositoryMonitorRepairValidationRetryDropsRuntimeMetadata(t *testing.T
 	created := h.task(first)
 	wantLabels := maps.Clone(created.Labels)
 	wantAnnotations := maps.Clone(created.Annotations)
-	// Every key the monitor sets at creation must survive a retry.
 	for key := range wantLabels {
 		if !slices.Contains(repositoryMonitorRepairTaskLabelKeys, key) {
 			t.Fatalf("repair Task label %q is not carried to a validation retry", key)
@@ -335,7 +328,6 @@ func TestRepositoryMonitorRepairValidationRetryDropsRuntimeMetadata(t *testing.T
 		}
 	}
 
-	// Metadata the attempt picked up while it ran belongs to that attempt.
 	created.Labels["acp.workspace.orka.ai/runtime-pool"] = "pool-a"
 	created.Annotations["acp.workspace.orka.ai/attachment-epoch"] = "3"
 	created.Annotations["acp.workspace.orka.ai/last-settled-task-uid"] = string(created.UID)

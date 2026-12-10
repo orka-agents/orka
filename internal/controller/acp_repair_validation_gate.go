@@ -30,41 +30,21 @@ import (
 
 const (
 	defaultRepairValidationPollInterval = 3 * time.Second
-	// The validation Task's own timeout bounds the command; the slack covers
-	// scheduling, image pulls, the checkout, and the network gate.
-	repairValidationWaitSlack = 15 * time.Minute
-	// Re-issue the bound download capability well inside its maximum lifetime
-	// so kubelet's Secret propagation always delivers an unexpired token.
-	repairValidationCapabilityRefresh = 2 * time.Minute
-	// repairValidationCallTimeout bounds each API or storage call made
-	// outside the validation wait, including recording the outcome after
-	// that wait has expired.
-	repairValidationCallTimeout = 30 * time.Second
+	repairValidationWaitSlack           = 15 * time.Minute
+	repairValidationCapabilityRefresh   = 2 * time.Minute
+	repairValidationCallTimeout         = 30 * time.Second
 )
 
-// repairValidationCancelled marks a gate interrupted by Task cancellation;
-// it is never recorded as a validation result.
 const repairValidationCancelled tools.RepositoryRepairValidationStatus = "cancelled"
 
 var errRepairValidationDeltaConflict = errors.New("repair validation delta binding conflict")
 
-// repairValidationGateOutcome is the pre-publication verdict for one patch.
 type repairValidationGateOutcome struct {
 	required bool
 	status   tools.RepositoryRepairValidationStatus
 	evidence string
 }
 
-// repositoryMonitorRepairGateMonitor returns the RepositoryMonitor that gates
-// task's publication, or nil when task is not a repository monitor repair or
-// its monitor sets no repair command. A repair whose monitor cannot be read is
-// gated and fails closed.
-//
-// A repair is recognised only from facts its editors cannot change: the
-// immutable spec (an agent Task writing to an exact pull request head, which
-// only repairs set) and the RepositoryMonitor controller reference, which
-// admission holds. Labels and annotations are mutable metadata, so removing
-// them can never disable the gate.
 func (d *ACPDispatcher) repositoryMonitorRepairGateMonitor(ctx context.Context, task *corev1alpha1.Task) (*corev1alpha1.RepositoryMonitor, bool, string) {
 	if task == nil || task.Spec.Type != corev1alpha1.TaskTypeAgent || task.Spec.Workspace == nil ||
 		task.Spec.Workspace.Intent != corev1alpha1.WorkspaceIntentWrite ||
@@ -73,9 +53,6 @@ func (d *ACPDispatcher) repositoryMonitorRepairGateMonitor(ctx context.Context, 
 	}
 	owner := metav1.GetControllerOf(task)
 	if owner == nil || owner.APIVersion != corev1alpha1.GroupVersion.String() || owner.Kind != repositoryMonitorResourceKind {
-		// Orphan deletion of a RepositoryMonitor drops the owner reference
-		// but keeps the admission-held monitor markers. Such a repair can no
-		// longer be checked against its monitor, so it fails closed.
 		if taskAutomationMarker(task) == repositoryMonitorResourceKind {
 			return nil, true, "The RepositoryMonitor that owns this repair is missing."
 		}
@@ -97,18 +74,12 @@ func (d *ACPDispatcher) repositoryMonitorRepairGateMonitor(ctx context.Context, 
 	return monitor, true, ""
 }
 
-// boundedRepairGateMonitor is repositoryMonitorRepairGateMonitor under its
-// own call deadline, since the gate's context is detached from cancellation.
 func (d *ACPDispatcher) boundedRepairGateMonitor(ctx context.Context, task *corev1alpha1.Task) (*corev1alpha1.RepositoryMonitor, bool, string) {
 	callCtx, cancel := context.WithTimeout(ctx, repairValidationCallTimeout)
 	defer cancel()
 	return d.repositoryMonitorRepairGateMonitor(callCtx, task)
 }
 
-// recheckRepairValidationConfiguration keeps a pass only while the live
-// RepositoryMonitor still requires the image and command it was validated
-// with. A pass under a check the operator has since replaced does not
-// satisfy the new one, so it fails closed.
 func (d *ACPDispatcher) recheckRepairValidationConfiguration(
 	ctx context.Context, task *corev1alpha1.Task, validated *corev1alpha1.RepositoryMonitor, outcome repairValidationGateOutcome,
 ) repairValidationGateOutcome {
@@ -126,12 +97,6 @@ func (d *ACPDispatcher) recheckRepairValidationConfiguration(
 	return outcome
 }
 
-// gateRepositoryMonitorRepairPublication runs the operator's repair command
-// against the exact pull request head plus this patch before anything is
-// pushed (ADR 0038). It returns nil only when a passing result is durably
-// recorded for the exact patch digest about to be published, or when no gate
-// applies. Every other outcome is an *acpDeliveryError or
-// errACPPublicationCancelled, which the caller handles without publishing.
 func (d *ACPDispatcher) gateRepositoryMonitorRepairPublication(
 	ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, delta harnessv2.WorkspaceDeltaDescriptor,
 ) (corev1alpha1.TaskDeliveryStatus, error) {
@@ -176,8 +141,6 @@ func (d *ACPDispatcher) gateRepositoryMonitorRepairPublication(
 	}
 }
 
-// repairValidationDeliveryMessageLimit keeps the evidence inside the Task
-// status.delivery.message schema bound (1024 characters).
 const repairValidationDeliveryMessageLimit = 960
 
 func repairValidationDeliveryMessage(evidence string) string {
@@ -217,9 +180,6 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 		wait = tools.RepositoryValidationTimeout + repairValidationWaitSlack
 	}
 	deadline := time.Now().Add(wait)
-	// Every call until the verdict runs under the wait deadline, so a
-	// stalled API server cannot hold the runtime session past it. The
-	// verdict is recorded under a separate bound once that deadline passes.
 	runCtx, cancelRun := context.WithDeadline(ctx, deadline)
 	defer cancelRun()
 	record := func(validationTask *corev1alpha1.Task, outcome repairValidationGateOutcome, binding *store.MonitorEvent, input tools.RepositoryRepairValidationInput) repairValidationGateOutcome {
@@ -423,9 +383,6 @@ func (d *ACPDispatcher) ensureRepairValidationCapabilitySecret(ctx context.Conte
 	return nil
 }
 
-// classifyRepairValidationTask maps a terminal validation Task to a verdict
-// the same way review validation does: only a command that ran and failed is
-// a failure; anything else that did not succeed could not validate.
 func classifyRepairValidationTask(task *corev1alpha1.Task, command string) repairValidationGateOutcome {
 	message := strings.TrimSpace(task.Status.Message)
 	switch {
@@ -447,8 +404,6 @@ func classifyRepairValidationTask(task *corev1alpha1.Task, command string) repai
 	}
 }
 
-// recordRepairValidationOutcome appends the verdict against the exact patch
-// digest and then re-reads it, so publication only follows a durable pass.
 func (d *ACPDispatcher) recordRepairValidationOutcome(
 	ctx context.Context, binding *store.MonitorEvent, validationTask *corev1alpha1.Task,
 	input tools.RepositoryRepairValidationInput, outcome repairValidationGateOutcome,

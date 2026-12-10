@@ -24,12 +24,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-// TestRepositoryMonitorRepairValidationFakeGitHubE2E drives the full monitor
-// reconcile loop against a fake GitHub for a monitor with
-// spec.validation.repairCommand: a failing CI check starts an automatic
-// repair, and the dispatcher's pre-push gate outcome (simulated on the repair
-// Task) decides whether the repair is pushed, retried, or failed.
-//
 //nolint:gocyclo // One fixture exercises each scenario end to end.
 func TestRepositoryMonitorRepairValidationFakeGitHubE2E(t *testing.T) {
 	const (
@@ -40,11 +34,10 @@ func TestRepositoryMonitorRepairValidationFakeGitHubE2E(t *testing.T) {
 	tests := []struct {
 		name       string
 		maxRetries *int32
-		// outcomes are the gate results of consecutive repair attempts.
-		outcomes  []string
-		wantPhase string
-		wantError string
-		wantTasks int
+		outcomes   []string
+		wantPhase  string
+		wantError  string
+		wantTasks  int
 	}{
 		{name: "pass", outcomes: []string{passed}, wantPhase: repositoryMonitorRepairPhaseSucceeded, wantTasks: 1},
 		{name: "fail then pass", outcomes: []string{failed, passed}, wantPhase: repositoryMonitorRepairPhaseSucceeded, wantTasks: 2},
@@ -103,7 +96,6 @@ func TestRepositoryMonitorRepairValidationFakeGitHubE2E(t *testing.T) {
 					t.Fatalf("Reconcile() error = %v", err)
 				}
 			}
-			// The first pass queues the policy command; the second starts it.
 			reconcile()
 			reconcile()
 			jobs, _, err := monitorStore.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: "default", MonitorName: monitor.Name, PRNumber: 31, Limit: 10})
@@ -163,8 +155,6 @@ func TestRepositoryMonitorRepairValidationFakeGitHubE2E(t *testing.T) {
 					repairTasks++
 				}
 			}
-			// A failed repair does not start another automatic attempt for
-			// the same job; any further policy repair gets its own job.
 			if repairTasks < tt.wantTasks {
 				t.Fatalf("repair tasks = %d, want at least %d", repairTasks, tt.wantTasks)
 			}

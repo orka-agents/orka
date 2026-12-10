@@ -243,11 +243,8 @@ type repositoryValidationCommandBinding struct {
 	Image              string `json:"image"`
 	HeadSHA            string `json:"headSHA"`
 	CommandDigest      string `json:"commandDigest"`
-	// Kind is empty for review validation and RepositoryValidationKindRepair
-	// for a pre-publication repair gate. ReviewTaskName/UID then name the
-	// repair Task.
-	Kind        string `json:"kind,omitempty"`
-	PatchDigest string `json:"patchDigest,omitempty"`
+	Kind               string `json:"kind,omitempty"`
+	PatchDigest        string `json:"patchDigest,omitempty"`
 }
 
 type RepositoryValidationCommandBinding struct {
@@ -263,9 +260,8 @@ type RepositoryValidationCommandBinding struct {
 	Image              string
 	HeadSHA            string
 	CommandDigest      string
-	// Kind and PatchDigest identify a repair validation binding.
-	Kind        string
-	PatchDigest string
+	Kind               string
+	PatchDigest        string
 }
 
 func FindRepositoryValidationCommandBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, namespace, validationTaskName string) (*RepositoryValidationCommandBinding, error) {

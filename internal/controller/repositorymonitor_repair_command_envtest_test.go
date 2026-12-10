@@ -9,8 +9,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-// The RepositoryMonitor CRD itself rejects a repair command without the
-// validation image that must run it, and admits it with one.
 func TestRepositoryMonitorRepairCommandRequiresImageOnAPIServer(t *testing.T) {
 	apiClient := newArchivedSessionAPIClient(t)
 	ctx := t.Context()

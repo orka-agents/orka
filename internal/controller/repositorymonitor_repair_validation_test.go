@@ -294,8 +294,6 @@ func TestRepairValidationJobSurvivesAPIDefaultingComparison(t *testing.T) {
 	}
 	actual := repositoryMonitorValidationRuntimeJob(t, f.validation, scheme, builder)
 	actual.Spec.Template.Spec.DeprecatedServiceAccount = actual.Spec.Template.Spec.ServiceAccountName
-	// Simulate API-server defaulting of the patch container independently of
-	// Orka's normalizer.
 	for i := range actual.Spec.Template.Spec.InitContainers {
 		container := &actual.Spec.Template.Spec.InitContainers[i]
 		container.TerminationMessagePath = corev1.TerminationMessagePathDefault
@@ -458,8 +456,6 @@ func TestRepairValidationBindingNeverMatchesAReview(t *testing.T) {
 	}
 }
 
-// repairValidationGateHarness drives the dispatcher gate against a fake API
-// server whose validation Task is completed by the test.
 type repairValidationGateHarness struct {
 	dispatcher *ACPDispatcher
 	client     client.Client
@@ -485,7 +481,6 @@ func newRepairValidationGateHarness(t *testing.T, monitorMutation func(*corev1al
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(f.monitor, f.repair).
 		WithStatusSubresource(&corev1alpha1.Task{}).
 		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
-			// The API server assigns UIDs; the patch capability is bound to one.
 			if obj.GetUID() == "" {
 				obj.SetUID(types.UID("uid-" + obj.GetName()))
 			}
@@ -510,7 +505,6 @@ func newRepairValidationGateHarness(t *testing.T, monitorMutation func(*corev1al
 	return h
 }
 
-// completeValidation finishes the validation Task once the gate creates it.
 func (h *repairValidationGateHarness) completeValidation(t *testing.T, phase corev1alpha1.TaskPhase, commandRan bool) {
 	t.Helper()
 	go func() {
@@ -603,7 +597,6 @@ func TestRepairValidationGatePublishesOnlyARecordedPassForTheExactPatch(t *testi
 		t.Fatalf("patch capability after its lifetime = %v, want expired", err)
 	}
 
-	// A different patch from the same repair is validated again.
 	h.delta.Artifact.Digest = "sha256:" + strings.Repeat("c", 64)
 	h.f.validation.Name = tools.RepositoryRepairValidationTaskName(h.f.repair, h.delta.Artifact.Digest)
 	h.completeValidation(t, corev1alpha1.TaskPhaseFailed, true)
@@ -628,7 +621,6 @@ func TestRepairValidationGateFailureAndUnavailableAreNotPublished(t *testing.T) 
 			if outcome.status != tc.want || !strings.Contains(outcome.evidence, "Nothing was pushed") {
 				t.Fatalf("outcome = %#v, want %s with evidence", outcome, tc.want)
 			}
-			// A redispatch of the same patch reuses the recorded verdict.
 			if again := h.run(t); again.status != tc.want {
 				t.Fatalf("replayed outcome = %#v, want %s", again, tc.want)
 			}
@@ -709,9 +701,6 @@ func TestRepairValidationDeliveryMessageFitsTheTaskStatusSchema(t *testing.T) {
 	}
 }
 
-// A command that started and then ran past the validation timeout is recorded
-// as an executed failure, like review validation, so the repair agent gets
-// the feedback. A timeout before the command started could not validate.
 func TestClassifyRepairValidationTaskTimeouts(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -737,11 +726,6 @@ func TestClassifyRepairValidationTaskTimeouts(t *testing.T) {
 	}
 }
 
-// Labels and annotations are mutable by Task editors, so removing them must
-// not disable the gate; only the immutable spec and the admission-held
-// RepositoryMonitor controller reference identify a repair. A monitor-owned
-// write Task without an exact pull request head, such as an issue
-// implementation, is not a repair.
 func TestRepairValidationGateIgnoresMutableRepairMarkers(t *testing.T) {
 	h := newRepairValidationGateHarness(t, nil)
 	repair := &corev1alpha1.Task{}
@@ -762,8 +746,6 @@ func TestRepairValidationGateIgnoresMutableRepairMarkers(t *testing.T) {
 	}
 }
 
-// A pass counts only while the live monitor still requires the check that
-// produced it; a changed or removed check fails closed.
 func TestRepairValidationPassIsRecheckedAgainstTheLiveMonitor(t *testing.T) {
 	passed := repairValidationGateOutcome{required: true, status: tools.RepositoryRepairValidationPassed}
 	for name, tc := range map[string]struct {
@@ -799,8 +781,6 @@ func TestRepairValidationPassIsRecheckedAgainstTheLiveMonitor(t *testing.T) {
 	}
 }
 
-// Orphan deletion of a RepositoryMonitor removes the owner reference but
-// leaves the admission-held monitor markers; such a repair fails closed.
 func TestRepairValidationGateFailsClosedForOrphanedRepair(t *testing.T) {
 	h := newRepairValidationGateHarness(t, nil)
 	repair := &corev1alpha1.Task{}
@@ -833,8 +813,6 @@ func TestRepairValidationGateFailsClosedForOrphanedRepair(t *testing.T) {
 	}
 }
 
-// stallingTaskReader blocks reads of one Task until the caller's context
-// ends, like an unresponsive API server.
 type stallingTaskReader struct {
 	client.Reader
 	name string
@@ -848,8 +826,6 @@ func (r stallingTaskReader) Get(ctx context.Context, key client.ObjectKey, obj c
 	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
-// A stalled API call cannot hold the gate, and with it the runtime session,
-// past the validation wait.
 func TestRepairValidationGateBoundsStalledAPICalls(t *testing.T) {
 	h := newRepairValidationGateHarness(t, nil)
 	h.dispatcher.RepairValidationWaitTimeout = 200 * time.Millisecond

@@ -14,7 +14,14 @@ the failure evidence. Pre-push failures and post-push review-validation
 failures share `spec.repair.maxValidationRetries`. When the retries run out
 the repair job fails with `repair_validation_failed`; a validation that cannot
 run fails the job immediately with `repair_validation_unavailable` and is not
-retried, since another agent turn cannot fix it.
+retried, since another agent turn cannot fix it. The implementation details
+are recorded under [Implementation](#implementation).
+
+RepositoryScan pre-push patch verification (#1550) uses the same confined
+delta path for a different trigger: it validates a security patch against a
+RepositoryScan's `patchVerification` command. Both apply the delta through the
+`apply-workspace-delta` init container; this ADR covers only repository
+monitor repairs and `spec.validation.repairCommand`.
 
 ## Context
 
@@ -55,14 +62,13 @@ It first creates a repair validation Task:
 2. **Checkout:** the exact pull request head the repair started from (the
    repair's `expectedRemoteSHA`), through the existing checkout init container
    and read credential.
-3. **Patch:** a new Orka-owned init container downloads the repair's delta
+3. **Patch:** an Orka-owned init container downloads the repair's delta
    artifact and applies it to the checkout. It uses a single-use artifact
    capability bound to that artifact's digest, the validation Task's UID, and a
    short expiry, with download as the only operation. It applies the delta with
-   the publisher's path rules: no paths outside the relative root, no symlinks
-   that escape it, and repository control paths rejected when the repair's
-   workspace denies them. A mismatched digest fails the Task before any user
-   code runs.
+   the shared workspace delta rules: no paths outside the relative root and no
+   symlinks that escape it, directly or through a chain of links. A mismatched
+   digest fails the Task before any user code runs.
 4. **Network:** the existing deny-all NetworkPolicy gate, after the patch is in
    place and before the command starts.
 5. **Command:** the operator's `spec.validation.repairCommand`, for example
@@ -120,3 +126,92 @@ pull failure, fails closed the same way, recorded as `unavailable`.
   is scoped to one digest and one Task and never permits upload.
 - Repairs whose tests pass but are still wrong are left to the next review, as
   today; the gate catches build and test failures, not bad judgment.
+
+## Implementation
+
+### Which Tasks are gated
+
+The dispatcher recognizes a repair only from facts a Task editor cannot
+change: an agent Task with write intent, an exact `expectedRemoteSHA`, and a
+RepositoryMonitor controller reference, which admission holds. Labels and
+annotations are mutable metadata, so removing them never disables the gate.
+Orphan deletion of a RepositoryMonitor drops the owner reference but keeps the
+admission-held monitor markers; such a repair can no longer be checked against
+its monitor, so it fails closed. A monitor that cannot be read, or was replaced
+by one with a different UID, also fails closed.
+
+### The validation Task and its patch
+
+The validation Task is owned by the exact repair Task incarnation, so replacing
+or deleting the repair garbage-collects it. Its name is derived from the repair
+name, the repair UID, and the patch digest, so a different patch always gets a
+different validation Task. Before creating it, the controller persists an
+append-only binding of the validation Task to its repair, monitor, image, head,
+command, and patch digest; the Task reconciler refuses to run a repair
+validation Task whose binding, command Secret, or rendered spec no longer
+match.
+
+The patch is applied by the same `apply-workspace-delta` init container that
+RepositoryScan pre-push verification uses, driven by the shared
+`orka.ai/validation-delta-*` annotations and a capability Secret. The
+capability is bound to the validation Task's UID, which exists only after the
+Task is created, so the controller creates the Task, then issues the
+capability, writes the Secret, and stamps the delta annotations, including the
+request digest computed for that UID. The Task reconciler does not build the
+validation Job until those annotations are present and match the request it
+recomputes from the Task; partial or mismatched annotations, or no binding
+within the capability lifetime (five minutes), fail the validation Task as a
+confinement error. The confinement check that guards the network gate
+requires the delta init container on a repair validation Pod and rejects it on
+a review validation Pod.
+
+A capability lives at most five minutes. Until the delta init container has
+terminated, the controller re-issues it every two minutes and rewrites the
+Secret, so kubelet's Secret propagation always delivers an unexpired token
+even when an earlier init container is slow. Every re-issue binds the same
+request, so the artifact ledger still admits a single download. The validation
+Task's download identity is retired when the Task is deleted and again when
+the repair is finalized, so a deleted validation Task does not keep the patch
+live.
+
+Repository control paths are checked when the runtime supervisor captures the
+repair's delta and again by the publisher, so the validation applier does not
+repeat that check.
+
+### The verdict
+
+Only a command that ran and failed, or that started and ran past the
+validation timeout, is a failure; any other unsuccessful end is
+`unavailable`. The verdict is appended against the exact patch digest and read
+back, and publication follows only a durable pass for that digest. A
+conflicting earlier result fails closed. A pass counts only while the live
+monitor still requires the image and command digest it was produced with, so a
+check the operator changed or removed mid-validation fails closed. The
+evidence copied into `status.delivery.message` is cut to 960 characters to stay
+inside that field's 1024-character schema bound. A gate interrupted by Task
+cancellation records nothing and settles the delivery as cancelled before
+publish.
+
+### Waiting for the verdict
+
+The gate runs inside the repair's turn, so the repair's runtime session and
+its dispatcher slot stay held until the verdict. The wait is bounded by the
+validation timeout (45 minutes, which also bounds the command) plus a fixed
+15 minutes for scheduling, image pulls, the checkout, the delta binding, and
+the network gate; when it expires the repair fails closed as unavailable. The
+slack is not configurable per monitor: it covers only those pre-command
+phases, which an operator does not control per monitor, and the command
+itself is bounded by the validation timeout. Every API or storage call during
+the wait runs under the wait deadline, so a stalled API server cannot hold the
+session past it, and the verdict is recorded under its own 30-second bound
+after the deadline.
+
+### Retries
+
+A repair's validation attempt count and its first Task's name are annotations
+that admission holds, so editing a Task cannot reset the retry budget. Each
+retry is named from the first Task and continues the same session with a
+prompt that repeats the whole command, because the command's output is hidden
+and the command is all the repairer has to work out what failed. A retry keeps
+the labels and annotations the monitor set at creation and drops the runtime
+metadata the failed attempt picked up.

@@ -617,8 +617,6 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 	}
 
 	identities := []artifactcap.Identity{{Namespace: task.Namespace, TaskID: string(acpTaskControlUID(task))}}
-	// A repair's pre-publication validation Tasks (ADR 0038) download its
-	// patch under their own Task identity; retire those with the repair.
 	var validationTasks corev1alpha1.TaskList
 	if err := reader.List(ctx, &validationTasks, client.InNamespace(task.Namespace),
 		client.MatchingLabels{labels.LabelParentTask: labels.SelectorValue(task.Name), labels.LabelPurpose: repositoryMonitorValidationPurpose}); err != nil {

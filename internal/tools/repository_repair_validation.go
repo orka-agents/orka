@@ -28,9 +28,6 @@ import (
 )
 
 const (
-	// RepositoryValidationKindRepair marks a validation Task that gates one
-	// repository monitor repair patch before publication (ADR 0038). Review
-	// validation bindings carry no kind.
 	RepositoryValidationKindRepair = "repair"
 
 	repositoryRepairValidationCapabilitySecretSuffix = "-patch"
@@ -47,8 +44,6 @@ var repositoryRepairValidationDeltaAnnotationKeys = []string{
 	labels.AnnotationValidationDeltaCapabilitySecret,
 }
 
-// RepositoryRepairValidationStatus is the recorded outcome for one exact
-// repair patch digest.
 type RepositoryRepairValidationStatus string
 
 const (
@@ -57,18 +52,12 @@ const (
 	RepositoryRepairValidationUnavailable RepositoryRepairValidationStatus = "unavailable"
 )
 
-// ValidRepositoryRepairValidationCommand reports whether command satisfies the
-// spec.validation.repairCommand contract. The same rules apply to commands a
-// reviewer passes to run_validation.
 func ValidRepositoryRepairValidationCommand(command string) bool {
 	return command != "" && command == strings.TrimSpace(command) &&
 		len(command) <= workerenv.RepositoryValidationMaxCommandBytes && utf8.ValidString(command) &&
 		strings.IndexByte(command, 0) < 0 && redact.SensitiveText(command) == command
 }
 
-// RepositoryRepairValidationTaskName returns the deterministic validation Task
-// name for one exact repair Task incarnation and patch digest. A different
-// patch from the same repair always gets a different validation Task.
 func RepositoryRepairValidationTaskName(repairTask *corev1alpha1.Task, deltaDigest string) string {
 	if repairTask == nil {
 		return ""
@@ -90,21 +79,16 @@ func RepositoryRepairValidationTaskName(repairTask *corev1alpha1.Task, deltaDige
 	return prefix + "-" + hash + suffix
 }
 
-// RepositoryRepairValidationCapabilitySecretName returns the Secret that holds
-// the patch download capability for one validation Task.
 func RepositoryRepairValidationCapabilitySecretName(validationTaskName string) string {
 	return strings.TrimSpace(validationTaskName) + repositoryRepairValidationCapabilitySecretSuffix
 }
 
-// RepositoryRepairValidationInput is the controller-frozen identity of one
-// repair validation request.
 type RepositoryRepairValidationInput struct {
-	Monitor     *corev1alpha1.RepositoryMonitor
-	RepairTask  *corev1alpha1.Task
-	Image       string
-	Command     string
-	DeltaDigest string
-	// RelativeRoot is the repair workspace subpath the delta is rooted at.
+	Monitor      *corev1alpha1.RepositoryMonitor
+	RepairTask   *corev1alpha1.Task
+	Image        string
+	Command      string
+	DeltaDigest  string
 	RelativeRoot string
 }
 
@@ -137,9 +121,6 @@ func (in RepositoryRepairValidationInput) validate() error {
 	return nil
 }
 
-// BuildRepositoryRepairValidationTask renders the validation Task for one
-// repair patch. The checkout is the exact head the repair started from and
-// carries only the repair's read credential.
 func BuildRepositoryRepairValidationTask(in RepositoryRepairValidationInput) (*corev1alpha1.Task, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
@@ -189,8 +170,6 @@ func BuildRepositoryRepairValidationTask(in RepositoryRepairValidationInput) (*c
 				labels.LabelGitHubNumber:      repair.Labels[labels.LabelGitHubNumber],
 			},
 			Annotations: annotations,
-			// The exact repair incarnation owns its validation work, so replacing
-			// or deleting the repair garbage-collects it.
 			OwnerReferences: []metav1.OwnerReference{
 				*metav1.NewControllerRef(repair, corev1alpha1.GroupVersion.WithKind(taskKindString)),
 			},
@@ -212,8 +191,6 @@ func BuildRepositoryRepairValidationTask(in RepositoryRepairValidationInput) (*c
 	return task, nil
 }
 
-// RepositoryRepairValidationTaskMatches reports whether existing is exactly
-// the validation Task the controller renders for in.
 func RepositoryRepairValidationTaskMatches(existing *corev1alpha1.Task, in RepositoryRepairValidationInput) bool {
 	expected, err := BuildRepositoryRepairValidationTask(in)
 	if err != nil || existing == nil {
@@ -226,22 +203,14 @@ func RepositoryRepairValidationTaskMatches(existing *corev1alpha1.Task, in Repos
 	return repositoryValidationTaskMatches(unbound, expected)
 }
 
-// BuildRepositoryRepairValidationCommandSecret renders the immutable command
-// Secret consumed by the validation Job's command materializer. It has the
-// same shape as a review command Secret, owned by the repair Task.
 func BuildRepositoryRepairValidationCommandSecret(repairTask, validationTask *corev1alpha1.Task, command string) *corev1.Secret {
 	return buildRepositoryValidationCommandSecret(repairTask, validationTask, command)
 }
 
-// EnsureRepositoryRepairValidationCommandSecret creates or verifies the
-// immutable command Secret.
 func EnsureRepositoryRepairValidationCommandSecret(ctx context.Context, k8sClient client.Client, expected *corev1.Secret) error {
 	return ensureRepositoryValidationCommandSecret(ctx, k8sClient, expected)
 }
 
-// RepositoryRepairValidationBindingEvent returns the append-only event that
-// binds a repair validation Task to its repair, image, head, command, and
-// patch digest before the Task is created.
 func RepositoryRepairValidationBindingEvent(in RepositoryRepairValidationInput, validationTask *corev1alpha1.Task) (*store.MonitorEvent, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
@@ -286,14 +255,10 @@ func RepositoryRepairValidationBindingEvent(in RepositoryRepairValidationInput, 
 	}, nil
 }
 
-// EnsureRepositoryRepairValidationBinding persists the binding event or
-// verifies the existing one is identical.
 func EnsureRepositoryRepairValidationBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, expected *store.MonitorEvent) error {
 	return ensureRepositoryValidationCommandBinding(ctx, bindingStore, expected)
 }
 
-// MatchesRepair reports whether a durable binding belongs to the exact repair
-// Task, RepositoryMonitor, image, head, and patch digest.
 func (b *RepositoryValidationCommandBinding) MatchesRepair(repairTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, image string) bool {
 	if b == nil || repairTask == nil || monitor == nil || repairTask.Spec.Workspace == nil || b.Kind != RepositoryValidationKindRepair {
 		return false
@@ -310,8 +275,6 @@ func (b *RepositoryValidationCommandBinding) MatchesRepair(repairTask *corev1alp
 		b.HeadSHA == strings.TrimSpace(repairTask.Spec.Workspace.ExpectedRemoteSHA)
 }
 
-// RepositoryRepairValidationResult is the durable result recorded against
-// one exact patch digest.
 type RepositoryRepairValidationResult struct {
 	RepairTaskName     string                           `json:"repairTaskName"`
 	RepairTaskUID      string                           `json:"repairTaskUID"`
@@ -329,8 +292,6 @@ func repositoryRepairValidationResultEventID(namespace, validationTaskName strin
 	return "mevt-repair-validation-" + hex.EncodeToString(digest[:16])
 }
 
-// RecordRepositoryRepairValidationResult appends the result event for one
-// validation Task. A conflicting earlier result fails closed.
 func RecordRepositoryRepairValidationResult(ctx context.Context, bindingStore RepositoryValidationBindingStore, binding *store.MonitorEvent, result RepositoryRepairValidationResult) error {
 	if bindingStore == nil || binding == nil {
 		return fmt.Errorf("repair validation result store is unavailable")
@@ -369,8 +330,6 @@ func RecordRepositoryRepairValidationResult(ctx context.Context, bindingStore Re
 	return nil
 }
 
-// FindRepositoryRepairValidationResult loads the recorded result for one
-// validation Task, or nil when none exists.
 func FindRepositoryRepairValidationResult(ctx context.Context, bindingStore RepositoryValidationBindingStore, namespace, validationTaskName string) (*RepositoryRepairValidationResult, error) {
 	if bindingStore == nil {
 		return nil, fmt.Errorf("repair validation result store is unavailable")

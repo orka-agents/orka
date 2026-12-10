@@ -170,7 +170,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationAttemptCo
 			attempts++
 		}
 		if next == "" {
-			// Pre-push validation failures share the same budget.
 			prePush, err := r.repositoryMonitorRepairJobPrePushValidationFailures(ctx, monitor, job)
 			if err != nil {
 				return 0, err
@@ -1859,8 +1858,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
 			switch repositoryMonitorRepairValidationDeliveryReason(&task) {
 			case repositoryMonitorRepairValidationFailedDeliveryReason:
-				// The patch failed the operator's repairCommand and was not
-				// pushed. Continue the repair session within the budget.
 				retried, retryErr := r.retryRepositoryMonitorRepairAfterValidation(ctx, monitor, &job, &task)
 				if retryErr != nil {
 					return ingested, retryErr
@@ -1871,7 +1868,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 				}
 				job.LastError = repositoryMonitorRepairValidationFailedError
 			case repositoryMonitorRepairValidationUnavailableDeliveryReason:
-				// The gate could not run; fail closed without retrying.
 				job.ValidationAttempts = repositoryMonitorRepairTaskPriorValidationFailures(&task)
 				job.LastError = repositoryMonitorRepairValidationUnavailableError
 			}
