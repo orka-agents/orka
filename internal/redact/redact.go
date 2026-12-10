@@ -108,7 +108,7 @@ func HasOpenSensitiveAssignment(s string) bool {
 			continue
 		}
 		head := s[matchStart:valStart]
-		if hasOpenTemplateOrQuote(s, valStart, head, &parity) {
+		if hasOpenTemplateOrQuote(s, matchStart, valStart, head, &parity) {
 			return true
 		}
 		valLen := scanSensitiveAssignmentValue(s, matchStart, valStart, head, &parity)
@@ -193,7 +193,7 @@ func isStandaloneSymbolColon(s string, colonIdx int) bool {
 	}
 }
 
-func hasOpenTemplateOrQuote(s string, valStart int, head string, parity *lineQuoteParity) bool {
+func hasOpenTemplateOrQuote(s string, matchStart, valStart int, head string, parity *lineQuoteParity) bool {
 	rest := s[valStart:]
 	if len(rest) == 0 {
 		return false
@@ -207,7 +207,7 @@ func hasOpenTemplateOrQuote(s string, valStart int, head string, parity *lineQuo
 		_, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
 		return !closed
 	case '"', '\'':
-		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentHead(head), parity)
+		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentContext(s, matchStart, head), parity)
 	default:
 		return false
 	}
@@ -215,6 +215,9 @@ func hasOpenTemplateOrQuote(s string, valStart int, head string, parity *lineQuo
 
 func hasClosingQuote(s string, valStart int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
 	rest := s[valStart:]
+	if quote == '\'' && shellCtx {
+		return strings.IndexByte(rest[1:], '\'') >= 0
+	}
 	for i := 1; i < len(rest); i++ {
 		if rest[i] != quote {
 			continue
@@ -243,7 +246,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 		end, _ := scanEscapedQuotedValue(rest)
 		return end
 	}
-	shellCtx := isShellAssignmentHead(head)
+	shellCtx := isShellAssignmentContext(s, matchStart, head)
 	switch rest[0] {
 	case '`':
 		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
@@ -271,6 +274,17 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 
 func isGoRawBacktickHead(head string) bool {
 	return strings.Contains(head, ":=")
+}
+
+func isShellAssignmentContext(s string, matchStart int, head string) bool {
+	if !isShellAssignmentHead(head) {
+		return false
+	}
+	if matchStart == 0 {
+		return true
+	}
+	prev := s[matchStart-1]
+	return prev == ' ' || prev == '\t' || prev == '\r' || prev == '\n' || prev == '\f' || prev == ';' || prev == '&' || prev == '|'
 }
 
 func isShellAssignmentHead(head string) bool {
@@ -1003,6 +1017,13 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 		s.pendingSlash = true
 		return
 	}
+	if c == '#' {
+		top.resetExprTail(false)
+		top.prevToken = '#'
+		top.atStmtStart = false
+		top.afterPropDot = true
+		return
+	}
 	top.afterPropDot = false
 	if (c == '+' || c == '-') && top.pendingIncDec == c {
 		wasPostfix := top.incDecWasPostfix
@@ -1188,7 +1209,13 @@ func scanQuotedAssignmentValue(s string, valStart int, shellCtx bool, parity *li
 	rest := s[valStart:]
 	quote := rest[0]
 	if quote == '\'' {
-		return scanLiteralQuotedValue(s, valStart, '\'', shellCtx, parity)
+		if shellCtx {
+			if idx := strings.IndexByte(rest[1:], '\''); idx >= 0 {
+				return idx + 2
+			}
+			return len(rest)
+		}
+		return scanLiteralQuotedValue(s, valStart, '\'', false, parity)
 	}
 	for i := 1; i < len(rest); i++ {
 		if rest[i] == quote && isLiteralDoubleQuoteClose(s, valStart, i, shellCtx, parity) {
@@ -1220,7 +1247,7 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 	if countPrecedingBackslashes(rest, idx)%2 == 0 {
 		return true
 	}
-	if shellCtx && quote == '"' && !looksLikeWindowsPathBeforeQuote(rest[:idx]) {
+	if shellCtx && quote == '"' && !looksLikeWindowsPathClose(s, valStart, idx) {
 		return false
 	}
 	afterOffset := valStart + idx + 1
@@ -1242,6 +1269,35 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, shellCtx, parity)
 	}
 	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, shellCtx, parity)
+}
+
+func looksLikeWindowsPathClose(s string, valStart, idx int) bool {
+	rest := s[valStart:]
+	if !looksLikeWindowsPathBeforeQuote(rest[:idx]) {
+		return false
+	}
+	afterOffset := valStart + idx + 1
+	if afterOffset >= len(s) {
+		return true
+	}
+	after := s[afterOffset:]
+	if after[0] != ' ' && after[0] != '\t' {
+		return false
+	}
+	trimmed := strings.TrimLeft(after, " \t")
+	if !strings.HasPrefix(trimmed, "--") {
+		return false
+	}
+	beforeNextQuote, _, ok := strings.Cut(trimmed, `"`)
+	if !ok {
+		return false
+	}
+	locs := sensitiveAssignmentHeadRe.FindAllStringIndex(beforeNextQuote, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	last := locs[len(locs)-1]
+	return last[1] == len(beforeNextQuote) && !isArrowFunctionHead(beforeNextQuote, last[0], last[1])
 }
 
 func looksLikeWindowsPathBeforeQuote(quotedPrefix string) bool {

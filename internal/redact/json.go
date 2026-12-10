@@ -2206,6 +2206,7 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 		if strings.HasPrefix(actual[actPos:], redactedValue) {
 			actAfter := actPos + len(redactedValue)
 			if nextExp, ok := resyncAfterRedaction(expected, expPos, actual, actAfter); ok {
+				maskAdjacentOpeningQuoteLeaf(offsets, leafCursor, mask, expected, diffStart, nextExp)
 				leafCursor = recordDiffSpan(offsets, leafCursor, mask, leafDiffs, expected, diffStart, nextExp, actual[actStart:actAfter])
 				expPos = nextExp
 				actPos = actAfter
@@ -2245,6 +2246,25 @@ func markDisjointDiffSpans(leaves, redactedLeaves []string, offsets [][2]int, ma
 		}
 		if applyLeafDiffs(leaves[i], diffs) != redactedLeaves[i] {
 			mask[i] = true
+		}
+	}
+}
+
+func maskAdjacentOpeningQuoteLeaf(offsets [][2]int, cursor int, mask map[int]bool, expected string, diffStart, nextExp int) {
+	if diffStart <= 0 || nextExp >= len(expected) {
+		return
+	}
+	q := expected[diffStart-1]
+	if (q != '\'' && q != '"' && q != '`') || expected[nextExp] != q {
+		return
+	}
+	for i := cursor; i < len(offsets); i++ {
+		if offsets[i][1] == diffStart && offsets[i][1]-offsets[i][0] == 1 {
+			mask[i] = true
+			return
+		}
+		if offsets[i][0] >= diffStart {
+			return
 		}
 	}
 }
