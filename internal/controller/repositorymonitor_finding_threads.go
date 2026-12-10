@@ -426,6 +426,7 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorFindingThreadMarking
 
 const (
 	repositoryMonitorSkipReasonPublishedOnGitHub = "already_published_on_github"
+	repositoryMonitorGraphQLIDsVariable          = "ids"
 )
 
 var repositoryMonitorReviewVerdictLineRegex = regexp.MustCompile(`(?m)^\*\*Verdict:\*\*\s*([a-z_]+)\b`)
@@ -435,6 +436,67 @@ func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestRev
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(review.User.Type), "Bot")
+}
+
+func repositoryMonitorReviewSubmitted(review repositoryMonitorPullRequestReviewResponse) bool {
+	switch strings.ToUpper(strings.TrimSpace(review.State)) {
+	case "COMMENTED", "CHANGES_REQUESTED", "APPROVED":
+		return true
+	default:
+		return false
+	}
+}
+
+func repositoryMonitorSameHeadReviewCandidates(reviews []repositoryMonitorPullRequestReviewResponse, markerPrefix string) []repositoryMonitorPullRequestReviewResponse {
+	var candidates []repositoryMonitorPullRequestReviewResponse
+	for _, review := range slices.Backward(reviews) {
+		if !repositoryMonitorReviewAuthoredByBot(review) || !strings.Contains(review.Body, markerPrefix) {
+			continue
+		}
+		if !repositoryMonitorReviewSubmitted(review) {
+			continue
+		}
+		candidates = append(candidates, review)
+	}
+	return candidates
+}
+
+func (r *RepositoryMonitorReconciler) newestRepositoryMonitorOwnReview(ctx context.Context, token string, candidates []repositoryMonitorPullRequestReviewResponse) (*repositoryMonitorPullRequestReviewResponse, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, review := range candidates {
+		id := strings.TrimSpace(review.NodeID)
+		if id == "" {
+			return nil, fmt.Errorf("GitHub review %d has no node ID", review.ID)
+		}
+		ids = append(ids, id)
+	}
+	const query = `query($ids:[ID!]!) { nodes(ids:$ids) { ... on PullRequestReview { id viewerDidAuthor } } }`
+	var response struct {
+		Nodes []*struct {
+			ID              string `json:"id"`
+			ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+		} `json:"nodes"`
+	}
+	if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, map[string]any{repositoryMonitorGraphQLIDsVariable: ids}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Nodes) != len(ids) {
+		return nil, fmt.Errorf("GitHub resolved %d of %d reviews", len(response.Nodes), len(ids))
+	}
+	for i, node := range response.Nodes {
+		if node == nil || node.ID != ids[i] {
+			return nil, fmt.Errorf("GitHub did not resolve review %d", candidates[i].ID)
+		}
+	}
+	for i, node := range response.Nodes {
+		if node.ViewerDidAuthor {
+			return &candidates[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func repositoryMonitorExtractVerdictFromReviewBody(body string) string {
@@ -501,15 +563,10 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 		return false, nil
 	}
 	markerPrefix := repositoryMonitorReviewMarkerPrefix(monitor, pr.Number, pr.HeadSHA)
-	var matched *repositoryMonitorPullRequestReviewResponse
-	for _, review := range slices.Backward(reviews) {
-		if !repositoryMonitorReviewAuthoredByBot(review) {
-			continue
-		}
-		if strings.Contains(review.Body, markerPrefix) {
-			matched = &review
-			break
-		}
+	matched, err := r.newestRepositoryMonitorOwnReview(ctx, token, repositoryMonitorSameHeadReviewCandidates(reviews, markerPrefix))
+	if err != nil {
+		log.FromContext(ctx).Info("could not confirm the author of pull request reviews for same-head check", "pr", pr.Number, "head", pr.HeadSHA, "error", err.Error())
+		return false, nil
 	}
 	if matched == nil {
 		return false, nil
@@ -573,7 +630,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return false, err
 	}
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_imported_from_github", fmt.Sprintf("Pull request #%d head %s already has a Bot-authored Orka review (%s); skipping duplicate review task", pr.Number, shortRepositoryMonitorHead(pr.HeadSHA), verdict), map[string]any{
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_imported_from_github", fmt.Sprintf("Pull request #%d head %s already has this monitor's Orka review (%s); skipping duplicate review task", pr.Number, shortRepositoryMonitorHead(pr.HeadSHA), verdict), map[string]any{
 		"matchedReviewID": strconv.FormatInt(matched.ID, 10),
 		"verdict":         verdict,
 		"publishID":       publishID,
