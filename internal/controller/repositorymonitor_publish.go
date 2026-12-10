@@ -94,8 +94,10 @@ type repositoryMonitorPullRequestReviewUser struct {
 
 type repositoryMonitorPullRequestReviewResponse struct {
 	ID      int64                                   `json:"id"`
+	NodeID  string                                  `json:"node_id,omitempty"`
 	HTMLURL string                                  `json:"html_url"`
 	Body    string                                  `json:"body"`
+	State   string                                  `json:"state,omitempty"`
 	User    *repositoryMonitorPullRequestReviewUser `json:"user,omitempty"`
 }
 
