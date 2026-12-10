@@ -665,7 +665,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
 	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
 	for _, cand := range candidates {
-		if finding.ID != "" && finding.ID == cand.findingID {
+		if finding.ID != "" && finding.ID == cand.findingID && finding.Line == cand.line {
 			return cand, repositoryMonitorFindingDedupeReasonID, true
 		}
 		if titleNorm != "" && titleNorm == cand.titleNorm && finding.Line == cand.line {
@@ -673,6 +673,52 @@ func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorRev
 		}
 	}
 	return repositoryMonitorThreadIndexEntry{}, "", false
+}
+
+var repositoryMonitorInlineFindingMarkerParts = regexp.MustCompile(`<!-- orka:repo-monitor-inline review=(\S+) finding=(f-[0-9a-f]+) -->`)
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorStoreBackedInlineThreads(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	item *store.MonitorItem,
+	rawThreads []repositoryMonitorRawExternalThread,
+) ([]repositoryMonitorRawExternalThread, error) {
+	if r.Store == nil || monitor == nil || item == nil {
+		return nil, nil
+	}
+	findingsByReview := map[string]map[string]struct{}{}
+	backed := make([]repositoryMonitorRawExternalThread, 0, len(rawThreads))
+	for _, raw := range rawThreads {
+		if len(raw.Comments) == 0 {
+			continue
+		}
+		match := repositoryMonitorInlineFindingMarkerParts.FindStringSubmatch(raw.Comments[0].Body)
+		if len(match) < 3 {
+			continue
+		}
+		reviewID, findingID := match[1], match[2]
+		findings, seen := findingsByReview[reviewID]
+		if !seen {
+			findings = map[string]struct{}{}
+			record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, reviewID)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, err
+			case record.MonitorName == monitor.Name && record.Number == item.Number:
+				if parsed, parseErr := repositoryMonitorReviewFindingsFromRecord(record); parseErr == nil {
+					for _, finding := range parsed {
+						findings[finding.ID] = struct{}{}
+					}
+				}
+			}
+			findingsByReview[reviewID] = findings
+		}
+		if _, ok := findings[findingID]; ok {
+			backed = append(backed, raw)
+		}
+	}
+	return backed, nil
 }
 
 func repositoryMonitorDeduplicateInlineFindings(
@@ -729,6 +775,11 @@ func (r *RepositoryMonitorReconciler) deduplicateRepositoryMonitorInlineFindings
 	rawThreads, err := r.listRepositoryMonitorExternalReviewThreadsRaw(ctx, owner, repository, token, item.Number)
 	if err != nil {
 		log.FromContext(ctx).Info("could not list existing review threads for inline deduplication", "pr", item.Number, "review", record.ID, "error", err.Error())
+		return candidates, nil
+	}
+	rawThreads, err = r.repositoryMonitorStoreBackedInlineThreads(ctx, monitor, item, rawThreads)
+	if err != nil {
+		log.FromContext(ctx).Info("could not verify existing Orka review threads for inline deduplication", "pr", item.Number, "review", record.ID, "error", err.Error())
 		return candidates, nil
 	}
 	kept, duplicates := repositoryMonitorDeduplicateInlineFindings(candidates, rawThreads)

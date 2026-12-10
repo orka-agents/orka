@@ -1022,3 +1022,13 @@ func TestRepositoryMonitorLedgerFromUnmarkedSensitiveRecordStaysRestricted(t *te
 		t.Fatalf("loaded = %+v err=%v, want the unmarked finding of a security-sensitive record restricted", loaded, err)
 	}
 }
+
+func TestRepositoryMonitorMergeFindingLedgerKeepsAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", AlreadyRaised: "T-human", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].ID != "f-open" || ledger[0].AlreadyRaised != "T-human" || ledger[0].AlreadyRaisedURL == "" {
+		t.Fatalf("ledger = %+v, want the repeated finding to carry alreadyRaised", ledger)
+	}
+}
