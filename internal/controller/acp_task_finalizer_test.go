@@ -450,6 +450,7 @@ type promptAttemptReclaimControlStore struct {
 	prepareErrUID    string
 	prepareUIDs      []string
 	prepareDeadline  []bool
+	getDeadline      []bool
 	extraProjections map[string]store.OutboxProjection
 }
 
@@ -477,8 +478,10 @@ func (s *promptAttemptReclaimControlStore) PreparePromptAttemptReclamation(ctx c
 	return nil
 }
 
-func (s *promptAttemptReclaimControlStore) GetPromptAttempt(_ context.Context, id string) (*store.PromptAttempt, error) {
+func (s *promptAttemptReclaimControlStore) GetPromptAttempt(ctx context.Context, id string) (*store.PromptAttempt, error) {
 	s.getAttemptIDs = append(s.getAttemptIDs, id)
+	_, hasDeadline := ctx.Deadline()
+	s.getDeadline = append(s.getDeadline, hasDeadline)
 	if s.attempt == nil || s.attempt.ID != id {
 		return nil, store.ErrNotFound
 	}
@@ -670,6 +673,53 @@ func TestDeletingACPTaskCleanupBackoff(t *testing.T) {
 		state.record("current", acpDeletionOutcome{stage: "retire-artifacts", err: conflict}, acpDeletionEvidence{})
 		if state.tracked("stale") || !state.tracked("current") {
 			t.Fatal("obsolete retry entry was not pruned")
+		}
+	})
+
+}
+
+func TestDeletingACPTaskRetryStateExpiry(t *testing.T) {
+	t.Parallel()
+	conflict := fmt.Errorf("%w: restored terminal projection runtime instance does not match its source attempt", store.ErrConflict)
+	t.Run("evidence reads carry a deadline", func(t *testing.T) {
+		t.Parallel()
+		fixture := newDeletionBackoffFixture(t)
+		fixture.control.prepareErr = conflict
+		fixture.fail(t, fixture.task)
+		fixture.reconcile(t, fixture.task)
+		if len(fixture.control.getDeadline) == 0 || slices.Contains(fixture.control.getDeadline, false) {
+			t.Fatalf("attempt read deadlines = %v, want every read bounded", fixture.control.getDeadline)
+		}
+	})
+
+	t.Run("obsolete entries are pruned without a new failure", func(t *testing.T) {
+		t.Parallel()
+		var state acpDeletionRetryState
+		now := time.Unix(1700000000, 0)
+		state.now = func() time.Time { return now }
+		state.record("stale", acpDeletionOutcome{stage: "retire-artifacts", err: conflict}, acpDeletionEvidence{})
+		now = now.Add(acpDeletionRetryEntryTTL + time.Second)
+		if state.pending("other") || state.wait("other", acpDeletionEvidence{}) != 0 {
+			t.Fatal("unrelated Task reported a pending retry")
+		}
+		if len(state.entries) != 0 {
+			t.Fatalf("retry entries = %d after the TTL, want 0", len(state.entries))
+		}
+	})
+
+	t.Run("an obsolete entry for the same Task restarts its count", func(t *testing.T) {
+		t.Parallel()
+		var state acpDeletionRetryState
+		now := time.Unix(1700000000, 0)
+		state.now = func() time.Time { return now }
+		outcome := acpDeletionOutcome{stage: "retire-artifacts", err: conflict}
+		for range 5 {
+			state.record("uid", outcome, acpDeletionEvidence{})
+		}
+		now = now.Add(acpDeletionRetryEntryTTL + time.Second)
+		decision := state.record("uid", outcome, acpDeletionEvidence{})
+		if decision.count != 1 || !decision.returnError {
+			t.Fatalf("decision after the TTL = %+v, want a fresh first failure", decision)
 		}
 	})
 }

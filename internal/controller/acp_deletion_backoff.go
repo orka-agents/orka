@@ -75,16 +75,27 @@ func (s *acpDeletionRetryState) clock() time.Time {
 	return time.Now()
 }
 
+func (s *acpDeletionRetryState) prune(now time.Time) {
+	for key, entry := range s.entries {
+		if now.Sub(entry.seenAt) > acpDeletionRetryEntryTTL {
+			delete(s.entries, key)
+		}
+	}
+}
+
 func (s *acpDeletionRetryState) pending(uid types.UID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.clock()
+	s.prune(now)
 	entry, ok := s.entries[uid]
-	return ok && entry.nextAt.After(s.clock())
+	return ok && entry.nextAt.After(now)
 }
 
 func (s *acpDeletionRetryState) tracked(uid types.UID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.prune(s.clock())
 	_, ok := s.entries[uid]
 	return ok
 }
@@ -92,6 +103,8 @@ func (s *acpDeletionRetryState) tracked(uid types.UID) bool {
 func (s *acpDeletionRetryState) wait(uid types.UID, evidence acpDeletionEvidence) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.clock()
+	s.prune(now)
 	entry, ok := s.entries[uid]
 	if !ok {
 		return 0
@@ -100,7 +113,7 @@ func (s *acpDeletionRetryState) wait(uid types.UID, evidence acpDeletionEvidence
 		delete(s.entries, uid)
 		return 0
 	}
-	remaining := entry.nextAt.Sub(s.clock())
+	remaining := entry.nextAt.Sub(now)
 	if remaining <= 0 {
 		return 0
 	}
@@ -120,11 +133,7 @@ func (s *acpDeletionRetryState) record(uid types.UID, outcome acpDeletionOutcome
 	if s.entries == nil {
 		s.entries = make(map[types.UID]*acpDeletionRetryEntry)
 	}
-	for key, entry := range s.entries {
-		if key != uid && now.Sub(entry.seenAt) > acpDeletionRetryEntryTTL {
-			delete(s.entries, key)
-		}
-	}
+	s.prune(now)
 	signature := outcome.signature()
 	entry, ok := s.entries[uid]
 	distinct := !ok || entry.signature != signature || entry.evidence != evidence
@@ -175,7 +184,9 @@ func (r *TaskReconciler) acpDeletionEvidence(ctx context.Context, task *corev1al
 	if err != nil {
 		return evidence
 	}
-	attempt, err := r.DurableControlStore.GetPromptAttempt(ctx, attemptID)
+	readCtx, cancel := context.WithTimeout(ctx, acpDeletionCleanupAttemptTimeout)
+	defer cancel()
+	attempt, err := r.DurableControlStore.GetPromptAttempt(readCtx, attemptID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		evidence.attemptState = "absent"
