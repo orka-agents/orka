@@ -17,7 +17,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -156,12 +158,25 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 	failures := repositoryMonitorRepairTaskPriorValidationFailures(previous) + 1
 	job.ValidationAttempts = failures
 	maxRetries := repositoryMonitorMaxValidationRetries(monitor)
-	if failures > maxRetries {
-		return false, nil
-	}
 	original := strings.TrimSpace(previous.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation])
 	if original == "" {
 		original = previous.Name
+	}
+	successorExists := false
+	var successor corev1alpha1.Task
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: previous.Namespace, Name: repositoryMonitorRepairValidationRetryTaskName(original, failures)}, &successor); err == nil {
+		successorExists = metav1.IsControlledBy(&successor, monitor)
+	} else if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	if !successorExists {
+		if _, cancelled := previous.Annotations[labels.AnnotationCancelRequested]; cancelled || !previous.DeletionTimestamp.IsZero() ||
+			previous.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+			return false, nil
+		}
+		if failures > maxRetries {
+			return false, nil
+		}
 	}
 	evidence := ""
 	if previous.Status.Delivery != nil {
@@ -194,22 +209,23 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorRepairAfterValidatio
 			return false, err
 		}
 		var existing corev1alpha1.Task
-		if err := r.Get(ctx, types.NamespacedName{Namespace: retry.Namespace, Name: retry.Name}, &existing); err != nil {
+		if err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: retry.Namespace, Name: retry.Name}, &existing); err != nil {
 			return false, err
 		}
 		if err := validateRepositoryMonitorRecoveredRepairRetry(monitor, retry, &existing); err != nil {
-			return false, err
+			logf.FromContext(ctx).Error(err, "refusing to adopt a mismatched repair retry", "namespace", existing.Namespace, "task", existing.Name)
+			return false, r.cancelUnadoptedRepairRetry(ctx, &existing)
 		}
 		retry = &existing
 	}
 	if err := r.bindRepositoryMonitorRepairRetryMutation(ctx, job, previous, retry); err != nil {
 		return false, err
 	}
-	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous, retry, failures, maxRetries, evidence, usageWorkID)
+	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous.Name, retry, failures, maxRetries, evidence, usageWorkID)
 }
 
 func (r *RepositoryMonitorReconciler) switchRepositoryMonitorRepairJobToRetry(
-	ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, previous, retry *corev1alpha1.Task,
+	ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, previousName string, retry *corev1alpha1.Task,
 	failures, maxRetries int, evidence, usageWorkID string,
 ) (bool, error) {
 	if err := r.retainMonitorUsageTask(ctx, retry, usageWorkID, "repair", job.PRNumber); err != nil {
@@ -237,12 +253,12 @@ func (r *RepositoryMonitorReconciler) switchRepositoryMonitorRepairJobToRetry(
 	}
 	metadata := map[string]any{
 		eventTaskNameField:     retry.Name,
-		"previousTaskName":     previous.Name,
+		"previousTaskName":     previousName,
 		"validationFailures":   failures,
 		"maxValidationRetries": maxRetries,
 		"evidence":             boundRepositoryMonitorValidationEvidence(evidence),
 	}
-	return true, r.createMonitorEvent(ctx, monitor, previous.Annotations[labels.AnnotationMonitorRunID], repositoryMonitorPullRequestKind, job.PRNumber, job.HeadSHA,
+	return true, r.createMonitorEvent(ctx, monitor, retry.Annotations[labels.AnnotationMonitorRunID], repositoryMonitorPullRequestKind, job.PRNumber, job.HeadSHA,
 		repositoryMonitorRepairValidationRetryEvent,
 		fmt.Sprintf("Pull request #%d repair failed pre-push validation; retry %d of %d queued", job.PRNumber, failures, maxRetries), metadata)
 }
@@ -311,26 +327,34 @@ func (r *RepositoryMonitorReconciler) bindRepositoryMonitorRepairRetryMutation(c
 func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorRepairValidationRetry(
 	ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, previous *corev1alpha1.Task, mutation *store.GitHubMutationRecord,
 ) (bool, error) {
-	if repositoryMonitorRepairValidationDeliveryReason(previous) != repositoryMonitorRepairValidationFailedDeliveryReason ||
-		mutation == nil || mutation.RequestDigest == "" {
+	if mutation == nil || mutation.RequestDigest == "" || strings.TrimSpace(job.TaskName) == "" {
 		return false, nil
 	}
-	original := strings.TrimSpace(previous.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation])
-	if original == "" {
-		original = previous.Name
-	}
-	successor := &corev1alpha1.Task{}
-	failures := repositoryMonitorRepairTaskPriorValidationFailures(previous) + 1
-	name := repositoryMonitorRepairValidationRetryTaskName(original, failures)
-	if err := r.Get(ctx, types.NamespacedName{Namespace: previous.Namespace, Name: name}, successor); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
+	var tasks corev1alpha1.TaskList
+	if err := uncachedReader(r.APIReader, r.Client).List(ctx, &tasks, client.InNamespace(monitor.Namespace)); err != nil {
 		return false, err
 	}
-	if !metav1.IsControlledBy(successor, monitor) || !repositoryMonitorRepairTaskIsOriginal(mutation, successor) ||
-		repositoryMonitorRepairTaskPriorValidationFailures(successor) != failures ||
-		strings.TrimSpace(successor.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation]) != original {
+	var successor *corev1alpha1.Task
+	for i := range tasks.Items {
+		candidate := &tasks.Items[i]
+		if candidate.Name != job.TaskName && metav1.IsControlledBy(candidate, monitor) && repositoryMonitorRepairTaskIsOriginal(mutation, candidate) {
+			successor = candidate
+			break
+		}
+	}
+	if successor == nil {
+		return false, nil
+	}
+	original := strings.TrimSpace(successor.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation])
+	failures := repositoryMonitorRepairTaskPriorValidationFailures(successor)
+	if original == "" || failures < 1 || successor.Name != repositoryMonitorRepairValidationRetryTaskName(original, failures) {
+		return false, nil
+	}
+	expectedPrevious := original
+	if failures > 1 {
+		expectedPrevious = repositoryMonitorRepairValidationRetryTaskName(original, failures-1)
+	}
+	if job.TaskName != expectedPrevious {
 		return false, nil
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, job.Repo, repositoryMonitorPullRequestKind, job.PRNumber)
@@ -338,10 +362,10 @@ func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorRepairValidationRet
 		return false, err
 	}
 	evidence := ""
-	if previous.Status.Delivery != nil {
+	if previous != nil && previous.Status.Delivery != nil {
 		evidence = previous.Status.Delivery.Message
 	}
-	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, previous, successor, failures,
+	return r.switchRepositoryMonitorRepairJobToRetry(ctx, monitor, job, job.TaskName, successor, failures,
 		repositoryMonitorMaxValidationRetries(monitor), evidence, usageWorkID)
 }
 
@@ -362,4 +386,19 @@ func validateRepositoryMonitorRecoveredRepairRetry(monitor *corev1alpha1.Reposit
 	want.Labels, got.Labels = nil, nil
 	want.Annotations, got.Annotations = nil, nil
 	return validateRepositoryMonitorRecoveredIssueActionTask(monitor, want, got)
+}
+
+func (r *RepositoryMonitorReconciler) cancelUnadoptedRepairRetry(ctx context.Context, task *corev1alpha1.Task) error {
+	if _, requested := task.Annotations[labels.AnnotationCancelRequested]; requested || task.Status.Phase.IsTerminal() {
+		return nil
+	}
+	patched := task.DeepCopy()
+	if patched.Annotations == nil {
+		patched.Annotations = map[string]string{}
+	}
+	patched.Annotations[labels.AnnotationCancelRequested] = "the repair retry does not match the Task the monitor would create"
+	if err := r.Patch(ctx, patched, client.MergeFrom(task)); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("cancel unadopted repair retry %s/%s: %w", task.Namespace, task.Name, err)
+	}
+	return nil
 }

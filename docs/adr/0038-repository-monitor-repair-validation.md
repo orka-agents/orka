@@ -199,7 +199,8 @@ copied into `status.delivery.message` is cut to 960 characters to stay inside
 that field's 1024-character schema bound. A gate interrupted by Task
 cancellation records nothing and settles the delivery as cancelled before
 publish, also when the cancellation arrives as the validation Task finishes,
-so a cancelled repair is never retried.
+so a cancelled repair is never retried. If the repair's cancellation state
+cannot be read at that point, the verdict is recorded as `unavailable`.
 
 ### Waiting for the verdict
 
@@ -223,15 +224,22 @@ retry is named from the first Task and continues the same session with a
 prompt that repeats the whole command, because the command's output is hidden
 and the command is all the repairer has to work out what failed. A retry keeps
 the labels and annotations the monitor set at creation and drops the runtime
-metadata the failed attempt picked up. The repair job's push record names the
-exact Task UID allowed to publish for the job, so the controller moves that
-binding from the failed attempt to the retry before it switches the job to
-the retry. If it stops between the two steps, the next ingestion finds the
-failed attempt, sees the binding already on its deterministic successor, and
-finishes the switch without re-rendering the retry or re-checking the retry
-budget, which were settled when the retry was created, instead of reporting
-the repair Task as lost. When the controller stops after creating the retry
-but before moving the binding, the next ingestion adopts the existing retry if
-its owner, its spec apart from the rendered prompt, and the labels and
-annotations the monitor set all match; metadata added later, such as the ACP
-queue timestamp, does not block adoption.
+metadata the failed attempt picked up. A repair whose cancellation was
+requested, or that is being deleted, is not retried. The repair job's push
+record names the exact Task UID allowed to publish for the job, so the
+controller moves that binding from the failed attempt to the retry before it
+switches the job to the retry. If it stops between the two steps, the next
+ingestion looks up the Task the binding names, checks that it is the next
+retry in the same lineage, and finishes the switch, even when the failed
+attempt has since been deleted; it does not re-render the retry or re-check
+the budget, which were settled when the retry was created. When the
+controller stops after creating the retry but before moving the binding, the
+next ingestion adopts the existing retry before it applies the current
+budget, if its owner, its spec apart from the rendered prompt, and the labels
+and annotations the monitor set all match; metadata added later, such as the
+ACP queue timestamp, does not block adoption. A retry that does not match is
+never adopted: the controller requests its cancellation and settles the job
+on the failed attempt, so one bad Task cannot stall ingestion for the rest of
+the monitor. Both lookups read the API server directly rather than the
+informer cache, so a retry the cache has not seen yet is not mistaken for a
+lost Task.

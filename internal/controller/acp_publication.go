@@ -995,7 +995,7 @@ func (d *ACPDispatcher) transitionPublicationTerminal(ctx context.Context, publi
 
 func (d *ACPDispatcher) taskCancellationRequested(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
 	latest := &corev1alpha1.Task{}
-	if err := d.APIReader.Get(ctx, clientObjectKey(task), latest); err != nil {
+	if err := uncachedReader(d.APIReader, d.Client).Get(ctx, clientObjectKey(task), latest); err != nil {
 		return false, err
 	}
 	_, requested := latest.Annotations[labels.AnnotationCancelRequested]

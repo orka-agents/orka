@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -338,7 +339,6 @@ func TestRepositoryMonitorRepairValidationRetryDropsRuntimeMetadata(t *testing.T
 	created.Labels["acp.workspace.orka.ai/runtime-pool"] = "pool-a"
 	created.Annotations["acp.workspace.orka.ai/attachment-epoch"] = "3"
 	created.Annotations["acp.workspace.orka.ai/last-settled-task-uid"] = string(created.UID)
-	created.Annotations[labels.AnnotationCancelRequested] = "true"
 	created.Annotations[labels.AnnotationTransactionTokenSecret] = "attempt-token"
 	created.Annotations[labels.AnnotationTraceParent] = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
 	if err := h.client.Update(h.ctx, created); err != nil {
@@ -427,5 +427,205 @@ func TestRepositoryMonitorRepairValidationRetryIsAdoptedAfterAnInterruptedRebind
 	}
 	if h.pushMutation().RequestDigest != repositoryMonitorRepairTaskDigest(h.task(retryName)) {
 		t.Fatal("push mutation was not re-bound to the adopted retry")
+	}
+}
+
+func TestRepositoryMonitorRepairValidationDoesNotRetryACancelledRepair(t *testing.T) {
+	for name, stop := range map[string]func(*corev1alpha1.Task){
+		"cancel requested": func(task *corev1alpha1.Task) { task.Annotations[labels.AnnotationCancelRequested] = "true" },
+		"being deleted":    func(task *corev1alpha1.Task) { task.Finalizers = append(task.Finalizers, labels.TaskFinalizer) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRepairValidationRetryHarness(t, "repair-validation-cancelled", repairValidationTestCommand, nil)
+			first := h.job().TaskName
+			task := h.task(first)
+			stop(task)
+			if err := h.client.Update(h.ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+			if name == "being deleted" {
+				if err := h.client.Delete(h.ctx, h.task(first)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.ingest()
+			var retry corev1alpha1.Task
+			if err := h.client.Get(h.ctx, types.NamespacedName{Namespace: h.monitor.Namespace, Name: repositoryMonitorRepairValidationRetryTaskName(first, 1)}, &retry); err == nil {
+				t.Fatal("a stopped repair started a validation retry")
+			}
+			if job := h.job(); job.TaskName != first || job.Phase == repositoryMonitorRepairPhaseQueued {
+				t.Fatalf("job after a stopped failed repair = %+v, want it settled on %s", job, first)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorRepairValidationRetrySurvivesALostPredecessor(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-lost-previous", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	interrupted := h.job()
+	interrupted.TaskName = before.TaskName
+	interrupted.Phase = before.Phase
+	interrupted.ValidationAttempts = before.ValidationAttempts
+	interrupted.LastError = before.LastError
+	interrupted.CompletedAt = before.CompletedAt
+	if err := h.store.UpdateRepairJob(h.ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.client.Delete(h.ctx, h.task(first)); err != nil {
+		t.Fatal(err)
+	}
+	h.ingest()
+	job := h.job()
+	if job.TaskName != retryName || job.Phase != repositoryMonitorRepairPhaseQueued || job.ValidationAttempts != 1 || job.LastError != "" {
+		t.Fatalf("job after losing the predecessor = %+v, want the bound retry %s", job, retryName)
+	}
+}
+
+func TestRepositoryMonitorRepairValidationAdoptsTheRetryAfterTheBudgetIsLowered(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-lowered", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	firstTask := h.task(first)
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	mutation := h.pushMutation()
+	mutation.RequestDigest = repositoryMonitorRepairTaskDigest(firstTask)
+	if err := h.store.UpdateGitHubMutationRecord(h.ctx, mutation); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := h.job()
+	interrupted.TaskName = before.TaskName
+	interrupted.Phase = before.Phase
+	interrupted.ValidationAttempts = before.ValidationAttempts
+	interrupted.LastError = before.LastError
+	interrupted.CompletedAt = before.CompletedAt
+	if err := h.store.UpdateRepairJob(h.ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+	h.monitor.Spec.Repair.MaxValidationRetries = new(int32(0))
+	h.ingest()
+	job := h.job()
+	if job.TaskName != retryName || job.Phase != repositoryMonitorRepairPhaseQueued {
+		t.Fatalf("job after lowering the budget = %+v, want the already created retry %s adopted", job, retryName)
+	}
+	if h.pushMutation().RequestDigest != repositoryMonitorRepairTaskDigest(h.task(retryName)) {
+		t.Fatal("push mutation was not re-bound to the adopted retry")
+	}
+}
+
+type retryHidingClient struct {
+	client.Client
+}
+
+func (c retryHidingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*corev1alpha1.Task); ok && strings.Contains(key.Name, repositoryMonitorRepairValidationRetryNameSuffix) {
+		return apierrors.NewNotFound(corev1alpha1.GroupVersion.WithResource("tasks").GroupResource(), key.Name)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func (c retryHidingClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := c.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if tasks, ok := list.(*corev1alpha1.TaskList); ok {
+		kept := tasks.Items[:0]
+		for _, task := range tasks.Items {
+			if !strings.Contains(task.Name, repositoryMonitorRepairValidationRetryNameSuffix) {
+				kept = append(kept, task)
+			}
+		}
+		tasks.Items = kept
+	}
+	return nil
+}
+
+func (h *repairValidationRetryHarness) rollBackJob(before *store.RepairJob) {
+	h.t.Helper()
+	interrupted := h.job()
+	interrupted.TaskName = before.TaskName
+	interrupted.Phase = before.Phase
+	interrupted.ValidationAttempts = before.ValidationAttempts
+	interrupted.LastError = before.LastError
+	interrupted.CompletedAt = before.CompletedAt
+	if err := h.store.UpdateRepairJob(h.ctx, interrupted); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestRepositoryMonitorRepairValidationResumeReadsPastAStaleCache(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-stale-cache", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	h.rollBackJob(before)
+	h.reconciler.APIReader = h.client
+	h.reconciler.Client = retryHidingClient{Client: h.client}
+	h.ingest()
+	if job := h.job(); job.TaskName != retryName || job.Phase != repositoryMonitorRepairPhaseQueued || job.LastError != "" {
+		t.Fatalf("job with a stale Task cache = %+v, want the bound retry %s, not repair_task_lost", job, retryName)
+	}
+}
+
+func TestRepositoryMonitorRepairValidationRefusesAMismatchedRetryWithoutBlockingIngestion(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-mismatch", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	firstTask := h.task(first)
+	before := h.job()
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	h.ingest()
+	retryName := repositoryMonitorRepairValidationRetryTaskName(first, 1)
+	retry := h.task(retryName)
+	delete(retry.Annotations, labels.AnnotationMonitorRunID)
+	if err := h.client.Update(h.ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	mutation := h.pushMutation()
+	mutation.RequestDigest = repositoryMonitorRepairTaskDigest(firstTask)
+	if err := h.store.UpdateGitHubMutationRecord(h.ctx, mutation); err != nil {
+		t.Fatal(err)
+	}
+	h.rollBackJob(before)
+
+	h.ingest()
+	if job := h.job(); job.TaskName != first || job.Phase == repositoryMonitorRepairPhaseQueued {
+		t.Fatalf("job with a mismatched retry = %+v, want it settled on %s", job, first)
+	}
+	if _, requested := h.task(retryName).Annotations[labels.AnnotationCancelRequested]; !requested {
+		t.Fatal("the mismatched retry was left to run")
+	}
+}
+
+func TestRepositoryMonitorRepairValidationResumeIgnoresABindingOutsideTheLineage(t *testing.T) {
+	h := newRepairValidationRetryHarness(t, "repair-validation-foreign", repairValidationTestCommand, nil)
+	first := h.job().TaskName
+	h.failValidation(first, repositoryMonitorRepairValidationFailedDeliveryReason, "Validation command exited with status 2.")
+	other := h.task(first).DeepCopy()
+	other.Name = first + "-other"
+	other.UID, other.ResourceVersion = "", ""
+	other.Status = corev1alpha1.TaskStatus{}
+	other.Annotations[repositoryMonitorRepairValidationOriginalTaskAnnotation] = first
+	other.Annotations[repositoryMonitorRepairValidationAttemptAnnotation] = "1"
+	if err := h.client.Create(h.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	other = h.task(other.Name)
+	mutation := h.pushMutation()
+	mutation.RequestDigest = repositoryMonitorRepairTaskDigest(other)
+	if err := h.store.UpdateGitHubMutationRecord(h.ctx, mutation); err != nil {
+		t.Fatal(err)
+	}
+	h.ingest()
+	if job := h.job(); job.TaskName == other.Name || job.Phase == repositoryMonitorRepairPhaseQueued {
+		t.Fatalf("job = %+v, want no switch to a bound Task outside the retry lineage", job)
 	}
 }

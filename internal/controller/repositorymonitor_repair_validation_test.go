@@ -1226,3 +1226,27 @@ func TestRepairFinalizerRetiresItsValidationTasksFromOwnerReferences(t *testing.
 		t.Fatalf("non-repair child identities = (%v, %v), want none", uids, err)
 	}
 }
+
+func TestRepairValidationGateFailsClosedWhenCancellationCannotBeRead(t *testing.T) {
+	h := newRepairValidationGateHarness(t, nil)
+	h.dispatcher.APIReader = &failRepairReadAfterVerdictReader{Reader: h.client, repair: client.ObjectKeyFromObject(h.f.repair), validation: client.ObjectKeyFromObject(h.f.validation)}
+	h.completeValidation(t, corev1alpha1.TaskPhaseFailed, true)
+	if outcome := h.run(t); outcome.status != tools.RepositoryRepairValidationUnavailable {
+		t.Fatalf("outcome = %#v, want unavailable when the repair cancellation state cannot be read", outcome)
+	}
+}
+
+type failRepairReadAfterVerdictReader struct {
+	client.Reader
+	repair, validation client.ObjectKey
+}
+
+func (r *failRepairReadAfterVerdictReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if key == r.repair {
+		validation := &corev1alpha1.Task{}
+		if err := r.Reader.Get(ctx, r.validation, validation); err == nil && validation.Status.Phase.IsTerminal() {
+			return errors.New("apiserver unavailable")
+		}
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}

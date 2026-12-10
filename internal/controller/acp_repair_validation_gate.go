@@ -252,7 +252,11 @@ func (d *ACPDispatcher) runRepositoryMonitorRepairValidation(
 				return repairValidationUnavailable("The repair validation Task was replaced while it ran.")
 			}
 			if current.Status.Phase.IsTerminal() {
-				if cancelled, err := d.taskCancellationRequested(runCtx, task); err == nil && cancelled {
+				cancelled, err := d.taskCancellationRequested(runCtx, task)
+				if err != nil {
+					return record(current, repairValidationUnavailable("The repair Task cancellation state could not be read."), binding, input)
+				}
+				if cancelled {
 					return repairValidationGateOutcome{required: true, status: repairValidationCancelled}
 				}
 				return record(current, classifyRepairValidationTask(monitor, current, command), binding, input)
