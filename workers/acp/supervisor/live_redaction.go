@@ -267,7 +267,33 @@ func (r *credentialRedactor) redactTerminalResult(value string) string {
 	if document, ok := redact.JSONDocument(value, r.redactText); ok {
 		return document
 	}
+	if prefix, inner, suffix, ok := splitSoleJSONFence(value); ok {
+		if document, ok := redact.JSONDocument(inner, r.redactText); ok {
+			return prefix + document + suffix
+		}
+	}
 	return executionevents.RedactExecutionEventText(r.replace(value))
+}
+
+func splitSoleJSONFence(value string) (prefix, inner, suffix string, ok bool) {
+	const fence = "```"
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) < 2*len(fence) || !strings.HasPrefix(trimmed, fence) || !strings.HasSuffix(trimmed, fence) {
+		return "", "", "", false
+	}
+	start := strings.Index(value, trimmed)
+	body := trimmed[len(fence) : len(trimmed)-len(fence)]
+	newline := strings.IndexByte(body, '\n')
+	if newline < 0 {
+		return "", "", "", false
+	}
+	label := strings.TrimSpace(body[:newline])
+	if label != "" && !strings.EqualFold(label, "json") {
+		return "", "", "", false
+	}
+	innerStart := start + len(fence) + newline + 1
+	innerEnd := start + len(trimmed) - len(fence)
+	return value[:innerStart], value[innerStart:innerEnd], value[innerEnd:], true
 }
 
 func (r *credentialRedactor) redactToolCall(tool *harnessv2.ToolCallUpdate) {

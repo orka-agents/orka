@@ -790,4 +790,24 @@ func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
 		numericDecoded.SchemaVersion != 1 || numericDecoded.MaxTokens != 4096 || numericDecoded.N != executionevents.ExecutionEventRedactedValue {
 		t.Fatalf("numeric terminal result = %s, decoded=%#v err=%v", numericGot, numericDecoded, err)
 	}
+	fenced := "```json\n" + `{"schemaVersion":1,"text":"System.Environment.Exit(0); // comment","secret":"` + secret + `"}` + "\n```"
+	fencedGot := redactor.redactTerminalResult(fenced)
+	if !strings.HasPrefix(fencedGot, "```json\n") || !strings.HasSuffix(fencedGot, "\n```") {
+		t.Fatalf("fenced terminal result lost fence: %q", fencedGot)
+	}
+	if strings.Contains(fencedGot, secret) {
+		t.Fatalf("fenced terminal result leaked secret: %q", fencedGot)
+	}
+	fencedInner := strings.TrimSuffix(strings.TrimPrefix(fencedGot, "```json\n"), "\n```")
+	var fencedDecoded struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		Text          string `json:"text"`
+		Secret        string `json:"secret"`
+	}
+	if err := json.Unmarshal([]byte(fencedInner), &fencedDecoded); err != nil {
+		t.Fatalf("fenced terminal result broke JSON validity: %v\nbody: %s", err, fencedInner)
+	}
+	if fencedDecoded.SchemaVersion != 1 || fencedDecoded.Secret != executionevents.ExecutionEventRedactedValue {
+		t.Fatalf("fenced decoded = %#v, want schemaVersion=1 and redacted secret", fencedDecoded)
+	}
 }
