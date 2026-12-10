@@ -47,8 +47,18 @@ func TestPromptRequestsMutation(t *testing.T) {
 			want:   false,
 		},
 		{
+			name:   "read-only multi-item negated list",
+			prompt: "inspect safepath. do not edit files, commit changes, or create a pr",
+			want:   false,
+		},
+		{
 			name:   "package-specific modify request",
 			prompt: "inspect the safepath package, then modify the safepath package.",
+			want:   true,
+		},
+		{
+			name:   "negated scope followed by semicolon mutation",
+			prompt: "do not modify files outside safepath; modify files within safepath",
 			want:   true,
 		},
 		{

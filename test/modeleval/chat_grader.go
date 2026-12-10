@@ -78,15 +78,14 @@ func precededByNegation(prefix string) bool {
 		prefix = prefix[idx+1:]
 	}
 	padded := " " + strings.TrimRight(prefix, " \t\r\n,:-") + " "
-	for _, sep := range []string{" then ", " but ", " instead "} {
+	for _, sep := range []string{" then ", " but ", " instead ", " however ", " just "} {
 		if idx := strings.LastIndex(padded, sep); idx >= 0 {
 			padded = " " + padded[idx+len(sep):]
 		}
 	}
-	trimmed := strings.TrimSpace(padded)
-	window := trimmed[max(0, len(trimmed)-32):]
-	for _, neg := range []string{"do not", "don't", "never", "without", "avoid", "no "} {
-		if strings.Contains(window, neg) {
+	clause := " " + strings.TrimSpace(padded) + " "
+	for _, neg := range []string{" do not ", " don't ", " never ", " without ", " avoid ", " no "} {
+		if strings.Contains(clause, neg) {
 			return true
 		}
 	}
