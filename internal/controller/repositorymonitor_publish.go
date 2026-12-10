@@ -87,10 +87,16 @@ type repositoryMonitorPullRequestReviewComment struct {
 	Body string `json:"body"`
 }
 
+type repositoryMonitorPullRequestReviewUser struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
 type repositoryMonitorPullRequestReviewResponse struct {
-	ID      int64  `json:"id"`
-	HTMLURL string `json:"html_url"`
-	Body    string `json:"body"`
+	ID      int64                                   `json:"id"`
+	HTMLURL string                                  `json:"html_url"`
+	Body    string                                  `json:"body"`
+	User    *repositoryMonitorPullRequestReviewUser `json:"user,omitempty"`
 }
 
 type repositoryMonitorPullRequestFileResponse struct {
@@ -703,7 +709,11 @@ func (r *RepositoryMonitorReconciler) renderRepositoryMonitorGitHubReview(ctx co
 		if err != nil {
 			return "", nil, err
 		}
-		comments = repositoryMonitorInlineCommentsForFindings(record, repositoryMonitorNewInlineFindings(record, findings), commentable, monitor.Spec.Review.Publish)
+		inlineCandidates := repositoryMonitorEligibleInlineFindings(repositoryMonitorNewInlineFindings(record, findings), commentable, monitor.Spec.Review.Publish)
+		if len(inlineCandidates) > 0 {
+			inlineCandidates, _ = r.deduplicateRepositoryMonitorInlineFindings(ctx, monitor, item, task, record, owner, repository, token, inlineCandidates)
+		}
+		comments = repositoryMonitorInlineCommentsForFindings(record, inlineCandidates, commentable, monitor.Spec.Review.Publish)
 	}
 	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, publishID, findings)
 	return body, comments, nil
@@ -772,6 +782,11 @@ func renderRepositoryMonitorReviewBody(monitor *corev1alpha1.RepositoryMonitor, 
 		b.WriteString("No findings reported.\n\n")
 	} else {
 		for _, finding := range open {
+			if strings.TrimSpace(finding.AlreadyRaised) != "" {
+				line := renderRepositoryMonitorAlreadyRaisedFindingLine(finding)
+				writeFinding(finding, line, line)
+				continue
+			}
 			since := ""
 			if finding.FirstHead != "" && finding.FirstHead != record.HeadSHA {
 				since = fmt.Sprintf(" _(open since `%s`)_", shortRepositoryMonitorHead(finding.FirstHead))
@@ -822,11 +837,38 @@ func renderRepositoryMonitorReviewBody(monitor *corev1alpha1.RepositoryMonitor, 
 func repositoryMonitorNewInlineFindings(record *store.ReviewRecord, findings []repositoryMonitorReviewFinding) []repositoryMonitorReviewFinding {
 	inline := make([]repositoryMonitorReviewFinding, 0, len(findings))
 	for _, finding := range findings {
-		if repositoryMonitorFindingOpen(finding) && !finding.OutsideChanges && (finding.FirstHead == "" || finding.FirstHead == record.HeadSHA) {
+		if repositoryMonitorFindingOpen(finding) && !finding.OutsideChanges && strings.TrimSpace(finding.AlreadyRaised) == "" && (finding.FirstHead == "" || finding.FirstHead == record.HeadSHA) {
 			inline = append(inline, finding)
 		}
 	}
 	return inline
+}
+
+func renderRepositoryMonitorAlreadyRaisedFindingLine(finding repositoryMonitorReviewFinding) string {
+	title := renderRepositoryMonitorFindingTitle(finding)
+	location := ""
+	if strings.TrimSpace(finding.File) != "" && finding.Line > 0 {
+		location = fmt.Sprintf(" (`%s:%d`)", sanitizeRepositoryMonitorReviewText(finding.File, 300), finding.Line)
+	} else if strings.TrimSpace(finding.File) != "" {
+		location = fmt.Sprintf(" (`%s`)", sanitizeRepositoryMonitorReviewText(finding.File, 300))
+	}
+	threadID := sanitizeRepositoryMonitorReviewText(finding.AlreadyRaised, 128)
+	if threadURL := repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL); threadURL != "" {
+		return fmt.Sprintf("%s%s — already raised in [existing thread](%s)", title, location, threadURL)
+	}
+	return fmt.Sprintf("%s%s — already raised in thread `%s`", title, location, threadID)
+}
+
+func repositoryMonitorSafeThreadURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != urlSchemeHTTPS || !strings.EqualFold(parsed.Host, "github.com") {
+		return ""
+	}
+	return parsed.String()
 }
 
 func renderRepositoryMonitorFindingTitle(finding repositoryMonitorReviewFinding) string {
@@ -854,6 +896,26 @@ func renderRepositoryMonitorFindingSummary(finding repositoryMonitorReviewFindin
 		parts = append(parts, "Recommendation: "+recommendation)
 	}
 	return strings.Join(parts, " — ")
+}
+
+func repositoryMonitorEligibleInlineFindings(findings []repositoryMonitorReviewFinding, commentable map[string]map[int64]struct{}, publish corev1alpha1.RepositoryMonitorReviewPublishSpec) []repositoryMonitorReviewFinding {
+	if effectiveRepositoryMonitorInlineMaxComments(publish) == 0 || len(findings) == 0 {
+		return nil
+	}
+	minPriority := effectiveRepositoryMonitorInlineMinPriority(publish)
+	eligible := make([]repositoryMonitorReviewFinding, 0, len(findings))
+	for _, finding := range findings {
+		path := strings.TrimSpace(finding.File)
+		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) {
+			continue
+		}
+		lines := commentable[path]
+		if _, ok := lines[finding.Line]; !ok {
+			continue
+		}
+		eligible = append(eligible, finding)
+	}
+	return eligible
 }
 
 func repositoryMonitorInlineCommentsForFindings(record *store.ReviewRecord, findings []repositoryMonitorReviewFinding, commentable map[string]map[int64]struct{}, publish corev1alpha1.RepositoryMonitorReviewPublishSpec) []repositoryMonitorPullRequestReviewComment {
