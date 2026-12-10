@@ -103,6 +103,10 @@ const (
 	openCodePermissionAsk       = "ask"
 	openCodePermissionDeny      = "deny"
 	openCodeRootInstructionPath = "/opt/opencode/AGENTS.md"
+	openCodeCompactionPrompt    = "Summarize the conversation for the next turn so work can resume without losing progress. " +
+		"Preserve verbatim: (1) any required output schema, JSON envelope template, exact binding IDs, hashes, digests, repository URLs/branches/SHAs, and slice or finding IDs from the original prompt; " +
+		"(2) all confirmed evidence (repo-relative file paths, exact line ranges, symbol names, and conclusions); " +
+		"(3) what remains to be inspected or returned. Do not abbreviate or drop exact binding fields, digests, or schema keys."
 
 	runtimeMaxUpdateEventsPerSecond       = 1000
 	supervisorMaxBufferedPromptEvents     = 16_384
@@ -1097,7 +1101,10 @@ func openCodeSessionConfig(
 		instructions = append(instructions, filepath.Join(paths.Home, ".orka", "agent-instructions.md"))
 	}
 	return json.Marshal(map[string]any{
-		"agent":             map[string]any{"title": map[string]bool{"disable": true}},
+		"agent": map[string]any{
+			"title":      map[string]bool{"disable": true},
+			"compaction": map[string]string{"prompt": openCodeCompactionPrompt},
+		},
 		"$schema":           "https://opencode.ai/config.json",
 		"autoupdate":        false,
 		"compaction":        map[string]bool{"auto": true, "prune": true},

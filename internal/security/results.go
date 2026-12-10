@@ -234,6 +234,9 @@ func (e *FindingsResultEnvelope) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(trimmedFindings, &artifact); err != nil {
 			return err
 		}
+		if artifact.SchemaVersion == 0 && raw.SchemaVersion == AgentResultSchemaVersion && raw.Kind == AgentResultKindFindings {
+			artifact.SchemaVersion = SchemaVersionFindingsV2
+		}
 	}
 	if raw.Repository != nil {
 		if artifact.Repository != (FindingsV2Repository{}) && artifact.Repository != *raw.Repository {

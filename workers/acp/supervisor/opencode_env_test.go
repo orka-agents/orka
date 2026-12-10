@@ -121,6 +121,10 @@ func TestOpenCodeProviderProfileIsImmutableAndGoverned(t *testing.T) {
 			if agents["title"].(map[string]any)["disable"] != true {
 				t.Fatal("OpenCode can issue background title inference outside ACP prompt settlement")
 			}
+			compactionAgent, ok := agents["compaction"].(map[string]any)
+			if !ok || compactionAgent["prompt"] != openCodeCompactionPrompt {
+				t.Fatalf("OpenCode compaction agent prompt = %#v, want verbatim binding preservation prompt", agents["compaction"])
+			}
 			instructions := config["instructions"].([]any)
 			if len(instructions) != 2 || instructions[0] != openCodeRootInstructionPath || instructions[1] != "/sessions/private/workspace/AGENTS.md" {
 				t.Fatalf("OpenCode instructions = %#v", instructions)

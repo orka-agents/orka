@@ -269,6 +269,13 @@ func TestParseFindingsResultNormalizesKnownStructuralNestingDrift(t *testing.T) 
 			wantFindings:      1,
 			wantReviewedFiles: 1,
 		},
+		{
+			name: "nested findings artifact omits inner schemaVersion when envelope matches",
+			payload: `{"schemaVersion":1,"kind":"orka.security.findings.v1","repositoryScan":"project","scanId":"scan_123","sliceId":"slice_inv","policyDigest":"sha256:policy","contextDigest":"sha256:context",` +
+				`"findings":{"repository":{"repoURL":"https://github.com/example/project","branch":"main","subPath":"","baseSHA":"","headSHA":""},` +
+				`"scan":{"mode":"initial","sliceId":"slice_inv","summary":"Reviewed files.","reviewedFiles":["a.go"]},"findings":[]}}`,
+			wantReviewedFiles: 1,
+		},
 	}
 
 	for _, tc := range tests {
