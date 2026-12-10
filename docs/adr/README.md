@@ -152,11 +152,13 @@ How monitors review and repair pull requests.
 
 ### Repository security scans
 
-How security scans decide which findings report the same bug.
+How security scans decide which findings report the same bug, and how report remediation
+confines untrusted validation workloads.
 
 | # | Decision | Status |
 | --- | --- | --- |
 | [0072](0072-security-finding-sink-identity.md) | Keep security findings with different sinks separate | Accepted |
+| [0073](0073-native-validation-helpers-and-confinement.md) | Native validation helpers and fail-closed Pod confinement | Accepted |
 
 ### Code comments
 

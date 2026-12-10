@@ -26,7 +26,7 @@ type storageFeature struct {
 	families []string
 }
 
-func partialWireFeatures(ahpAPI, githubSignIn, connectors, gateway bool) []storageFeature {
+func partialWireFeatures(ahpAPI, githubSignIn, connectors, gateway, remediation bool) []storageFeature {
 	return []storageFeature{
 		{flag: "--enable-ahp-api", enabled: ahpAPI, families: []string{remote.FamilyName[storagev1.AHPStore]()}},
 		{flag: "--github-sign-in-enabled", enabled: githubSignIn, families: []string{
@@ -41,6 +41,9 @@ func partialWireFeatures(ahpAPI, githubSignIn, connectors, gateway bool) []stora
 			remote.FamilyName[storagev1.GatewayTaskCleanupReceiptStore](),
 			remote.FamilyName[storagev1.GatewayTaskCleanupReceiptMaintenanceStore](),
 			remote.FamilyName[storagev1.GatewaySessionCleanupCandidateStore](),
+		}},
+		{flag: "--remediation-enabled", enabled: remediation, families: []string{
+			remote.FamilyName[storagev1.VerificationStore](),
 		}},
 	}
 }

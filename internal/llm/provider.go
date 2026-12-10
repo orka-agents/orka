@@ -202,6 +202,8 @@ type ProviderConfig struct {
 	AzureAPIVersion     string
 	AzureDeploymentName string
 	HTTPTransport       http.RoundTripper
+	HTTPClient          *http.Client
+	DisableRetries      bool
 }
 
 type ProviderFactory func(config ProviderConfig) (Provider, error)

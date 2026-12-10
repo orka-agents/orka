@@ -158,12 +158,32 @@ event vocabulary and two provider interfaces:
   usage, memories with their proposals (creation, review, archiving and
   application), Agent Host Protocol state, SessionTurn records with their
   finalization, and sealed execution snapshots, native session records and
-  connector custody (see "Key custody and sealing").
+  connector custody (see "Key custody and sealing"), plus private verification
+  records and dispatch receipts through `VerificationStore`.
 - `ArtifactProvider` serves `artifacts.v1`: artifact bytes and metadata.
 
 `internal/store` keeps aliases for the moved names, so Orka callers keep their
 existing types. The contract and its test suite do not import Orka's internal
 packages.
+
+Contract revision 21 adds verification storage. Its record models live in
+`pkg/storage/v1/verification`; internal verification callers retain type aliases,
+so existing JSON fields and frozen input digests do not change. Providers must
+keep these private records separate from public Task artifact retention.
+The embedded provider initializes the optional verification tables only when
+the feature is enabled. Initialization is an administrative bootstrap action;
+evidence, lifecycle, and dispatch mutations carry the normal dataset/epoch write
+envelope. `GetPatchVerificationRun` and `GetPatchVerificationBlob` are also
+classified as writes because detecting corruption can persist an invalidation.
+
+Verification-domain errors are not storage-level refusals: conflicting or
+invalid evidence can intentionally record an incident and invalidate a run.
+The provider commits and replays that exact domain outcome with the operation
+receipt. Infrastructure failures still roll back both the evidence mutation and
+its receipt; missing envelopes and stale owners cannot mutate either.
+Application-runtime qualification and retained-run recovery wait for the elected
+controller's storage fence. New remediation submissions remain unavailable until
+qualification completes.
 
 ### Provider obligations
 
@@ -390,6 +410,7 @@ the observable parts.
   one lookup per Task; when the batch fails, it looks each Task up on its
   own as before, so a Task whose ownership cannot be read is refused as
   before.
+  Revision 21 adds the fenced `VerificationStore` family to `state.v1`.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a
@@ -2456,7 +2477,8 @@ Startup on an adapter (`openControllerAdapterStore`) then:
 
 1. On a partial wire, refuses each enabled feature flag whose families are not
    served (`--enable-ahp-api`, `--github-sign-in-enabled`,
-   `--connectors-enabled`, `--gateway-enabled`) with `AdapterWireIncomplete`.
+   `--connectors-enabled`, `--gateway-enabled`, `--remediation-enabled`) with
+   `AdapterWireIncomplete`.
 2. Loads the snapshot key. The managed Secret may mint one only when
    `Describe` reports origin `new`, state `ready`, an incomplete bootstrap and
    an empty dataset; any other dataset without a key fails closed.

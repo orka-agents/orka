@@ -29,6 +29,7 @@ var contractFamilies = []reflect.Type{
 	reflect.TypeFor[storagev1.ProviderDescriber](),
 	reflect.TypeFor[storagev1.ResultStore](),
 	reflect.TypeFor[storagev1.PromptResultReceiptStore](),
+	reflect.TypeFor[storagev1.VerificationStore](),
 	reflect.TypeFor[storagev1.PlanStore](),
 	reflect.TypeFor[storagev1.MessageStore](),
 	reflect.TypeFor[storagev1.SessionStore](),

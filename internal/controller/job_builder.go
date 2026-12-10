@@ -42,6 +42,7 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
+	"github.com/orka-agents/orka/internal/remediation/contract"
 	"github.com/orka-agents/orka/internal/taskmeta"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -103,6 +104,7 @@ const (
 
 type JobBuilder struct {
 	client.Client
+	ValidationJobBuilder                       func(context.Context, *corev1alpha1.Task) (*batchv1.Job, error)
 	AIWorkerImage                              string
 	GeneralWorkerImage                         string
 	InitImage                                  string
@@ -459,20 +461,42 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 	return b.BuildWithOptions(ctx, task, agent, provider, JobBuildOptions{})
 }
 
-func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
+func (b *JobBuilder) buildStandaloneValidationJob(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, bool, error) {
+	if task != nil {
+		for name := range task.Annotations {
+			if strings.HasPrefix(name, "patchverification.orka.ai/") {
+				if b.ValidationJobBuilder == nil {
+					return nil, true, fmt.Errorf("standalone validation execution is disabled")
+				}
+				if task.UID == "" || opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task) ||
+					isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) ||
+					agent != nil || provider != nil {
+					return nil, true, fmt.Errorf("standalone validation requires a bound non-agent Task without monitor or scan execution")
+				}
+				job, err := b.ValidationJobBuilder(ctx, task)
+				return job, true, err
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+func (b *JobBuilder) validateBuildWithOptionsInputs(
+	ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, opts JobBuildOptions,
+) (bool, error) {
 	if err := validateContainerPublicationWorkspace(task); err != nil {
-		return nil, err
+		return false, err
 	}
 	secretUseGranted, err := b.containerTaskSecretUseGranted(ctx, task)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if err := b.validateContainerTaskEnvSources(task, secretUseGranted); err != nil {
-		return nil, err
+		return false, err
 	}
 	if task.Spec.Type == corev1alpha1.TaskTypeAI {
 		if err := validatePreparedAISoul(task, agent, opts.AISoul); err != nil {
-			return nil, err
+			return false, err
 		}
 	}
 	var promptOverride []string
@@ -480,6 +504,31 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		promptOverride = []string{literalKubernetesPrompt(opts.AISoul.Prompt)}
 	}
 	if err := b.validateContainerDeliveredPromptSize(ctx, task, agent, promptOverride...); err != nil {
+		return false, err
+	}
+	return secretUseGranted, nil
+}
+
+func applyJobAgentLabels(job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, validationTask bool) {
+	if task.Spec.Type != corev1alpha1.TaskTypeAI || validationTask || agent == nil {
+		return
+	}
+	if agent.Name != "" && agent.Namespace == task.Namespace {
+		job.Labels[labels.LabelAgentName] = labels.SelectorValue(agent.Name)
+		job.Spec.Template.Labels[labels.LabelAgentName] = labels.SelectorValue(agent.Name)
+	}
+	if agent.UID != "" {
+		job.Labels[labels.LabelAgentUID] = string(agent.UID)
+		job.Spec.Template.Labels[labels.LabelAgentUID] = string(agent.UID)
+	}
+}
+
+func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
+	if job, handled, err := b.buildStandaloneValidationJob(ctx, task, agent, provider, opts); handled {
+		return job, err
+	}
+	secretUseGranted, err := b.validateBuildWithOptionsInputs(ctx, task, agent, opts)
+	if err != nil {
 		return nil, err
 	}
 
@@ -527,16 +576,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		},
 	}
 
-	if task.Spec.Type == corev1alpha1.TaskTypeAI && !validationTask && agent != nil {
-		if agent.Name != "" && agent.Namespace == task.Namespace {
-			job.Labels[labels.LabelAgentName] = labels.SelectorValue(agent.Name)
-			job.Spec.Template.Labels[labels.LabelAgentName] = labels.SelectorValue(agent.Name)
-		}
-		if agent.UID != "" {
-			job.Labels[labels.LabelAgentUID] = string(agent.UID)
-			job.Spec.Template.Labels[labels.LabelAgentUID] = string(agent.UID)
-		}
-	}
+	applyJobAgentLabels(job, task, agent, validationTask)
 
 	taskmeta.ApplyTransactionMetadata(&job.ObjectMeta, task.Spec.Transaction)
 	taskmeta.ApplyTransactionMetadata(&job.Spec.Template.ObjectMeta, task.Spec.Transaction)
@@ -1351,7 +1391,10 @@ func (b *JobBuilder) addAIEnvVars(ctx context.Context, //nolint:gocyclo
 		envVars = setControllerEnvValue(envVars, workerenv.ApprovalRequiredTools, workerenv.JoinCSV(connectorWrite))
 	}
 
-	if aitools.RegistersCoordinationTools(task, agent) && !coordinationConfigured {
+	budgetedNative := slices.ContainsFunc(envVars, func(variable corev1.EnvVar) bool {
+		return variable.Name == contract.BoundedModelRequestsEnv && variable.ValueFrom == nil && variable.Value == "1"
+	})
+	if aitools.RegistersCoordinationTools(task, agent) && !coordinationConfigured && !budgetedNative {
 		envVars = append(envVars, corev1.EnvVar{Name: workerenv.CoordinationEnabled, Value: scheduledRunLabelValue})
 	}
 

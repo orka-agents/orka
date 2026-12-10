@@ -18,6 +18,10 @@ type ControllerRelay struct {
 }
 
 func NewControllerRelayHTTPClient(baseURL string, relay *ControllerRelay) (*http.Client, error) {
+	return NewControllerRelayHTTPClientWithTransport(baseURL, relay, nil)
+}
+
+func NewControllerRelayHTTPClientWithTransport(baseURL string, relay *ControllerRelay, baseTransport http.RoundTripper) (*http.Client, error) {
 	if relay == nil || relay.Token == nil {
 		return nil, errors.New("a controller relay needs a URL and a token source")
 	}
@@ -34,9 +38,12 @@ func NewControllerRelayHTTPClient(baseURL string, relay *ControllerRelay) (*http
 		target.User != nil || target.RawQuery != "" || target.Fragment != "" {
 		return nil, errors.New("the controller relay URL must be an http or https URL without credentials, query or fragment")
 	}
+	if baseTransport == nil {
+		baseTransport = SharedHTTPClient().Transport
+	}
 	return &http.Client{
 		Transport: &relayTransport{
-			base:       SharedHTTPClient().Transport,
+			base:       baseTransport,
 			origin:     origin,
 			relay:      target,
 			relayToken: relay.Token,

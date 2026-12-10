@@ -150,6 +150,7 @@ const (
 	GitConfigValue0 = "GIT_CONFIG_VALUE_0"
 
 	MemoryContextEnabled    = "ORKA_MEMORY_CONTEXT_ENABLED"
+	MemoryToolsAutoEnable   = "ORKA_MEMORY_TOOLS_AUTO_ENABLE"
 	MemoryContextLimit      = "ORKA_MEMORY_CONTEXT_LIMIT"
 	MemoryContextMaxChars   = "ORKA_MEMORY_CONTEXT_MAX_CHARS"
 	ServiceAccountToken     = "ORKA_SA_TOKEN"
