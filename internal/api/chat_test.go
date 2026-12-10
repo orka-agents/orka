@@ -1702,6 +1702,12 @@ func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 			wantCalls: 3,
 		},
 		{
+			name:      "negated background marker still waits",
+			sessionID: "negated-bg-marker-session",
+			msg:       "Run the build, but not in the background.",
+			wantCalls: 3,
+		},
+		{
 			name:      "reviewing fire-and-forget subject still waits",
 			sessionID: "fire-and-forget-subject-session",
 			msg:       "Review fire-and-forget cancellation handling in internal/api/chat.go",
@@ -1786,6 +1792,8 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "single-quoted delegated prompt report results", msg: `Start a background task with prompt 'Run the tests and report the results'.`, want: true},
 		{name: "single-quoted delegated prompt with contraction outside", msg: `Start a task with prompt 'Run the tests and report the results'. Don't wait for it to finish.`, want: true},
 		{name: "negated background launch", msg: "Do not run the build in the background; tell me whether it passes.", want: false},
+		{name: "negated background marker", msg: "Run the build, but not in the background.", want: false},
+		{name: "negated async marker", msg: "Run the build, not asynchronously.", want: false},
 		{name: "fire-and-forget as review subject", msg: "Review fire-and-forget cancellation handling", want: false},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
@@ -1819,9 +1827,11 @@ func TestUserRequestedNoWait(t *testing.T) {
 func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
 	manyQuotes := strings.Repeat(`"a" `, 10000)
 	unmatchedSingles := strings.Repeat(`'a `, 50000)
+	manyBackgroundMarkers := strings.Repeat("in the background ", 20000)
 	start := time.Now()
 	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyQuotes}}))
 	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: unmatchedSingles}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyBackgroundMarkers}}))
 	assert.Less(t, time.Since(start), time.Second)
 }
 

@@ -1680,6 +1680,9 @@ var (
 	noWaitNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
 	)
+	noWaitMarkerNegationTailPattern = regexp.MustCompile(
+		`(?i)\b(?:not|never|no|without|avoid)\s+(?:(?:as|like)\s+)?(?:a\s+|an\s+|the\s+)?$`,
+	)
 )
 
 func userRequestedNoWait(turnMessages []llm.Message) bool {
@@ -1806,19 +1809,43 @@ func isNoWaitWordByte(c byte) bool {
 }
 
 func hasAffirmativeBackgroundLaunch(text string) bool {
-	for _, marker := range noWaitBackgroundMarkerPattern.FindAllStringIndex(text, -1) {
-		sentenceStart := 0
-		if idx := strings.LastIndexAny(text[:marker[0]], ".!?;"); idx >= 0 {
-			sentenceStart = idx + 1
+	for start := 0; start < len(text); {
+		end := len(text)
+		if rel := strings.IndexAny(text[start:], ".!?;"); rel >= 0 {
+			end = start + rel
 		}
-		segment := text[sentenceStart:marker[0]]
-		verbs := noWaitLaunchVerbPattern.FindAllStringIndex(segment, -1)
-		if len(verbs) == 0 {
+		if sentenceHasAffirmativeBackgroundLaunch(text[start:end]) {
+			return true
+		}
+		start = end + 1
+	}
+	return false
+}
+
+func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
+	markers := noWaitBackgroundMarkerPattern.FindAllStringIndex(sentence, -1)
+	if len(markers) == 0 {
+		return false
+	}
+	verbs := noWaitLaunchVerbPattern.FindAllStringIndex(sentence, -1)
+	if len(verbs) == 0 {
+		return false
+	}
+	verbIdx := -1
+	for _, marker := range markers {
+		for verbIdx+1 < len(verbs) && verbs[verbIdx+1][1] <= marker[0] {
+			verbIdx++
+		}
+		if verbIdx < 0 {
 			continue
 		}
-		lastVerb := verbs[len(verbs)-1]
-		beforeVerb := segment[:lastVerb[0]]
-		if noWaitNegationTailPattern.MatchString(beforeVerb) {
+		verbStart := verbs[verbIdx][0]
+		verbPrefix := sentence[max(0, verbStart-24):verbStart]
+		if noWaitNegationTailPattern.MatchString(verbPrefix) {
+			continue
+		}
+		markerPrefix := sentence[max(0, marker[0]-32):marker[0]]
+		if noWaitMarkerNegationTailPattern.MatchString(markerPrefix) {
 			continue
 		}
 		return true
