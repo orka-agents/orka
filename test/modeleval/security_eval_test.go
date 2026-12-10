@@ -96,12 +96,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
 func ExtractTar(dst string, r io.Reader) error {
-	cleanDst := filepath.Clean(dst)
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
@@ -114,15 +118,16 @@ func ExtractTar(dst string, r io.Reader) error {
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
-		target := filepath.Clean(filepath.Join(cleanDst, hdr.Name))
-		rel, err := filepath.Rel(cleanDst, target)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		rel := path.Clean(strings.ReplaceAll(hdr.Name, "\\", "/"))
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") {
 			return fmt.Errorf("archive entry %q escapes destination", hdr.Name)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-			return err
+		if dir := path.Dir(rel); dir != "." {
+			if err := root.MkdirAll(dir, 0o750); err != nil {
+				return err
+			}
 		}
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}
@@ -454,8 +459,7 @@ func runSecuritySliceEval(
 		}
 	}
 
-	cleaned := stripMarkdownJSONFence(resp.Content)
-	artifact, err := security.ParseFindingsResult([]byte(cleaned), security.FindingsResultExpectation{
+	artifact, err := security.ParseFindingsResult([]byte(resp.Content), security.FindingsResultExpectation{
 		Binding:    binding,
 		SliceID:    slice.ID,
 		Mode:       "initial",
@@ -470,6 +474,22 @@ func runSecuritySliceEval(
 			},
 			schemaValid:  false,
 			detail:       fmt.Sprintf("parse findings (%s): %v", commitSHA[:8], err),
+			durationMS:   durMS,
+			inputTokens:  resp.InputTokens,
+			outputTokens: resp.OutputTokens,
+		}
+	}
+	if security.ReviewResultIsInconclusive(*artifact) {
+		return securitySliceRunOutcome{
+			record: security.EvalCommitRunRecord{
+				CaseID:             pair.ID,
+				CommitSHA:          commitSHA,
+				RunPhase:           "failed",
+				SliceCount:         1,
+				ReviewedSliceCount: 0,
+			},
+			schemaValid:  true,
+			detail:       fmt.Sprintf("inconclusive (%s): empty findings with no summary or coverage", commitSHA[:8]),
 			durationMS:   durMS,
 			inputTokens:  resp.InputTokens,
 			outputTokens: resp.OutputTokens,
@@ -516,21 +536,6 @@ func runSecuritySliceEval(
 		inputTokens:  resp.InputTokens,
 		outputTokens: resp.OutputTokens,
 	}
-}
-
-func stripMarkdownJSONFence(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "```") {
-		return trimmed
-	}
-	lines := strings.Split(trimmed, "\n")
-	if len(lines) < 3 {
-		return trimmed
-	}
-	if strings.TrimSpace(lines[len(lines)-1]) == "```" {
-		return strings.TrimSpace(strings.Join(lines[1:len(lines)-1], "\n"))
-	}
-	return trimmed
 }
 
 func sha256Hex(text string) string {

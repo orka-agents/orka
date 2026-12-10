@@ -39,7 +39,7 @@ var (
 	evalCollector *ScorecardCollector
 )
 
-func loadEvalConfig() evalConfig {
+func loadEvalConfig() (evalConfig, error) {
 	baseURL := strings.TrimSpace(os.Getenv("ORKA_EVAL_BASE_URL"))
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:1337/v1"
@@ -54,27 +54,35 @@ func loadEvalConfig() evalConfig {
 	}
 	trials := 3
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_TRIALS")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			trials = parsed
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_TRIALS=%q: must be a positive integer", raw)
 		}
+		trials = parsed
 	}
 	minPassRate := 0.0
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_MIN_PASS_RATE")); raw != "" {
-		if parsed, err := strconv.ParseFloat(raw, 64); err == nil && parsed >= 0 && parsed <= 1 {
-			minPassRate = parsed
+		parsed, err := strconv.ParseFloat(raw, 64)
+		if err != nil || parsed < 0 || parsed > 1 {
+			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_MIN_PASS_RATE=%q: must be a number in [0, 1]", raw)
 		}
+		minPassRate = parsed
 	}
 	timeout := 90 * time.Second
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_TIMEOUT")); raw != "" {
-		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
-			timeout = parsed
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_TIMEOUT=%q: must be a positive duration", raw)
 		}
+		timeout = parsed
 	}
 	maxTokens := 4096
 	if raw := strings.TrimSpace(os.Getenv("ORKA_EVAL_MAX_TOKENS")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			maxTokens = parsed
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return evalConfig{}, fmt.Errorf("invalid ORKA_EVAL_MAX_TOKENS=%q: must be a positive integer", raw)
 		}
+		maxTokens = parsed
 	}
 	return evalConfig{
 		BaseURL:         baseURL,
@@ -87,11 +95,16 @@ func loadEvalConfig() evalConfig {
 		SuiteFilter:     strings.ToLower(strings.TrimSpace(os.Getenv("ORKA_EVAL_SUITE"))),
 		RequestTimeout:  timeout,
 		MaxOutputTokens: maxTokens,
-	}
+	}, nil
 }
 
 func TestMain(m *testing.M) {
-	evalCfg = loadEvalConfig()
+	var err error
+	evalCfg, err = loadEvalConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "modeleval: %v\n", err)
+		os.Exit(2)
+	}
 	evalCollector = NewScorecardCollector(evalCfg.Model, evalCfg.BaseURL, evalCfg.Trials)
 	code := m.Run()
 	card := evalCollector.Build()

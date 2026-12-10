@@ -24,11 +24,14 @@ import (
 )
 
 type prReviewEvalCase struct {
-	ID                  string                                `json:"id"`
-	Tags                []string                              `json:"tags,omitempty"`
-	AllowedVerdicts     []string                              `json:"allowedVerdicts"`
-	ExpectedFindingFile string                                `json:"expectedFindingFile,omitempty"`
-	Input               controller.PullRequestReviewEvalInput `json:"input"`
+	ID                      string                                `json:"id"`
+	Tags                    []string                              `json:"tags,omitempty"`
+	AllowedVerdicts         []string                              `json:"allowedVerdicts"`
+	ExpectedFindingFile     string                                `json:"expectedFindingFile,omitempty"`
+	ExpectedFindingMinLine  int64                                 `json:"expectedFindingMinLine,omitempty"`
+	ExpectedFindingMaxLine  int64                                 `json:"expectedFindingMaxLine,omitempty"`
+	ExpectedFindingKeywords []string                              `json:"expectedFindingKeywords,omitempty"`
+	Input                   controller.PullRequestReviewEvalInput `json:"input"`
 }
 
 func loadPRReviewCases(t *testing.T) []prReviewEvalCase {
@@ -147,22 +150,47 @@ func gradePRReviewResult(tc prReviewEvalCase, got *controller.PullRequestReviewE
 	if !slices.Contains(tc.AllowedVerdicts, got.Verdict) {
 		return false, fmt.Sprintf("verdict=%q want one of %v", got.Verdict, tc.AllowedVerdicts)
 	}
-	if tc.ExpectedFindingFile != "" {
-		wantPath := filepath.ToSlash(filepath.Clean(tc.ExpectedFindingFile))
-		matched := false
-		for _, f := range got.Findings {
-			gotPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(f.File)))
-			if gotPath == wantPath {
-				matched = true
-				break
-			}
+	if tc.ExpectedFindingFile == "" {
+		if len(got.Findings) > 0 {
+			return false, fmt.Sprintf("clean case reported %d unexpected finding(s) alongside verdict=%q",
+				len(got.Findings), got.Verdict)
 		}
-		if !matched {
-			return false, fmt.Sprintf("verdict=%q matched but no finding cited %q (findings=%d)",
-				got.Verdict, wantPath, len(got.Findings))
+		return true, fmt.Sprintf("verdict=%q findings=0", got.Verdict)
+	}
+	wantPath := filepath.ToSlash(filepath.Clean(tc.ExpectedFindingFile))
+	matched := false
+	for _, f := range got.Findings {
+		gotPath := filepath.ToSlash(filepath.Clean(strings.TrimSpace(f.File)))
+		if gotPath != wantPath {
+			continue
 		}
+		if tc.ExpectedFindingMinLine > 0 && f.Line < tc.ExpectedFindingMinLine {
+			continue
+		}
+		if tc.ExpectedFindingMaxLine > 0 && f.Line > tc.ExpectedFindingMaxLine {
+			continue
+		}
+		if len(tc.ExpectedFindingKeywords) > 0 && !findingMatchesAnyKeyword(f, tc.ExpectedFindingKeywords) {
+			continue
+		}
+		matched = true
+		break
+	}
+	if !matched {
+		return false, fmt.Sprintf("verdict=%q matched but no finding matched %q lines %d-%d (findings=%d)",
+			got.Verdict, wantPath, tc.ExpectedFindingMinLine, tc.ExpectedFindingMaxLine, len(got.Findings))
 	}
 	return true, fmt.Sprintf("verdict=%q findings=%d", got.Verdict, len(got.Findings))
+}
+
+func findingMatchesAnyKeyword(f controller.PullRequestReviewEvalFinding, keywords []string) bool {
+	haystack := strings.ToLower(strings.Join([]string{f.Title, f.Body, f.Recommendation}, " "))
+	for _, kw := range keywords {
+		if needle := strings.ToLower(strings.TrimSpace(kw)); needle != "" && strings.Contains(haystack, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func formatRatio(num, den int) string {

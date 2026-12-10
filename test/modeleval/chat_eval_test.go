@@ -232,8 +232,12 @@ func runChatEvalTrial(t *testing.T, tc chatEvalCase, trial int) TrialResult {
 
 func gradeChatEvalTrial(tc chatEvalCase, resp api.ChatResponse, tasks []corev1alpha1.Task) (bool, string) {
 	called := make([]string, 0, len(resp.ToolCalls))
+	succeeded := make(map[string]bool, len(resp.ToolCalls))
 	for _, call := range resp.ToolCalls {
 		called = append(called, call.Name)
+		if toolCallSucceeded(call.Result) {
+			succeeded[call.Name] = true
+		}
 	}
 	for _, forbidden := range tc.ForbiddenTools {
 		if slices.Contains(called, forbidden) {
@@ -244,34 +248,50 @@ func gradeChatEvalTrial(tc chatEvalCase, resp api.ChatResponse, tasks []corev1al
 		if !slices.Contains(called, expected) {
 			return false, fmt.Sprintf("missing expected tool %q (calls=%v)", expected, called)
 		}
+		if !succeeded[expected] {
+			return false, fmt.Sprintf("expected tool %q did not succeed (calls=%v)", expected, called)
+		}
 	}
 	if tc.RequireNoTasks && len(tasks) > 0 {
 		return false, fmt.Sprintf("created %d unexpected tasks (calls=%v)", len(tasks), called)
 	}
 	if tc.RequireTaskType != "" {
-		if len(tasks) == 0 {
-			return false, fmt.Sprintf("expected task of type %q, created none (calls=%v)", tc.RequireTaskType, called)
+		if len(tasks) != 1 {
+			return false, fmt.Sprintf("expected exactly 1 task of type %q, created %d (calls=%v)",
+				tc.RequireTaskType, len(tasks), called)
 		}
-		matched := false
-		for _, task := range tasks {
-			if task.Spec.Type != tc.RequireTaskType {
-				continue
-			}
-			if tc.RequireTaskNS != "" && task.Namespace != tc.RequireTaskNS {
-				continue
-			}
-			if tc.RequireAgentRef != "" && (task.Spec.AgentRef == nil || task.Spec.AgentRef.Name != tc.RequireAgentRef) {
-				continue
-			}
-			matched = true
-			break
+		task := tasks[0]
+		if task.Spec.Type != tc.RequireTaskType {
+			return false, fmt.Sprintf("created task type=%q want %q (calls=%v)",
+				task.Spec.Type, tc.RequireTaskType, called)
 		}
-		if !matched {
-			return false, fmt.Sprintf("no created task matched type=%q agent=%q ns=%q (got %d tasks, calls=%v)",
-				tc.RequireTaskType, tc.RequireAgentRef, tc.RequireTaskNS, len(tasks), called)
+		if tc.RequireTaskNS != "" && task.Namespace != tc.RequireTaskNS {
+			return false, fmt.Sprintf("created task namespace=%q want %q (calls=%v)",
+				task.Namespace, tc.RequireTaskNS, called)
+		}
+		if tc.RequireAgentRef != "" && (task.Spec.AgentRef == nil || task.Spec.AgentRef.Name != tc.RequireAgentRef) {
+			gotAgent := ""
+			if task.Spec.AgentRef != nil {
+				gotAgent = task.Spec.AgentRef.Name
+			}
+			return false, fmt.Sprintf("created task agentRef=%q want %q (calls=%v)",
+				gotAgent, tc.RequireAgentRef, called)
 		}
 	}
 	return true, fmt.Sprintf("calls=%v tasks=%d", called, len(tasks))
+}
+
+func toolCallSucceeded(raw json.RawMessage) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var res struct {
+		Success bool `json:"success"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return false
+	}
+	return res.Success
 }
 
 func newChatEvalCluster(t *testing.T, namespaces ...string) client.Client {
