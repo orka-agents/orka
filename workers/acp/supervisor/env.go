@@ -1100,7 +1100,7 @@ func openCodeSessionConfig(
 		"agent":             map[string]any{"title": map[string]bool{"disable": true}},
 		"$schema":           "https://opencode.ai/config.json",
 		"autoupdate":        false,
-		"compaction":        map[string]bool{"auto": false},
+		"compaction":        map[string]bool{"auto": true, "prune": true},
 		"enabled_providers": []string{openCodeProviderID},
 		"formatter":         false,
 		"instructions":      instructions,

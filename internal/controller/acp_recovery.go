@@ -2241,6 +2241,83 @@ func runtimeSessionStatusForFence(sessions []harnessv2.RuntimeSessionStatus, fen
 	return harnessv2.RuntimeSessionStatus{}, false
 }
 
+func (d *ACPDispatcher) recoverNonSucceededTerminalProjection(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	fence store.ControllerEpochFence,
+) error {
+	sessionBound, err := promptAttemptSessionBound(attempt)
+	if err != nil {
+		return err
+	}
+	if task.Spec.SessionRef == nil || !sessionBound {
+		exists, err := d.validateExistingStandaloneTaskProjection(ctx, task, attempt)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			if err := d.recoverMissingStandaloneTerminalProjection(ctx, task, attempt); err != nil {
+				return err
+			}
+		} else if task.Status.Execution != nil && (corev1alpha1.TaskExecutionState(attempt.ExecutionState) != task.Status.Execution.State ||
+			task.Status.Execution.Outcome == "" || !task.Status.Phase.IsTerminal()) {
+			if err := d.patchRecoveredNonSucceededTerminalTask(ctx, task, attempt, fence.Epoch); err != nil {
+				return err
+			}
+		}
+		return d.patchRecoveredTerminalEpoch(ctx, task, fence.Epoch)
+	}
+	if err := d.finalizeRecoveredTerminalSession(ctx, task, attempt, fence); err != nil {
+		return err
+	}
+	return d.patchRecoveredTerminalExecution(ctx, task, attempt, fence.Epoch)
+}
+
+func (d *ACPDispatcher) patchRecoveredNonSucceededTerminalTask(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+	epoch int64,
+) error {
+	state := corev1alpha1.TaskExecutionState(attempt.ExecutionState)
+	outcome := corev1alpha1.TaskExecutionOutcome(attempt.ExecutionState)
+	phase := corev1alpha1.TaskPhaseFailed
+	if state == corev1alpha1.TaskExecutionStateCancelled {
+		phase = corev1alpha1.TaskPhaseCancelled
+	}
+	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &corev1alpha1.Task{}
+		if err := d.Client.Get(ctx, key, latest); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if latest.Status.Execution == nil {
+			return nil
+		}
+		reason, message, err := recoveredTerminalExecutionReasonMessage(attempt, latest.Status.Execution)
+		if err != nil {
+			return err
+		}
+		base := latest.DeepCopy()
+		now := nowMeta()
+		latest.Status.Phase = phase
+		latest.Status.Message = message
+		latest.Status.Execution.ControllerEpoch = epoch
+		latest.Status.Execution.State = state
+		latest.Status.Execution.Outcome = outcome
+		latest.Status.Execution.Reason = reason
+		latest.Status.Execution.Message = message
+		latest.Status.Execution.LastTransitionTime = now
+		if latest.Status.Delivery == nil || store.PromptDeliveryState(latest.Status.Delivery.State) != attempt.DeliveryState {
+			latest.Status.Delivery = deliveryStatusFromPromptState(attempt.DeliveryState)
+		}
+		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
+			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
+		})
+	})
+}
+
 func (d *ACPDispatcher) recoverMissingStandaloneTerminalProjection(
 	ctx context.Context,
 	task *corev1alpha1.Task,

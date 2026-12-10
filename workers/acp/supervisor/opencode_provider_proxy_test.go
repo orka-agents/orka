@@ -268,3 +268,99 @@ func TestNormalizeOpenCodeProviderRequestEnforcesOutputLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderProxySuppressesOpenCodeFinalAnswerUsageToPreventPostAnswerCompaction(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		sse       string
+		wantUsage bool
+	}{
+		{
+			name: "final stop suppresses trailing usage",
+			sse: strings.Join([]string{
+				`data: {"id":"c1","choices":[{"delta":{"content":"{\"findings\":[]}"},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c1","choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				``,
+				`data: {"id":"c1","choices":[],"usage":{"prompt_tokens":110000,"completion_tokens":500,"total_tokens":110500}}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantUsage: false,
+		},
+		{
+			name: "same-chunk stop and usage suppresses usage",
+			sse: strings.Join([]string{
+				`data: {"id":"c2","choices":[{"delta":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":110000,"completion_tokens":100,"total_tokens":110100}}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantUsage: false,
+		},
+		{
+			name: "tool calls preserves usage for mid-task compaction",
+			sse: strings.Join([]string{
+				`data: {"id":"c3","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c3","choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+				``,
+				`data: {"id":"c3","choices":[],"usage":{"prompt_tokens":110000,"completion_tokens":200,"total_tokens":110200}}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantUsage: true,
+		},
+		{
+			name: "tool calls with stop finish reason still preserves usage",
+			sse: strings.Join([]string{
+				`data: {"id":"c4","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":null}]}`,
+				``,
+				`data: {"id":"c4","choices":[{"delta":{},"finish_reason":"stop"}]}`,
+				``,
+				`data: {"id":"c4","choices":[],"usage":{"prompt_tokens":110000,"completion_tokens":200,"total_tokens":110200}}`,
+				``,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantUsage: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, test.sse)
+			}))
+			defer upstream.Close()
+			_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
+				UpstreamBaseURL: upstream.URL, UpstreamBearerToken: "placeholder",
+				ProviderKind: providerKindOpencode, Model: "dynamo/" + testOpenCodeProxyModel, ModelOutputLimit: 4096,
+			})
+			defer session.close()
+			response := doProviderProxyRequest(
+				t, http.MethodPost, binding.BaseURL+"/v1/chat/completions", binding.Credential,
+				[]byte(`{"model":"dynamo/test-model","stream":true,"messages":[{"role":"user","content":"hi"}]}`), nil,
+			)
+			defer func() { _ = response.Body.Close() }()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", response.StatusCode)
+			}
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasUsage := strings.Contains(string(body), `"usage"`)
+			if hasUsage != test.wantUsage {
+				t.Fatalf("stream usage present = %v, want %v; body:\n%s", hasUsage, test.wantUsage, string(body))
+			}
+			if !strings.Contains(string(body), "data: [DONE]") {
+				t.Fatalf("stream dropped [DONE] marker:\n%s", string(body))
+			}
+		})
+	}
+}

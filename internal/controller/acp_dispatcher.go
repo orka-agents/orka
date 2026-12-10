@@ -400,7 +400,8 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 				recoveryKind = acpSucceededOperation
 			}
 		case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
-			if corev1alpha1.TaskExecutionState(attempt.ExecutionState) != task.Status.Execution.State || task.Status.Execution.Outcome == "" {
+			if corev1alpha1.TaskExecutionState(attempt.ExecutionState) != task.Status.Execution.State ||
+				task.Status.Execution.Outcome == "" || !task.Status.Phase.IsTerminal() {
 				recoveryKind = terminalStateValue
 			}
 		}
@@ -443,10 +444,7 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 				case acpSucceededOperation:
 					err = d.recoverSucceededTaskProjection(ctx, task, attempt, fence)
 				default:
-					err = d.finalizeRecoveredTerminalSession(ctx, task, attempt, fence)
-					if err == nil {
-						err = d.patchRecoveredTerminalExecution(ctx, task, attempt, fence.Epoch)
-					}
+					err = d.recoverNonSucceededTerminalProjection(ctx, task, attempt, fence)
 				}
 				if err != nil && !errors.Is(err, context.Canceled) {
 					logf.FromContext(ctx).Error(err, "ACP authoritative attempt projection recovery failed", "namespace", task.Namespace, "task", task.Name)

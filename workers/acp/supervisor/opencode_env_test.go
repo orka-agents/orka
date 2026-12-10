@@ -114,8 +114,8 @@ func TestOpenCodeProviderProfileIsImmutableAndGoverned(t *testing.T) {
 				t.Fatalf("OpenCode local discovery/state features are not disabled: %#v", config)
 			}
 			compaction, ok := config["compaction"].(map[string]any)
-			if !ok || compaction["auto"] != false {
-				t.Fatalf("OpenCode auto-compaction is not disabled: %#v", config["compaction"])
+			if !ok || compaction["auto"] != true || compaction["prune"] != true {
+				t.Fatalf("OpenCode auto-compaction and pruning are not enabled: %#v", config["compaction"])
 			}
 			agents := config["agent"].(map[string]any)
 			if agents["title"].(map[string]any)["disable"] != true {

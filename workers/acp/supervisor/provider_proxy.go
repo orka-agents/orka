@@ -1211,14 +1211,27 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		session.markInferenceResponseStarted(promptID, requestClass, time.Now().UTC())
 	}
 	providerproxy.CopyResponseHeaders(w.Header(), response.Header)
+	suppressOpenCodeFinalUsage := p.providerKind == providerKindOpencode && !upstreamFailed && requestClass == providerRequestInference &&
+		streamScanner != nil
+	if suppressOpenCodeFinalUsage {
+		w.Header().Del("Content-Length")
+	}
 	w.WriteHeader(response.StatusCode)
 	flusher, _ := w.(http.Flusher)
 	relayed := &countingWriter{w: w}
 	var destination io.Writer = relayed
-	if streamScanner != nil {
+	if suppressOpenCodeFinalUsage {
+		destination = &openCodeFinalUsageFilterWriter{
+			w:       &deliveredSSEWriter{w: relayed, scanner: streamScanner},
+			flusher: flusher,
+		}
+	} else if streamScanner != nil {
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
+	if filter, ok := destination.(*openCodeFinalUsageFilterWriter); ok && err == nil {
+		err = filter.flush()
+	}
 	streamFailed := func() bool {
 		if streamScanner == nil {
 			return false
@@ -1437,6 +1450,114 @@ func (c *sseTerminalErrorScanner) resetLine() {
 	c.linePrefix = c.linePrefix[:0]
 	c.lineWindow = c.lineWindow[:0]
 	c.compactLen = 0
+}
+
+type openCodeFinalUsageFilterWriter struct {
+	w            io.Writer
+	flusher      http.Flusher
+	buf          []byte
+	finishReason string
+	sawToolCalls bool
+}
+
+func (f *openCodeFinalUsageFilterWriter) Write(p []byte) (int, error) {
+	f.buf = append(f.buf, p...)
+	for {
+		idx := bytes.IndexByte(f.buf, '\n')
+		if idx < 0 {
+			break
+		}
+		line := f.buf[:idx+1]
+		f.buf = f.buf[idx+1:]
+		if err := f.writeLine(line); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (f *openCodeFinalUsageFilterWriter) flush() error {
+	if len(f.buf) == 0 {
+		return nil
+	}
+	line := f.buf
+	f.buf = nil
+	return f.writeLine(line)
+}
+
+func (f *openCodeFinalUsageFilterWriter) writeLine(line []byte) error {
+	out := f.filterSSELine(line)
+	if _, err := f.w.Write(out); err != nil {
+		return fmt.Errorf("%w: %w", providerproxy.ErrDestinationWrite, err)
+	}
+	if f.flusher != nil {
+		f.flusher.Flush()
+	}
+	return nil
+}
+
+func (f *openCodeFinalUsageFilterWriter) filterSSELine(line []byte) []byte {
+	trimmed := bytes.TrimRight(line, "\r\n")
+	payload, ok := bytes.CutPrefix(trimmed, sseDataFieldPrefix)
+	if !ok {
+		return line
+	}
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 || payload[0] != '{' {
+		return line
+	}
+	var chunk map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return line
+	}
+	f.observeChoices(chunk["choices"])
+	if !f.shouldSuppressUsage() {
+		return line
+	}
+	if _, hasUsage := chunk["usage"]; !hasUsage {
+		return line
+	}
+	delete(chunk, "usage")
+	rewritten, err := json.Marshal(chunk)
+	if err != nil {
+		return line
+	}
+	ending := line[len(trimmed):]
+	result := make([]byte, 0, len("data: ")+len(rewritten)+len(ending))
+	result = append(result, "data: "...)
+	result = append(result, rewritten...)
+	result = append(result, ending...)
+	return result
+}
+
+func (f *openCodeFinalUsageFilterWriter) observeChoices(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var choices []struct {
+		FinishReason *string `json:"finish_reason"`
+		Delta        *struct {
+			ToolCalls json.RawMessage `json:"tool_calls"`
+		} `json:"delta"`
+	}
+	if err := json.Unmarshal(raw, &choices); err != nil {
+		return
+	}
+	for _, choice := range choices {
+		if choice.Delta != nil && len(bytes.TrimSpace(choice.Delta.ToolCalls)) > 0 && string(bytes.TrimSpace(choice.Delta.ToolCalls)) != "null" {
+			f.sawToolCalls = true
+		}
+		if choice.FinishReason != nil && strings.TrimSpace(*choice.FinishReason) != "" {
+			f.finishReason = strings.TrimSpace(*choice.FinishReason)
+		}
+	}
+}
+
+func (f *openCodeFinalUsageFilterWriter) shouldSuppressUsage() bool {
+	if f.sawToolCalls || f.finishReason == "" {
+		return false
+	}
+	return f.finishReason != "tool_calls" && f.finishReason != "function_call"
 }
 
 func normalizeProviderRequestBody(providerKind, model, requestPath string, modelOutputLimit int64, body []byte) ([]byte, error) {
