@@ -15,9 +15,9 @@ func TestSplitListSharesTheItems(t *testing.T) {
 			Filename: string(rune('a'+index%26)) + "-artifact", ContentType: "application/octet-stream", Size: int64(index),
 		})
 	}
-	path := listPathOf(response.ProtoReflect().Descriptor())
+	paths := listPathsOf(response.ProtoReflect().Descriptor())
 
-	parts := splitList(response, path)
+	parts := splitList(response, paths)
 	var joined []*storagepb.ArtifactMetadata
 	for _, part := range parts {
 		joined = append(joined, part.(*storagepb.ListArtifactsResponse).Artifacts...)
@@ -27,7 +27,7 @@ func TestSplitListSharesTheItems(t *testing.T) {
 		require.Same(t, response.Artifacts[index], item, "item %d is the response's own", index)
 	}
 
-	allocs := testing.AllocsPerRun(5, func() { _ = splitList(response, path) })
+	allocs := testing.AllocsPerRun(5, func() { _ = splitList(response, paths) })
 	require.Less(t, allocs, 1.5*float64(len(response.Artifacts)),
 		"splitting never copies the items")
 }

@@ -1762,7 +1762,8 @@ artifact-fence cases run only in process.
   the `blob` option, directly or in a message held through singular fields,
   crosses in messages of at most 1 MiB: the first message carries every
   other field and the first part of the blob, and each later message only the
-  next part. The headers `orka-storage-blob-size` and
+  next part. The items of a streamed list may each carry one instead (see
+  "Item blobs" below). The headers `orka-storage-blob-size` and
   `orka-storage-blob-sha256` describe the whole blob, so the receiver refuses
   an oversized blob before reading it. The server calls the provider once,
   after the client ends the stream and the reassembled blob matches its size
@@ -1791,16 +1792,45 @@ artifact-fence cases run only in process.
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
   in the response or, like `GetSession`'s Session messages, in a message the
-  response holds through singular fields. The header
-  `orka-storage-list-count` declares the number of items in all parts; the
+  response holds through singular fields. A response may mark several lists,
+  which cross one after another in field order, so a part may end one list
+  and start the next. The header
+  `orka-storage-list-count` declares the number of items of all its lists in
+  all parts; the
   first message carries every other field and the first part, and each later
   message only the next part, with at least one item, and the singular
   fields that lead to it. A record whose own field is marked, such as
   `SessionRecord`, travels whole in a unary message such as `CreateSession`. The client
-  joins the parts in order and refuses, as `ErrIncompatible`, a stream that
+  joins the parts of each list in order and refuses, as `ErrIncompatible`, a stream that
   carries more or fewer items than it declared or breaks the framing; a
   stream that ends with an error fails the call. A partial list is never
   returned. A list stream keeps its method's call class.
+- **Item blobs.** The items of a streamed list may each carry a blob: the
+  field marked with the `blob` option in the item, directly or in a message
+  the item holds through singular fields. A record may be larger than one
+  message, so its blob crosses with it in parts of at most 1 MiB, as a blob
+  stream's does. The headers then repeat `orka-storage-blob-size` and
+  `orka-storage-blob-sha256` once for each item of every list, in the order
+  the items cross, describing each item's whole blob; the blob of an item
+  whose list's items carry none, like an absent blob, is empty. Items share
+  a message while their blobs fit in 1 MiB together; every item a message
+  carries holds its whole blob except the message's last, which may hold
+  only the start of its blob, and the messages that follow each carry only
+  that item with the next part of its blob until it is whole. The next item
+  starts a new message. Before it reads any item, the client checks every
+  declared size against the largest limit of the response's item blobs, and
+  it checks each item's declared size against its own limit when it arrives,
+  before the rest of its blob: `MaxSealedNativeSessionBytes` for a sealed
+  native session's ciphertext and its own blob limit otherwise. It refuses
+  one over the limit as `TooLargeError`, and refuses, as `ErrIncompatible`, a
+  blob that fails its digest, an item that carries more than it declared, a
+  part out of turn and a stream that ends inside an item's blob. A stream
+  that fails inside one fails the call with its transport error; a list
+  stream is a read, so neither is an unknown outcome. A list stream whose
+  items carry blobs is a bulk call and travels on the client's bulk
+  connection. The framing does not depend on the record type, so a stream of
+  records that each carry an optional opaque payload, such as an export of a
+  dataset's records, crosses the same way.
 - **Unknown fields.** The server refuses a request with a field it does not
   know anywhere in its message tree, including any message of a stream
   (`UNSUPPORTED_FIELD`), so an older server
