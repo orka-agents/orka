@@ -636,7 +636,11 @@ func (g *repositoryMonitorSameHeadGitHub) serveLookup(w http.ResponseWriter, bod
 		_, _ = w.Write([]byte(`{"message":"Bad Gateway"}`))
 		return
 	case "error":
-		_, _ = w.Write([]byte(`{"data":{"nodes":[null]},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node"}]}`))
+		nodes := make([]map[string]any, 0, len(request.Variables.IDs))
+		for _, id := range request.Variables.IDs {
+			nodes = append(nodes, map[string]any{"id": id, "viewerDidAuthor": true})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": nodes}, "errors": []map[string]string{{"type": "INTERNAL", "message": "Something went wrong"}}})
 		return
 	}
 	own := map[string]bool{}
@@ -650,7 +654,7 @@ func (g *repositoryMonitorSameHeadGitHub) serveLookup(w http.ResponseWriter, bod
 			nodes = append(nodes, nil)
 		case g.lookup == "mismatch" && i == 0:
 			nodes = append(nodes, map[string]any{"id": "PRR_other", "viewerDidAuthor": true})
-		case g.lookup == "short" && i == 0:
+		case g.lookup == "short" && i == len(request.Variables.IDs)-1:
 			continue
 		default:
 			nodes = append(nodes, map[string]any{"id": id, "viewerDidAuthor": own[id]})
