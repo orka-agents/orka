@@ -348,20 +348,52 @@ func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int, parity *line
 	if len(after) == 0 {
 		return false
 	}
-	for i := range len(after) {
-		c := after[i]
-		if c == ',' || c == ']' || c == '}' {
+	c := after[0]
+	if c == '`' {
+		if isEnclosedInInlineCode(s, matchStart, afterPos, parity) {
+			return false
+		}
+		return parity.hasBacktickAfter(s, afterPos)
+	}
+	if isAdjacentShellWordChar(c) {
+		return true
+	}
+	if c != ',' && c != ']' && c != '}' {
+		return false
+	}
+	if hasAssignmentAheadInWord(after[1:]) {
+		return false
+	}
+	for i := 1; i < len(after); i++ {
+		ch := after[i]
+		if ch == ',' || ch == ']' || ch == '}' {
 			continue
 		}
-		if c == '`' {
+		if ch == '`' {
 			if isEnclosedInInlineCode(s, matchStart, afterPos+i, parity) {
 				return false
 			}
 			return parity.hasBacktickAfter(s, afterPos+i)
 		}
-		return isAdjacentShellWordChar(c)
+		return isAdjacentShellWordChar(ch)
 	}
 	return false
+}
+
+func hasAssignmentAheadInWord(after string) bool {
+	if len(after) == 0 {
+		return false
+	}
+	end := len(after)
+	if idx := strings.IndexAny(after, "\r\n;"); idx >= 0 {
+		end = idx
+	}
+	line := after[:end]
+	loc := sensitiveAssignmentHeadRe.FindStringIndex(line)
+	if loc == nil {
+		return false
+	}
+	return !strings.ContainsAny(line[:loc[0]], " \t")
 }
 
 func isEnclosedInInlineCode(s string, matchStart, backtickPos int, parity *lineQuoteParity) bool {
@@ -418,7 +450,7 @@ type templateScanFrame struct {
 	prevLabelColon        bool
 	pendingFuncExpr       bool
 	nextBraceExprBody     bool
-	pendingClassExprDepth int
+	pendingClassExprStack []int
 	inIdent               bool
 	afterBreak            bool
 	labelBreak            bool
@@ -616,7 +648,7 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 	case jsKeywordClass:
 		top.pendingFuncExpr = false
 		if !isDecl {
-			top.pendingClassExprDepth = len(top.parenStack) + 1
+			top.pendingClassExprStack = append(top.pendingClassExprStack, len(top.parenStack)+1)
 		}
 	case jsKeywordElse, jsKeywordDo:
 		top.pendingFuncExpr = false
@@ -997,10 +1029,12 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 
 func (s *backtickTemplateScanner) stepExprOpenBrace(top *templateScanFrame) {
 	kind := jsBraceBlock
-	if top.nextBraceExprBody || top.pendingClassExprDepth == len(top.parenStack)+1 {
+	curDepth := len(top.parenStack) + 1
+	hasPendingClass := len(top.pendingClassExprStack) > 0 && top.pendingClassExprStack[len(top.pendingClassExprStack)-1] == curDepth
+	if top.nextBraceExprBody || hasPendingClass {
 		kind = jsBraceExprBody
-		if top.pendingClassExprDepth == len(top.parenStack)+1 {
-			top.pendingClassExprDepth = 0
+		if hasPendingClass {
+			top.pendingClassExprStack = top.pendingClassExprStack[:len(top.pendingClassExprStack)-1]
 		}
 	} else if top.canRegex && top.braceDepth > 0 && !top.afterBlockHead() {
 		kind = jsBraceObject
@@ -1018,8 +1052,8 @@ func (s *backtickTemplateScanner) stepExprCloseBrace(top *templateScanFrame) {
 		kind = top.braceStack[n-1]
 		top.braceStack = top.braceStack[:n-1]
 	}
-	if top.pendingClassExprDepth > len(top.parenStack) {
-		top.pendingClassExprDepth = 0
+	for n := len(top.pendingClassExprStack); n > 0 && top.pendingClassExprStack[n-1] > len(top.parenStack)+1; n = len(top.pendingClassExprStack) {
+		top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
 	}
 	top.braceDepth--
 	canRegex := kind == jsBraceBlock
@@ -1053,8 +1087,8 @@ func (s *backtickTemplateScanner) stepExprCloseParen(top *templateScanFrame) {
 		kind = top.parenStack[n-1]
 		top.parenStack = top.parenStack[:n-1]
 	}
-	if top.pendingClassExprDepth > len(top.parenStack)+1 {
-		top.pendingClassExprDepth = 0
+	for n := len(top.pendingClassExprStack); n > 0 && top.pendingClassExprStack[n-1] > len(top.parenStack)+1; n = len(top.pendingClassExprStack) {
+		top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
 	}
 	isCtrl := kind == jsParenControl || kind == jsParenFor
 	top.resetExprTail(isCtrl)
@@ -1066,8 +1100,10 @@ func (s *backtickTemplateScanner) stepExprCloseParen(top *templateScanFrame) {
 func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex bool, top *templateScanFrame) {
 	keepFuncExpr := c == '*' && top.pendingFuncExpr
 	prevArrow := c == '>' && top.prevToken == '='
-	if c == ';' && top.pendingClassExprDepth == len(top.parenStack)+1 {
-		top.pendingClassExprDepth = 0
+	if c == ';' {
+		for n := len(top.pendingClassExprStack); n > 0 && top.pendingClassExprStack[n-1] == len(top.parenStack)+1; n = len(top.pendingClassExprStack) {
+			top.pendingClassExprStack = top.pendingClassExprStack[:n-1]
+		}
 	}
 	top.resetExprTail(isJSRegexPrefixPunct(c))
 	if c == '+' || c == '-' {
