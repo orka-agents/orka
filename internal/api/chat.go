@@ -1656,8 +1656,7 @@ var (
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bfire[\s-]+and[\s-]+forget\b|` +
-			`\b(?:in\s+the\s+background|asynchronously|async)\b.*\b(?:return|reply|respond|give\s+me)\b.*\b(?:immediately|right\s+away|task\s+(?:name|id))\b|` +
-			`\b(?:start|launch|kick\s+off|run)\b.*\bin\s+the\s+background\b.*\b(?:immediately|right\s+away|without\s+blocking)\b`,
+			`\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|background\s+(?:task|job|build|run)|asynchronously)\b`,
 	)
 )
 
