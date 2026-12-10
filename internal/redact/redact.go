@@ -384,27 +384,44 @@ func isAdjacentShellWordChar(c byte) bool {
 	}
 }
 
+const (
+	jsParenNormal uint8 = iota
+	jsParenControl
+	jsParenFor
+	jsParenFuncExpr
+)
+
+const (
+	jsBraceBlock uint8 = iota
+	jsBraceObject
+	jsBraceExprBody
+)
+
 type templateScanFrame struct {
-	expr             bool
-	braceDepth       int
-	canRegex         bool
-	parenStack       []bool
-	braceStack       []bool
-	prevIdent        string
-	prevToken        byte
-	prevArrow        bool
-	forAwait         bool
-	dotCount         int
-	afterPropDot     bool
-	isPropIdent      bool
-	pendingIncDec    byte
-	incDecWasPostfix bool
-	atStmtStart      bool
-	identAtStmtStart bool
-	prevLabelColon   bool
-	inIdent          bool
-	afterBreak       bool
-	labelBreak       bool
+	expr                  bool
+	braceDepth            int
+	canRegex              bool
+	parenStack            []uint8
+	braceStack            []uint8
+	prevIdent             string
+	prevToken             byte
+	prevArrow             bool
+	forAwait              bool
+	dotCount              int
+	afterPropDot          bool
+	isPropIdent           bool
+	pendingIncDec         byte
+	incDecWasPostfix      bool
+	atStmtStart           bool
+	identAtStmtStart      bool
+	asyncAtStmtStart      bool
+	prevLabelColon        bool
+	pendingFuncExpr       bool
+	nextBraceExprBody     bool
+	pendingClassExprDepth int
+	inIdent               bool
+	afterBreak            bool
+	labelBreak            bool
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
@@ -499,20 +516,8 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 				s.stack = s.stack[:len(s.stack)-1]
 				if len(s.stack) > 0 && s.stack[len(s.stack)-1].expr {
 					parent := &s.stack[len(s.stack)-1]
-					parent.canRegex = false
-					parent.prevIdent = ""
-					parent.prevToken = 0
-					parent.prevArrow = false
-					parent.forAwait = false
-					parent.dotCount = 0
-					parent.afterPropDot = false
-					parent.isPropIdent = false
-					parent.pendingIncDec = 0
+					parent.resetExprTail(false)
 					parent.atStmtStart = false
-					parent.identAtStmtStart = false
-					parent.prevLabelColon = false
-					parent.afterBreak = false
-					parent.labelBreak = false
 				}
 			}
 			continue
@@ -541,6 +546,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.isPropIdent = top.afterPropDot
 			top.afterPropDot = false
 			top.pendingIncDec = 0
+			top.nextBraceExprBody = false
 			top.identAtStmtStart = !top.isPropIdent && top.atStmtStart
 			top.atStmtStart = false
 			top.prevLabelColon = false
@@ -550,6 +556,8 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.inIdent = true
 			if top.isPropIdent {
 				top.forAwait = false
+				top.asyncAtStmtStart = false
+				top.pendingFuncExpr = false
 				top.labelBreak = false
 				top.afterBreak = false
 				top.prevIdent = ""
@@ -564,7 +572,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 			top.prevIdent += string(c)
 		}
 		if !top.isPropIdent {
-			top.canRegex = isJSRegexPrefixKeyword(top.prevIdent)
+			top.canRegex = isJSRegexPrefixKeyword(top.prevIdent, top.inForHeader())
 		}
 		return
 	}
@@ -592,14 +600,29 @@ func (s *backtickTemplateScanner) finishExprIdent(top *templateScanFrame) {
 		top.isPropIdent = false
 		top.prevIdent = ""
 		top.forAwait = false
+		top.asyncAtStmtStart = false
+		top.pendingFuncExpr = false
 		top.afterBreak = false
 		top.identAtStmtStart = false
 		return
 	}
 	top.forAwait = top.forAwait && top.prevIdent == jsKeywordAwait
 	top.afterBreak = top.prevIdent == jsKeywordBreak || top.prevIdent == jsKeywordContinue
-	if top.inBlock() && (top.prevIdent == jsKeywordElse || top.prevIdent == jsKeywordDo) {
-		top.atStmtStart = true
+	isDecl := top.identAtStmtStart || top.asyncAtStmtStart
+	top.asyncAtStmtStart = top.prevIdent == jsKeywordAsync && top.identAtStmtStart
+	switch top.prevIdent {
+	case jsKeywordFunction:
+		top.pendingFuncExpr = !isDecl
+	case jsKeywordClass:
+		top.pendingFuncExpr = false
+		if !isDecl {
+			top.pendingClassExprDepth = len(top.parenStack) + 1
+		}
+	case jsKeywordElse, jsKeywordDo:
+		top.pendingFuncExpr = false
+		if top.inBlock() {
+			top.atStmtStart = true
+		}
 	}
 }
 
@@ -853,38 +876,44 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	}
 	if top.canRegex && c != '\r' && c != '\n' {
 		s.inRegex = true
-		top.canRegex = false
-		top.prevIdent = ""
-		top.prevToken = 0
-		top.prevArrow = false
-		top.forAwait = false
-		top.afterPropDot = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
+		top.resetExprTail(false)
 		top.atStmtStart = false
 		top.inIdent = false
-		top.afterBreak = false
-		top.labelBreak = false
 		s.stepExprRegexByte(c, top)
 		return true
 	}
-	top.canRegex = true
-	top.prevIdent = ""
+	top.resetExprTail(true)
 	top.prevToken = '/'
-	top.prevArrow = false
-	top.forAwait = false
-	top.afterPropDot = false
-	top.identAtStmtStart = false
-	top.prevLabelColon = false
 	top.atStmtStart = false
 	top.inIdent = false
-	top.afterBreak = false
-	top.labelBreak = false
 	return false
 }
 
+func (f *templateScanFrame) resetExprTail(canRegex bool) {
+	f.canRegex = canRegex
+	f.prevIdent = ""
+	f.prevToken = 0
+	f.prevArrow = false
+	f.forAwait = false
+	f.dotCount = 0
+	f.afterPropDot = false
+	f.isPropIdent = false
+	f.pendingIncDec = 0
+	f.identAtStmtStart = false
+	f.asyncAtStmtStart = false
+	f.prevLabelColon = false
+	f.pendingFuncExpr = false
+	f.nextBraceExprBody = false
+	f.afterBreak = false
+	f.labelBreak = false
+}
+
 func (f *templateScanFrame) inBlock() bool {
-	return len(f.braceStack) > 0 && !f.braceStack[len(f.braceStack)-1]
+	return len(f.braceStack) > 0 && f.braceStack[len(f.braceStack)-1] != jsBraceObject
+}
+
+func (f *templateScanFrame) inForHeader() bool {
+	return len(f.parenStack) > 0 && f.parenStack[len(f.parenStack)-1] == jsParenFor
 }
 
 func (f *templateScanFrame) afterBlockHead() bool {
@@ -907,24 +936,15 @@ func (f *templateScanFrame) afterBlockHead() bool {
 
 func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
 	if c == '.' {
-		top.prevIdent = ""
+		dotCount := top.dotCount + 1
+		top.resetExprTail(dotCount == 3)
 		top.prevToken = '.'
-		top.prevArrow = false
-		top.forAwait = false
-		top.pendingIncDec = 0
 		top.atStmtStart = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
-		top.dotCount++
-		if top.dotCount == 3 {
-			top.canRegex = true
+		if dotCount == 3 {
 			top.dotCount = 0
-			top.afterPropDot = false
 		} else {
-			top.canRegex = false
-			top.afterPropDot = top.dotCount == 1
+			top.dotCount = dotCount
+			top.afterPropDot = dotCount == 1
 		}
 		return
 	}
@@ -936,136 +956,126 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 	}
 	top.afterPropDot = false
 	if (c == '+' || c == '-') && top.pendingIncDec == c {
-		top.pendingIncDec = 0
-		top.canRegex = !top.incDecWasPostfix
-		top.prevIdent = ""
-		top.prevToken = 0
-		top.prevArrow = false
-		top.forAwait = false
+		wasPostfix := top.incDecWasPostfix
+		top.resetExprTail(!wasPostfix)
 		top.atStmtStart = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
 		return
 	}
 	prevCanRegex := top.canRegex
 	top.pendingIncDec = 0
 	switch c {
 	case '{':
-		isObjExpr := top.canRegex && top.braceDepth > 0 && !top.afterBlockHead()
-		top.braceStack = append(top.braceStack, isObjExpr)
-		top.braceDepth++
-		top.canRegex = true
-		top.prevIdent = ""
-		top.prevToken = '{'
-		top.prevArrow = false
-		top.forAwait = false
-		top.atStmtStart = !isObjExpr
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
+		s.stepExprOpenBrace(top)
 	case '}':
-		isObjExpr := false
-		if n := len(top.braceStack); n > 0 {
-			isObjExpr = top.braceStack[n-1]
-			top.braceStack = top.braceStack[:n-1]
-		}
-		top.braceDepth--
-		top.canRegex = !isObjExpr
-		top.prevIdent = ""
-		top.prevToken = '}'
-		top.prevArrow = false
-		top.forAwait = false
-		top.atStmtStart = !isObjExpr && top.inBlock()
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
-		if top.braceDepth == 0 {
-			s.stack = s.stack[:len(s.stack)-1]
-		}
+		s.stepExprCloseBrace(top)
 	case '(':
-		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
-		top.canRegex = true
-		top.prevIdent = ""
-		top.prevToken = '('
-		top.prevArrow = false
-		top.forAwait = false
-		top.atStmtStart = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
+		s.stepExprOpenParen(top)
 	case ')':
-		isCtrl := false
-		if n := len(top.parenStack); n > 0 {
-			isCtrl = top.parenStack[n-1]
-			top.parenStack = top.parenStack[:n-1]
-		}
-		top.canRegex = isCtrl
-		top.prevIdent = ""
-		top.prevToken = ')'
-		top.prevArrow = false
-		top.forAwait = false
-		top.atStmtStart = isCtrl && top.inBlock()
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
+		s.stepExprCloseParen(top)
 	case '`':
-		top.canRegex = false
-		top.prevIdent = ""
+		top.resetExprTail(false)
 		top.prevToken = '`'
-		top.prevArrow = false
-		top.forAwait = false
 		top.atStmtStart = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
 		s.stack = append(s.stack, templateScanFrame{expr: false})
 	case '"', '\'':
-		top.canRegex = false
-		top.prevIdent = ""
+		top.resetExprTail(false)
 		top.prevToken = c
-		top.prevArrow = false
-		top.forAwait = false
 		top.atStmtStart = false
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
 		s.quote = c
 	case ':':
 		isLabel := top.inBlock() && top.identAtStmtStart
+		top.resetExprTail(true)
 		top.prevLabelColon = isLabel
 		top.atStmtStart = isLabel
-		top.identAtStmtStart = false
-		top.prevIdent = ""
 		top.prevToken = ':'
-		top.prevArrow = false
-		top.forAwait = false
-		top.afterBreak = false
-		top.labelBreak = false
-		top.canRegex = true
 	default:
-		if c == '+' || c == '-' {
-			top.pendingIncDec = c
-			top.incDecWasPostfix = !prevCanRegex
-		}
-		top.prevArrow = c == '>' && top.prevToken == '='
-		top.prevIdent = ""
-		top.prevToken = c
-		top.forAwait = false
-		top.atStmtStart = c == ';' && top.inBlock()
-		top.identAtStmtStart = false
-		top.prevLabelColon = false
-		top.afterBreak = false
-		top.labelBreak = false
-		top.canRegex = isJSRegexPrefixPunct(c)
+		s.stepExprDefaultToken(c, prevCanRegex, top)
 	}
+}
+
+func (s *backtickTemplateScanner) stepExprOpenBrace(top *templateScanFrame) {
+	kind := jsBraceBlock
+	if top.nextBraceExprBody || top.pendingClassExprDepth == len(top.parenStack)+1 {
+		kind = jsBraceExprBody
+		if top.pendingClassExprDepth == len(top.parenStack)+1 {
+			top.pendingClassExprDepth = 0
+		}
+	} else if top.canRegex && top.braceDepth > 0 && !top.afterBlockHead() {
+		kind = jsBraceObject
+	}
+	top.braceStack = append(top.braceStack, kind)
+	top.braceDepth++
+	top.resetExprTail(true)
+	top.prevToken = '{'
+	top.atStmtStart = kind != jsBraceObject
+}
+
+func (s *backtickTemplateScanner) stepExprCloseBrace(top *templateScanFrame) {
+	kind := jsBraceBlock
+	if n := len(top.braceStack); n > 0 {
+		kind = top.braceStack[n-1]
+		top.braceStack = top.braceStack[:n-1]
+	}
+	if top.pendingClassExprDepth > len(top.parenStack) {
+		top.pendingClassExprDepth = 0
+	}
+	top.braceDepth--
+	canRegex := kind == jsBraceBlock
+	top.resetExprTail(canRegex)
+	top.prevToken = '}'
+	top.atStmtStart = canRegex && top.inBlock()
+	if top.braceDepth == 0 {
+		s.stack = s.stack[:len(s.stack)-1]
+	}
+}
+
+func (s *backtickTemplateScanner) stepExprOpenParen(top *templateScanFrame) {
+	kind := jsParenNormal
+	switch {
+	case top.pendingFuncExpr:
+		kind = jsParenFuncExpr
+	case top.prevIdent == jsKeywordFor || top.forAwait:
+		kind = jsParenFor
+	case isJSControlHeaderKeyword(top.prevIdent):
+		kind = jsParenControl
+	}
+	top.parenStack = append(top.parenStack, kind)
+	top.resetExprTail(true)
+	top.prevToken = '('
+	top.atStmtStart = false
+}
+
+func (s *backtickTemplateScanner) stepExprCloseParen(top *templateScanFrame) {
+	kind := jsParenNormal
+	if n := len(top.parenStack); n > 0 {
+		kind = top.parenStack[n-1]
+		top.parenStack = top.parenStack[:n-1]
+	}
+	if top.pendingClassExprDepth > len(top.parenStack)+1 {
+		top.pendingClassExprDepth = 0
+	}
+	isCtrl := kind == jsParenControl || kind == jsParenFor
+	top.resetExprTail(isCtrl)
+	top.prevToken = ')'
+	top.nextBraceExprBody = kind == jsParenFuncExpr
+	top.atStmtStart = isCtrl && top.inBlock()
+}
+
+func (s *backtickTemplateScanner) stepExprDefaultToken(c byte, prevCanRegex bool, top *templateScanFrame) {
+	keepFuncExpr := c == '*' && top.pendingFuncExpr
+	prevArrow := c == '>' && top.prevToken == '='
+	if c == ';' && top.pendingClassExprDepth == len(top.parenStack)+1 {
+		top.pendingClassExprDepth = 0
+	}
+	top.resetExprTail(isJSRegexPrefixPunct(c))
+	if c == '+' || c == '-' {
+		top.pendingIncDec = c
+		top.incDecWasPostfix = !prevCanRegex
+	}
+	top.pendingFuncExpr = keepFuncExpr
+	top.prevArrow = prevArrow
+	top.prevToken = c
+	top.atStmtStart = c == ';' && top.inBlock()
 }
 
 func isJSRegexPrefixPunct(c byte) bool {
@@ -1079,17 +1089,22 @@ func isJSRegexPrefixPunct(c byte) bool {
 
 const (
 	jsKeywordAwait    = "await"
+	jsKeywordAsync    = "async"
 	jsKeywordFor      = "for"
 	jsKeywordBreak    = "break"
 	jsKeywordContinue = "continue"
 	jsKeywordElse     = "else"
 	jsKeywordDo       = "do"
+	jsKeywordFunction = "function"
+	jsKeywordClass    = "class"
 )
 
-func isJSRegexPrefixKeyword(ident string) bool {
+func isJSRegexPrefixKeyword(ident string, inForHeader bool) bool {
 	switch ident {
-	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, jsKeywordElse, jsKeywordDo, "debugger":
+	case "return", "case", "throw", "in", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, jsKeywordElse, jsKeywordDo, "debugger":
 		return true
+	case "of":
+		return inForHeader
 	default:
 		return false
 	}
