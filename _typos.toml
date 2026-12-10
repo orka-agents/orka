@@ -1,3 +1,6 @@
+[files]
+extend-exclude = ["website/static/bot/v1/panel-*.svg"]
+
 [default.extend-words]
 fnd = "fnd"
 AKS = "AKS"

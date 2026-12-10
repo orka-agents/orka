@@ -45,6 +45,7 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.metricsPort` | `8081` | Metrics endpoint port |
 | `controller.healthPort` | `8082` | Health probe port |
 | `controller.logLevel` | `info` | Log level (debug/info/warn/error) |
+| `controller.repositoryMonitorCommentAssetBaseURL` | `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). `""` shows text labels instead |
 | `controller.dashboard.enabled` | `false` | Serve the [web dashboard](../guides/ui.md) on the API port. |
 | `controller.connectors.enabled` / `controller.connectors.callbackBaseUrl` | `false` / `""` | Enable per-person [connectors](../guides/connectors.md), and the public https origin the OAuth provider redirects back to. |
 | `controller.githubSignIn.enabled` / `.allowedOrgs` / `.allowedTeams` / `.createHosts` | `false` / `[]` / `[]` / `true` | Sign people in with GitHub (`orka login`) through the agent-host GitHub App. Only active members of the allowed orgs or teams sign in, and each sign-in links their account and, with `createHosts`, starts their agent host. Needs `controller.agentHosts.github`. |
@@ -547,6 +548,7 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--claim-namespace-mode` | `true` | Label an unlabeled watched namespace with the controller's mode on first start. Set `false` to require an operator-applied label. |
 | `--enforce-namespace-isolation` | `false` | Restrict users to their ServiceAccount's namespace |
 | `--max-tasks-per-namespace` | `0` | Max admitted tasks per namespace (0 = unlimited, at most 4096). A Pending task waiting for a slot does not count. |
+| `--repository-monitor-comment-asset-base-url` | `ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL` env, even when empty, or `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). An empty or invalid value shows text labels instead |
 | `--acp-permission-timeout` | `ORKA_ACP_PERMISSION_TIMEOUT` env or `0` | How long built-in runtimes wait for the answer to a permission request, between `1m` and `1h`. Bounds how long a Task's requester has to decide a [held permission request](../guides/human-approval-v2.md#permission-requests-from-built-in-runtimes). `0` keeps the runtime default of 5m |
 | `--acp-workspace-dispatch-enabled` | `ORKA_ACP_WORKSPACE_DISPATCH_ENABLED` env or `false` | Admit workspace-provider-backed ACP RuntimeSession dispatch; when false, workspace-backed agent Tasks fail closed |
 | `--acp-workspace-default-suspend-after-detach` | `0` | Warm-detach window frozen into each new session-reused Substrate workspace whose profile sets none; `0` (the default) disables the controller default, while class annotations still apply (ADR 0057) |

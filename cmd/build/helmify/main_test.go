@@ -1666,3 +1666,29 @@ func TestStaticChartAuthRolloutNoncesTargetOnlyCredentialConsumers(t *testing.T)
 		}
 	}
 }
+
+func TestStaticChartRepositoryMonitorCommentAssetBaseURL(t *testing.T) {
+	t.Parallel()
+	const flag = "--repository-monitor-comment-asset-base-url="
+	const key = "controller.repositoryMonitorCommentAssetBaseURL"
+	const spaced = "https://assets.example.com/orka bot #v1"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", nil, `- "` + flag + `https://orka-agents.github.io/orka/bot/v1"` + "\n"},
+		{"text labels", []string{"--set-string", key + "="}, `- "` + flag + `"` + "\n"},
+		{"quoted", []string{"--set-string", key + "=" + spaced}, `- "` + flag + spaced + `"` + "\n"},
+		{"controller default", []string{"--set", key + "=null"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rendered := requireHelmRender(t, append([]string{"--show-only", "templates/deployment.yaml"}, tt.args...)...)
+			count := strings.Count(rendered, flag)
+			if tt.want == "" && count != 0 || tt.want != "" && (count != 1 || !strings.Contains(rendered, tt.want)) {
+				t.Fatalf("rendered controller must carry %q exactly once (count %d)", tt.want, count)
+			}
+		})
+	}
+}

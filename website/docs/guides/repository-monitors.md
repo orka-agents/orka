@@ -327,7 +327,13 @@ Valid review verdicts are:
 
 Orka decides between `passed` and `needs_changes` itself, from the open findings: any open finding at `spec.review.blockingPriority` (default `P1`) or above means `needs_changes`, whatever the reviewer's own verdict. When the two differ, the summary says so. The reviewer's `needs_human`, `security_sensitive`, and `skipped` verdicts stand. The threshold is applied when a review is recorded, so changing `blockingPriority` affects reviews from then on; push a commit or send a `review` command to re-evaluate a pull request that was already reviewed.
 
-Comments show states and priorities as bold text labels, such as **Changes requested** or `P1`. To show image badges instead, set `ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL` on the controller to a public `https` address that serves `badge-<name>.svg` files; GitHub fetches comment images anonymously through its image proxy. An address with credentials, a query, or a fragment is ignored, and the labels stay as text.
+### Comment images
+
+Review and issue comments show states and priorities as small image badges. While Orka is working on an issue or waiting on someone, its status comment also opens with a status panel in light and dark versions, linked to this documentation. Once Orka has opened a pull request for the issue, the Pull request and Merge stages of the status track link to it. The images are SVG files published with this documentation under `https://orka-agents.github.io/orka/bot/v1/`, and the controller links to them by default. GitHub fetches comment images anonymously through its image proxy, so any other host must be public. On GitHub Enterprise Server or a network that can't reach `orka-agents.github.io`, host your own copy or turn images off.
+
+To serve your own copy, publish the files in `website/static/bot/v1/` at a public `https` address and set the Helm value `controller.repositoryMonitorCommentAssetBaseURL` to it. Without Helm, use the controller flag `--repository-monitor-comment-asset-base-url` or the `ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL` environment variable; the flag takes precedence.
+
+To turn images off, set the value to an empty string, for example `--set-string controller.repositoryMonitorCommentAssetBaseURL=`. Comments then show text labels such as **Changes requested** and `P1`, and no status panel. An address that isn't plain `https`, or that has credentials, a query or a fragment, also falls back to text labels.
 
 ### Follow-up reviews
 

@@ -13,6 +13,10 @@ import (
 )
 
 const (
+	RepositoryMonitorDefaultCommentAssetBaseURL = "https://orka-agents.github.io/orka/bot/v1"
+	repositoryMonitorCommentHomeURL             = "https://orka-agents.github.io/orka/"
+	repositoryMonitorIssueActionPRCreated       = "github_pr_created"
+
 	repositoryMonitorBadgeWorking   = "working"
 	repositoryMonitorBadgeInReview  = "in-review"
 	repositoryMonitorBadgeDone      = "done"
@@ -26,6 +30,12 @@ const (
 	repositoryMonitorBadgePassed    = "passed"
 	repositoryMonitorBadgeChanges   = "changes-requested"
 	repositoryMonitorBadgeSecurity  = "security-sensitive"
+	repositoryMonitorPanelLive      = "live"
+	repositoryMonitorPanelQueued    = "queued"
+	repositoryMonitorPanelWaiting   = "waiting"
+	repositoryMonitorPanelPaused    = "paused"
+	repositoryMonitorPanelNeedsYou  = "needs-you"
+	repositoryMonitorPanelFailed    = "failed"
 	repositoryMonitorSkipNeedsHuman = "needs_human"
 	repositoryMonitorSkipDecompose  = "implementation_plan_requires_decomposition"
 )
@@ -35,6 +45,15 @@ var repositoryMonitorVerdictBadges = map[string]string{
 	repositoryMonitorReviewVerdictNeedsChanges:      repositoryMonitorBadgeChanges,
 	repositoryMonitorReviewVerdictNeedsHuman:        repositoryMonitorBadgeNeedsYou,
 	repositoryMonitorReviewVerdictSecuritySensitive: repositoryMonitorBadgeSecurity,
+}
+
+var repositoryMonitorPanelAlts = map[string]string{
+	repositoryMonitorPanelLive:     "Orka is working",
+	repositoryMonitorPanelQueued:   "Orka has this queued",
+	repositoryMonitorPanelWaiting:  "Orka is waiting",
+	repositoryMonitorPanelPaused:   "Orka is paused",
+	repositoryMonitorPanelNeedsYou: "Orka needs you",
+	repositoryMonitorPanelFailed:   "Orka failed",
 }
 
 var (
@@ -73,6 +92,48 @@ func (a repositoryMonitorCommentArt) image(name, label string) string {
 
 func (a repositoryMonitorCommentArt) badge(name string) string {
 	return a.image(name, repositoryMonitorHumanize(name))
+}
+
+func (a repositoryMonitorCommentArt) panel(name string) string {
+	alt := repositoryMonitorPanelAlts[name]
+	if a.baseURL == "" || alt == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<a href="%s"><picture><source media="(prefers-color-scheme: dark)" srcset="%s/panel-%s-dark.svg"><img alt="%s" width="760" src="%s/panel-%s-light.svg"></picture></a>`, repositoryMonitorCommentHomeURL, a.baseURL, name, alt, a.baseURL, name)
+}
+
+func (a repositoryMonitorCommentArt) linkedBadge(name, href string) string {
+	switch {
+	case href == "":
+		return a.badge(name)
+	case a.baseURL == "":
+		return "[" + a.badge(name) + "](" + href + ")"
+	default:
+		return `<a href="` + href + `">` + a.badge(name) + "</a>"
+	}
+}
+
+func repositoryMonitorWebHost(apiBaseURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(apiBaseURL))
+	if err != nil || parsed.Scheme != urlSchemeHTTPS || parsed.Host == "" || strings.EqualFold(parsed.Host, "api.github.com") || !strings.HasPrefix(parsed.Path, "/api/") {
+		return "github.com"
+	}
+	return parsed.Host
+}
+
+func repositoryMonitorPullRequestLink(raw, webHost, owner, repository string, number int64) string {
+	if number <= 0 || owner == "" || repository == "" || strings.ContainsAny(raw, "\"'<>()[]`\\ \t\r\n") {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != urlSchemeHTTPS || !strings.EqualFold(parsed.Host, webHost) || parsed.User != nil ||
+		parsed.RawPath != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return ""
+	}
+	if !strings.EqualFold(parsed.Path, fmt.Sprintf("/%s/%s/pull/%d", owner, repository, number)) {
+		return ""
+	}
+	return parsed.String()
 }
 
 func (a repositoryMonitorCommentArt) priority(priority string) string {
@@ -145,7 +206,13 @@ func repositoryMonitorIssueTrack(done int, current string) []string {
 	return track
 }
 
-func repositoryMonitorIssueStage(item *store.MonitorItem, actionKind string) (string, []string) {
+type repositoryMonitorIssueStage struct {
+	headline string
+	panel    string
+	track    []string
+}
+
+func repositoryMonitorIssueStageFor(item *store.MonitorItem, actionKind string) repositoryMonitorIssueStage {
 	stage := 0
 	switch actionKind {
 	case repositoryMonitorIssueActionImplementation:
@@ -153,39 +220,44 @@ func repositoryMonitorIssueStage(item *store.MonitorItem, actionKind string) (st
 	case repositoryMonitorIssueActionMutateToPR:
 		stage = 2
 	}
+	tracked := func(headline, panel string, done int, current string) repositoryMonitorIssueStage {
+		return repositoryMonitorIssueStage{headline: headline, panel: panel, track: repositoryMonitorIssueTrack(done, current)}
+	}
 	switch phase := firstNonEmptyString(strings.TrimSpace(item.WorkflowPhase), repositoryMonitorIssuePhaseDiscovered); phase {
 	case repositoryMonitorIssuePhasePlanQueued:
-		return "Plan queued", repositoryMonitorIssueTrack(0, repositoryMonitorBadgeQueued)
+		return tracked("Plan queued", repositoryMonitorPanelQueued, 0, repositoryMonitorBadgeQueued)
 	case repositoryMonitorIssuePhasePlanning:
-		return "Orka is planning this issue", repositoryMonitorIssueTrack(0, repositoryMonitorBadgeWorking)
+		return tracked("Orka is planning this issue", repositoryMonitorPanelLive, 0, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePlanReady, repositoryMonitorIssuePhasePlanned:
-		return "Plan ready", repositoryMonitorIssueTrack(1, "")
+		return tracked("Plan ready", repositoryMonitorPanelWaiting, 1, "")
 	case repositoryMonitorWorkActionStatusQueued, repositoryMonitorIssuePhaseImplementationQueued:
-		return "Implementation queued", repositoryMonitorIssueTrack(1, repositoryMonitorBadgeQueued)
+		return tracked("Implementation queued", repositoryMonitorPanelQueued, 1, repositoryMonitorBadgeQueued)
 	case repositoryMonitorIssuePhaseImplementing:
-		return "Orka is implementing this issue", repositoryMonitorIssueTrack(1, repositoryMonitorBadgeWorking)
+		return tracked("Orka is implementing this issue", repositoryMonitorPanelLive, 1, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePatchReady, repositoryMonitorIssuePhaseMutationQueued, repositoryMonitorIssuePhaseMutatingToPR:
-		return "Orka is opening a pull request", repositoryMonitorIssueTrack(2, repositoryMonitorBadgeWorking)
+		return tracked("Orka is opening a pull request", repositoryMonitorPanelLive, 2, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePROpened:
-		return "Pull request opened", repositoryMonitorIssueTrack(2, repositoryMonitorBadgeInReview)
+		return tracked("Pull request opened", "", 2, repositoryMonitorBadgeInReview)
 	case repositoryMonitorIssuePhaseComplete:
-		return "Done", repositoryMonitorIssueTrack(4, "")
+		return tracked("Done", "", 4, "")
 	case repositoryMonitorIssuePhasePaused:
-		return "Paused", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgePaused)
+		return tracked("Paused", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
 	case repositoryMonitorIssuePhaseBlocked:
 		switch strings.TrimSpace(item.SkipReason) {
 		case repositoryMonitorReviewVerdictFailed:
-			return "This run failed", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeFailed)
+			return tracked("This run failed", repositoryMonitorPanelFailed, stage, repositoryMonitorBadgeFailed)
 		case repositoryMonitorIssueSkipStoppedByCommand:
-			return "Stopped by a maintainer", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgePaused)
+			return tracked("Stopped by a maintainer", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
 		case repositoryMonitorSkipDecompose:
-			return "Needs you: this plan is too big for one change", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeNeedsYou)
+			return tracked("Needs you: this plan is too big for one change", repositoryMonitorPanelNeedsYou, stage, repositoryMonitorBadgeNeedsYou)
 		}
-		return "Needs you", repositoryMonitorIssueTrack(stage, repositoryMonitorBadgeNeedsYou)
+		return tracked("Needs you", repositoryMonitorPanelNeedsYou, stage, repositoryMonitorBadgeNeedsYou)
+	case repositoryMonitorIssuePhaseTriageQueued, repositoryMonitorIssuePhaseResearchQueued:
+		return repositoryMonitorIssueStage{headline: repositoryMonitorHumanize(phase), panel: repositoryMonitorPanelQueued}
 	case repositoryMonitorIssuePhaseTriaging, repositoryMonitorIssuePhaseResearching:
-		return "Orka is " + phase + " this issue", nil
+		return repositoryMonitorIssueStage{headline: "Orka is " + phase + " this issue", panel: repositoryMonitorPanelLive}
 	default:
-		return repositoryMonitorHumanize(sanitizeRepositoryMonitorPublicCommentText(repositoryMonitorOneLine(phase))), nil
+		return repositoryMonitorIssueStage{headline: repositoryMonitorHumanize(sanitizeRepositoryMonitorPublicCommentText(repositoryMonitorOneLine(phase)))}
 	}
 }
 

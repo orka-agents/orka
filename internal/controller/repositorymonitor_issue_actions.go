@@ -1982,7 +1982,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		MonitorName:       monitor.Name,
 		Kind:              repositoryMonitorIssueKind,
 		Number:            item.Number,
-		ActionKind:        "github_pr_created",
+		ActionKind:        repositoryMonitorIssueActionPRCreated,
 		SnapshotDigest:    item.SnapshotDigest,
 		TaskName:          task.Name,
 		CommandEventID:    record.CommandEventID,
@@ -2675,7 +2675,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record)
+	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record, r.repositoryMonitorLinkedPullRequestURL(ctx, monitor, item, owner, repository))
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
@@ -2876,19 +2876,50 @@ func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComm
 	return true, nil
 }
 
-func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord) string {
+func (r *RepositoryMonitorReconciler) repositoryMonitorLinkedPullRequestURL(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, owner, repository string) string {
+	if r.Store == nil || item.LinkedPRNumber <= 0 {
+		return ""
+	}
+	records, _, err := r.Store.ListActionRecords(ctx, store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, ActionKind: repositoryMonitorIssueActionPRCreated, Limit: 25})
+	if err != nil {
+		return ""
+	}
+	webHost := repositoryMonitorWebHost(r.GitHubAPIBaseURL)
+	for _, record := range records {
+		var payload struct {
+			URL string `json:"pullRequestURL"`
+		}
+		if json.Unmarshal([]byte(record.PayloadJSON), &payload) != nil {
+			continue
+		}
+		if link := repositoryMonitorPullRequestLink(payload.URL, webHost, owner, repository, item.LinkedPRNumber); link != "" {
+			return link
+		}
+	}
+	return ""
+}
+
+func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord, pullRequestURL string) string {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(record.PayloadJSON), &payload)
 	summary := sanitizeRepositoryMonitorPublicCommentText(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary))
 	if summary == "" {
 		summary = "No summary provided."
 	}
-	headline, track := repositoryMonitorIssueStage(item, record.ActionKind)
-	sections := []string{repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number), "## " + headline}
-	if len(track) > 0 {
-		cells := make([]string, len(track))
-		for i, name := range track {
-			cells[i] = art.badge(name)
+	stage := repositoryMonitorIssueStageFor(item, record.ActionKind)
+	sections := []string{repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number)}
+	if panel := art.panel(stage.panel); panel != "" {
+		sections = append(sections, panel)
+	}
+	sections = append(sections, "## "+stage.headline)
+	if len(stage.track) > 0 {
+		cells := make([]string, len(stage.track))
+		for i, name := range stage.track {
+			if i >= 2 {
+				cells[i] = art.linkedBadge(name, pullRequestURL)
+			} else {
+				cells[i] = art.badge(name)
+			}
 		}
 		sections = append(sections, "| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
 	}

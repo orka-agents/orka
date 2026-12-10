@@ -7017,7 +7017,7 @@ func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
 	}
 	record := &store.ActionRecord{PayloadJSON: `{"schemaVersion":"orka.issueResearch.v1","problemStatement":"CI lacks performance regression coverage for the proxy hot path.","needsHuman":true}`}
 	item := &store.MonitorItem{MonitorName: "m", Number: 354, WorkflowPhase: "blocked", SkipReason: "needs_human"}
-	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record)
+	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, "")
 	if !strings.Contains(body, "CI lacks performance regression coverage") {
 		t.Fatalf("research problem statement missing from status comment: %q", body)
 	}
