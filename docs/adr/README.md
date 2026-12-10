@@ -140,6 +140,16 @@ and serving the Agent Host Protocol from Orka itself.
 | [0036](0036-agent-hosts-from-connections.md) | Provision agent hosts from GitHub Connections | Proposed |
 | [0037](0037-github-sign-in.md) | Sign people in with GitHub | Proposed |
 
+### Environments for agent Tasks
+
+Side resources, such as a Kubernetes API, a database or a VM, that an agent Task claims for
+a bounded time from out-of-tree providers: requisition, admission, leases, credential
+delivery, isolation and teardown.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0085](0085-agent-environments.md) | Give agent Tasks leased, isolated environments from out-of-tree providers | Proposed |
+
 ### Repository monitors
 
 How monitors review and repair pull requests.
