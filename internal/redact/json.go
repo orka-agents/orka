@@ -366,8 +366,10 @@ func isJSONURLOrHeaderKey(key string) bool {
 }
 
 func isJSONSensitiveHeaderKey(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie":
+	trimmed := strings.TrimSpace(key)
+	trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, ":"))
+	switch strings.ToLower(trimmed) {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "txn-token", "transaction-token":
 		return true
 	default:
 		return false

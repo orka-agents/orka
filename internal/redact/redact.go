@@ -367,6 +367,7 @@ type templateScanFrame struct {
 	parenStack []bool
 	prevIdent  string
 	forAwait   bool
+	dotCount   int
 	inIdent    bool
 }
 
@@ -438,18 +439,21 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		return i, false, false, false
 	case '}':
 		top.braceDepth--
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		return i, false, top.braceDepth == 0, false
 	case '(':
 		top.parenStack = append(top.parenStack, isJSControlHeaderKeyword(top.prevIdent) || top.forAwait)
 		top.canRegex = true
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		return i, false, false, false
 	case ')':
 		isCtrl := false
@@ -460,23 +464,38 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 		top.canRegex = isCtrl
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		return i, false, false, false
 	case '`':
 		top.canRegex = false
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		return i, true, false, false
 	case '"', '\'':
 		top.canRegex = false
 		top.prevIdent = ""
 		top.forAwait = false
+		top.dotCount = 0
 		end := skipQuotedInTemplateExpr(rest, i)
 		if end < 0 {
 			return i, false, false, true
 		}
 		return end, false, false, false
 	case '/':
+		top.dotCount = 0
 		return stepTemplateExprSlash(rest, i, top)
+	case '.':
+		top.prevIdent = ""
+		top.forAwait = false
+		if i+2 < len(rest) && rest[i+1] == '.' && rest[i+2] == '.' {
+			top.canRegex = true
+			top.dotCount = 0
+			return i + 2, false, false, false
+		}
+		top.canRegex = false
+		top.dotCount = 0
+		return i, false, false, false
 	}
 	if isJSIdentChar(c) {
 		end := i + 1
@@ -486,11 +505,13 @@ func stepTemplateExprChar(rest string, i int, top *templateScanFrame) (int, bool
 		ident := rest[i:end]
 		top.forAwait = top.prevIdent == jsKeywordFor && ident == jsKeywordAwait
 		top.prevIdent = ident
+		top.dotCount = 0
 		top.canRegex = isJSRegexPrefixKeyword(ident)
 		return end - 1, false, false, false
 	}
 	top.prevIdent = ""
 	top.forAwait = false
+	top.dotCount = 0
 	top.canRegex = isJSRegexPrefixPunct(c)
 	return i, false, false, false
 }
@@ -653,6 +674,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		if !top.inIdent {
 			top.forAwait = top.prevIdent == jsKeywordFor
 			top.prevIdent = string(c)
+			top.dotCount = 0
 			top.inIdent = true
 		} else if len(top.prevIdent) < 16 {
 			top.prevIdent += string(c)
@@ -665,6 +687,7 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		top.inIdent = false
 	}
 	if isJSWhitespace(c) {
+		top.dotCount = 0
 		return
 	}
 	s.stepExprToken(c, top)
@@ -773,6 +796,19 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 }
 
 func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) {
+	if c == '.' {
+		top.prevIdent = ""
+		top.forAwait = false
+		top.dotCount++
+		if top.dotCount == 3 {
+			top.canRegex = true
+			top.dotCount = 0
+		} else {
+			top.canRegex = false
+		}
+		return
+	}
+	top.dotCount = 0
 	switch c {
 	case '{':
 		top.braceDepth++
@@ -836,7 +872,7 @@ const (
 
 func isJSRegexPrefixKeyword(ident string) bool {
 	switch ident {
-	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, "else", "do":
+	case "return", "case", "throw", "in", "of", "instanceof", "typeof", "void", "delete", "new", "yield", jsKeywordAwait, "else", "do", "debugger":
 		return true
 	default:
 		return false
@@ -1187,8 +1223,7 @@ func initCloseQuotesOnLine(cache *lineCloseQuoteCache, s string, pos int, quote 
 		return
 	}
 	lineLen := lineEnd - lineStart
-	dp := make([]uint8, lineLen+1)
-	dp[lineLen] = 2
+	dp := make([]uint8, lineLen)
 	lastDouble := -1
 	if quote == '"' {
 		if idx := strings.LastIndexByte(s[lineStart:lineEnd], '"'); idx >= 0 {
@@ -1219,18 +1254,25 @@ func initCloseQuotesOnLine(cache *lineCloseQuoteCache, s string, pos int, quote 
 	cache.parity = dp
 }
 
+func closeParityAt(dp []uint8, rel int) uint8 {
+	if rel >= len(dp) {
+		return 2
+	}
+	return dp[rel]
+}
+
 func stepCloseParityEven(s string, i, lineStart, lineEnd int, quote byte, lastDouble int, dp []uint8) uint8 {
 	rel := i - lineStart
 	if i > lineStart && s[i] == '/' && i+1 < lineEnd && s[i+1] == '/' && (s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == ';') {
 		return 0
 	}
 	if isSkippedDoubleQuoteEscape(s, i, lineEnd, quote, lastDouble) {
-		return dp[rel+2] & 1
+		return closeParityAt(dp, rel+2) & 1
 	}
 	if s[i] == quote {
-		return (dp[rel+1] >> 1) & 1
+		return (closeParityAt(dp, rel+1) >> 1) & 1
 	}
-	return dp[rel+1] & 1
+	return closeParityAt(dp, rel+1) & 1
 }
 
 func stepCloseParityOdd(s string, i, lineStart, lineEnd int, quote byte, lastDouble, nextDouble, nextSingle, nextBacktick int, dp []uint8) uint8 {
@@ -1250,17 +1292,17 @@ func stepCloseParityOdd(s string, i, lineStart, lineEnd int, quote byte, lastDou
 			endIdx = nextBacktick
 		}
 		if endIdx < lineEnd {
-			return (dp[endIdx+1-lineStart] >> 1) & 1
+			return (closeParityAt(dp, endIdx+1-lineStart) >> 1) & 1
 		}
 		return 1
 	}
 	if isSkippedDoubleQuoteEscape(s, i, lineEnd, quote, lastDouble) {
-		return (dp[rel+2] >> 1) & 1
+		return (closeParityAt(dp, rel+2) >> 1) & 1
 	}
 	if c == quote {
-		return dp[rel+1] & 1
+		return closeParityAt(dp, rel+1) & 1
 	}
-	return (dp[rel+1] >> 1) & 1
+	return (closeParityAt(dp, rel+1) >> 1) & 1
 }
 
 func isSkippedDoubleQuoteEscape(s string, i, lineEnd int, quote byte, lastDouble int) bool {
