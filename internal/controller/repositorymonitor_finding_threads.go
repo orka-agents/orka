@@ -426,7 +426,6 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorFindingThreadMarking
 
 const (
 	repositoryMonitorSkipReasonPublishedOnGitHub = "already_published_on_github"
-	repositoryMonitorReviewStateDismissed        = "DISMISSED"
 	repositoryMonitorGraphQLIDsVariable          = "ids"
 )
 
@@ -439,13 +438,22 @@ func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestRev
 	return strings.EqualFold(strings.TrimSpace(review.User.Type), "Bot")
 }
 
+func repositoryMonitorReviewSubmitted(review repositoryMonitorPullRequestReviewResponse) bool {
+	switch strings.ToUpper(strings.TrimSpace(review.State)) {
+	case "COMMENTED", "CHANGES_REQUESTED", "APPROVED":
+		return true
+	default:
+		return false
+	}
+}
+
 func repositoryMonitorSameHeadReviewCandidates(reviews []repositoryMonitorPullRequestReviewResponse, markerPrefix string) []repositoryMonitorPullRequestReviewResponse {
 	var candidates []repositoryMonitorPullRequestReviewResponse
 	for _, review := range slices.Backward(reviews) {
 		if !repositoryMonitorReviewAuthoredByBot(review) || !strings.Contains(review.Body, markerPrefix) {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(review.State), repositoryMonitorReviewStateDismissed) {
+		if !repositoryMonitorReviewSubmitted(review) {
 			continue
 		}
 		candidates = append(candidates, review)

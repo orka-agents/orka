@@ -673,7 +673,11 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 	monitor.Spec.Review.Publish.SameHeadPolicy = repositoryMonitorPublishSameHeadPolicySkip
 	marker := repositoryMonitorReviewMarker(monitor, 1, headSHA, "run-old", "rev-old", "pub-old")
 	dismissed := repositoryMonitorSameHeadOwnReview(740, repositoryMonitorReviewVerdictNeedsChanges)
-	dismissed.state = repositoryMonitorReviewStateDismissed
+	dismissed.state = "DISMISSED"
+	pendingPassed := repositoryMonitorSameHeadOwnReview(771, repositoryMonitorReviewVerdictPassed)
+	pendingPassed.state = "PENDING"
+	pendingBlocking := repositoryMonitorSameHeadOwnReview(772, repositoryMonitorReviewVerdictNeedsChanges)
+	pendingBlocking.state = "PENDING"
 	withoutNodeID := repositoryMonitorSameHeadOwnReview(760, repositoryMonitorReviewVerdictNeedsChanges)
 	withoutNodeID.noNodeID = true
 
@@ -747,6 +751,17 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 		{
 			name:    "dismissed own review is ignored",
 			reviews: []repositoryMonitorSameHeadReview{dismissed},
+		},
+		{
+			name:    "pending own review does not count as a published review of this head",
+			reviews: []repositoryMonitorSameHeadReview{pendingBlocking},
+		},
+		{
+			name:        "newer pending own review does not override an older submitted own review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(770, repositoryMonitorReviewVerdictNeedsChanges), pendingPassed},
+			wantReview:  770,
+			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges,
+			wantLookups: 1,
 		},
 		{
 			name:        "authorship lookup error falls back to a fresh review",
