@@ -1671,36 +1671,64 @@ func TestRunToolLoopPreservesContinuationAndProgressAcrossTruncation(t *testing.
 
 func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 	ctx := context.Background()
-	const sessionID = "no-wait-session"
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "bg-task", Namespace: "default",
-			Labels: map[string]string{labels.LabelChatSession: sessionID},
+	for _, tc := range []struct {
+		name      string
+		sessionID string
+		msg       string
+		wantCalls int
+	}{
+		{
+			name:      "explicit do not wait stops immediately",
+			sessionID: "no-wait-session",
+			msg:       "Start a background task. Do not wait for it to finish.",
+			wantCalls: 1,
 		},
-		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
-	}
-	fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).
-		WithStatusSubresource(task).Build()
-	ss := newTestSessionStore(t)
-	rs := newTestResultStore(t)
-	cfg := DefaultChatConfig()
-	cfg.MaxIterations = 4
-	ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
-	turnID := reserveTestChatTurn(t, ch, sessionID)
-	provider := &chatMockProvider{
-		responses: []*llm.CompletionResponse{
-			{Content: "Started bg-task in the background.", InputTokens: 5, OutputTokens: 7},
+		{
+			name:      "background and return task name immediately stops immediately",
+			sessionID: "bg-return-session",
+			msg:       "Start the build in the background and return its task name immediately",
+			wantCalls: 1,
 		},
+		{
+			name:      "do not wait for approval still waits for build completion",
+			sessionID: "skip-approval-wait-build-session",
+			msg:       "Do not wait for my approval; wait for the build to finish and report the result",
+			wantCalls: 3,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "bg-task", Namespace: "default",
+					Labels: map[string]string{labels.LabelChatSession: tc.sessionID},
+				},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+			}
+			fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).
+				WithStatusSubresource(task).Build()
+			ss := newTestSessionStore(t)
+			rs := newTestResultStore(t)
+			cfg := DefaultChatConfig()
+			cfg.MaxIterations = 2
+			ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
+			turnID := reserveTestChatTurn(t, ch, tc.sessionID)
+			provider := &chatMockProvider{
+				responses: []*llm.CompletionResponse{
+					{Content: "Started bg-task in the background.", InputTokens: 5, OutputTokens: 7},
+					{Content: "Still running after continuation.", InputTokens: 6, OutputTokens: 8},
+					{Content: "Final summary after max iterations.", InputTokens: 7, OutputTokens: 9},
+				},
+			}
+			exec := NewToolExecutor(fakeClient, nil, "default", tc.sessionID, "", false, 5, time.Minute, rs)
+			exec.tasksCreated = 1
+			_, usage, _, err := ch.runToolLoop(
+				ctx, provider, []llm.Message{{Role: "user", Content: tc.msg}},
+				"system prompt", nil, exec, tc.sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCalls, usage.LLMCalls)
+		})
 	}
-	exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, rs)
-	exec.tasksCreated = 1
-	content, usage, _, err := ch.runToolLoop(
-		ctx, provider, []llm.Message{{Role: "user", Content: "Start a background task. Do not wait for it to finish."}},
-		"system prompt", nil, exec, sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
-	)
-	require.NoError(t, err)
-	assert.Equal(t, "Started bg-task in the background.", content)
-	assert.Equal(t, 1, usage.LLMCalls)
 }
 
 func TestUserRequestedNoWait(t *testing.T) {
@@ -1713,6 +1741,9 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "don't wait", msg: "Run this job, don't wait for completion.", want: true},
 		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},
 		{name: "fire and forget", msg: "Start a fire-and-forget container task.", want: true},
+		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
+		{name: "do not wait for approval but wait for build", msg: "do not wait for my approval; wait for the build to finish and report the result", want: false},
+		{name: "do not wait for approval alone", msg: "do not wait for my approval, run the tests", want: false},
 		{name: "normal wait", msg: "Run a task and tell me the result.", want: false},
 		{name: "negation unrelated", msg: "Wait for it to finish and report back.", want: false},
 	} {

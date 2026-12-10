@@ -1646,13 +1646,31 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 	return w.Flush()
 }
 
-var noWaitRequestPattern = regexp.MustCompile(`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait\b|\bwithout\s+waiting\b|\bfire[\s-]+and[\s-]+forget\b`)
+var (
+	noWaitExplicitWaitPattern = regexp.MustCompile(
+		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+)?(?:task|job|build|run|it|them|completion|results?|output)\b|` +
+			`\bwait\s+until\s+(?:it|they|the\s+(?:task|job|build|run))\s+(?:finishes|completes|succeeds|is\s+done)\b|` +
+			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output)\b`,
+	)
+	noWaitCompletionNegationPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|the\s+(?:task|job|build|run|results?|output)))?(?:\s+to\s+(?:finish|complete|succeed))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bfire[\s-]+and[\s-]+forget\b|` +
+			`\b(?:in\s+the\s+background|asynchronously|async)\b.*\b(?:return|reply|respond|give\s+me)\b.*\b(?:immediately|right\s+away|task\s+(?:name|id))\b|` +
+			`\b(?:start|launch|kick\s+off|run)\b.*\bin\s+the\s+background\b.*\b(?:immediately|right\s+away|without\s+blocking)\b`,
+	)
+)
 
 func userRequestedNoWait(turnMessages []llm.Message) bool {
 	if len(turnMessages) == 0 || turnMessages[0].Role != chatRoleUser {
 		return false
 	}
-	return noWaitRequestPattern.MatchString(turnMessages[0].Content)
+	content := turnMessages[0].Content
+	if !noWaitCompletionNegationPattern.MatchString(content) {
+		return false
+	}
+	cleaned := noWaitCompletionNegationPattern.ReplaceAllString(content, " ")
+	return !noWaitExplicitWaitPattern.MatchString(cleaned)
 }
 
 func hasRunningTasks(ctx context.Context, c client.Client, namespace, sessionID string) bool {

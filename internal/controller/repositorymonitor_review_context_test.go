@@ -879,24 +879,70 @@ func TestRepositoryMonitorReviewContextRemovedFileWithoutPatchMarksChangeSetInco
 
 func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 	t.Parallel()
-	monitor := repositoryMonitorInventoryTestMonitor()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "head"}
 	reviewContext := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, nil)
-	prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
-	for _, want := range []string{
-		"Calibrate verdict and priority strictly:",
-		`Do not return verdict "needs_changes" for P2/P3 suggestions`,
-		`Reserve verdict "needs_changes" for PRs with at least one concrete blocking defect at priority P1 or above`,
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("review prompt missing calibration %q", want)
-		}
-	}
 
-	monitor.Spec.Review.BlockingPriority = "P2"
-	p2Prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
-	if !strings.Contains(p2Prompt, `Reserve verdict "needs_changes" for PRs with at least one concrete blocking defect at priority P2 or above`) {
-		t.Fatalf("review prompt did not reflect configured BlockingPriority=P2")
+	for _, tc := range []struct {
+		name      string
+		threshold string
+		wantAll   []string
+		forbidAll []string
+	}{
+		{
+			name:      "default P1",
+			threshold: "",
+			wantAll: []string{
+				"blocking threshold (P1)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P1 or above`,
+				`Do not return verdict "needs_changes" for P2/P3 suggestions`,
+			},
+		},
+		{
+			name:      "P0 only",
+			threshold: "P0",
+			wantAll: []string{
+				"blocking threshold (P0)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P0 or above`,
+				`Do not return verdict "needs_changes" for P1/P2/P3 findings`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`},
+		},
+		{
+			name:      "P2 blocking",
+			threshold: "P2",
+			wantAll: []string{
+				"blocking threshold (P2)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P2 or above`,
+				`Do not return verdict "needs_changes" for P3 suggestions`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`, `P2/P3 findings are non-blocking`},
+		},
+		{
+			name:      "P3 blocking",
+			threshold: "P3",
+			wantAll: []string{
+				"blocking threshold (P3)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P3 or above`,
+				`Do not return verdict "needs_changes" for speculative concerns`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`, `for P3 suggestions`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor := repositoryMonitorInventoryTestMonitor()
+			monitor.Spec.Review.BlockingPriority = tc.threshold
+			prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
+			for _, want := range tc.wantAll {
+				if !strings.Contains(prompt, want) {
+					t.Fatalf("review prompt for %s missing %q", tc.name, want)
+				}
+			}
+			for _, forbid := range tc.forbidAll {
+				if strings.Contains(prompt, forbid) {
+					t.Fatalf("review prompt for %s contains contradictory clause %q", tc.name, forbid)
+				}
+			}
+		})
 	}
 }
 
