@@ -1329,7 +1329,27 @@ func hasAdjacentQuotedShellFollowLeaf(leaves []string, idx, end int, stopMask ma
 	if c == '"' || c == '\'' || c == '`' {
 		return true
 	}
-	return isAdjacentShellWordChar(c) && !strings.ContainsAny(next, " \t\r\n")
+	if !isAdjacentShellWordChar(c) {
+		return false
+	}
+	return !isIndependentCommandStep(leaves[idx], next)
+}
+
+func isIndependentCommandStep(prevLeaf, nextLeaf string) bool {
+	trimmedPrev := strings.TrimSpace(prevLeaf)
+	if !strings.HasPrefix(trimmedPrev, "export ") {
+		return false
+	}
+	firstWord, rest, hasSpace := strings.Cut(nextLeaf, " ")
+	if !hasSpace || strings.TrimSpace(rest) == "" {
+		return false
+	}
+	switch firstWord {
+	case "go", "npm", "bun", "yarn", "pnpm", "pip", "python", "python3", "node", "cargo", "make", "kubectl", "helm", "docker", "git", "curl", "wget", "sh", "bash", "zsh", "echo", "printf", "test", "pytest", "jest", "vitest", "golangci-lint", "terraform", "az", "aws", "gcloud":
+		return true
+	default:
+		return false
+	}
 }
 
 func hasTrailingOddBackslashes(s string) bool {
