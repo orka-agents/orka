@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1003,4 +1004,116 @@ func (r *deltaAppliedSignalReader) List(ctx context.Context, list client.ObjectL
 		r.once.Do(func() { close(r.seen) })
 	}
 	return err
+}
+
+func TestRepairValidationJobWaitsForTheDeltaBinding(t *testing.T) {
+	ctx := context.Background()
+	f := newRepairValidationFixture(t)
+	f.validation.CreationTimestamp = metav1.Now()
+	f.validation.Status.Phase = corev1alpha1.TaskPhasePending
+	bindingStore := setupControllerSQLiteStore(t)
+	binding, err := tools.RepositoryRepairValidationBindingEvent(f.input, f.validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.EnsureRepositoryRepairValidationBinding(ctx, bindingStore, binding); err != nil {
+		t.Fatal(err)
+	}
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).
+		WithObjects(f.monitor, f.repair, f.validation, f.command).Build()
+	builder := setupJobBuilder()
+	builder.Client = k8sClient
+	builder.ControllerURL = "http://orka-api.orka-system.svc:8080"
+	reconciler := &TaskReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, JobBuilder: builder, RepositoryValidationBindings: bindingStore}
+	for range 2 {
+		if _, err := reconciler.ensureRepositoryMonitorValidationNetworkGate(ctx, f.validation); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := reconciler.createTaskJob(ctx, f.validation.DeepCopy(), nil, nil)
+	if err != nil || result.RequeueAfter <= 0 {
+		t.Fatalf("createTaskJob(unbound) = (%#v, %v), want a requeue", result, err)
+	}
+	var jobs batchv1.JobList
+	if err := k8sClient.List(ctx, &jobs, client.InNamespace(f.validation.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	current := &corev1alpha1.Task{}
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(f.validation), current); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Items) != 0 || current.Status.Phase.IsTerminal() {
+		t.Fatalf("unbound repair validation: jobs = %d, phase = %s; want no Job and the Task still waiting", len(jobs.Items), current.Status.Phase)
+	}
+
+	current.Annotations[labels.AnnotationValidationDeltaDigest] = repairValidationTestDigest
+	if err := k8sClient.Update(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconciler.createTaskJob(ctx, current.DeepCopy(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(f.validation), current); err != nil {
+		t.Fatal(err)
+	}
+	if current.Status.Phase != corev1alpha1.TaskPhaseFailed {
+		t.Fatalf("partial delta binding phase = %s, want Failed", current.Status.Phase)
+	}
+}
+
+func TestConfinedVerificationRequiresTheDeltaOnlyForRepairs(t *testing.T) {
+	done := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0}}
+	pod := func(names ...string) *corev1.Pod {
+		p := &corev1.Pod{}
+		for _, name := range names {
+			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: name})
+			p.Status.InitContainerStatuses = append(p.Status.InitContainerStatuses, corev1.ContainerStatus{Name: name, State: done})
+		}
+		return p
+	}
+	base := []string{workspacePreparationInitContainerName, repositoryMonitorValidationCommandContainer, repositoryMonitorValidationNetworkProbeContainer}
+	withDelta := append(append([]string{}, base...), repositoryMonitorValidationDeltaApplyContainer)
+	if _, err := confinedVerificationPreconditionsCompleted(pod(base...), true, true); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		t.Fatalf("repair Pod without the delta init container = %v, want confinement failure", err)
+	}
+	if _, err := confinedVerificationPreconditionsCompleted(pod(withDelta...), true, false); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
+		t.Fatalf("review Pod with a delta init container = %v, want confinement failure", err)
+	}
+	if ready, err := confinedVerificationPreconditionsCompleted(pod(withDelta...), true, true); !ready || err != nil {
+		t.Fatalf("repair Pod with the applied delta = (%v, %v), want ready", ready, err)
+	}
+	if ready, err := confinedVerificationPreconditionsCompleted(pod(base...), true, false); !ready || err != nil {
+		t.Fatalf("review Pod = (%v, %v), want ready", ready, err)
+	}
+}
+
+func TestRepairValidationGateFailsClosedOnABadSizeOrForeignCapabilitySecret(t *testing.T) {
+	h := newRepairValidationGateHarness(t, nil)
+	h.delta.Artifact.SizeBytes = 0
+	if outcome := h.run(t); outcome.status != tools.RepositoryRepairValidationUnavailable {
+		t.Fatalf("zero-size patch outcome = %#v, want unavailable", outcome)
+	}
+	if err := h.client.Get(context.Background(), client.ObjectKeyFromObject(h.f.validation), &corev1alpha1.Task{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("zero-size patch created a validation Task: %v", err)
+	}
+
+	h = newRepairValidationGateHarness(t, nil)
+	foreign := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Namespace: h.f.validation.Namespace, Name: tools.RepositoryRepairValidationCapabilitySecretName(h.f.validation.Name),
+	}}
+	if err := h.client.Create(context.Background(), foreign); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := h.run(t); outcome.status != tools.RepositoryRepairValidationUnavailable || !strings.Contains(outcome.evidence, "belongs to another Task") {
+		t.Fatalf("foreign capability Secret outcome = %#v, want an immediate unavailable verdict", outcome)
+	}
+	validation := &corev1alpha1.Task{}
+	if err := h.client.Get(context.Background(), client.ObjectKeyFromObject(h.f.validation), validation); err != nil {
+		t.Fatal(err)
+	}
+	if validation.Annotations[labels.AnnotationValidationDeltaRequestDigest] != "" {
+		t.Fatal("the gate bound the delta although its capability Secret belongs to another owner")
+	}
 }
