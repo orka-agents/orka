@@ -1684,10 +1684,28 @@ func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
+			name:      "delegated prompt containing report results still honors no wait",
+			sessionID: "delegated-prompt-no-wait-session",
+			msg:       `Start a background task with prompt "Run the tests and report the results". Do not wait for it to finish.`,
+			wantCalls: 1,
+		},
+		{
 			name:      "background only request stops immediately",
 			sessionID: "bg-only-session",
 			msg:       "Start the build in the background.",
 			wantCalls: 1,
+		},
+		{
+			name:      "negated background request still waits",
+			sessionID: "negated-bg-session",
+			msg:       "Do not run the build in the background; tell me whether it passes.",
+			wantCalls: 3,
+		},
+		{
+			name:      "reviewing fire-and-forget subject still waits",
+			sessionID: "fire-and-forget-subject-session",
+			msg:       "Review fire-and-forget cancellation handling in internal/api/chat.go",
+			wantCalls: 3,
 		},
 		{
 			name:      "background and return task name immediately stops immediately",
@@ -1758,6 +1776,9 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},
 		{name: "without waiting for output without article", msg: "Run the job without waiting for output.", want: true},
 		{name: "fire and forget", msg: "Start a fire-and-forget container task.", want: true},
+		{name: "delegated prompt report results with no wait", msg: `Start a background task with prompt "Run the tests and report the results". Do not wait for it to finish.`, want: true},
+		{name: "negated background launch", msg: "Do not run the build in the background; tell me whether it passes.", want: false},
+		{name: "fire-and-forget as review subject", msg: "Review fire-and-forget cancellation handling", want: false},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
 		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},

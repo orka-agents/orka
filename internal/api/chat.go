@@ -1649,18 +1649,22 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 const noWaitTaskNouns = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
 
 var (
+	noWaitQuotedTextPattern   = regexp.MustCompile("(?s)```.*?```|`[^`]*`|\"[^\"]*\"")
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:` + noWaitTaskNouns + `|it|them|completion|results?|output|findings?)\b|` +
 			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
-			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b`,
+			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b|` +
+			`\btell\s+me\s+(?:the\s+results?|the\s+output|whether|if)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
-	noWaitBackgroundPattern = regexp.MustCompile(
-		`(?i)\bfire[\s-]+and[\s-]+forget\b|` +
-			`\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|background\s+(?:` + noWaitTaskNouns + `)|asynchronously)\b`,
+	noWaitBackgroundLaunchPattern = regexp.MustCompile(
+		`(?i)\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
+	)
+	noWaitNegatedLaunchPrefixPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+(?:start|launch|kick\s+off|run|create)\b`,
 	)
 )
 
@@ -1668,12 +1672,33 @@ func userRequestedNoWait(turnMessages []llm.Message) bool {
 	if len(turnMessages) == 0 || turnMessages[0].Role != chatRoleUser {
 		return false
 	}
-	content := turnMessages[0].Content
-	if !noWaitNegationPattern.MatchString(content) && !noWaitBackgroundPattern.MatchString(content) {
+	content := stripQuotedPromptContent(turnMessages[0].Content)
+	hasNegation := noWaitNegationPattern.MatchString(content)
+	hasBackground := hasAffirmativeBackgroundLaunch(content)
+	if !hasNegation && !hasBackground {
 		return false
 	}
 	cleaned := noWaitNegationPattern.ReplaceAllString(content, " ")
 	return !noWaitExplicitWaitPattern.MatchString(cleaned)
+}
+
+func stripQuotedPromptContent(text string) string {
+	return noWaitQuotedTextPattern.ReplaceAllString(text, " ")
+}
+
+func hasAffirmativeBackgroundLaunch(text string) bool {
+	for _, loc := range noWaitBackgroundLaunchPattern.FindAllStringIndex(text, -1) {
+		clauseStart := 0
+		if idx := strings.LastIndexAny(text[:loc[0]], ".!?;"); idx >= 0 {
+			clauseStart = idx + 1
+		}
+		prefix := text[clauseStart:loc[1]]
+		if noWaitNegatedLaunchPrefixPattern.MatchString(prefix) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func hasRunningTasks(ctx context.Context, c client.Client, namespace, sessionID string) bool {
