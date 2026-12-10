@@ -1669,6 +1669,60 @@ func TestRunToolLoopPreservesContinuationAndProgressAcrossTruncation(t *testing.
 	assert.Equal(t, want, stored)
 }
 
+func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
+	ctx := context.Background()
+	const sessionID = "no-wait-session"
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "bg-task", Namespace: "default",
+			Labels: map[string]string{labels.LabelChatSession: sessionID},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).
+		WithStatusSubresource(task).Build()
+	ss := newTestSessionStore(t)
+	rs := newTestResultStore(t)
+	cfg := DefaultChatConfig()
+	cfg.MaxIterations = 4
+	ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
+	turnID := reserveTestChatTurn(t, ch, sessionID)
+	provider := &chatMockProvider{
+		responses: []*llm.CompletionResponse{
+			{Content: "Started bg-task in the background.", InputTokens: 5, OutputTokens: 7},
+		},
+	}
+	exec := NewToolExecutor(fakeClient, nil, "default", sessionID, "", false, 5, time.Minute, rs)
+	exec.tasksCreated = 1
+	content, usage, _, err := ch.runToolLoop(
+		ctx, provider, []llm.Message{{Role: "user", Content: "Start a background task. Do not wait for it to finish."}},
+		"system prompt", nil, exec, sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "Started bg-task in the background.", content)
+	assert.Equal(t, 1, usage.LLMCalls)
+}
+
+func TestUserRequestedNoWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		msg  string
+		want bool
+	}{
+		{name: "do not wait", msg: "Start a task. Do not wait for it to finish.", want: true},
+		{name: "don't wait", msg: "Run this job, don't wait for completion.", want: true},
+		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},
+		{name: "fire and forget", msg: "Start a fire-and-forget container task.", want: true},
+		{name: "normal wait", msg: "Run a task and tell me the result.", want: false},
+		{name: "negation unrelated", msg: "Wait for it to finish and report back.", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: tc.msg}})
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {
 	ctx := context.Background()
 	const sessionID = "stable-prefix-session"

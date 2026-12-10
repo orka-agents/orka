@@ -877,6 +877,29 @@ func TestRepositoryMonitorReviewContextRemovedFileWithoutPatchMarksChangeSetInco
 	}
 }
 
+func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
+	t.Parallel()
+	monitor := repositoryMonitorInventoryTestMonitor()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "head"}
+	reviewContext := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, nil)
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
+	for _, want := range []string{
+		"Calibrate verdict and priority strictly:",
+		`Do not return verdict "needs_changes" for P2/P3 suggestions`,
+		`Reserve verdict "needs_changes" for PRs with at least one concrete blocking defect at priority P1 or above`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("review prompt missing calibration %q", want)
+		}
+	}
+
+	monitor.Spec.Review.BlockingPriority = "P2"
+	p2Prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
+	if !strings.Contains(p2Prompt, `Reserve verdict "needs_changes" for PRs with at least one concrete blocking defect at priority P2 or above`) {
+		t.Fatalf("review prompt did not reflect configured BlockingPriority=P2")
+	}
+}
+
 func TestRepositoryMonitorReviewVerdictGateReason(t *testing.T) {
 	t.Parallel()
 	complete := "review\n" + renderRepositoryMonitorReviewContext(repositoryMonitorReviewContext{

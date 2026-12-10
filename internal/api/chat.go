@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -998,7 +999,7 @@ func (ch *ChatHandler) runToolLoop(
 		usage.OutputTokens += resp.OutputTokens
 
 		if len(resp.ToolCalls) == 0 {
-			if executor.tasksCreated > 0 && hasRunningTasks(iterCtx, taskClient, namespace, sessionID) {
+			if executor.tasksCreated > 0 && !userRequestedNoWait(turnMessages) && hasRunningTasks(iterCtx, taskClient, namespace, sessionID) {
 				if emitSSE != nil && resp.Content != "" {
 					msgData, _ := json.Marshal(map[string]string{apiFieldContent: resp.Content})
 					emitSSE("message", string(msgData))
@@ -1643,6 +1644,15 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 		return err
 	}
 	return w.Flush()
+}
+
+var noWaitRequestPattern = regexp.MustCompile(`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait\b|\bwithout\s+waiting\b|\bfire[\s-]+and[\s-]+forget\b`)
+
+func userRequestedNoWait(turnMessages []llm.Message) bool {
+	if len(turnMessages) == 0 || turnMessages[0].Role != chatRoleUser {
+		return false
+	}
+	return noWaitRequestPattern.MatchString(turnMessages[0].Content)
 }
 
 func hasRunningTasks(ctx context.Context, c client.Client, namespace, sessionID string) bool {

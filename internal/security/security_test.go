@@ -309,7 +309,16 @@ func TestBuildReviewPromptIncludesFindingQualityPolicy(t *testing.T) {
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/project", Branch: "main"}}
 	slice := store.ReviewSlice{ID: "slice_api", Title: "API", Kind: "package", RepositoryScan: "repo", Source: "mapper"}
 	got := BuildReviewResultPrompt(scan, "initial", "", "", "", slice, testResultBinding(), testReviewContextManifest(slice.ID), FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
-	for _, want := range []string{"FINDING QUALITY POLICY", "attacker-controlled source", "trust boundary", "docs-only", "dependency version", "React/TSX XSS", "shell-script command injection"} {
+	for _, want := range []string{
+		"FINDING QUALITY POLICY",
+		"attacker-controlled source",
+		"trust boundary",
+		"docs-only",
+		"dependency version",
+		"React/TSX XSS",
+		"shell-script command injection",
+		"even when callers are outside the slice",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("BuildReviewResultPrompt() missing %q:\n%s", want, got)
 		}
@@ -334,7 +343,7 @@ func TestBuildReviewResultPromptPreservesFindingsV2Contract(t *testing.T) {
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{RepoURL: "https://github.com/example/project", Branch: "main"}}
 	slice := store.ReviewSlice{ID: "slice_api", Title: "API", Kind: "package", RepositoryScan: "repo", Source: "mapper"}
 	got := BuildReviewResultPrompt(scan, "initial", "", "", "", slice, testResultBinding(), testReviewContextManifest(slice.ID), FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
-	if !strings.Contains(got, `"findings":[]`) || !strings.Contains(got, "empty array when no supported finding exists") {
+	if (!strings.Contains(got, `"findings":[]`) && !strings.Contains(got, `"findings": []`)) || !strings.Contains(got, "empty array when no supported finding exists") {
 		t.Fatalf("BuildReviewResultPrompt() missing v2 findings contract:\n%s", got)
 	}
 }
