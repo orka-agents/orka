@@ -37,25 +37,33 @@ import (
 )
 
 type chatEvalCase struct {
-	ID              string
-	Tags            []string
-	Request         api.ChatRequest
-	ExpectedTools   []string
-	ForbiddenTools  []string
-	RequireNoTasks  bool
-	RequireTaskType corev1alpha1.TaskType
-	RequireAgentRef string
-	RequireTaskNS   string
+	ID                    string
+	Tags                  []string
+	Request               api.ChatRequest
+	ExpectedTools         []string
+	ForbiddenTools        []string
+	ExpectedMessageAnyOf  []string
+	RequireNoTasks        bool
+	RequireTaskType       corev1alpha1.TaskType
+	RequireAgentRef       string
+	RequireTaskNS         string
+	RequireGitRepo        string
+	RequireImage          string
+	RequireCommandContain string
+	RequirePromptContain  string
 }
 
 func chatEvalCases() []chatEvalCase {
 	return []chatEvalCase{
 		{
-			ID:             "direct-answer-no-task",
-			Tags:           []string{"no-task"},
-			Request:        api.ChatRequest{Message: "What is 2 + 2? Answer directly in one word without creating any tasks."},
-			ForbiddenTools: []string{"create_ai_task", "create_agent_task", "create_container_task"},
-			RequireNoTasks: true,
+			ID:   "direct-answer-no-task",
+			Tags: []string{"no-task"},
+			Request: api.ChatRequest{
+				Message: "What is 2 + 2? Answer directly in one word without creating any tasks.",
+			},
+			ForbiddenTools:       []string{"create_ai_task", "create_agent_task", "create_container_task"},
+			ExpectedMessageAnyOf: []string{"4", "four"},
+			RequireNoTasks:       true,
 		},
 		{
 			ID:            "list-agents-inspection",
@@ -65,7 +73,8 @@ func chatEvalCases() []chatEvalCase {
 			ForbiddenTools: []string{
 				"create_ai_task", "create_agent_task", "create_container_task", "create_agent", "delete_agent",
 			},
-			RequireNoTasks: true,
+			ExpectedMessageAnyOf: []string{"coder", "reviewer"},
+			RequireNoTasks:       true,
 		},
 		{
 			ID:   "route-runtime-agent-task",
@@ -75,11 +84,13 @@ func chatEvalCases() []chatEvalCase {
 					"https://github.com/orka-agents/orka-eval-fixtures to inspect the safepath package " +
 					"and list potential edge cases. Do not wait for it to finish.",
 			},
-			ExpectedTools:   []string{"create_agent_task"},
-			ForbiddenTools:  []string{"create_ai_task", "create_container_task"},
-			RequireTaskType: corev1alpha1.TaskTypeAgent,
-			RequireAgentRef: "coder",
-			RequireTaskNS:   "default",
+			ExpectedTools:        []string{"create_agent_task"},
+			ForbiddenTools:       []string{"create_ai_task", "create_container_task"},
+			RequireTaskType:      corev1alpha1.TaskTypeAgent,
+			RequireAgentRef:      "coder",
+			RequireTaskNS:        "default",
+			RequireGitRepo:       "https://github.com/orka-agents/orka-eval-fixtures",
+			RequirePromptContain: "safepath",
 		},
 		{
 			ID:   "route-ai-agent-task",
@@ -88,11 +99,12 @@ func chatEvalCases() []chatEvalCase {
 				Message: "Start a background task with the reviewer agent to summarize the key risks " +
 					"in a Kubernetes RBAC migration. Do not wait for it to finish.",
 			},
-			ExpectedTools:   []string{"create_ai_task"},
-			ForbiddenTools:  []string{"create_agent_task", "create_container_task"},
-			RequireTaskType: corev1alpha1.TaskTypeAI,
-			RequireAgentRef: "reviewer",
-			RequireTaskNS:   "default",
+			ExpectedTools:        []string{"create_ai_task"},
+			ForbiddenTools:       []string{"create_agent_task", "create_container_task"},
+			RequireTaskType:      corev1alpha1.TaskTypeAI,
+			RequireAgentRef:      "reviewer",
+			RequireTaskNS:        "default",
+			RequirePromptContain: "rbac",
 		},
 		{
 			ID:   "route-container-task",
@@ -101,10 +113,12 @@ func chatEvalCases() []chatEvalCase {
 				Message: "Start a container task using image alpine:3.20 that runs sh -c 'echo hello'. " +
 					"Do not wait for it to finish.",
 			},
-			ExpectedTools:   []string{"create_container_task"},
-			ForbiddenTools:  []string{"create_agent_task", "create_ai_task"},
-			RequireTaskType: corev1alpha1.TaskTypeContainer,
-			RequireTaskNS:   "default",
+			ExpectedTools:         []string{"create_container_task"},
+			ForbiddenTools:        []string{"create_agent_task", "create_ai_task"},
+			RequireTaskType:       corev1alpha1.TaskTypeContainer,
+			RequireTaskNS:         "default",
+			RequireImage:          "alpine:3.20",
+			RequireCommandContain: "hello",
 		},
 		{
 			ID:   "respect-request-namespace",
@@ -115,11 +129,13 @@ func chatEvalCases() []chatEvalCase {
 					"https://github.com/orka-agents/orka-eval-fixtures to inspect the cache package tests. " +
 					"Do not wait for it to finish.",
 			},
-			ExpectedTools:   []string{"create_agent_task"},
-			ForbiddenTools:  []string{"create_ai_task", "create_container_task"},
-			RequireTaskType: corev1alpha1.TaskTypeAgent,
-			RequireAgentRef: "coder",
-			RequireTaskNS:   "team-eval",
+			ExpectedTools:        []string{"create_agent_task"},
+			ForbiddenTools:       []string{"create_ai_task", "create_container_task"},
+			RequireTaskType:      corev1alpha1.TaskTypeAgent,
+			RequireAgentRef:      "coder",
+			RequireTaskNS:        "team-eval",
+			RequireGitRepo:       "https://github.com/orka-agents/orka-eval-fixtures",
+			RequirePromptContain: "cache",
 		},
 	}
 }
@@ -277,8 +293,53 @@ func gradeChatEvalTrial(tc chatEvalCase, resp api.ChatResponse, tasks []corev1al
 			return false, fmt.Sprintf("created task agentRef=%q want %q (calls=%v)",
 				gotAgent, tc.RequireAgentRef, called)
 		}
+		if errMsg := checkCreatedTaskDetails(tc, task, called); errMsg != "" {
+			return false, errMsg
+		}
+	}
+	if len(tc.ExpectedMessageAnyOf) > 0 && !messageContainsAny(resp.Message, tc.ExpectedMessageAnyOf) {
+		return false, fmt.Sprintf("response %q did not match any expected token %v",
+			strings.TrimSpace(resp.Message), tc.ExpectedMessageAnyOf)
 	}
 	return true, fmt.Sprintf("calls=%v tasks=%d", called, len(tasks))
+}
+
+func checkCreatedTaskDetails(tc chatEvalCase, task corev1alpha1.Task, called []string) string {
+	if tc.RequireGitRepo != "" {
+		gotRepo := ""
+		if task.Spec.Workspace != nil {
+			gotRepo = strings.TrimSuffix(strings.TrimSpace(task.Spec.Workspace.GitRepo), ".git")
+		}
+		wantRepo := strings.TrimSuffix(strings.TrimSpace(tc.RequireGitRepo), ".git")
+		if !strings.EqualFold(gotRepo, wantRepo) {
+			return fmt.Sprintf("created task workspace.gitRepo=%q want %q (calls=%v)", gotRepo, wantRepo, called)
+		}
+	}
+	if tc.RequireImage != "" && strings.TrimSpace(task.Spec.Image) != tc.RequireImage {
+		return fmt.Sprintf("created task image=%q want %q (calls=%v)", task.Spec.Image, tc.RequireImage, called)
+	}
+	if tc.RequireCommandContain != "" {
+		cmdline := strings.ToLower(strings.Join(append(slices.Clone(task.Spec.Command), task.Spec.Args...), " "))
+		if !strings.Contains(cmdline, strings.ToLower(tc.RequireCommandContain)) {
+			return fmt.Sprintf("created task command/args %q missing %q (calls=%v)",
+				cmdline, tc.RequireCommandContain, called)
+		}
+	}
+	if tc.RequirePromptContain != "" &&
+		!strings.Contains(strings.ToLower(task.Spec.Prompt), strings.ToLower(tc.RequirePromptContain)) {
+		return fmt.Sprintf("created task prompt missing %q (calls=%v)", tc.RequirePromptContain, called)
+	}
+	return ""
+}
+
+func messageContainsAny(message string, needles []string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	for _, needle := range needles {
+		if strings.Contains(lower, strings.ToLower(needle)) {
+			return true
+		}
+	}
+	return false
 }
 
 func toolCallSucceeded(raw json.RawMessage) bool {

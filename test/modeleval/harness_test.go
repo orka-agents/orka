@@ -39,6 +39,36 @@ var (
 	evalCollector *ScorecardCollector
 )
 
+var supportedEvalSuites = map[string]bool{
+	"pr-review": true,
+	"chat":      true,
+	"security":  true,
+}
+
+func validateSuiteFilter(raw string) (string, error) {
+	filter := strings.ToLower(strings.TrimSpace(raw))
+	if filter == "" || filter == "all" {
+		return filter, nil
+	}
+	matched := 0
+	for part := range strings.SplitSeq(filter, ",") {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			return "", fmt.Errorf("invalid ORKA_EVAL_SUITE=%q: empty suite name", raw)
+		}
+		if !supportedEvalSuites[name] {
+			return "", fmt.Errorf(
+				"invalid ORKA_EVAL_SUITE=%q: unknown suite %q (want all, pr-review, chat, security)", raw, name,
+			)
+		}
+		matched++
+	}
+	if matched == 0 {
+		return "", fmt.Errorf("invalid ORKA_EVAL_SUITE=%q: selects no suites", raw)
+	}
+	return filter, nil
+}
+
 func loadEvalConfig() (evalConfig, error) {
 	baseURL := strings.TrimSpace(os.Getenv("ORKA_EVAL_BASE_URL"))
 	if baseURL == "" {
@@ -84,6 +114,10 @@ func loadEvalConfig() (evalConfig, error) {
 		}
 		maxTokens = parsed
 	}
+	suiteFilter, err := validateSuiteFilter(os.Getenv("ORKA_EVAL_SUITE"))
+	if err != nil {
+		return evalConfig{}, err
+	}
 	return evalConfig{
 		BaseURL:         baseURL,
 		Model:           model,
@@ -92,7 +126,7 @@ func loadEvalConfig() (evalConfig, error) {
 		MinPassRate:     minPassRate,
 		ScorecardPath:   strings.TrimSpace(os.Getenv("ORKA_EVAL_SCORECARD_PATH")),
 		SummaryPath:     strings.TrimSpace(os.Getenv("ORKA_EVAL_SUMMARY_PATH")),
-		SuiteFilter:     strings.ToLower(strings.TrimSpace(os.Getenv("ORKA_EVAL_SUITE"))),
+		SuiteFilter:     suiteFilter,
 		RequestTimeout:  timeout,
 		MaxOutputTokens: maxTokens,
 	}, nil
