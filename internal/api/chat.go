@@ -1655,7 +1655,7 @@ var (
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for\s+)?(?:the\s+|this\s+|that\s+|all\s+|both\s+)?(?:` + noWaitTaskNouns + `|it|them|completion|results?|output|findings?)\b|` +
 			`\bwait\s+for\s+(?:the\s+|this\s+|that\s+)?[\w-]+\s+to\s+(?:finish|complete|succeed|pass|end)\b|` +
-			`\bwait\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
+			`\b(?:wait|do\s+not\s+(?:return|reply|respond|stop)|don't\s+(?:return|reply|respond|stop)|dont\s+(?:return|reply|respond|stop))\s+until\s+(?:it|they|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))\s+(?:finish(?:es)?|complete[sd]?|succeed[sd]?|pass(?:es)?|end[sd]?|(?:is|are)\s+done)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b|` +
 			`\btell\s+me\s+(?:the\s+results?|the\s+output|whether|if)\b`,
 	)
