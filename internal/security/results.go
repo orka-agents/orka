@@ -434,6 +434,19 @@ func decodeStrictResult(data []byte, maxBytes int, target any) error {
 		return fmt.Errorf("security task result is not valid UTF-8")
 	}
 	data = unwrapSoleJSONFence(data)
+	err := decodeStrictJSON(data, target)
+	if err == nil {
+		return nil
+	}
+	if repaired, ok := repairOuterJSONClosingBrace(data); ok {
+		if retryErr := decodeStrictJSON(repaired, target); retryErr == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func decodeStrictJSON(data []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
@@ -447,6 +460,54 @@ func decodeStrictResult(data []byte, maxBytes int, target any) error {
 		return fmt.Errorf("decode trailing security task result: %w", err)
 	}
 	return nil
+}
+
+func repairOuterJSONClosingBrace(data []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return nil, false
+	}
+	inString := false
+	escaped := false
+	stack := make([]byte, 0, 16)
+	for _, ch := range trimmed {
+		if inString {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{', '[':
+			stack = append(stack, ch)
+		case '}':
+			if len(stack) == 0 || stack[len(stack)-1] != '{' {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+		case ']':
+			if len(stack) == 0 || stack[len(stack)-1] != '[' {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	if inString || len(stack) != 1 || stack[0] != '{' {
+		return nil, false
+	}
+	repaired := make([]byte, len(trimmed)+1)
+	copy(repaired, trimmed)
+	repaired[len(trimmed)] = '}'
+	if !json.Valid(repaired) {
+		return nil, false
+	}
+	return repaired, true
 }
 
 func unwrapSoleJSONFence(data []byte) []byte {
