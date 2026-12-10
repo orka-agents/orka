@@ -51,7 +51,7 @@ jobs:
   build-images:
     name: Build images (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: true
       matrix:
@@ -78,7 +78,8 @@ jobs:
           path: ${{ env.E2E_IMAGE_ARCHIVE }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: 3
+          overwrite: true
 
   test-e2e:
     name: ${{ matrix.name }}
@@ -95,28 +96,28 @@ jobs:
             name: General (scheduling)
             cluster: orka-test-e2e
             idle_ttl: 5s
-            job_timeout: 40
+            job_timeout: 55
             test_timeout: 30m
             ginkgo_timeout: 25m
           - shard: general-coordination
             name: General (coordination)
             cluster: orka-test-e2e
             idle_ttl: 5s
-            job_timeout: 40
+            job_timeout: 55
             test_timeout: 30m
             ginkgo_timeout: 25m
           - shard: general-core
             name: General (core)
             cluster: orka-test-e2e
             idle_ttl: 5s
-            job_timeout: 40
+            job_timeout: 55
             test_timeout: 30m
             ginkgo_timeout: 25m
           - shard: general-rest
             name: General (remaining)
             cluster: orka-test-e2e
             idle_ttl: 5s
-            job_timeout: 40
+            job_timeout: 55
             test_timeout: 30m
             ginkgo_timeout: 25m
           # The built-in runtime lifecycle specs restart the controller and
@@ -126,21 +127,21 @@ jobs:
             name: Agent runtime (lifecycle)
             cluster: orka-test-e2e-agent-runtime
             idle_ttl: 15m
-            job_timeout: 45
+            job_timeout: 60
             test_timeout: 35m
             ginkgo_timeout: 30m
           - shard: agent-evals
             name: Agent runtime (evals)
             cluster: orka-test-e2e-agent-runtime
             idle_ttl: 15m
-            job_timeout: 45
+            job_timeout: 60
             test_timeout: 35m
             ginkgo_timeout: 30m
           - shard: agent-rest
             name: Agent runtime (remaining)
             cluster: orka-test-e2e-agent-runtime
             idle_ttl: 15m
-            job_timeout: 45
+            job_timeout: 60
             test_timeout: 35m
             ginkgo_timeout: 30m
     env:
@@ -188,6 +189,7 @@ jobs:
           go mod tidy
           . scripts/lib/e2e-cleanup.sh
           status=0
+          ran=0
           make setup-test-e2e &
           kind_pid=$!
           go test -tags=e2e -count=1 -run '^$' ./test/e2e/ >/dev/null &
@@ -200,16 +202,19 @@ jobs:
           done
           if [[ "${status}" -ne 0 ]]; then
             echo "::error::E2E setup failed"
-          elif make test-e2e-run; then
-            :
           else
-            status=$?
+            ran=1
+            if make test-e2e-run; then
+              :
+            else
+              status=$?
+            fi
           fi
           if ! e2e_cleanup_kind "${KIND_CLUSTER}" "${E2E_CLEANUP_REPORT_DIR}"; then
             echo "::error::Kind teardown was not proved"
             status=1
           fi
-          if ! e2e_cleanup_evidence_passed "${E2E_CLEANUP_REPORT_DIR}"; then
+          if [[ "${ran}" -eq 1 ]] && ! e2e_cleanup_evidence_passed "${E2E_CLEANUP_REPORT_DIR}"; then
             echo "::error::normal resource cleanup was not proved"
             status=1
           fi

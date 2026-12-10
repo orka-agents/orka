@@ -104,6 +104,23 @@ check() {
       status=1
     fi
   done
+  unclaimed=0
+  for file in "${files[@]}"; do
+    matches=0
+    for shard in "${shards[@]}"; do
+      [[ -n "${shard_files[${shard}]:-}" ]] || continue
+      if [[ "${file}" =~ ^/(${shard_files[${shard}]})_test\.go$ ]]; then
+        matches=$((matches + 1))
+      fi
+    done
+    if [[ "${matches}" -eq 0 ]]; then
+      unclaimed=$((unclaimed + 1))
+    fi
+  done
+  if [[ "${unclaimed}" -eq 0 ]]; then
+    echo "no spec file is left for the remainder shards" >&2
+    status=1
+  fi
   for shard in "${shards[@]}"; do
     [[ -n "${shard_files[${shard}]:-}" ]] || continue
     for file in "${files[@]}"; do

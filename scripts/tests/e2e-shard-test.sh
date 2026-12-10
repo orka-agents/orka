@@ -38,7 +38,9 @@ for name in scheduled_task fake_forge coordination_advanced agent_runtime_matrix
   aimock_runtime_eval aimock_authorization_eval; do
   : > "${fixture_dir}/${name}_test.go"
 done
-E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check || fail "a complete fixture must partition cleanly"
+if E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check 2>/dev/null; then
+  fail "remainder shards with no unclaimed spec file must fail the check"
+fi
 
 : > "${fixture_dir}/brand_new_test.go"
 E2E_SHARD_SPEC_DIR="${fixture_dir}" bash "${script}" check || fail "an unlisted spec file must fall to the remainder shard"
