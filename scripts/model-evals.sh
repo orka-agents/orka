@@ -8,7 +8,7 @@ repo_root="$(cd "${script_dir}/.." && pwd)"
 vekil_version="${ORKA_EVAL_VEKIL_VERSION:-v0.17.0}"
 vekil_sha256_amd64="${ORKA_EVAL_VEKIL_SHA256_AMD64:-5499945b64c79130c7ba7d43f3a50807b679b8fc2dc2ceef7c4b0d9f131e0002}"
 vekil_sha256_arm64="${ORKA_EVAL_VEKIL_SHA256_ARM64:-d2bb85aedbdb0f9fb46ea9e4e42da35df8e36a3a29221e2cdba2bff9055a15f7}"
-vekil_port="${ORKA_EVAL_VEKIL_PORT:-18337}"
+vekil_port="${ORKA_EVAL_VEKIL_PORT:-}"
 foundry_base_url="${AZURE_FOUNDRY_BASE_URL:?AZURE_FOUNDRY_BASE_URL must be set}"
 eval_model="${ORKA_EVAL_MODEL:-gpt-5.4-mini}"
 eval_suite="${ORKA_EVAL_SUITE:-all}"
@@ -75,6 +75,14 @@ providers:
           - /responses
 EOF
 
+if [[ -z "${vekil_port}" ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    vekil_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+  else
+    vekil_port="18337"
+  fi
+fi
+
 vekil_log="${out_dir}/vekil.log"
 scorecard_path="${out_dir}/scorecard.json"
 summary_path="${out_dir}/summary.md"
@@ -84,6 +92,18 @@ if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1; then
   echo "Port 127.0.0.1:${vekil_port} is already serving another listener; choose a free ORKA_EVAL_VEKIL_PORT" >&2
   exit 1
 fi
+
+vekil_owns_port() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -H -ltnp "sport = :${vekil_port}" 2>/dev/null | grep -Fq "pid=${vekil_pid},"
+    return $?
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -a -p "${vekil_pid}" -iTCP:"${vekil_port}" -sTCP:LISTEN >/dev/null 2>&1
+    return $?
+  fi
+  kill -0 "${vekil_pid}" 2>/dev/null
+}
 
 AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS:-AzureCLICredential}" \
   "${vekil_bin}" \
@@ -99,7 +119,7 @@ for _ in $(seq 1 40); do
   if ! kill -0 "${vekil_pid}" 2>/dev/null; then
     break
   fi
-  if curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1 && kill -0 "${vekil_pid}" 2>/dev/null; then
+  if vekil_owns_port && curl -fsS "http://127.0.0.1:${vekil_port}/readyz" >/dev/null 2>&1 && kill -0 "${vekil_pid}" 2>/dev/null; then
     ready=1
     break
   fi
