@@ -1652,6 +1652,9 @@ var (
 	noWaitDelegatedPromptIntroPattern = regexp.MustCompile(
 		`(?i)\b(?:prompt|message|instructions?|command|script|saying|says|ask(?:ing)?\s+it\s+to|tell(?:ing)?\s+it\s+to)\s*(?::|=)?\s*$`,
 	)
+	noWaitSingleTaskNounPattern = regexp.MustCompile(
+		`(?i)^(?:` + noWaitTaskNouns + `|completion|results?|output|findings?)$`,
+	)
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for|until)\b|` +
 			`\b(?:do\s+not|don't|dont|never)\s+(?:return|reply|respond|stop|finish|exit)\s+(?:until|before)\b|` +
@@ -1661,6 +1664,9 @@ var (
 	noWaitNegationPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
+	)
+	noWaitNegatedReportPattern = regexp.MustCompile(
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)|tell(?:ing)?\s+me\s+(?:the\s+results?|the\s+output|whether|if))\b`,
 	)
 	noWaitBackgroundLaunchPattern = regexp.MustCompile(
 		`(?i)\b(?:start|launch|kick\s+off|run|create)\b[^.!?;]*\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
@@ -1674,71 +1680,118 @@ func userRequestedNoWait(turnMessages []llm.Message) bool {
 	if len(turnMessages) == 0 || turnMessages[0].Role != chatRoleUser {
 		return false
 	}
-	content := stripQuotedPromptContent(turnMessages[0].Content)
-	hasNegation := noWaitNegationPattern.MatchString(content)
-	hasBackground := hasAffirmativeBackgroundLaunch(content)
+	forNoWait, forWait := scanNoWaitQuotedText(turnMessages[0].Content)
+	hasNegation := noWaitNegationPattern.MatchString(forNoWait)
+	hasBackground := hasAffirmativeBackgroundLaunch(forNoWait)
 	if !hasNegation && !hasBackground {
 		return false
 	}
-	cleaned := noWaitNegationPattern.ReplaceAllString(content, " ")
+	cleaned := noWaitNegationPattern.ReplaceAllString(forWait, " ")
+	cleaned = noWaitNegatedReportPattern.ReplaceAllString(cleaned, " ")
 	return !noWaitExplicitWaitPattern.MatchString(cleaned)
 }
 
-func stripQuotedPromptContent(text string) string {
-	var b strings.Builder
-	b.Grow(len(text))
+func scanNoWaitQuotedText(text string) (forNoWait, forWait string) {
+	var noWaitBuf, waitBuf strings.Builder
+	noWaitBuf.Grow(len(text))
+	waitBuf.Grow(len(text))
+	lastNonSpaceEnd := 0
+	noMoreTripleBacktick := false
+	noMoreBacktick := false
+	noMoreDoubleQuote := false
+	noMoreSingleQuoteBefore := -1
+
+	writeQuote := func(inner string, delegated bool) {
+		if delegated {
+			noWaitBuf.WriteByte(' ')
+			waitBuf.WriteByte(' ')
+			return
+		}
+		waitBuf.WriteByte(' ')
+		waitBuf.WriteString(inner)
+		waitBuf.WriteByte(' ')
+		if noWaitSingleTaskNounPattern.MatchString(strings.TrimSpace(inner)) {
+			noWaitBuf.WriteByte(' ')
+			noWaitBuf.WriteString(inner)
+			noWaitBuf.WriteByte(' ')
+		} else {
+			noWaitBuf.WriteByte(' ')
+		}
+	}
+
+	isDelegatedIntro := func() bool {
+		if lastNonSpaceEnd <= 0 {
+			return false
+		}
+		start := max(0, lastNonSpaceEnd-48)
+		return noWaitDelegatedPromptIntroPattern.MatchString(text[start:lastNonSpaceEnd])
+	}
+
 	for i := 0; i < len(text); {
-		if strings.HasPrefix(text[i:], "```") {
+		if !noMoreTripleBacktick && strings.HasPrefix(text[i:], "```") {
 			if end := strings.Index(text[i+3:], "```"); end >= 0 {
-				b.WriteByte(' ')
+				noWaitBuf.WriteByte(' ')
+				waitBuf.WriteByte(' ')
 				i += 3 + end + 3
+				lastNonSpaceEnd = i
 				continue
 			}
+			noMoreTripleBacktick = true
 		}
 		switch text[i] {
-		case '`', '"':
-			if end := strings.IndexByte(text[i+1:], text[i]); end >= 0 {
-				if noWaitDelegatedPromptIntroPattern.MatchString(text[:i]) {
-					b.WriteByte(' ')
-				} else {
-					b.WriteByte(' ')
-					b.WriteString(text[i+1 : i+1+end])
-					b.WriteByte(' ')
-				}
-				i += end + 2
-				continue
-			}
-		case '\'':
-			if i == 0 || !isNoWaitWordByte(text[i-1]) {
-				if end := findClosingSingleQuote(text, i+1); end >= 0 {
-					if noWaitDelegatedPromptIntroPattern.MatchString(text[:i]) {
-						b.WriteByte(' ')
-					} else {
-						b.WriteByte(' ')
-						b.WriteString(text[i+1 : end])
-						b.WriteByte(' ')
-					}
-					i = end + 1
+		case '`':
+			if !noMoreBacktick {
+				if end := strings.IndexByte(text[i+1:], '`'); end >= 0 {
+					writeQuote(text[i+1:i+1+end], isDelegatedIntro())
+					i += end + 2
+					lastNonSpaceEnd = i
 					continue
 				}
+				noMoreBacktick = true
+			}
+		case '"':
+			if !noMoreDoubleQuote {
+				if end := strings.IndexByte(text[i+1:], '"'); end >= 0 {
+					writeQuote(text[i+1:i+1+end], isDelegatedIntro())
+					i += end + 2
+					lastNonSpaceEnd = i
+					continue
+				}
+				noMoreDoubleQuote = true
+			}
+		case '\'':
+			if (i == 0 || !isNoWaitWordByte(text[i-1])) && i >= noMoreSingleQuoteBefore {
+				if end, stop := findClosingSingleQuote(text, i+1); end >= 0 {
+					writeQuote(text[i+1:end], isDelegatedIntro())
+					i = end + 1
+					lastNonSpaceEnd = i
+					continue
+				} else {
+					noMoreSingleQuoteBefore = stop
+				}
 			}
 		}
-		b.WriteByte(text[i])
+		ch := text[i]
+		noWaitBuf.WriteByte(ch)
+		waitBuf.WriteByte(ch)
+		if ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' {
+			lastNonSpaceEnd = i + 1
+		}
 		i++
 	}
-	return b.String()
+	return noWaitBuf.String(), waitBuf.String()
 }
 
-func findClosingSingleQuote(text string, start int) int {
+func findClosingSingleQuote(text string, start int) (endIdx, stopIdx int) {
 	for i := start; i < len(text); i++ {
 		if text[i] == '\n' {
-			return -1
+			return -1, i
 		}
 		if text[i] == '\'' && (i+1 == len(text) || !isNoWaitWordByte(text[i+1])) {
-			return i
+			return i, i
 		}
 	}
-	return -1
+	return -1, len(text)
 }
 
 func isNoWaitWordByte(c byte) bool {

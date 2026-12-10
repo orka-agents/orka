@@ -988,13 +988,13 @@ Review target: repo %q, prNumber %d, headSHA %q. The headSHA in the output must 
 func repositoryMonitorNonBlockingGuidance(blockingPriority string) string {
 	switch blockingPriority {
 	case "P0":
-		return `Do not return verdict "needs_changes" for P1/P2/P3 findings, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0 defect exists.`
+		return `Do not return verdict "needs_changes" for P1/P2/P3 findings, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0 defect exists and the validation and completeness requirements below are satisfied.`
 	case "P1":
-		return `Do not return verdict "needs_changes" for P2/P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1 defect exists.`
+		return `Do not return verdict "needs_changes" for P2/P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1 defect exists and the validation and completeness requirements below are satisfied.`
 	case "P2":
-		return `Do not return verdict "needs_changes" for P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1/P2 defect exists.`
+		return `Do not return verdict "needs_changes" for P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1/P2 defect exists and the validation and completeness requirements below are satisfied.`
 	default:
-		return `Do not return verdict "needs_changes" for speculative concerns; return verdict "passed" when the change is sound and has no concrete defects.`
+		return `Do not return verdict "needs_changes" for speculative concerns; return verdict "passed" when the change is sound, has no concrete defects, and satisfies the validation and completeness requirements below.`
 	}
 }
 

@@ -1790,10 +1790,13 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
 		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
+		{name: "background with negated report results", msg: "Run the build in the background. Do not report the results; just return the task name", want: true},
+		{name: "quoted background launch review material", msg: `Create a code-review task to analyze the string "run the build in the background"`, want: false},
 		{name: "mixed async and explicit wait", msg: "Start lint asynchronously, wait for the build to finish, then return the lint task ID", want: false},
 		{name: "mixed background and wait until tests finish", msg: "Run the build in the background, but wait until the tests finish", want: false},
 		{name: "mixed background and wait until completion", msg: "Run the build in the background, but wait until completion", want: false},
 		{name: "mixed background and don't return until complete", msg: "Run the build in the background, but don't return until it completes", want: false},
+		{name: "mixed background and do not return until is complete", msg: "Run the build in the background, but do not return until it is complete", want: false},
 		{name: "mixed background and double-quoted completion target", msg: `Start lint in the background, but wait for the "tests" to finish.`, want: false},
 		{name: "mixed background and single-quoted completion target", msg: `Start lint in the background, but wait for the 'tests' to finish.`, want: false},
 		{name: "mixed background and backticked completion target", msg: "Start lint in the background, but wait for `tests` to finish.", want: false},
@@ -1809,6 +1812,15 @@ func TestUserRequestedNoWait(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
+	manyQuotes := strings.Repeat(`"a" `, 10000)
+	unmatchedSingles := strings.Repeat(`'a `, 50000)
+	start := time.Now()
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyQuotes}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: unmatchedSingles}}))
+	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {

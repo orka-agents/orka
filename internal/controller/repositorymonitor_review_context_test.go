@@ -895,6 +895,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 				"blocking threshold (P1)",
 				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P1 or above`,
 				`Do not return verdict "needs_changes" for P2/P3 suggestions`,
+				`validation and completeness requirements below are satisfied`,
 			},
 		},
 		{
