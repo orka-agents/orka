@@ -1660,10 +1660,10 @@ var (
 		"on in for of with from to against about using via into over under by at after before during through across as like and or but",
 	)
 	noWaitDemonstrativeThatVerbs = noWaitWordSet(
-		"start launch off run create rerun re-run restart retry execute trigger check test build deploy lint scan review audit inspect verify index fix update",
+		"start launch off run create rerun re-run restart retry execute trigger spawn dispatch submit queue enqueue check test build deploy lint scan review audit inspect verify index fix update",
 	)
 	noWaitNounLeadWords = noWaitWordSet(
-		"a an the this that these those my our your its their some any another each every one new quick full start launch run create execute trigger on in for of with from about as",
+		"a an the this that these those my our your its their some any another each every one new quick full start launch run rerun re-run restart retry create execute trigger spawn dispatch submit queue enqueue on in for of with from about as",
 	)
 )
 
@@ -1701,7 +1701,7 @@ var (
 		`(?i)\b(?:` + noWaitNegationLead + `|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)|(?:summariz(?:e|ing)|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me|return(?:ing)?|shar(?:e|ing)|print(?:ing)?)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary))\b`,
 	)
 	noWaitLaunchVerbPattern = regexp.MustCompile(
-		`(?i)\b(?:start|launch|kick\s+off|run|create)\b`,
+		`(?i)\b(?:start|launch|kick\s+off|run|rerun|re-run|restart|retry|create|execute|trigger|spawn|dispatch|submit|queue|enqueue)\b`,
 	)
 	noWaitBackgroundMarkerPattern = regexp.MustCompile(
 		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
