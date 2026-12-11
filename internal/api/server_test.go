@@ -15,8 +15,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -642,5 +644,46 @@ func TestMCPAllowedOriginsMatchTheAPIDefault(t *testing.T) {
 	configured := &mcpServer{allowedOrigins: mcpAllowedOrigins(" https://ide.example ")}
 	if !configured.originAllowed("https://ide.example") || configured.originAllowed("https://other.example") {
 		t.Fatal("configured origins were not applied exactly")
+	}
+}
+
+func TestServerBoundsConnectionReadsIdleTimeAndCount(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	config := server.app.Config()
+	if config.ReadTimeout <= 0 || config.ReadTimeout > 2*time.Minute {
+		t.Fatalf("ReadTimeout = %s, want a bounded header and body read deadline", config.ReadTimeout)
+	}
+	if config.IdleTimeout <= 0 || config.IdleTimeout > 5*time.Minute {
+		t.Fatalf("IdleTimeout = %s, want a bounded keep-alive idle period", config.IdleTimeout)
+	}
+	if config.Concurrency <= 0 || config.Concurrency > 16384 {
+		t.Fatalf("Concurrency = %d, want a bounded connection count", config.Concurrency)
+	}
+}
+
+func TestServerGivesArtifactUploadsALongerReadDeadline(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	header := func(method, target string) *fasthttp.RequestHeader {
+		var h fasthttp.RequestHeader
+		h.SetMethod(method)
+		h.SetRequestURI(target)
+		h.SetHost("orka.example")
+		return &h
+	}
+	digest := "/internal/v2/acp/artifacts/sha256/" + strings.Repeat("a", 64)
+	if got := server.requestConfig(header(fiber.MethodPut, digest)).ReadTimeout; got < 10*time.Minute {
+		t.Fatalf("artifact upload ReadTimeout = %s, want a deadline sized for large uploads", got)
+	}
+	if got := server.requestConfig(header(fiber.MethodGet, digest)).ReadTimeout; got != 0 {
+		t.Fatalf("artifact download ReadTimeout = %s, want the server default", got)
+	}
+	if got := server.requestConfig(header(fiber.MethodPut, "/api/v1/namespaces/default/tasks/x")).ReadTimeout; got != 0 {
+		t.Fatalf("ordinary PUT ReadTimeout = %s, want the server default", got)
 	}
 }

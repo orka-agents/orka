@@ -155,6 +155,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		BodyLimit:         defaultAPIRequestBodyLimit,
 		StreamRequestBody: true,
 		ErrorHandler:      customErrorHandler,
+		ReadTimeout:       apiServerReadTimeout,
+		IdleTimeout:       apiServerIdleTimeout,
+		Concurrency:       apiServerMaxConnections,
 	})
 	redactRequestParseErrors(app)
 
@@ -246,6 +249,14 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 	return server
 }
 
+const (
+	apiServerReadTimeout    = time.Minute
+	apiServerIdleTimeout    = 2 * time.Minute
+	apiServerMaxConnections = 8192
+
+	acpArtifactUploadReadTimeout = 30 * time.Minute
+)
+
 func requestBodyConfig(header *fasthttp.RequestHeader) fasthttp.RequestConfig {
 	return requestBodyConfigWithNativeSessionLimit(header, harnessv2.DefaultMaxNativeSessionBytes)
 }
@@ -290,6 +301,9 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 	if isOperatorFileDownload(header) {
 		return fasthttp.RequestConfig{WriteTimeout: operatorFileTransferTimeout}
 	}
+	if isACPArtifactUpload(header) {
+		return fasthttp.RequestConfig{ReadTimeout: acpArtifactUploadReadTimeout}
+	}
 	config := requestBodyConfigWithNativeSessionLimit(header, s.handlers.nativeSessionMaxBytes)
 	var uri fasthttp.URI
 	if header.IsPost() && uri.Parse(header.Host(), header.RequestURI()) == nil &&
@@ -304,6 +318,17 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 		}
 	}
 	return config
+}
+
+func isACPArtifactUpload(header *fasthttp.RequestHeader) bool {
+	if string(header.Method()) != fiber.MethodPut {
+		return false
+	}
+	var uri fasthttp.URI
+	if uri.Parse(header.Host(), header.RequestURI()) != nil {
+		return false
+	}
+	return strings.HasPrefix(string(uri.Path()), acpArtifactRoutePrefix+"/")
 }
 
 func isOperatorFileUpload(header *fasthttp.RequestHeader) bool {
