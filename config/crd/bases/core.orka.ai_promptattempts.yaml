@@ -118,7 +118,7 @@ spec:
                       type: string
                     scheme:
                       description: |-
-                        Scheme versions how the binding is verified. Bindings without a scheme
+                        Scheme specifies how the binding is verified. Bindings without a scheme
                         require the exact resourceVersion.
                       enum:
                       - v1

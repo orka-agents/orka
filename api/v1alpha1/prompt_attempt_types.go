@@ -46,7 +46,7 @@ type PromptCredentialBinding struct {
 	// +kubebuilder:validation:MaxLength=253
 	ResourceVersion string `json:"resourceVersion"`
 
-	// Scheme versions how the binding is verified. Bindings without a scheme
+	// Scheme specifies how the binding is verified. Bindings without a scheme
 	// require the exact resourceVersion.
 	// +optional
 	// +kubebuilder:validation:Enum=v1

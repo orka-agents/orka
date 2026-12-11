@@ -453,6 +453,12 @@ func TestReserveTaskVerifiesFrozenCredentialAuthority(t *testing.T) {
 				t.Fatalf("reserveTask() = %v, attempt %s/%q, Task %#v; want CredentialBlocked %q",
 					reserved != nil, attempt.ExecutionState, attempt.TerminalReason, current.Status.Execution, wantMessage)
 			}
+			recoveredReason, recoveredMessage, err := recoveredTerminalExecutionReasonMessage(attempt, nil)
+			if err != nil || attempt.OutcomeMarker != wantMessage ||
+				recoveredReason != acpCredentialBlockedExecutionReason || recoveredMessage != wantMessage {
+				t.Fatalf("durable outcome %q recovers as %q/%q (%v), want CredentialBlocked/%q",
+					attempt.OutcomeMarker, recoveredReason, recoveredMessage, err, wantMessage)
+			}
 			statusJSON, err := json.Marshal(current.Status)
 			if err != nil {
 				t.Fatal(err)
