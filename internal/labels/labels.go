@@ -91,6 +91,7 @@ const (
 	AnnotationPRMonitorName                   = "orka.ai/pr-monitor-name"
 	AnnotationRepositoryMonitorName           = "orka.ai/repository-monitor-name"
 	AnnotationMonitorRunID                    = "orka.ai/monitor-run-id"
+	AnnotationMonitorReviewLabelRequest       = "orka.ai/review-label-request"
 	AnnotationMonitorItemKind                 = "orka.ai/monitor-item-kind"
 	AnnotationMonitorItemNumber               = "orka.ai/monitor-item-number"
 	AnnotationMonitorHeadSHA                  = "orka.ai/monitor-head-sha"

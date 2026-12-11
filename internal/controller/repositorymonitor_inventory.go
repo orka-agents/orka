@@ -561,7 +561,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		labels.AnnotationWorkspaceInitContainer: booleanTrueValue,
 	}
 	if requestKey != "" {
-		annotations[repositoryMonitorReviewLabelRequestAnnotation] = requestKey
+		annotations[labels.AnnotationMonitorReviewLabelRequest] = requestKey
 	}
 	if watermark > 0 {
 		annotations[repositoryMonitorReviewLabelWatermarkAnnotation] = strconv.FormatInt(watermark, 10)
@@ -672,7 +672,7 @@ func repositoryMonitorNoteTaskCreatedAt(createdAt *time.Time, task *corev1alpha1
 
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task) error {
 	originalRunID := strings.TrimSpace(task.Annotations[labels.AnnotationMonitorRunID])
-	if originalRunID == "" || task.Annotations[repositoryMonitorReviewLabelRequestAnnotation] != requestKey || task.Spec.Type != corev1alpha1.TaskTypeAgent {
+	if originalRunID == "" || task.Annotations[labels.AnnotationMonitorReviewLabelRequest] != requestKey || task.Spec.Type != corev1alpha1.TaskTypeAgent {
 		return fmt.Errorf("existing review task %s/%s does not match review request %q", task.Namespace, task.Name, requestKey)
 	}
 	if err := validateRepositoryMonitorReviewTaskRunBinding(task, monitor, &store.MonitorRun{ID: originalRunID}, repository, pr); err != nil {

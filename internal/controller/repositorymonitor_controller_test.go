@@ -4755,6 +4755,51 @@ func TestRepositoryMonitorReviewTaskReusesReservedSettingsAfterCreateFailure(t *
 	}
 }
 
+func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	fixture.pr.Title = "original review title"
+	originalRunID := fixture.run.ID
+	originalPriority := repositoryMonitorReviewTaskPriority(fixture.run)
+	const requestKey = "same-label-request"
+	create := func() (string, bool, error) {
+		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := create(); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.run.ID = "next-run"
+	fixture.run.TargetNumber = fixture.pr.Number
+	fixture.pr.Title = "changed review title"
+	name, created, err := create()
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Annotations[labels.AnnotationMonitorRunID] != originalRunID || task.Labels[labels.LabelMonitorRun] != labels.SelectorValue(originalRunID) {
+		t.Fatal("retried Task did not retain its reserved run identity")
+	}
+	if task.Spec.Priority == nil || *task.Spec.Priority != originalPriority || !strings.Contains(task.Spec.Prompt, "original review title") {
+		t.Fatal("retried Task did not retain its reserved spec")
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, fixture.reconciler.Store, &task, fixture.monitor); err != nil {
+		t.Fatalf("validate retried Task binding: %v", err)
+	}
+	if got, created, err := create(); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
 type repositoryMonitorReviewCreateErrorClient struct {
 	crclient.Client
 	err error

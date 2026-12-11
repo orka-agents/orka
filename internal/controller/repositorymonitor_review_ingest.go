@@ -492,9 +492,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 	}
 
 	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask)
+	return repositoryMonitorCompletedValidationResult(monitor, validationTask, result), false, nil
+}
+
+func repositoryMonitorCompletedValidationResult(monitor *corev1alpha1.RepositoryMonitor, validationTask *corev1alpha1.Task, result repositoryMonitorValidationResult) repositoryMonitorValidationResult {
 	if validationTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		result.Status = repositoryMonitorValidationStatusPassed
-		return result, false, nil
+		return result
 	}
 	if validationTask.Status.Phase == corev1alpha1.TaskPhaseFailed &&
 		validationTask.Status.ExecutionOutcome != nil &&
@@ -504,10 +508,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Status = repositoryMonitorValidationStatusEnvFailed
 			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
 		}
-		return result, false, nil
+		return result
 	}
 	result.Status = repositoryMonitorValidationStatusUnavailable
-	return result, false, nil
+	return result
 }
 
 func repositoryMonitorValidationEnvironmentFailure(monitor *corev1alpha1.RepositoryMonitor, outcome *corev1alpha1.TaskWorkloadExecutionOutcome) string {

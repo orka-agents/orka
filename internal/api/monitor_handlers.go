@@ -1128,6 +1128,9 @@ func (h *Handlers) ListRepositoryMonitorEvents(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor events: %v", err))
 	}
+	for i := range events {
+		events[i].MetadataJSON = tools.PublicRepositoryMonitorEventMetadata(events[i])
+	}
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 

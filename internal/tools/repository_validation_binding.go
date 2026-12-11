@@ -51,6 +51,16 @@ type repositoryValidationReviewBinding struct {
 	ValidationSettings   string `json:"validationSettings,omitempty"`
 }
 
+type repositoryValidationReviewReservation struct {
+	repositoryValidationReviewBinding
+	Task *repositoryValidationReservedReviewTask `json:"reservedTask,omitempty"`
+}
+
+type repositoryValidationReservedReviewTask struct {
+	Spec        corev1alpha1.TaskSpec `json:"spec"`
+	Annotations map[string]string   `json:"annotations"`
+}
+
 type repositoryValidationWorkspaceIdentity struct {
 	Intent            corev1alpha1.WorkspaceIntent               `json:"intent"`
 	GitRepo           string                                     `json:"gitRepo"`
@@ -71,6 +81,10 @@ type RepositoryValidationBindingStore interface {
 }
 
 func RepositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) (*store.MonitorEvent, error) {
+	return repositoryValidationReviewBindingEvent(reviewTask, monitor, false)
+}
+
+func repositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, reserveTask bool) (*store.MonitorEvent, error) {
 	if reviewTask == nil || monitor == nil || reviewTask.Spec.Workspace == nil {
 		return nil, fmt.Errorf("review task, repository monitor, and review workspace are required")
 	}
@@ -95,7 +109,11 @@ func RepositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monit
 		ReviewTaskSpecDigest: reviewTaskSpecDigest,
 		ValidationSettings:   reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings],
 	}
-	metadata, err := json.Marshal(binding)
+	reservation := repositoryValidationReviewReservation{repositoryValidationReviewBinding: binding}
+	if reserveTask && binding.ValidationSettings != "" && reviewTask.Annotations[labels.AnnotationMonitorReviewLabelRequest] != "" {
+		reservation.Task = &repositoryValidationReservedReviewTask{Spec: reviewTask.Spec, Annotations: reviewTask.Annotations}
+	}
+	metadata, err := json.Marshal(reservation)
 	if err != nil {
 		return nil, fmt.Errorf("encode repository validation review binding: %w", err)
 	}
@@ -134,7 +152,7 @@ func EnsureRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 }
 
 func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) error {
-	expected, err := RepositoryValidationReviewBindingEvent(reviewTask, monitor)
+	expected, err := repositoryValidationReviewBindingEvent(reviewTask, monitor, true)
 	if err != nil {
 		return err
 	}
@@ -146,15 +164,51 @@ func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 	if err != nil {
 		return err
 	}
-	var binding repositoryValidationReviewBinding
+	var binding repositoryValidationReviewReservation
 	if json.Unmarshal([]byte(event.MetadataJSON), &binding) != nil || binding.ValidationSettings == "" {
 		return errRepositoryValidationBindingConflict
 	}
 	if _, err := DecodeRepositoryValidationSettings(binding.ValidationSettings); err != nil {
 		return errRepositoryValidationBindingConflict
 	}
-	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = binding.ValidationSettings
-	return ValidateRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor)
+	retry := reviewTask.DeepCopy()
+	if reserved := binding.Task; reserved != nil {
+		request := retry.Annotations[labels.AnnotationMonitorReviewLabelRequest]
+		if request == "" || request != reserved.Annotations[labels.AnnotationMonitorReviewLabelRequest] ||
+			!strings.EqualFold(reserved.Annotations[labels.AnnotationGitHubRepository], retry.Annotations[labels.AnnotationGitHubRepository]) ||
+			reserved.Annotations[labels.AnnotationRepositoryValidationImage] != retry.Annotations[labels.AnnotationRepositoryValidationImage] {
+			return errRepositoryValidationBindingConflict
+		}
+		retry.Spec = reserved.Spec
+		retry.Annotations = reserved.Annotations
+		if retry.Labels == nil {
+			retry.Labels = make(map[string]string)
+		}
+		retry.Labels[labels.LabelMonitorRun] = labels.SelectorValue(event.RunID)
+	}
+	retry.Annotations[labels.AnnotationRepositoryValidationSettings] = binding.ValidationSettings
+	retryEvent, err := RepositoryValidationReviewBindingEvent(retry, monitor)
+	if err != nil || !repositoryValidationReviewBindingMatches(event, retryEvent) || retryEvent.ItemSHA != expected.ItemSHA ||
+		retryEvent.ItemKind != expected.ItemKind || retryEvent.ItemNumber != expected.ItemNumber {
+		return errRepositoryValidationBindingConflict
+	}
+	*reviewTask = *retry
+	return nil
+}
+
+func PublicRepositoryMonitorEventMetadata(event store.MonitorEvent) string {
+	if event.EventType != repositoryValidationReviewBindingEventType {
+		return event.MetadataJSON
+	}
+	var binding repositoryValidationReviewBinding
+	if err := json.Unmarshal([]byte(event.MetadataJSON), &binding); err != nil {
+		return "{}"
+	}
+	metadata, err := json.Marshal(binding)
+	if err != nil {
+		return "{}"
+	}
+	return string(metadata)
 }
 
 func ValidateRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) error {

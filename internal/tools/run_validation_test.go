@@ -514,6 +514,28 @@ func TestRepositoryValidationReviewBindingRejectsAlternativeSettings(t *testing.
 	}
 }
 
+func TestRepositoryValidationReviewReservationIsNotPublicEventMetadata(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	parent.Annotations[labels.AnnotationMonitorReviewLabelRequest] = "label-request"
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	parent.Spec.Prompt = "reserved review prompt"
+	bindingStore := newRunValidationBindingStore()
+	if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := RepositoryValidationReviewBindingEvent(parent, monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := bindingStore.events[binding.ID]
+	if !strings.Contains(stored.MetadataJSON, parent.Spec.Prompt) {
+		t.Fatal("binding store did not retain the reserved prompt")
+	}
+	if PublicRepositoryMonitorEventMetadata(stored) != binding.MetadataJSON {
+		t.Fatal("public metadata must contain only the binding identity")
+	}
+}
+
 func TestValidRepositoryValidationImage(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	tests := []struct {
