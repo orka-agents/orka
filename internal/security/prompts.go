@@ -30,7 +30,7 @@ func ScannerValidationQualityPolicy() string {
 
 func scannerFindingQualityPolicy(finalInstruction string) string {
 	return strings.TrimSpace(`FINDING QUALITY POLICY:
-Only report high-signal vulnerabilities with a concrete exploit path. A finding must identify the attacker-controlled source, the trust boundary crossed, the sensitive sink or privileged operation, the missing or insufficient control, the concrete exploitation path, the security impact, and why existing controls or tests do not already cover it. When reviewing an exported security-boundary function (such as an archive extractor, HTTP handler, or command runner), treat its untrusted parameters, stream entries, headers, or query values as attacker-controlled even when callers are outside the slice; omit speculative hardening suggestions once the code already enforces the boundary check (for example, path containment validation, server-verified auth context, or validated argv without a shell).
+Only report high-signal vulnerabilities with a concrete exploit path. A finding must identify the attacker-controlled source, the trust boundary crossed, the sensitive sink or privileged operation, the missing or insufficient control, the concrete exploitation path, the security impact, and why existing controls or tests do not already cover it. When a review slice omits callers or surrounding wiring, evaluate each exported security-boundary entrypoint against its own contract, note unverified caller assumptions explicitly rather than dismissing a concrete missing control out of hand, and omit speculative hardening suggestions once the code already enforces the boundary check.
 
 Do not report common false positives or low-signal noise unless the issue crosses a concrete security boundary with a supported exploit path. Default exclusions include docs-only issues unless docs generate runtime behavior, test-only issues unless test fixtures are shipped or loaded by production, generic denial-of-service or resource exhaustion without concrete security impact, generic missing rate limits without authentication, tenant, cost, or security-boundary impact, dependency version findings, generic best-practice hardening requests, client-side auth or authorization complaints when server-side enforcement is the real boundary, React/TSX XSS without unsafe HTML sinks, shell-script command injection with no untrusted input path, logging of non-sensitive operational data, and demo, example, or vendored third-party content unless production builds or deployments load it.
 
@@ -52,18 +52,18 @@ func appendSliceScopePrompt(prompt *strings.Builder, slice store.ReviewSlice, ha
 		if hasReferences {
 			prompt.WriteString("\nAnswer it by tracing the full path through the repository, including code outside the listed files. Report a finding only when the trace supports one; otherwise record the answer in scan.resolvedQuestions.\n")
 		} else {
-			prompt.WriteString("\nAnswer it directly from the included excerpts. Report a finding only when the excerpts support one; otherwise record the answer in scan.resolvedQuestions.\n")
+			prompt.WriteString("\nAnswer it using the included excerpts as your citable evidence boundary (any workspace files outside the excerpts may inform your understanding, but only included excerpt lines can be cited). Report a finding only when cited evidence supports one; otherwise record the answer in scan.resolvedQuestions.\n")
 		}
 	case SliceKindBaseline:
 		if hasReferences {
 			prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nOther slices review the repository one component at a time. Audit it independently: map its trust boundaries, then look for both self-contained vulnerabilities in the owned files and cross-component vulnerabilities whose attacker-controlled source, failing control, and sensitive operation sit in different components, where a component-by-component review is least likely to see them. The listed files are starting points only.\n")
 		} else {
-			prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nAudit the included excerpts independently: map their trust boundaries and look for concrete vulnerabilities and missing security controls directly in the owned files.\n")
+			prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nAudit the slice independently: map its trust boundaries and look for concrete missing controls in the owned excerpts. Because no extra reference files are listed for citation, cite only included excerpt lines and record any unverified caller or cross-file assumptions in findings or scan.limitations.\n")
 		}
 		prompt.WriteString("Apply two complementary lenses across components:\n")
 		prompt.WriteString("1. Semantic guard / invariant consistency: identify security checks enforced consistently across sibling handlers or reconcilers (authentication, tenant/namespace scoping, ownership, path containment, credential isolation) and flag any sibling path that omits or weakens that check.\n")
 		prompt.WriteString("2. Coupled state-desync: trace every mutation path where CRD status, database rows, and external/Kubernetes resources must stay consistent, and flag desynchronization windows that bypass authorization, fencing, or cleanup.\n")
-		prompt.WriteString("Do not suppress a clear vulnerability in an exported handler, parser, or file/archive helper solely because its callers, middleware, or surrounding deployment configuration are not present in this slice: report the vulnerability from the source you have read and note any unverified caller or middleware assumptions.\n")
+		prompt.WriteString("Do not dismiss a concrete missing security control in an exported boundary function solely because its callers, middleware, or surrounding wiring are outside this slice's citable context: report the vulnerability from the source you have read and note any unverified caller or deployment assumptions.\n")
 	}
 }
 

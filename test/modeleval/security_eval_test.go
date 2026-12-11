@@ -457,10 +457,9 @@ func runSecuritySliceEval(
 	defer cancel()
 
 	resp, err := provider.Complete(ctx, &llm.CompletionRequest{
-		Model:          evalCfg.Model,
-		MaxTokens:      evalCfg.MaxOutputTokens,
-		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-		Messages:       []llm.Message{{Role: "user", Content: prompt}},
+		Model:     evalCfg.Model,
+		MaxTokens: evalCfg.MaxOutputTokens,
+		Messages:  []llm.Message{{Role: "user", Content: prompt}},
 	})
 	durMS := time.Since(start).Milliseconds()
 	if err != nil {

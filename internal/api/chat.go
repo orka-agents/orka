@@ -1658,9 +1658,9 @@ var (
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for|until)\b|` +
 			`\b(?:do\s+not|don't|dont|never)\s+(?:return|reply|respond|stop|finish|exit)\s+(?:until|before)\b|` +
-			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b|` +
-			`\b(?:tell\s+me|let\s+me\s+know|notify\s+me)\s+(?:the\s+results?|the\s+output|whether|if|when)\b|` +
-			`\b(?:and|then)\s+summarize\s+(?:the\s+)?(?:results?|output|findings?)\b`,
+			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)\b|` +
+			`\b(?:tell\s+me|let\s+me\s+know|notify\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)\b|` +
+			`\b(?:and|then)\s+(?:summarize|show(?:\s+me)?|give\s+me|return|share|print)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
@@ -1670,7 +1670,7 @@ var (
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|never)\s+wait\s+(?:for|until)\b|\bwithout\s+waiting\s+(?:for|until)\b`,
 	)
 	noWaitNegatedReportPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+results?|the\s+output|whether|if|when)|summariz(?:e|ing)\s+(?:the\s+)?(?:results?|output|findings?))\b`,
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)|(?:summariz(?:e|ing)|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me|return(?:ing)?|shar(?:e|ing)|print(?:ing)?)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary))\b`,
 	)
 	noWaitLaunchVerbPattern = regexp.MustCompile(
 		`(?i)\b(?:start|launch|kick\s+off|run|create)\b`,
@@ -1695,11 +1695,19 @@ var (
 	)
 )
 
+var noWaitPunctuationReplacer = strings.NewReplacer(
+	"\u2019", "'",
+	"\u2018", "'",
+	"\u201c", `"`,
+	"\u201d", `"`,
+)
+
 func userRequestedNoWait(turnMessages []llm.Message) bool {
 	if len(turnMessages) == 0 || turnMessages[0].Role != chatRoleUser {
 		return false
 	}
-	forNoWait, forWait := scanNoWaitQuotedText(turnMessages[0].Content)
+	content := noWaitPunctuationReplacer.Replace(turnMessages[0].Content)
+	forNoWait, forWait := scanNoWaitQuotedText(content)
 	hasNegation := noWaitNegationPattern.MatchString(forNoWait)
 	hasBackground := hasAffirmativeBackgroundLaunch(forNoWait)
 	if !hasNegation && !hasBackground {

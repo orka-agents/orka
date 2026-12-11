@@ -914,7 +914,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 			wantAll: []string{
 				"blocking threshold (P2)",
 				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P2 or above`,
-				`Do not return verdict "needs_changes" for P3 suggestions`,
+				`Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines`,
 			},
 			forbidAll: []string{`for P2/P3 suggestions`, `P2/P3 findings are non-blocking`},
 		},
@@ -924,7 +924,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 			wantAll: []string{
 				"blocking threshold (P3)",
 				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P3 or above`,
-				`Do not return verdict "needs_changes" for speculative concerns`,
+				`Do not return verdict "needs_changes" for P2/P3 findings outside changed lines or speculative concerns`,
 			},
 			forbidAll: []string{`for P2/P3 suggestions`, `for P3 suggestions`},
 		},

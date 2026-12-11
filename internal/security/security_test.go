@@ -317,7 +317,7 @@ func TestBuildReviewPromptIncludesFindingQualityPolicy(t *testing.T) {
 		"dependency version",
 		"React/TSX XSS",
 		"shell-script command injection",
-		"even when callers are outside the slice",
+		"unverified caller assumptions",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("BuildReviewResultPrompt() missing %q:\n%s", want, got)

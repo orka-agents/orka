@@ -190,7 +190,7 @@ func TestBuildReviewResultPromptExplainsCrossComponentScope(t *testing.T) {
 	}
 	manifest.ReferenceFiles = nil
 	got = BuildReviewResultPrompt(scan, "initial", "", "", "", investigation, testResultBinding(), manifest, FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
-	if !strings.Contains(got, "Answer it directly from the included excerpts") || strings.Contains(got, "tracing the full path through the repository") {
+	if !strings.Contains(got, "included excerpts as your citable evidence boundary") || strings.Contains(got, "tracing the full path through the repository") {
 		t.Fatalf("excerpt-only investigation prompt should stay scoped to excerpts:\n%s", got)
 	}
 }

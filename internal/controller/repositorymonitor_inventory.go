@@ -992,9 +992,9 @@ func repositoryMonitorNonBlockingGuidance(blockingPriority string) string {
 	case "P1":
 		return `Do not return verdict "needs_changes" for P2/P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1 defect exists and the validation and completeness requirements below are satisfied.`
 	case "P2":
-		return `Do not return verdict "needs_changes" for P3 suggestions, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete P0/P1/P2 defect exists and the validation and completeness requirements below are satisfied.`
+		return `Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines, stylistic preferences, or speculative concerns; return verdict "passed" when no concrete blocking P0/P1/P2 defect exists and the validation and completeness requirements below are satisfied.`
 	default:
-		return `Do not return verdict "needs_changes" for speculative concerns; return verdict "passed" when the change is sound, has no concrete defects, and satisfies the validation and completeness requirements below.`
+		return `Do not return verdict "needs_changes" for P2/P3 findings outside changed lines or speculative concerns; return verdict "passed" when the change is sound, has no concrete blocking defects, and satisfies the validation and completeness requirements below.`
 	}
 }
 
