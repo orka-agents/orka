@@ -224,6 +224,7 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `${(() => { return\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                         "const password = `[REDACTED]`;",
 		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
 		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}PRIVATE_CANARY":                                                          "const password = [REDACTED]",
+		"const password = `${/[}`]/.source}PRIVATE_CANARY":                                                                                                "const password = [REDACTED]",
 		`{"js":"const password = ` + "`${(() => { let x\\n/[}}`]/.test(\\\"x\\\"); return 0; })()}PRIVATE_CANARY" + `"}`:                                  `{"js":"const password = [REDACTED]"}`,
 		"const password = `${(() => { var x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
 		"const password = `${(() => { let x = 1, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                           "const password = [REDACTED]",
@@ -1071,6 +1072,42 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 		"unfinishedTemplateASI": {
 			parts:  []string{"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}PRIVATE_UNFINISHED_CANARY"},
 			canary: "PRIVATE_UNFINISHED_CANARY",
+		},
+		"unfinishedTemplateRegex": {
+			parts:  []string{"const password = `${/[}`]/.source}PRIVATE_UNFINISHED_REGEX"},
+			canary: "PRIVATE_UNFINISHED_REGEX",
+		},
+		"concatSplitBeforePlus": {
+			parts:  []string{`password := "first" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitAfterPlus": {
+			parts:  []string{`password := "first" + `, `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitAfterPlusNewline": {
+			parts:  []string{"password := \"first\" +\n", `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitEmptyFirst": {
+			parts:  []string{`password := "" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitMulti": {
+			parts:  []string{`password := "a" `, `+ "b" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitBacktick": {
+			parts:  []string{"password := `first` ", "+ `PRIVATE_CONCAT_BT`;"},
+			canary: "PRIVATE_CONCAT_BT",
+		},
+		"concatSplitAfterHead": {
+			parts:  []string{`password := `, `"first" `, `+ "PRIVATE_CONCAT_HEAD";`},
+			canary: "PRIVATE_CONCAT_HEAD",
+		},
+		"concatSplitRedactedFirst": {
+			parts:  []string{`password := "[REDACTED]"`, `+ "PRIVATE_CONCAT_RED";`},
+			canary: "PRIVATE_CONCAT_RED",
 		},
 	}
 	for name, tc := range splitJSRedactions {

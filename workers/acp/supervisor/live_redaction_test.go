@@ -893,6 +893,22 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 			chunks: []string{"const await=1;const password=`${await/(/[}`", "]/.source.length)}", "PRIVATE_AWAIT_STREAM`;"},
 			canary: "PRIVATE_AWAIT_STREAM",
 		},
+		"concatBeforePlus": {
+			chunks: []string{`password := "first" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatAfterPlus": {
+			chunks: []string{`password := "first" + `, `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatAfterPlusNewline": {
+			chunks: []string{"password := \"first\" +\n", `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatMulti": {
+			chunks: []string{`password := "a" `, `+ "b" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
 	} {
 		s := newCredentialRedactor().stream()
 		var streamed strings.Builder

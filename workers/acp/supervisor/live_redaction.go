@@ -171,6 +171,7 @@ var redactionProbes = []string{
 
 var redactionOperatorProbes = []string{
 	"=Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy", ":Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy",
+	`+ "Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy"`, `"Q7f2Lk9Xw3Rt8Zp1Vn5Bc6Md4Hs0Gy"`,
 }
 
 func patternSafeCut(text string, limit int) int {
