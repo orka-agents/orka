@@ -1389,6 +1389,14 @@ func main() {
 	if agentHostsEnabled {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
+	if !acpRuntimePoolClusterDNS {
+		for name, raw := range map[string]string{"--controller-url": controllerURL, "--acp-provider-proxy-base-url": acpProviderProxyBaseURL} {
+			if err := controller.ValidateRuntimePoolEndpointURL(raw); err != nil {
+				setupLog.Error(err, "invalid runtime endpoint URL", "flag", name)
+				os.Exit(1)
+			}
+		}
+	}
 	if !acpRuntimePoolClusterDNS && len(mgrOptions.Cache.DefaultNamespaces) > 0 {
 		namespaces := runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace)
 		if clientset, err := kubernetes.NewForConfig(restConfig); err != nil {

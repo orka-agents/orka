@@ -452,7 +452,14 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			if !runtimePoolServiceAddressUnavailable(err) {
 				return ctrl.Result{}, err
 			}
-			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+			deployed, ok, deployedErr := r.deployedRuntimePoolHostAliases(ctx, pool, cfg)
+			if deployedErr != nil {
+				return ctrl.Result{}, deployedErr
+			}
+			if !ok {
+				return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+			}
+			hostAliases = deployed
 		}
 		cfg.hostAliases = hostAliases
 	}

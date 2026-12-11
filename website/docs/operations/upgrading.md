@@ -153,7 +153,8 @@ resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, t
 - Every running pool rolls once through its drained replacement, and every running
   Pod-backed workspace runtime is retired and published again.
 - `--controller-url` must name a Service as `<service>.<namespace>.svc[.<cluster domain>]`
-  or use an IP address. A short name such as `http://orka-api:8080`, which resolved through
+  or use an IP address. The controller refuses to start when it or
+  `--acp-provider-proxy-base-url` names a host with a trailing dot. A short name such as `http://orka-api:8080`, which resolved through
   the DNS search path, leaves pools `Degraded` with the message "runtime Service addresses
   are unavailable". The Helm chart already passes fully qualified names.
 - The controller reads and watches both Services, so it needs `get`, `list` and `watch` on

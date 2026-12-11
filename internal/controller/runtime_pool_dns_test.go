@@ -973,3 +973,44 @@ func TestExternalRuntimePoolEndpointServiceClusterIPChangeRetiresTheWorkload(t *
 		t.Fatalf("pool after the Service event = %#v %s %q, want retirement requested", pool.Annotations, pool.Status.Lifecycle, pool.Status.Message)
 	}
 }
+
+func TestRuntimePoolScaleToZeroDrainsWhenServiceAddressIsUnavailable(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	deployment, pod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-stop-pod", "dns-stop-uid", "10.0.0.89", "dns-stop-boot")
+	revision := deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
+	runtimePoolTestDeleteService(t, r, runtimePoolTestProxyServiceKey)
+	current := runtimePoolTestGetPool(t, r, pool)
+	current.Spec.DesiredReplicas = 0
+	if err := r.Update(context.Background(), &current); err != nil {
+		t.Fatalf("set desired replicas to zero: %v", err)
+	}
+	supervisor.probe = runtimePoolValidProbe(pool, &pod, "dns-stop-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want 1", supervisor.drainCalls)
+	}
+	if status := runtimePoolTestGetPool(t, r, pool).Status; status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining {
+		t.Fatalf("status = %s %q, want Draining", status.Lifecycle, status.Message)
+	}
+	deployment = runtimePoolTestDeployment(t, r, pool.Namespace, deployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] != revision {
+		t.Fatal("stopping without Service addresses changed the runtime template")
+	}
+}
+
+func TestRuntimePoolEndpointURLRefusesTrailingDot(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"http://orka.orka-system.svc.cluster.local.:8080", "http://provider-auth-proxy.orka-system.svc.:8080"} {
+		if err := ValidateRuntimePoolEndpointURL(raw); err == nil {
+			t.Fatalf("ValidateRuntimePoolEndpointURL(%q) accepted a trailing dot", raw)
+		}
+	}
+	for _, raw := range []string{"", "http://orka.orka-system.svc:8080", "http://orka.orka-system.svc.cluster.local:8080", "http://10.96.0.10:8080"} {
+		if err := ValidateRuntimePoolEndpointURL(raw); err != nil {
+			t.Fatalf("ValidateRuntimePoolEndpointURL(%q) = %v", raw, err)
+		}
+	}
+}

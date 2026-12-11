@@ -11,6 +11,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -204,6 +205,36 @@ func (r *RuntimePoolReconciler) finishRuntimePoolClusterDNSRemovalWait(ctx conte
 	status.Message = runtimePoolClusterDNSRemovalMessage
 	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
 	return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
+}
+
+func (r *RuntimePoolReconciler) deployedRuntimePoolHostAliases(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig) ([]corev1.HostAlias, bool, error) {
+	if pool.Spec.DesiredReplicas != 0 {
+		return nil, false, nil
+	}
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: cfg.namespace, Name: cfg.baseName}, deployment); err != nil {
+		return nil, false, client.IgnoreNotFound(err)
+	}
+	spec := deployment.Spec.Template.Spec
+	if spec.DNSPolicy != corev1.DNSNone || !apiequality.Semantic.DeepEqual(spec.DNSConfig, runtimePoolDNSConfig()) {
+		return nil, false, nil
+	}
+	aliases := make([]corev1.HostAlias, 0, len(spec.HostAliases))
+	for _, alias := range spec.HostAliases {
+		aliases = append(aliases, *alias.DeepCopy())
+	}
+	return aliases, true, nil
+}
+
+func ValidateRuntimePoolEndpointURL(raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return err
+	}
+	if strings.HasSuffix(parsed.Hostname(), ".") {
+		return fmt.Errorf("host %q ends with a dot; runtime Pod host aliases need the name without it", parsed.Hostname())
+	}
+	return nil
 }
 
 func RuntimePoolEndpointServices(controllerURL, providerProxyBaseURL string) []types.NamespacedName {
