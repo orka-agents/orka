@@ -864,7 +864,7 @@ func fetchDurableMemories(ctx context.Context, endpoint string) ([]store.Memory,
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := workerenv.ControllerHTTPClient(10 * time.Second).Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to fetch durable memory: %w", err)
 	}
@@ -1261,7 +1261,7 @@ func loadPlanContext(ctx context.Context) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	httpClient := workerenv.ControllerHTTPClient(30 * time.Second)
 	var resp *http.Response
 	for {
 		resp, err = httpClient.Do(req)

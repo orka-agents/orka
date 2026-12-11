@@ -54,7 +54,7 @@ func newMemoryConsolidationClient() (*memoryConsolidationClient, error) {
 	return &memoryConsolidationClient{
 		baseURL: controllerURL + "/internal/v1/memory-consolidation/" + url.PathEscape(namespace),
 		token:   workerServiceAccountToken(),
-		http:    &http.Client{Timeout: memoryConsolidationHTTPTimeout},
+		http:    workerenv.ControllerHTTPClient(memoryConsolidationHTTPTimeout),
 	}, nil
 }
 
