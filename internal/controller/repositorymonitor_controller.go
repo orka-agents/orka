@@ -91,6 +91,7 @@ type RepositoryMonitorReconciler struct {
 	SessionDeleter            repositoryMonitorSessionDeleter
 	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
 	issuePublicationCleanup   issuePublicationCleanupProgress
+	claimHandoffRetryDelay    time.Duration
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
@@ -840,6 +841,16 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	run.SelectedCount = selected
 	run.CreatedTaskCount = createdTasks
 	run.SkippedCount = skipped
+	if processErr != nil && errors.Is(processErr, errRepositoryMonitorBranchClaimHandoffPending) {
+		delay, deferred, err := r.deferRepositoryMonitorClaimHandoff(ctx, monitor, &run, processErr)
+		if err != nil {
+			return nil, 0, err
+		}
+		if deferred {
+			return &run, delay, nil
+		}
+		processErr = repositoryMonitorClaimHandoffExpired(processErr)
+	}
 	if processErr != nil {
 		failureState := repositoryMonitorRunFailureState(processErr)
 		if strings.TrimSpace(run.CommandEventID) == "" && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
@@ -1014,8 +1025,7 @@ func repositoryMonitorRunFailureState(err error) string {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
-		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) ||
-		errors.Is(err, errRepositoryMonitorBranchClaimHandoffPending) {
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {

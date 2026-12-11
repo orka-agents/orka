@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -16,7 +17,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-const repositoryMonitorIssuePublicationCleanupPageSize = 50
+const (
+	repositoryMonitorIssuePublicationCleanupPageSize = 50
+	repositoryMonitorClaimHandoffRetryDelay          = 30 * time.Second
+	repositoryMonitorClaimHandoffMaxWaits            = 120
+	repositoryMonitorClaimHandoffEvent               = "repair_claim_handoff_pending"
+)
 
 var errRepositoryMonitorBranchClaimHandoffPending = errors.New("publication branch claim has not been released to the repair Session")
 
@@ -26,7 +32,16 @@ type repositoryMonitorSessionDeleter interface {
 
 type repositoryMonitorSessionCleanupCompletions interface {
 	GetSessionCleanupCompletion(ctx context.Context, namespace, name string) (*store.SessionCleanupCompletion, error)
+	HasSessionCleanupIntent(ctx context.Context, namespace, name string) (bool, error)
 }
+
+type issuePublicationCleanupOutcome int
+
+const (
+	issuePublicationCleanupPending issuePublicationCleanupOutcome = iota
+	issuePublicationCleanupCompleted
+	issuePublicationCleanupSkipped
+)
 
 type issuePublicationCleanupProgress struct {
 	mu       sync.Mutex
@@ -34,8 +49,10 @@ type issuePublicationCleanupProgress struct {
 }
 
 type issuePublicationCleanupCursor struct {
-	cursor string
-	done   map[string]struct{}
+	cursor     string
+	generation int64
+	completed  map[string]struct{}
+	skipped    map[string]struct{}
 }
 
 func (p *issuePublicationCleanupProgress) forMonitor(uid types.UID) *issuePublicationCleanupCursor {
@@ -46,7 +63,7 @@ func (p *issuePublicationCleanupProgress) forMonitor(uid types.UID) *issuePublic
 	}
 	state := p.monitors[uid]
 	if state == nil {
-		state = &issuePublicationCleanupCursor{done: map[string]struct{}{}}
+		state = &issuePublicationCleanupCursor{completed: map[string]struct{}{}, skipped: map[string]struct{}{}}
 		p.monitors[uid] = state
 	}
 	return state
@@ -65,17 +82,37 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionName(ctx con
 	if r.SessionCleanupCompletions == nil {
 		return name, nil
 	}
-	completion, err := r.SessionCleanupCompletions.GetSessionCleanupCompletion(ctx, monitor.Namespace, name)
-	if errors.Is(err, store.ErrNotFound) {
-		return name, nil
+	retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, name)
+	if err != nil || !retired {
+		return name, err
 	}
+	fallback := repositoryMonitorRetiredRepairSessionName(monitor, sessionKey)
+	retired, err = r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, fallback)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(completion.SessionUID) == "" {
-		return name, nil
+	if retired {
+		return "", fmt.Errorf("%w: repair Session names for %s are retired", store.ErrConflict, sessionKey)
 	}
-	return repositoryMonitorRetiredRepairSessionName(monitor, sessionKey), nil
+	return fallback, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionNameRetired(ctx context.Context, namespace, name string) (bool, error) {
+	pending, err := r.SessionCleanupCompletions.HasSessionCleanupIntent(ctx, namespace, name)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, fmt.Errorf("%w: Session %s/%s cleanup is in progress", errRepositoryMonitorBranchClaimHandoffPending, namespace, name)
+	}
+	completion, err := r.SessionCleanupCompletions.GetSessionCleanupCompletion(ctx, namespace, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(completion.SessionUID) != "", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairBranchClaimReleased(ctx context.Context, namespace string, workspace *corev1alpha1.WorkspaceConfig, sessionName string) error {
@@ -119,6 +156,10 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.
 	}
 	repositoryID := "github.com/" + strings.ToLower(repo)
 	progress := r.issuePublicationCleanup.forMonitor(monitor.UID)
+	if progress.generation != monitor.Generation {
+		progress.generation = monitor.Generation
+		progress.skipped = map[string]struct{}{}
+	}
 	first, err := r.sweepIssuePublicationSessionPage(ctx, monitor, progress, repo, repositoryID, "")
 	if err != nil {
 		return err
@@ -145,32 +186,39 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx conte
 		return "", err
 	}
 	for _, job := range jobs {
-		if _, ok := progress.done[job.ID]; ok {
+		if _, ok := progress.completed[job.ID]; ok {
+			continue
+		}
+		if _, ok := progress.skipped[job.ID]; ok {
 			continue
 		}
 		if !strings.EqualFold(job.Repo, repo) {
-			progress.done[job.ID] = struct{}{}
+			progress.skipped[job.ID] = struct{}{}
 			continue
 		}
-		done, err := r.cleanupIssuePublicationSession(ctx, monitor, job, repositoryID)
+		outcome, err := r.cleanupIssuePublicationSession(ctx, monitor, job, repositoryID)
 		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotReady) {
 			log.FromContext(ctx).Error(err, "failed to clean up issue publication Session", "job", job.ID)
 		}
-		if done {
-			progress.done[job.ID] = struct{}{}
+		switch outcome {
+		case issuePublicationCleanupCompleted:
+			progress.completed[job.ID] = struct{}{}
+		case issuePublicationCleanupSkipped:
+			progress.skipped[job.ID] = struct{}{}
+		case issuePublicationCleanupPending:
 		}
 	}
 	return next, nil
 }
 
-func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, repositoryID string) (bool, error) {
+func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, repositoryID string) (issuePublicationCleanupOutcome, error) {
 	ref, err := canonicalWorkspaceBranchRef(job.Branch)
 	if err != nil {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	taskName := firstNonEmptyString(job.MutationTaskName, job.TaskName)
 	if taskName == "" {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	reader := r.APIReader
 	if reader == nil {
@@ -178,36 +226,39 @@ func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context
 	}
 	task := &corev1alpha1.Task{}
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: taskName}, task); err != nil {
-		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			return issuePublicationCleanupSkipped, nil
+		}
+		return issuePublicationCleanupPending, err
 	}
 	if !issuePublicationTaskOwnedByMonitor(task, monitor) {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	branch, _, ok := repositoryMonitorACPDeliveryReceipt(task)
 	if !ok || branch != job.Branch || task.Spec.SessionRef == nil {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	sessionName := task.Spec.SessionRef.Name
 	switch sessionName {
 	case repositoryMonitorImplementationSessionName(monitor, branch):
 	case repositoryMonitorPublicationSessionName(monitor, branch):
 		if monitor.Spec.Agents.Repairer != nil {
-			return true, nil
+			return issuePublicationCleanupSkipped, nil
 		}
 	default:
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	publication, err := r.DurableControlStore.GetPublication(ctx, task.Status.Delivery.PublicationID)
 	if errors.Is(err, store.ErrNotFound) {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	if err != nil {
-		return false, err
+		return issuePublicationCleanupPending, err
 	}
 	if publication.ID != task.Status.Delivery.PublicationID || publication.Namespace != monitor.Namespace ||
 		publication.TaskUID != string(task.UID) || publication.SessionUID == "" ||
 		publication.State != store.PublicationVerifiedExact || publication.TargetRepositoryID != repositoryID || publication.TargetRef != ref {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	return r.cleanupBoundIssuePublicationSession(ctx, monitor.Namespace, sessionName, publication.SessionUID)
 }
@@ -218,27 +269,27 @@ func issuePublicationTaskOwnedByMonitor(task *corev1alpha1.Task, monitor *corev1
 		owner.Name == monitor.Name && owner.Kind == "RepositoryMonitor" && owner.APIVersion == corev1alpha1.GroupVersion.String()
 }
 
-func (r *RepositoryMonitorReconciler) cleanupBoundIssuePublicationSession(ctx context.Context, namespace, name, uid string) (bool, error) {
+func (r *RepositoryMonitorReconciler) cleanupBoundIssuePublicationSession(ctx context.Context, namespace, name, uid string) (issuePublicationCleanupOutcome, error) {
 	control, err := r.DurableControlStore.GetSessionControl(ctx, namespace, name)
 	if errors.Is(err, store.ErrNotFound) {
 		if err := r.verifyIssuePublicationSessionCleanup(ctx, namespace, name, uid); err != nil {
-			return false, err
+			return issuePublicationCleanupPending, err
 		}
-		return true, nil
+		return issuePublicationCleanupCompleted, nil
 	}
 	if err != nil {
-		return false, err
+		return issuePublicationCleanupPending, err
 	}
 	if control.Namespace != namespace || control.SessionName != name || control.SessionUID != uid {
-		return true, nil
+		return issuePublicationCleanupSkipped, nil
 	}
 	if err := r.SessionDeleter.DeleteSession(ctx, namespace, name); err != nil {
-		return false, err
+		return issuePublicationCleanupPending, err
 	}
 	if err := r.verifyIssuePublicationSessionCleanup(ctx, namespace, name, uid); err != nil {
-		return false, nil
+		return issuePublicationCleanupPending, nil
 	}
-	return true, nil
+	return issuePublicationCleanupCompleted, nil
 }
 
 func (r *RepositoryMonitorReconciler) verifyIssuePublicationSessionCleanup(ctx context.Context, namespace, name, uid string) error {
@@ -256,4 +307,35 @@ func (r *RepositoryMonitorReconciler) verifyIssuePublicationSessionCleanup(ctx c
 		return store.ErrNotReady
 	}
 	return nil
+}
+
+func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, cause error) (time.Duration, bool, error) {
+	waits, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID, EventType: repositoryMonitorClaimHandoffEvent, Limit: repositoryMonitorClaimHandoffMaxWaits,
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	if len(waits) >= repositoryMonitorClaimHandoffMaxWaits {
+		return 0, false, nil
+	}
+	delay := r.claimHandoffRetryDelay
+	if delay <= 0 {
+		delay = repositoryMonitorClaimHandoffRetryDelay
+	}
+	run.Phase = repositoryMonitorRunPhaseQueued
+	run.StartedAt = time.Now().Add(delay)
+	run.CompletedAt = nil
+	run.Error = ""
+	if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
+		return 0, false, err
+	}
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), nil); err != nil {
+		return 0, false, err
+	}
+	return delay, true, nil
+}
+
+func repositoryMonitorClaimHandoffExpired(cause error) error {
+	return fmt.Errorf("claim_handoff_expired: %w", cause)
 }
