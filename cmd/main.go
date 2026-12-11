@@ -1387,6 +1387,10 @@ func main() {
 	if agentHostsEnabled {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
+	if !acpRuntimePoolClusterDNS {
+		mgrOptions.Cache = runtimeEndpointServiceCacheOptions(mgrOptions.Cache,
+			runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace))
+	}
 
 	startupRetries := newStartupRetry(setupLog, time.Now())
 	mgr, err := retryStartupStep(processCtx, startupRetries, "Kubernetes API server", isTransientConnectError,
@@ -3097,6 +3101,44 @@ func agentHostCacheOptions(options cache.Options, hostNamespace string) cache.Op
 		namespaces[hostNamespace] = cache.Config{}
 		options.ByObject[key] = cache.ByObject{Namespaces: namespaces}
 	}
+	return options
+}
+
+func runtimeEndpointServiceNamespaces(controllerURL, providerProxyBaseURL, controllerNamespace string) []string {
+	var namespaces []string
+	if strings.TrimSpace(controllerURL) == "" {
+		if namespace := strings.TrimSpace(controllerNamespace); namespace != "" {
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	for _, key := range controller.RuntimePoolEndpointServices(controllerURL, providerProxyBaseURL) {
+		if !slices.Contains(namespaces, key.Namespace) {
+			namespaces = append(namespaces, key.Namespace)
+		}
+	}
+	return namespaces
+}
+
+func runtimeEndpointServiceCacheOptions(options cache.Options, namespaces []string) cache.Options {
+	if len(namespaces) == 0 || len(options.DefaultNamespaces) == 0 {
+		return options
+	}
+	if options.ByObject == nil {
+		options.ByObject = make(map[crclient.Object]cache.ByObject)
+	}
+	var key crclient.Object = &corev1.Service{}
+	cached := maps.Clone(options.DefaultNamespaces)
+	for candidate, byObject := range options.ByObject {
+		if reflect.TypeOf(candidate) == reflect.TypeOf(key) {
+			key = candidate
+			cached = maps.Clone(byObject.Namespaces)
+			break
+		}
+	}
+	for _, namespace := range namespaces {
+		cached[namespace] = cache.Config{}
+	}
+	options.ByObject[key] = cache.ByObject{Namespaces: cached}
 	return options
 }
 

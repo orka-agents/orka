@@ -936,3 +936,26 @@ func TestValidateAgentIdentityProvenance(t *testing.T) {
 		t.Fatalf("no issuer needs no provenance admission: %v", err)
 	}
 }
+
+func TestRuntimeEndpointServiceCacheCoversEndpointNamespaces(t *testing.T) {
+	namespaces := runtimeEndpointServiceNamespaces(
+		"http://orka-api.orka-control.svc.cluster.local:8080",
+		"http://provider-auth-proxy.orka-proxy.svc:8080",
+		"orka-system")
+	if !reflect.DeepEqual(namespaces, []string{"orka-control", "orka-proxy"}) {
+		t.Fatalf("endpoint namespaces = %v", namespaces)
+	}
+	got := runtimeEndpointServiceNamespaces("", "http://10.0.0.1:8080", "orka-system")
+	if !reflect.DeepEqual(got, []string{"orka-system"}) {
+		t.Fatalf("defaulted controller URL namespaces = %v, want the controller namespace", got)
+	}
+	base := managerCacheOptions("tenant-a", "orka-runtimes", "orka-system")
+	options := runtimeEndpointServiceCacheOptions(base, namespaces)
+	assertCacheNamespaces(t, effectiveCacheNamespaces(options, &corev1.Service{}),
+		[]string{"orka-control", "orka-proxy", "orka-runtimes", "tenant-a"})
+	assertCacheNamespaces(t, effectiveCacheNamespaces(options, &corev1.Pod{}), []string{"orka-runtimes", "tenant-a"})
+	unrestricted := runtimeEndpointServiceCacheOptions(managerCacheOptions("", "orka-runtimes", ""), namespaces)
+	if len(unrestricted.ByObject) != 0 {
+		t.Fatalf("cluster-wide cache gained overrides: %v", unrestricted.ByObject)
+	}
+}

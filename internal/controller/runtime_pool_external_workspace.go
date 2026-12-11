@@ -401,8 +401,12 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 		cfg.hostAliases = aliases
 	}
 	if !r.ClusterDNS {
-		if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, true)
+		if err != nil {
 			return ctrl.Result{}, err
+		}
+		if !cleared {
+			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting, runtimePoolClusterDNSRemovalMessage)
 		}
 	}
 	template := r.runtimePoolPodTemplate(pool, cfg, cfg.labels, auth.Name, provider.Name)

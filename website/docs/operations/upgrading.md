@@ -156,8 +156,13 @@ resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, t
   or use an IP address. A short name such as `http://orka-api:8080`, which resolved through
   the DNS search path, leaves pools `Degraded` with the message "runtime Service addresses
   are unavailable". The Helm chart already passes fully qualified names.
-- The controller reads both Services, so it needs `get` on Services in their namespaces.
-  The Helm chart and the raw installer already grant it.
+- The controller reads and watches both Services, so it needs `get`, `list` and `watch` on
+  Services in their namespaces, and it caches Services there. The Helm chart and the raw
+  installer already grant it. A ClusterIP change or deletion is picked up from the watch.
+- A replacement runtime Pod starts, or a workspace runtime is published, only after the
+  `dns-egress` policy is gone. While it is still being deleted the pool reports admission
+  closed with "waiting for the earlier DNS egress policy to be removed before starting
+  runtime Pods".
 - A supervisor OTLP collector endpoint given as a host name no longer resolves; see
   [Observability](../guides/observability.md).
 

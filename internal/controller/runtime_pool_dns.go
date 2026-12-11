@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -18,7 +19,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const (
@@ -168,21 +172,72 @@ func runtimePoolClusterDNSEgressPolicy(cfg runtimePoolConfig) networkingv1.Netwo
 	}
 }
 
-func (r *RuntimePoolReconciler) pruneRuntimePoolClusterDNSEgressPolicy(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig) error {
+const runtimePoolClusterDNSRemovalMessage = "waiting for the earlier DNS egress policy to be removed before starting runtime Pods"
+
+func (r *RuntimePoolReconciler) clearRuntimePoolClusterDNSEgressPolicy(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, removable bool) (bool, error) {
 	legacy := runtimePoolClusterDNSEgressPolicy(cfg)
-	key := client.ObjectKeyFromObject(&legacy)
-	if err := r.Get(ctx, key, &networkingv1.NetworkPolicy{}); err != nil {
-		return client.IgnoreNotFound(err)
-	}
 	policy := &networkingv1.NetworkPolicy{}
-	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, policy); err != nil {
-		return client.IgnoreNotFound(err)
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, client.ObjectKeyFromObject(&legacy), policy); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
 	}
-	if !policy.DeletionTimestamp.IsZero() || !externalCorePolicyOwned(pool, cfg, policy) {
-		return nil
+	if !externalCorePolicyOwned(pool, cfg, policy) {
+		return true, nil
 	}
-	_, err := r.deleteExternalCorePolicy(ctx, policy)
-	return err
+	if !removable || !policy.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	pending, err := r.deleteExternalCorePolicy(ctx, policy)
+	if err != nil {
+		return false, err
+	}
+	return !pending, nil
+}
+
+func (r *RuntimePoolReconciler) finishRuntimePoolClusterDNSRemovalWait(ctx context.Context, pool *corev1alpha1.RuntimePool, pods []corev1.Pod) (ctrl.Result, error) {
+	status := r.baseRuntimePoolStatus(pool, countRuntimePoolPods(pods))
+	status.ActiveInstance = nil
+	status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting
+	status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+	status.Message = runtimePoolClusterDNSRemovalMessage
+	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
+	return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
+}
+
+func RuntimePoolEndpointServices(controllerURL, providerProxyBaseURL string) []types.NamespacedName {
+	var keys []types.NamespacedName
+	for _, raw := range []string{controllerURL, providerProxyBaseURL} {
+		parsed, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		key, ok := runtimePoolServiceForHost(strings.ToLower(parsed.Hostname()))
+		if ok && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func (r *RuntimePoolReconciler) runtimePoolRequestsForService(ctx context.Context, object client.Object) []reconcile.Request {
+	requests := runtimePoolRequestForChild(ctx, object)
+	if r.ClusterDNS || !slices.Contains(RuntimePoolEndpointServices(r.ControllerAPIURL, r.ProviderProxy.BaseURL), client.ObjectKeyFromObject(object)) {
+		return requests
+	}
+	pools := &corev1alpha1.RuntimePoolList{}
+	if err := r.List(ctx, pools); err != nil {
+		log.FromContext(ctx).Error(err, "list RuntimePools for a changed runtime endpoint Service", "service", client.ObjectKeyFromObject(object))
+		return requests
+	}
+	for i := range pools.Items {
+		request := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&pools.Items[i])}
+		if !slices.Contains(requests, request) {
+			requests = append(requests, request)
+		}
+	}
+	return requests
 }
 
 func runtimePoolPodsAtTemplateRevision(pods []corev1.Pod, template corev1.PodTemplateSpec) bool {

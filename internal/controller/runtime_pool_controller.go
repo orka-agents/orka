@@ -480,17 +480,21 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if targetReplicas == 0 && existingDeployment != nil && ptr.Deref(existingDeployment.Spec.Replicas, 0) > 0 {
 		targetReplicas = 1
 	}
+	if !r.ClusterDNS {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, runtimePoolPodsAtTemplateRevision(pods, desiredTemplate))
+		if err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
+		if !cleared {
+			return r.finishRuntimePoolClusterDNSRemovalWait(ctx, pool, pods)
+		}
+	}
 	deployment, err := r.ensureRuntimePoolDeployment(ctx, pool, cfg, desiredTemplate, targetReplicas, existingDeployment == nil)
 	if err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 	}
 	if err := r.pruneStaleRuntimePoolSecrets(ctx, pool, cfg, deployment, authSecret.Name, providerSecret.Name); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
-	}
-	if !r.ClusterDNS && runtimePoolPodsAtTemplateRevision(pods, desiredTemplate) {
-		if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
-			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
-		}
 	}
 	status := r.baseRuntimePoolStatus(pool, countRuntimePoolPods(pods))
 	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionPodSecurityReady, metav1.ConditionTrue, "PodSecurityConfigured", "runtime Pod security controls are configured")
@@ -1346,6 +1350,15 @@ func (r *RuntimePoolReconciler) reconcileStoppedRuntimePoolRollout(
 		return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
 	}
 
+	if !r.ClusterDNS {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, true)
+		if err != nil {
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
+		}
+		if !cleared {
+			return r.finishRuntimePoolClusterDNSRemovalWait(ctx, pool, pods)
+		}
+	}
 	if _, err := r.ensureRuntimePoolDeployment(ctx, pool, cfg, desiredTemplate, pool.Spec.DesiredReplicas, true); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 	}
@@ -4003,7 +4016,7 @@ func (r *RuntimePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return builder.Watches(&appsv1.Deployment{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
-		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
+		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(r.runtimePoolRequestsForService)).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
 		Watches(&policyv1.PodDisruptionBudget{}, handler.EnqueueRequestsFromMapFunc(runtimePoolRequestForChild)).
