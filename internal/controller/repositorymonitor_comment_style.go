@@ -42,6 +42,8 @@ const (
 	repositoryMonitorButtonThread   = "thread"
 	repositoryMonitorButtonQuestion = "question"
 	repositoryMonitorSkipDecompose  = "implementation_plan_requires_decomposition"
+
+	repositoryMonitorIssueCommandLimit = 20
 )
 
 var repositoryMonitorVerdictBadges = map[string]string{
@@ -79,7 +81,7 @@ type repositoryMonitorCommentArt struct {
 
 func newRepositoryMonitorCommentArt(raw string) repositoryMonitorCommentArt {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
-	if raw == "" || len(raw) > 200 || strings.ContainsAny(raw, "\"'<>[]`\\?# \t\r\n") {
+	if raw == "" || len(raw) > 200 || strings.ContainsAny(raw, "\"'<>[]`\\?#& \t\r\n") {
 		return repositoryMonitorCommentArt{}
 	}
 	parsed, err := url.Parse(raw)
@@ -166,7 +168,8 @@ func (a repositoryMonitorCommentArt) inlineTitle(priority, title string) string 
 	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
 		return a.priority(priority) + " **" + title + "**"
 	}
-	return "**" + firstNonEmptyString(sanitizeRepositoryMonitorPublishedText(priority, 16), "P?") + ": " + title + "**"
+	label := strings.NewReplacer("`", "", "*", "").Replace(sanitizeRepositoryMonitorPublishedText(priority, 16))
+	return "**" + firstNonEmptyString(strings.TrimSpace(label), "P?") + ": " + title + "**"
 }
 
 func (a repositoryMonitorCommentArt) verdict(verdict string) string {
@@ -315,36 +318,50 @@ func repositoryMonitorIssuePlanDetails(payload map[string]any) []string {
 	if criteria := repositoryMonitorIssuePayloadList(payload, "acceptanceCriteria", 30); len(criteria) > 0 {
 		sections = append(sections, repositoryMonitorIssueDetails(fmt.Sprintf("Acceptance criteria (%d)", len(criteria)), criteria, false))
 	}
-	if commands := repositoryMonitorIssuePayloadCommands(payload, 20); commands != "" {
+	if commands := repositoryMonitorIssuePayloadCommands(payload); commands != "" {
 		sections = append(sections, "<details><summary>How it will be checked</summary>\n\n"+commands+"\n\n</details>")
 	}
 	return sections
 }
 
-func repositoryMonitorIssuePayloadCommands(payload map[string]any, limit int) string {
+func repositoryMonitorIssueCommandPublishable(text string) bool {
+	return utf8.RuneCountInString(text) <= 500 && !strings.Contains(text, "<!-- orka") && redactRepositoryMonitorReviewText(text) == text
+}
+
+func repositoryMonitorIssuePayloadCommands(payload map[string]any) string {
 	raw, _ := payload["validationCommands"].([]any)
 	var commands []string
+	withheld := 0
 	for _, entry := range raw {
 		text, _ := entry.(string)
-		if strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 500 &&
-			!strings.Contains(text, "<!-- orka") && redactRepositoryMonitorReviewText(text) == text &&
-			sanitizeRepositoryMonitorPublishedText(text, 500) == strings.TrimSpace(text) {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		switch {
+		case !repositoryMonitorIssueCommandPublishable(text):
+			withheld++
+		case len(commands) < repositoryMonitorIssueCommandLimit:
 			commands = append(commands, text)
 		}
-		if len(commands) == limit {
-			break
+	}
+	var parts []string
+	if len(commands) > 0 {
+		separator := "\n"
+		if slices.ContainsFunc(commands, func(command string) bool { return strings.Contains(command, "\n") }) {
+			separator = "\n\n"
 		}
+		body := strings.Join(commands, separator)
+		fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(body)+1))
+		parts = append(parts, fence+"sh\n"+body+"\n"+fence)
 	}
-	if len(commands) == 0 {
-		return ""
+	if withheld > 0 {
+		message := fmt.Sprintf("%d commands were withheld because they were too long or contained a credential or an Orka marker.", withheld)
+		if withheld == 1 {
+			message = "1 command was withheld because it was too long or contained a credential or an Orka marker."
+		}
+		parts = append(parts, message)
 	}
-	separator := "\n"
-	if slices.ContainsFunc(commands, func(command string) bool { return strings.Contains(command, "\n") }) {
-		separator = "\n\n"
-	}
-	body := strings.Join(commands, separator)
-	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(body)+1))
-	return fence + "sh\n" + body + "\n" + fence
+	return strings.Join(parts, "\n\n")
 }
 
 func repositoryMonitorIssuePayloadList(payload map[string]any, key string, limit int) []string {

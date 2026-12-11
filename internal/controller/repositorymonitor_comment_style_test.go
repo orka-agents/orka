@@ -280,7 +280,7 @@ func TestRepositoryMonitorIssueStatusKeepsValidationCommandsVerbatim(t *testing.
 	}
 }
 
-func TestRepositoryMonitorIssueStatusOmitsAlteredValidationCommands(t *testing.T) {
+func TestRepositoryMonitorIssueStatusWithholdsUnsafeValidationCommandsAndKeepsSafeOnes(t *testing.T) {
 	t.Parallel()
 	payload := map[string]any{"validationCommands": []any{
 		"echo " + strings.Repeat("a", 496),
@@ -291,8 +291,25 @@ func TestRepositoryMonitorIssueStatusOmitsAlteredValidationCommands(t *testing.T
 		"curl https://x.example/healthz",
 		"  go test ./...  ",
 	}}
-	if commands := repositoryMonitorIssuePayloadCommands(payload, 1); commands != "```sh\n  go test ./...  \n```" {
-		t.Fatal("expected only the unaltered command, including its whitespace")
+	got := repositoryMonitorIssuePayloadCommands(payload)
+	for _, line := range []string{"/usr/bin/env go test ./...\n", "npm test -- @scope/pkg", "curl https://x.example/healthz", "  go test ./...  \n```"} {
+		if !strings.Contains(got, line) {
+			t.Errorf("commands missing %q:\n%s", line, got)
+		}
+	}
+	if strings.Contains(got, "ghp_") || strings.Contains(got, "orka:") || !strings.Contains(got, "3 commands were withheld") || strings.Contains(got, strings.Repeat("a", 496)) {
+		t.Fatalf("unsafe commands leaked or the omission is not stated:\n%s", got)
+	}
+}
+
+func TestRepositoryMonitorIssueStatusSaysWhenEveryValidationCommandIsWithheld(t *testing.T) {
+	t.Parallel()
+	got := repositoryMonitorIssuePayloadCommands(map[string]any{"validationCommands": []any{"echo ghp_" + strings.Repeat("a", 36)}})
+	if got != "1 command was withheld because it was too long or contained a credential or an Orka marker." {
+		t.Fatalf("commands = %q", got)
+	}
+	if got := repositoryMonitorIssuePayloadCommands(map[string]any{"validationCommands": []any{" "}}); got != "" {
+		t.Fatalf("blank commands rendered %q", got)
 	}
 }
 
@@ -492,5 +509,74 @@ func TestRepositoryMonitorLinkedPullRequestURLComesFromTheForgeRecord(t *testing
 	record("pr-own", "https://github.com/orka-agents/orka/pull/57")
 	if got := r.repositoryMonitorLinkedPullRequestURL(ctx, monitor, item, "orka-agents", "orka"); got != "https://github.com/orka-agents/orka/pull/57" {
 		t.Fatalf("link from the forge record = %q", got)
+	}
+}
+
+func TestRepositoryMonitorCommentArtRejectsHTMLCharacterReferencesInBase(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		"https://orka.example.orka.ai/bot&quot;onload=x",
+		"https://orka.example.orka.ai/bot&#34;",
+		"https://orka.example.orka.ai/a&amp;b",
+	} {
+		if got := newRepositoryMonitorCommentArt(raw).baseURL; got != "" {
+			t.Errorf("base for %q = %q, want text labels", raw, got)
+		}
+	}
+}
+
+func TestRepositoryMonitorInlineTitleTextLabelStripsMarkdownFromUnknownPriority(t *testing.T) {
+	t.Parallel()
+	got := repositoryMonitorCommentArt{}.inlineTitle("p`**2*", "T")
+	if want := "**P2: T**"; got != want {
+		t.Fatalf("inline title = %q, want %q", got, want)
+	}
+	if got := (repositoryMonitorCommentArt{}).inlineTitle("`", "T"); got != "**P?: T**" {
+		t.Fatalf("inline title for a priority that is only markup = %q", got)
+	}
+}
+
+func TestRepositoryMonitorDedupeMatchesPublishedTitleWithNewFindingID(t *testing.T) {
+	t.Parallel()
+	record := &store.ReviewRecord{ID: "review-1"}
+	for _, title := range []string{
+		"Fix www.example.com handling",
+		"Link to www. host and <b>html</b> and ![x](y) https://x.example",
+		strings.Repeat("www.a ", 60),
+	} {
+		old := repositoryMonitorReviewFinding{ID: "f-aaaa", Priority: "P2", Title: title, File: "a.go", Line: 7}
+		for _, art := range []repositoryMonitorCommentArt{{}, newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)} {
+			body := renderRepositoryMonitorInlineFinding(art, record, old)
+			threads := []repositoryMonitorRawExternalThread{{ID: "t1", Path: "a.go", Line: 7, Comments: []repositoryMonitorRawExternalComment{{Body: body}}}}
+			fresh := old
+			fresh.ID = "f-bbbb"
+			kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{fresh}, threads)
+			if len(kept) != 0 || len(dups) != 1 || dups[0].MatchReason != repositoryMonitorFindingDedupeReasonPosition {
+				t.Errorf("title %q with a new ID was not matched to its thread: kept=%v dups=%v", title, kept, dups)
+			}
+		}
+	}
+}
+
+func TestRepositoryMonitorIssueStatusKeepsEmbedLikeCommandsInsideTheFence(t *testing.T) {
+	t.Parallel()
+	command := "true\n~~~\n![s](https://x.example/p.png) www.x.example"
+	got := repositoryMonitorIssuePayloadCommands(map[string]any{"validationCommands": []any{command}})
+	if want := "```sh\n" + command + "\n```"; got != want {
+		t.Fatalf("commands = %q, want %q", got, want)
+	}
+}
+
+func TestRepositoryMonitorIssueStatusCountsWithheldCommandsPastTheDisplayLimit(t *testing.T) {
+	t.Parallel()
+	entries := make([]any, 0, repositoryMonitorIssueCommandLimit+5)
+	entries = append(entries, "echo ghp_"+strings.Repeat("a", 36))
+	for range repositoryMonitorIssueCommandLimit + 3 {
+		entries = append(entries, "go test ./...")
+	}
+	entries = append(entries, "echo ghp_"+strings.Repeat("b", 36))
+	got := repositoryMonitorIssuePayloadCommands(map[string]any{"validationCommands": entries})
+	if strings.Count(got, "go test ./...") != repositoryMonitorIssueCommandLimit || !strings.HasSuffix(got, "2 commands were withheld because they were too long or contained a credential or an Orka marker.") {
+		t.Fatalf("commands = %q", got)
 	}
 }
