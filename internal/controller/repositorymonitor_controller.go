@@ -92,6 +92,7 @@ type RepositoryMonitorReconciler struct {
 	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
 	issuePublicationCleanup   issuePublicationCleanupProgress
 	claimHandoffRetryDelay    time.Duration
+	claimHandoffDeferred      sync.Map
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
@@ -1021,6 +1022,9 @@ func repositoryMonitorRunFailureState(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, errRepositoryMonitorClaimHandoffExpired) {
+		return repositoryMonitorRunFailurePermanent
+	}
 	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
 		return repositoryMonitorRunRetryScheduled
 	}
@@ -1073,6 +1077,16 @@ func repositoryMonitorRunFailureState(err error) string {
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) error {
+	_, deferred := r.claimHandoffDeferred.LoadAndDelete(run.ID)
+	deferred = deferred && run.Phase == repositoryMonitorRunPhaseQueued && run.CompletedAt == nil
+	err := r.updateStatusAfterMonitorRunWith(ctx, monitor, run, deferred)
+	if err != nil && deferred {
+		r.claimHandoffDeferred.Store(run.ID, struct{}{})
+	}
+	return err
+}
+
+func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRunWith(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, deferred bool) error {
 	counts, err := r.repositoryMonitorStatusCounts(ctx, monitor)
 	if err != nil {
 		return err
@@ -1102,7 +1116,12 @@ func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRun(ctx context.Co
 			LastTransitionTime: metav1.Now(),
 			ObservedGeneration: m.Generation,
 		}
-		if run.Phase == repositoryMonitorRunPhaseFailed {
+		if deferred {
+			m.Status.Phase = repositoryMonitorPhaseReady
+			condition.Status = metav1.ConditionTrue
+			condition.Reason = repositoryMonitorReasonRepairClaimHandoffPending
+			condition.Message = "Repair is waiting for the implementation branch claim to be released"
+		} else if run.Phase == repositoryMonitorRunPhaseFailed {
 			m.Status.Phase = repositoryMonitorPhaseError
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = repositoryMonitorReasonRunFailed

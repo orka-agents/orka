@@ -20,6 +20,7 @@ import (
 	storekube "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -565,6 +566,13 @@ func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t
 		require.NoError(t, err)
 		require.Equal(t, repositoryMonitorRunPhaseQueued, waiting.Phase)
 		require.Empty(t, waiting.Error)
+		observed := &corev1alpha1.RepositoryMonitor{}
+		require.NoError(t, env.kubeClient.Get(ctx, client.ObjectKeyFromObject(monitor), observed))
+		ready := meta.FindStatusCondition(observed.Status.Conditions, conditionReasonReady)
+		require.NotNil(t, ready)
+		require.Equal(t, repositoryMonitorReasonRepairClaimHandoffPending, ready.Reason)
+		require.Equal(t, metav1.ConditionTrue, ready.Status)
+		require.Equal(t, run.ID, observed.Status.LastRunID)
 	}
 	retained, err := env.controls.GetBranchClaim(ctx, implementationClaim.ID)
 	require.NoError(t, err)
@@ -669,9 +677,12 @@ func TestRepositoryMonitorClaimHandoffWaitIsBounded(t *testing.T) {
 	_, deferred, err := reconciler.deferRepositoryMonitorClaimHandoff(ctx, monitor, run, cause)
 	require.NoError(t, err)
 	require.False(t, deferred)
-	expired := repositoryMonitorClaimHandoffExpired(cause)
-	require.ErrorIs(t, expired, errRepositoryMonitorBranchClaimHandoffPending)
-	require.False(t, repositoryMonitorFailedCommandRunRetryable("["+repositoryMonitorRunFailureState(expired)+"]"))
+	for _, branch := range []string{"feature", "fix-timeout", "orka/connection refused"} {
+		expired := repositoryMonitorClaimHandoffExpired(fmt.Errorf("%w: branch %s", errRepositoryMonitorBranchClaimHandoffPending, branch))
+		require.ErrorIs(t, expired, errRepositoryMonitorBranchClaimHandoffPending)
+		require.Equal(t, repositoryMonitorRunFailurePermanent, repositoryMonitorRunFailureState(expired))
+		require.False(t, repositoryMonitorFailedCommandRunRetryable("["+repositoryMonitorRunFailureState(expired)+"]"))
+	}
 }
 
 func TestRepositoryMonitorIssuePublicationSweepRechecksSkipsAfterMonitorChange(t *testing.T) {

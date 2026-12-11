@@ -24,7 +24,12 @@ const (
 	repositoryMonitorClaimHandoffEvent               = "repair_claim_handoff_pending"
 )
 
-var errRepositoryMonitorBranchClaimHandoffPending = errors.New("publication branch claim has not been released to the repair Session")
+var (
+	errRepositoryMonitorBranchClaimHandoffPending = errors.New("publication branch claim has not been released to the repair Session")
+	errRepositoryMonitorClaimHandoffExpired       = errors.New("claim_handoff_expired")
+)
+
+const repositoryMonitorReasonRepairClaimHandoffPending = "RepairClaimHandoffPending"
 
 type repositoryMonitorSessionDeleter interface {
 	DeleteSession(ctx context.Context, namespace, name string) error
@@ -333,9 +338,10 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), nil); err != nil {
 		return 0, false, err
 	}
+	r.claimHandoffDeferred.Store(run.ID, struct{}{})
 	return delay, true, nil
 }
 
 func repositoryMonitorClaimHandoffExpired(cause error) error {
-	return fmt.Errorf("claim_handoff_expired: %w", cause)
+	return fmt.Errorf("%w: %w", errRepositoryMonitorClaimHandoffExpired, cause)
 }
