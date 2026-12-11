@@ -28,8 +28,9 @@ The flow is:
 3. Preparation explicitly dispatches `release.yml` at that generated commit.
    Release runs full Go/UI lint and tests, Helm checks, and govulncheck. It
    builds all nine images for amd64 and arm64, runs Trivy, generates platform
-   SBOMs, and signs the images. Trivy findings remain advisory; scanner and
-   SARIF-upload failures still fail the run.
+   SBOMs, and signs the images. A critical or high Trivy finding that has a
+   fixed version fails the scan and blocks signing and publication; unfixed
+   findings are skipped. Scanner and SARIF-upload failures also fail the run.
 4. Release dispatches **Release Qualification** with the exact candidate
    bundle. A `release-qualification` environment reviewer must approve the
    candidate source and workflow before the job runs.

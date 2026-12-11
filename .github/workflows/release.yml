@@ -468,7 +468,9 @@ jobs:
           format: sarif
           output: trivy-${{ matrix.image }}-${{ matrix.platform_slug }}.sarif
           severity: CRITICAL,HIGH
-          exit-code: "0"
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          exit-code: "1"
 
       - name: Upload Trivy scan results
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
