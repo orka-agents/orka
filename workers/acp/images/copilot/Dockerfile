@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # This pinned Node base supplies the glibc/libstdc++ runtime required by the
 # official Copilot binary. Node and its package managers are removed below.
-FROM --platform=$TARGETPLATFORM docker.io/library/node:22.22.0-trixie-slim@sha256:465a8c8f0f4103861bcbcf3e512608394b7155eccb1955425f4ea3f672ddc53e
+FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 LABEL org.opencontainers.image.title="Orka ACP GitHub Copilot runtime" \
       org.opencontainers.image.description="Orka harness v2 ACP supervisor with GitHub Copilot CLI 1.0.96" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \
