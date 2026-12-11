@@ -1029,7 +1029,18 @@ func neutralizePublishedText(value string) string {
 			lines[i] = indent + "\u200b" + trimmed
 		}
 	}
-	return strings.Join(lines, "\n")
+	return NeutralizeMarkdownEmbeds(strings.Join(lines, "\n"))
+}
+
+func publishedCodeSpan(value string) string {
+	stripped := redact.SensitiveText(stripUnsafeTextRunes(value))
+	if LooksLikeSecret(stripped) {
+		stripped = "[content withheld: credential-shaped value detected]"
+	}
+	if len(stripped) > maxRemediationBodySectionBytes/2 {
+		stripped = truncateOnRuneBoundary(stripped, maxRemediationBodySectionBytes/2) + "…"
+	}
+	return MarkdownCodeSpan(stripped)
 }
 
 func truncateOnRuneBoundary(text string, limit int) string {
@@ -1057,8 +1068,8 @@ func RemediationPullRequestTitle(finding *store.Finding) string {
 
 func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArtifact) string {
 	var body strings.Builder
-	section := func(heading, text string) {
-		text = strings.TrimSpace(neutralizePublishedText(text))
+	writeSection := func(heading, text string) {
+		text = strings.TrimSpace(text)
 		if text == "" {
 			return
 		}
@@ -1069,6 +1080,9 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 		body.WriteString("\n")
 		body.WriteString(text)
 		body.WriteString("\n\n")
+	}
+	section := func(heading, text string) {
+		writeSection(heading, neutralizePublishedText(text))
 	}
 	if finding != nil {
 		fmt.Fprintf(&body, "Security remediation for finding `%s`", finding.ID)
@@ -1085,7 +1099,7 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 			if finding.Line > 0 {
 				location = fmt.Sprintf("%s:%d", finding.FilePath, finding.Line)
 			}
-			section("**Location:**", "`"+location+"`")
+			writeSection("**Location:**", publishedCodeSpan(location))
 		}
 		section("**Summary:**", finding.Summary)
 		section("**Root cause:**", finding.RootCause)
@@ -1096,11 +1110,14 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 		if len(summary.ChangedFiles) > 0 {
 			var files strings.Builder
 			for _, file := range summary.ChangedFiles {
-				files.WriteString("- `")
-				files.WriteString(file)
-				files.WriteString("`\n")
+				line := "- " + publishedCodeSpan(file) + "\n"
+				if files.Len()+len(line) > maxRemediationBodySectionBytes-8 {
+					files.WriteString("- …\n")
+					break
+				}
+				files.WriteString(line)
 			}
-			section("**Changed files:**", files.String())
+			writeSection("**Changed files:**", files.String())
 		}
 		if summary.ControllerVerification != nil {
 			switch summary.ControllerVerification.Status {

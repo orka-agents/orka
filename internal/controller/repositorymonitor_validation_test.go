@@ -1209,7 +1209,7 @@ func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.
 	}
 	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
 	renderedImage := strings.Replace(repositoryMonitorValidationTestImage, "@", "@\u200b", 1)
-	for _, want := range []string{"**Status:** passed", renderedImage, "> all packages passed"} {
+	for _, want := range []string{"**Status:** passed", renderedImage, "```text\nok\nall packages passed\n```\n"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered body missing %q:\n%s", want, body)
 		}

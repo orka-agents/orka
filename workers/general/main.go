@@ -299,7 +299,10 @@ func configurePublicationRemote(workDir string) error {
 	if publicationRepo == "" || strings.TrimSpace(os.Getenv(workerenv.PushBranch)) == "" {
 		return nil
 	}
-	command := exec.Command("git", "-C", workDir, "remote", "set-url", "origin", publicationRepo)
+	if strings.HasPrefix(publicationRepo, "-") || strings.ContainsAny(publicationRepo, "\x00\r\n") {
+		return fmt.Errorf("configure publication Git remote: invalid repository value")
+	}
+	command := exec.Command("git", "-C", workDir, "remote", "set-url", "--", "origin", publicationRepo)
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("configure publication Git remote: %w", err)
 	}

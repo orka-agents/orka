@@ -583,10 +583,7 @@ func (h *repositoryMonitorExternalThreadHandler) handle(ctx context.Context, ent
 	h.seenThreadID[threadID] = true
 
 	status := repositoryMonitorNormalizedExternalThreadStatus(entry.Status)
-	note := sanitizeRepositoryMonitorReviewText(entry.Note, repositoryMonitorMaxExternalReplyNoteRunes)
-	if security.LooksLikeSecret(note) {
-		note = ""
-	}
+	note := repositoryMonitorExternalReplyNote(entry.Note)
 
 	var errs []error
 	replyDone := true
@@ -950,4 +947,12 @@ func repositoryMonitorExternalReplyMutationID(monitor *corev1alpha1.RepositoryMo
 func repositoryMonitorExternalResolveMutationID(monitor *corev1alpha1.RepositoryMonitor, prNumber int64, threadID, headSHA string) string {
 	key := strings.Join([]string{monitor.Namespace, monitor.Name, strconv.FormatInt(prNumber, 10), threadID, headSHA, "ext-resolve"}, "|")
 	return "ghmut-" + repositoryMonitorShortHash(key)
+}
+
+func repositoryMonitorExternalReplyNote(raw string) string {
+	note := sanitizeRepositoryMonitorReviewText(raw, repositoryMonitorMaxExternalReplyNoteRunes)
+	if security.LooksLikeSecret(note) {
+		return ""
+	}
+	return security.NeutralizeMarkdownEmbeds(note)
 }

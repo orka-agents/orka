@@ -72,8 +72,8 @@ kubectl -n orka-system port-forward svc/orka 8080:8080
 
 MCP clients that support [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
 can instead sign in through your OIDC provider; see [Sign in with OAuth](#sign-in-with-oauth).
-Otherwise configure the header in your client. Requests with a browser `Origin` header must match `ORKA_CORS_ALLOWED_ORIGINS`
-when that allow-list is set. With the endpoint enabled, the CORS allow-list also accepts
+Otherwise configure the header in your client. Browser clients on another origin need that origin in `ORKA_CORS_ALLOWED_ORIGINS`; the API
+allows no cross-origin requests until it is set. With the endpoint enabled, the CORS allow-list also accepts
 the `Mcp-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` request headers.
 
 ## Sign in with OAuth

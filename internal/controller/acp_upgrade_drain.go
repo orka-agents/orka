@@ -8,6 +8,9 @@ package controller
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,6 +19,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -41,6 +46,7 @@ import (
 const (
 	DefaultACPUpgradeDrainBindAddress    = "127.0.0.1:8083"
 	DefaultACPUpgradeDrainPath           = "/acp/upgrade-drain"
+	DefaultACPUpgradeDrainTokenFile      = "/tmp/orka-acp-upgrade-drain.token"
 	DefaultACPUpgradeDrainTimeout        = 5 * time.Minute
 	DefaultACPUpgradeDrainPollInterval   = time.Second
 	DefaultACPUpgradeDrainTriggerTimeout = 5*time.Minute + 15*time.Second
@@ -116,6 +122,7 @@ type ACPUpgradeDrainOptions struct {
 	RuntimePoolLabels map[string]string
 	TriggerURL        string
 	TriggerTimeout    time.Duration
+	TokenFile         string
 }
 
 func DefaultACPUpgradeDrainOptions() ACPUpgradeDrainOptions {
@@ -125,6 +132,7 @@ func DefaultACPUpgradeDrainOptions() ACPUpgradeDrainOptions {
 		PollInterval:      DefaultACPUpgradeDrainPollInterval,
 		RuntimePoolLabels: map[string]string{acpRuntimePoolLabel: scheduledRunLabelValue},
 		TriggerTimeout:    DefaultACPUpgradeDrainTriggerTimeout,
+		TokenFile:         DefaultACPUpgradeDrainTokenFile,
 	}
 }
 
@@ -145,12 +153,16 @@ func (o *ACPUpgradeDrainOptions) BindFlags(fs *flag.FlagSet) {
 	if o.TriggerTimeout <= 0 {
 		o.TriggerTimeout = defaults.TriggerTimeout
 	}
+	if strings.TrimSpace(o.TokenFile) == "" {
+		o.TokenFile = defaults.TokenFile
+	}
 	fs.StringVar(&o.BindAddress, "acp-upgrade-drain-bind-address", o.BindAddress, "Loopback address for the ACP planned-upgrade drain trigger.")
 	fs.DurationVar(&o.Timeout, "acp-upgrade-drain-timeout", o.Timeout, "Maximum time to reach ACP planned-upgrade quiescence before falling back to unplanned takeover semantics.")
 	fs.DurationVar(&o.PollInterval, "acp-upgrade-drain-poll-interval", o.PollInterval, "Polling interval for ACP planned-upgrade barriers.")
 	fs.StringVar(&o.MarkerNamespace, "acp-upgrade-drain-marker-namespace", o.MarkerNamespace, "Namespace containing the authoritative controller-epoch Lease used for the durable planned-upgrade marker.")
 	fs.StringVar(&o.TriggerURL, "acp-upgrade-drain-trigger-url", o.TriggerURL, "Loopback URL used only by the preStop child to trigger the running controller.")
 	fs.DurationVar(&o.TriggerTimeout, "acp-upgrade-drain-trigger-timeout", o.TriggerTimeout, "Timeout for the preStop child waiting for the running controller drain result.")
+	fs.StringVar(&o.TokenFile, "acp-upgrade-drain-token-file", o.TokenFile, "File holding the per-process credential that the drain trigger requires; the running controller writes it and the preStop child reads it.")
 }
 
 type ACPUpgradeDrainEpochSource interface {
@@ -391,6 +403,9 @@ type ACPUpgradeDrainCoordinator struct {
 
 	statusMu sync.RWMutex
 	status   ACPUpgradeDrainStatus
+
+	triggerTokenMu sync.RWMutex
+	triggerToken   string
 }
 
 func NewACPUpgradeDrainCoordinator(
@@ -422,6 +437,12 @@ func (c *ACPUpgradeDrainCoordinator) Start(ctx context.Context) error {
 	c.lifecycleCtx = ctx
 	c.lifecycleMu.Unlock()
 
+	token, err := writeACPUpgradeDrainToken(c.Options.TokenFile)
+	if err != nil {
+		return err
+	}
+	c.setTriggerToken(token)
+
 	listener, err := net.Listen("tcp", c.Options.BindAddress)
 	if err != nil {
 		return fmt.Errorf("listen for ACP upgrade drain trigger: %w", err)
@@ -452,9 +473,34 @@ func (c *ACPUpgradeDrainCoordinator) Handler() http.Handler {
 	return mux
 }
 
+func (c *ACPUpgradeDrainCoordinator) setTriggerToken(token string) {
+	c.triggerTokenMu.Lock()
+	defer c.triggerTokenMu.Unlock()
+	c.triggerToken = token
+}
+
+func (c *ACPUpgradeDrainCoordinator) authorizedTrigger(r *http.Request) bool {
+	c.triggerTokenMu.RLock()
+	expected := c.triggerToken
+	c.triggerTokenMu.RUnlock()
+	if expected == "" {
+		return false
+	}
+	presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || presented == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) == 1
+}
+
 func (c *ACPUpgradeDrainCoordinator) handleTrigger(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !c.authorizedTrigger(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if err := c.initialize(); err != nil {
@@ -1338,12 +1384,78 @@ func RunACPUpgradeDrainTriggerMode(ctx context.Context, options ACPUpgradeDrainO
 	if options.TriggerTimeout <= 0 {
 		options.TriggerTimeout = DefaultACPUpgradeDrainTriggerTimeout
 	}
+	token, err := readACPUpgradeDrainToken(options.TokenFile)
+	if err != nil {
+		return true, err
+	}
 	triggerCtx, cancel := context.WithTimeout(ctx, options.TriggerTimeout)
 	defer cancel()
-	return true, RequestACPUpgradeDrain(triggerCtx, options.TriggerURL)
+	return true, RequestACPUpgradeDrain(triggerCtx, options.TriggerURL, token)
 }
 
-func RequestACPUpgradeDrain(ctx context.Context, endpoint string) error {
+const maxACPUpgradeDrainTokenFileBytes = 1 << 10
+
+func acpUpgradeDrainTokenPath(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return DefaultACPUpgradeDrainTokenFile
+	}
+	return path
+}
+
+func writeACPUpgradeDrainToken(path string) (string, error) {
+	path = acpUpgradeDrainTokenPath(path)
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate ACP upgrade drain credential: %w", err)
+	}
+	token := hex.EncodeToString(raw)
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return "", fmt.Errorf("write ACP upgrade drain credential: %w", err)
+	}
+	tempName := temp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tempName)
+		}
+	}()
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return "", fmt.Errorf("write ACP upgrade drain credential: %w", err)
+	}
+	if _, err := temp.WriteString(token); err != nil {
+		_ = temp.Close()
+		return "", fmt.Errorf("write ACP upgrade drain credential: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return "", fmt.Errorf("write ACP upgrade drain credential: %w", err)
+	}
+	if err := os.Rename(tempName, path); err != nil {
+		return "", fmt.Errorf("write ACP upgrade drain credential: %w", err)
+	}
+	committed = true
+	return token, nil
+}
+
+func readACPUpgradeDrainToken(path string) (string, error) {
+	file, err := os.Open(acpUpgradeDrainTokenPath(path))
+	if err != nil {
+		return "", fmt.Errorf("read ACP upgrade drain credential: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, maxACPUpgradeDrainTokenFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read ACP upgrade drain credential: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if len(raw) > maxACPUpgradeDrainTokenFileBytes || token == "" {
+		return "", fmt.Errorf("ACP upgrade drain credential file is invalid")
+	}
+	return token, nil
+}
+
+func RequestACPUpgradeDrain(ctx context.Context, endpoint, token string) error {
 	parsed, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil || parsed.Scheme != urlSchemeHTTP || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return fmt.Errorf("ACP upgrade drain trigger URL is invalid")
@@ -1353,10 +1465,14 @@ func RequestACPUpgradeDrain(ctx context.Context, endpoint string) error {
 	if ip == nil || !ip.IsLoopback() || parsed.Path != DefaultACPUpgradeDrainPath {
 		return fmt.Errorf("ACP upgrade drain trigger URL must use the loopback drain endpoint")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("ACP upgrade drain credential is required")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, parsed.String(), nil)
 	if err != nil {
 		return err
 	}
+	request.Header.Set("Authorization", "Bearer "+token)
 	httpClient := &http.Client{
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}

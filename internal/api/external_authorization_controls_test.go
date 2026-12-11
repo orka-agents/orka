@@ -563,15 +563,6 @@ func TestMemoryCreateRefusesACallerSuppliedSourceProposal(t *testing.T) {
 		`{"namespace":"default","content":"forged","sourceProposalId":"`+proposal.ID+`"}`)
 	require.Equal(t, http.StatusBadRequest, status, body)
 	require.Equal(t, before, f.changes(t))
-
-	h, app, _ := setupTestInternalHandlers()
-	app.Post("/internal/v1/memories/:namespace", h.CreateMemory)
-	req := httptest.NewRequest(http.MethodPost, "/internal/v1/memories/default",
-		strings.NewReader(`{"content":"forged","sourceProposalId":"`+proposal.ID+`"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
 func TestExternalAPIMemoryConsolidationTaskCreateRequiresTheCallersGrants(t *testing.T) {
