@@ -1678,8 +1678,8 @@ var (
 	noWaitBackgroundMarkerPattern = regexp.MustCompile(
 		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
 	)
-	noWaitPrepositionTailPattern = regexp.MustCompile(
-		`(?i)\b(?:for|about|on|of|regarding|concerning|testing|cover(?:ing)?|validat(?:e|ing)|inspect(?:ing)?|review(?:ing)?)\s+(?:the\s+|these\s+|those\s+|all\s+)?$`,
+	noWaitDirectObjectGapPattern = regexp.MustCompile(
+		`(?i)^\s+(?:as\s+)?(?:(?:a|an|the|this|that|these|those|some|another|one|new)\s+)*$`,
 	)
 	noWaitNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
@@ -1896,7 +1896,7 @@ func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
 		}
 		if !strings.HasPrefix(strings.ToLower(sentence[marker[0]:marker[1]]), "in the background") &&
 			!strings.EqualFold(sentence[marker[0]:marker[1]], "asynchronously") &&
-			noWaitPrepositionTailPattern.MatchString(markerPrefix) {
+			!noWaitDirectObjectGapPattern.MatchString(sentence[verbs[verbIdx][1]:marker[0]]) {
 			continue
 		}
 		return true
