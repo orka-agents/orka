@@ -733,3 +733,83 @@ func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing
 		}
 	}
 }
+func TestParseValidationResultRefutedStatusStringifiedHopLinesAndPoCLimit(t *testing.T) {
+	t.Parallel()
+	expected := AgentResultBinding{
+		RepositoryScan: "orka",
+		ScanID:         "scan_1",
+		PolicyDigest:   "sha256:policy",
+	}
+	finding := &store.Finding{
+		ID:       "finding_1",
+		FilePath: "internal/api/handler.go",
+		Line:     42,
+		Evidence: []store.FindingEvidenceRef{{
+			Kind:      fileLocationKind,
+			Path:      "internal/api/handler.go",
+			StartLine: 30,
+			EndLine:   60,
+		}},
+	}
+	validEnvelope := ValidationResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindValidation,
+		RepositoryScan: expected.RepositoryScan,
+		ScanID:         expected.ScanID,
+		FindingID:      finding.ID,
+		PolicyDigest:   expected.PolicyDigest,
+		Validation: ValidationArtifact{
+			Version:   1,
+			FindingID: finding.ID,
+			Status:    validationStatusValidated,
+			Summary:   "Confirmed unauthenticated handler reaches privileged store write.",
+			AttackTrace: &ValidationAttackTrace{
+				EntryPoint: "POST /api/v1/admin/reset",
+				Hops: []ValidationTraceHop{
+					{Role: "entry", Path: "internal/api/router.go", Line: 18, Symbol: "registerRoutes", Note: "route registered without auth middleware"},
+					{Role: "sink", Path: "internal/api/handler.go", Line: 42, Symbol: "resetState", Note: "writes directly to store"},
+				},
+				Sink: "store.ResetAll",
+			},
+			CounterevidenceChecks: []string{
+				"Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group.",
+			},
+		},
+	}
+	expectation := ValidationResultExpectation{
+		Binding: expected,
+		Finding: finding,
+	}
+	baseJSON := string(mustMarshalSecurityResult(t, validEnvelope))
+
+	refutedJSON := strings.Replace(baseJSON, `"status":"validated"`, `"status":"refuted"`, 1)
+	refutedJSON = strings.Replace(refutedJSON, `"line":18`, `"line":"18"`, 1)
+	refutedJSON = strings.Replace(refutedJSON, `"line":42`, `"line":"42-48"`, 1)
+	refutedGot, err := ParseValidationResult([]byte(refutedJSON), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(refuted + stringified hop lines) error = %v", err)
+	}
+	if refutedGot.Status != "failed" {
+		t.Fatalf("refutedGot.Status = %q, want failed", refutedGot.Status)
+	}
+	if refutedGot.AttackTrace == nil || len(refutedGot.AttackTrace.Hops) != 2 ||
+		refutedGot.AttackTrace.Hops[0].Line != 18 || refutedGot.AttackTrace.Hops[1].Line != 42 {
+		t.Fatalf("refutedGot.AttackTrace = %#v, want parsed lines 18 and 42", refutedGot.AttackTrace)
+	}
+	longPoC := &ValidationPoC{
+		Harness:        PoCHarnessShell,
+		Command:        "sh -c '" + strings.Repeat("a", 5000) + "'",
+		ControlCommand: "sh -c 'true'",
+	}
+	if err := ValidateValidationPoC(longPoC); err != nil {
+		t.Fatalf("ValidateValidationPoC(5000-byte command) error = %v, want nil under %d-byte limit", err, maxPoCCommandBytes)
+	}
+	tooLongPoC := &ValidationPoC{
+		Harness:        PoCHarnessShell,
+		Command:        "sh -c '" + strings.Repeat("a", maxPoCCommandBytes+1) + "'",
+		ControlCommand: "sh -c 'true'",
+	}
+	if err := ValidateValidationPoC(tooLongPoC); err == nil {
+		t.Fatalf("ValidateValidationPoC(>%d bytes) error = nil, want size limit error", maxPoCCommandBytes)
+	}
+}

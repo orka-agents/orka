@@ -108,6 +108,7 @@ const (
 	AnnotationAgentReadOnly                   = "orka.ai/agent-read-only"
 	AnnotationAgentRuntimeAuthOnly            = "orka.ai/agent-runtime-auth-only"
 	AnnotationSecurityReviewAttempt           = "orka.ai/security-review-attempt"
+	AnnotationSecurityValidationAttempt       = "orka.ai/security-validation-attempt"
 	AnnotationWorkspaceInitContainer          = "orka.ai/workspace-init-container"
 	AnnotationDisableCoordinationToolInject   = "orka.ai/disable-coordination-tool-injection"
 	AnnotationApprovalDecidedAt               = "orka.ai/approval-decided-at"
