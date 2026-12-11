@@ -276,22 +276,26 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 		t.Fatal("fixture client lacks watches")
 	}
 	const queuedName = "queued-before-hold"
-	var hideQueued atomic.Bool
+	const (
+		tasksHidden int32 = iota
+		tasksVisible
+		tasksHeld
+	)
+	var taskVisibility atomic.Int32
 	var heldScans atomic.Int32
-	hideQueued.Store(true)
 	dispatcher := archivedSessionRecoveryDispatcher(fixture, fixture.controlStore, 1)
 	dispatcher.Client = interceptor.NewClient(watchClient, interceptor.Funcs{
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if err := c.List(ctx, list, opts...); err != nil {
 				return err
 			}
-			tasks, ok := list.(*corev1alpha1.TaskList)
-			switch {
-			case !ok:
-			case hideQueued.Load():
-				tasks.Items = slices.DeleteFunc(tasks.Items, func(task corev1alpha1.Task) bool { return task.Name == queuedName })
-			default:
-				heldScans.Add(1)
+			if tasks, ok := list.(*corev1alpha1.TaskList); ok {
+				switch taskVisibility.Load() {
+				case tasksHidden:
+					tasks.Items = nil
+				case tasksHeld:
+					heldScans.Add(1)
+				}
 			}
 			return nil
 		},
@@ -346,15 +350,18 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 			}
 		}
 	}
-	waitForTask(fixture.queueTask(t, "dispatched-before-hold", "dispatched-before-hold-uid", "prompt dispatched before the hold", nil), "before the hold")
+	first := fixture.queueTask(t, "dispatched-before-hold", "dispatched-before-hold-uid", "prompt dispatched before the hold", nil)
+	taskVisibility.Store(tasksVisible)
+	waitForTask(first, "before the hold")
 	created := fixture.createCalls.Load()
 
+	taskVisibility.Store(tasksHidden)
 	queued := fixture.queueTask(t, queuedName, "queued-before-hold-uid", "prompt queued before the hold", nil)
 	fixture.epochs.setHold(store.StorageRecoveryHold{
 		ID: "hold-b", Reason: store.StorageRecoveryUnsafeSwitch, Message: "the dataset switched unsafely", RaisedAt: time.Now().UTC(),
 	})
 	t.Cleanup(fixture.epochs.clearHold)
-	hideQueued.Store(false)
+	taskVisibility.Store(tasksHeld)
 	held := func() []string {
 		logMu.Lock()
 		defer logMu.Unlock()
@@ -385,6 +392,7 @@ func TestACPDispatcherWaitsQuietlyForAHoldRaisedWhileItRuns(t *testing.T) {
 		t.Fatalf("hold log lines = %q, want one naming hold-b", lines)
 	}
 
+	taskVisibility.Store(tasksVisible)
 	fixture.epochs.clearHold()
 	waitForTask(queued, "after the hold was released")
 	cancel()
