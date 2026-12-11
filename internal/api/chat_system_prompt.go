@@ -206,15 +206,18 @@ like "I'll create that task" or "Let me run that" — you MUST include the tool
 call in the SAME response. `, anyOf: promptActionCreators},
 		{text: `If you need to create a task AND fetch its result,
 call create_*_task, then wait_for_task, then fetch_task_output all in sequence
-without stopping to narrate between steps. `, requires: []string{promptToolWait, promptToolFetch}, anyOf: promptTaskCreators},
+without stopping to narrate between steps. If the user explicitly asks to start
+a task in the background or not wait for completion, create the task and reply
+with the task name immediately without calling wait_for_task. `, requires: []string{promptToolWait, promptToolFetch}, anyOf: promptTaskCreators},
 		{text: `Act first, summarize after.
 
 `},
 		{text: `LONG-RUNNING TASKS: Agent tasks (Copilot, Claude Code, Codex, OpenCode) typically run for 5-20 minutes.
-You MUST keep calling wait_for_task in a loop until the task reaches a terminal state
+When waiting for a task's result, you MUST keep calling wait_for_task in a loop until the task reaches a terminal state
 (Succeeded or Failed). Do NOT give up after a few polls — keep waiting. If wait_for_task
 returns "still running", immediately call wait_for_task again. Only stop when the task
 has completed or failed. After completion, call fetch_task_output to get the result.
+Skip waiting only when the user explicitly asks not to wait for completion.
 `, requires: []string{promptToolWait, promptToolFetch}},
 		{text: `</behavior>
 
@@ -420,7 +423,8 @@ func ruleParts() []promptPart {
    unless the user explicitly requests another provider.
 `, requires: []string{chatCreateAITaskTool}},
 		{text: `After creating a task, IMMEDIATELY call wait_for_task then fetch_task_output
-   in the SAME turn — do not stop to narrate between tool calls.
+   in the SAME turn — do not stop to narrate between tool calls — unless the user
+   explicitly asks to run it in the background or not wait for it to finish.
 `, requires: []string{promptToolWait, promptToolFetch}, anyOf: promptTaskCreators},
 		{text: `Use the current namespace (namespace in the Runtime line) unless the user names another.
    Tool calls that omit namespace run there, so do not ask which namespace to use.
@@ -431,7 +435,7 @@ func ruleParts() []promptPart {
 `},
 		{text: `Do not create more tasks than necessary.
 `},
-		{text: `If no agents exist and user needs an agent task, create the agent first with create_agent.
+		{text: `Reuse existing agents listed in the available_agents section; do NOT call create_agent for an agent name that already exists. If no matching agent exists and the user needs one, create the agent first with create_agent.
 `, requires: []string{promptToolCreateAgent}},
 		{text: `When the user specifies an agent (agentRef) that has a "runtime" listed in the
    available_agents section, ALWAYS use create_agent_task. Runtime agents have their own CLI
@@ -465,8 +469,8 @@ func ruleParts() []promptPart {
       * report REVIEW_BLOCKED or CI_BLOCKED when the review or CI repair bound is exhausted;
       * avoid merge tools unless the user explicitly asks to merge.
 `, requires: []string{promptToolCreateAgent, promptToolAgentTask, chatCreateAITaskTool}},
-		{text: `Agent tasks run for 5-20 minutes. NEVER stop polling wait_for_task while a task
-    is still running. Keep calling wait_for_task until the task reaches Succeeded or Failed.
+		{text: `Agent tasks run for 5-20 minutes. When waiting for a task, NEVER stop polling wait_for_task while a task
+    is still running. Keep calling wait_for_task until the task reaches Succeeded or Failed (unless the user explicitly asked not to wait).
 `, requires: []string{promptToolWait}},
 	}
 }
