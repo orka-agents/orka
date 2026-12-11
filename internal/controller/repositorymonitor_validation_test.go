@@ -221,6 +221,7 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 	tests := []struct {
 		name               string
 		validationTask     func(*corev1alpha1.RepositoryMonitor, *corev1alpha1.Task) *corev1alpha1.Task
+		changeReview       func(*corev1alpha1.Task)
 		wantHandled        bool
 		wantVerdict        string
 		wantStatus         string
@@ -353,6 +354,28 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 			wantFresh:    true,
 		},
 		{
+			name: "changed settings fail binding without a validation attempt",
+			changeReview: func(task *corev1alpha1.Task) {
+				task.Annotations[labels.AnnotationRepositoryValidationSettings] = "changed"
+			},
+			wantHandled:  true,
+			wantVerdict:  repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:   repositoryMonitorValidationStatusFailed,
+			wantEvidence: "stored binding",
+			wantFresh:    true,
+		},
+		{
+			name: "removed settings fail binding without a validation attempt",
+			changeReview: func(task *corev1alpha1.Task) {
+				delete(task.Annotations, labels.AnnotationRepositoryValidationSettings)
+			},
+			wantHandled:  true,
+			wantVerdict:  repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:   repositoryMonitorValidationStatusFailed,
+			wantEvidence: "stored binding",
+			wantFresh:    true,
+		},
+		{
 			name: "stale validation checkout blocks passed verdict",
 			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
 				return repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseSucceeded, "different-head")
@@ -477,6 +500,11 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 				}
 				objects = append(objects, validationTask, repositoryMonitorValidationCommandSecretForTest(reviewTask, validationTask, secretCommand))
 				seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, validationTask, boundCommand)
+			} else {
+				freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
+				if tt.changeReview != nil {
+					tt.changeReview(reviewTask)
+				}
 			}
 			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 			reconciler := &RepositoryMonitorReconciler{Client: k8sClient, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore}
@@ -1074,6 +1102,18 @@ func repositoryMonitorBindValidationForTest(task *corev1alpha1.Task) {
 	}
 }
 
+func freezeRepositoryMonitorValidationReviewForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) {
+	t.Helper()
+	settings, err := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = settings
+	if err := tools.FreezeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask, validationTask *corev1alpha1.Task, command string) {
 	t.Helper()
 	event, err := tools.RepositoryValidationCommandBindingEvent(reviewTask, monitor, validationTask, repositoryMonitorValidationTestImage, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA], command)
@@ -1082,6 +1122,13 @@ func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Con
 	}
 	if err := bindingStore.CreateMonitorEvent(ctx, event); err != nil {
 		t.Fatalf("CreateMonitorEvent(command binding) error = %v", err)
+	}
+	reviewEvent, err := tools.RepositoryValidationReviewBindingEvent(reviewTask, monitor)
+	if err != nil {
+		t.Fatalf("RepositoryValidationReviewBindingEvent() error = %v", err)
+	}
+	if err := tools.EnsureRepositoryValidationReviewBinding(ctx, bindingStore, reviewEvent); err != nil {
+		t.Fatalf("EnsureRepositoryValidationReviewBinding() error = %v", err)
 	}
 }
 

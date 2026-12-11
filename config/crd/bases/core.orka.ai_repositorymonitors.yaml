@@ -1034,6 +1034,58 @@ spec:
                     - changed
                     - full
                     type: string
+                  resources:
+                    description: |-
+                      Resources sets CPU and memory for the validation container. Omitted values
+                      keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
+                    properties:
+                      limits:
+                        description: Limits are the CPU and memory the validation
+                          container may use.
+                        properties:
+                          cpu:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: CPU is the CPU quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Memory is the memory quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                      requests:
+                        description: Requests are the CPU and memory the validation
+                          container reserves.
+                        properties:
+                          cpu:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: CPU is the CPU quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Memory is the memory quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                    type: object
+                  timeout:
+                    description: Timeout bounds one validation Task, including its
+                      checkout. Default 45m.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: timeout must be between 1m and 90m
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('90m')
                   unavailableExitCodes:
                     description: |-
                       UnavailableExitCodes lists exit codes that the validation image uses for

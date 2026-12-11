@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -47,6 +48,17 @@ type repositoryValidationReviewBinding struct {
 	HeadSHA              string `json:"headSHA"`
 	WorkspaceDigest      string `json:"workspaceDigest"`
 	ReviewTaskSpecDigest string `json:"reviewTaskSpecDigest"`
+	ValidationSettings   string `json:"validationSettings,omitempty"`
+}
+
+type repositoryValidationReviewReservation struct {
+	repositoryValidationReviewBinding
+	Task *repositoryValidationReservedReviewTask `json:"reservedTask,omitempty"`
+}
+
+type repositoryValidationReservedReviewTask struct {
+	Spec        corev1alpha1.TaskSpec `json:"spec"`
+	Annotations map[string]string     `json:"annotations"`
 }
 
 type repositoryValidationWorkspaceIdentity struct {
@@ -69,6 +81,10 @@ type RepositoryValidationBindingStore interface {
 }
 
 func RepositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) (*store.MonitorEvent, error) {
+	return repositoryValidationReviewBindingEvent(reviewTask, monitor, false)
+}
+
+func repositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, reserveTask bool) (*store.MonitorEvent, error) {
 	if reviewTask == nil || monitor == nil || reviewTask.Spec.Workspace == nil {
 		return nil, fmt.Errorf("review task, repository monitor, and review workspace are required")
 	}
@@ -91,13 +107,22 @@ func RepositoryValidationReviewBindingEvent(reviewTask *corev1alpha1.Task, monit
 		HeadSHA:              headSHA,
 		WorkspaceDigest:      workspaceDigest,
 		ReviewTaskSpecDigest: reviewTaskSpecDigest,
+		ValidationSettings:   reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings],
 	}
-	metadata, err := json.Marshal(binding)
+	reservation := repositoryValidationReviewReservation{repositoryValidationReviewBinding: binding}
+	if reserveTask && binding.ValidationSettings != "" && reviewTask.Annotations[labels.AnnotationMonitorReviewLabelRequest] != "" {
+		reservation.Task = &repositoryValidationReservedReviewTask{Spec: reviewTask.Spec, Annotations: reviewTask.Annotations}
+	}
+	metadata, err := json.Marshal(reservation)
 	if err != nil {
 		return nil, fmt.Errorf("encode repository validation review binding: %w", err)
 	}
+	id := repositoryValidationReviewBindingEventID(reviewTask.Namespace, reviewTask.Name)
+	if _, frozen := reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings]; !frozen {
+		id = legacyRepositoryValidationReviewBindingEventID(reviewTask.Namespace, reviewTask.Name, string(metadata))
+	}
 	return &store.MonitorEvent{
-		ID:               repositoryValidationReviewBindingEventID(reviewTask.Namespace, reviewTask.Name, string(metadata)),
+		ID:               id,
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,
@@ -126,40 +151,169 @@ func EnsureRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 	return fmt.Errorf("persist repository validation review binding: %v; verification failed: %w", createErr, verifyErr)
 }
 
+func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) error {
+	expected, err := repositoryValidationReviewBindingEvent(reviewTask, monitor, true)
+	if err != nil {
+		return err
+	}
+	err = EnsureRepositoryValidationReviewBinding(ctx, bindingStore, expected)
+	if !errors.Is(err, errRepositoryValidationBindingConflict) {
+		return err
+	}
+	event, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected.MonitorNamespace, expected.ID)
+	if err != nil {
+		return err
+	}
+	var binding repositoryValidationReviewReservation
+	if json.Unmarshal([]byte(event.MetadataJSON), &binding) != nil || binding.ValidationSettings == "" {
+		return errRepositoryValidationBindingConflict
+	}
+	if _, err := DecodeRepositoryValidationSettings(binding.ValidationSettings); err != nil {
+		return errRepositoryValidationBindingConflict
+	}
+	retry := reviewTask.DeepCopy()
+	if reserved := binding.Task; reserved != nil {
+		request := retry.Annotations[labels.AnnotationMonitorReviewLabelRequest]
+		if request == "" || request != reserved.Annotations[labels.AnnotationMonitorReviewLabelRequest] ||
+			!strings.EqualFold(reserved.Annotations[labels.AnnotationGitHubRepository], retry.Annotations[labels.AnnotationGitHubRepository]) ||
+			reserved.Annotations[labels.AnnotationRepositoryValidationImage] != retry.Annotations[labels.AnnotationRepositoryValidationImage] {
+			return errRepositoryValidationBindingConflict
+		}
+		retry.Spec = reserved.Spec
+		retry.Annotations = reserved.Annotations
+		if retry.Labels == nil {
+			retry.Labels = make(map[string]string)
+		}
+		retry.Labels[labels.LabelMonitorRun] = labels.SelectorValue(event.RunID)
+	}
+	retry.Annotations[labels.AnnotationRepositoryValidationSettings] = binding.ValidationSettings
+	retryEvent, err := RepositoryValidationReviewBindingEvent(retry, monitor)
+	if err != nil || !repositoryValidationReviewBindingMatches(event, retryEvent) || retryEvent.ItemSHA != expected.ItemSHA ||
+		retryEvent.ItemKind != expected.ItemKind || retryEvent.ItemNumber != expected.ItemNumber {
+		return errRepositoryValidationBindingConflict
+	}
+	if binding.Task != nil && (!apiequality.Semantic.DeepEqual(retry.Spec.AgentRef, reviewTask.Spec.AgentRef) ||
+		!apiequality.Semantic.DeepEqual(retry.Spec.Workspace, reviewTask.Spec.Workspace)) {
+		retry.Spec.AgentRef = reviewTask.Spec.AgentRef
+		retry.Spec.Workspace = reviewTask.Spec.Workspace
+		replacement, err := repositoryValidationReviewBindingEvent(retry, monitor, false)
+		if err != nil {
+			return err
+		}
+		replacement.ID, err = repositoryValidationReviewReplacementEventID(replacement.ID, retry.Spec)
+		if err != nil {
+			return err
+		}
+		if err := EnsureRepositoryValidationReviewBinding(ctx, bindingStore, replacement); err != nil {
+			return err
+		}
+	}
+	*reviewTask = *retry
+	return nil
+}
+
+func PublicRepositoryMonitorEventMetadata(event store.MonitorEvent) string {
+	if event.EventType != repositoryValidationReviewBindingEventType {
+		return event.MetadataJSON
+	}
+	var binding repositoryValidationReviewBinding
+	if err := json.Unmarshal([]byte(event.MetadataJSON), &binding); err != nil {
+		return "{}"
+	}
+	metadata, err := json.Marshal(binding)
+	if err != nil {
+		return "{}"
+	}
+	return string(metadata)
+}
+
 func ValidateRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) error {
 	expected, err := RepositoryValidationReviewBindingEvent(reviewTask, monitor)
 	if err != nil {
 		return errRepositoryValidationBindingConflict
 	}
+	if id := repositoryValidationReviewBindingEventID(reviewTask.Namespace, reviewTask.Name); expected.ID != id {
+		_, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, reviewTask.Namespace, id)
+		if err == nil {
+			return errRepositoryValidationBindingConflict
+		}
+		if !errors.Is(err, errRepositoryValidationBindingMissing) {
+			return err
+		}
+		return validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected)
+	}
+	anchor, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected.MonitorNamespace, expected.ID)
+	if err != nil {
+		return err
+	}
+	if repositoryValidationReviewBindingMatches(anchor, expected) {
+		return nil
+	}
+	var reservation repositoryValidationReviewReservation
+	if json.Unmarshal([]byte(anchor.MetadataJSON), &reservation) != nil || reservation.Task == nil ||
+		reservation.ValidationSettings != reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] || anchor.RunID != expected.RunID {
+		return errRepositoryValidationBindingConflict
+	}
+	expected.ID, err = repositoryValidationReviewReplacementEventID(expected.ID, reviewTask.Spec)
+	if err != nil {
+		return err
+	}
 	return validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected)
 }
 
+func RepositoryValidationReviewSettingsMatch(ctx context.Context, bindingStore RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	current := EffectiveRepositoryValidationSettings(monitor.Spec.Validation)
+	event, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, monitor.Namespace, repositoryValidationReviewBindingEventID(monitor.Namespace, record.TaskName))
+	if errors.Is(err, errRepositoryValidationBindingMissing) {
+		return apiequality.Semantic.DeepEqual(current, DefaultRepositoryValidationSettings()), nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var binding repositoryValidationReviewBinding
+	if json.Unmarshal([]byte(event.MetadataJSON), &binding) != nil ||
+		event.MonitorName != monitor.Name || event.ItemNumber != record.Number ||
+		binding.MonitorUID != string(monitor.UID) || binding.ReviewTaskName != record.TaskName ||
+		binding.HeadSHA != record.HeadSHA || binding.Image != record.ValidationImage {
+		return false, nil
+	}
+	frozen, err := DecodeRepositoryValidationSettings(binding.ValidationSettings)
+	return err == nil && apiequality.Semantic.DeepEqual(current, frozen), nil
+}
+
 func validateRepositoryValidationReviewBindingEvent(ctx context.Context, bindingStore RepositoryValidationBindingStore, expected *store.MonitorEvent) error {
-	if bindingStore == nil || expected == nil {
-		return errRepositoryValidationBindingMissing
+	event, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected.MonitorNamespace, expected.ID)
+	if err != nil {
+		return err
+	}
+	if !repositoryValidationReviewBindingMatches(event, expected) {
+		return errRepositoryValidationBindingConflict
+	}
+	return nil
+}
+
+func findRepositoryValidationReviewBindingEvent(ctx context.Context, bindingStore RepositoryValidationBindingStore, namespace, id string) (*store.MonitorEvent, error) {
+	if bindingStore == nil {
+		return nil, errRepositoryValidationBindingMissing
 	}
 	filter := store.MonitorEventFilter{
-		Namespace: expected.MonitorNamespace,
-		ID:        expected.ID,
+		Namespace: namespace,
+		ID:        id,
 		EventType: repositoryValidationReviewBindingEventType,
 		Limit:     1,
 	}
 	for {
 		events, cursor, err := bindingStore.ListMonitorEvents(ctx, filter)
 		if err != nil {
-			return fmt.Errorf("load repository validation review binding: %w", err)
+			return nil, fmt.Errorf("load repository validation review binding: %w", err)
 		}
 		for i := range events {
-			if events[i].ID != expected.ID {
-				continue
+			if events[i].ID == id {
+				return &events[i], nil
 			}
-			if repositoryValidationReviewBindingMatches(&events[i], expected) {
-				return nil
-			}
-			return errRepositoryValidationBindingConflict
 		}
 		if cursor == "" {
-			return errRepositoryValidationBindingMissing
+			return nil, errRepositoryValidationBindingMissing
 		}
 		filter.Cursor = cursor
 	}
@@ -230,7 +384,28 @@ func repositoryValidationReviewTaskSpecDigest(spec corev1alpha1.TaskSpec) (strin
 	return "sha256:" + hex.EncodeToString(digest[:]), nil
 }
 
-func repositoryValidationReviewBindingEventID(namespace, reviewTaskName, bindingMetadata string) string {
+func repositoryValidationReviewBindingEventID(namespace, reviewTaskName string) string {
+	digest := sha256.Sum256([]byte(namespace + "\x00" + reviewTaskName))
+	return "mevt-validation-review-task-" + hex.EncodeToString(digest[:16])
+}
+
+func repositoryValidationReviewReplacementEventID(bindingID string, spec corev1alpha1.TaskSpec) (string, error) {
+	workspace := spec.Workspace.DeepCopy()
+	if workspace != nil && workspace.ReadCredentialRef != nil && workspace.ReadCredentialRef.Key == "" {
+		workspace.ReadCredentialRef.Key = repositoryValidationDefaultCredentialKey
+	}
+	authorization, err := json.Marshal(struct {
+		AgentRef  *corev1alpha1.AgentReference
+		Workspace *corev1alpha1.WorkspaceConfig
+	}{spec.AgentRef, workspace})
+	if err != nil {
+		return "", fmt.Errorf("encode repository review authorization: %w", err)
+	}
+	digest := sha256.Sum256([]byte(bindingID + "\x00" + string(authorization)))
+	return "mevt-validation-review-retry-" + hex.EncodeToString(digest[:16]), nil
+}
+
+func legacyRepositoryValidationReviewBindingEventID(namespace, reviewTaskName, bindingMetadata string) string {
 	digest := sha256.Sum256([]byte(strings.TrimSpace(namespace) + "\x00" + strings.TrimSpace(reviewTaskName) + "\x00" + bindingMetadata))
 	return "mevt-validation-review-" + hex.EncodeToString(digest[:16])
 }

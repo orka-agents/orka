@@ -16,6 +16,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -4627,6 +4628,303 @@ func TestRepositoryMonitorReconcileRejectsLegacyValidationCommandsWithoutPersist
 	}
 	if len(current.Status.Conditions) != 1 || current.Status.Conditions[0].Reason != repositoryMonitorReasonLegacyValidationCommands {
 		t.Fatalf("conditions = %#v, want %s", current.Status.Conditions, repositoryMonitorReasonLegacyValidationCommands)
+	}
+}
+
+func TestRepositoryMonitorReviewTaskFreezesValidationSettings(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		validation     corev1alpha1.RepositoryMonitorValidationSpec
+		wantAnnotation string
+	}{
+		{
+			name: "image with a memory limit",
+			validation: corev1alpha1.RepositoryMonitorValidationSpec{
+				Image: repositoryMonitorValidationTestImage,
+				Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+					Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("8Gi"))},
+				},
+			},
+			wantAnnotation: `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"8Gi"}},"timeout":"45m0s"}`,
+		},
+		{
+			name:           "image with defaults",
+			validation:     corev1alpha1.RepositoryMonitorValidationSpec{Image: repositoryMonitorValidationTestImage},
+			wantAnnotation: `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"2Gi"}},"timeout":"45m0s"}`,
+		},
+		{
+			name: "no image writes no settings",
+			validation: corev1alpha1.RepositoryMonitorValidationSpec{
+				Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+					Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("8Gi"))},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			monitor := &corev1alpha1.RepositoryMonitor{
+				TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
+				ObjectMeta: metav1.ObjectMeta{Name: "freeze-settings", Namespace: "default", UID: "uid-freeze-settings"},
+				Spec: corev1alpha1.RepositoryMonitorSpec{
+					RepoURL:    "https://github.com/orka-agents/orka",
+					Agents:     corev1alpha1.RepositoryMonitorAgents{Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"}},
+					Validation: tt.validation,
+				},
+			}
+			run := &store.MonitorRun{
+				ID:               "run-freeze-settings",
+				MonitorNamespace: "default",
+				MonitorName:      "freeze-settings",
+				Trigger:          "manual",
+				Phase:            repositoryMonitorRunPhaseQueued,
+				StartedAt:        time.Now().Add(-1 * time.Minute),
+			}
+			pr := repositoryMonitorPullRequest{
+				Number:      1,
+				BaseBranch:  repositoryMonitorTestDefaultBranch,
+				HeadSHA:     "sha1",
+				HeadRepo:    "orka-agents/orka",
+				HeadRepoURL: "https://github.com/orka-agents/orka.git",
+			}
+			cl := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+				WithObjects(repositoryMonitorControllerObjects(monitor)...).
+				Build()
+			server := newRepositoryMonitorReviewContextUnavailableServer(t)
+			t.Cleanup(server.Close)
+			reconciler := &RepositoryMonitorReconciler{
+				Client:           cl,
+				Scheme:           scheme,
+				Store:            setupControllerSQLiteStore(t),
+				GitHubAPIBaseURL: server.URL,
+			}
+
+			taskName, _, err := reconciler.createRepositoryMonitorReviewTask(ctx, monitor, run, "orka-agents", "orka", "", pr)
+			if err != nil {
+				t.Fatalf("createRepositoryMonitorReviewTask() error = %v", err)
+			}
+			var task corev1alpha1.Task
+			if err := cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: taskName}, &task); err != nil {
+				t.Fatalf("Get review task() error = %v", err)
+			}
+			got, present := task.Annotations[labels.AnnotationRepositoryValidationSettings]
+			if tt.wantAnnotation == "" {
+				if present {
+					t.Fatalf("review Task carries settings %q without a validation image", got)
+				}
+				return
+			}
+			if got != tt.wantAnnotation {
+				t.Fatalf("settings annotation = %q, want %q", got, tt.wantAnnotation)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskReusesReservedSettingsAfterCreateFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	initial, err := tools.EncodeRepositoryValidationSettings(fixture.monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := fixture.create(t); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Annotations[labels.AnnotationRepositoryValidationSettings]; got != initial {
+		t.Fatalf("retry settings = %q, want reserved settings %q", got, initial)
+	}
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	fixture.pr.Title = "original review title"
+	originalRunID := fixture.run.ID
+	originalPriority := repositoryMonitorReviewTaskPriority(fixture.run)
+	const requestKey = "same-label-request"
+	create := func() (string, bool, error) {
+		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := create(); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.run.ID = "next-run"
+	fixture.run.TargetNumber = fixture.pr.Number
+	fixture.pr.Title = "changed review title"
+	name, created, err := create()
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Annotations[labels.AnnotationMonitorRunID] != originalRunID || task.Labels[labels.LabelMonitorRun] != labels.SelectorValue(originalRunID) {
+		t.Fatal("retried Task did not retain its reserved run identity")
+	}
+	if task.Spec.Priority == nil || *task.Spec.Priority != originalPriority || !strings.Contains(task.Spec.Prompt, "original review title") {
+		t.Fatal("retried Task did not retain its reserved spec")
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, fixture.reconciler.Store, &task, fixture.monitor); err != nil {
+		t.Fatalf("validate retried Task binding: %v", err)
+	}
+	if got, created, err := create(); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+type repositoryMonitorReviewCreateErrorClient struct {
+	crclient.Client
+	err error
+}
+
+func (client repositoryMonitorReviewCreateErrorClient) Create(context.Context, crclient.Object, ...crclient.CreateOption) error {
+	return client.err
+}
+
+func TestRepositoryMonitorReviewTaskAdoptsPreUpgradeBinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	delete(task.Annotations, labels.AnnotationRepositoryValidationSettings)
+	if err := fixture.reconciler.Update(ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	legacyStore := setupControllerSQLiteStore(t)
+	fixture.reconciler.Store = legacyStore
+	event, err := tools.RepositoryValidationReviewBindingEvent(&task, fixture.monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyStore.CreateMonitorEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt legacy = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+func TestRepositoryValidationDefaultsMatchTaskResourceDefaults(t *testing.T) {
+	t.Parallel()
+	got := tools.DefaultRepositoryValidationSettings().Resources
+	want := defaultTaskResourceRequirements()
+	for _, pair := range []struct {
+		name      string
+		got, want corev1.ResourceList
+	}{{"requests", got.Requests, want.Requests}, {"limits", got.Limits, want.Limits}} {
+		if len(pair.got) != len(pair.want) {
+			t.Fatalf("%s = %v, want %v", pair.name, pair.got, pair.want)
+		}
+		for name, wantQuantity := range pair.want {
+			gotQuantity := pair.got[name]
+			if gotQuantity.Cmp(wantQuantity) != 0 {
+				t.Fatalf("%s %s = %s, want %s", pair.name, name, gotQuantity.String(), wantQuantity.String())
+			}
+		}
+	}
+}
+
+func TestRepositoryMonitorRejectsInvalidValidationSettings(t *testing.T) {
+	t.Parallel()
+	for name, validation := range map[string]corev1alpha1.RepositoryMonitorValidationSpec{
+		"memory request above its limit": {
+			Image: repositoryMonitorValidationTestImage,
+			Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+				Requests: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("4Gi"))},
+				Limits:   &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("2Gi"))},
+			},
+		},
+		"timeout above the maximum": {
+			Image:   repositoryMonitorValidationTestImage,
+			Timeout: &metav1.Duration{Duration: 2 * time.Hour},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			monitorStore := setupControllerSQLiteStore(t)
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			monitor := repositoryMonitorReviewIngestTestMonitor("invalid-validation-settings")
+			monitor.Spec.Validation = validation
+			cl := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+				WithObjects(repositoryMonitorControllerObjects(monitor)...).
+				Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
+
+			if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: monitor.Name}}); err != nil {
+				t.Fatalf("Reconcile() error = %v", err)
+			}
+
+			if _, err := monitorStore.GetRepositoryMonitor(ctx, monitor.Namespace, monitor.Name); err != store.ErrNotFound {
+				t.Fatalf("GetRepositoryMonitor() error = %v, want ErrNotFound", err)
+			}
+			var current corev1alpha1.RepositoryMonitor
+			if err := cl.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}, &current); err != nil {
+				t.Fatalf("Get monitor() error = %v", err)
+			}
+			if current.Status.Phase != repositoryMonitorPhaseError {
+				t.Fatalf("phase = %q, want %q", current.Status.Phase, repositoryMonitorPhaseError)
+			}
+			if len(current.Status.Conditions) != 1 || current.Status.Conditions[0].Reason != repositoryMonitorReasonValidationSettingsInvalid || !strings.Contains(current.Status.Conditions[0].Message, "spec.validation.") {
+				t.Fatalf("conditions = %#v, want %s naming the field", current.Status.Conditions, repositoryMonitorReasonValidationSettingsInvalid)
+			}
+		})
 	}
 }
 

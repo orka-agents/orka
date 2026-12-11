@@ -10,9 +10,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/tools"
 )
@@ -26,12 +28,30 @@ func TestRepositoryMonitorReviewValidationRecordsBrokerRefusalSeparately(t *test
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reviewTask := repositoryMonitorReviewIngestTestTask("validation-refused-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
 	repositoryMonitorBindValidationForTest(reviewTask)
+	settings, err := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = settings
+	if err := tools.FreezeRepositoryValidationReviewBinding(ctx, monitorStore, reviewTask, monitor); err != nil {
+		t.Fatal(err)
+	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, reviewTask).Build()
 	if err := tools.RecordRepositoryValidationRefusal(ctx, monitorStore, k8sClient, reviewTask.Namespace, reviewTask.Name, string(reviewTask.UID),
 		"broker_task_identity_changed", "The Task's execution identity changed. token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"); err != nil {
 		t.Fatal(err)
 	}
 	reconciler := &RepositoryMonitorReconciler{Client: k8sClient, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore}
+	tampered := reviewTask.DeepCopy()
+	tampered.Annotations[labels.AnnotationRepositoryValidationSettings], err = tools.EncodeRepositoryValidationSettings(repositoryMonitorValidationSettingsSpec("2", "4Gi", 30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, pending, err := reconciler.repositoryMonitorReviewValidation(ctx, monitor, tampered)
+	if err != nil || pending || result.Status != repositoryMonitorValidationStatusFailed || !strings.Contains(result.Evidence, "stored binding") {
+		t.Fatalf("validation = %#v pending=%v err=%v, want binding failure after changing frozen settings", result, pending, err)
+	}
+
 	item := &store.MonitorItem{
 		MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 		Kind: repositoryMonitorPullRequestKind, ItemKey: "1", Number: 1,
@@ -77,6 +97,7 @@ func TestRepositoryMonitorReviewValidationIgnoresRefusalForAnotherReviewTask(t *
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reviewTask := repositoryMonitorReviewIngestTestTask("validation-refused-replaced-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
 	repositoryMonitorBindValidationForTest(reviewTask)
+	freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, reviewTask).Build()
 	if err := tools.RecordRepositoryValidationRefusal(ctx, monitorStore, k8sClient, reviewTask.Namespace, reviewTask.Name, string(reviewTask.UID),
 		"broker_prompt_inactive", "The prompt is no longer active."); err != nil {

@@ -37,7 +37,7 @@ func TestRepositoryMonitorEnvironmentFailedValidationSettlesAtNeedsHuman(t *test
 			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges, wantRepairable: true, wantStatus: repositoryMonitorValidationStatusFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			monitorStore := setupControllerSQLiteStore(t)
 			scheme := repositoryMonitorValidationTestScheme(t)
 			monitor := repositoryMonitorReviewIngestTestMonitor("envfail-" + repositoryMonitorShortHash(tt.name))
@@ -46,6 +46,10 @@ func TestRepositoryMonitorEnvironmentFailedValidationSettlesAtNeedsHuman(t *test
 			reviewTask := repositoryMonitorReviewIngestTestTask("review-"+repositoryMonitorShortHash(tt.name), monitor.Name, 1, repositoryMonitorTestHeadSHA)
 			repositoryMonitorBindValidationForTest(reviewTask)
 			validationTask := repositoryMonitorExecutedValidationTaskForTest(tt.exitCode, tt.reason)(monitor, reviewTask)
+			if tt.reason == repositoryMonitorValidationOOMKilledReason {
+				monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+				applyRepositoryMonitorValidationSettings(t, reviewTask, validationTask, monitor.Spec.Validation)
+			}
 			validationTask.Annotations[labels.AnnotationRepositoryValidationCommandDigest] = tools.RepositoryValidationCommandDigest(repositoryMonitorValidationTestCommand)
 			seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, validationTask, repositoryMonitorValidationTestCommand)
 			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
@@ -112,7 +116,25 @@ func TestRepositoryMonitorEnvironmentFailedValidationSettlesAtNeedsHuman(t *test
 			if err != nil || fresh {
 				t.Fatalf("fresh after image change = %v err=%v, want the head eligible again", fresh, err)
 			}
+			if tt.reason == repositoryMonitorValidationOOMKilledReason {
+				assertRepositoryMonitorOOMReviewRetriesAfterMemoryIncrease(t, reconciler, changed, updated, &record)
+			}
 		})
+	}
+}
+
+func assertRepositoryMonitorOOMReviewRetriesAfterMemoryIncrease(t *testing.T, reconciler *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord) {
+	t.Helper()
+	monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", tools.RepositoryValidationTimeout)
+	fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(t.Context(), monitor, item, repositoryMonitorTestHeadSHA)
+	if err != nil || fresh {
+		t.Fatalf("fresh after memory increase = %v err=%v, want the same head eligible again", fresh, err)
+	}
+	if err := reconciler.applyRepositoryMonitorReviewRecordToItem(t.Context(), monitor, item, record, ""); err != nil {
+		t.Fatal(err)
+	}
+	if item.LastReviewedHeadSHA != "" {
+		t.Fatalf("ingest with new memory limit marked the old review fresh: %s", item.LastReviewedHeadSHA)
 	}
 }
 

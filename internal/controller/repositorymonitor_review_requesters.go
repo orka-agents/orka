@@ -46,7 +46,6 @@ var repositoryMonitorCodeOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNER
 const repositoryMonitorCodeOwnersMaxBytes = 3 << 20
 
 const repositoryMonitorReviewLabelWatermarkAnnotation = "orka.ai/review-label-watermark"
-const repositoryMonitorReviewLabelRequestAnnotation = "orka.ai/review-label-request"
 
 var (
 	repositoryMonitorCodeOwnersLogin    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
