@@ -104,6 +104,7 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		"nested multiline template":      {[]string{"const password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
 		"nested password template":       {[]string{"password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
 		"quoted interpolation delimiter": {[]string{"const password = `prefix${fn(\"}`first ", "private-tail\")}suffix` done"}, "private-tail"},
+		"unicode escape identifier":      {[]string{"const password = `${\\u{61}", "return/(/[}`]/.source.length)}PRIVATE_CANARY`;"}, "PRIVATE_CANARY"},
 		"escaped assignment":             {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
 		"operator assignment":            {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
 		"split operator assignment":      {[]string{`secret :`, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},

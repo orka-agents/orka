@@ -123,11 +123,18 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 	case '`':
 		end, closed := scanBacktickTemplate(rest, false)
 		if end > 0 && closed {
+			if end < len(rest) && isAdjacentNaturalLanguageContinuation(s, matchStart, valStart, valStart+end, parity) {
+				return valStart + end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
+			}
 			return valStart + end
 		}
 		return valStart + scanUnterminatedBacktickValue(s, valStart)
 	case '"', '\'':
-		return valStart + scanQuotedAssignmentValue(s, valStart, false, parity)
+		end := scanQuotedAssignmentValue(s, valStart, false, parity)
+		if end > 0 && end < len(rest) && isAdjacentNaturalLanguageContinuation(s, matchStart, valStart, valStart+end, parity) {
+			return valStart + end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
+		}
+		return valStart + end
 	}
 	openQuote, openIdx := parity.proseOuterQuoteBefore(s, matchStart)
 	openOuterDouble := openQuote == '"'
@@ -149,6 +156,10 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 		return trimmedFirstEnd
 	}
 	return end
+}
+
+func isAdjacentNaturalLanguageContinuation(s string, matchStart, valStart, afterPos int, parity *lineQuoteParity) bool {
+	return hasAdjacentShellWordSuffix(s, matchStart, afterPos, parity) || startsAdjacentShellQuotedSegment(s, valStart, afterPos, parity)
 }
 
 func trimOuterQuoteEnd(s string, matchStart, openIdx, valStart, limit int, openOuterDouble, openOuterSingle, allowProseClose bool, parity *lineQuoteParity) int {
@@ -391,7 +402,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 	switch rest[0] {
 	case '`':
 		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
-		if end == 0 && strings.Contains(rest, "${") && !strings.Contains(rest, "${`") {
+		if end == 0 && strings.Contains(rest, "${") && !strings.Contains(rest, "${`") && !strings.Contains(rest, "\\u") {
 			end = scanRawBacktickValue(rest)
 			closed = end > 0
 		}
@@ -650,6 +661,7 @@ type backtickTemplateScanner struct {
 	literalBackslash       bool
 	allowLiteralQuoteClose bool
 	started                bool
+	unsupportedExpr        bool
 	stack                  []templateScanFrame
 	backslashes            int
 	pendingDollar          bool
@@ -690,6 +702,9 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 		return len(chunk), false
 	}
 	for ; i < len(chunk); i++ {
+		if s.unsupportedExpr {
+			return len(chunk), false
+		}
 		c := chunk[i]
 		top := &s.stack[len(s.stack)-1]
 		if !top.expr {
@@ -745,6 +760,10 @@ func (s *backtickTemplateScanner) stepExprByte(c byte, top *templateScanFrame) {
 		if s.stepPendingSlash(c, top) {
 			return
 		}
+	}
+	if c == '\\' {
+		s.unsupportedExpr = true
+		return
 	}
 	if isJSIdentChar(c) {
 		if !top.inIdent {
@@ -1046,7 +1065,7 @@ func (s *backtickTemplateScanner) stepExprCommentOrLiteral(c byte, top *template
 }
 
 func (s *backtickTemplateScanner) hasUnclosedExprToken() bool {
-	return s.quote != 0 || s.inBlockComment || s.inRegex
+	return s.unsupportedExpr || s.quote != 0 || s.inBlockComment || s.inRegex
 }
 
 func (s *backtickTemplateScanner) stepExprRegexByte(c byte, top *templateScanFrame) {
