@@ -951,6 +951,52 @@ Before upgrading from a controller that does not record `Task.status.jobUID`, pa
 The new authorization checks require the controller-recorded Job UID. They reject workers whose Tasks have only `status.jobName`, including otherwise valid Pods from the previous controller. Orka does not backfill UIDs by looking up Job names: namespace Job creators can replace those Jobs. Do not patch missing UIDs from a name lookup; finish the attempt before upgrading or explicitly submit a new Task after the upgrade.
 
 
+## `code_exec` settings {#code-exec}
+
+The `code_exec` tool reads its backend and sandbox settings from these
+environment variables, and only under these exact names. The per-tenant and
+per-provider variants (`<NAME>_TENANT_<T>`, `<NAME>_PROVIDER_<P>` and
+`<NAME>_PROVIDER_<P>_TENANT_<T>`) are no longer read.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ORKA_CODE_EXEC_BACKEND` | `kubernetes` | `kubernetes` runs each call in its own Job. `in-process` runs it as a child of the calling process. |
+| `ORKA_CODE_EXEC_K8S_IMAGE` | unset | Image for every language; overrides the per-language images. |
+| `ORKA_CODE_EXEC_K8S_PYTHON_IMAGE` | `python:3.12-alpine` | Python image. |
+| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:22-alpine` | JavaScript image. |
+| `ORKA_CODE_EXEC_K8S_BASH_IMAGE` | `bash:5.2` | Bash image. |
+| `ORKA_CODE_EXEC_K8S_CPU_REQUEST` / `_CPU_LIMIT` | `50m` / `500m` | Job container CPU. |
+| `ORKA_CODE_EXEC_K8S_MEMORY_REQUEST` / `_MEMORY_LIMIT` | `64Mi` / `256Mi` | Job container memory. |
+| `ORKA_CODE_EXEC_K8S_NETWORK_POLICY` | `true` | Creates a deny-all NetworkPolicy for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME` | unset | RuntimeClass for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE` | unset | AppArmor profile for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_HOST_USERS` | unset | Set to `false` by the controller when the cluster supports user namespaces. |
+| `ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT` | unset | Set by the controller when the cluster supports the `Strict` supplemental groups policy. |
+| `ORKA_CODE_EXEC_LOCAL_CPU_SECONDS` | `60` | CPU-time limit for the in-process backend. |
+| `ORKA_CODE_EXEC_LOCAL_MEMORY_KB` | `4194304` | Virtual memory limit for the in-process backend. |
+| `ORKA_CODE_EXEC_LOCAL_MAX_PROCESSES` | `1024` | Process limit for the in-process backend. |
+
+In AI worker Jobs, the controller owns all of these names. `Task.spec.env`
+cannot set any `ORKA_CODE_EXEC_*` name. When the Agent's `secretRef` Secret is
+mounted, the controller writes each name explicitly, empty unless it sets a
+value from the cluster's capabilities, so keys in that Secret cannot set them
+either.
+AI worker `code_exec` calls therefore always use the `kubernetes` backend with
+the defaults above.
+
+The controller process reads the same names from its own environment for
+`code_exec` calls made through the chat and compatibility APIs.
+
+The `in-process` backend refuses to run, and returns an error, whenever a
+Kubernetes ServiceAccount token is available to the process: the token file at
+`/var/run/secrets/kubernetes.io/serviceaccount/token` or at
+`ORKA_SA_TOKEN_PATH` exists, or `ORKA_SA_TOKEN` is set. Code it ran would
+otherwise be able to read that token. The check covers only ServiceAccount
+tokens: in-process code runs as the same user as the calling process and can
+read every file and credential that process can, such as a kubeconfig or a
+workload identity token file. Use it only for local development without cluster
+or cloud credentials.
+
 ## Prometheus metrics
 
 Orka registers the following Prometheus metrics on the controller-runtime registry. The metrics endpoint is disabled by default (`--metrics-bind-address=0`); enable it by setting an explicit bind address, for example:

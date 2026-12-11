@@ -143,6 +143,24 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## `code_exec` settings come only from the controller {#code-exec-settings}
+
+- `code_exec` reads its settings only under the fixed names listed in
+  [`code_exec` settings](../reference/configuration.md#code-exec). Per-tenant and
+  per-provider variants such as `ORKA_CODE_EXEC_BACKEND_TENANT_<T>` or
+  `ORKA_CODE_EXEC_K8S_IMAGE_PROVIDER_<P>` are ignored. If you set any on the
+  controller, move the value to the plain name; it then applies to every tenant and
+  provider.
+- In AI worker Jobs, the controller now writes every `ORKA_CODE_EXEC_*` name itself.
+  Values in an Agent's `secretRef` Secret no longer reach the worker, just as
+  `Task.spec.env` values already did not. If you used an Agent Secret to choose a
+  sandbox image, RuntimeClass, AppArmor profile, resource limits or the `in-process`
+  backend for AI Tasks, those Tasks now use the defaults.
+- The `in-process` backend refuses to run when a Kubernetes ServiceAccount token is
+  available to the process. If you set `ORKA_CODE_EXEC_BACKEND=in-process` on the
+  controller Deployment, `code_exec` calls through the chat and compatibility APIs now
+  fail; remove the setting to use the `kubernetes` backend.
+
 ## The class admin role no longer grants every verb {#class-admin-role}
 
 This affects installs from the raw installer (`deploy/orka.yaml`); the Helm chart does

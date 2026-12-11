@@ -19,7 +19,7 @@ import (
 const codeExecWaitDelay = time.Second
 
 func newLimitedCodeExecCommand(ctx context.Context, req CodeExecutionRequest, name string, args ...string) *exec.Cmd {
-	limits := codeExecLocalLimitsForRequest(req)
+	limits := codeExecLocalLimitsFromEnv()
 	limitScript := fmt.Sprintf("ulimit -t %d\nulimit -v %d 2>/dev/null || true\nulimit -u %d 2>/dev/null || true\nexec \"$@\"",
 		limits.CPUSeconds,
 		limits.MemoryKB,

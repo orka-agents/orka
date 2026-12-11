@@ -11,7 +11,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -108,6 +110,8 @@ type CodeExecResult struct {
 
 type InProcessCodeExecutor struct{}
 
+var codeExecServiceAccountTokenFile = workerenv.ServiceAccountTokenFile
+
 type unsupportedCodeExecutor struct {
 	backend string
 }
@@ -180,9 +184,9 @@ func populateCodeExecRequestResourceAudit(req *CodeExecutionRequest) error {
 	)
 	switch normalizeCodeExecBackend(req.Backend) {
 	case codeExecBackendInProcess:
-		resourceAudit = codeExecLocalResourceAuditForRequest(*req)
+		resourceAudit = codeExecLocalResourceAudit()
 	case codeExecBackendKubernetes:
-		resourceAudit, err = codeExecKubernetesResourceAuditForRequest(*req)
+		resourceAudit, err = codeExecKubernetesResourceAudit()
 	}
 	if err != nil {
 		return err
@@ -389,7 +393,7 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	}
 
 	tenant, provider, providerType := codeExecScopeFromContext(ctx)
-	backend := t.resolveCodeExecBackend(provider, providerType, tenant)
+	backend := t.resolveCodeExecBackend()
 	executor := t.executor
 	if executor == nil || normalizeCodeExecBackend(t.backend) != backend {
 		executor, backend = newCodeExecutorFromBackend(backend)
@@ -430,12 +434,14 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	return string(output), nil
 }
 
-func (t *CodeExecTool) resolveCodeExecBackend(provider, providerType, tenant string) string {
-	fallback := codeExecBackendKubernetes
-	if t.backend != "" {
-		fallback = t.backend
+func (t *CodeExecTool) resolveCodeExecBackend() string {
+	if backend := codeExecEnv(codeExecBackendEnv); backend != "" {
+		return normalizeCodeExecBackend(backend)
 	}
-	return normalizeCodeExecBackend(codeExecScopedEnv(codeExecBackendEnv, codeExecEffectiveProviderScope(provider, providerType), tenant, fallback))
+	if t.backend != "" {
+		return normalizeCodeExecBackend(t.backend)
+	}
+	return codeExecBackendKubernetes
 }
 
 func (t *CodeExecTool) codeExecOutputLimitBytes() int64 {
@@ -476,6 +482,11 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 		auditCodeExec(ctx, req, result, time.Since(start))
 	}()
 
+	if source := inProcessCodeExecServiceAccountTokenSource(); source != "" {
+		result.Error = fmt.Sprintf("in-process code_exec refused: a Kubernetes ServiceAccount token is available to this process (%s); use the kubernetes code_exec backend", source)
+		return result
+	}
+
 	switch req.Language {
 	case codeLanguagePython, python3BinaryName:
 		result = e.executePython(ctx, req)
@@ -488,6 +499,22 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 	}
 
 	return result
+}
+
+func inProcessCodeExecServiceAccountTokenSource() string {
+	if codeExecEnv(workerenv.ServiceAccountToken) != "" {
+		return workerenv.ServiceAccountToken
+	}
+	paths := []string{codeExecServiceAccountTokenFile}
+	if path := codeExecEnv(workerenv.ServiceAccountTokenPath); path != "" {
+		paths = append(paths, path)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return path
+		}
+	}
+	return ""
 }
 
 func (e *unsupportedCodeExecutor) Execute(ctx context.Context, req CodeExecutionRequest) CodeExecResult {
@@ -640,24 +667,16 @@ type codeExecLocalLimits struct {
 	MaxProcesses int64
 }
 
-func codeExecLocalLimitsForRequest(req CodeExecutionRequest) codeExecLocalLimits {
-	return codeExecLocalLimitsForScope(codeExecRequestProviderScope(req), req.Tenant)
-}
-
-func codeExecLocalLimitsForScope(provider, tenant string) codeExecLocalLimits {
+func codeExecLocalLimitsFromEnv() codeExecLocalLimits {
 	return codeExecLocalLimits{
-		CPUSeconds:   codeExecScopedEnvInt64(codeExecLocalCPUSecondsEnv, provider, tenant, defaultCodeExecLocalCPUSeconds),
-		MemoryKB:     codeExecScopedEnvInt64(codeExecLocalMemoryKBEnv, provider, tenant, defaultCodeExecLocalMemoryKB),
-		MaxProcesses: codeExecScopedEnvInt64(codeExecLocalMaxProcessesEnv, provider, tenant, defaultCodeExecLocalMaxProcesses),
+		CPUSeconds:   codeExecEnvInt64(codeExecLocalCPUSecondsEnv, defaultCodeExecLocalCPUSeconds),
+		MemoryKB:     codeExecEnvInt64(codeExecLocalMemoryKBEnv, defaultCodeExecLocalMemoryKB),
+		MaxProcesses: codeExecEnvInt64(codeExecLocalMaxProcessesEnv, defaultCodeExecLocalMaxProcesses),
 	}
 }
 
-func codeExecLocalResourceAuditForRequest(req CodeExecutionRequest) map[string]string {
-	return codeExecLocalResourceAuditForScope(codeExecRequestProviderScope(req), req.Tenant)
-}
-
-func codeExecLocalResourceAuditForScope(provider, tenant string) map[string]string {
-	limits := codeExecLocalLimitsForScope(provider, tenant)
+func codeExecLocalResourceAudit() map[string]string {
+	limits := codeExecLocalLimitsFromEnv()
 	return map[string]string{
 		"cpu_seconds_limit": fmt.Sprintf("%d", limits.CPUSeconds),
 		"memory_kb_limit":   fmt.Sprintf("%d", limits.MemoryKB),
@@ -665,8 +684,8 @@ func codeExecLocalResourceAuditForScope(provider, tenant string) map[string]stri
 	}
 }
 
-func codeExecScopedEnvInt64(name, provider, tenant string, fallback int64) int64 {
-	value := codeExecScopedEnv(name, provider, tenant, "")
+func codeExecEnvInt64(name string, fallback int64) int64 {
+	value := codeExecEnv(name)
 	if value == "" {
 		return fallback
 	}
@@ -677,67 +696,15 @@ func codeExecScopedEnvInt64(name, provider, tenant string, fallback int64) int64
 	return parsed
 }
 
-func codeExecScopedEnv(name, provider, tenant, fallback string) string {
-	value, _ := codeExecScopedEnvValue(name, provider, tenant)
-	if value != "" {
+func codeExecEnv(name string) string {
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+func codeExecEnvOrDefault(name, fallback string) string {
+	if value := codeExecEnv(name); value != "" {
 		return value
 	}
 	return fallback
-}
-
-func codeExecScopedEnvValue(name, provider, tenant string) (string, string) {
-	for _, envName := range codeExecScopedEnvNames(name, provider, tenant) {
-		if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
-			return value, envName
-		}
-	}
-	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-		return value, name
-	}
-	return "", ""
-}
-
-func codeExecScopedEnvNames(name, provider, tenant string) []string {
-	provider = codeExecScopeSuffix(provider)
-	tenant = codeExecScopeSuffix(tenant)
-	names := make([]string, 0, 3)
-	if provider != "" && tenant != "" {
-		names = append(names, name+"_PROVIDER_"+provider+"_TENANT_"+tenant)
-	}
-	if tenant != "" {
-		names = append(names, name+"_TENANT_"+tenant)
-	}
-	if provider != "" {
-		names = append(names, name+"_PROVIDER_"+provider)
-	}
-	return names
-}
-
-func codeExecScopeSuffix(value string) string {
-	var b strings.Builder
-	lastUnderscore := false
-	for _, r := range strings.TrimSpace(value) {
-		var out rune
-		switch {
-		case r >= 'a' && r <= 'z':
-			out = r - 'a' + 'A'
-		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
-			out = r
-		default:
-			out = '_'
-		}
-		if out == '_' {
-			if b.Len() == 0 || lastUnderscore {
-				continue
-			}
-			lastUnderscore = true
-			b.WriteByte('_')
-			continue
-		}
-		lastUnderscore = false
-		b.WriteRune(out)
-	}
-	return strings.TrimRight(b.String(), "_")
 }
 
 func codeExecScopeFromContext(ctx context.Context) (tenant, provider, providerType string) {
@@ -750,17 +717,6 @@ func codeExecScopeFromContext(ctx context.Context) (tenant, provider, providerTy
 		providerType = strings.TrimSpace(tc.ProviderType)
 	}
 	return tenant, provider, providerType
-}
-
-func codeExecRequestProviderScope(req CodeExecutionRequest) string {
-	return codeExecEffectiveProviderScope(req.Provider, req.ProviderType)
-}
-
-func codeExecEffectiveProviderScope(provider, providerType string) string {
-	if provider = strings.TrimSpace(provider); provider != "" {
-		return provider
-	}
-	return strings.TrimSpace(providerType)
 }
 
 func appendCodeExecError(current, msg string) string {

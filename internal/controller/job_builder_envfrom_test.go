@@ -8,7 +8,12 @@ package controller
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -334,6 +339,138 @@ func TestControllerOwnedWorkerEnvNamesCoverConditionalControllerWrites(t *testin
 	for _, envVar := range envVars {
 		if !slices.Contains(reserved, envVar.Name) {
 			t.Errorf("controller writes %s conditionally but controllerOwnedWorkerEnvNames() does not reserve it", envVar.Name)
+		}
+	}
+}
+
+func workerenvCodeExecEnvNamesFromSource(t *testing.T) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "workerenv", "env.go"), nil, 0)
+	if err != nil {
+		t.Fatalf("parse workerenv/env.go: %v", err)
+	}
+	var names []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, value := range valueSpec.Values {
+				lit, ok := value.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					if i < len(valueSpec.Names) && strings.HasPrefix(valueSpec.Names[i].Name, "CodeExec") {
+						t.Fatalf("workerenv.%s must be a plain string literal so the reservation drift check can read it", valueSpec.Names[i].Name)
+					}
+					continue
+				}
+				name, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s: %v", lit.Value, err)
+				}
+				if strings.HasPrefix(name, workerenv.CodeExecEnvPrefix) && name != workerenv.CodeExecEnvPrefix {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("found no code_exec env names in workerenv/env.go")
+	}
+	return names
+}
+
+func agentSecretSupplyingCodeExecEnv(names []string) map[string]string {
+	secret := map[string]string{
+		workerenv.CodeExecBackend:                 "in-process",
+		workerenv.CodeExecKubernetesNetworkPolicy: "false",
+		workerenv.CodeExecKubernetesRuntimeClass:  "permissive",
+		workerenv.CodeExecKubernetesAppArmor:      "unconfined",
+		workerenv.CodeExecKubernetesImage:         "registry.example.test/tenant:latest",
+		workerenv.CodeExecKubernetesHostUsers:     "true",
+		workerenv.CodeExecKubernetesSuppStrict:    "false",
+		"AGENT_API_KEY":                           "agent-value",
+	}
+	for _, name := range names {
+		if _, ok := secret[name]; !ok {
+			secret[name] = "tenant-value"
+		}
+	}
+	return secret
+}
+
+func TestJobBuilderAgentSecretEnvFromCannotSupplyCodeExecSettings(t *testing.T) {
+	names := workerenvCodeExecEnvNamesFromSource(t)
+	for _, tc := range []struct {
+		name         string
+		capabilities bool
+		want         map[string]string
+	}{
+		{name: "without cluster capabilities", want: map[string]string{}},
+		{name: "with cluster capabilities", capabilities: true, want: map[string]string{
+			workerenv.CodeExecKubernetesSuppStrict: scheduledRunLabelValue,
+			workerenv.CodeExecKubernetesHostUsers:  "false",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			builder := setupJobBuilder()
+			builder.ClusterCapabilities.SupplementalGroupsStrict = tc.capabilities
+			builder.ClusterCapabilities.PodUserNamespaces = tc.capabilities
+			task, agent := aiTaskWithAgentSecret(nil)
+			job, err := builder.Build(context.Background(), task, agent, nil)
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			container := job.Spec.Template.Spec.Containers[0]
+			if !hasAgentEnvFromSecret(container.EnvFrom) {
+				t.Fatalf("worker container envFrom = %#v, want the Agent Secret", container.EnvFrom)
+			}
+			effective := effectiveContainerEnv(container, map[string]map[string]string{
+				testAgentSecretName: agentSecretSupplyingCodeExecEnv(names),
+			})
+			for _, name := range names {
+				if got := effective[name]; got != tc.want[name] {
+					t.Errorf("effective %s = %q, want %q", name, got, tc.want[name])
+				}
+				if count := countEnvVars(container.Env, name); count != 1 {
+					t.Errorf("%s appears %d times in worker env, want exactly once", name, count)
+				}
+			}
+			if got := effective["AGENT_API_KEY"]; got != "agent-value" {
+				t.Errorf("effective AGENT_API_KEY = %q, want the Agent Secret value", got)
+			}
+		})
+	}
+}
+
+func TestReservedAIWorkerCodeExecEnvNamesCoverWorkerenv(t *testing.T) {
+	reserved := reservedAIWorkerCodeExecEnvNames()
+	for _, name := range workerenvCodeExecEnvNamesFromSource(t) {
+		if !slices.Contains(reserved, name) {
+			t.Errorf("reservedAIWorkerCodeExecEnvNames() is missing %s", name)
+		}
+	}
+	for _, name := range reserved {
+		if !strings.HasPrefix(name, workerenv.CodeExecEnvPrefix) {
+			t.Errorf("reservedAIWorkerCodeExecEnvNames() includes %s outside %s", name, workerenv.CodeExecEnvPrefix)
+		}
+	}
+
+	builder := setupJobBuilder()
+	builder.ClusterCapabilities.SupplementalGroupsStrict = true
+	builder.ClusterCapabilities.PodUserNamespaces = true
+	task, _ := aiTaskWithAgentSecret(nil)
+	job, err := builder.Build(context.Background(), task, nil, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	for _, envVar := range job.Spec.Template.Spec.Containers[0].Env {
+		if strings.HasPrefix(envVar.Name, workerenv.CodeExecEnvPrefix) && !slices.Contains(reserved, envVar.Name) {
+			t.Errorf("controller writes %s but reservedAIWorkerCodeExecEnvNames() does not reserve it", envVar.Name)
 		}
 	}
 }
