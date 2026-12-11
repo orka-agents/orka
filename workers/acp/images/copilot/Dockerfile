@@ -67,6 +67,11 @@ ENV HOME=/root \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PATH=/opt/copilot/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /opt/yarn-v1.22.22; \
     rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx \

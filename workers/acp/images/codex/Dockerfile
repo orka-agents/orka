@@ -120,6 +120,11 @@ ENV HOME=/root \
     ORKA_ACP_PROVIDER=codex \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
     ln -s /usr/local/bin/node /usr/bin/node; \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /opt/yarn-v1.22.22; \
