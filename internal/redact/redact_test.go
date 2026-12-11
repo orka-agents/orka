@@ -1192,17 +1192,38 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 
 func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 	nestedJSONCases := map[string]string{
-		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}"}`:                       `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}"}`,
-		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}","status":"ok"}`:         `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}","status":"ok"}`,
-		`"{\"cookieJar\":\"arbitrary-secret\"}"`:                                    `"{\"cookieJar\":\"[REDACTED]\"}"`,
-		`{"AccountKey":"arbitrary-secret","SharedAccessKey":"sak-secret","keep":1}`: `{"AccountKey":"[REDACTED]","SharedAccessKey":"[REDACTED]","keep":1}`,
-		`{"SharedAccessSignature":"sas-secret","azure_account_key":"ak-secret"}`:    `{"SharedAccessSignature":"[REDACTED]","azure_account_key":"[REDACTED]"}`,
-		`{"embedded":"{\"AccountKey\":\"nested-account-secret\"}"}`:                 `{"embedded":"{\"AccountKey\":\"[REDACTED]\"}"}`,
-		`{"AccountKey":"","SharedAccessKey":null}`:                                  `{"AccountKey":"","SharedAccessKey":null}`,
+		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}"}`:                                         `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}"}`,
+		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}","status":"ok"}`:                           `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}","status":"ok"}`,
+		`"{\"cookieJar\":\"arbitrary-secret\"}"`:                                                      `"{\"cookieJar\":\"[REDACTED]\"}"`,
+		`{"AccountKey":"arbitrary-secret","SharedAccessKey":"sak-secret","keep":1}`:                   `{"AccountKey":"[REDACTED]","SharedAccessKey":"[REDACTED]","keep":1}`,
+		`{"SharedAccessSignature":"sas-secret","azure_account_key":"ak-secret"}`:                      `{"SharedAccessSignature":"[REDACTED]","azure_account_key":"[REDACTED]"}`,
+		`{"embedded":"{\"AccountKey\":\"nested-account-secret\"}"}`:                                   `{"embedded":"{\"AccountKey\":\"[REDACTED]\"}"}`,
+		`{"AccountKey":"","SharedAccessKey":null}`:                                                    `{"AccountKey":"","SharedAccessKey":null}`,
+		`{"Authorization: Bearer ":"violet-meadow-copper-kettle","status":"ok"}`:                      `{"Authorization: Bearer ":"[REDACTED]","status":"ok"}`,
+		`{"Proxy-Authorization: Basic ":"opaque-basic-secret"}`:                                       `{"Proxy-Authorization: Basic ":"[REDACTED]"}`,
+		`{"Cookie: sessionid=":"opaque-cookie-secret","Cookie: sid=example":{"severity":"critical"}}`: `{"Cookie: [REDACTED]":"[REDACTED]","Cookie: [REDACTED] (2)":{"severity":"critical"}}`,
 	}
 	for input, want := range nestedJSONCases {
 		if got := SensitiveText(input); got != want || SensitiveText(got) != got {
 			t.Fatalf("SensitiveText(%s) = %s, want %s", input, got, want)
 		}
 	}
+	eventGot := JSONDocumentMust(t, `{"Authorization: Bearer ":"violet-meadow-copper-kettle","status":"ok"}`, func(s string) string {
+		if s == "Authorization: Bearer " {
+			return "Authorization: [REDACTED]"
+		}
+		return SensitiveText(s)
+	})
+	if strings.Contains(eventGot, "violet-meadow-copper-kettle") || eventGot != `{"Authorization: [REDACTED]":"[REDACTED]","status":"ok"}` {
+		t.Fatalf("JSONDocument(incomplete Authorization header key) = %s, want redacted value", eventGot)
+	}
+}
+
+func JSONDocumentMust(t *testing.T, input string, redactText func(string) string) string {
+	t.Helper()
+	got, ok := JSONDocument(input, redactText)
+	if !ok || !json.Valid([]byte(got)) {
+		t.Fatalf("JSONDocument(%s) = %s, %t, want valid JSON", input, got, ok)
+	}
+	return got
 }

@@ -428,6 +428,9 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	if isJSONSensitiveHeaderKey(decodedKey) {
 		return !isJSONEmptyOrNull(value)
 	}
+	if isJSONIncompleteHeaderPrefixKey(decodedKey) {
+		return !isJSONEmptyOrNull(value) && isJSONScalarValue(value)
+	}
 	if isJSONURLOrHeaderKey(decodedKey) {
 		return false
 	}
@@ -481,10 +484,24 @@ func isJSONEmptyOrNull(value []byte) bool {
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte(`""`))
 }
 
+func isJSONScalarValue(value []byte) bool {
+	trimmed := bytes.TrimSpace(value)
+	return len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '['
+}
+
+func isJSONIncompleteHeaderPrefixKey(key string) bool {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return false
+	}
+	return jsonIncompleteHeaderPrefixRe.MatchString(trimmed)
+}
+
 var (
-	jsonSensitiveFieldNameRe    = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
-	jsonDecoratedSensitiveKeyRe = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?|account[-_]?key|shared[-_]?access[-_]?(?:key|signature))$`)
-	jsonContextualKeyHintRe     = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
+	jsonSensitiveFieldNameRe     = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
+	jsonIncompleteHeaderPrefixRe = regexp.MustCompile(`(?i)^(?:(?:proxy-)?authorization\s*:\s*(?:bearer|basic|token|digest|negotiate|ntlm|apikey|api-key|key|bot|sso-key)|(?:set-)?cookie\s*:\s*[a-z0-9._~+-]+\s*=)$`)
+	jsonDecoratedSensitiveKeyRe  = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?|account[-_]?key|shared[-_]?access[-_]?(?:key|signature))$`)
+	jsonContextualKeyHintRe      = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
 )
 
 func isJSONSensitiveFieldName(key string) bool {
