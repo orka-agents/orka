@@ -1151,11 +1151,11 @@ func TestMapperJournalKeepsGeneratedColonsAfterURLRedaction(t *testing.T) {
 				}
 				if kind == "historical diagnostic" {
 					first := appendUpdate(harnessv2.UpdateEvent{Kind: harnessv2.UpdateDiagnostic, Diagnostic: &harnessv2.DiagnosticUpdate{Code: "?x=1", Message: "fixture-value"}})
-					if first.Summary != ": fixture-value" {
-						t.Fatal("initial diagnostic did not publish its generated colon")
+					if !strings.HasPrefix(first.Summary, executionevents.ExecutionEventRedactedValue) || strings.Contains(first.Summary, "fixture-value") {
+						t.Fatalf("initial diagnostic with a marked query exposed its message: %q", first.Summary)
 					}
-					if appendTitle("pwd", "").Summary != executionevents.ExecutionEventRedactedValue {
-						t.Fatal("later tool completed an assignment using a retained colon")
+					if got := appendTitle("pwd", "").Summary; got != "pwd" {
+						t.Fatalf("later tool was suppressed although no diagnostic value was retained: %q", got)
 					}
 					return
 				}
@@ -1450,14 +1450,24 @@ func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
 				}
 				projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: entries})
 				for _, value := range []string{projection.Document, projection.EventDocument, projection.Summary} {
-					if strings.Contains(value, "fixture-value") {
-						t.Fatal("plan exposed a credential split across fields after URL removal and final trimming")
+					if strings.Contains(value, "pwd") || strings.Contains(value, "x=1") {
+						t.Fatalf("plan joined fields across a redacted URL query: %q", value)
 					}
 				}
 				if !strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
-					t.Fatal("plan did not redact the reconstructable credential")
+					t.Fatalf("plan did not mark the redacted URL query: %q", projection.Document)
 				}
 			})
+		}
+	}
+
+	trimmed := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
+		{Content: "pw \t", Status: harnessv2.PlanEntryInProgress},
+		{Content: "d=fixture-value", Status: harnessv2.PlanEntryInProgress},
+	}})
+	for _, value := range []string{trimmed.Document, trimmed.EventDocument, trimmed.Summary} {
+		if strings.Contains(value, "fixture-value") {
+			t.Fatalf("plan exposed a credential split across trimmed fields: %q", value)
 		}
 	}
 
@@ -1466,9 +1476,18 @@ func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
 		{Content: "pwd", Status: harnessv2.PlanEntryPending},
 		{Content: "ls", Status: harnessv2.PlanEntryPending},
 	}})
-	if !strings.Contains(projection.Document, "pwd && ls _(in progress)_ _(priority: high)_") ||
-		strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
-		t.Fatal("final trimming changed ordinary plan commands or priority")
+	marker := executionevents.ExecutionEventRedactedValue
+	if projection.Document != "# Plan\n- [ ] "+marker+" _(in progress)_ _(priority: "+marker+")_\n- [ ] "+marker+"\n- [ ] "+marker {
+		t.Fatalf("plan with a marked query beside credential-like commands was not fully redacted: %q", projection.Document)
+	}
+
+	projection = ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
+		{Content: "ls ?x=1", Priority: "high ?x=1", Status: harnessv2.PlanEntryInProgress},
+		{Content: "echo done", Status: harnessv2.PlanEntryPending},
+	}})
+	if !strings.Contains(projection.Document, "ls ?"+marker+" _(in progress)_ _(priority: high ?"+marker+")_") ||
+		!strings.Contains(projection.Document, "echo done") {
+		t.Fatalf("final trimming changed ordinary plan commands or priority: %q", projection.Document)
 	}
 }
 

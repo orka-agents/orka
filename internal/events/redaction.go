@@ -29,6 +29,8 @@ var (
 	executionEventSchemeRelativeURLRe   = regexp.MustCompile("(?i)(^|[[:space:]<({\\[=:'\"`,;])//[^[:space:]<>\"'`]+")
 	executionEventPathRelativeURLRe     = regexp.MustCompile("(?i)\\b(?:[^/[:space:]<>\\\"'`?#]+/)+[^[:space:]<>\\\"'`?#]*(?:\\?[^[:space:]<>\\\"'`]+|#[^[:space:]<>\\\"'`]+)")
 	executionEventSingleRelativeURLRe   = regexp.MustCompile("(?i)\\b[^/[:space:]<>\\\"'`?#]+(?:\\?[^[:space:]<>\\\"'`=]*=[^[:space:]<>\\\"'`]+|#[^[:space:]<>\\\"'`]+)")
+	executionEventURLSchemeRe           = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:$`)
+	executionEventPlainWordRe           = regexp.MustCompile(`^[A-Za-z]{1,24}$`)
 	executionEventRelativeURLRe         = regexp.MustCompile("(?i)(^|[[:space:]<({\\[=:'\"`,;])(?:/[^/[:space:]<>\"'`][^[:space:]<>\"'`]*|\\?[^[:space:]<>\"'`]+)")
 )
 
@@ -64,24 +66,82 @@ func stripPrefixedExecutionEventURLQuery(candidate string) string {
 }
 
 func stripExecutionEventURLQuery(candidate string) string {
-	trimmed := strings.TrimRight(candidate, ".,;:!?)]}")
+	trimmed := strings.TrimRight(candidate, ".,;:!?)]}_*")
 	if idx := strings.LastIndex(candidate, ExecutionEventRedactedValue); idx >= 0 && len(trimmed) < idx+len(ExecutionEventRedactedValue) {
 		trimmed = candidate[:idx+len(ExecutionEventRedactedValue)]
 	}
 	suffix := candidate[len(trimmed):]
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return ExecutionEventRedactedValue + suffix
-	}
-	if parsed.User == nil && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == "" {
+	head, query, fragment := splitExecutionEventURL(trimmed)
+	userinfoStart, userinfoEnd := executionEventURLUserinfoSpan(head)
+	if userinfoStart < 0 && strings.Contains(query+fragment, ExecutionEventRedactedValue) &&
+		executionEventURLPartRedacted(query, fragment+suffix) && executionEventURLPartRedacted(fragment, suffix) {
 		return candidate
 	}
-	parsed.User = nil
-	parsed.RawQuery = ""
-	parsed.ForceQuery = false
-	parsed.Fragment = ""
-	parsed.RawFragment = ""
-	return parsed.String() + suffix
+	parseable := head
+	if userinfoStart >= 0 {
+		parseable = head[:userinfoStart] + "u" + head[userinfoEnd:]
+	}
+	if _, err := url.Parse(parseable); err != nil {
+		return ExecutionEventRedactedValue + suffix
+	}
+	var out strings.Builder
+	if userinfoStart >= 0 {
+		out.WriteString(head[:userinfoStart])
+		out.WriteString(ExecutionEventRedactedValue)
+		out.WriteString(head[userinfoEnd:])
+	} else {
+		out.WriteString(head)
+	}
+	out.WriteString(redactExecutionEventURLPart(query, fragment+suffix))
+	out.WriteString(redactExecutionEventURLPart(fragment, suffix))
+	return out.String() + suffix
+}
+
+func splitExecutionEventURL(value string) (string, string, string) {
+	fragment := ""
+	if fragmentStart := strings.IndexByte(value, '#'); fragmentStart >= 0 {
+		value, fragment = value[:fragmentStart], value[fragmentStart:]
+	}
+	queryStart := strings.IndexByte(value, '?')
+	if queryStart < 0 {
+		return value, "", fragment
+	}
+	return value[:queryStart], value[queryStart:], fragment
+}
+
+func redactExecutionEventURLPart(part, next string) string {
+	if executionEventURLPartRedacted(part, next) {
+		return part
+	}
+	return part[:1] + ExecutionEventRedactedValue
+}
+
+func executionEventURLPartRedacted(part, next string) bool {
+	if len(part) <= 1 {
+		return true
+	}
+	rest, ok := strings.CutPrefix(part[1:], ExecutionEventRedactedValue)
+	if !ok || rest == "" {
+		return ok
+	}
+	return executionEventPlainWordRe.MatchString(rest) && !strings.HasPrefix(next, "_")
+}
+
+func executionEventURLUserinfoSpan(head string) (int, int) {
+	authorityStart := strings.Index(head, "//")
+	if authorityStart < 0 || (authorityStart > 0 && !executionEventURLSchemeRe.MatchString(head[:authorityStart])) {
+		return -1, -1
+	}
+	authorityStart += len("//")
+	authority := head[authorityStart:]
+	if slash := strings.IndexByte(authority, '/'); slash >= 0 {
+		authority = authority[:slash]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return -1, -1
+	}
+	return authorityStart, authorityStart + at
 }
 
 func RedactAndTruncateExecutionEventText(value string, maxChars int) (string, bool, int) {
