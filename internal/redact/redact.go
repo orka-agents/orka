@@ -402,10 +402,6 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 	switch rest[0] {
 	case '`':
 		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
-		if end == 0 && strings.Contains(rest, "${") && !strings.Contains(rest, "${`") && !strings.Contains(rest, "\\u") {
-			end = scanRawBacktickValue(rest)
-			closed = end > 0
-		}
 		if end > 0 && closed {
 			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
 				return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
@@ -466,10 +462,6 @@ func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, 
 			cur = i + nextLen
 		case '`':
 			nextLen, closed := scanBacktickTemplate(rest[i:], goRaw)
-			if nextLen == 0 && strings.Contains(rest[i:], "${") && !strings.Contains(rest[i:], "${`") && !strings.Contains(rest[i:], "\\u") {
-				nextLen = scanRawBacktickValue(rest[i:])
-				closed = nextLen > 0
-			}
 			if nextLen > 0 && closed {
 				cur = i + nextLen
 			} else {
@@ -526,25 +518,6 @@ func scanEscapedQuotedValue(rest string) (int, bool) {
 
 func scanUnterminatedBacktickValue(s string, valStart int) int {
 	return len(s) - valStart
-}
-
-func scanRawBacktickValue(rest string) int {
-	idx := strings.IndexByte(rest[1:], '`')
-	if idx < 0 {
-		return 0
-	}
-	end := idx + 2
-	if strings.IndexByte(rest[end:], '`') >= 0 {
-		return 0
-	}
-	if end < len(rest) {
-		switch rest[end] {
-		case '"', '\'', ',', ';', ')', ']', '}', '\r', '\n':
-		default:
-			return 0
-		}
-	}
-	return end
 }
 
 func isUnquotedBacktickSuffixStart(c byte) bool {

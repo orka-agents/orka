@@ -596,7 +596,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	joinedRedacted := redactText(joined)
 	var redactedLeaves []string
 	if joinedRedacted == joined {
-		redactedLeaves = leaves
+		redactedLeaves = redactEmbeddedJSONLeaves(leaves, redactText)
 	} else {
 		redactedLeaves = make([]string, len(leaves))
 		for i, leaf := range leaves {
@@ -670,11 +670,44 @@ func collectDirtyNumbers(numbers []string, redactText func(string) string) map[i
 	return dirty
 }
 
+func redactEmbeddedJSONLeaves(leaves []string, redactText func(string) string) []string {
+	var redactedLeaves []string
+	for i, leaf := range leaves {
+		if !startsWithJSONDelimiter(leaf) {
+			continue
+		}
+		redacted := redactText(leaf)
+		if redacted == leaf {
+			continue
+		}
+		if redactedLeaves == nil {
+			redactedLeaves = make([]string, len(leaves))
+			copy(redactedLeaves, leaves)
+		}
+		redactedLeaves[i] = redacted
+	}
+	if redactedLeaves == nil {
+		return leaves
+	}
+	return redactedLeaves
+}
+
+func startsWithJSONDelimiter(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) < 2 {
+		return false
+	}
+	return trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"'
+}
+
 func areObjectKeysClean(tokens []jsonStringToken, redactText func(string) string) bool {
 	var keys strings.Builder
 	for _, tok := range tokens {
 		if tok.keyIdx < 0 {
 			continue
+		}
+		if startsWithJSONDelimiter(tok.text) {
+			return false
 		}
 		if keys.Len() > 0 {
 			keys.WriteByte('\n')

@@ -223,6 +223,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`{"js":"const password = ` + "`${(async () => {for (await using x of /[}}`]/.source) {} })()}PRIVATE_USING_CANARY`;" + `"}`:                       `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
 		"const password = `${(() => { return\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                         "const password = `[REDACTED]`;",
 		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
+		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}PRIVATE_CANARY":                                                          "const password = [REDACTED]",
+		`{"js":"const password = ` + "`${(() => { let x\\n/[}}`]/.test(\\\"x\\\"); return 0; })()}PRIVATE_CANARY" + `"}`:                                  `{"js":"const password = [REDACTED]"}`,
 		"const password = `${(() => { var x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
 		"const password = `${(() => { let x = 1, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                           "const password = [REDACTED]",
 		"const password = `${(() => { let x = [1, 2], y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                      "const password = [REDACTED]",
@@ -1066,6 +1068,10 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 			parts:  []string{`password := "" + "PRIVATE_CONCAT_CANARY"; note := "ok"`},
 			canary: "PRIVATE_CONCAT_CANARY",
 		},
+		"unfinishedTemplateASI": {
+			parts:  []string{"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}PRIVATE_UNFINISHED_CANARY"},
+			canary: "PRIVATE_UNFINISHED_CANARY",
+		},
 	}
 	for name, tc := range splitJSRedactions {
 		raw, err := json.Marshal(tc.parts)
@@ -1076,6 +1082,18 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 		if !ok || !json.Valid([]byte(got)) || strings.Contains(got, tc.canary) {
 			t.Fatalf("JSONDocument(%s) = %s, %t, leaked %q", name, got, ok, tc.canary)
 		}
+	}
+
+	embeddedEscapedJSON := `{"payload":"{\"pass\\u0077ord\":\"violet-meadow-copper-kettle\"}","status":"ok"}`
+	gotEmbedded, okEmbedded := JSONDocument(embeddedEscapedJSON, SensitiveText)
+	wantEmbedded := `{"payload":"{\"pass\\u0077ord\":\"[REDACTED]\"}","status":"ok"}`
+	if !okEmbedded || !json.Valid([]byte(gotEmbedded)) || strings.Contains(gotEmbedded, "violet-meadow-copper-kettle") || gotEmbedded != wantEmbedded {
+		t.Fatalf("JSONDocument(embeddedEscapedJSON) = %s, %t, want %s", gotEmbedded, okEmbedded, wantEmbedded)
+	}
+	embeddedEscapedKey := `{"{\"pass\\u0077ord\":\"violet-meadow-copper-kettle\"}":"ok","other":"clean"}`
+	gotEmbeddedKey, okEmbeddedKey := JSONDocument(embeddedEscapedKey, SensitiveText)
+	if !okEmbeddedKey || !json.Valid([]byte(gotEmbeddedKey)) || strings.Contains(gotEmbeddedKey, "violet-meadow-copper-kettle") {
+		t.Fatalf("JSONDocument(embeddedEscapedKey) = %s, %t, want redacted valid JSON", gotEmbeddedKey, okEmbeddedKey)
 	}
 
 	numericSecret := "12345678901234567890"
