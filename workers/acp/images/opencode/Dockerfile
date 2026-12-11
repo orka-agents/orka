@@ -51,7 +51,7 @@ RUN set -eu; \
       "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322" \
       /artifacts/orka-LICENSE 65536
 
-FROM --platform=$TARGETPLATFORM docker.io/library/debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS opencode-layout
+FROM --platform=$TARGETPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS opencode-layout
 ARG TARGETARCH
 COPY --from=upstream-artifacts /artifacts/opencode-native.tgz /tmp/opencode-native.tgz
 COPY --from=upstream-artifacts /artifacts/ripgrep.deb /tmp/ripgrep.deb
@@ -107,7 +107,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       go build -buildvcs=false -trimpath -ldflags='-s -w' \
       -o /out/orka-acp-exec-helper ./cmd/orka-acp-exec-helper
 
-FROM --platform=$TARGETPLATFORM docker.io/library/debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd
+FROM --platform=$TARGETPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 LABEL org.opencontainers.image.title="Orka ACP OpenCode runtime" \
       org.opencontainers.image.description="Orka harness v2 ACP supervisor with native OpenCode ACP 1.19.0" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \
@@ -131,6 +131,11 @@ LABEL org.opencontainers.image.title="Orka ACP OpenCode runtime" \
 ENV HOME=/root \
     ORKA_ACP_PROVIDER=opencode \
     PATH=/usr/local/bin:/usr/bin:/bin
+RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
     mkdir -p /sessions /opt/opencode /usr/share/licenses/orka /usr/share/licenses/opencode /usr/share/licenses/ripgrep; \
     chmod 0711 /sessions

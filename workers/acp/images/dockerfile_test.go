@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ type runtimeDockerfileCase struct {
 	dockerfile     string
 	requiredPins   []string
 	extraForbidden []string
+	allowedSteps   []string
 }
 
 var universalForbiddenSubstrings = []string{
@@ -27,6 +29,17 @@ var universalForbiddenSubstrings = []string{
 }
 
 var (
+	debianUpgradeStep = "RUN set -eu; \\\n" +
+		"    apt-get update; \\\n" +
+		"    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \\\n" +
+		"    apt-get clean; \\\n" +
+		"    rm -rf /var/lib/apt/lists/*\n"
+	claudeLockOverrideStep = "RUN set -eu; \\\n" +
+		"    npm pkg set overrides.cross-spawn=7.1.2 overrides.body-parser=2.4.0 overrides.qs=6.17.2; \\\n" +
+		"    npm install --package-lock-only --ignore-scripts --no-audit --no-fund " +
+		"--registry=https://registry.npmjs.org/; \\\n" +
+		"    printf '%s  %s\\n' '" + acp.ClaudeACPRuntimeLockSHA256 + "' package-lock.json | sha256sum -c -\n" +
+		"RUN npm ci --omit=dev"
 	forbiddenFetchTools = []string{"curl ", "wget "}
 	forbiddenMuslTriple = "unknown-linux-musl"
 	forbiddenBareNpx    = "npx "
@@ -49,6 +62,7 @@ func runtimeDockerfileCases() []runtimeDockerfileCase {
 				acp.CodexCLILinuxARM64SHA256,
 			},
 			extraForbidden: forbiddenFetchTools,
+			allowedSteps:   []string{debianUpgradeStep},
 		},
 		{
 			provider:   "claude",
@@ -61,8 +75,10 @@ func runtimeDockerfileCases() []runtimeDockerfileCase {
 				acp.ClaudeCodeVersion,
 				acp.ClaudeSDKLinuxX64SHA256,
 				acp.ClaudeSDKLinuxARM64SHA256,
+				acp.ClaudeACPRuntimeLockSHA256,
 			},
 			extraForbidden: append([]string{forbiddenMuslTriple}, forbiddenFetchTools...),
+			allowedSteps:   []string{claudeLockOverrideStep, debianUpgradeStep},
 		},
 		{
 			provider:   "copilot",
@@ -74,6 +90,7 @@ func runtimeDockerfileCases() []runtimeDockerfileCase {
 				acp.CopilotCLILinuxARM64SHA256,
 			},
 			extraForbidden: []string{forbiddenMuslTriple},
+			allowedSteps:   []string{debianUpgradeStep},
 		},
 		{
 			provider:   "opencode",
@@ -96,6 +113,7 @@ func runtimeDockerfileCases() []runtimeDockerfileCase {
 				acp.OpenCodeImageNoticeSHA256,
 			},
 			extraForbidden: append([]string{forbiddenMuslTriple, forbiddenBareNpx}, forbiddenFetchTools...),
+			allowedSteps:   []string{debianUpgradeStep},
 		},
 	}
 }
@@ -118,9 +136,21 @@ func TestRuntimeDockerfilesArePinnedAndHardened(t *testing.T) {
 				}
 			}
 
+			scanned := contents
+			for _, step := range tc.allowedSteps {
+				if count := strings.Count(contents, step); count != 1 {
+					t.Errorf("Dockerfile contains %d copies of allowed step %q, want 1", count, step)
+				}
+				scanned = strings.Replace(scanned, step, "", 1)
+			}
+			if slices.Contains(tc.allowedSteps, debianUpgradeStep) &&
+				strings.Index(contents, debianUpgradeStep) < strings.LastIndex(contents, "\nFROM ") {
+				t.Error("Debian package upgrade must run in the final stage")
+			}
+
 			forbidden := append(append([]string(nil), universalForbiddenSubstrings...), tc.extraForbidden...)
 			for _, value := range forbidden {
-				if strings.Contains(contents, value) {
+				if strings.Contains(scanned, value) {
 					t.Errorf("Dockerfile contains forbidden mutable or secret-bearing surface %q", value)
 				}
 			}

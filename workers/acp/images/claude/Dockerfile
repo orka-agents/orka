@@ -60,6 +60,10 @@ ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 WORKDIR /opt/claude-agent-acp
 COPY --from=adapter-builder /src/package.json /src/package-lock.json ./
+RUN set -eu; \
+    npm pkg set overrides.cross-spawn=7.1.2 overrides.body-parser=2.4.0 overrides.qs=6.17.2; \
+    npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
+    printf '%s  %s\n' 'ad146f8c273bc4fa23ee1cd406768ca5c2fa8170a9cfe6a729e07a55c73eb831' package-lock.json | sha256sum -c -
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
 COPY --from=adapter-builder /src/dist ./dist
 COPY --from=adapter-builder /src/README.md /src/LICENSE ./
@@ -122,6 +126,11 @@ ENV HOME=/root \
     NODE_ENV=production \
     ORKA_ACP_PROVIDER=claude \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
 RUN set -eu; \
     ln -s /usr/local/bin/node /usr/bin/node; \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
