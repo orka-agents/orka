@@ -5,18 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
 
 const (
 	maxJSONDocumentDepth    = 64
+	maxJSONEmbedDepth       = 8
 	jsonContainerProbeBytes = 256
 )
 
 func JSONScalar(document string, redactText func(string) string) (string, bool) {
-	if scalar, ok := JSONStringScalar(document, redactText); ok {
+	return JSONScalarWithExactValues(document, redactText, nil)
+}
+
+func JSONScalarWithExactValues(document string, redactText func(string) string, exactValues []string) (string, bool) {
+	if scalar, ok := jsonStringScalarWithBudget(document, redactText, exactValues, maxJSONEmbedDepth, nil); ok {
 		return scalar, true
 	}
 	trimmed := strings.TrimSpace(document)
@@ -36,6 +43,14 @@ func JSONScalar(document string, redactText func(string) string) (string, bool) 
 }
 
 func JSONStringScalar(document string, redactText func(string) string) (string, bool) {
+	return JSONStringScalarWithExactValues(document, redactText, nil)
+}
+
+func JSONStringScalarWithExactValues(document string, redactText func(string) string, exactValues []string) (string, bool) {
+	return jsonStringScalarWithBudget(document, redactText, exactValues, maxJSONEmbedDepth, nil)
+}
+
+func jsonStringScalarWithBudget(document string, redactText func(string) string, exactValues []string, maxEmbedDepth int, cache map[string]string) (string, bool) {
 	trimmed := strings.TrimSpace(document)
 	if len(trimmed) < 2 || trimmed[0] != '"' || !json.Valid([]byte(trimmed)) {
 		return document, false
@@ -44,7 +59,7 @@ func JSONStringScalar(document string, redactText func(string) string) (string, 
 	if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
 		return document, false
 	}
-	redacted := redactText(decoded)
+	redacted := redactJSONLeafText(decoded, unwrapJSONLeafRedactor(redactText), exactValues, maxEmbedDepth-1, cache)
 	if redacted == decoded {
 		return document, true
 	}
@@ -61,17 +76,36 @@ func JSONDocument(document string, redactText func(string) string) (string, bool
 }
 
 func JSONDocumentWithExactValues(document string, redactText func(string) string, exactValues []string) (string, bool) {
+	return jsonDocumentWithBudget(document, redactText, exactValues, maxJSONEmbedDepth, nil)
+}
+
+func unwrapJSONLeafRedactor(redactText func(string) string) func(string) string {
+	if redactText != nil && reflect.ValueOf(redactText).Pointer() == reflect.ValueOf(SensitiveText).Pointer() {
+		return sensitiveTextPlain
+	}
+	return redactText
+}
+
+func jsonDocumentWithBudget(document string, redactText func(string) string, exactValues []string, maxEmbedDepth int, cache map[string]string) (string, bool) {
 	trimmed := strings.TrimSpace(document)
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid([]byte(trimmed)) {
 		return document, false
 	}
+	if cache == nil {
+		cache = make(map[string]string)
+	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
+	plainRedact := unwrapJSONLeafRedactor(redactText)
+	leafRedact := func(s string) string {
+		return redactJSONLeafText(s, plainRedact, exactValues, maxEmbedDepth-1, cache)
+	}
+	leaves, redactedLeaves, splitMask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, err := collectSplitStringRedactions(rawBytes, plainRedact, leafRedact, exactValues)
 	if err != nil {
 		return document, false
 	}
 	state := &jsonRedactionState{
-		redactText:     redactText,
+		redactText:     plainRedact,
+		leafRedact:     leafRedact,
 		exactValues:    exactValues,
 		leaves:         leaves,
 		redactedLeaves: redactedLeaves,
@@ -92,8 +126,44 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 	return document[:start] + string(redacted) + document[start+len(trimmed):], true
 }
 
+func redactJSONLeafText(value string, redactText func(string) string, exactValues []string, remainingDepth int, cache map[string]string) string {
+	if value == "" {
+		return value
+	}
+	if cache != nil {
+		if cached, ok := cache[value]; ok {
+			return cached
+		}
+	}
+	var out string
+	if startsWithJSONDelimiter(value) {
+		if remainingDepth <= 0 {
+			out = redactedValue
+		} else if doc, ok := jsonDocumentWithBudget(value, redactText, exactValues, remainingDepth, cache); ok {
+			out = doc
+		} else if scalar, ok := jsonStringScalarWithBudget(value, redactText, exactValues, remainingDepth, cache); ok {
+			if containsAnyExactValue([]byte(scalar), exactValues) {
+				trimmed := strings.TrimSpace(scalar)
+				start := strings.Index(scalar, trimmed)
+				out = scalar[:start] + `"` + redactedValue + `"` + scalar[start+len(trimmed):]
+			} else {
+				out = scalar
+			}
+		} else {
+			out = redactText(value)
+		}
+	} else {
+		out = redactText(value)
+	}
+	if cache != nil {
+		cache[value] = out
+	}
+	return out
+}
+
 type jsonRedactionState struct {
 	redactText     func(string) string
+	leafRedact     func(string) string
 	exactValues    []string
 	leaves         []string
 	redactedLeaves []string
@@ -145,7 +215,7 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 			} else if err := json.Unmarshal(raw, &value); err != nil {
 				return nil, err
 			}
-			redacted := s.redactText(value)
+			redacted := s.leafRedact(value)
 			if redacted == value {
 				out = raw
 			} else {
@@ -199,7 +269,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 		emittedByOriginal = make(map[string]string)
 		nextSuffix = make(map[string]int)
 		if !s.keyClean || len(s.exactValues) > 0 || len(s.splitKeyMask) > 0 {
-			if err := reserveUnchangedObjectKeys(raw, depth, s.keyIndex, s.redactText, s.exactValues, s.splitKeyMask, s.keyClean, seenKeys); err != nil {
+			if err := reserveUnchangedObjectKeys(raw, depth, s.keyIndex, s.leafRedact, s.exactValues, s.splitKeyMask, s.keyClean, seenKeys); err != nil {
 				return nil, err
 			}
 		}
@@ -222,7 +292,7 @@ func (s *jsonRedactionState) redactContainer(raw []byte, depth int) ([]byte, err
 			key = raw[previous+offset : end]
 			keyIdx := s.keyIndex
 			s.keyIndex++
-			redactedKey, decodedKey, keyChanged, err := redactJSONObjectKey(key, s.redactText, s.exactValues, s.splitKeyMask[keyIdx], s.keyClean, seenKeys, emittedByOriginal, nextSuffix)
+			redactedKey, decodedKey, keyChanged, err := redactJSONObjectKey(key, s.leafRedact, s.exactValues, s.splitKeyMask[keyIdx], s.keyClean, seenKeys, emittedByOriginal, nextSuffix)
 			if err != nil {
 				return nil, err
 			}
@@ -428,7 +498,7 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 	if isJSONSensitiveHeaderKey(decodedKey) {
 		return !isJSONEmptyOrNull(value)
 	}
-	if isJSONIncompleteHeaderPrefixKey(decodedKey) {
+	if isJSONIncompleteHeaderPrefixKey(decodedKey, value) {
 		return !isJSONEmptyOrNull(value) && isJSONScalarValue(value)
 	}
 	if isJSONURLOrHeaderKey(decodedKey) {
@@ -489,16 +559,31 @@ func isJSONScalarValue(value []byte) bool {
 	return len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '['
 }
 
-func isJSONIncompleteHeaderPrefixKey(key string) bool {
+func isJSONIncompleteHeaderPrefixKey(key string, value []byte) bool {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" || strings.Contains(trimmed, "://") {
 		return false
 	}
-	return jsonIncompleteHeaderPrefixRe.MatchString(trimmed)
+	if jsonIncompleteHeaderPrefixRe.MatchString(trimmed) {
+		return true
+	}
+	return isJSONPartialAuthSchemeSplit(key, value)
+}
+
+func isJSONPartialAuthSchemeSplit(key string, value []byte) bool {
+	if !jsonAuthHeaderColonPrefixRe.MatchString(key) || len(value) == 0 || value[0] != '"' {
+		return false
+	}
+	var decoded string
+	if err := json.Unmarshal(value, &decoded); err != nil || decoded == "" {
+		return false
+	}
+	return authorizationHeaderRe.MatchString(key + decoded)
 }
 
 var (
 	jsonSensitiveFieldNameRe     = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
+	jsonAuthHeaderColonPrefixRe  = regexp.MustCompile(`(?i)^\s*(?:proxy-)?authorization\s*:\s*[a-z-]*$`)
 	jsonIncompleteHeaderPrefixRe = regexp.MustCompile(`(?i)^(?:(?:proxy-)?authorization\s*:\s*(?:bearer|basic|token|digest|negotiate|ntlm|apikey|api-key|key|bot|sso-key)|(?:set-)?cookie\s*:\s*[a-z0-9._~+-]+\s*=)$`)
 	jsonDecoratedSensitiveKeyRe  = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?|account[-_]?key|shared[-_]?access[-_]?(?:key|signature))$`)
 	jsonContextualKeyHintRe      = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passphrase|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
@@ -573,7 +658,7 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	return false
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, map[int]bool, bool, map[int]string, error) {
+func collectSplitStringRedactions(raw []byte, redactText, leafRedact func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, map[int]bool, bool, map[int]string, error) {
 	var leaves []string
 	var arrayGroups [][2]int
 	var tokens []jsonStringToken
@@ -637,48 +722,102 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 			mask[idx] = true
 		}
 	}
+	if len(leaves) >= 2 && hasOnlySingleNonEmptyLeaf(leaves) {
+		redactedLeaves := make([]string, len(leaves))
+		for i, leaf := range leaves {
+			if leaf != "" {
+				redactedLeaves[i] = leafRedact(leaf)
+			}
+		}
+		return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
+	}
+	redactedLeaves, mask := collectSplitLeafRedactions(leaves, arrayGroups, redactText, leafRedact, mask, pemMask, nonExactMask)
+	return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
+}
+
+func collectSplitLeafRedactions(leaves []string, arrayGroups [][2]int, redactText, leafRedact func(string) string, mask, pemMask, nonExactMask map[int]bool) ([]string, map[int]bool) {
 	joined := strings.Join(leaves, "\n")
 	joinedRedacted := redactText(joined)
-	var redactedLeaves []string
 	if joinedRedacted == joined {
-		redactedLeaves = redactEmbeddedJSONLeaves(leaves, redactText)
-	} else {
-		redactedLeaves = make([]string, len(leaves))
-		for i, leaf := range leaves {
-			redactedLeaves[i] = redactText(leaf)
+		redactedLeaves := redactEmbeddedJSONLeaves(leaves, leafRedact)
+		for _, group := range arrayGroups {
+			mask = markConcatSplitMatches(leaves, leaves, group[0], group[1], redactText, mask, pemMask, nonExactMask)
 		}
-		if joinedRedacted != strings.Join(redactedLeaves, "\n") {
-			if mask == nil {
-				mask = make(map[int]bool)
-			}
-			if pemMask == nil {
-				pemMask = make(map[int]bool)
-			}
-			if nonExactMask == nil {
-				nonExactMask = make(map[int]bool)
-			}
-			markGlobalPEMSpans(leaves, joined, pemMask)
-			for idx := range pemMask {
+		if len(mask) == 0 {
+			mask = nil
+		}
+		return redactedLeaves, mask
+	}
+	redactedLeaves, plainRedactedLeaves := redactLeavesWithPlainSplit(leaves, redactText, leafRedact)
+	if joinedRedacted != strings.Join(plainRedactedLeaves, "\n") {
+		if mask == nil {
+			mask = make(map[int]bool)
+		}
+		if pemMask == nil {
+			pemMask = make(map[int]bool)
+		}
+		if nonExactMask == nil {
+			nonExactMask = make(map[int]bool)
+		}
+		markGlobalPEMSpans(leaves, joined, pemMask)
+		for idx := range pemMask {
+			mask[idx] = true
+			nonExactMask[idx] = true
+		}
+		for _, group := range arrayGroups {
+			newlineGroupMask := markArrayGroupSplitMatches(leaves, plainRedactedLeaves, group[0], group[1], "\n", redactText, nil, joined, joinedRedacted)
+			for idx := range newlineGroupMask {
 				mask[idx] = true
 				nonExactMask[idx] = true
-			}
-			for _, group := range arrayGroups {
-				newlineGroupMask := markArrayGroupSplitMatches(leaves, redactedLeaves, group[0], group[1], "\n", redactText, nil, joined, joinedRedacted)
-				for idx := range newlineGroupMask {
-					mask[idx] = true
-					nonExactMask[idx] = true
-				}
 			}
 		}
 	}
 	for _, group := range arrayGroups {
-		start, end := group[0], group[1]
-		mask = markConcatSplitMatches(leaves, redactedLeaves, start, end, redactText, mask, pemMask, nonExactMask)
+		mask = markConcatSplitMatches(leaves, plainRedactedLeaves, group[0], group[1], redactText, mask, pemMask, nonExactMask)
 	}
 	if len(mask) == 0 {
 		mask = nil
 	}
-	return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
+	return redactedLeaves, mask
+}
+
+func redactLeavesWithPlainSplit(leaves []string, redactText, leafRedact func(string) string) ([]string, []string) {
+	redactedLeaves := make([]string, len(leaves))
+	hasEmbedded := anyEmbeddedJSONLeaf(leaves)
+	plainRedactedLeaves := redactedLeaves
+	if hasEmbedded {
+		plainRedactedLeaves = make([]string, len(leaves))
+	}
+	for i, leaf := range leaves {
+		if hasEmbedded && startsWithJSONDelimiter(leaf) {
+			redactedLeaves[i] = leafRedact(leaf)
+			plainRedactedLeaves[i] = redactText(leaf)
+		} else {
+			r := leafRedact(leaf)
+			redactedLeaves[i] = r
+			if hasEmbedded {
+				plainRedactedLeaves[i] = r
+			}
+		}
+	}
+	return redactedLeaves, plainRedactedLeaves
+}
+
+func anyEmbeddedJSONLeaf(leaves []string) bool {
+	return slices.ContainsFunc(leaves, startsWithJSONDelimiter)
+}
+
+func hasOnlySingleNonEmptyLeaf(leaves []string) bool {
+	nonEmpty := 0
+	for _, leaf := range leaves {
+		if leaf != "" {
+			nonEmpty++
+			if nonEmpty > 1 {
+				return false
+			}
+		}
+	}
+	return nonEmpty <= 1
 }
 
 func collectDirtyNumbers(numbers []string, redactText func(string) string) map[int]string {

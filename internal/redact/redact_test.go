@@ -268,6 +268,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `` + `correct-horse-battery`;":                                                                         "const password = `[REDACTED]`;",
 		`{"go":"password := \"\" + \"correct-horse-battery\""}`:                                                                  `{"go":"password := \"[REDACTED]\""}`,
 		`const password = "prefix\"; SYNTHETIC_CANARY; token="[0]; /"/.test("x");`:                                               `const password = "[REDACTED]"[0]; /"/.test("x");`,
+		`const password = "prefix\"; PRIVATE_CANARY; token=" / /"/.source.length;`:                                               `const password = "[REDACTED]" / /"/.source.length;`,
+		`{"js":"const password = \"prefix\\\"; PRIVATE_CANARY; token=\" / /\"/.source.length;"}`:                                 `{"js":"const password = \"[REDACTED]\" / /\"/.source.length;"}`,
 		`{"js":"const password = \"prefix\\\"; SYNTHETIC_CANARY; token=\"[0]; /\"/.test(\"x\");"}`:                               `{"js":"const password = \"[REDACTED]\"[0]; /\"/.test(\"x\");"}`,
 		"const password = `${(function* () { yield\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
 		"const password = `${(() => { return /*\n*/ {} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
@@ -275,6 +277,8 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `${(() => { return {a:1} / /[}}`]/.source; })()}PRIVATE_SUFFIX_CANARY`;":                               "const password = `[REDACTED]`;",
 		`{"js":"const password = ` + "`${(() => { return\\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;" + `"}`:            `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
 		`{"js":"const password = ` + "`${class extends function() {} {} / /[}`]/.source}PRIVATE_CANARY`;" + `"}`:                 `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
+		"const password = `C:\\keys\\`;PRIVATE_CANARY;${token=`tail`}`;":                                                         "const password = `[REDACTED]`;",
+		`{"js":"const password = ` + "`C:\\\\keys\\\\`;PRIVATE_CANARY;${token=`tail`}`;" + `"}`:                                  `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
 		"const password = `prefix\\`" + value + "`":                                                                              "const password = `[REDACTED]`",
 		"const password = `first\\` --token=x " + value + "`":                                                                    "const password = `[REDACTED]`",
 		"password := `${don't} " + value + "`":                                                                                   "password := `[REDACTED]`",
@@ -1210,6 +1214,8 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		`passphrase=violet-meadow`:                                                                    `passphrase=[REDACTED]`,
 		`passphrase is correct horse battery`:                                                         `passphrase is [REDACTED]`,
 		`{"Authorization: Bearer ":"violet-meadow-copper-kettle","status":"ok"}`:                      `{"Authorization: Bearer ":"[REDACTED]","status":"ok"}`,
+		`{"Authorization: Bear":"er violet-meadow-copper-kettle","status":"ok"}`:                      `{"Authorization: Bear":"[REDACTED]","status":"ok"}`,
+		`{"Proxy-Authorization: Bas":"ic opaque-basic-secret","status":"ok"}`:                         `{"Proxy-Authorization: Bas":"[REDACTED]","status":"ok"}`,
 		`{"Proxy-Authorization: Basic ":"opaque-basic-secret"}`:                                       `{"Proxy-Authorization: Basic ":"[REDACTED]"}`,
 		`{"Cookie: sessionid=":"opaque-cookie-secret","Cookie: sid=example":{"severity":"critical"}}`: `{"Cookie: [REDACTED]":"[REDACTED]","Cookie: [REDACTED] (2)":{"severity":"critical"}}`,
 	}
@@ -1243,6 +1249,42 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		if strings.Contains(got, "PRIVATE_ESC_CONCAT") {
 			t.Fatalf("JSONDocument(%s) = %s, leaked escaped concatenated credential", name, got)
 		}
+	}
+}
+
+func TestJSONDocumentBoundedNestedStringEncoding(t *testing.T) {
+	for name, tail := range map[string]string{"emptyTail": "", "nonEmptyTail": "x"} {
+		v := `{"cookieJar":"arbitrary-secret"}`
+		for range maxJSONEmbedDepth - 1 {
+			encoded, err := json.Marshal([]string{v, tail})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v = string(encoded)
+		}
+		calls := 0
+		got, ok := JSONDocument(v, func(s string) string {
+			calls++
+			return SensitiveTextPlain(s)
+		})
+		if !ok || !json.Valid([]byte(got)) || strings.Contains(got, "arbitrary-secret") {
+			t.Fatalf("JSONDocument(nested %s) = %s, %t, want redacted valid JSON", name, got, ok)
+		}
+		if calls > 64 {
+			t.Fatalf("JSONDocument(nested %s) invoked redactText %d times across %d nested layers, want <= 64", name, calls, maxJSONEmbedDepth-1)
+		}
+	}
+	deep := `{"cookieJar":"deep-secret"}`
+	for range maxJSONEmbedDepth + 2 {
+		encoded, err := json.Marshal([]string{deep, ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deep = string(encoded)
+	}
+	gotDeep := SensitiveText(deep)
+	if !json.Valid([]byte(gotDeep)) || strings.Contains(gotDeep, "deep-secret") {
+		t.Fatalf("SensitiveText(over-deep nested JSON) leaked or produced invalid JSON")
 	}
 }
 

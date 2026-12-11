@@ -41,22 +41,30 @@ var (
 )
 
 func SensitiveText(s string) string {
+	return sensitiveTextWithBudget(s, maxJSONEmbedDepth)
+}
+
+func sensitiveTextWithBudget(s string, maxEmbedDepth int) string {
 	if strings.TrimSpace(s) == "" {
 		return s
 	}
 	trimmed := strings.TrimSpace(s)
-	if len(trimmed) >= 2 {
+	if maxEmbedDepth > 0 && len(trimmed) >= 2 {
 		switch trimmed[0] {
 		case '{', '[':
-			if doc, ok := JSONDocument(s, SensitiveText); ok {
+			if doc, ok := jsonDocumentWithBudget(s, sensitiveTextPlain, nil, maxEmbedDepth, nil); ok {
 				return doc
 			}
 		case '"':
-			if scalar, ok := JSONStringScalar(s, SensitiveText); ok {
+			if scalar, ok := jsonStringScalarWithBudget(s, sensitiveTextPlain, nil, maxEmbedDepth, nil); ok {
 				return scalar
 			}
 		}
 	}
+	return sensitiveTextPlain(s)
+}
+
+func SensitiveTextPlain(s string) string {
 	return sensitiveTextPlain(s)
 }
 
@@ -749,6 +757,7 @@ type backtickTemplateScanner struct {
 	literalBackslash       bool
 	allowLiteralQuoteClose bool
 	started                bool
+	seenExpr               bool
 	unsupportedExpr        bool
 	stack                  []templateScanFrame
 	backslashes            int
@@ -801,6 +810,7 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 			if s.pendingDollar {
 				s.pendingDollar = false
 				if c == '{' {
+					s.seenExpr = true
 					s.stack = append(s.stack, templateScanFrame{expr: true, braceDepth: 1, canRegex: true})
 					continue
 				}
@@ -819,7 +829,7 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 				continue
 			}
 			if len(s.stack) == 1 {
-				if evenBS || (s.allowLiteralQuoteClose && looksLikeWindowsPathBeforeQuote(chunk[:i]) && isLiteralQuoteClose(chunk, 0, i, '`', false, nil)) {
+				if evenBS || (s.allowLiteralQuoteClose && !s.seenExpr && !strings.Contains(chunk[i+1:], "${") && looksLikeWindowsPathBeforeQuote(chunk[:i]) && isLiteralQuoteClose(chunk, 0, i, '`', false, nil)) {
 					return i + 1, true
 				}
 			} else if evenBS {
@@ -1812,6 +1822,9 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 		return true
 	}
 	windowsPath := looksLikeWindowsPathBeforeQuote(rest[:idx])
+	if !windowsPath {
+		return false
+	}
 	if shellCtx && quote == '"' && !looksLikeWindowsPathClose(s, valStart, idx) {
 		return false
 	}
@@ -1896,12 +1909,12 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		return false
 	}
 	if quote == '`' {
-		if !windowsPath && looksLikeEmptyFollowingQuote(restAfterQuote) {
+		if strings.Contains(beforeNextQuote, "${") || looksLikeEmptyFollowingQuote(restAfterQuote) {
 			return false
 		}
 		return countUnescapedQuotesOnFirstLine(restAfterQuote, '`') >= 1
 	}
-	if !windowsPath && looksLikeEmptyFollowingQuote(restAfterQuote) {
+	if (!windowsPath || quote != '"') && looksLikeEmptyFollowingQuote(restAfterQuote) {
 		return false
 	}
 	restStart := trimmedOffset + len(beforeNextQuote) + 1

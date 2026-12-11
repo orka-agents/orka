@@ -289,15 +289,22 @@ func (r *credentialRedactor) permissionRawInput(toolCall json.RawMessage) json.R
 	return raw
 }
 
+func (r *credentialRedactor) redactPlainText(value string) string {
+	if value == "" {
+		return value
+	}
+	return executionevents.RedactExecutionEventPlainText(r.replace(value))
+}
+
 func (r *credentialRedactor) redactText(value string) string {
 	if value == "" {
 		return value
 	}
 	if r != nil && len(r.values) > 0 {
-		if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, r.values); ok {
+		if document, ok := redact.JSONDocumentWithExactValues(value, r.redactPlainText, r.values); ok {
 			return document
 		}
-		if scalar, ok := redact.JSONStringScalar(value, r.redactText); ok {
+		if scalar, ok := redact.JSONStringScalarWithExactValues(value, r.redactPlainText, r.values); ok {
 			if r.containedIn([]byte(scalar)) {
 				trimmed := strings.TrimSpace(scalar)
 				start := strings.Index(scalar, trimmed)
@@ -314,10 +321,10 @@ func (r *credentialRedactor) redactTerminalResult(value string) string {
 	if r != nil {
 		exact = r.values
 	}
-	if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, exact); ok {
+	if document, ok := redact.JSONDocumentWithExactValues(value, r.redactPlainText, exact); ok {
 		return document
 	}
-	if scalar, ok := redact.JSONScalar(value, r.redactText); ok {
+	if scalar, ok := redact.JSONScalarWithExactValues(value, r.redactPlainText, exact); ok {
 		if r != nil && r.containedIn([]byte(scalar)) {
 			trimmed := strings.TrimSpace(scalar)
 			start := strings.Index(scalar, trimmed)
