@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Release automation and qualification | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/development/release-qualification"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Release automation and qualification | Orka"><meta data-rh="true" name="description" content="Qualify a release candidate with chart installation, recovery, agent execution, and verified cleanup."><meta data-rh="true" property="og:description" content="Qualify a release candidate with chart installation, recovery, agent execution, and verified cleanup."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/development/release-qualification"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/development/release-qualification" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/development/release-qualification" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Release automation and qualification","item":"https://orka-agents.github.io/orka/docs/development/release-qualification"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.d2352625.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.0cc591e0.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -35,8 +35,9 @@ pushes to <code>main</code>.</li>
 <li class="">Preparation explicitly dispatches <code>release.yml</code> at that generated commit.
 Release runs full Go/UI lint and tests, Helm checks, and govulncheck. It
 builds all nine images for amd64 and arm64, runs Trivy, generates platform
-SBOMs, and signs the images. Trivy findings remain advisory; scanner and
-SARIF-upload failures still fail the run.</li>
+SBOMs, and signs the images. A critical or high Trivy finding that has a
+fixed version fails the scan and blocks signing and publication; unfixed
+findings are skipped. Scanner and SARIF-upload failures also fail the run.</li>
 <li class="">Release dispatches <strong>Release Qualification</strong> with the exact candidate
 bundle. A <code>release-qualification</code> environment reviewer must approve the
 candidate source and workflow before the job runs.
