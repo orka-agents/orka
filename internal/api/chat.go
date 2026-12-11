@@ -1679,7 +1679,7 @@ var (
 		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
 	)
 	noWaitDirectObjectGapPattern = regexp.MustCompile(
-		`(?i)^\s+(?:as\s+)?(?:(?:a|an|the|this|that|these|those|some|another|one|new)\s+)*$`,
+		`(?i)^\s+(?:as\s+)?(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long-running|isolated|read-only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*$`,
 	)
 	noWaitNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,

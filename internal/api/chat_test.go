@@ -1714,6 +1714,18 @@ func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
 			wantCalls: 3,
 		},
 		{
+			name:      "modified background task stops immediately",
+			sessionID: "modified-bg-task-session",
+			msg:       "Start a read-only background task to index the docs.",
+			wantCalls: 1,
+		},
+		{
+			name:      "count-qualified background tasks stop immediately",
+			sessionID: "count-bg-tasks-session",
+			msg:       "Start two background tasks to index the docs.",
+			wantCalls: 1,
+		},
+		{
 			name:      "background and return task name immediately stops immediately",
 			sessionID: "bg-return-session",
 			msg:       "Start the build in the background and return its task name immediately",
@@ -1807,6 +1819,9 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "tests on code using background tasks", msg: "Run the tests on code that uses background tasks", want: false},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
+		{name: "modified background task request", msg: "Start a read-only background task to index the docs.", want: true},
+		{name: "count-qualified background task request", msg: "Start two background tasks to index the docs.", want: true},
+		{name: "numeric-count background task request", msg: "Launch 3 parallel background tasks to index the docs.", want: true},
 		{name: "background task to summarize output", msg: "Start a background task to summarize the output.", want: true},
 		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
 		{name: "background with negated report results", msg: "Run the build in the background. Do not report the results; just return the task name", want: true},
