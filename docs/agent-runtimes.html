@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Agent runtimes | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/agent-runtimes"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Agent runtimes | Orka"><meta data-rh="true" name="description" content="How Orka runs coding agents: ACP RuntimePools, sessions, and the pool lifecycle."><meta data-rh="true" property="og:description" content="How Orka runs coding agents: ACP RuntimePools, sessions, and the pool lifecycle."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/agent-runtimes"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/agent-runtimes" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/agent-runtimes" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Agent runtimes","item":"https://orka-agents.github.io/orka/docs/agent-runtimes"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.d5b935d0.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.f63dff11.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -263,8 +263,9 @@ Secret.</p>
 <li class="">independently verifies the remote ref with the target-read credential;</li>
 <li class="">reconciles a pull request with the forge-only credential when <code>createPR: true</code>.</li>
 </ol>
-<p>At reservation, Orka freezes the selected Secret UID/resourceVersion and key for
-each role. The credential broker releases a value only to the
+<p>When an attempt is queued, Orka freezes the selected Secret UID, key, and
+authority for each role; <a class="" href="/orka/docs/resources#rotating-workspace-credentials">Rotating workspace credentials</a>
+lists which later rewrites it accepts. The credential broker releases a value only to the
 Workspace/Publisher for the exact active operation. No Git or forge credential
 enters the runtime Pod. Branch push is the minimum durable delivery;
 pull-request reconciliation is opt-in.</p>
