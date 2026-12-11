@@ -127,6 +127,15 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 
 func assertDependencyResolverJobMount(t *testing.T, resolverJob *batchv1.Job) {
 	t.Helper()
+	foundBoundedTmp := false
+	for _, v := range resolverJob.Spec.Template.Spec.Volumes {
+		if v.Name == runtimePoolTempVolume && v.EmptyDir != nil && v.EmptyDir.SizeLimit != nil && v.EmptyDir.SizeLimit.Cmp(repositoryValidationTmpSizeLimit) == 0 {
+			foundBoundedTmp = true
+		}
+	}
+	if !foundBoundedTmp {
+		t.Fatalf("expected bounded /tmp EmptyDir (%s) on dependency resolver Job, got %+v", repositoryValidationTmpSizeLimit.String(), resolverJob.Spec.Template.Spec.Volumes)
+	}
 	for _, m := range resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts {
 		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && !m.ReadOnly {
 			return
@@ -144,13 +153,17 @@ func assertOfflineVerifyJobBundleMount(t *testing.T, verifyJob *batchv1.Job, dig
 		}
 	}
 	foundOfflineGoMod := false
+	foundLocalFileProxy := false
 	for _, e := range verifyJob.Spec.Template.Spec.Containers[0].Env {
-		if e.Name == "GOMODCACHE" && e.Value == security.DependencyBundleMountPath+"/mod" {
+		if e.Name == "GOMODCACHE" && e.Value == "/tmp/orka-gomodcache" {
 			foundOfflineGoMod = true
 		}
+		if e.Name == "GOPROXY" && e.Value == "file://"+security.DependencyBundleMountPath+"/mod/cache/download" {
+			foundLocalFileProxy = true
+		}
 	}
-	if !foundROBundle || !foundOfflineGoMod {
-		t.Fatalf("expected read-only subPath bundle mount and offline GOMODCACHE env on verification Job")
+	if !foundROBundle || !foundOfflineGoMod || !foundLocalFileProxy {
+		t.Fatalf("expected read-only subPath bundle mount, local GOMODCACHE, and file:// GOPROXY env on verification Job")
 	}
 	for _, initC := range verifyJob.Spec.Template.Spec.InitContainers {
 		if strings.Contains(initC.Name, "deps") || strings.Contains(initC.Name, "resolver") {

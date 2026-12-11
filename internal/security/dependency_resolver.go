@@ -155,23 +155,28 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
 			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
+			"LOCAL_TMP=\"$(mktemp -d /tmp/orka-deps-stage.XXXXXX)\"",
 			"TMP_DIR=\"$(mktemp -d \"${BUNDLE_DIR}.tmp.XXXXXX\")\"",
-			"trap 'chmod -R u+w \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$TMP_DIR\"' EXIT",
-			"mkdir -p \"$TMP_DIR/mod\"",
+			"trap 'chmod -R u+w \"$LOCAL_TMP\" \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\" \"$TMP_DIR\"' EXIT",
+			"mkdir -p \"$LOCAL_TMP/mod\"",
 			"MOD_SUM_BEFORE=\"$(sha256sum go.mod go.sum)\"",
 			fmt.Sprintf("export GOPROXY='%s'", mirror),
 			"export GOSUMDB=off",
 			"export GOTOOLCHAIN=local",
 			"export GOWORK=off",
-			"export GOMODCACHE=\"$TMP_DIR/mod\"",
+			"export GOMODCACHE=\"$LOCAL_TMP/mod\"",
 			"go mod download -json >/dev/null",
 			"go mod verify",
 			"MOD_SUM_AFTER=\"$(sha256sum go.mod go.sum)\"",
 			"if [ \"$MOD_SUM_BEFORE\" != \"$MOD_SUM_AFTER\" ]; then echo 'go.mod or go.sum changed during dependency resolution' >&2; exit 1; fi",
-			"chmod -R a+rX \"$TMP_DIR\"",
+			"umask 022",
+			"chmod -R a+rX \"$LOCAL_TMP/mod/cache/download\" 2>/dev/null || true",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"mkdir -p \"$TMP_DIR/mod/cache/download\"",
+			"if [ -d \"$LOCAL_TMP/mod/cache/download\" ]; then cp -RP \"$LOCAL_TMP/mod/cache/download/.\" \"$TMP_DIR/mod/cache/download/\"; fi",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	case DependencyEcosystemCargoHome:
 		return strings.Join([]string{
@@ -194,18 +199,27 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			fmt.Sprintf("BUNDLE_DIR='%s'", bundleRoot),
 			"if [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then exit 0; fi",
 			"mkdir -p \"$(dirname \"$BUNDLE_DIR\")\"",
+			"LOCAL_TMP=\"$(mktemp -d /tmp/orka-deps-stage.XXXXXX)\"",
 			"TMP_DIR=\"$(mktemp -d \"${BUNDLE_DIR}.tmp.XXXXXX\")\"",
-			"trap 'chmod -R u+w \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$TMP_DIR\"' EXIT",
-			"mkdir -p \"$TMP_DIR/cargo\"",
-			"export CARGO_HOME=\"$TMP_DIR/cargo\"",
+			"trap 'chmod -R u+w \"$LOCAL_TMP\" \"$TMP_DIR\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\" \"$TMP_DIR\"' EXIT",
+			"mkdir -p \"$LOCAL_TMP/cargo\"",
+			"export CARGO_HOME=\"$LOCAL_TMP/cargo\"",
 			"export CARGO_NET_OFFLINE=false",
 			fmt.Sprintf("MIRROR_URL='%s'", mirror),
-			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$TMP_DIR/cargo/config.toml\"",
+			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$LOCAL_TMP/cargo/config.toml\"",
 			"cargo fetch --locked",
-			"chmod -R a+rX \"$TMP_DIR\"",
+			"cargo vendor --locked --respect-source-config \"$LOCAL_TMP/vendor\" >/dev/null",
+			"mkdir -p \"$LOCAL_TMP/publish\"",
+			fmt.Sprintf("printf '[source.crates-io]\\nreplace-with = \"orka-vendored\"\\n[source.orka-vendored]\\ndirectory = \"%s/cargo/vendor\"\\n' > \"$LOCAL_TMP/publish/config.toml\"", DependencyBundleMountPath),
+			"umask 022",
+			"chmod -R a+rX \"$LOCAL_TMP/vendor\" \"$LOCAL_TMP/publish\" 2>/dev/null || true",
+			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
+			"mkdir -p \"$TMP_DIR/cargo\"",
+			"cp -RP \"$LOCAL_TMP/vendor\" \"$TMP_DIR/cargo/vendor\"",
+			"cp \"$LOCAL_TMP/publish/config.toml\" \"$TMP_DIR/cargo/config.toml\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
-			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\"",
-			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap - EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
+			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
+			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
 		}, "\n"), nil
 	default:
 		return "", fmt.Errorf("unsupported dependency ecosystem %q", ecosystem)
@@ -216,8 +230,8 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 	switch NormalizeDependencyEcosystem(ecosystem) {
 	case DependencyEcosystemGoMod:
 		return []DependencyBundleEnvVar{
-			{Name: "GOMODCACHE", Value: DependencyBundleMountPath + "/mod"},
-			{Name: "GOPROXY", Value: dependencyEnvOffValue},
+			{Name: "GOMODCACHE", Value: "/tmp/orka-gomodcache"},
+			{Name: "GOPROXY", Value: "file://" + DependencyBundleMountPath + "/mod/cache/download"},
 			{Name: "GOSUMDB", Value: dependencyEnvOffValue},
 			{Name: "GOTOOLCHAIN", Value: "local"},
 			{Name: "GOWORK", Value: dependencyEnvOffValue},
@@ -226,6 +240,7 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 		return []DependencyBundleEnvVar{
 			{Name: "CARGO_HOME", Value: DependencyBundleMountPath + "/cargo"},
 			{Name: "CARGO_NET_OFFLINE", Value: "true"},
+			{Name: "CARGO_TARGET_DIR", Value: "/tmp/orka-cargo-target"},
 		}
 	default:
 		return nil

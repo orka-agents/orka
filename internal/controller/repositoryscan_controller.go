@@ -108,6 +108,13 @@ const (
 		"The prior review task failed or returned an invalid terminal result. " +
 		"Re-run the review from the trusted context above and return exactly one JSON object matching the required envelope. " +
 		"Do not include prose, Markdown fences, or tool transcripts."
+
+	securityValidationInitialAttempt = 0
+	securityValidationRetryAttempt   = 1
+	securityValidationRetryPrompt    = "\n\nThis is the only automatic validation retry. " +
+		"The prior validation task failed or returned an invalid terminal result. " +
+		"Re-run the validation against the pinned commit and return exactly one JSON object matching the required envelope. " +
+		"Do not include prose, Markdown fences, or tool transcripts."
 )
 
 var errScannerPolicyDigestChanged = errors.New("scanner policy digest changed during scan run")
@@ -3070,6 +3077,16 @@ func (r *RepositoryScanReconciler) validationTaskForFinding(ctx context.Context,
 }
 
 func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, finding *store.Finding, existing *corev1alpha1.Task) error {
+	attempt := securityValidationInitialAttempt
+	if existing != nil {
+		if existingAttempt, ok := securityValidationAttempt(existing); ok {
+			attempt = existingAttempt
+		}
+	}
+	return r.ensureValidationTaskAttempt(ctx, scan, finding, existing, attempt)
+}
+
+func (r *RepositoryScanReconciler) ensureValidationTaskAttempt(ctx context.Context, scan *corev1alpha1.RepositoryScan, finding *store.Finding, existing *corev1alpha1.Task, attempt int) error {
 	if r.Client == nil {
 		return nil
 	}
@@ -3096,62 +3113,9 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 			return err
 		}
 	}
-	timeout := metav1.Duration{Duration: 90 * time.Minute}
-	priority := int32(725)
-	taskName := security.AutoValidationTaskName(scan.Name, finding.ID, finding.ScanRunID)
-	resultBinding := security.AgentResultBinding{
-		RepositoryScan: scan.Name,
-		ScanID:         finding.ScanRunID,
-		PolicyDigest:   policy.Digest,
-	}
-
-	pinnedCommit := strings.TrimSpace(finding.CommitSHA)
-	if run != nil && strings.TrimSpace(run.HeadCommit) != "" {
-		pinnedCommit = strings.TrimSpace(run.HeadCommit)
-	}
-	validationAgentRef := scan.Spec.AnalysisAgentRef
-	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
-		validationAgentRef = *scan.Spec.ValidationAgentRef
-	}
-	validationExecution := repositoryScanValidationExecution(scan)
-	if validationExecution != nil {
-		if err := r.validateSandboxWorkspaceValidationAgent(ctx, scan.Namespace, validationAgentRef); err != nil {
-			if run != nil && activeScanRunPhase(run.Phase) {
-				return r.recordTerminalScanRunError(ctx, scan, run, err)
-			}
-			return err
-		}
-	}
-	validationPromptPolicy := r.validationPromptPolicyForFinding(ctx, scan, policy.PromptPolicy(), finding)
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      taskName,
-			Namespace: scan.Namespace,
-			Labels: map[string]string{
-				labels.LabelManaged:           booleanTrueValue,
-				labels.LabelCreatedBy:         repositorySecurityTaskCreator,
-				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
-				labels.LabelSecurityScanID:    finding.ScanRunID,
-				labels.LabelSecurityMode:      security.StageValidation,
-				labels.LabelSecurityStage:     security.StageValidation,
-				labels.LabelSecurityFindingID: finding.ID,
-			},
-		},
-		Spec: corev1alpha1.TaskSpec{
-			Type:      corev1alpha1.TaskTypeAgent,
-			AgentRef:  &validationAgentRef,
-			Prompt:    security.BuildValidationResultPrompt(scan, finding, resultBinding, validationPromptPolicy),
-			Timeout:   &timeout,
-			Priority:  &priority,
-			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, pinnedCommit),
-			Execution: validationExecution,
-		},
-	}
-	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
+	task, err := r.buildValidationTask(ctx, scan, run, finding, policy, attempt)
+	if err != nil {
 		return err
-	}
-	if err := agentruntimepolicy.ResolveAndMaterializeTaskRuntimeRefAllowedTools(ctx, r.agentRuntimePolicyReader(), task); err != nil {
-		return fmt.Errorf("resolve validation Task AgentRuntime policy: %w", err)
 	}
 	if existing != nil {
 		task.Name = existing.Name
@@ -3172,6 +3136,85 @@ func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, sca
 
 	finding.ValidationStatus = findingValidationStatusPending
 	return r.SecurityStore.UpsertFinding(ctx, finding)
+}
+
+func (r *RepositoryScanReconciler) buildValidationTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	run *store.ScanRun,
+	finding *store.Finding,
+	policy security.ScannerPolicy,
+	attempt int,
+) (*corev1alpha1.Task, error) {
+	timeout := metav1.Duration{Duration: 90 * time.Minute}
+	priority := int32(725)
+	taskName := security.AutoValidationTaskName(scan.Name, finding.ID, finding.ScanRunID)
+	if attempt > securityValidationInitialAttempt {
+		taskName = security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, attempt)
+	}
+	resultBinding := security.AgentResultBinding{
+		RepositoryScan: scan.Name,
+		ScanID:         finding.ScanRunID,
+		PolicyDigest:   policy.Digest,
+	}
+	pinnedCommit := strings.TrimSpace(finding.CommitSHA)
+	if run != nil && strings.TrimSpace(run.HeadCommit) != "" {
+		pinnedCommit = strings.TrimSpace(run.HeadCommit)
+	}
+	validationAgentRef := scan.Spec.AnalysisAgentRef
+	if scan.Spec.ValidationAgentRef != nil && strings.TrimSpace(scan.Spec.ValidationAgentRef.Name) != "" {
+		validationAgentRef = *scan.Spec.ValidationAgentRef
+	}
+	validationExecution := repositoryScanValidationExecution(scan)
+	if validationExecution != nil {
+		if err := r.validateSandboxWorkspaceValidationAgent(ctx, scan.Namespace, validationAgentRef); err != nil {
+			if run != nil && activeScanRunPhase(run.Phase) {
+				return nil, r.recordTerminalScanRunError(ctx, scan, run, err)
+			}
+			return nil, err
+		}
+	}
+	validationPromptPolicy := r.validationPromptPolicyForFinding(ctx, scan, policy.PromptPolicy(), finding)
+	prompt := security.BuildValidationResultPrompt(scan, finding, resultBinding, validationPromptPolicy)
+	var annotations map[string]string
+	if attempt > securityValidationInitialAttempt {
+		prompt += securityValidationRetryPrompt
+		annotations = map[string]string{
+			labels.AnnotationSecurityValidationAttempt: strconv.Itoa(attempt),
+		}
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        taskName,
+			Namespace:   scan.Namespace,
+			Annotations: annotations,
+			Labels: map[string]string{
+				labels.LabelManaged:           booleanTrueValue,
+				labels.LabelCreatedBy:         repositorySecurityTaskCreator,
+				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+				labels.LabelSecurityScanID:    finding.ScanRunID,
+				labels.LabelSecurityMode:      security.StageValidation,
+				labels.LabelSecurityStage:     security.StageValidation,
+				labels.LabelSecurityFindingID: finding.ID,
+			},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:      corev1alpha1.TaskTypeAgent,
+			AgentRef:  &validationAgentRef,
+			Prompt:    prompt,
+			Timeout:   &timeout,
+			Priority:  &priority,
+			Workspace: repositoryScanTaskWorkspaceAtCommit(scan, corev1alpha1.WorkspaceIntentRead, pinnedCommit),
+			Execution: validationExecution,
+		},
+	}
+	if err := controllerutil.SetControllerReference(scan, task, r.Scheme); err != nil {
+		return nil, err
+	}
+	if err := agentruntimepolicy.ResolveAndMaterializeTaskRuntimeRefAllowedTools(ctx, r.agentRuntimePolicyReader(), task); err != nil {
+		return nil, fmt.Errorf("resolve validation Task AgentRuntime policy: %w", err)
+	}
+	return task, nil
 }
 
 func (r *RepositoryScanReconciler) validateSandboxWorkspaceValidationAgent(
@@ -4180,7 +4223,21 @@ func (r *RepositoryScanReconciler) validationTaskCountForScanRun(ctx context.Con
 	); err != nil {
 		return 0, err
 	}
-	return len(tasks.Items), nil
+	seenFindings := make(map[string]struct{}, len(tasks.Items))
+	count := 0
+	for i := range tasks.Items {
+		findingID := strings.TrimSpace(tasks.Items[i].Labels[labels.LabelSecurityFindingID])
+		if findingID == "" {
+			count++
+			continue
+		}
+		if _, seen := seenFindings[findingID]; seen {
+			continue
+		}
+		seenFindings[findingID] = struct{}{}
+		count++
+	}
+	return count, nil
 }
 
 func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, findings []*store.Finding) error {
@@ -5221,6 +5278,9 @@ func matchingRepositoryScanTask(existing, desired *corev1alpha1.Task) bool {
 	if existing.Annotations[labels.AnnotationSecurityReviewAttempt] != desired.Annotations[labels.AnnotationSecurityReviewAttempt] {
 		return false
 	}
+	if existing.Annotations[labels.AnnotationSecurityValidationAttempt] != desired.Annotations[labels.AnnotationSecurityValidationAttempt] {
+		return false
+	}
 	existingOwner := metav1.GetControllerOf(existing)
 	desiredOwner := metav1.GetControllerOf(desired)
 	if existingOwner == nil || desiredOwner == nil ||
@@ -5804,60 +5864,11 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	previousValidationJSON := finding.ValidationJSON
 
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		validationProblem := validationTaskBindingProblem(task, finding)
-		policy, policyErr := security.LoadScannerPolicy(ctx, r.Client, scan.Namespace, scan.Spec)
-		if policyErr != nil {
-			return policyErr
-		}
-		var artifact *security.ValidationArtifact
-		if validationProblem == "" {
-			result, resultProblem, err := r.loadAgentTaskResult(ctx, task)
-			if err != nil {
-				return err
-			}
-			validationProblem = resultProblem
-			if validationProblem == "" {
-				artifact, err = security.ParseValidationResult(result, security.ValidationResultExpectation{
-					Binding: security.AgentResultBinding{
-						RepositoryScan: scan.Name,
-						ScanID:         finding.ScanRunID,
-						PolicyDigest:   policy.Digest,
-					},
-					Finding: finding,
-				})
-				if err != nil {
-					validationProblem = err.Error()
-				}
-			}
-		}
-		var validationMetricStatus string
-		if validationProblem != "" {
-			recordValidationError(finding, validationProblem)
-			validationMetricStatus = findingValidationStatusError
-		} else if artifact != nil {
-			pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
-			if pocErr != nil {
-				return pocErr
-			}
-			if pendingPoC {
-				return nil
-			}
-			if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
-				return err
-			}
-			validationMetricStatus = finding.ValidationStatus
-		}
-		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
-			return err
-		}
-		persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
-		if err != nil {
-			return err
-		}
-		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
-			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
-			return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
-		}
+		return r.ingestSucceededValidationTask(ctx, scan, task, finding, canonical, previousValidationStatus, previousValidationJSON)
+	}
+	if retried, retryErr := r.retryValidationTaskIfEligible(ctx, scan, task, finding); retryErr != nil {
+		return retryErr
+	} else if retried {
 		return nil
 	}
 	recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
@@ -5872,6 +5883,164 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
 	}
 	return nil
+}
+
+func (r *RepositoryScanReconciler) ingestSucceededValidationTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	task *corev1alpha1.Task,
+	finding, canonical *store.Finding,
+	previousValidationStatus, previousValidationJSON string,
+) error {
+	validationProblem := validationTaskBindingProblem(task, finding)
+	policy, policyErr := security.LoadScannerPolicy(ctx, r.Client, scan.Namespace, scan.Spec)
+	if policyErr != nil {
+		return policyErr
+	}
+	var artifact *security.ValidationArtifact
+	if validationProblem == "" {
+		result, resultProblem, err := r.loadAgentTaskResult(ctx, task)
+		if err != nil {
+			return err
+		}
+		validationProblem = resultProblem
+		if validationProblem == "" {
+			artifact, err = security.ParseValidationResult(result, security.ValidationResultExpectation{
+				Binding: security.AgentResultBinding{
+					RepositoryScan: scan.Name,
+					ScanID:         finding.ScanRunID,
+					PolicyDigest:   policy.Digest,
+				},
+				Finding: finding,
+			})
+			if err != nil {
+				validationProblem = err.Error()
+			}
+		}
+	}
+	var validationMetricStatus string
+	if validationProblem != "" {
+		if retried, retryErr := r.retryValidationTaskIfEligible(ctx, scan, task, finding); retryErr != nil {
+			return retryErr
+		} else if retried {
+			return nil
+		}
+		recordValidationError(finding, validationProblem)
+		validationMetricStatus = findingValidationStatusError
+	} else if artifact != nil {
+		pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
+		if pocErr != nil {
+			return pocErr
+		}
+		if pendingPoC {
+			return nil
+		}
+		if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
+			return err
+		}
+		validationMetricStatus = finding.ValidationStatus
+	}
+	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
+		return err
+	}
+	persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+	if err != nil {
+		return err
+	}
+	if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+		return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
+	}
+	return nil
+}
+
+func securityValidationAttempt(task *corev1alpha1.Task) (int, bool) {
+	if task == nil {
+		return 0, false
+	}
+	value := strings.TrimSpace(task.Annotations[labels.AnnotationSecurityValidationAttempt])
+	switch value {
+	case "":
+		return securityValidationInitialAttempt, true
+	case strconv.Itoa(securityValidationInitialAttempt):
+		return securityValidationInitialAttempt, true
+	case strconv.Itoa(securityValidationRetryAttempt):
+		return securityValidationRetryAttempt, true
+	default:
+		return 0, false
+	}
+}
+
+func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Context, scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding) (bool, error) {
+	if r.Client == nil || r.Scheme == nil || scan == nil || task == nil || finding == nil {
+		return false, nil
+	}
+	if task.Name != security.AutoValidationTaskName(scan.Name, finding.ID, finding.ScanRunID) {
+		return false, nil
+	}
+	attempt, validAttempt := securityValidationAttempt(task)
+	if !validAttempt || attempt != securityValidationInitialAttempt {
+		return false, nil
+	}
+	if finding.ValidationStatus == findingValidationStatusError || hasTerminalValidationOutcome(finding) {
+		retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
+		var existing corev1alpha1.Task
+		if err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing); err == nil {
+			if isOwnedValidationRetryTask(scan, &existing, finding) {
+				return true, nil
+			}
+			return false, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, err
+		}
+		return false, nil
+	}
+	if finding.ValidationStatus != findingValidationStatusPending && finding.ValidationStatus != "" {
+		return false, nil
+	}
+	targetScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, effectiveWorkspace(task))
+	if err != nil {
+		return false, nil
+	}
+	if err := r.ensureValidationTaskAttempt(ctx, targetScan, finding, nil, securityValidationRetryAttempt); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func isOwnedValidationRetryTask(scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding) bool {
+	if scan == nil || task == nil || finding == nil || !metav1.IsControlledBy(task, scan) {
+		return false
+	}
+	attempt, validAttempt := securityValidationAttempt(task)
+	if !validAttempt || attempt != securityValidationRetryAttempt {
+		return false
+	}
+	return task.Labels[labels.LabelSecurityTarget] == labels.SelectorValue(scan.Name) &&
+		task.Labels[labels.LabelSecurityScanID] == finding.ScanRunID &&
+		task.Labels[labels.LabelSecurityStage] == security.StageValidation &&
+		task.Labels[labels.LabelSecurityFindingID] == finding.ID
+}
+
+func hasTerminalValidationOutcome(finding *store.Finding) bool {
+	if finding == nil {
+		return false
+	}
+	var prior struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal([]byte(finding.ValidationJSON), &prior) != nil {
+		return false
+	}
+	switch strings.TrimSpace(prior.Status) {
+	case findingValidationStatusValidated, findingValidationStatusFailed, findingValidationStatusSkipped:
+		return true
+	default:
+		return false
+	}
 }
 
 func applyValidationArtifactOutcome(finding *store.Finding, taskName string, artifact *security.ValidationArtifact) error {

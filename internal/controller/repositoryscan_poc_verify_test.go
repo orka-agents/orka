@@ -1451,3 +1451,178 @@ func TestPoCTaskWorkerPodExitCodeRejectsAmbiguousPods(t *testing.T) {
 		t.Fatalf("pocTaskWorkerPodExitCode(uncontrolled pod) = (%d, %v), want (0, false) when extra labeled pod exists", code, ok)
 	}
 }
+
+func TestEvaluateControllerPoCVerificationResolvesDepsAndEnvtestBackend(t *testing.T) {
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	ctx := context.Background()
+	commitSHA := "0123456789abcdef0123456789abcdef01234567"
+	profile, err := security.BuiltinVerificationProfileTemplate(security.VerificationProfileGoEnvtestV1, testPatchVerificationImage)
+	if err != nil {
+		t.Fatalf("BuiltinVerificationProfileTemplate() error = %v", err)
+	}
+	catalog, err := security.NewVerificationProfileCatalog([]security.VerificationProfile{profile})
+	if err != nil {
+		t.Fatalf("NewVerificationProfileCatalog() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scan-poc-deps",
+			Namespace: "default",
+			UID:       types.UID("scan-poc-deps-uid"),
+		},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/example/gatekeeper",
+			Branch:  "master",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Profile: security.VerificationProfileGoEnvtestV1,
+				DependencyResolution: &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+					Ecosystem:       security.DependencyEcosystemGoMod,
+					MirrorURL:       "https://proxy.golang.org",
+					ResolverImage:   testPatchVerificationImage,
+					BundleClaimName: "gatekeeper-dep-bundles",
+				},
+			},
+			PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+				Image:            testPatchVerificationImage,
+				AllowedHarnesses: []string{security.PoCHarnessGoTest, security.PoCHarnessShell},
+			},
+		},
+	}
+	validationTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "val-poc-deps",
+			Namespace: "default",
+		},
+	}
+	finding := &store.Finding{
+		ID:        "fnd-poc-deps",
+		ScanRunID: "scan-1",
+		CommitSHA: commitSHA,
+	}
+	artifact := &security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "reproduced",
+		PoC: &security.ValidationPoC{
+			Harness:          security.PoCHarnessShell,
+			Command:          "go test ./pkg/gator/... && exit 1",
+			ControlCommand:   "go test ./pkg/gator/...",
+			ExpectedExitCode: 1,
+		},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+	reconciler := &RepositoryScanReconciler{
+		Client:                     k8sClient,
+		APIReader:                  k8sClient,
+		Scheme:                     scheme,
+		VerificationProfileCatalog: catalog,
+	}
+
+	pending, ver, err := reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending || ver != nil {
+		t.Fatalf("first reconcile = (pending=%v, ver=%#v, err=%v), want pending dependency resolver", pending, ver, err)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := k8sClient.List(ctx, &tasks, client.InNamespace("default")); err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks.Items) != 1 || tasks.Items[0].Labels[labels.LabelSecurityStage] != security.StageDependencyResolve {
+		t.Fatalf("expected 1 dependency-resolve task, got %#v", tasks.Items)
+	}
+	depTask := tasks.Items[0].DeepCopy()
+	depDigest := depTask.Annotations[labels.AnnotationDependencyBundleDigest]
+	if depDigest == "" {
+		t.Fatal("expected dependency-resolve task to record dependency bundle digest")
+	}
+	depTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if err := k8sClient.Update(ctx, depTask); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, ver, err = reconciler.evaluateControllerPoCVerification(ctx, scan, validationTask, finding, artifact)
+	if err != nil || !pending || ver != nil {
+		t.Fatalf("second reconcile = (pending=%v, ver=%#v, err=%v), want pending poc-verify task", pending, ver, err)
+	}
+	if err := k8sClient.List(ctx, &tasks, client.InNamespace("default")); err != nil {
+		t.Fatal(err)
+	}
+	var pocTask *corev1alpha1.Task
+	for i := range tasks.Items {
+		if tasks.Items[i].Labels[labels.LabelSecurityStage] == security.StagePoCVerify {
+			pocTask = tasks.Items[i].DeepCopy()
+		}
+	}
+	if pocTask == nil {
+		t.Fatalf("expected poc-verify task to be created after dependency resolution succeeded")
+	}
+	if pocTask.Annotations[labels.AnnotationDependencyBundleClaim] != "gatekeeper-dep-bundles" ||
+		pocTask.Annotations[labels.AnnotationDependencyBundleDigest] != depDigest ||
+		pocTask.Annotations[labels.AnnotationDependencyBundleEcosystem] != security.DependencyEcosystemGoMod {
+		t.Fatalf("unexpected PoC dependency annotations: %#v", pocTask.Annotations)
+	}
+	if pocTask.Annotations[labels.AnnotationVerificationBackend] != security.VerificationBackendEnvtestK8sJob {
+		t.Fatalf("expected envtest backend annotation on PoC task, got %#v", pocTask.Annotations)
+	}
+
+	pocTask.UID = types.UID("poc-task-deps-uid")
+	builder := setupJobBuilder()
+	job, err := builder.Build(ctx, pocTask, nil, nil)
+	if err != nil {
+		t.Fatalf("Build(pocTask) error = %v", err)
+	}
+	if got := job.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory]; got.Cmp(defaultVerificationTaskResourceMemoryLimit) != 0 {
+		t.Fatalf("expected PoC verify Job memory limit %s, got %s", defaultVerificationTaskResourceMemoryLimit.String(), got.String())
+	}
+	if got := job.Spec.Template.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU]; got.Cmp(defaultVerificationTaskResourceCPULimit) != 0 {
+		t.Fatalf("expected PoC verify Job CPU limit %s, got %s", defaultVerificationTaskResourceCPULimit.String(), got.String())
+	}
+	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, pocTask) {
+		t.Fatal("expected pocPodSpecMatchesTask to accept PoC Job with offline dependency bundle and envtest loopback sandbox")
+	}
+
+	assertPoCPolicyDigestCoversExecutionBindings(t, scan, catalog, finding, artifact, commitSHA)
+}
+
+func assertPoCPolicyDigestCoversExecutionBindings(
+	t *testing.T,
+	scan *corev1alpha1.RepositoryScan,
+	catalog *security.VerificationProfileCatalog,
+	finding *store.Finding,
+	artifact *security.ValidationArtifact,
+	commitSHA string,
+) {
+	t.Helper()
+	baseScan := scan.DeepCopy()
+	baseScan.Spec.PatchVerification = nil
+	baseDigest := pocExecutionPolicyDigestWithCatalog(baseScan, catalog)
+	envtestOnlyScan := scan.DeepCopy()
+	envtestOnlyScan.Spec.PatchVerification.DependencyResolution = nil
+	envtestDigest := pocExecutionPolicyDigestWithCatalog(envtestOnlyScan, catalog)
+	fullDigest := pocExecutionPolicyDigestWithCatalog(scan, catalog)
+	if baseDigest == envtestDigest {
+		t.Fatal("expected pocExecutionPolicyDigestWithCatalog to change when switching to same-image envtest profile")
+	}
+	if envtestDigest == fullDigest {
+		t.Fatal("expected pocExecutionPolicyDigestWithCatalog to change when adding offline dependency resolution")
+	}
+	priorArtifact := *artifact
+	priorArtifact.PoCVerification = &security.ValidationPoCVerification{
+		Status:       pocVerifyStatusVerified,
+		Harness:      artifact.PoC.Harness,
+		CommitSHA:    commitSHA,
+		PolicyDigest: baseDigest,
+	}
+	priorJSON, err := json.Marshal(&priorArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorFinding := &store.Finding{ID: finding.ID, CommitSHA: commitSHA, ValidationJSON: string(priorJSON)}
+	if preserved := preservedValidationPoCVerificationWithCatalog(scan, priorFinding, artifact, catalog); preserved != nil {
+		t.Fatalf("expected stale PoC receipt without dependency/envtest bindings not to be preserved, got %#v", preserved)
+	}
+	if _, _, _, _, problem, ok := validatedFindingPoCCommandWithCatalog(scan, priorFinding, catalog); ok || problem == "" {
+		t.Fatalf("expected stale PoC receipt without dependency/envtest bindings to be rejected for patch handoff, got ok=%v problem=%q", ok, problem)
+	}
+}

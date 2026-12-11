@@ -78,8 +78,22 @@ func TestComputeLockfileDigestAndHookFreeScript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildHookFreeDependencyResolverScript(cargohome) failed: %v", err)
 	}
-	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
-		t.Fatalf("cargohome resolver script must stay hook-free, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "cargo vendor --locked --respect-source-config") || !strings.Contains(cargoScript, `replace-with = "orka-vendored"`) || !strings.Contains(cargoScript, `directory = "`+DependencyBundleMountPath+`/cargo/vendor"`) || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
+		t.Fatalf("cargohome resolver script must stay hook-free, vendor dependencies via mirror, write vendored config.toml, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	}
+	cargoEnv := OfflineDependencyBundleEnv(DependencyEcosystemCargoHome)
+	wantCargoEnv := map[string]string{
+		"CARGO_HOME":        DependencyBundleMountPath + "/cargo",
+		"CARGO_NET_OFFLINE": "true",
+		"CARGO_TARGET_DIR":  "/tmp/orka-cargo-target",
+	}
+	if len(cargoEnv) != len(wantCargoEnv) {
+		t.Fatalf("OfflineDependencyBundleEnv(cargohome) = %+v, want %d vars", cargoEnv, len(wantCargoEnv))
+	}
+	for _, entry := range cargoEnv {
+		if wantCargoEnv[entry.Name] != entry.Value {
+			t.Fatalf("OfflineDependencyBundleEnv(cargohome) var %s = %q, want %q", entry.Name, entry.Value, wantCargoEnv[entry.Name])
+		}
 	}
 }
 

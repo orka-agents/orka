@@ -57,7 +57,7 @@ func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev
 	}
 }
 
-func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (harness, command, controlCommand string, expectedExitCode int, problem string, ok bool) {
+func validatedFindingPoCCommandWithCatalog(scan *corev1alpha1.RepositoryScan, finding *store.Finding, catalog *security.VerificationProfileCatalog) (harness, command, controlCommand string, expectedExitCode int, problem string, ok bool) {
 	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
 		return "", "", "", 0, "", false
 	}
@@ -94,7 +94,7 @@ func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *stor
 	if !pocCommandMatchesHarness(artifact.PoC.Harness, cmd) || (controlCmd != "" && !pocCommandMatchesHarness(artifact.PoC.Harness, controlCmd)) {
 		return "", "", "", 0, fmt.Sprintf("finding PoC command no longer matches harness %q; re-validate finding before patching", artifact.PoC.Harness), false
 	}
-	currentDigest := pocExecutionPolicyDigest(scan)
+	currentDigest := pocExecutionPolicyDigestWithCatalog(scan, catalog)
 	if artifact.PoCVerification.PolicyDigest != "" && artifact.PoCVerification.PolicyDigest != currentDigest {
 		return "", "", "", 0, "finding PoC verification predates current spec.pocExecution policy; re-validate finding before patching", false
 	}
@@ -107,13 +107,17 @@ func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *stor
 }
 
 func pocExecutionPolicyDigest(scan *corev1alpha1.RepositoryScan) string {
+	return pocExecutionPolicyDigestWithCatalog(scan, nil)
+}
+
+func pocExecutionPolicyDigestWithCatalog(scan *corev1alpha1.RepositoryScan, catalog *security.VerificationProfileCatalog) string {
 	if scan == nil || scan.Spec.PoCExecution == nil {
 		return ""
 	}
-	return pocExecutionPolicyDigestForSubPath(scan, scan.Spec.SubPath)
+	return pocExecutionPolicyDigestForSubPathWithCatalog(scan, scan.Spec.SubPath, catalog)
 }
 
-func pocExecutionPolicyDigestForSubPath(scan *corev1alpha1.RepositoryScan, subPath string) string {
+func pocExecutionPolicyDigestForSubPathWithCatalog(scan *corev1alpha1.RepositoryScan, subPath string, catalog *security.VerificationProfileCatalog) string {
 	if scan == nil || scan.Spec.PoCExecution == nil {
 		return ""
 	}
@@ -124,13 +128,42 @@ func pocExecutionPolicyDigestForSubPath(scan *corev1alpha1.RepositoryScan, subPa
 		}
 	}
 	slices.Sort(allowed)
-	sum := sha256.Sum256([]byte(strings.Join([]string{
-		effectivePoCVerificationImage(scan),
+	image := effectivePoCVerificationImage(scan)
+	parts := []string{
+		image,
 		effectivePoCVerificationTimeout(scan.Spec.PoCExecution).String(),
 		strings.Join(allowed, ","),
 		strings.Trim(strings.TrimSpace(subPath), "/"),
-	}, "\n")))
+	}
+	bindings := resolvePoCVerifyExecutionBindingsWithCatalog(scan, image, catalog)
+	if strings.TrimSpace(bindings.platform) != "" ||
+		(strings.TrimSpace(bindings.backend) != "" && strings.TrimSpace(bindings.backend) != security.VerificationBackendConfinedK8sJob) ||
+		bindings.dependencyResolution != nil {
+		parts = append(parts,
+			strings.TrimSpace(bindings.platform),
+			strings.TrimSpace(bindings.backend),
+			pocDependencyResolutionDigestKey(bindings.dependencyResolution),
+		)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+func pocDependencyResolutionDigestKey(spec *corev1alpha1.RepositoryScanDependencyResolutionSpec) string {
+	if spec == nil {
+		return ""
+	}
+	timeout := ""
+	if spec.Timeout != nil {
+		timeout = spec.Timeout.Duration.String()
+	}
+	return strings.Join([]string{
+		strings.ToLower(strings.TrimSpace(spec.Ecosystem)),
+		strings.TrimSpace(spec.MirrorURL),
+		strings.TrimSpace(spec.ResolverImage),
+		strings.TrimSpace(spec.BundleClaimName),
+		timeout,
+	}, "|")
 }
 
 func preserveVerifiedPoCAcrossRevalidation(source *store.Finding, artifact *security.ValidationArtifact) {
@@ -169,9 +202,9 @@ func (r *RepositoryScanReconciler) reconcileValidationPoC(
 	if canonical != nil && canonical != finding {
 		preserveVerifiedPoCAcrossRevalidation(canonical, artifact)
 	}
-	existing := preservedValidationPoCVerification(scan, finding, artifact)
+	existing := preservedValidationPoCVerificationWithCatalog(scan, finding, artifact, r.VerificationProfileCatalog)
 	if existing == nil && canonical != nil && canonical != finding {
-		existing = preservedValidationPoCVerification(scan, canonical, artifact)
+		existing = preservedValidationPoCVerificationWithCatalog(scan, canonical, artifact, r.VerificationProfileCatalog)
 	}
 	if existing != nil {
 		artifact.PoCVerification = existing
@@ -186,6 +219,10 @@ func (r *RepositoryScanReconciler) reconcileValidationPoC(
 }
 
 func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, source *store.Finding, artifact *security.ValidationArtifact) *security.ValidationPoCVerification {
+	return preservedValidationPoCVerificationWithCatalog(scan, source, artifact, nil)
+}
+
+func preservedValidationPoCVerificationWithCatalog(scan *corev1alpha1.RepositoryScan, source *store.Finding, artifact *security.ValidationArtifact, catalog *security.VerificationProfileCatalog) *security.ValidationPoCVerification {
 	if source == nil || artifact == nil || strings.TrimSpace(source.ValidationJSON) == "" {
 		return nil
 	}
@@ -208,7 +245,7 @@ func preservedValidationPoCVerification(scan *corev1alpha1.RepositoryScan, sourc
 		return nil
 	}
 	if scan != nil && scan.Spec.PoCExecution != nil {
-		currentDigest := pocExecutionPolicyDigest(scan)
+		currentDigest := pocExecutionPolicyDigestWithCatalog(scan, catalog)
 		if prior.PoCVerification.PolicyDigest != "" && prior.PoCVerification.PolicyDigest != currentDigest {
 			return nil
 		}
@@ -489,7 +526,11 @@ func goTestArgsAllowed(args []string) bool {
 }
 
 func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, repoURL, subPath, commitSHA, image, command string, timeout time.Duration) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	return pocVerifyTaskNameWithBindings(scanName, findingID, validationTaskName, phase, repoURL, subPath, commitSHA, image, command, "", "", "", "", "", timeout)
+}
+
+func pocVerifyTaskNameWithBindings(scanName, findingID, validationTaskName, phase, repoURL, subPath, commitSHA, image, command, platform, backend, depClaim, depEcosystem, depDigest string, timeout time.Duration) string {
+	parts := []string{
 		scanName,
 		findingID,
 		validationTaskName,
@@ -500,7 +541,21 @@ func pocVerifyTaskName(scanName, findingID, validationTaskName, phase, repoURL, 
 		strings.TrimSpace(image),
 		strings.TrimSpace(command),
 		timeout.String(),
-	}, "\n")))
+	}
+	if trimmedPlatform := strings.ToLower(strings.TrimSpace(platform)); trimmedPlatform != "" {
+		parts = append(parts, trimmedPlatform)
+	}
+	if trimmedBackend := strings.ToLower(strings.TrimSpace(backend)); trimmedBackend != "" && trimmedBackend != security.VerificationBackendConfinedK8sJob {
+		parts = append(parts, trimmedBackend)
+	}
+	if strings.TrimSpace(depDigest) != "" || strings.TrimSpace(depClaim) != "" || strings.TrimSpace(depEcosystem) != "" {
+		parts = append(parts,
+			strings.TrimSpace(depClaim),
+			security.NormalizeDependencyEcosystem(depEcosystem),
+			strings.TrimSpace(depDigest),
+		)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	suffix := hex.EncodeToString(sum[:8])
 	prefix := strings.ToLower(strings.TrimSpace(scanName)) + "-poc-" + phase + "-"
 	maxPrefix := pocVerifyMaxTaskNameSize - len(suffix)
@@ -733,7 +788,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 		return false
 	}
 	wantSandboxMode := repositoryMonitorValidationSandboxWorkerMode
-	if isRepositoryScanPatchVerifyTask(task) &&
+	if (isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)) &&
 		strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
 		wantSandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
 	}
@@ -1002,6 +1057,13 @@ func buildDesiredPoCVerifyTask(
 	}
 }
 
+type pocVerifyExecutionBindings struct {
+	platform             string
+	backend              string
+	dependencyResolution *corev1alpha1.RepositoryScanDependencyResolutionSpec
+	dependencyDigest     string
+}
+
 func pocVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, desired *corev1alpha1.Task) bool {
 	if existing == nil || desired == nil || !metav1.IsControlledBy(existing, scan) {
 		return false
@@ -1011,12 +1073,48 @@ func pocVerifyTaskMatchesDesired(scan *corev1alpha1.RepositoryScan, existing, de
 			return false
 		}
 	}
-	if existing.Annotations[labels.AnnotationWorkspaceInitContainer] != scheduledRunLabelValue {
-		return false
+	for _, key := range []string{
+		labels.AnnotationWorkspaceInitContainer,
+		labels.AnnotationDependencyBundleClaim,
+		labels.AnnotationDependencyBundleDigest,
+		labels.AnnotationDependencyBundleEcosystem,
+		labels.AnnotationVerificationBackend,
+	} {
+		if existing.Annotations[key] != desired.Annotations[key] {
+			return false
+		}
 	}
 	have := taskSpecWithServerDefaults(existing.Spec)
 	want := taskSpecWithServerDefaults(desired.Spec)
 	return reflect.DeepEqual(have, want)
+}
+
+func (r *RepositoryScanReconciler) resolvePoCVerifyExecutionBindings(
+	scan *corev1alpha1.RepositoryScan,
+	image string,
+) pocVerifyExecutionBindings {
+	return resolvePoCVerifyExecutionBindingsWithCatalog(scan, image, r.VerificationProfileCatalog)
+}
+
+func resolvePoCVerifyExecutionBindingsWithCatalog(
+	scan *corev1alpha1.RepositoryScan,
+	image string,
+	catalog *security.VerificationProfileCatalog,
+) pocVerifyExecutionBindings {
+	var bindings pocVerifyExecutionBindings
+	if scan == nil || scan.Spec.PatchVerification == nil {
+		return bindings
+	}
+	if scan.Spec.PatchVerification.DependencyResolution != nil {
+		bindings.dependencyResolution = scan.Spec.PatchVerification.DependencyResolution.DeepCopy()
+	}
+	if profileName := strings.TrimSpace(scan.Spec.PatchVerification.Profile); profileName != "" && catalog != nil {
+		if profile, ok := catalog.Lookup(profileName); ok && strings.TrimSpace(profile.Image) == strings.TrimSpace(image) {
+			bindings.platform = profile.Platform
+			bindings.backend = profile.Backend
+		}
+	}
+	return bindings
 }
 
 func (r *RepositoryScanReconciler) ensurePoCVerifyTask(
@@ -1028,8 +1126,44 @@ func (r *RepositoryScanReconciler) ensurePoCVerifyTask(
 	commitSHA string,
 	image string,
 	command string,
+	bindings pocVerifyExecutionBindings,
 ) (*corev1alpha1.Task, string, error) {
 	desired := buildDesiredPoCVerifyTask(scan, validationTask, finding, phase, commitSHA, image, command)
+	depClaim, depEco := "", ""
+	if bindings.dependencyResolution != nil {
+		depClaim = bindings.dependencyResolution.BundleClaimName
+		depEco = bindings.dependencyResolution.Ecosystem
+	}
+	if strings.TrimSpace(bindings.platform) != "" ||
+		strings.TrimSpace(bindings.dependencyDigest) != "" ||
+		(strings.TrimSpace(bindings.backend) != "" && strings.TrimSpace(bindings.backend) != security.VerificationBackendConfinedK8sJob) {
+		repoURL, subPath := "", ""
+		if desired.Spec.Workspace != nil {
+			repoURL = desired.Spec.Workspace.GitRepo
+			subPath = desired.Spec.Workspace.SubPath
+		}
+		timeoutDur := effectivePoCVerificationTimeout(scan.Spec.PoCExecution)
+		desired.Name = pocVerifyTaskNameWithBindings(
+			scan.Name,
+			finding.ID,
+			validationTask.Name,
+			phase,
+			repoURL,
+			subPath,
+			commitSHA,
+			image,
+			command,
+			bindings.platform,
+			bindings.backend,
+			depClaim,
+			depEco,
+			bindings.dependencyDigest,
+			timeoutDur,
+		)
+	}
+	applyVerificationPlatformExecution(desired, bindings.platform)
+	applyVerificationBackendAnnotation(desired, bindings.backend)
+	applyDependencyBundleAnnotations(desired, bindings.dependencyResolution, bindings.dependencyDigest)
 	existing := &corev1alpha1.Task{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: desired.Name}, existing)
 	if err == nil {
@@ -1146,14 +1280,43 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 			executedSubPath = frozen.SubPath
 		}
 	}
-	policyDigest := pocExecutionPolicyDigestForSubPath(scan, executedSubPath)
+	policyDigest := pocExecutionPolicyDigestForSubPathWithCatalog(scan, executedSubPath, r.VerificationProfileCatalog)
 	if rejected := preflightControllerPoCVerification(scan, finding, poc, policyDigest); rejected != nil {
 		return false, rejected, nil
 	}
 	commitSHA := strings.TrimSpace(finding.CommitSHA)
 	image := effectivePoCVerificationImage(scan)
+	bindings := r.resolvePoCVerifyExecutionBindings(scan, image)
+	if bindings.dependencyResolution != nil {
+		if depErrMsg := validateRepositoryScanDependencyResolutionSpec(bindings.dependencyResolution); depErrMsg != "" {
+			return false, &security.ValidationPoCVerification{
+				Status:       pocVerifyStatusSkipped,
+				Harness:      poc.Harness,
+				CommitSHA:    commitSHA,
+				PolicyDigest: policyDigest,
+				Reason:       depErrMsg,
+			}, nil
+		}
+		depPending, depDigest, depProblem, depErr := r.ensureDependencyBundleResolvedWithSubPath(ctx, scan, bindings.dependencyResolution, pocVerifyPhasePoC, commitSHA, executedSubPath, false)
+		if depErr != nil {
+			return false, nil, depErr
+		}
+		if depProblem != "" {
+			return false, &security.ValidationPoCVerification{
+				Status:       pocVerifyStatusSkipped,
+				Harness:      poc.Harness,
+				CommitSHA:    commitSHA,
+				PolicyDigest: policyDigest,
+				Reason:       depProblem,
+			}, nil
+		}
+		if depPending {
+			return true, nil, nil
+		}
+		bindings.dependencyDigest = depDigest
+	}
 
-	pocTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhasePoC, commitSHA, image, poc.Command)
+	pocTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhasePoC, commitSHA, image, poc.Command, bindings)
 	if err != nil {
 		return false, nil, err
 	}
@@ -1213,7 +1376,7 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCVerification(
 	}
 
 	if strings.TrimSpace(poc.ControlCommand) != "" {
-		return r.evaluateControllerPoCControlStep(ctx, scan, validationTask, finding, poc, commitSHA, image, result)
+		return r.evaluateControllerPoCControlStep(ctx, scan, validationTask, finding, poc, commitSHA, image, bindings, result)
 	}
 
 	return false, result, nil
@@ -1285,9 +1448,10 @@ func (r *RepositoryScanReconciler) evaluateControllerPoCControlStep(
 	poc *security.ValidationPoC,
 	commitSHA string,
 	image string,
+	bindings pocVerifyExecutionBindings,
 	result *security.ValidationPoCVerification,
 ) (bool, *security.ValidationPoCVerification, error) {
-	controlTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhaseControl, commitSHA, image, poc.ControlCommand)
+	controlTask, problem, err := r.ensurePoCVerifyTask(ctx, scan, validationTask, finding, pocVerifyPhaseControl, commitSHA, image, poc.ControlCommand, bindings)
 	if err != nil {
 		return false, nil, err
 	}
