@@ -502,7 +502,7 @@ func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redac
 		return true
 	}
 	if isJSONIncompleteHeaderPrefixKey(decodedKey, value) {
-		return isJSONScalarValue(value)
+		return true
 	}
 	if isJSONURLOrHeaderKey(decodedKey) {
 		return false
@@ -555,11 +555,6 @@ func isJSONSensitiveHeaderKey(key string) bool {
 func isJSONEmptyOrNull(value []byte) bool {
 	trimmed := bytes.TrimSpace(value)
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte(`""`))
-}
-
-func isJSONScalarValue(value []byte) bool {
-	trimmed := bytes.TrimSpace(value)
-	return len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '['
 }
 
 func isJSONIncompleteHeaderPrefixKey(key string, value []byte) bool {

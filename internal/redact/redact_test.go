@@ -1232,6 +1232,9 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		`passphrase=violet-meadow`:                                                                    `passphrase=[REDACTED]`,
 		`passphrase is correct horse battery`:                                                         `passphrase is [REDACTED]`,
 		`{"Authorization: Bearer ":"violet-meadow-copper-kettle","status":"ok"}`:                      `{"Authorization: Bearer ":"[REDACTED]","status":"ok"}`,
+		`{"Authorization: Bearer ":["OPAQUE_CANARY_012345"],"status":"ok"}`:                           `{"Authorization: Bearer ":"[REDACTED]","status":"ok"}`,
+		`{"Authorization: Basic ":{"token":"OPAQUE_CANARY_012345"},"status":"ok"}`:                    `{"Authorization: Basic ":"[REDACTED]","status":"ok"}`,
+		`{"Cookie: sessionid=":["OPAQUE_CANARY_012345"],"status":"ok"}`:                               `{"Cookie: [REDACTED]":"[REDACTED]","status":"ok"}`,
 		`{"Authorization: Bear":"er violet-meadow-copper-kettle","status":"ok"}`:                      `{"Authorization: Bear":"[REDACTED]","status":"ok"}`,
 		`{"Proxy-Authorization: Bas":"ic opaque-basic-secret","status":"ok"}`:                         `{"Proxy-Authorization: Bas":"[REDACTED]","status":"ok"}`,
 		`{"Proxy-Authorization: Basic ":"opaque-basic-secret"}`:                                       `{"Proxy-Authorization: Basic ":"[REDACTED]"}`,
@@ -1330,6 +1333,11 @@ func TestJSONDocumentBoundedNestedStringEncoding(t *testing.T) {
 	wantShortBackticks := strings.Repeat("password = `[REDACTED]`; ", 15000)
 	if got := SensitiveText(manyShortBackticks); got != wantShortBackticks {
 		t.Fatalf("SensitiveText(manyShortBackticks) failed to redact repeated short backtick assignments linearly")
+	}
+	manyWinBackticks := strings.Repeat("password=`C:\\keys\\` ", 15000)
+	wantWinBackticks := strings.Repeat("password=`[REDACTED]` ", 15000)
+	if got := SensitiveText(manyWinBackticks); got != wantWinBackticks {
+		t.Fatalf("SensitiveText(manyWinBackticks) failed to redact repeated backtick Windows-path assignments linearly")
 	}
 }
 

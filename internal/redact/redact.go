@@ -132,7 +132,7 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 	}
 	switch rest[0] {
 	case '`':
-		end, closed := scanBacktickTemplate(rest, false)
+		end, closed := scanBacktickTemplateWithParity(s, valStart, false, parity)
 		if end > 0 && closed {
 			if end < len(rest) && isAdjacentNaturalLanguageContinuation(s, matchStart, valStart, valStart+end, parity) {
 				return valStart + end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
@@ -373,7 +373,7 @@ func hasOpenTemplateOrQuote(s string, matchStart, valStart int, head string, par
 	}
 	switch rest[0] {
 	case '`':
-		_, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
+		_, closed := scanBacktickTemplateWithParity(s, valStart, isGoRawBacktickHead(head), parity)
 		return !closed
 	case '"', '\'':
 		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentContext(s, matchStart, head), allowWindowsPathLiteralClose(s, matchStart, head), parity)
@@ -421,7 +421,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 	}
 	switch rest[0] {
 	case '`':
-		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
+		end, closed := scanBacktickTemplateWithParity(s, valStart, isGoRawBacktickHead(head), parity)
 		if end > 0 && closed {
 			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
 				return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
@@ -486,7 +486,7 @@ func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, 
 			}
 			cur = i + nextLen
 		case '`':
-			nextLen, closed := scanBacktickTemplate(rest[i:], goRaw)
+			nextLen, closed := scanBacktickTemplateWithParity(s, valStart+i, goRaw, parity)
 			if nextLen > 0 && closed {
 				cur = i + nextLen
 			} else {
@@ -797,6 +797,11 @@ type templateScanFrame struct {
 }
 
 func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
+	return scanBacktickTemplateWithParity(rest, 0, literalBackslash, nil)
+}
+
+func scanBacktickTemplateWithParity(s string, valStart int, literalBackslash bool, parity *lineQuoteParity) (int, bool) {
+	rest := s[valStart:]
 	if literalBackslash {
 		if idx := strings.IndexByte(rest[1:], '`'); idx >= 0 {
 			return idx + 2, true
@@ -806,6 +811,9 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 	var scanner backtickTemplateScanner
 	scanner.init(false)
 	scanner.allowLiteralQuoteClose = true
+	scanner.fullInput = s
+	scanner.fullOffset = valStart
+	scanner.parity = parity
 	end, closed := scanner.feed(rest)
 	if !closed {
 		return 0, false
@@ -816,6 +824,9 @@ func scanBacktickTemplate(rest string, literalBackslash bool) (int, bool) {
 type backtickTemplateScanner struct {
 	literalBackslash       bool
 	allowLiteralQuoteClose bool
+	fullInput              string
+	fullOffset             int
+	parity                 *lineQuoteParity
 	started                bool
 	seenExpr               bool
 	unsupportedExpr        bool
@@ -895,11 +906,17 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 					return i + 1, true
 				}
 				if s.allowLiteralQuoteClose && !s.seenExpr && looksLikeWindowsPathBeforeQuote(chunk[:i]) {
-					if !lastInterpChecked {
-						lastInterp = strings.LastIndex(chunk, "${")
-						lastInterpChecked = true
+					hasInterpAfter := false
+					if s.parity != nil {
+						hasInterpAfter = s.parity.hasTemplateInterpAfter(s.fullInput, s.fullOffset+i)
+					} else {
+						if !lastInterpChecked {
+							lastInterp = strings.LastIndex(chunk, "${")
+							lastInterpChecked = true
+						}
+						hasInterpAfter = lastInterp > i
 					}
-					if lastInterp <= i && isLiteralQuoteClose(chunk, 0, i, '`', false, true, nil) {
+					if !hasInterpAfter && isLiteralQuoteClose(chunk, 0, i, '`', false, true, nil) {
 						return i + 1, true
 					}
 				}
@@ -1986,7 +2003,7 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		if strings.Contains(beforeNextQuote, "${") || strings.ContainsAny(beforeNextQuote, ";\r\n") || looksLikeEmptyFollowingQuote(restAfterQuote) {
 			return false
 		}
-		return countUnescapedQuotesOnFirstLine(restAfterQuote, '`') >= 1
+		return hasBacktickOnFirstLine(restAfterQuote)
 	}
 	if windowsPath && quote == '"' {
 		if looksLikeEmptyFollowingQuoteAfterWindowsPath(restAfterQuote) {
@@ -2031,6 +2048,22 @@ func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
 	default:
 		return false
 	}
+}
+
+func hasBacktickOnFirstLine(s string) bool {
+	for i := range len(s) {
+		switch s[i] {
+		case '\r', '\n':
+			return false
+		case '`':
+			return true
+		case '/':
+			if i > 0 && i+1 < len(s) && s[i+1] == '/' && (s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == ';') {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func countUnescapedQuotesOnFirstLine(s string, quote byte) int {
@@ -2108,7 +2141,7 @@ func scanUnquotedAssignmentValue(s string, matchStart, valStart, start int, pari
 			if isEnclosedInInlineCode(s, matchStart, start+i, parity) {
 				break
 			}
-			if end, _ := scanBacktickTemplate(rest[i:], false); end > 0 {
+			if end, _ := scanBacktickTemplateWithParity(s, start+i, false, parity); end > 0 {
 				i += end
 				continue
 			}
@@ -2166,23 +2199,25 @@ type proseQuoteLineCache struct {
 }
 
 type lineQuoteParity struct {
-	ready           bool
-	cursor          int
-	lineEnd         int
-	seenDouble      int
-	seenSingle      int
-	doublePos       []int
-	singlePos       []int
-	btReady         bool
-	btLineStart     int
-	btLineEnd       int
-	btCursor        int
-	btSeen          int
-	lastBacktickSet bool
-	lastBacktick    int
-	closeDouble     lineCloseQuoteCache
-	closeSingle     lineCloseQuoteCache
-	prose           proseQuoteLineCache
+	ready                 bool
+	cursor                int
+	lineEnd               int
+	seenDouble            int
+	seenSingle            int
+	doublePos             []int
+	singlePos             []int
+	btReady               bool
+	btLineStart           int
+	btLineEnd             int
+	btCursor              int
+	btSeen                int
+	lastBacktickSet       bool
+	lastBacktick          int
+	lastTemplateInterpSet bool
+	lastTemplateInterp    int
+	closeDouble           lineCloseQuoteCache
+	closeSingle           lineCloseQuoteCache
+	prose                 proseQuoteLineCache
 }
 
 func (p *lineQuoteParity) backtickCountBefore(s string, pos int) (int, int) {
@@ -2225,6 +2260,17 @@ func (p *lineQuoteParity) hasBacktickAfter(s string, pos int) bool {
 		p.lastBacktickSet = true
 	}
 	return p.lastBacktick > pos
+}
+
+func (p *lineQuoteParity) hasTemplateInterpAfter(s string, pos int) bool {
+	if p == nil {
+		return strings.LastIndex(s, "${") > pos
+	}
+	if !p.lastTemplateInterpSet {
+		p.lastTemplateInterp = strings.LastIndex(s, "${")
+		p.lastTemplateInterpSet = true
+	}
+	return p.lastTemplateInterp > pos
 }
 
 const maxCloseQuoteLineBytes = 1 << 24
