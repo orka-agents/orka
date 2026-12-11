@@ -1652,35 +1652,28 @@ const (
 	noWaitDirectObjectModifiers = `(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long[\s-]+running|isolated|read[\s-]+only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*`
 )
 
-var noWaitDirectObjectModifierWords = map[string]struct{}{
-	"a": {}, "an": {}, "the": {}, "this": {}, "that": {}, "these": {}, "those": {},
-	"some": {}, "another": {}, "one": {}, "two": {}, "three": {}, "four": {}, "five": {},
-	"six": {}, "seven": {}, "eight": {}, "nine": {}, "ten": {}, "new": {}, "separate": {},
-	"quick": {}, "short": {}, "small": {}, "long-running": {}, "isolated": {}, "read-only": {},
-	"parallel": {}, "concurrent": {}, "dedicated": {}, "fresh": {}, "single": {}, "multiple": {},
-	"several": {},
-}
+var (
+	noWaitDirectObjectModifierWords = noWaitWordSet(
+		"a an the this that these those some another one two three four five six seven eight nine ten new separate quick short small long-running isolated read-only parallel concurrent dedicated fresh single multiple several",
+	)
+	noWaitDemonstrativeThatPrepositions = noWaitWordSet(
+		"on in for of with from to against about using via into over under by at after before during through across as like and or but",
+	)
+	noWaitDemonstrativeThatVerbs = noWaitWordSet(
+		"start launch off run create rerun re-run restart retry execute trigger check test build deploy lint scan review audit inspect verify index fix update",
+	)
+	noWaitNounLeadWords = noWaitWordSet(
+		"a an the this that these those my our your its their some any another each every one new quick full start launch run create execute trigger on in for of with from about as",
+	)
+)
 
-var noWaitDemonstrativeThatPrepositions = map[string]struct{}{
-	"on": {}, "in": {}, "for": {}, "of": {}, "with": {}, "from": {}, "to": {},
-	"against": {}, "about": {}, "using": {}, "via": {}, "into": {}, "over": {}, "under": {},
-	"by": {}, "at": {}, "after": {}, "before": {}, "during": {}, "through": {}, "across": {},
-	"as": {}, "like": {}, "and": {}, "or": {}, "but": {},
-}
-
-var noWaitDemonstrativeThatVerbs = map[string]struct{}{
-	"start": {}, "launch": {}, "off": {}, "run": {}, "create": {},
-	"rerun": {}, "re-run": {}, "restart": {}, "retry": {}, "execute": {}, "trigger": {},
-	"check": {}, "test": {}, "build": {}, "deploy": {}, "lint": {}, "scan": {},
-	"review": {}, "audit": {}, "inspect": {}, "verify": {}, "index": {}, "fix": {}, "update": {},
-}
-
-var noWaitNounLeadWords = map[string]struct{}{
-	"a": {}, "an": {}, "the": {}, "this": {}, "that": {}, "these": {}, "those": {},
-	"my": {}, "our": {}, "your": {}, "its": {}, "their": {}, "some": {}, "any": {},
-	"another": {}, "each": {}, "every": {}, "one": {}, "new": {}, "quick": {}, "full": {},
-	"start": {}, "launch": {}, "run": {}, "create": {}, "execute": {}, "trigger": {},
-	"on": {}, "in": {}, "for": {}, "of": {}, "with": {}, "from": {}, "about": {}, "as": {},
+func noWaitWordSet(words string) map[string]struct{} {
+	fields := strings.Fields(words)
+	set := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		set[field] = struct{}{}
+	}
+	return set
 }
 
 var (
