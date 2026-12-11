@@ -1724,7 +1724,7 @@ func openQuoteInSensitiveAssignmentTail(prefix string) (byte, bool) {
 		}
 		return quote, shellCtx
 	}
-	end := scanQuotedAssignmentValue(rest, 0, shellCtx, nil)
+	end := scanQuotedAssignmentValue(rest, 0, shellCtx, allowWindowsPathLiteralClose(prefix, headStart), nil)
 	if end < len(rest) {
 		return 0, shellCtx
 	}

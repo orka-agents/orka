@@ -270,6 +270,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`const password = "prefix\"; SYNTHETIC_CANARY; token="[0]; /"/.test("x");`:                                               `const password = "[REDACTED]"[0]; /"/.test("x");`,
 		`const password = "prefix\"; PRIVATE_CANARY; token=" / /"/.source.length;`:                                               `const password = "[REDACTED]" / /"/.source.length;`,
 		`{"js":"const password = \"prefix\\\"; PRIVATE_CANARY; token=\" / /\"/.source.length;"}`:                                 `{"js":"const password = \"[REDACTED]\" / /\"/.source.length;"}`,
+		`const password = "C:\\keys\"; PRIVATE_CANARY; token=" / /"/.source.length;`:                                             `const password = "[REDACTED]" / /"/.source.length;`,
+		`{"js":"const password = \"C:\\\\keys\\\"; PRIVATE_CANARY; token=\" / /\"/.source.length;"}`:                             `{"js":"const password = \"[REDACTED]\" / /\"/.source.length;"}`,
+		`const password = "C:\\keys\"; PRIVATE_CANARY; token="; const note = '"';`:                                               `const password = "[REDACTED]"; const note = '"';`,
+		`{"js":"const password = \"C:\\\\keys\\\"; PRIVATE_CANARY; token=\"; const note = '\"';"}`:                               `{"js":"const password = \"[REDACTED]\"; const note = '\"';"}`,
 		`{"js":"const password = \"prefix\\\"; SYNTHETIC_CANARY; token=\"[0]; /\"/.test(\"x\");"}`:                               `{"js":"const password = \"[REDACTED]\"[0]; /\"/.test(\"x\");"}`,
 		"const password = `${(function* () { yield\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
 		"const password = `${(() => { return /*\n*/ {} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
@@ -1285,6 +1289,10 @@ func TestJSONDocumentBoundedNestedStringEncoding(t *testing.T) {
 	gotDeep := SensitiveText(deep)
 	if !json.Valid([]byte(gotDeep)) || strings.Contains(gotDeep, "deep-secret") {
 		t.Fatalf("SensitiveText(over-deep nested JSON) leaked or produced invalid JSON")
+	}
+	manyEscapedBT := "const password = `" + strings.Repeat("\\`", 20000) + "PRIVATE_TAIL`"
+	if got := SensitiveText(manyEscapedBT); got != "const password = `[REDACTED]`" {
+		t.Fatalf("SensitiveText(manyEscapedBT) failed to redact escaped backtick template linearly")
 	}
 }
 
