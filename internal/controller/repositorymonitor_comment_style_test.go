@@ -63,7 +63,7 @@ func TestRepositoryMonitorIssueStatusCommentLayout(t *testing.T) {
 		t.Fatalf("text-only body shows an image or a raw phase:\n%s", body)
 	}
 	images := renderRepositoryMonitorIssueStatusComment(newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase), item, record, "")
-	if !strings.Contains(images, `| <img alt="Done" height="20" src="`+repositoryMonitorCommentStyleTestBase+`/badge-done.svg"> | <img alt="Next"`) {
+	if !strings.Contains(images, `| <img alt="Done" height="20" align="absmiddle" src="`+repositoryMonitorCommentStyleTestBase+`/badge-done.svg"> | <img alt="Next"`) {
 		t.Fatalf("body with images:\n%s", images)
 	}
 }
@@ -114,7 +114,7 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 		}
 	}
 	images := renderRepositoryMonitorReviewBody(newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase), monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", []repositoryMonitorReviewFinding{finding})
-	for _, want := range []string{`<img alt="Changes requested" height="20" src="` + repositoryMonitorCommentStyleTestBase + `/badge-changes-requested.svg"> · `, `- <img alt="P1" height="20" src="` + repositoryMonitorCommentStyleTestBase + `/badge-p1.svg"> **Nil map write**`} {
+	for _, want := range []string{`<img alt="Changes requested" height="20" align="absmiddle" src="` + repositoryMonitorCommentStyleTestBase + `/badge-changes-requested.svg"> · `, `- <img alt="P1" height="20" align="absmiddle" src="` + repositoryMonitorCommentStyleTestBase + `/badge-p1.svg"> **Nil map write**`} {
 		if !strings.Contains(images, want) {
 			t.Fatalf("body with images missing %q:\n%s", want, images)
 		}
@@ -197,6 +197,13 @@ func TestRepositoryMonitorInlineAndFixedNotesMatchEarlierAndCurrentFormats(t *te
 	if !repositoryMonitorAddressedNote.MatchString("✅ Addressed in `abc12345`.\n\n**P1: Bug**") || repositoryMonitorAddressedNote.MatchString("**P1: Fixed in `x`**") {
 		t.Fatal("fixed notes in the earlier format are misread")
 	}
+	unaligned := `<img alt="Fixed" height="20" src="` + repositoryMonitorCommentStyleTestBase + "/badge-fixed.svg\"> in `abc12345`.\n\n" + `<img alt="P2" height="20" src="` + repositoryMonitorCommentStyleTestBase + `/badge-p2.svg"> **Bug here**`
+	if !repositoryMonitorAddressedNote.MatchString(unaligned) {
+		t.Fatal("fixed notes with unaligned badges are misread")
+	}
+	if _, inline, _ := strings.Cut(unaligned, "\n\n"); repositoryMonitorDedupeInlineTitle.FindStringSubmatch(inline) == nil {
+		t.Fatal("inline titles with unaligned badges are misread")
+	}
 	if got := renderRepositoryMonitorInlineFinding(newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase), record, repositoryMonitorReviewFinding{Priority: "urgent", Title: "T"}); !strings.HasPrefix(got, "**URGENT: T**") {
 		t.Fatalf("inline title with an unknown priority = %q", got)
 	}
@@ -263,7 +270,7 @@ func TestRepositoryMonitorDefaultAssetsRenderImagesWithLightPanelFallback(t *tes
 	base := "https://orka-agents.github.io/orka/bot/v1"
 	want := "<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n" +
 		`<a href="https://orka-agents.github.io/orka/"><picture><source media="(prefers-color-scheme: dark)" srcset="` + base + `/panel-live-dark.svg"><img alt="Orka is working" width="760" src="` + base + `/panel-live-light.svg"></picture></a>` +
-		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| " + `<img alt="Done" height="20" src="` + base + `/badge-done.svg"> | <img alt="Working"`
+		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| " + `<img alt="Done" height="20" align="absmiddle" src="` + base + `/badge-done.svg"> | <img alt="Working"`
 	if !strings.HasPrefix(body, want) {
 		t.Fatalf("body = %s", body)
 	}

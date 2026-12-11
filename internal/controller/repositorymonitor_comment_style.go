@@ -87,7 +87,7 @@ func (a repositoryMonitorCommentArt) image(name, label string) string {
 	if a.baseURL == "" {
 		return "**" + label + "**"
 	}
-	return fmt.Sprintf(`<img alt="%s" height="20" src="%s/badge-%s.svg">`, label, a.baseURL, name)
+	return fmt.Sprintf(`<img alt="%s" height="20" align="absmiddle" src="%s/badge-%s.svg">`, label, a.baseURL, name)
 }
 
 func (a repositoryMonitorCommentArt) badge(name string) string {
