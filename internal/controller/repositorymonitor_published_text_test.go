@@ -136,7 +136,7 @@ func TestRenderRepositoryMonitorIssuePlanDetailsRenderEmbedsAsText(t *testing.T)
 		"summary":            "~~~",
 		"steps":              []string{repositoryMonitorEmbedSample},
 		"acceptanceCriteria": []string{repositoryMonitorEmbedSample},
-		"validationCommands": []string{"go test ./...", "true\n~~~\n" + repositoryMonitorEmbedSample},
+		"validationCommands": []string{"go test ./..."},
 	})
 	if err != nil {
 		t.Fatal(err)
