@@ -707,17 +707,35 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 	if !taskScopedRuntimeSessionCleanupComplete(task) {
 		return false, nil
 	}
+	hasCleanupProof := strings.TrimSpace(task.Status.Execution.RuntimeSessionUID) != "" &&
+		runtimeSessionCleanupCompleteForUID(task, acpTaskControlUID(task))
 	switch attempt.ExecutionState {
 	case store.PromptExecutionQueued, store.PromptExecutionReserved,
 		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 		if !acpTaskExecutionBeforeSubmission(task.Status.Execution.State) {
 			return false, nil
 		}
+		if task.Spec.SessionRef == nil && hasCleanupProof {
+			return true, nil
+		}
 		bound, err := promptAttemptSessionBound(attempt)
 		return err == nil && !bound, err
 	}
+	if task.Spec.SessionRef == nil && hasCleanupProof && promptAttemptPostSubmissionActive(attempt.ExecutionState) {
+		return true, nil
+	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
+}
+
+func promptAttemptPostSubmissionActive(state store.PromptExecutionState) bool {
+	switch state {
+	case store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
+		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling:
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *ACPDispatcher) handOffSettledDeletingTask(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence) error {
