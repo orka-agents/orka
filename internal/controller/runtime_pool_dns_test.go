@@ -700,3 +700,70 @@ func TestExternalRuntimePoolRetiresIsolatedWorkloadWhenClusterDNSIsEnabled(t *te
 		t.Fatalf("status = %s %q, want Draining for changed name resolution", pool.Status.Lifecycle, pool.Status.Message)
 	}
 }
+
+func TestRuntimePoolClusterDNSOptionRemovalRollsThroughDrainAndPrunesPolicy(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	r.ClusterDNS = true
+	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-removal-pod", "dns-removal-uid", "10.0.0.86", "dns-removal-boot")
+	oldRevision := oldDeployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
+	assertRuntimePoolUsesClusterDNS(t, oldDeployment.Spec.Template.Spec)
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := runtimePoolClusterDNSEgressPolicy(cfg)
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("cluster DNS egress policy with the option on: %v", err)
+	}
+
+	r.ClusterDNS = false
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-removal-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] != oldRevision {
+		t.Fatal("live template changed before the authenticated drain")
+	}
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want 1", supervisor.drainCalls)
+	}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("cluster DNS egress policy was removed while the draining Pod used it: %v", err)
+	}
+
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-removal-boot", true)
+	runtimePoolReconcile(t, r, pool)
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Delete(context.Background(), &oldPod); err != nil {
+		t.Fatalf("delete old Pod: %v", err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	deployment = runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] == oldRevision {
+		t.Fatal("cluster DNS option removal did not produce a new Pod template revision")
+	}
+	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&legacy), &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("cluster DNS egress policy lookup after the roll = %v, want NotFound", err)
+	}
+}
+
+func TestExternalRuntimePoolRetiresClusterResolvedWorkloadWhenClusterDNSIsDisabled(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.r.ClusterDNS = true
+	workspace, _ := f.serve(t)
+	assertRuntimePoolUsesClusterDNS(t, workspace.Spec.Workload.Runtime.Template.Spec)
+	f.r.ClusterDNS = false
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "true" {
+		t.Fatalf("pool annotations = %#v, want retirement requested", pool.Annotations)
+	}
+	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining {
+		t.Fatalf("status = %s %q, want Draining", pool.Status.Lifecycle, pool.Status.Message)
+	}
+}
