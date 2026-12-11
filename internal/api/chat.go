@@ -1660,7 +1660,7 @@ var (
 			`\b(?:do\s+not|don't|dont|never)\s+(?:return|reply|respond|stop|finish|exit)\s+(?:until|before)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)\b|` +
 			`\b(?:tell\s+me|let\s+me\s+know|notify\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)\b|` +
-			`\b(?:and|then)\s+(?:summarize|show(?:\s+me)?|give\s+me|return|share|print)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary)\b`,
+			`(?:^|[.!?;,]\s*|\b(?:and|then|but|please)\s+)(?:summarize|show(?:\s+me)?|give\s+me|return|share|print)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
