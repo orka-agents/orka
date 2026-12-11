@@ -11,10 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1133,6 +1135,59 @@ func TestFinishAIWorkerRun_SettlesBeforeTerminalPublication(t *testing.T) {
 			}
 			if !errors.Is(recorder.ctx.Err(), context.Canceled) {
 				t.Fatal("publication context was not released")
+			}
+		})
+	}
+}
+
+func TestFailedAIWorkerRecoversArtifactsOnlyAfterEmptyFinalReply(t *testing.T) {
+	const invoice = `{"total_cents":1000}`
+	for _, test := range []struct {
+		name      string
+		responses []*llm.CompletionResponse
+		uploads   int32
+	}{
+		{"empty after retry", []*llm.CompletionResponse{{StopReason: "stop"}, {Content: "\t", StopReason: "stop"}}, 1},
+		{"refused", []*llm.CompletionResponse{{StopReason: "refusal"}}, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("ORKA_ARTIFACTS_DIR", dir)
+			t.Setenv(workerenv.TaskName, "writer")
+			t.Setenv(workerenv.TaskNamespace, "default")
+			if err := os.WriteFile(filepath.Join(dir, "invoice.json"), []byte(invoice), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var uploads atomic.Int32
+			mux := http.NewServeMux()
+			const endpoint = "POST /internal/v1/artifacts/default/writer/invoice.json"
+			mux.HandleFunc(endpoint, func(writer http.ResponseWriter, request *http.Request) {
+				body, err := io.ReadAll(request.Body)
+				if err != nil || string(body) != invoice {
+					t.Errorf("invoice upload = %q, err = %v", body, err)
+				}
+				uploads.Add(1)
+				writer.WriteHeader(http.StatusCreated)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			t.Setenv(workerenv.ControllerURL, server.URL)
+			provider := &mockProvider{responses: test.responses}
+			_, loopErr := executeAgentLoop(t.Context(), provider, nil, "", "test-model", nil, nil, nil)
+			recorder := common.NewFakeEventRecorder()
+			err := finishAIWorkerRun(t.Context(), recorder, "writer", loopErr)
+			if err == nil || !errors.Is(err, loopErr) {
+				t.Fatalf("terminal error = %v, want original failure %v", err, loopErr)
+			}
+			wantEvents := []string{events.ExecutionEventTypeWorkerFailed}
+			if test.uploads != 0 {
+				wantEvents = append([]string{events.ExecutionEventTypeArtifactUploadCompleted}, wantEvents...)
+			}
+			if got := recorder.EventTypes(); !slices.Equal(got, wantEvents) {
+				t.Fatalf("events = %v, want %v", got, wantEvents)
+			}
+			if got := uploads.Load(); got != test.uploads {
+				t.Fatalf("uploads = %d, want %d", got, test.uploads)
 			}
 		})
 	}

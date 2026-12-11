@@ -90,6 +90,8 @@ const roleUser = "user"
 const finalAnswerRetryPrompt = "Your last response was empty. Return the final answer now using the evidence " +
 	"already gathered. Do not call tools."
 
+var errEmptyFinalResponse = errors.New("model returned an empty final response after one retry")
+
 type completionDecision int
 
 const (
@@ -1684,6 +1686,9 @@ func finishAIWorkerRun(
 		)
 	}
 	if runErr != nil {
+		if ctx.Err() == nil && errors.Is(runErr, errEmptyFinalResponse) {
+			runErr = errors.Join(runErr, uploadAIArtifacts(ctx, eventRecorder, taskName))
+		}
 		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeWorkerFailed, 0,
 			common.WithEventSeverity(events.ExecutionEventSeverityError),
 			common.WithEventTaskName(taskName),
@@ -1743,7 +1748,7 @@ func evaluateCompletionResponse(
 			return completionDecisionReturn, resp.Content, nil
 		}
 		if blankFinalRetried {
-			return completionDecisionReturn, "", fmt.Errorf("model returned an empty final response after one retry")
+			return completionDecisionReturn, "", errEmptyFinalResponse
 		}
 		return completionDecisionRetryFinal, "", nil
 	case llm.CompletionOutcomeToolCalls:
