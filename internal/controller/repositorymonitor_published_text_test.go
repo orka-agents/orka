@@ -125,7 +125,7 @@ func TestRenderRepositoryMonitorIssueStatusCommentRendersEmbedsAsText(t *testing
 	record := &store.ActionRecord{PayloadJSON: string(payload)}
 	item := &store.MonitorItem{MonitorName: "m", Number: 7, WorkflowPhase: "blocked", SkipReason: "![b](https://x.example/b.png)"}
 	for name, art := range repositoryMonitorPublishedTextArts {
-		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "")
+		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "", true)
 		requireRepositoryMonitorTextInert(t, name+" issue status comment", withoutRepositoryMonitorArtMarkup(body), "**Blocked:** !")
 	}
 }
@@ -144,7 +144,7 @@ func TestRenderRepositoryMonitorIssuePlanDetailsRenderEmbedsAsText(t *testing.T)
 	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: string(payload)}
 	item := &store.MonitorItem{MonitorName: "m", Number: 7, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}
 	for name, art := range repositoryMonitorPublishedTextArts {
-		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "")
+		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "", true)
 		requireRepositoryMonitorTextInert(t, name+" issue plan", withoutRepositoryMonitorArtMarkup(body), "1. Looks fine.", "- Looks fine.", "go test ./...")
 	}
 }

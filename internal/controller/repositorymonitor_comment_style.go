@@ -24,6 +24,7 @@ const (
 	repositoryMonitorBadgeNeedsYou  = "needs-you"
 	repositoryMonitorBadgeFailed    = "failed"
 	repositoryMonitorBadgeNext      = "next"
+	repositoryMonitorBadgeSkipped   = "skipped"
 	repositoryMonitorBadgeQueued    = "queued"
 	repositoryMonitorBadgePaused    = "paused"
 	repositoryMonitorBadgeNoChange  = "no-change"
@@ -100,6 +101,9 @@ func (a repositoryMonitorCommentArt) image(name, label string) string {
 }
 
 func (a repositoryMonitorCommentArt) badge(name string) string {
+	if name == repositoryMonitorBadgeSkipped {
+		return "**Skipped**"
+	}
 	return a.image(name, repositoryMonitorHumanize(name))
 }
 
@@ -242,9 +246,9 @@ func repositoryMonitorIssueStageFor(item *store.MonitorItem, actionKind string) 
 		return tracked("Orka is planning this issue", repositoryMonitorPanelLive, 0, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePlanReady, repositoryMonitorIssuePhasePlanned:
 		return tracked("Plan ready", repositoryMonitorPanelWaiting, 1, "")
-	case repositoryMonitorWorkActionStatusQueued, repositoryMonitorIssuePhaseImplementationQueued:
+	case repositoryMonitorWorkActionStatusQueued:
 		return tracked("Implementation queued", repositoryMonitorPanelQueued, 1, repositoryMonitorBadgeQueued)
-	case repositoryMonitorIssuePhaseImplementing:
+	case repositoryMonitorIssuePhaseImplementationQueued, repositoryMonitorIssuePhaseImplementing:
 		return tracked("Orka is implementing this issue", repositoryMonitorPanelLive, 1, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePatchReady, repositoryMonitorIssuePhaseMutationQueued, repositoryMonitorIssuePhaseMutatingToPR:
 		return tracked("Orka is opening a pull request", repositoryMonitorPanelLive, 2, repositoryMonitorBadgeWorking)
