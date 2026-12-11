@@ -1646,7 +1646,10 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 	return w.Flush()
 }
 
-const noWaitTaskNouns = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
+const (
+	noWaitTaskNouns             = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
+	noWaitDirectObjectModifiers = `(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long[\s-]+running|isolated|read[\s-]+only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*`
+)
 
 var (
 	noWaitDelegatedPromptIntroPattern = regexp.MustCompile(
@@ -1679,13 +1682,13 @@ var (
 		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
 	)
 	noWaitDirectObjectGapPattern = regexp.MustCompile(
-		`(?i)^\s+(?:as\s+)?(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long-running|isolated|read-only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*$`,
+		`(?i)(?:^\s+|\bas\s+)` + noWaitDirectObjectModifiers + `$`,
 	)
 	noWaitNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
 	)
 	noWaitMarkerNegationTailPattern = regexp.MustCompile(
-		`(?i)\b(?:not|never|no|without|avoid)\s+(?:(?:as|like)\s+)?(?:a\s+|an\s+|the\s+)?$`,
+		`(?i)\b(?:not|never|no|without|avoid)\s+(?:(?:as|like)\s+)?` + noWaitDirectObjectModifiers + `$`,
 	)
 	noWaitCoordinatedOrTailPattern = regexp.MustCompile(
 		`(?i)\bor\s+$`,
@@ -1918,7 +1921,7 @@ func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
 		if verbIdx < 0 || verbNegated[verbIdx] {
 			continue
 		}
-		markerPrefix := sentence[max(0, marker[0]-32):marker[0]]
+		markerPrefix := sentence[max(0, marker[0]-64):marker[0]]
 		if noWaitMarkerNegationTailPattern.MatchString(markerPrefix) {
 			continue
 		}
