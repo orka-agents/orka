@@ -885,6 +885,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		threshold string
+		plan      repositoryMonitorReviewPlan
 		wantAll   []string
 		forbidAll []string
 	}{
@@ -909,30 +910,56 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 			forbidAll: []string{`for P2/P3 suggestions`},
 		},
 		{
-			name:      "P2 blocking",
+			name:      "P2 blocking full review",
 			threshold: "P2",
 			wantAll: []string{
 				"blocking threshold (P2)",
 				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P2 or above`,
-				`Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines`,
+				`Do not return verdict "needs_changes" for P3 suggestions, stylistic preferences`,
 			},
-			forbidAll: []string{`for P2/P3 suggestions`, `P2/P3 findings are non-blocking`},
+			forbidAll: []string{`for P2/P3 suggestions`, `P2/P3 findings are non-blocking`, `outside changed lines`},
 		},
 		{
-			name:      "P3 blocking",
+			name:      "P2 blocking incremental review",
+			threshold: "P2",
+			plan: repositoryMonitorReviewPlan{
+				Mode:  repositoryMonitorReviewModeIncremental,
+				Base:  &store.ReviewRecord{HeadSHA: "base-sha"},
+				Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}},
+			},
+			wantAll: []string{
+				"blocking threshold (P2)",
+				`Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines`,
+			},
+		},
+		{
+			name:      "P3 blocking full review",
 			threshold: "P3",
 			wantAll: []string{
 				"blocking threshold (P3)",
 				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P3 or above`,
+				`Do not return verdict "needs_changes" for speculative concerns`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`, `for P3 suggestions`, `outside changed lines`},
+		},
+		{
+			name:      "P3 blocking incremental review",
+			threshold: "P3",
+			plan: repositoryMonitorReviewPlan{
+				Mode:  repositoryMonitorReviewModeIncremental,
+				Base:  &store.ReviewRecord{HeadSHA: "base-sha"},
+				Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}},
+			},
+			wantAll: []string{
+				"blocking threshold (P3)",
 				`Do not return verdict "needs_changes" for P2/P3 findings outside changed lines or speculative concerns`,
 			},
-			forbidAll: []string{`for P2/P3 suggestions`, `for P3 suggestions`},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			monitor := repositoryMonitorInventoryTestMonitor()
 			monitor.Spec.Review.BlockingPriority = tc.threshold
-			prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, repositoryMonitorReviewPlan{})
+			prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, tc.plan)
 			for _, want := range tc.wantAll {
 				if !strings.Contains(prompt, want) {
 					t.Fatalf("review prompt for %s missing %q", tc.name, want)

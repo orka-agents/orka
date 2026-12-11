@@ -1653,7 +1653,7 @@ var (
 		`(?i)\b(?:prompt|message|instructions?|command|script|saying|says|ask(?:ing)?\s+it\s+to|tell(?:ing)?\s+it\s+to)\s*(?::|=)?\s*$`,
 	)
 	noWaitSingleTaskNounPattern = regexp.MustCompile(
-		`(?i)^(?:` + noWaitTaskNouns + `|completion|results?|output|findings?)$`,
+		`(?i)^(?:(?:the|its|this|that)\s+)?(?:` + noWaitTaskNouns + `|completion|results?|output|findings?|exit\s+code|logs?|summary|status)$`,
 	)
 	noWaitExplicitWaitPattern = regexp.MustCompile(
 		`(?i)\bwait\s+(?:for|until)\b|` +

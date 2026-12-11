@@ -1817,6 +1817,7 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "mixed background and let me know when", msg: "Run the build in the background and let me know when it finishes.", want: false},
 		{name: "mixed background and summarize output", msg: "Run the build in the background and summarize the output when it finishes.", want: false},
 		{name: "mixed background and show exit code", msg: "Run the build in the background and show me the exit code.", want: false},
+		{name: "mixed background and quoted reporting object", msg: `Run the build in the background and report "the results".`, want: false},
 		{name: "mixed background and give me output", msg: "Start the tests in the background and give me the results.", want: false},
 		{name: "background with negated show exit code", msg: "Run the build in the background; don't show me the exit code.", want: true},
 		{name: "mixed async and explicit wait", msg: "Start lint asynchronously, wait for the build to finish, then return the lint task ID", want: false},
