@@ -257,7 +257,7 @@ func repositoryMonitorPlanLedgerFromRecord(base *store.ReviewRecord) ([]reposito
 	if err != nil {
 		return nil, err
 	}
-	if repositoryMonitorReviewRecordSecuritySensitive(base) && !slices.ContainsFunc(ledger, func(finding repositoryMonitorReviewFinding) bool { return finding.SecuritySensitive }) {
+	if repositoryMonitorReviewRecordSecuritySensitive(base) && !repositoryMonitorLedgerHasSecuritySensitiveFindingAt(ledger, base.HeadSHA) {
 		ledger = append(ledger, repositoryMonitorUnresolvedSensitiveReviewFinding(base))
 	}
 	return ledger, nil
@@ -382,6 +382,9 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 			if repositoryMonitorFindingRestrictedBySensitiveReview(ledger[i], headSHA) {
 				ledger[i].SecuritySensitive = true
 			}
+		}
+		if strings.TrimSpace(review.Verdict) != repositoryMonitorVerdictSkipped && !repositoryMonitorLedgerHasSecuritySensitiveFindingAt(ledger, headSHA) {
+			ledger = append(ledger, repositoryMonitorUnresolvedSensitiveReviewFinding(&store.ReviewRecord{ID: recordID, HeadSHA: headSHA}))
 		}
 	}
 	return ledger
@@ -703,6 +706,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorExhaustivePassPending(ctx
 		return plan.Mode == repositoryMonitorReviewModeFull, nil
 	}
 	return !strings.Contains(task.Spec.Prompt, repositoryMonitorReviewPreviousFindingsInstruction), nil
+}
+
+func repositoryMonitorLedgerHasSecuritySensitiveFindingAt(ledger []repositoryMonitorReviewFinding, headSHA string) bool {
+	return slices.ContainsFunc(ledger, func(finding repositoryMonitorReviewFinding) bool {
+		return finding.SecuritySensitive && repositoryMonitorFindingRestrictedBySensitiveReview(finding, headSHA)
+	})
 }
 
 func repositoryMonitorLedgerSecuritySensitive(ledger []repositoryMonitorReviewFinding) bool {

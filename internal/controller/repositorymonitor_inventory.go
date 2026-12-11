@@ -911,6 +911,8 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 	}
 	if followUp != "" {
 		followUp = "\n" + renderRepositoryMonitorReviewPlanLine(plan) + "\n" + followUp + "\n" + repositoryMonitorReviewPreviousFindingsInstruction + "\n"
+	} else if plan.Base != nil {
+		followUp = "\n" + renderRepositoryMonitorReviewPlanLine(plan) + "\n"
 	}
 	return fmt.Sprintf(`Review this exact pull request head for correctness, tests, security, and maintainability.
 

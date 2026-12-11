@@ -23,15 +23,19 @@ func (h *InternalHandlers) ListMemories(c fiber.Ctx) error {
 	if namespace == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "namespace is required")
 	}
-	authorizer := h.internalCallerAuthorizer()
-	if _, err := authorizer.resolveActiveTaskCaller(c, namespace); err != nil {
-		return err
-	}
 	if err := requireMemoryStore(h.memoryStore); err != nil {
 		return err
 	}
-	memories, err := listNamespaceMemories(c, h.memoryStore, namespace)
-	if err != nil {
+	authorizer := h.internalCallerAuthorizer()
+	var memories []store.Memory
+	if err := withInternalTaskData(c, h.memoryStore, "", func(context.Context) error {
+		_, err := authorizer.resolveActiveTaskCaller(c, namespace)
+		return err
+	}, func(context.Context) error {
+		var err error
+		memories, err = listNamespaceMemories(c, h.memoryStore, namespace)
+		return err
+	}); err != nil {
 		return err
 	}
 	if c.Query(tools.MemoryListPurposeParam, "") != tools.MemoryListPurposeRecall || len(memories) == 0 {

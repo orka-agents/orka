@@ -260,6 +260,18 @@ func TestInternalMemoryProposalRefusesARevokedWorker(t *testing.T) {
 	require.Empty(t, f.proposals(t))
 }
 
+func TestInternalListMemoriesRefusesARevokedWorker(t *testing.T) {
+	t.Parallel()
+	f := newWorkerMemoryFixture(t, internalCallerAuthWorkerUser("pod-a", "pod-uid"), corev1alpha1.TaskPhaseRunning)
+	status, body := f.request(t, http.MethodGet, "/internal/v1/memories/default", "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Contains(t, body, "reviewed note")
+	require.NoError(t, f.store.RevokeTaskJob(t.Context(), store.TaskJobIdentity{Namespace: "default", TaskUID: "task-uid", JobUID: "job-uid"}))
+	status, body = f.request(t, http.MethodGet, "/internal/v1/memories/default", "")
+	require.Equal(t, http.StatusForbidden, status, body)
+	require.NotContains(t, body, "reviewed note")
+}
+
 func TestInternalMemoryProposalOnlyCarriesWorkerContent(t *testing.T) {
 	t.Parallel()
 	f := newWorkerMemoryFixture(t, internalCallerAuthWorkerUser("pod-a", "pod-uid"), corev1alpha1.TaskPhaseRunning)

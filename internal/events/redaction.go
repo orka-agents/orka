@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,22 +51,68 @@ func RedactExecutionEventText(value string) string {
 }
 
 func stripExecutionEventURLQueries(value string) string {
-	value = executionEventAbsoluteURLRe.ReplaceAllStringFunc(value, stripExecutionEventURLQuery)
-	value = executionEventSchemeRelativeURLRe.ReplaceAllStringFunc(value, stripPrefixedExecutionEventURLQuery)
-	value = executionEventPathRelativeURLRe.ReplaceAllStringFunc(value, stripExecutionEventURLQuery)
-	value = executionEventSingleRelativeURLRe.ReplaceAllStringFunc(value, stripExecutionEventURLQuery)
-	return executionEventRelativeURLRe.ReplaceAllStringFunc(value, stripPrefixedExecutionEventURLQuery)
+	value = replaceExecutionEventURLs(executionEventAbsoluteURLRe, value, stripExecutionEventURLQuery)
+	value = replaceExecutionEventURLs(executionEventSchemeRelativeURLRe, value, stripPrefixedExecutionEventURLQuery)
+	value = replaceExecutionEventURLs(executionEventPathRelativeURLRe, value, stripExecutionEventURLQuery)
+	value = replaceExecutionEventURLs(executionEventSingleRelativeURLRe, value, stripExecutionEventURLQuery)
+	return replaceExecutionEventURLs(executionEventRelativeURLRe, value, stripPrefixedExecutionEventURLQuery)
 }
 
-func stripPrefixedExecutionEventURLQuery(candidate string) string {
-	if candidate == "" || strings.HasPrefix(candidate, "/") || strings.HasPrefix(candidate, "?") {
-		return stripExecutionEventURLQuery(candidate)
+func replaceExecutionEventURLs(re *regexp.Regexp, value string, strip func(candidate, before string) string) string {
+	matches := re.FindAllStringIndex(value, -1)
+	if len(matches) == 0 {
+		return value
 	}
-	return candidate[:1] + stripExecutionEventURLQuery(candidate[1:])
+	var out strings.Builder
+	last := 0
+	for _, match := range matches {
+		from := last
+		if newline := strings.LastIndexByte(value[last:match[0]], '\n'); newline >= 0 {
+			from = last + newline + 1
+		}
+		out.WriteString(value[last:match[0]])
+		out.WriteString(strip(value[match[0]:match[1]], value[from:match[0]]))
+		last = match[1]
+	}
+	out.WriteString(value[last:])
+	return out.String()
 }
 
-func stripExecutionEventURLQuery(candidate string) string {
-	trimmed := strings.TrimRight(candidate, ".,;:!?)]}_*")
+func stripPrefixedExecutionEventURLQuery(candidate, before string) string {
+	if candidate == "" || strings.HasPrefix(candidate, "/") || strings.HasPrefix(candidate, "?") {
+		return stripExecutionEventURLQuery(candidate, before)
+	}
+	return candidate[:1] + stripExecutionEventURLQueryAfter(candidate[1:], before, candidate[0])
+}
+
+func trimExecutionEventEmphasisClose(candidate, before string, follow byte) string {
+	trimmed := strings.TrimRight(candidate, "_*")
+	run := candidate[len(trimmed):]
+	if run == "" {
+		return candidate
+	}
+	opener := []byte(run)
+	slices.Reverse(opener)
+	at := strings.LastIndex(before, string(opener))
+	if at < 0 {
+		return candidate
+	}
+	next := follow
+	if at+len(opener) < len(before) {
+		next = before[at+len(opener)]
+	}
+	if strings.IndexByte(" \t\n\r\v\f", next) >= 0 {
+		return candidate
+	}
+	return strings.TrimRight(trimmed, ".,;:!?)]}")
+}
+
+func stripExecutionEventURLQuery(candidate, before string) string {
+	return stripExecutionEventURLQueryAfter(candidate, before, 0)
+}
+
+func stripExecutionEventURLQueryAfter(candidate, before string, follow byte) string {
+	trimmed := trimExecutionEventEmphasisClose(strings.TrimRight(candidate, ".,;:!?)]}"), before, follow)
 	if idx := strings.LastIndex(candidate, ExecutionEventRedactedValue); idx >= 0 && len(trimmed) < idx+len(ExecutionEventRedactedValue) {
 		trimmed = candidate[:idx+len(ExecutionEventRedactedValue)]
 	}

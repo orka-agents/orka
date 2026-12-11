@@ -1498,6 +1498,7 @@ func TestInternalListMemoriesCountsRecallsOnlyFromTaskWorkers(t *testing.T) {
 
 type slowRecallStore struct {
 	store.MemoryStore
+	store.TaskDataAccessStore
 	release <-chan struct{}
 	started chan<- struct{}
 }
@@ -1519,7 +1520,7 @@ func TestInternalListMemoriesDoesNotWaitOnASlowCount(t *testing.T) {
 	t.Cleanup(func() { tools.MemoryRecallRecordTimeout = previous })
 	release, started := make(chan struct{}), make(chan struct{}, 1)
 	app, ss := recallFixture(t, func(backing *storageclient.Client) store.MemoryStore {
-		return slowRecallStore{MemoryStore: backing, release: release, started: started}
+		return slowRecallStore{MemoryStore: backing, TaskDataAccessStore: backing, release: release, started: started}
 	}, internalCallerAuthWorkerUser("pod-a", "pod-uid"))
 	require.NoError(t, ss.CreateMemory(context.Background(), &store.Memory{ID: "mem-a", Namespace: "default", Content: "note"}))
 

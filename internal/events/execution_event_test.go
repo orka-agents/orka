@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactExecutionEventTextCoversSecrets(t *testing.T) {
@@ -200,12 +201,42 @@ func TestRedactExecutionEventTextKeepsQueryRedactedAfterEarlierMarker(t *testing
 		{
 			name:  "partially matched token before trailing underscore",
 			input: "open https://example.com/?" + "xox" + "b-0123456789-Abc_",
-			want:  "open https://example.com/?" + marker + "_",
+			want:  "open https://example.com/?" + marker,
 		},
 		{
 			name:  "partially matched fragment token before trailing underscore",
 			input: "open https://example.com/#" + "xox" + "b-0123456789-Abc_ done",
-			want:  "open https://example.com/#" + marker + "_ done",
+			want:  "open https://example.com/#" + marker + " done",
+		},
+		{
+			name:  "query value ending in underscores",
+			input: "open https://example.com/?abc___",
+			want:  "open https://example.com/?" + marker,
+		},
+		{
+			name:  "relative query value ending in underscores",
+			input: "see https://example.com/path?q=___ done",
+			want:  "see https://example.com/path?" + marker + " done",
+		},
+		{
+			name:  "query value ending in an asterisk after closed emphasis",
+			input: "**bold** then https://example.com/?tok* done",
+			want:  "**bold** then https://example.com/?" + marker + " done",
+		},
+		{
+			name:  "strong emphasis around a relative link",
+			input: "**see guide/intro?step=2**",
+			want:  "**see guide/intro?" + marker + "**",
+		},
+		{
+			name:  "underscore before a newline is not an emphasis opener",
+			input: "_\n/a?x=1_ done",
+			want:  "_\n/a?" + marker + " done",
+		},
+		{
+			name:  "underscore emphasis around a link",
+			input: "__open https://example.com/?code=abc__.",
+			want:  "__open https://example.com/?" + marker + "__.",
 		},
 		{
 			name:  "literal marker before more parameters",
@@ -532,5 +563,18 @@ func TestRedactExecutionEventTextRedactsValuesAfterALiteralMarker(t *testing.T) 
 		if got := RedactExecutionEventText(tc.input); got != tc.want {
 			t.Errorf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestRedactExecutionEventTextStaysLinearOnManyTrailingEmphasisURLs(t *testing.T) {
+	t.Parallel()
+	input := strings.Repeat(" /a*_", 80000)
+	started := time.Now()
+	redacted := RedactExecutionEventText(input)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("redacting %d bytes took %s", len(input), elapsed)
+	}
+	if !strings.Contains(redacted, "/a*_") {
+		t.Fatalf("redaction changed unmatched paths: %q", redacted[:64])
 	}
 }

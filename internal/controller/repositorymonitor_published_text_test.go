@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
@@ -182,6 +186,33 @@ func TestRepositoryMonitorExternalReplyNoteWithholdsCredentials(t *testing.T) {
 	} {
 		if got := repositoryMonitorExternalReplyNote(tc.input); strings.Contains(strings.ReplaceAll(got, "\u200b", ""), tc.secret) {
 			t.Fatalf("reply note for %q = %q, want the credential withheld", tc.input, got)
+		}
+	}
+}
+
+func TestRepositoryMonitorFindingTitleCannotOpenTheLocationCodeSpan(t *testing.T) {
+	t.Parallel()
+	renderer := goldmark.New(goldmark.WithExtensions(extension.GFM))
+	for name, finding := range map[string]repositoryMonitorReviewFinding{
+		"single backtick title":  {Priority: "P1", Title: "t`", File: "![](https://x.example/p.png)", Line: 9},
+		"escaped backtick title": {Priority: "P1", Title: "t\\`", File: "![](https://x.example/p.png)", Line: 9},
+		"double backtick title":  {Priority: "P1", Title: "t``", File: "a`b ![](https://x.example/p.png) c``d", Line: 9},
+		"backtick priority":      {Priority: "`", Title: "t", File: "![](https://x.example/p.png)", Line: 9},
+	} {
+		for label, line := range map[string]string{
+			"summary":        renderRepositoryMonitorFindingSummary(finding),
+			"already raised": renderRepositoryMonitorAlreadyRaisedFindingLine(repositoryMonitorReviewFinding{Priority: finding.Priority, Title: finding.Title, File: finding.File, Line: finding.Line, AlreadyRaised: "PRRT_1"}),
+		} {
+			var html bytes.Buffer
+			if err := renderer.Convert([]byte("- "+line+"\n"), &html); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(html.String(), "<img") {
+				t.Fatalf("%s %s renders an image:\n%s\n%s", name, label, line, html.String())
+			}
+			if !strings.Contains(html.String(), "<code>") {
+				t.Fatalf("%s %s lost its location code span:\n%s", name, label, html.String())
+			}
 		}
 	}
 }

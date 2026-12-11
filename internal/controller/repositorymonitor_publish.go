@@ -866,14 +866,18 @@ func repositoryMonitorSafeThreadURL(raw string) string {
 }
 
 func renderRepositoryMonitorFindingTitle(finding repositoryMonitorReviewFinding) string {
-	priority := sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Priority, "P?"), 16)
-	title := sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Title, "Untitled finding"), 240)
+	priority := repositoryMonitorInlineMarkdownText(sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Priority, "P?"), 16))
+	title := repositoryMonitorInlineMarkdownText(sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Title, "Untitled finding"), 240))
 	return fmt.Sprintf("%s: **%s**", priority, title)
 }
 
+func repositoryMonitorInlineMarkdownText(value string) string {
+	return strings.NewReplacer(`\`, `\\`, "`", "\\`").Replace(value)
+}
+
 func renderRepositoryMonitorFindingSummary(finding repositoryMonitorReviewFinding) string {
-	priority := sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Priority, "P?"), 16)
-	title := sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Title, "Untitled finding"), 240)
+	priority := repositoryMonitorInlineMarkdownText(sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Priority, "P?"), 16))
+	title := repositoryMonitorInlineMarkdownText(sanitizeRepositoryMonitorPublishedText(firstNonEmptyString(finding.Title, "Untitled finding"), 240))
 	location := renderRepositoryMonitorFindingLocation(finding)
 	body := sanitizeRepositoryMonitorPublishedText(finding.Body, repositoryMonitorReviewFindingMaxRunes)
 	recommendation := sanitizeRepositoryMonitorPublishedText(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes)

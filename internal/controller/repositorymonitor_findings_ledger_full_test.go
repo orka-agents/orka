@@ -396,6 +396,13 @@ func TestRepositoryMonitorReviewPromptPlanParsing(t *testing.T) {
 	if plan, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || plan.Mode != repositoryMonitorReviewModeIncremental || plan.Base != "base-1" {
 		t.Fatalf("incremental prompt plan = %+v ok=%t, want incremental on base-1", plan, ok)
 	}
+	fullPrompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, reviewContext, repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull, Base: base})
+	if plan, ok := repositoryMonitorReviewPromptPlan(fullPrompt); !ok || plan.Mode != repositoryMonitorReviewModeFull || plan.Base != "base-1" {
+		t.Fatalf("full prompt plan without carried findings = %+v ok=%t, want full on base-1", plan, ok)
+	}
+	if strings.Contains(fullPrompt, repositoryMonitorReviewPreviousFindingsInstruction) {
+		t.Fatal("full prompt without carried findings asks for previousFindings")
+	}
 	samePrompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, reviewContext, repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Base: base})
 	if plan, ok := repositoryMonitorReviewPromptPlan(samePrompt); !ok || plan.Mode != repositoryMonitorReviewModeSameHead || plan.Base != "base-1" {
 		t.Fatalf("same-head prompt plan = %+v ok=%t", plan, ok)
@@ -548,5 +555,51 @@ func TestRepositoryMonitorFullReviewAfterSensitiveSecurityStatusWithoutFindings(
 	}
 	if findings := fullReviewLedgerFindings(t, record); len(findings) != 1 || !findings[0].SecuritySensitive || findings[0].FirstReview != "sens-1" {
 		t.Fatalf("ledger = %+v, want one open sensitive placeholder", findings)
+	}
+}
+
+func TestRepositoryMonitorSensitiveReviewWithoutFindingsRecordsAnOpenPlaceholder(t *testing.T) {
+	t.Parallel()
+	f := newFullReviewLedgerFixture(t, "sensitive-current")
+	record, item, _ := f.ingest("first", "head-1", "", "", func(payload map[string]any) {
+		payload["findings"] = []map[string]any{}
+		payload["security"] = map[string]any{"status": repositoryMonitorReviewVerdictSecuritySensitive}
+	})
+	if record.Verdict != repositoryMonitorReviewVerdictSecuritySensitive || item.LastVerdict == repositoryMonitorReviewVerdictPassed {
+		t.Fatalf("security-sensitive review without findings = record %q item %q, want security_sensitive", record.Verdict, item.LastVerdict)
+	}
+	findings := fullReviewLedgerFindings(t, record)
+	if len(findings) != 1 || !findings[0].SecuritySensitive || findings[0].Status != repositoryMonitorFindingStatusOpen || findings[0].FirstReview != record.ID {
+		t.Fatalf("ledger = %+v, want one open sensitive placeholder for this review", findings)
+	}
+}
+
+func TestRepositoryMonitorSensitiveStatusAfterAnEarlierFixRecordsAnOpenPlaceholder(t *testing.T) {
+	t.Parallel()
+	f := newFullReviewLedgerFixture(t, "sensitive-after-fix")
+	f.record("sens-1", "h1", repositoryMonitorReviewVerdictSecuritySensitive, repositoryMonitorReviewVerdictSecuritySensitive,
+		`[{"priority":"P1","file":"auth.go","line":9,"title":"Token logged","body":"detail"}]`)
+	base, err := f.db.GetReviewRecord(f.ctx, "default", "sens-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := repositoryMonitorLedgerFromRecord(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixed, _, _ := f.ingest("fix-2", "h2", repositoryMonitorReviewModeIncremental, "sens-1", func(payload map[string]any) {
+		payload["findings"] = []map[string]any{}
+		payload["previousFindings"] = []map[string]any{{"id": ledger[0].ID, "status": "fixed"}}
+	})
+	flagged, item, _ := f.ingest("flag-3", "h3", repositoryMonitorReviewModeIncremental, fixed.ID, func(payload map[string]any) {
+		payload["findings"] = []map[string]any{}
+		payload["security"] = map[string]any{"status": repositoryMonitorReviewVerdictSecuritySensitive}
+	})
+	if flagged.Verdict != repositoryMonitorReviewVerdictSecuritySensitive || item.LastVerdict == repositoryMonitorReviewVerdictPassed {
+		t.Fatalf("security-sensitive status after an earlier fix = record %q item %q, want security_sensitive", flagged.Verdict, item.LastVerdict)
+	}
+	open := repositoryMonitorOpenFindings(fullReviewLedgerFindings(t, flagged))
+	if len(open) != 1 || !open[0].SecuritySensitive || open[0].FirstReview != flagged.ID {
+		t.Fatalf("open findings = %+v, want one sensitive placeholder for the flagged review", open)
 	}
 }
