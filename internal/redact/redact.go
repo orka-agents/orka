@@ -1811,17 +1811,18 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 	if countPrecedingBackslashes(rest, idx)%2 == 0 {
 		return true
 	}
+	windowsPath := looksLikeWindowsPathBeforeQuote(rest[:idx])
 	if shellCtx && quote == '"' && !looksLikeWindowsPathClose(s, valStart, idx) {
 		return false
 	}
 	afterOffset := valStart + idx + 1
 	after := s[afterOffset:]
 	if after[0] == ';' || after[0] == ',' || after[0] == '\r' || after[0] == '\n' {
-		return nextQuoteBelongsToLaterAssignment(s, afterOffset+1, quote, shellCtx, parity)
+		return nextQuoteBelongsToLaterAssignment(s, afterOffset+1, quote, shellCtx, windowsPath, parity)
 	}
 	if after[0] == '&' || after[0] == '|' {
 		trimmed := strings.TrimLeft(after, "&|")
-		return nextQuoteBelongsToLaterAssignment(s, afterOffset+len(after)-len(trimmed), quote, shellCtx, parity)
+		return nextQuoteBelongsToLaterAssignment(s, afterOffset+len(after)-len(trimmed), quote, shellCtx, windowsPath, parity)
 	}
 	if after[0] != ' ' && after[0] != '\t' {
 		return false
@@ -1830,9 +1831,9 @@ func isLiteralQuoteClose(s string, valStart, idx int, quote byte, shellCtx bool,
 	trimmedOffset := afterOffset + len(after) - len(trimmed)
 	if strings.HasPrefix(trimmed, "&&") || strings.HasPrefix(trimmed, "||") || strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "&") || strings.HasPrefix(trimmed, ";") {
 		stripped := strings.TrimLeft(trimmed, "&|;")
-		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, shellCtx, parity)
+		return nextQuoteBelongsToLaterAssignment(s, trimmedOffset+len(trimmed)-len(stripped), quote, shellCtx, windowsPath, parity)
 	}
-	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, shellCtx, parity)
+	return nextQuoteBelongsToLaterAssignment(s, trimmedOffset, quote, shellCtx, windowsPath, parity)
 }
 
 func looksLikeWindowsPathClose(s string, valStart, idx int) bool {
@@ -1875,7 +1876,7 @@ func looksLikeWindowsPathBeforeQuote(quotedPrefix string) bool {
 	return strings.HasPrefix(content, `\\`)
 }
 
-func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, shellCtx bool, parity *lineQuoteParity) bool {
+func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, shellCtx, windowsPath bool, parity *lineQuoteParity) bool {
 	after := s[afterStart:]
 	trimmed := strings.TrimLeft(after, " \t\r\n")
 	if trimmed == "" {
@@ -1895,12 +1896,12 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		return false
 	}
 	if quote == '`' {
-		if looksLikeEmptyFollowingQuote(restAfterQuote) {
+		if !windowsPath && looksLikeEmptyFollowingQuote(restAfterQuote) {
 			return false
 		}
 		return countUnescapedQuotesOnFirstLine(restAfterQuote, '`') >= 1
 	}
-	if looksLikeEmptyFollowingQuote(restAfterQuote) {
+	if !windowsPath && looksLikeEmptyFollowingQuote(restAfterQuote) {
 		return false
 	}
 	restStart := trimmedOffset + len(beforeNextQuote) + 1

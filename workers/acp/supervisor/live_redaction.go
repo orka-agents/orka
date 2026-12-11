@@ -293,6 +293,19 @@ func (r *credentialRedactor) redactText(value string) string {
 	if value == "" {
 		return value
 	}
+	if r != nil && len(r.values) > 0 {
+		if document, ok := redact.JSONDocumentWithExactValues(value, r.redactText, r.values); ok {
+			return document
+		}
+		if scalar, ok := redact.JSONStringScalar(value, r.redactText); ok {
+			if r.containedIn([]byte(scalar)) {
+				trimmed := strings.TrimSpace(scalar)
+				start := strings.Index(scalar, trimmed)
+				return scalar[:start] + `"` + executionevents.ExecutionEventRedactedValue + `"` + scalar[start+len(trimmed):]
+			}
+			return scalar
+		}
+	}
 	return executionevents.RedactExecutionEventText(r.replace(value))
 }
 

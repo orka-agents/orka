@@ -855,6 +855,17 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 		t.Fatalf("duplicate escaped key terminal result = %s, want valid redacted JSON", dupKeyGot)
 	}
 
+	nestedCred := "opaque-session-0123456789abcdef"
+	nestedRedactor := newCredentialRedactor(nestedCred)
+	nestedGot := nestedRedactor.redactTerminalResult(`{"payload":"[\"opaque-session-\",\"0123456789abcdef\"]","status":"ok"}`)
+	if !json.Valid([]byte(nestedGot)) || strings.Contains(nestedGot, "opaque-session-") || strings.Contains(nestedGot, "0123456789abcdef") {
+		t.Fatalf("nested split exact credential terminal result = %s, want both fragments redacted", nestedGot)
+	}
+	nestedScalarGot := nestedRedactor.redactTerminalResult(`{"payload":"\"[\\\"opaque-session-\\\",\\\"0123456789abcdef\\\"]\"","status":"ok"}`)
+	if !json.Valid([]byte(nestedScalarGot)) || strings.Contains(nestedScalarGot, "opaque-session-") || strings.Contains(nestedScalarGot, "0123456789abcdef") {
+		t.Fatalf("double-nested split exact credential terminal result = %s, want both fragments redacted", nestedScalarGot)
+	}
+
 	stream := newCredentialRedactor().stream()
 	out := executionevents.RedactExecutionEventText(stream.write("const password = `${(() => { switch (1) { case 1: {} /[}}}`]"))
 	out += executionevents.RedactExecutionEventText(stream.write("/.test('x'); } })()}SYNTHETIC_CASE_CANARY`;"))
