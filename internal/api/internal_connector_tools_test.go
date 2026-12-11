@@ -1015,6 +1015,31 @@ func TestExecuteConnectorToolRechecksTheToolAtTheSendBoundary(t *testing.T) {
 	}
 }
 
+type toolInvalidatingResolver struct{ client client.Client }
+
+func (r *toolInvalidatingResolver) Resolve(ctx context.Context, req outboundaccess.ResolveRequest) (outboundaccess.Resolution, error) {
+	tool := &corev1alpha1.Tool{}
+	if err := r.client.Get(ctx, client.ObjectKey{Namespace: "default", Name: req.Tool.Name}, tool); err == nil {
+		tool.Status.Conditions[0].Status = metav1.ConditionFalse
+		tool.Status.Conditions[0].Reason = corev1alpha1.ToolReasonInvalidConfiguration
+		if r.client.Status().Update(ctx, tool) != nil {
+			_ = r.client.Update(ctx, tool)
+		}
+	}
+	return outboundaccess.Resolution{Adapter: outboundaccess.AdapterConnection, CredentialHeader: "Authorization", CredentialValue: "Bearer gho_person"}, nil
+}
+
+func TestExecuteConnectorToolRechecksToolValidationAtTheSendBoundary(t *testing.T) {
+	resolver := &toolInvalidatingResolver{}
+	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
+	resolver.client = h.client
+	seedApproval(t, h.events, "ap-1", `{"q":"x"}`, true)
+	status, body := postConnectorTool(t, h.app, "gh_write", `{"arguments":{"q":"x"},"approvalId":"ap-1"}`)
+	if status != http.StatusConflict || !strings.Contains(body, "has not passed validation") {
+		t.Fatalf("status = %d %s, want a refusal before any provider request", status, body)
+	}
+}
+
 type policyWithdrawingResolver struct{ client client.Client }
 
 func (r *policyWithdrawingResolver) Resolve(ctx context.Context, req outboundaccess.ResolveRequest) (outboundaccess.Resolution, error) {
