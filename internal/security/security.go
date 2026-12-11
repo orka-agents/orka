@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -80,6 +81,61 @@ type ValidationTraceHop struct {
 	Line   int    `json:"line,omitempty"`
 	Symbol string `json:"symbol,omitempty"`
 	Note   string `json:"note,omitempty"`
+}
+
+func (h *ValidationTraceHop) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Role   string          `json:"role,omitempty"`
+		Path   string          `json:"path"`
+		Line   json.RawMessage `json:"line,omitempty"`
+		Symbol string          `json:"symbol,omitempty"`
+		Note   string          `json:"note,omitempty"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	line, err := decodeFlexibleLineNumber(raw.Line)
+	if err != nil {
+		return err
+	}
+	*h = ValidationTraceHop{
+		Role:   raw.Role,
+		Path:   raw.Path,
+		Line:   line,
+		Symbol: raw.Symbol,
+		Note:   raw.Note,
+	}
+	return nil
+}
+
+func decodeFlexibleLineNumber(data json.RawMessage) (int, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, nil
+	}
+	var number int
+	if err := json.Unmarshal(trimmed, &number); err == nil {
+		return number, nil
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return 0, nil
+		}
+		if parsed, convErr := strconv.Atoi(text); convErr == nil {
+			return parsed, nil
+		}
+		if head, _, hasRange := strings.Cut(text, "-"); hasRange {
+			if parsed, convErr := strconv.Atoi(strings.TrimSpace(head)); convErr == nil {
+				return parsed, nil
+			}
+		}
+		return 0, fmt.Errorf("invalid line number %q", text)
+	}
+	return 0, fmt.Errorf("line must be an integer")
 }
 
 type ValidationAttackTrace struct {
@@ -611,6 +667,16 @@ func AutoValidationTaskName(repositoryScanName, findingID, scanRunID string) str
 	)
 }
 
+func AutoValidationRetryTaskName(repositoryScanName, findingID, scanRunID string, attempt int) string {
+	return boundedTaskName(
+		sanitizeName(repositoryScanName),
+		"auto-validation",
+		sanitizeName(findingID),
+		sanitizeName(scanRunID),
+		fmt.Sprintf("retry-%d", attempt),
+	)
+}
+
 func PatchTaskName(repositoryScanName, findingID, scanRunID string) string {
 	return boundedTaskName(
 		sanitizeName(repositoryScanName),
@@ -1026,7 +1092,7 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 		fmt.Fprintf(&prompt, "CONTROLLER DEFENSIVE REGRESSION VERIFICATION IS ENABLED (allowed harnesses: %s). When status=validated and the defect can be deterministically checked on the read-only pinned commit, include validation.poc even if the language toolchain is not installed in your agent environment — Orka will replay validation.poc as a defensive regression check in an isolated egress-denied verification container with the repository toolchain and offline dependencies pre-provisioned.\n", strings.Join(allowed, ", "))
 		prompt.WriteString("Schema for validation.poc: {\"harness\": \"go-test|pytest|cargo-test|sh\", \"command\": \"<exits non-zero when the unpatched defect is present>\", \"control_command\": \"<exits 0 on the benign control case>\", \"expected_exit_code\": 1}.\n")
 		fmt.Fprintf(&prompt, "Size limit: validation.poc.command and validation.poc.control_command are each at most %d bytes; a longer command makes the whole validation result invalid. Keep any inline harness minimal, and prefer invoking an existing binary, package, or test over embedding a large source file.\n", maxPoCCommandBytes)
-		prompt.WriteString("Replay rules: the container mounts the repository read-only at /workspace with /tmp writable and no outbound network. Offline dependency caches are pre-configured via environment variables (such as GOPROXY, GOMODCACHE, CARGO_HOME, PIP_FIND_LINKS) — do NOT override or unset them (for example, never set GOPROXY=off or overwrite CARGO_HOME). Your validation.poc MUST execute real repository code (for example compiling/running a Go or Rust program/test, or invoking the CLI/library) to observe the defective runtime behavior — NEVER submit a static source-text grep/awk/sed/regex check over source files (static text checks prove nothing beyond source review and are invalid). For sh (preferred when no existing failing test covers the defect on the pinned commit), write a self-contained single-command defensive regression check (for example writing a minimal temporary Go/Rust/Python harness or test under /tmp or running the compiled binary/package against a synthetic fixture) that exits non-zero when the defect triggers at runtime, and ALWAYS include control_command that runs the equivalent benign input through the same code path and exits 0. For go-test, pytest, and cargo-test, command must invoke the test runner directly with no shell operators and include at least one of control_command or expected_exit_code (1-124; pytest requires 1 if set; cargo-test requires 101 if set).\n")
+		prompt.WriteString("Replay rules: the container mounts the repository read-only at /workspace with /tmp writable and no outbound network. Offline dependency caches are pre-configured via environment variables (such as GOPROXY, GOMODCACHE, CARGO_HOME, PIP_FIND_LINKS) — do NOT override or unset them (for example, never set GOPROXY=off or overwrite CARGO_HOME). Your validation.poc MUST execute real repository code (for example compiling/running a Go or Rust program/test, or invoking the CLI/library) to observe the defective runtime behavior — NEVER submit a static source-text grep/awk/sed/regex check over source files (static text checks prove nothing beyond source review and are invalid). For sh (preferred when no existing failing test covers the defect on the pinned commit, and REQUIRED for any command that uses sh -c, heredocs, temp files under /tmp, or shell operators), write a self-contained single-command defensive regression check (for example writing a minimal temporary Go/Rust/Python harness or test under /tmp or running the compiled binary/package against a synthetic fixture) that exits non-zero when the defect triggers at runtime, and ALWAYS include control_command that runs the equivalent benign input through the same code path and exits 0. For go-test, pytest, and cargo-test, command must invoke the test runner directly (for example `go test ./pkg/... -run TestX`) with no shell operators, heredocs, or `sh -c` wrapper, and include at least one of control_command or expected_exit_code (1-124; pytest requires 1 if set; cargo-test requires 101 if set).\n")
 		if scan.Spec.PoCExecution.SandboxWorkspaceClassRef != nil && strings.TrimSpace(scan.Spec.PoCExecution.SandboxWorkspaceClassRef.Name) != "" {
 			prompt.WriteString("An isolated sandbox execution workspace is attached; inspect the read-only checkout and return a minimal reproducer in validation.poc for clean controller replay.\n")
 		}

@@ -894,4 +894,35 @@ func TestParseValidationResultStructuredAttackTraceEndpointsAndCounterevidence(t
 			t.Fatalf("ParseValidationResult(%s) error = %v, want %q", tc.name, err, tc.wantErr)
 		}
 	}
+
+	refutedJSON := strings.Replace(baseJSON, `"status":"validated"`, `"status":"refuted"`, 1)
+	refutedJSON = strings.Replace(refutedJSON, `"line":18`, `"line":"18"`, 1)
+	refutedJSON = strings.Replace(refutedJSON, `"line":42`, `"line":"42-48"`, 1)
+	refutedGot, err := ParseValidationResult([]byte(refutedJSON), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(refuted + stringified hop lines) error = %v", err)
+	}
+	if refutedGot.Status != "failed" {
+		t.Fatalf("refutedGot.Status = %q, want failed", refutedGot.Status)
+	}
+	if refutedGot.AttackTrace == nil || len(refutedGot.AttackTrace.Hops) != 2 ||
+		refutedGot.AttackTrace.Hops[0].Line != 18 || refutedGot.AttackTrace.Hops[1].Line != 42 {
+		t.Fatalf("refutedGot.AttackTrace = %#v, want parsed lines 18 and 42", refutedGot.AttackTrace)
+	}
+	longPoC := &ValidationPoC{
+		Harness:        PoCHarnessShell,
+		Command:        "sh -c '" + strings.Repeat("a", 5000) + "'",
+		ControlCommand: "sh -c 'true'",
+	}
+	if err := ValidateValidationPoC(longPoC); err != nil {
+		t.Fatalf("ValidateValidationPoC(5000-byte command) error = %v, want nil under %d-byte limit", err, maxPoCCommandBytes)
+	}
+	tooLongPoC := &ValidationPoC{
+		Harness:        PoCHarnessShell,
+		Command:        "sh -c '" + strings.Repeat("a", maxPoCCommandBytes+1) + "'",
+		ControlCommand: "sh -c 'true'",
+	}
+	if err := ValidateValidationPoC(tooLongPoC); err == nil {
+		t.Fatalf("ValidateValidationPoC(>%d bytes) error = nil, want size limit error", maxPoCCommandBytes)
+	}
 }

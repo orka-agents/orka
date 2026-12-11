@@ -441,11 +441,20 @@ func ParseValidationResult(data []byte, expected ValidationResultExpectation) (*
 	if strings.TrimSpace(result.FindingID) != findingID || strings.TrimSpace(result.Validation.FindingID) != findingID {
 		return nil, fmt.Errorf("security validation result findingId does not match task finding")
 	}
+	result.Validation.Status = normalizeValidationStatus(result.Validation.Status)
 	result.Validation.Evidence = usableValidationEvidence(result.Validation.Evidence, expected.Finding.Evidence)
 	if err := validateValidationArtifact(result.Validation, expected.Finding); err != nil {
 		return nil, err
 	}
 	return &result.Validation, nil
+}
+
+func normalizeValidationStatus(status string) string {
+	normalized := strings.ToLower(strings.TrimSpace(status))
+	if normalized == "refuted" {
+		return validationStatusFailed
+	}
+	return normalized
 }
 
 func decodeStrictResult(data []byte, maxBytes int, target any) error {
@@ -912,7 +921,7 @@ const (
 	PoCHarnessCargoTest = "cargo-test"
 	PoCHarnessShell     = "sh"
 
-	maxPoCCommandBytes = 4096
+	maxPoCCommandBytes = 8192
 )
 
 func ValidPoCHarness(harness string) bool {
