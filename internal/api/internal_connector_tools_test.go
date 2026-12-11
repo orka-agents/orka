@@ -1167,3 +1167,18 @@ func TestLoadConnectorBackedToolRefusesToolWithoutCurrentValidation(t *testing.T
 		t.Fatalf("loadConnectorBackedTool() error = %v, want 409", err)
 	}
 }
+
+func TestConnectorToolStillReadyRefusesADifferentGeneration(t *testing.T) {
+	checked := connectorTestTool("gh_search", corev1alpha1.AgentRuntimeBrokeredToolClassRead, "github-conn")
+	checked.Generation = 1
+	live := checked.DeepCopy()
+	live.Generation = 2
+	live.Status.Conditions[0].ObservedGeneration = 2
+	reader := fake.NewClientBuilder().WithScheme(internalCallerAuthScheme(t)).WithObjects(live).Build()
+
+	err := connectorToolStillReady(context.Background(), reader, checked)
+	var fiberErr *fiber.Error
+	if !errors.As(err, &fiberErr) || fiberErr.Code != fiber.StatusConflict {
+		t.Fatalf("connectorToolStillReady() error = %v, want 409 for a changed Tool", err)
+	}
+}

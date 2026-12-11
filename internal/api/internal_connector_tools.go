@@ -411,6 +411,9 @@ func connectorToolStillReady(ctx context.Context, reader client.Reader, checked 
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(checked), live); err != nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "the tool could not be re-read before sending; retry")
 	}
+	if live.UID != checked.UID || live.Generation != checked.Generation || live.DeletionTimestamp != nil {
+		return fiber.NewError(fiber.StatusConflict, "tool configuration changed since dispatch; re-dispatch the task")
+	}
 	if workerexecutor.CheckToolReady(live) != nil {
 		return fiber.NewError(fiber.StatusConflict, "tool has not passed validation for its current generation")
 	}

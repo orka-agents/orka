@@ -8,15 +8,23 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	workerexecutor "github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workerenv"
 )
@@ -59,8 +67,8 @@ func TestJobBuilderControlsPrivateToolEndpointAllowance(t *testing.T) {
 
 	denied := job()
 	(&JobBuilder{}).addTransactionTokenSecret(denied, nil)
-	if got, ok := value(denied); !ok || got != "false" {
-		t.Fatalf("allowance env = %q, want an explicit false that shadows any envFrom source", got)
+	if got, ok := value(denied); ok {
+		t.Fatalf("allowance env = %q, want it removed when the controller does not allow private endpoints", got)
 	}
 	allowed := job()
 	allowed.Spec.Template.Spec.Containers[0].Env = nil
@@ -69,8 +77,8 @@ func TestJobBuilderControlsPrivateToolEndpointAllowance(t *testing.T) {
 		t.Fatalf("allowance env = %q, want true", got)
 	}
 	stripConfinedTaskOutboundEnv(allowed, true)
-	if got, ok := value(allowed); !ok || got != "false" {
-		t.Fatalf("allowance env = %q, want false for a confined task", got)
+	if got, ok := value(allowed); ok {
+		t.Fatalf("allowance env = %q, want it removed for a confined task", got)
 	}
 }
 
@@ -105,7 +113,67 @@ func TestJobBuilderShadowsAgentSecretPrivateToolEndpointAllowance(t *testing.T) 
 			values = append(values, env.Value)
 		}
 	}
-	if len(values) != 1 || values[0] != "false" {
-		t.Fatalf("allowance env values = %q, want exactly one explicit false", values)
+	if len(values) != 1 || values[0] != "" {
+		t.Fatalf("allowance env values = %q, want exactly one empty literal that shadows the Agent Secret", values)
+	}
+}
+
+func TestRegistryACPMCPToolExecutorRechecksToolValidationWhenTheCallRuns(t *testing.T) {
+	request, _ := testMCPBrokerRequest(t, harnessv2.MCPToolEffectConsequential)
+	request.Call.ToolName = "custom_tool"
+	request.Call.Arguments = json.RawMessage(`{"value":"x"}`)
+	request.Metadata.OperationID = "mcp-custom-operation"
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(acpMCPTestOKBody))
+	}))
+	t.Cleanup(upstream.Close)
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: "custom_tool", Namespace: request.Namespace},
+		Spec: corev1alpha1.ToolSpec{
+			Description: "custom write", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassWrite,
+			Parameters: &apiextensionsJSONForMCPTest,
+			HTTP:       &corev1alpha1.HTTPExecution{URL: upstream.URL, Method: http.MethodPost},
+		},
+		Status: validatedToolStatus(0),
+	}
+	descriptor, err := customACPMCPToolDescriptor(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+		Name: acpDispatcherTestTaskName, Namespace: request.Namespace, UID: acpDispatcherTaskUID,
+	}}
+	ctx := withACPMCPAuthenticatedTask(context.Background(), ACPMCPAuthenticatedTask{
+		Name: task.Name, Namespace: task.Namespace, UID: string(task.UID),
+	})
+	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tool, task).WithStatusSubresource(&corev1alpha1.Tool{}).Build()
+	executor := RegistryACPMCPToolExecutor{Reader: reader, KubeClient: k8sfake.NewSimpleClientset(), HTTPClient: upstream.Client()}
+
+	call, err := executor.prepareACPMCPTool(ctx, request, descriptor)
+	if err != nil {
+		t.Fatalf("prepareACPMCPTool() error = %v", err)
+	}
+	live := &corev1alpha1.Tool{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(tool), live); err != nil {
+		t.Fatal(err)
+	}
+	live.Status.Conditions[0].Status = metav1.ConditionFalse
+	live.Status.Conditions[0].Reason = corev1alpha1.ToolReasonInvalidConfiguration
+	if err := reader.Status().Update(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := call(ctx); err == nil {
+		t.Fatal("prepared call ran a Tool that no longer passes validation")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("upstream received %d requests, want 0", calls.Load())
 	}
 }

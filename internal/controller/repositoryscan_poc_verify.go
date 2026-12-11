@@ -517,8 +517,6 @@ func pocWorkerTaskMetaEnvAllowed(envVar corev1.EnvVar, task *corev1alpha1.Task) 
 			envVar.Value == task.Annotations[labels.AnnotationTraceState]
 	case workerenv.TransactionCredentialAuthorizationEnforced:
 		return envVar.Value == "false" || (task.Spec.Transaction != nil && envVar.Value == repositoryMonitorValidationNetworkGateReady)
-	case workerenv.AllowPrivateToolEndpoints:
-		return envVar.Value == strconv.FormatBool(false)
 	default:
 		return false
 	}
