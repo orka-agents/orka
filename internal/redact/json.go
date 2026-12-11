@@ -1429,6 +1429,9 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 		if spanEnd, ok := extendOpenEscapedQuoteSpan(leaves, runStart, idx, end, stopMask); ok {
 			return runStart, spanEnd
 		}
+		if spanEnd, ok := extendOpenNonShellQuoteSpan(leaves, runStart, idx, end, stopMask); ok {
+			return runStart, spanEnd
+		}
 	}
 	state := openWordScanState{}
 	if openWord {
@@ -1519,18 +1522,29 @@ func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int,
 	spanEnd := firstValIdx
 	state := openWordScanState{shellSingleQuote: shellCtx}
 	started := false
+	closeOffset := -1
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		if leaf == "" {
 			spanEnd++
 			continue
 		}
+		leadTrim := 0
 		if !started {
 			started = true
 			if valOffset > 0 {
+				leadTrim = valOffset
 				leaf = leaf[valOffset:]
 			} else {
-				leaf = strings.TrimLeft(leaf, " \t")
+				trimmed := strings.TrimLeft(leaf, " \t")
+				leadTrim = len(leaf) - len(trimmed)
+				leaf = trimmed
+			}
+			if !shellCtx && len(leaf) > 0 && (leaf[0] == '"' || leaf[0] == '\'') {
+				closeOffset = findQuoteCloseInLeaf(leaf[1:], leaf[0], false)
+				if closeOffset >= 0 {
+					closeOffset += leadTrim + 2
+				}
 			}
 			include, nextState, done := advanceOpenWordLeaf(leaf, state)
 			if include {
@@ -1545,6 +1559,12 @@ func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int,
 		if !shellCtx && state.quote == 0 {
 			break
 		}
+		if !shellCtx && (state.quote == '"' || state.quote == '\'') {
+			closeOffset = findQuoteCloseInLeaf(leaf, state.quote, state.escape == openWordEscapeBackslash)
+			if closeOffset >= 0 {
+				closeOffset++
+			}
+		}
 		include, nextState, done := advanceOpenWordLeaf(leaf, state)
 		if include {
 			spanEnd++
@@ -1554,12 +1574,42 @@ func extendQuotedHeadValueSpan(leaves []string, firstValIdx, valOffset, end int,
 			break
 		}
 	}
-	if !shellCtx && spanEnd > firstValIdx && spanEnd < end {
-		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, isGoRawBacktickHead(prefix), hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
+	if !shellCtx && spanEnd > firstValIdx && closeOffset >= 0 {
+		return extendNonShellQuoteConcatAfterClose(leaves, spanEnd, closeOffset, end, isGoRawBacktickHead(prefix), stopMask)
+	}
+	return spanEnd
+}
+
+func extendNonShellQuoteConcatAfterClose(leaves []string, spanEnd, closeOffset, end int, goRaw bool, stopMask map[int]bool) int {
+	if closeOffset < len(leaves[spanEnd-1]) {
+		if concatEnd := extendConcatenatedQuotedTailFromOffset(leaves, spanEnd-1, closeOffset, end, goRaw, stopMask); concatEnd > spanEnd {
+			return concatEnd
+		}
+		return spanEnd
+	}
+	if spanEnd < end && !stopMask[spanEnd] {
+		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, goRaw, hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
 			return concatEnd
 		}
 	}
 	return spanEnd
+}
+
+func findQuoteCloseInLeaf(leaf string, quote byte, escaped bool) int {
+	for i := range len(leaf) {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if leaf[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if leaf[i] == quote {
+			return i
+		}
+	}
+	return -1
 }
 
 func extendContinuationTail(leaves []string, idx, end int, openHeader, openURL, openWord bool, state openWordScanState, stopMask, nonExactMask map[int]bool) int {
@@ -2037,12 +2087,61 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 		if spanEnd, ok := extendOpenEscapedQuoteSpan(leaves, idx, idx, end, stopMask); ok {
 			return spanEnd
 		}
+		if spanEnd, ok := extendOpenNonShellQuoteSpan(leaves, idx, idx, end, stopMask); ok {
+			return spanEnd
+		}
 	}
 	state := openWordScanState{}
 	if openWord {
 		state = openWordStateForTail(leaves[idx], leaves[idx])
 	}
 	return extendContinuationTail(leaves, idx, end, openHeader, openURL, openWord, state, stopMask, nonExactMask)
+}
+
+func extendOpenNonShellQuoteSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {
+	prefix := strings.Join(leaves[runStart:idx+1], "")
+	headStart, head, rest, ok := openSensitiveAssignmentTailPos(prefix)
+	if !ok || rest == "" || (rest[0] != '"' && rest[0] != '\'') {
+		return 0, false
+	}
+	if isShellAssignmentContext(prefix, headStart, head) {
+		return 0, false
+	}
+	quote, _ := openQuoteInSensitiveAssignmentTail(prefix)
+	if quote != '"' && quote != '\'' {
+		return 0, false
+	}
+	escaped := hasTrailingOddBackslashes(leaves[idx])
+	goRaw := isGoRawBacktickHead(head)
+	spanEnd := idx + 1
+	closed := false
+	endInLeaf := 0
+	for spanEnd < end && !stopMask[spanEnd] {
+		leaf := leaves[spanEnd]
+		for i := range len(leaf) {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if leaf[i] == '\\' {
+				escaped = true
+				continue
+			}
+			if leaf[i] == quote {
+				closed = true
+				endInLeaf = i + 1
+				break
+			}
+		}
+		spanEnd++
+		if closed {
+			break
+		}
+	}
+	if closed && spanEnd > idx+1 {
+		return extendNonShellQuoteConcatAfterClose(leaves, spanEnd, endInLeaf, end, goRaw, stopMask), true
+	}
+	return spanEnd, true
 }
 
 func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {

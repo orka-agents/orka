@@ -631,19 +631,32 @@ func hasAdjacentShellWordSuffix(s string, matchStart, afterPos int, parity *line
 }
 
 func hasAssignmentAheadInWord(after string) bool {
-	if len(after) == 0 {
+	if len(after) == 0 || after[0] == ' ' || after[0] == '\t' || after[0] == '\r' || after[0] == '\n' || after[0] == ';' {
 		return false
 	}
-	end := len(after)
-	if idx := strings.IndexAny(after, "\r\n;"); idx >= 0 {
-		end = idx
+	wordEnd := 0
+	for wordEnd < len(after) {
+		c := after[wordEnd]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';' {
+			break
+		}
+		wordEnd++
 	}
-	line := after[:end]
-	loc := sensitiveAssignmentHeadRe.FindStringIndex(line)
-	if loc == nil {
-		return false
+	limit := wordEnd
+	for limit < len(after) && (after[limit] == ' ' || after[limit] == '\t') {
+		limit++
 	}
-	return !strings.ContainsAny(line[:loc[0]], " \t")
+	if limit < len(after) {
+		switch after[limit] {
+		case '=', ':':
+			limit++
+			if limit < len(after) && (after[limit] == '=' || after[limit] == '>') {
+				limit++
+			}
+		}
+	}
+	loc := sensitiveAssignmentHeadRe.FindStringIndex(after[:limit])
+	return loc != nil && loc[0] < wordEnd
 }
 
 func isEnclosedInInlineCode(s string, matchStart, backtickPos int, parity *lineQuoteParity) bool {

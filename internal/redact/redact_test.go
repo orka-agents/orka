@@ -1239,11 +1239,16 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		t.Fatalf("JSONDocument(incomplete Authorization header key) = %s, want redacted value", eventGot)
 	}
 	splitEscapedConcatCases := map[string][]string{
-		"beforePlus":       {`const token = \"prefix\" `, `+ \"PRIVATE_ESC_CONCAT\";`},
-		"afterPlus":        {`const token = \"prefix\" + `, `\"PRIVATE_ESC_CONCAT\";`},
-		"splitBackslash":   {`const token = \"prefix\" + \`, `"PRIVATE_ESC_CONCAT\";`},
-		"splitOpenEscaped": {`const token = \"pre`, `fix\" + \"PRIVATE_ESC_CONCAT\";`},
-		"splitRedacted":    {`const token = \"[REDACTED]\"`, `+ \"PRIVATE_ESC_CONCAT\";`},
+		"beforePlus":           {`const token = \"prefix\" `, `+ \"PRIVATE_ESC_CONCAT\";`},
+		"afterPlus":            {`const token = \"prefix\" + `, `\"PRIVATE_ESC_CONCAT\";`},
+		"splitBackslash":       {`const token = \"prefix\" + \`, `"PRIVATE_ESC_CONCAT\";`},
+		"splitOpenEscaped":     {`const token = \"pre`, `fix\" + \"PRIVATE_ESC_CONCAT\";`},
+		"splitRedacted":        {`const token = \"[REDACTED]\"`, `+ \"PRIVATE_ESC_CONCAT\";`},
+		"splitQuoteThenPlus":   {`password := "a`, `b"`, ` + "PRIVATE_ESC_CONCAT";`},
+		"splitQuotePlusSame":   {`password := "a`, `b" + `, `"PRIVATE_ESC_CONCAT";`},
+		"splitHeadQuotePlus":   {`password := `, `"a`, `b"`, ` + "PRIVATE_ESC_CONCAT";`},
+		"splitHeadQuoteSamePl": {`password := `, `"a`, `b" + `, `"PRIVATE_ESC_CONCAT";`},
+		"splitSingleThenPlus":  {`const password = 'a`, `b'`, ` + 'PRIVATE_ESC_CONCAT';`},
 	}
 	for name, parts := range splitEscapedConcatCases {
 		raw, err := json.Marshal(parts)
@@ -1294,6 +1299,11 @@ func TestJSONDocumentBoundedNestedStringEncoding(t *testing.T) {
 	manyEscapedBT := "const password = `" + strings.Repeat("\\`", 20000) + "PRIVATE_TAIL`"
 	if got := SensitiveText(manyEscapedBT); got != "const password = `[REDACTED]`" {
 		t.Fatalf("SensitiveText(manyEscapedBT) failed to redact escaped backtick template linearly")
+	}
+	manyRepeatedQuoted := strings.Repeat("password is 'tiny', ", 15000)
+	wantRepeatedQuoted := strings.Repeat("password is '[REDACTED]', ", 15000)
+	if got := SensitiveText(manyRepeatedQuoted); got != wantRepeatedQuoted {
+		t.Fatalf("SensitiveText(manyRepeatedQuoted) failed to redact repeated quoted values linearly")
 	}
 }
 
