@@ -91,6 +91,7 @@ type RepositoryMonitorReconciler struct {
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
+	CommentAssetBaseURL       string
 	EnforceNamespaceIsolation bool
 	BranchRebaser             RepositoryMonitorBranchRebaser
 

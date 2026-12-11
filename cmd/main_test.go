@@ -936,3 +936,14 @@ func TestValidateAgentIdentityProvenance(t *testing.T) {
 		t.Fatalf("no issuer needs no provenance admission: %v", err)
 	}
 }
+
+func TestEnvLookupDefaultKeepsAnExplicitEmptyValue(t *testing.T) {
+	const name = "ORKA_TEST_ENV_LOOKUP_DEFAULT"
+	if got := envLookupDefault(name, "fallback"); got != "fallback" {
+		t.Fatalf("unset = %q, want the fallback", got)
+	}
+	t.Setenv(name, "")
+	if got := envLookupDefault(name, "fallback"); got != "" {
+		t.Fatalf("explicitly empty = %q, want empty", got)
+	}
+}

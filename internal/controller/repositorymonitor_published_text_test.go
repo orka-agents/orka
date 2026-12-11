@@ -16,6 +16,18 @@ import (
 
 var repositoryMonitorActiveEmbedPattern = regexp.MustCompile(`(?im)!\[|<(img|picture|source|a|video|audio|iframe)\b|\]\(|\]\[|^\s{0,3}\[[^\]]+\]:|<https?:|https?://|www\.`)
 
+var repositoryMonitorDefaultArtMarkup = regexp.MustCompile(`<img alt="[A-Za-z0-9 ]+" height="20" align="absmiddle" src="https://orka-agents\.github\.io/orka/bot/v1/badge-[a-z0-9-]+\.svg">|` +
+	`<a href="https://orka-agents\.github\.io/orka/"><picture><source media="\(prefers-color-scheme: dark\)" srcset="https://orka-agents\.github\.io/orka/bot/v1/panel-[a-z-]+-dark\.svg"><img alt="[A-Za-z ]+" width="760" src="https://orka-agents\.github\.io/orka/bot/v1/panel-[a-z-]+-light\.svg"></picture></a>`)
+
+var repositoryMonitorPublishedTextArts = map[string]repositoryMonitorCommentArt{
+	"text labels":    {},
+	"default images": newRepositoryMonitorCommentArt(RepositoryMonitorDefaultCommentAssetBaseURL),
+}
+
+func withoutRepositoryMonitorArtMarkup(rendered string) string {
+	return repositoryMonitorDefaultArtMarkup.ReplaceAllString(rendered, "")
+}
+
 const repositoryMonitorEmbedSample = "Looks fine. ![s](https://x.example/p.png?d=abc)\n" +
 	"![s][r]\n\n[r]: https://x.example/p.png\n" +
 	`<img src="https://x.example/p.png">` + "\n" +
@@ -55,10 +67,12 @@ func TestRenderRepositoryMonitorReviewBodyRendersEmbedsAsText(t *testing.T) {
 		Summary: repositoryMonitorEmbedSample, FindingsJSON: string(encoded),
 		ValidationStatus: "passed ![s](https://x.example/s.png)", ValidationImage: "<https://x.example/image>",
 	}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", findings)
-	requireRepositoryMonitorTextInert(t, "review body", body, "`internal/a.go:4`", "outside ", "img src=")
-	if !strings.Contains(body, "<!-- orka:") {
-		t.Fatalf("review body lost its marker:\n%s", body)
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := renderRepositoryMonitorReviewBody(art, monitor, item, task, record, "publish-1", findings)
+		requireRepositoryMonitorTextInert(t, name+" review body", withoutRepositoryMonitorArtMarkup(body), "`internal/a.go:4`", "outside ", "img src=")
+		if !strings.Contains(body, "<!-- orka:") {
+			t.Fatalf("%s review body lost its marker:\n%s", name, body)
+		}
 	}
 }
 
@@ -66,12 +80,14 @@ func TestRenderRepositoryMonitorInlineFindingRendersEmbedsAsText(t *testing.T) {
 	t.Parallel()
 	record := &store.ReviewRecord{ID: "review-1"}
 	finding := repositoryMonitorReviewFinding{ID: "f1", Priority: "P1", Title: "![t](https://x.example/t.png)", Body: repositoryMonitorEmbedSample, Recommendation: repositoryMonitorEmbedSample}
-	body := renderRepositoryMonitorInlineFinding(record, finding)
 	marker := "<!-- orka:repo-monitor-inline review=review-1 finding=f1 -->"
-	if !strings.HasSuffix(body, marker) {
-		t.Fatalf("inline comment lost its marker:\n%s", body)
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := renderRepositoryMonitorInlineFinding(art, record, finding)
+		if !strings.HasSuffix(body, marker) {
+			t.Fatalf("%s inline comment lost its marker:\n%s", name, body)
+		}
+		requireRepositoryMonitorTextInert(t, name+" inline comment", withoutRepositoryMonitorArtMarkup(strings.TrimSuffix(body, marker)), "**Suggested fix:**")
 	}
-	requireRepositoryMonitorTextInert(t, "inline comment", strings.TrimSuffix(body, marker), "Recommendation: ")
 }
 
 func TestRenderRepositoryMonitorInlineFindingKeepsMarkerWhenTruncated(t *testing.T) {
@@ -79,9 +95,11 @@ func TestRenderRepositoryMonitorInlineFindingKeepsMarkerWhenTruncated(t *testing
 	record := &store.ReviewRecord{ID: "review-1"}
 	long := strings.Repeat("![", repositoryMonitorReviewFindingMaxRunes)
 	finding := repositoryMonitorReviewFinding{ID: "f1", Priority: "P1", Title: long, Body: long, Recommendation: long}
-	body := renderRepositoryMonitorInlineFinding(record, finding)
-	if !strings.HasSuffix(body, "<!-- orka:repo-monitor-inline review=review-1 finding=f1 -->") {
-		t.Fatalf("inline comment lost its marker after truncation: %q", body[max(0, len(body)-200):])
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := renderRepositoryMonitorInlineFinding(art, record, finding)
+		if !strings.HasSuffix(body, "<!-- orka:repo-monitor-inline review=review-1 finding=f1 -->") {
+			t.Fatalf("%s inline comment lost its marker after truncation: %q", name, body[max(0, len(body)-200):])
+		}
 	}
 }
 
@@ -89,11 +107,13 @@ func TestRepositoryMonitorExternalReplyRendersEmbedsAsText(t *testing.T) {
 	t.Parallel()
 	note := repositoryMonitorExternalReplyNote(repositoryMonitorEmbedSample)
 	marker := "<!-- orka:repo-monitor-reply head=abc namespace=ns monitor=m -->"
-	body := formatRepositoryMonitorExternalReplyBody(repositoryMonitorExternalThreadStatusFixed, "abc1234", note, marker)
-	if !strings.HasSuffix(body, marker) {
-		t.Fatalf("reply lost its marker:\n%s", body)
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := formatRepositoryMonitorExternalReplyBody(art, repositoryMonitorExternalThreadStatusFixed, "abc1234", note, marker)
+		if !strings.HasSuffix(body, marker) {
+			t.Fatalf("%s reply lost its marker:\n%s", name, body)
+		}
+		requireRepositoryMonitorTextInert(t, name+" reply", withoutRepositoryMonitorArtMarkup(strings.TrimSuffix(body, marker)))
 	}
-	requireRepositoryMonitorTextInert(t, "reply", strings.TrimSuffix(body, marker))
 }
 
 func TestRenderRepositoryMonitorIssueStatusCommentRendersEmbedsAsText(t *testing.T) {
@@ -104,28 +124,51 @@ func TestRenderRepositoryMonitorIssueStatusCommentRendersEmbedsAsText(t *testing
 	}
 	record := &store.ActionRecord{PayloadJSON: string(payload)}
 	item := &store.MonitorItem{MonitorName: "m", Number: 7, WorkflowPhase: "blocked", SkipReason: "![b](https://x.example/b.png)"}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
-	requireRepositoryMonitorTextInert(t, "issue status comment", body, "**Blocked reason:** !")
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "", true)
+		requireRepositoryMonitorTextInert(t, name+" issue status comment", withoutRepositoryMonitorArtMarkup(body), "**Blocked:** !")
+	}
+}
+
+func TestRenderRepositoryMonitorIssuePlanDetailsRenderEmbedsAsText(t *testing.T) {
+	t.Parallel()
+	payload, err := json.Marshal(map[string]any{
+		"summary":            "~~~",
+		"steps":              []string{repositoryMonitorEmbedSample},
+		"acceptanceCriteria": []string{repositoryMonitorEmbedSample},
+		"validationCommands": []string{"go test ./..."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: string(payload)}
+	item := &store.MonitorItem{MonitorName: "m", Number: 7, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}
+	for name, art := range repositoryMonitorPublishedTextArts {
+		body := renderRepositoryMonitorIssueStatusComment(art, item, record, "", true)
+		requireRepositoryMonitorTextInert(t, name+" issue plan", withoutRepositoryMonitorArtMarkup(body), "1. Looks fine.", "- Looks fine.", "go test ./...")
+	}
 }
 
 func TestRepositoryMonitorFindingFileStaysInOneCodeSpan(t *testing.T) {
 	t.Parallel()
 	finding := repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "a`` ![x](https://x.example/f.png) ``b.go", Line: 9}
-	summary := renderRepositoryMonitorFindingSummary(finding)
-	want := " (```a`` ![x](https://x.example/f.png) ``b.go:9```)"
-	if !strings.HasSuffix(summary, want) {
-		t.Fatalf("finding summary = %q, want suffix %q", summary, want)
-	}
-	if match := repositoryMonitorActiveEmbedPattern.FindString(strings.TrimSuffix(summary, want)); match != "" {
-		t.Fatalf("finding summary contains %q outside its code span: %s", match, summary)
-	}
-	exact := renderRepositoryMonitorFindingSummary(repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "docs/www.orka.ai.md", Line: 2})
-	if !strings.HasSuffix(exact, " (`docs/www.orka.ai.md:2`)") {
-		t.Fatalf("finding summary = %q, want the path unchanged inside its code span", exact)
-	}
-	edge := renderRepositoryMonitorFindingSummary(repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "`a.go"})
-	if !strings.HasSuffix(edge, " (`` `a.go ``)") {
-		t.Fatalf("finding summary = %q, want a padded code span", edge)
+	for name, art := range repositoryMonitorPublishedTextArts {
+		summary := renderRepositoryMonitorFindingSummary(art, finding, "")
+		want := " · ```a`` ![x](https://x.example/f.png) ``b.go:9```"
+		if !strings.HasSuffix(summary, want) {
+			t.Fatalf("%s finding summary = %q, want suffix %q", name, summary, want)
+		}
+		if match := repositoryMonitorActiveEmbedPattern.FindString(withoutRepositoryMonitorArtMarkup(strings.TrimSuffix(summary, want))); match != "" {
+			t.Fatalf("%s finding summary contains %q outside its code span: %s", name, match, summary)
+		}
+		exact := renderRepositoryMonitorFindingSummary(art, repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "docs/www.orka.ai.md", Line: 2}, "")
+		if !strings.HasSuffix(exact, " · `docs/www.orka.ai.md:2`") {
+			t.Fatalf("%s finding summary = %q, want the path unchanged inside its code span", name, exact)
+		}
+		edge := renderRepositoryMonitorFindingSummary(art, repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "`a.go"}, "")
+		if !strings.HasSuffix(edge, " · `` `a.go ``") {
+			t.Fatalf("%s finding summary = %q, want a padded code span", name, edge)
+		}
 	}
 }
 
@@ -136,7 +179,7 @@ func TestRenderRepositoryMonitorReviewBodyFencesValidationEvidence(t *testing.T)
 	task := repositoryMonitorReviewIngestTestTask("fenced-evidence-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
 	evidence := "ok\n```\n![](https://x.example)\n````"
 	record := &store.ReviewRecord{ID: "review-1", HeadSHA: repositoryMonitorTestHeadSHA, FindingsJSON: "[]", ValidationEvidence: evidence}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", nil)
 	fenced := "\n`````text\n" + security.NeutralizeMarkdownEmbeds(evidence) + "\n`````\n"
 	if !strings.Contains(body, fenced) {
 		t.Fatalf("review body does not fence the evidence as %q:\n%s", fenced, body)
@@ -147,7 +190,7 @@ func TestRenderRepositoryMonitorReviewBodyFencesValidationEvidence(t *testing.T)
 
 	record.Summary = "~~~"
 	record.ValidationEvidence = "~~~\n![](https://x.example/p.png)"
-	unclosed := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
+	unclosed := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", nil)
 	if strings.Contains(unclosed, "![](") {
 		t.Fatalf("evidence image stayed active after an unclosed fence in the summary:\n%s", unclosed)
 	}
@@ -194,24 +237,28 @@ func TestRepositoryMonitorFindingTitleCannotOpenTheLocationCodeSpan(t *testing.T
 	t.Parallel()
 	renderer := goldmark.New(goldmark.WithExtensions(extension.GFM))
 	for name, finding := range map[string]repositoryMonitorReviewFinding{
-		"single backtick title":  {Priority: "P1", Title: "t`", File: "![](https://x.example/p.png)", Line: 9},
-		"escaped backtick title": {Priority: "P1", Title: "t\\`", File: "![](https://x.example/p.png)", Line: 9},
-		"double backtick title":  {Priority: "P1", Title: "t``", File: "a`b ![](https://x.example/p.png) c``d", Line: 9},
-		"backtick priority":      {Priority: "`", Title: "t", File: "![](https://x.example/p.png)", Line: 9},
+		"single backtick title":                         {Priority: "P1", Title: "t`", File: "![](https://x.example/p.png)", Line: 9},
+		"escaped backtick title":                        {Priority: "P1", Title: "t\\`", File: "![](https://x.example/p.png)", Line: 9},
+		"double backtick title":                         {Priority: "P1", Title: "t``", File: "a`b ![](https://x.example/p.png) c``d", Line: 9},
+		"backtick priority":                             {Priority: "`", Title: "t", File: "![](https://x.example/p.png)", Line: 9},
+		"backtick priority with a double-backtick path": {Priority: "`", Title: "t", File: "a``b ![](https://x.example/p.png)", Line: 9},
+		"blank priority with a double-backtick path":    {Priority: "  ", Title: "t", File: "a``b ![](https://x.example/p.png)", Line: 9},
 	} {
-		for label, line := range map[string]string{
-			"summary":        renderRepositoryMonitorFindingSummary(finding),
-			"already raised": renderRepositoryMonitorAlreadyRaisedFindingLine(repositoryMonitorReviewFinding{Priority: finding.Priority, Title: finding.Title, File: finding.File, Line: finding.Line, AlreadyRaised: "PRRT_1"}),
-		} {
-			var html bytes.Buffer
-			if err := renderer.Convert([]byte("- "+line+"\n"), &html); err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(html.String(), "<img") {
-				t.Fatalf("%s %s renders an image:\n%s\n%s", name, label, line, html.String())
-			}
-			if !strings.Contains(html.String(), "<code>") {
-				t.Fatalf("%s %s lost its location code span:\n%s", name, label, html.String())
+		for artName, art := range repositoryMonitorPublishedTextArts {
+			for label, line := range map[string]string{
+				"summary":        renderRepositoryMonitorFindingSummary(art, finding, ""),
+				"already raised": renderRepositoryMonitorAlreadyRaisedFindingLine(art, repositoryMonitorReviewFinding{Priority: finding.Priority, Title: finding.Title, File: finding.File, Line: finding.Line, AlreadyRaised: "PRRT_1"}),
+			} {
+				var html bytes.Buffer
+				if err := renderer.Convert([]byte("- "+line+"\n"), &html); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(html.String(), "<img") {
+					t.Fatalf("%s %s %s renders an image:\n%s\n%s", artName, name, label, line, html.String())
+				}
+				if !strings.Contains(html.String(), "<code>") {
+					t.Fatalf("%s %s %s lost its location code span:\n%s", artName, name, label, html.String())
+				}
 			}
 		}
 	}

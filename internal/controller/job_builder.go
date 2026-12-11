@@ -1075,7 +1075,8 @@ func isReservedTaskEnv(task *corev1alpha1.Task, name string) bool {
 	case corev1alpha1.TaskTypeAI:
 		return isReservedAIWorkerTelemetryEnv(name) ||
 			isReservedAIWorkerCodeExecEnv(name) ||
-			isReservedAIWorkerProviderConnectionEnv(name)
+			isReservedAIWorkerProviderConnectionEnv(name) ||
+			slices.Contains(controllerOwnedWorkerEnvNames(), name)
 	default:
 		return false
 	}
@@ -1123,6 +1124,9 @@ func addTransactionEnvVars(
 	credentialReadScopes []string,
 ) []corev1.EnvVar {
 	if tx == nil {
+		for _, name := range transactionEnvNames() {
+			envVars = removeControllerEnv(envVars, name)
+		}
 		return envVars
 	}
 	envVars = setControllerEnv(envVars, workerenv.TransactionID, tx.ID)
@@ -1627,8 +1631,9 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 				},
 			},
 		)
+		job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, controllerOwnedWorkerEnvNames())
 		if task.Spec.Type == corev1alpha1.TaskTypeAI {
-			job.Spec.Template.Spec.Containers[0].Env = reserveAIWorkerTelemetryEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env)
+			job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, reservedAIWorkerTelemetryEnvNames())
 		}
 		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: "agent-secrets",
@@ -1649,13 +1654,43 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 	}
 }
 
-func reserveAIWorkerTelemetryEnvFromKeys(envVars []corev1.EnvVar) []corev1.EnvVar {
-	for _, name := range reservedAIWorkerTelemetryEnvNames() {
+func reserveEnvFromKeys(envVars []corev1.EnvVar, names []string) []corev1.EnvVar {
+	for _, name := range names {
 		if !envVarExists(envVars, name) {
 			envVars = append(envVars, corev1.EnvVar{Name: name})
 		}
 	}
 	return envVars
+}
+
+func controllerOwnedWorkerEnvNames() []string {
+	names := []string{
+		workerenv.OutboundAccessTrustedGatewayServices,
+		workerenv.OutboundAccessTrustedTokenEndpointServices,
+		workerenv.TransactionTokenFile,
+		workerenv.ContextTokenSubjectTokenFile,
+		workerenv.ServiceAccountToken,
+		workerenv.ServiceAccountTokenPath,
+		workerenv.TransactionCredentialAuthorizationEnforced,
+	}
+	names = append(names, contextTokenTTSEnvNames()...)
+	return append(names, transactionEnvNames()...)
+}
+
+func transactionEnvNames() []string {
+	return []string{
+		workerenv.TransactionID,
+		workerenv.TransactionProfile,
+		workerenv.TransactionIssuer,
+		workerenv.TransactionSubject,
+		workerenv.TransactionRequestingWorkload,
+		workerenv.TransactionScope,
+		workerenv.TransactionScopes,
+		workerenv.TransactionContextDigest,
+		workerenv.TransactionRequesterContextDigest,
+		workerenv.TransactionCredentialSecret,
+		workerenv.TransactionCredentialReadScopes,
+	}
 }
 
 func reservedAIWorkerTelemetryEnvNames() []string {

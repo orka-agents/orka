@@ -226,7 +226,7 @@ func TestRepositoryMonitorFullReviewWithUnreadableSensitiveBase(t *testing.T) {
 	if got := fullReviewLedgerFindings(t, again); len(got) != 1 || got[0].ID != findings[0].ID {
 		t.Fatalf("next full ledger = %+v, want the same placeholder", got)
 	}
-	body := renderRepositoryMonitorReviewBody(f.monitor, item, repositoryMonitorReviewIngestTestTask("full-3", f.monitor.Name, 5, "rewritten"), again, "publish-1", fullReviewLedgerFindings(t, again))
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, f.monitor, item, repositoryMonitorReviewIngestTestTask("full-3", f.monitor.Name, 5, "rewritten"), again, "publish-1", fullReviewLedgerFindings(t, again))
 	if strings.Contains(body, findings[0].Title) {
 		t.Fatalf("published body names the sensitive placeholder:\n%s", body)
 	}

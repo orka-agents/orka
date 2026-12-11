@@ -123,7 +123,7 @@ func TestRepositoryMonitorMarksFixedFindingThreads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(github.patched) != 1 || !strings.HasPrefix(github.patched[0], "501:✅ Addressed in `newhead1`.\n\n**P1: Bug**") {
+	if len(github.patched) != 1 || !strings.HasPrefix(github.patched[0], "501:**Fixed** in `newhead1`.\n\n**P1: Bug**") {
 		t.Fatalf("patched comments = %q, want only the fixed finding's comment, once", github.patched)
 	}
 	if len(github.resolved) != 1 || github.resolved[0] != "T501" {
@@ -1019,10 +1019,15 @@ func TestRepositoryMonitorAlreadyRaisedValidationAndRendering(t *testing.T) {
 	}
 
 	monitor, _ := repositoryMonitorInventoryTestObjects("already-raised")
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
 	wantLink := "[existing thread](https://github.com/orka-agents/orka/pull/1#discussion_r123)"
 	if !strings.Contains(body, wantLink) {
 		t.Fatalf("rendered review body missing thread link %q:\n%s", wantLink, body)
+	}
+	images := renderRepositoryMonitorReviewBody(newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot"), monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
+	wantButton := ` — already raised <a href="https://github.com/orka-agents/orka/pull/1#discussion_r123"><picture><source media="(prefers-color-scheme: dark)" srcset="https://orka.example.orka.ai/bot/button-thread-dark.svg"><img alt="View thread" height="24" align="absmiddle" src="https://orka.example.orka.ai/bot/button-thread-light.svg"></picture></a>`
+	if !strings.Contains(images, wantButton) || strings.Contains(images, "](https://") {
+		t.Fatalf("rendered review body with images missing thread button %q:\n%s", wantButton, images)
 	}
 }
 
@@ -1110,13 +1115,17 @@ func TestRepositoryMonitorDeduplicateInlineFindingsTitleWithAsterisk(t *testing.
 	t.Parallel()
 	record := &store.ReviewRecord{ID: "rev-1", HeadSHA: "head"}
 	previous := repositoryMonitorReviewFinding{ID: "f-1a2b3c", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied", Status: repositoryMonitorFindingStatusOpen, FirstHead: "head"}
-	rawThreads := []repositoryMonitorRawExternalThread{{
-		ID: "T-orka", Path: "a.go", Line: 10,
-		Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: renderRepositoryMonitorInlineFinding(record, previous)}},
-	}}
 	again := repositoryMonitorReviewFinding{ID: "f-4d5e6f", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied"}
-	kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{again}, rawThreads)
-	if len(dups) != 1 || len(kept) != 0 {
-		t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed", kept, dups)
+	for _, art := range []repositoryMonitorCommentArt{{}, newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")} {
+		for _, note := range []string{"", "✅ Addressed in `abc12345`.\n\n", art.badge(repositoryMonitorBadgeFixed) + " in `abc12345`.\n\n"} {
+			rawThreads := []repositoryMonitorRawExternalThread{{
+				ID: "T-orka", Path: "a.go", Line: 10,
+				Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: note + renderRepositoryMonitorInlineFinding(art, record, previous)}},
+			}}
+			kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{again}, rawThreads)
+			if len(dups) != 1 || len(kept) != 0 {
+				t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed after %q", kept, dups, note)
+			}
+		}
 	}
 }

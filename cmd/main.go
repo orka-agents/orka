@@ -353,6 +353,7 @@ func main() {
 	var controllerURL string
 	var enforceNamespaceIsolation bool
 	var maxTasksPerNamespace int
+	var repositoryMonitorCommentAssetBaseURL string
 	var controllerModeValue string
 	var claimNamespaceModeEnabled bool
 	var executionModeControllerUsernames string
@@ -704,6 +705,10 @@ func main() {
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
 		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
+	flag.StringVar(&repositoryMonitorCommentAssetBaseURL, "repository-monitor-comment-asset-base-url",
+		envLookupDefault("ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL", controller.RepositoryMonitorDefaultCommentAssetBaseURL),
+		"Public https base URL of the badge and status-panel images in repository monitor comments. "+
+			"An empty or invalid value renders text labels instead of images.")
 	flag.DurationVar(&acpIdlePoolTTL, "acp-idle-pool-ttl", envDurationDefault("ORKA_ACP_IDLE_POOL_TTL", controller.DefaultACPIdlePoolTTL),
 		"Scale an idle ACP RuntimePool to zero after this duration.")
 	flag.DurationVar(&acpPermissionTimeout, "acp-permission-timeout", envDurationDefault("ORKA_ACP_PERMISSION_TIMEOUT", 0),
@@ -2507,6 +2512,7 @@ func main() {
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
+		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)
@@ -2851,6 +2857,13 @@ func workspacePublisherClientFromEnv(
 		return nil, nil, 0, fmt.Errorf("Workspace/Publisher max workspace artifact bytes must be positive and less than %d", int64(math.MaxInt64))
 	}
 	return client, artifactSecret, maxArtifactBytes, nil
+}
+
+func envLookupDefault(name, fallback string) string {
+	if value, ok := os.LookupEnv(name); ok {
+		return value
+	}
+	return fallback
 }
 
 func envDurationDefault(name string, fallback time.Duration) time.Duration {
