@@ -97,6 +97,7 @@ func TestRepositoryMonitorReviewValidationIgnoresRefusalForAnotherReviewTask(t *
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reviewTask := repositoryMonitorReviewIngestTestTask("validation-refused-replaced-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
 	repositoryMonitorBindValidationForTest(reviewTask)
+	freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, reviewTask).Build()
 	if err := tools.RecordRepositoryValidationRefusal(ctx, monitorStore, k8sClient, reviewTask.Namespace, reviewTask.Name, string(reviewTask.UID),
 		"broker_prompt_inactive", "The prompt is no longer active."); err != nil {

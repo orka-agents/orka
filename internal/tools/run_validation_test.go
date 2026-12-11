@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -514,7 +515,7 @@ func TestRepositoryValidationReviewBindingRejectsAlternativeSettings(t *testing.
 	}
 }
 
-func TestRepositoryValidationReviewReservationRejectsChangedAuthorizationOnRetry(t *testing.T) {
+func TestRepositoryValidationReviewReservationUsesCurrentAuthorizationOnRetry(t *testing.T) {
 	for name, change := range map[string]func(*corev1alpha1.Task){
 		"reviewer": func(task *corev1alpha1.Task) {
 			task.Spec.AgentRef.Name = "replacement-reviewer"
@@ -531,6 +532,10 @@ func TestRepositoryValidationReviewReservationRejectsChangedAuthorizationOnRetry
 		"checkout credential key": func(task *corev1alpha1.Task) {
 			task.Spec.Workspace.ReadCredentialRef.Key = "replacement-key"
 		},
+		"reviewer and checkout credential": func(task *corev1alpha1.Task) {
+			task.Spec.AgentRef.Name = "replacement-reviewer"
+			task.Spec.Workspace.ReadCredentialRef.Name = "replacement-reader"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			monitor, parent := runValidationFixtures()
@@ -545,9 +550,32 @@ func TestRepositoryValidationReviewReservationRejectsChangedAuthorizationOnRetry
 
 			retry := parent.DeepCopy()
 			retry.Annotations[labels.AnnotationMonitorRunID] = "next-run"
+			monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: 30 * time.Minute}
+			retry.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
 			change(retry)
-			if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
-				t.Fatalf("retry binding = %v, want conflict without replaying the reserved spec", err)
+			current := retry.DeepCopy()
+			for range 2 {
+				retry = current.DeepCopy()
+				if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); err != nil {
+					t.Fatalf("freeze retry binding: %v", err)
+				}
+				if !reflect.DeepEqual(retry.Spec.AgentRef, current.Spec.AgentRef) || !reflect.DeepEqual(retry.Spec.Workspace, current.Spec.Workspace) {
+					t.Fatal("retry did not use the current reviewer and checkout")
+				}
+				if retry.Annotations[labels.AnnotationMonitorRunID] != parent.Annotations[labels.AnnotationMonitorRunID] ||
+					retry.Annotations[labels.AnnotationRepositoryValidationSettings] != parent.Annotations[labels.AnnotationRepositoryValidationSettings] {
+					t.Fatal("retry did not retain the reserved run and settings")
+				}
+				if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); err != nil {
+					t.Fatalf("validate retry binding: %v", err)
+				}
+			}
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); err != nil {
+				t.Fatalf("validate original binding: %v", err)
+			}
+			retry.Annotations[labels.AnnotationRepositoryValidationSettings] = current.Annotations[labels.AnnotationRepositoryValidationSettings]
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate retry with modified settings = %v, want invalid binding", err)
 			}
 		})
 	}

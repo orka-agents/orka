@@ -414,10 +414,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 				return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
 			}
 			result.TaskName = ""
-			if refusal == nil {
-				result.Evidence = "The reviewer did not run required validation."
-				return result, false, nil
-			}
 		}
 		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
 			if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
@@ -436,6 +432,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.CommandDigest = binding.CommandDigest
 			result.Status = repositoryMonitorValidationStatusUnavailable
 			result.Evidence = "The validation task could not be created after its command was durably bound."
+			return result, false, nil
+		}
+		if refusal == nil {
+			result.Evidence = "The reviewer did not run required validation."
 			return result, false, nil
 		}
 		result.Status = repositoryMonitorValidationStatusRefused

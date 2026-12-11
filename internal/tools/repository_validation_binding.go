@@ -179,10 +179,6 @@ func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 			reserved.Annotations[labels.AnnotationRepositoryValidationImage] != retry.Annotations[labels.AnnotationRepositoryValidationImage] {
 			return errRepositoryValidationBindingConflict
 		}
-		if !apiequality.Semantic.DeepEqual(reserved.Spec.AgentRef, retry.Spec.AgentRef) ||
-			!apiequality.Semantic.DeepEqual(reserved.Spec.Workspace, retry.Spec.Workspace) {
-			return fmt.Errorf("reserved review task reviewer or checkout configuration changed: %w", errRepositoryValidationBindingConflict)
-		}
 		retry.Spec = reserved.Spec
 		retry.Annotations = reserved.Annotations
 		if retry.Labels == nil {
@@ -195,6 +191,22 @@ func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 	if err != nil || !repositoryValidationReviewBindingMatches(event, retryEvent) || retryEvent.ItemSHA != expected.ItemSHA ||
 		retryEvent.ItemKind != expected.ItemKind || retryEvent.ItemNumber != expected.ItemNumber {
 		return errRepositoryValidationBindingConflict
+	}
+	if binding.Task != nil && (!apiequality.Semantic.DeepEqual(retry.Spec.AgentRef, reviewTask.Spec.AgentRef) ||
+		!apiequality.Semantic.DeepEqual(retry.Spec.Workspace, reviewTask.Spec.Workspace)) {
+		retry.Spec.AgentRef = reviewTask.Spec.AgentRef
+		retry.Spec.Workspace = reviewTask.Spec.Workspace
+		replacement, err := repositoryValidationReviewBindingEvent(retry, monitor, false)
+		if err != nil {
+			return err
+		}
+		replacement.ID, err = repositoryValidationReviewReplacementEventID(replacement.ID, retry.Spec)
+		if err != nil {
+			return err
+		}
+		if err := EnsureRepositoryValidationReviewBinding(ctx, bindingStore, replacement); err != nil {
+			return err
+		}
 	}
 	*reviewTask = *retry
 	return nil
@@ -228,6 +240,23 @@ func ValidateRepositoryValidationReviewBinding(ctx context.Context, bindingStore
 		if !errors.Is(err, errRepositoryValidationBindingMissing) {
 			return err
 		}
+		return validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected)
+	}
+	anchor, err := findRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected.MonitorNamespace, expected.ID)
+	if err != nil {
+		return err
+	}
+	if repositoryValidationReviewBindingMatches(anchor, expected) {
+		return nil
+	}
+	var reservation repositoryValidationReviewReservation
+	if json.Unmarshal([]byte(anchor.MetadataJSON), &reservation) != nil || reservation.Task == nil ||
+		reservation.ValidationSettings != reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] || anchor.RunID != expected.RunID {
+		return errRepositoryValidationBindingConflict
+	}
+	expected.ID, err = repositoryValidationReviewReplacementEventID(expected.ID, reviewTask.Spec)
+	if err != nil {
+		return err
 	}
 	return validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected)
 }
@@ -358,6 +387,22 @@ func repositoryValidationReviewTaskSpecDigest(spec corev1alpha1.TaskSpec) (strin
 func repositoryValidationReviewBindingEventID(namespace, reviewTaskName string) string {
 	digest := sha256.Sum256([]byte(namespace + "\x00" + reviewTaskName))
 	return "mevt-validation-review-task-" + hex.EncodeToString(digest[:16])
+}
+
+func repositoryValidationReviewReplacementEventID(bindingID string, spec corev1alpha1.TaskSpec) (string, error) {
+	workspace := spec.Workspace.DeepCopy()
+	if workspace != nil && workspace.ReadCredentialRef != nil && workspace.ReadCredentialRef.Key == "" {
+		workspace.ReadCredentialRef.Key = repositoryValidationDefaultCredentialKey
+	}
+	authorization, err := json.Marshal(struct {
+		AgentRef  *corev1alpha1.AgentReference
+		Workspace *corev1alpha1.WorkspaceConfig
+	}{spec.AgentRef, workspace})
+	if err != nil {
+		return "", fmt.Errorf("encode repository review authorization: %w", err)
+	}
+	digest := sha256.Sum256([]byte(bindingID + "\x00" + string(authorization)))
+	return "mevt-validation-review-retry-" + hex.EncodeToString(digest[:16]), nil
 }
 
 func legacyRepositoryValidationReviewBindingEventID(namespace, reviewTaskName, bindingMetadata string) string {
