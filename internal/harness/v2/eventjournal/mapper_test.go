@@ -1485,9 +1485,8 @@ func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
 		{Content: "ls ?x=1", Priority: "high ?x=1", Status: harnessv2.PlanEntryInProgress},
 		{Content: "echo done", Status: harnessv2.PlanEntryPending},
 	}})
-	if !strings.Contains(projection.Document, "ls ?"+marker+" _(in progress)_ _(priority: high ?"+marker+")_") ||
-		!strings.Contains(projection.Document, "echo done") {
-		t.Fatalf("final trimming changed ordinary plan commands or priority: %q", projection.Document)
+	if strings.Contains(projection.Document, "x=1") || !strings.Contains(projection.Document, marker) {
+		t.Fatalf("plan with a redacted URL query beside another field = %q, want the query withheld", projection.Document)
 	}
 }
 

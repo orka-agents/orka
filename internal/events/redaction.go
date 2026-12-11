@@ -30,7 +30,6 @@ var (
 	executionEventPathRelativeURLRe     = regexp.MustCompile("(?i)\\b(?:[^/[:space:]<>\\\"'`?#]+/)+[^[:space:]<>\\\"'`?#]*(?:\\?[^[:space:]<>\\\"'`]+|#[^[:space:]<>\\\"'`]+)")
 	executionEventSingleRelativeURLRe   = regexp.MustCompile("(?i)\\b[^/[:space:]<>\\\"'`?#]+(?:\\?[^[:space:]<>\\\"'`=]*=[^[:space:]<>\\\"'`]+|#[^[:space:]<>\\\"'`]+)")
 	executionEventURLSchemeRe           = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*:$`)
-	executionEventPlainWordRe           = regexp.MustCompile(`^[A-Za-z]{1,24}$`)
 	executionEventRelativeURLRe         = regexp.MustCompile("(?i)(^|[[:space:]<({\\[=:'\"`,;])(?:/[^/[:space:]<>\"'`][^[:space:]<>\"'`]*|\\?[^[:space:]<>\"'`]+)")
 )
 
@@ -74,7 +73,7 @@ func stripExecutionEventURLQuery(candidate string) string {
 	head, query, fragment := splitExecutionEventURL(trimmed)
 	userinfoStart, userinfoEnd := executionEventURLUserinfoSpan(head)
 	if userinfoStart < 0 && strings.Contains(query+fragment, ExecutionEventRedactedValue) &&
-		executionEventURLPartRedacted(query, fragment+suffix) && executionEventURLPartRedacted(fragment, suffix) {
+		executionEventURLPartRedacted(query) && executionEventURLPartRedacted(fragment) {
 		return candidate
 	}
 	parseable := head
@@ -92,8 +91,8 @@ func stripExecutionEventURLQuery(candidate string) string {
 	} else {
 		out.WriteString(head)
 	}
-	out.WriteString(redactExecutionEventURLPart(query, fragment+suffix))
-	out.WriteString(redactExecutionEventURLPart(fragment, suffix))
+	out.WriteString(redactExecutionEventURLPart(query))
+	out.WriteString(redactExecutionEventURLPart(fragment))
 	return out.String() + suffix
 }
 
@@ -109,22 +108,18 @@ func splitExecutionEventURL(value string) (string, string, string) {
 	return value[:queryStart], value[queryStart:], fragment
 }
 
-func redactExecutionEventURLPart(part, next string) string {
-	if executionEventURLPartRedacted(part, next) {
+func redactExecutionEventURLPart(part string) string {
+	if executionEventURLPartRedacted(part) {
 		return part
 	}
 	return part[:1] + ExecutionEventRedactedValue
 }
 
-func executionEventURLPartRedacted(part, next string) bool {
+func executionEventURLPartRedacted(part string) bool {
 	if len(part) <= 1 {
 		return true
 	}
-	rest, ok := strings.CutPrefix(part[1:], ExecutionEventRedactedValue)
-	if !ok || rest == "" {
-		return ok
-	}
-	return executionEventPlainWordRe.MatchString(rest) && !strings.HasPrefix(next, "_")
+	return part[1:] == ExecutionEventRedactedValue
 }
 
 func executionEventURLUserinfoSpan(head string) (int, int) {

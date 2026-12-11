@@ -93,10 +93,9 @@ func TestRedactExecutionEventTextStripsURLQueriesAndFragments(t *testing.T) {
 func TestRedactExecutionEventTextMarksRemovedURLParts(t *testing.T) {
 	marker := ExecutionEventRedactedValue
 	for _, tc := range []struct {
-		name         string
-		input        string
-		want         string
-		joinedStable bool
+		name  string
+		input string
+		want  string
 	}{
 		{
 			name:  "fragment in a command keeps surrounding text",
@@ -139,16 +138,14 @@ func TestRedactExecutionEventTextMarksRemovedURLParts(t *testing.T) {
 			want:  "**see guide/intro?" + marker + "**",
 		},
 		{
-			name:         "fragment at the end of a title",
-			input:        "Read docs/guide.md#install",
-			want:         "Read docs/guide.md#" + marker,
-			joinedStable: true,
+			name:  "fragment at the end of a title",
+			input: "Read docs/guide.md#install",
+			want:  "Read docs/guide.md#" + marker,
 		},
 		{
-			name:         "query at the end of a title",
-			input:        "Fetch https://example.com/items?page=2",
-			want:         "Fetch https://example.com/items?" + marker,
-			joinedStable: true,
+			name:  "query at the end of a title",
+			input: "Fetch https://example.com/items?page=2",
+			want:  "Fetch https://example.com/items?" + marker,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,8 +156,8 @@ func TestRedactExecutionEventTextMarksRemovedURLParts(t *testing.T) {
 			if again := RedactExecutionEventText(got); again != got {
 				t.Fatalf("RedactExecutionEventText is not stable: %q became %q", got, again)
 			}
-			if joined := got + got; tc.joinedStable && RedactExecutionEventText(joined) != joined {
-				t.Fatalf("RedactExecutionEventText changed joined copies %q into %q", joined, RedactExecutionEventText(joined))
+			if joined := RedactExecutionEventText(got + "secretvalue"); strings.HasSuffix(got, ExecutionEventRedactedValue) && strings.Contains(joined, "secretvalue") {
+				t.Fatalf("RedactExecutionEventText kept text glued after a marker: %q", joined)
 			}
 		})
 	}
@@ -529,6 +526,8 @@ func TestRedactExecutionEventTextRedactsValuesAfterALiteralMarker(t *testing.T) 
 		{"see https://h.example/p#" + marker + "s3cretTokenValue1234 now", "see https://h.example/p#" + marker + " now"},
 		{"see /p?" + marker + "s3cretTokenValue1234 now", "see /p?" + marker + " now"},
 		{"see https://h.example/p?" + marker + "abcdefghijklmnopqrstuvwxyzabc now", "see https://h.example/p?" + marker + " now"},
+		{"see https://h.example/p?" + marker + "secretvalue now", "see https://h.example/p?" + marker + " now"},
+		{"see https://h.example/p#" + marker + "secretvalue now", "see https://h.example/p#" + marker + " now"},
 	} {
 		if got := RedactExecutionEventText(tc.input); got != tc.want {
 			t.Errorf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
