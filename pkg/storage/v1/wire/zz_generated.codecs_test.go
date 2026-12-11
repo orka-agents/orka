@@ -148,6 +148,17 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ChangedLineRange",
+		goType:  reflect.TypeFor[storagev1.ChangedLineRange](),
+		newWire: func() proto.Message { return &storagepb.ChangedLineRange{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireChangedLineRange(value.(storagev1.ChangedLineRange))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireChangedLineRange(message.(*storagepb.ChangedLineRange), exact)
+		},
+	},
+	{
 		name:    "ClaimOutboxProjectionsRequest",
 		goType:  reflect.TypeFor[storagev1.ClaimOutboxProjectionsRequest](),
 		newWire: func() proto.Message { return &storagepb.ClaimOutboxProjectionsRequest{} },
@@ -939,6 +950,48 @@ var recordCodecs = []recordCodec{
 		},
 	},
 	{
+		name:    "ReviewSlice",
+		goType:  reflect.TypeFor[storagev1.ReviewSlice](),
+		newWire: func() proto.Message { return &storagepb.ReviewSlice{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireReviewSlice(value.(storagev1.ReviewSlice)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSlice(message.(*storagepb.ReviewSlice), exact)
+		},
+	},
+	{
+		name:    "ReviewSliceFile",
+		goType:  reflect.TypeFor[storagev1.ReviewSliceFile](),
+		newWire: func() proto.Message { return &storagepb.ReviewSliceFile{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewSliceFile(value.(storagev1.ReviewSliceFile))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSliceFile(message.(*storagepb.ReviewSliceFile), exact)
+		},
+	},
+	{
+		name:    "ReviewSliceFilter",
+		goType:  reflect.TypeFor[storagev1.ReviewSliceFilter](),
+		newWire: func() proto.Message { return &storagepb.ReviewSliceFilter{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewSliceFilter(value.(storagev1.ReviewSliceFilter))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSliceFilter(message.(*storagepb.ReviewSliceFilter), exact)
+		},
+	},
+	{
+		name:    "ReviewSliceTest",
+		goType:  reflect.TypeFor[storagev1.ReviewSliceTest](),
+		newWire: func() proto.Message { return &storagepb.ReviewSliceTest{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireReviewSliceTest(value.(storagev1.ReviewSliceTest))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireReviewSliceTest(message.(*storagepb.ReviewSliceTest), exact)
+		},
+	},
+	{
 		name:    "SaveArtifactRequest",
 		goType:  reflect.TypeFor[storagev1.SaveArtifactRequest](),
 		newWire: func() proto.Message { return &storagepb.SaveArtifactRequest{} },
@@ -958,6 +1011,37 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireSaveSealedNativeSessionRequest(message.(*storagepb.SaveSealedNativeSessionRequest), exact)
+		},
+	},
+	{
+		name:    "ScanRun",
+		goType:  reflect.TypeFor[storagev1.ScanRun](),
+		newWire: func() proto.Message { return &storagepb.ScanRun{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireScanRun(value.(storagev1.ScanRun)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanRun(message.(*storagepb.ScanRun), exact)
+		},
+	},
+	{
+		name:    "ScanTaskIdentity",
+		goType:  reflect.TypeFor[storagev1.ScanTaskIdentity](),
+		newWire: func() proto.Message { return &storagepb.ScanTaskIdentity{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanTaskIdentity(value.(storagev1.ScanTaskIdentity))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanTaskIdentity(message.(*storagepb.ScanTaskIdentity), exact)
+		},
+	},
+	{
+		name:    "ScanTaskIngestion",
+		goType:  reflect.TypeFor[storagev1.ScanTaskIngestion](),
+		newWire: func() proto.Message { return &storagepb.ScanTaskIngestion{} },
+		toWire: func(value any) (proto.Message, error) {
+			return toWireScanTaskIngestion(value.(storagev1.ScanTaskIngestion))
+		},
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireScanTaskIngestion(message.(*storagepb.ScanTaskIngestion), exact)
 		},
 	},
 	{
@@ -1221,6 +1305,15 @@ var recordCodecs = []recordCodec{
 		},
 		fromWire: func(message proto.Message, exact bool) (any, error) {
 			return fromWireTaskJobIdentity(message.(*storagepb.TaskJobIdentity), exact)
+		},
+	},
+	{
+		name:    "ThreatModel",
+		goType:  reflect.TypeFor[storagev1.ThreatModel](),
+		newWire: func() proto.Message { return &storagepb.ThreatModel{} },
+		toWire:  func(value any) (proto.Message, error) { return toWireThreatModel(value.(storagev1.ThreatModel)) },
+		fromWire: func(message proto.Message, exact bool) (any, error) {
+			return fromWireThreatModel(message.(*storagepb.ThreatModel), exact)
 		},
 	},
 	{

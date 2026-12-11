@@ -115,7 +115,7 @@ Kubernetes authority remains separate from either boundary.
 | `MemoryStore`, `MemoryProposalStore` | Durable namespace memories and governance proposals/review/application history; state. | Memory APIs and worker tools. Proposal review does not apply a memory. `CreateMemoryProposal` checks a Task data fence, including revoked Jobs, in the transaction of its insert. Redaction and authorization remain Orka responsibilities. |
 | `PlanStore`, `ExecutionEventStore`, `DeduplicatingExecutionEventStore`, `AtomicExecutionEventPlanStore` | Plan state, ordered event streams, sequence projections and deduplication; state. | Task reconciliation, runtime event capture, SSE/API and worker tools. Plan-aware append groups event and plan update. Existing event retention is preserved. |
 | `MessageStore` | Inter-agent messages and read state; state. | Worker APIs, task message tools and Task cleanup. A consuming read is a write that marks exactly the messages it returns, and its replay returns the same messages (see "Messages, counters and chat turns"). |
-| `SecurityStore` | Scan runs, ingestion receipts, slices, threat models, findings, dropped findings and patch proposals; state. | RepositoryScan reconciler and security APIs. Ingestion groups result application, run changes and receipt. Kubernetes RepositoryScan/Task identity remains authoritative. |
+| `ScanIngestionStore`, `SecurityScanStore`, `SecurityFindingStore` (together `SecurityStore`) | Scan runs, ingestion receipts, slices, threat models, findings, dropped findings and patch proposals; state. `SecurityScanStore` holds the ingestion receipts, scan runs, slices and threat models, `SecurityFindingStore` the findings, patch proposals and dropped findings, and `ScanIngestionStore` the grouped ingestion that applies them; each is a family of its own on the wire. | RepositoryScan reconciler and security APIs. Ingestion groups result application, run changes and receipt. Kubernetes RepositoryScan/Task identity remains authoritative. |
 | `RepositoryMonitorStore`, `tools.RepositoryValidationBindingStore` | Monitor snapshots/runs/items, actions, review/publication records, commands, implementation/repair jobs, GitHub mutation records and monitor events; state. | RepositoryMonitor reconciler, APIs and repository validation tools. The narrow binding interface uses monitor-event persistence; it is not a separate database. |
 | `UsageStore` | Immutable work ownership, Task observations, PR links/outcomes, each Task's requester and AHP turn mark, and retention watermark; state. | Usage reconciler, monitor workflows, event ingestion and usage API. Observation retries are idempotent; usage retention is independent of transcript cleanup. |
 | `AHPStore` | Agent Host Protocol connection tokens (hashes only), client bindings, and each user's sequence, replay journal, channel states, session catalog and session backend records; state. | AHP host and its Orka session backend. Everything but tokens and clients is keyed by an opaque user key; a journal append is refused unless it continues the user's sequence. |
@@ -1685,10 +1685,12 @@ record named after its request message, such as `ConsumeMessagesRequest`,
 sends that record as the whole request. A response field marked `write_back`
 carries back the record a pointer parameter of the same name points to, so
 the ID `SendMessage` assigns reaches the caller's `Message`, the defaults
-`CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, and the
-key `UpsertMonitorItem` derives reaches the caller's `MonitorItem`, as they do
-in process. The server refuses a request that omits that record with
-`ErrValidation` before it calls the provider. Each RPC declares its kind
+`CreateGatewayDelivery` fills in reach the caller's `GatewayDelivery`, the
+times and defaults `CreateScanRun` and `UpsertReviewSlice` fill in reach the
+caller's `ScanRun` and `ReviewSlice`, and the key `UpsertMonitorItem` derives
+reaches the caller's `MonitorItem`, as they do in process. The server refuses
+a request that omits that record with `ErrValidation` before it calls the
+provider. Each RPC declares its kind
 (`READ`, `WRITE` or `ADMIN`), which must
 be the kind and contract part the method catalog (`storagev1.LookupMethod`)
 gives it; an RPC that streams a blob must be in the catalog's `CallBulk`
@@ -1712,7 +1714,9 @@ controller epoch mirror, Task Job authority, Task data fences, the outbox,
 Sessions (records, transcripts, locks, chat turns, fenced writes, souls,
 lineage and turn records), the `Gateway` service (ingress events, deliveries,
 message budgets, retention maintenance, Task cleanup receipts and Session
-cleanup candidates), usage accounting (monitor work, Task rows, counter
+cleanup candidates), the `SecurityScans` service (scan Task ingestion
+receipts, scan runs and their cancellation, review slices and threat
+models), usage accounting (monitor work, Task rows, counter
 observations, pull request links and observations, the as-of report and
 retention), sealed execution snapshots with their retention view, sealed
 native session records, repository monitors (monitors, runs, items, work
@@ -1830,9 +1834,12 @@ artifact-fence cases run only in process.
   and the gateway cleanup pages of at most 100 records, in size), `LoadUsage` and
   `ListUsageTasksInSessions` lists bounded only by a caller's record limit
   (none for a zero `MaxRecords`) whose records, such as a usage Task's
-  phase history, it does not bound in size, and the repository monitor
+  phase history, it does not bound in size, the repository monitor
   `List` methods pages it bounds neither in length nor in record size, such
-  as an item's body, so each is a server-streaming
+  as an item's body, and the scan lists `ListScanRuns`, `ListReviewSlices`,
+  `ListActiveScanRuns` and `ListScanRunsPendingCancellation`, whose limits the
+  contract does not cap (the active and pending-cancellation lists take
+  none), so each is a server-streaming
   read whose field marked with the `list` option crosses in parts of at most
   1 MiB of encoded items (a single larger item travels alone). The field sits
   in the response or, like `GetSession`'s Session messages and a gateway
@@ -1890,7 +1897,8 @@ artifact-fence cases run only in process.
   the Session RPCs, 8 since the Session turn record RPCs, 9 since the
   usage RPCs, 10 since the sealed execution snapshot and native session
   RPCs, 11 since the repository monitor RPCs, 12 since the `Gateway`
-  RPCs and 13 since `ListGatewayEventsForTasks`; a release raises it when it adds RPCs or request fields, and the client calls
+  RPCs, 13 since `ListGatewayEventsForTasks` and 14 since the `SecurityScans`
+  RPCs; a release raises it when it adds RPCs or request fields, and the client calls
   an RPC only on a server of at least the revision that introduced it. A
   newer field of a read or an administrative call is sent only to such a
   server; on an older one the client refuses a call that sets it

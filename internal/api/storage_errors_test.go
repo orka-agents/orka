@@ -33,8 +33,8 @@ func TestStorageFailureMapsAdapterErrors(t *testing.T) {
 			http.StatusServiceUnavailable, "storage is temporarily unavailable"},
 		"/unserved": {storageFailure(fmt.Errorf("get memory: %w", unserved), "failed to get memory"),
 			http.StatusNotImplemented, "does not serve the MemoryStore family"},
-		"/unserved-raw": {fmt.Errorf("list findings: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "ListFindings"}),
-			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/unserved-raw": {fmt.Errorf("list findings: %w", wire.UnservedFamilyError{Family: "SecurityFindingStore", Method: "ListFindings"}),
+			http.StatusNotImplemented, "does not serve the SecurityFindingStore family"},
 		"/unserved-memory": {memoryStoreError("get memory", "memory", unserved),
 			http.StatusNotImplemented, "does not serve the MemoryStore family"},
 		"/outcome-unknown": {storageFailure(fmt.Errorf("save: %w", store.ErrOutcomeUnknown), "failed to save"),
@@ -110,8 +110,8 @@ func TestStorageFailureAfterCommitNeverAsksForARetry(t *testing.T) {
 		"/not-ready":   {fmt.Errorf("update finding: %w", store.ErrNotReady), http.StatusInternalServerError, "failed to update finding"},
 		"/outcome-unknown": {fmt.Errorf("update finding: %w", store.ErrOutcomeUnknown),
 			http.StatusConflict, "do not retry"},
-		"/unserved": {fmt.Errorf("update finding: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "UpsertFinding"}),
-			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/unserved": {fmt.Errorf("update finding: %w", wire.UnservedFamilyError{Family: "SecurityFindingStore", Method: "UpsertFinding"}),
+			http.StatusNotImplemented, "does not serve the SecurityFindingStore family"},
 		"/failure": {errors.New("boom"), http.StatusInternalServerError, "failed to update finding"},
 	}
 	for path, test := range routes {
