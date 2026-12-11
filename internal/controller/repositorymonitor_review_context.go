@@ -25,6 +25,7 @@ const (
 	repositoryMonitorReviewContextMaxBytes         = 700 << 10
 	repositoryMonitorReviewContextMaxPatchBytes    = 64 << 10
 	repositoryMonitorReviewDeltaMaxBytes           = 192 << 10
+	repositoryMonitorReviewPrefixReserveBytes      = 66 << 10
 	repositoryMonitorReviewContextMaxPathBytes     = 512
 	repositoryMonitorReviewContextMaxStatusBytes   = 32
 	repositoryMonitorReviewContextPatchTruncated   = "truncated"
@@ -66,6 +67,15 @@ type repositoryMonitorReviewContextTruncation struct {
 	Bytes bool `json:"bytes"`
 }
 
+type repositoryMonitorReviewContextThread struct {
+	ThreadID string `json:"threadId"`
+	Author   string `json:"author"`
+	Path     string `json:"path,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Body     string `json:"body"`
+	URL      string `json:"url,omitempty"`
+}
+
 type repositoryMonitorReviewContext struct {
 	SchemaVersion      string                                   `json:"schemaVersion"`
 	Repo               string                                   `json:"repo"`
@@ -74,6 +84,7 @@ type repositoryMonitorReviewContext struct {
 	HeadSHA            string                                   `json:"headSHA"`
 	ChangedFileCount   int                                      `json:"changedFileCount"`
 	Files              []repositoryMonitorReviewContextFile     `json:"files"`
+	ExistingThreads    []repositoryMonitorReviewContextThread   `json:"existingThreads,omitempty"`
 	Truncated          repositoryMonitorReviewContextTruncation `json:"truncated"`
 	ContextUnavailable string                                   `json:"contextUnavailable,omitempty"`
 }
@@ -244,6 +255,9 @@ func repositoryMonitorReviewContextMarkUnreviewableOmissions(reviewContext repos
 }
 
 func repositoryMonitorReviewContextTrimToBudget(reviewContext repositoryMonitorReviewContext, maxBytes int) repositoryMonitorReviewContext {
+	for repositoryMonitorReviewContextEncodedSize(reviewContext) > maxBytes && len(reviewContext.ExistingThreads) > 0 {
+		reviewContext.ExistingThreads = reviewContext.ExistingThreads[:len(reviewContext.ExistingThreads)-1]
+	}
 	for repositoryMonitorReviewContextEncodedSize(reviewContext) > maxBytes && len(reviewContext.Files) > 0 {
 		reviewContext.Truncated.Bytes = true
 		if i := repositoryMonitorReviewContextLastPatchIndex(reviewContext.Files); i >= 0 {
@@ -605,6 +619,22 @@ func repositoryMonitorReviewVerdictGateReason(prompt, verdict string) string {
 		return ""
 	}
 	return repositoryMonitorReviewContextGap(prompt)
+}
+
+func repositoryMonitorReviewPromptExistingThreadURLs(prompt string) map[string]string {
+	reviewContext, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok || len(reviewContext.ExistingThreads) == 0 {
+		return nil
+	}
+	threads := make(map[string]string, len(reviewContext.ExistingThreads))
+	for _, thread := range reviewContext.ExistingThreads {
+		id := strings.TrimSpace(thread.ThreadID)
+		if id == "" {
+			continue
+		}
+		threads[id] = strings.TrimSpace(thread.URL)
+	}
+	return threads
 }
 
 func repositoryMonitorReviewContextGap(prompt string) string {

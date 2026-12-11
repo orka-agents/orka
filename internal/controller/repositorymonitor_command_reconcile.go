@@ -23,6 +23,10 @@ const (
 	repositoryMonitorCommandMaxRetries             = 3
 	repositoryMonitorCommandProcessed              = "processed"
 	repositoryMonitorCommandCompleted              = "completed"
+	repositoryMonitorCommandRecording              = "recording"
+	repositoryMonitorCommandRejected               = "rejected"
+	repositoryMonitorCommandRecordingGrace         = 2 * time.Minute
+	RepositoryMonitorCommandRecordingInterrupted   = "command intake was interrupted before its context was stored"
 	repositoryMonitorRetiredAutomergeIntent        = "automerge"
 	repositoryMonitorRetiredApprovePlanIntent      = "approve_plan"
 	repositoryMonitorAutomergeCommandRetiredReason = "automerge_command_retired"
@@ -30,59 +34,56 @@ const (
 )
 
 func (r *RepositoryMonitorReconciler) enqueueAcceptedRepositoryMonitorCommands(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
-	queued := false
-	cursor := ""
-	for {
-		commands, next, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: "accepted", Limit: 100, Cursor: cursor})
-		if err != nil {
-			return false, err
-		}
-		for i := range commands {
-			command := commands[i]
-			if strings.TrimSpace(command.Kind) == "" || command.Number == 0 {
-				continue
-			}
-			if reason := repositoryMonitorRetiredCommandReason(command.Intent); reason != "" {
-				if err := r.retireRepositoryMonitorCommand(ctx, monitor, &command, nil, reason); err != nil {
-					return queued, err
-				}
-				continue
-			}
-			runID := repositoryMonitorCommandRunIDFromCommand(command.ID)
-			if handled, resetQueued, err := r.ensureNoExistingCommandRunBlocksQueue(ctx, monitor, command, runID); err != nil {
-				return queued, err
-			} else if handled {
-				queued = queued || resetQueued
-				continue
-			}
-			run := &store.MonitorRun{
-				ID:               runID,
-				MonitorNamespace: monitor.Namespace,
-				MonitorName:      monitor.Name,
-				Trigger:          repositoryMonitorTriggerLabelCommand,
-				TargetKind:       command.Kind,
-				TargetNumber:     command.Number,
-				TargetSHA:        command.HeadSHA,
-				CommandEventID:   command.ID,
-				Phase:            repositoryMonitorRunPhaseQueued,
-				StartedAt:        time.Now(),
-			}
-			if err := r.Store.CreateMonitorRun(ctx, run); err != nil {
-				if errors.Is(err, store.ErrConflict) {
-					continue
-				}
-				return queued, err
-			}
-			queued = true
-			if err := r.createMonitorEvent(ctx, monitor, run.ID, command.Kind, command.Number, command.HeadSHA, "command_run_queued", fmt.Sprintf("Queued monitor run for accepted command %s", command.ID), map[string]any{commandEventIDField: command.ID, intentField: command.Intent}); err != nil {
-				return queued, err
-			}
-		}
-		if next == "" {
-			return queued, nil
-		}
-		cursor = next
+	commands, err := r.listAcceptedRepositoryMonitorCommandsOldestFirst(ctx, monitor)
+	if err != nil {
+		return false, err
 	}
+	queued := false
+	slotChecked := false
+	slotAvailable := false
+	drainedSlotCommand := false
+	for i := range commands {
+		command := commands[i]
+		if strings.TrimSpace(command.Kind) == "" || command.Number == 0 || command.Intent == repositoryMonitorCommandIntentAsk {
+			continue
+		}
+		if reason := repositoryMonitorRetiredCommandReason(command.Intent); reason != "" {
+			if err := r.retireRepositoryMonitorCommand(ctx, monitor, &command, nil, reason); err != nil {
+				return queued, err
+			}
+			continue
+		}
+		runID := repositoryMonitorCommandRunIDFromCommand(command.ID)
+		if handled, resetQueued, err := r.ensureNoExistingCommandRunBlocksQueueWithSlotState(ctx, monitor, command, runID, &slotChecked, &slotAvailable, &drainedSlotCommand); err != nil {
+			return queued, err
+		} else if handled {
+			queued = queued || resetQueued
+			continue
+		}
+		run := &store.MonitorRun{
+			ID:               runID,
+			MonitorNamespace: monitor.Namespace,
+			MonitorName:      monitor.Name,
+			Trigger:          repositoryMonitorTriggerLabelCommand,
+			TargetKind:       command.Kind,
+			TargetNumber:     command.Number,
+			TargetSHA:        command.HeadSHA,
+			CommandEventID:   command.ID,
+			Phase:            repositoryMonitorRunPhaseQueued,
+			StartedAt:        time.Now(),
+		}
+		if err := r.Store.CreateMonitorRun(ctx, run); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				continue
+			}
+			return queued, err
+		}
+		queued = true
+		if err := r.createMonitorEvent(ctx, monitor, run.ID, command.Kind, command.Number, command.HeadSHA, "command_run_queued", fmt.Sprintf("Queued monitor run for accepted command %s", command.ID), map[string]any{commandEventIDField: command.ID, intentField: command.Intent}); err != nil {
+			return queued, err
+		}
+	}
+	return queued, nil
 }
 
 func repositoryMonitorRetiredCommandReason(intent string) string {
@@ -107,8 +108,15 @@ func (r *RepositoryMonitorReconciler) retireRepositoryMonitorCommand(ctx context
 	return r.Store.UpdateCommandEvent(ctx, command)
 }
 
-//nolint:gocyclo // Command recovery must settle existing runs before permitting the next queued run.
 func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueue(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command store.CommandEvent, runID string) (bool, bool, error) {
+	slotChecked := false
+	slotAvailable := false
+	drainedSlotCommand := false
+	return r.ensureNoExistingCommandRunBlocksQueueWithSlotState(ctx, monitor, command, runID, &slotChecked, &slotAvailable, &drainedSlotCommand)
+}
+
+//nolint:gocyclo // Command recovery must settle existing runs before permitting the next queued run.
+func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueueWithSlotState(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command store.CommandEvent, runID string, slotChecked, slotAvailable, drainedSlotCommand *bool) (bool, bool, error) {
 	terminal, err := r.repositoryMonitorCommandWorkActionTerminal(ctx, monitor, command)
 	if err != nil || terminal {
 		return terminal, false, err
@@ -123,6 +131,11 @@ func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueue(ctx 
 	if err := r.queueRepositoryMonitorCommandWorkAction(ctx, monitor, command, run); err != nil {
 		return false, false, err
 	}
+	if run.Phase == repositoryMonitorRunPhaseQueued || run.Phase == repositoryMonitorRunPhaseRunning {
+		if command.Kind == repositoryMonitorIssueKind && command.Intent == repositoryMonitorCommandIntentImplement {
+			*drainedSlotCommand = true
+		}
+	}
 	if run.Phase == repositoryMonitorRunPhaseSucceeded {
 		item, itemErr := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, command.Kind, fmt.Sprintf("%d", command.Number))
 		pending := itemErr == nil && (command.Intent == repositoryMonitorCommandIntentUpdateBranch && item.RepairState == repositoryMonitorRepairPhaseQueued)
@@ -136,6 +149,39 @@ func (r *RepositoryMonitorReconciler) ensureNoExistingCommandRunBlocksQueue(ctx 
 				return false, false, err
 			}
 			return true, true, nil
+		}
+		awaitingSlot, slotErr := r.repositoryMonitorCommandAwaitingActiveSlot(ctx, monitor, command)
+		if slotErr != nil {
+			return false, false, slotErr
+		}
+		if awaitingSlot && !repositoryMonitorSuspended(monitor) && !*drainedSlotCommand {
+			if !*slotChecked {
+				avail, err := r.repositoryMonitorImplementationSlotAvailable(ctx, monitor)
+				if err != nil {
+					return false, false, err
+				}
+				*slotChecked = true
+				*slotAvailable = avail
+			}
+			stopPending, err := r.repositoryMonitorIssueStopPending(ctx, monitor, command.Number)
+			if err != nil {
+				return false, false, err
+			}
+			if *slotAvailable && !stopPending {
+				now := time.Now()
+				run.Phase = repositoryMonitorRunPhaseQueued
+				run.StartedAt = now
+				run.CompletedAt = nil
+				run.Error = ""
+				if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
+					return false, false, err
+				}
+				if err := r.setRepositoryMonitorWorkActionPhaseQueued(ctx, monitor, &command, repositoryMonitorIssueActionImplementation, repositoryMonitorImplementationDequeuedPhase, ""); err != nil {
+					return false, false, err
+				}
+				*drainedSlotCommand = true
+				return true, true, nil
+			}
 		}
 	}
 	if run.Phase != repositoryMonitorRunPhaseFailed {
@@ -335,4 +381,120 @@ func repositoryMonitorFailedCommandRunRetryable(runError string) bool {
 func repositoryMonitorCommandRunIDFromCommand(commandID string) string {
 	sum := sha256.Sum256([]byte(commandID + "|run"))
 	return "monrun-" + hex.EncodeToString(sum[:])[:12]
+}
+
+func (r *RepositoryMonitorReconciler) recoverInterruptedRepositoryMonitorCommandRecordings(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
+	var recordings []store.CommandEvent
+	cursor := ""
+	for {
+		commands, next, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: repositoryMonitorCommandRecording, Limit: 100, Cursor: cursor})
+		if err != nil {
+			return false, err
+		}
+		recordings = append(recordings, commands...)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	pending := false
+	for i := range recordings {
+		settled, err := r.recoverRepositoryMonitorCommandRecording(ctx, monitor, &recordings[i])
+		if err != nil {
+			return pending, err
+		}
+		pending = pending || !settled
+	}
+	return pending, nil
+}
+
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) (bool, error) {
+	if time.Since(command.CreatedAt) < repositoryMonitorCommandRecordingGrace {
+		return false, nil
+	}
+	current, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, command.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if current.Status != repositoryMonitorCommandRecording {
+		return true, nil
+	}
+	command = current
+	desiredAction := store.RepositoryMonitorDesiredActionForIntent(command.Intent)
+	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, desiredAction))
+	if errors.Is(err, store.ErrNotFound) {
+		if settled, err := r.claimInterruptedRepositoryMonitorCommandAction(ctx, monitor, command, desiredAction); !settled || err != nil {
+			return false, err
+		}
+		command.Status = repositoryMonitorCommandRejected
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
+		return true, r.Store.UpdateCommandEvent(ctx, command)
+	}
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case action.CommandEventID != command.ID:
+		command.Status = repositoryMonitorCommandRejected
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
+	case action.Status == store.RepositoryMonitorWorkActionStatusRetryPending:
+		return true, nil
+	case action.Status == store.RepositoryMonitorWorkActionStatusCompleted && action.Phase == "coalesced":
+		command.Status = repositoryMonitorCommandCompleted
+		command.Error = store.RepositoryMonitorCoalescedCommandError(action.DependsOnActionID)
+	case action.Status != store.RepositoryMonitorWorkActionStatusQueued:
+		command.Status = repositoryMonitorCommandRejected
+		command.Error = RepositoryMonitorCommandRecordingInterrupted
+	default:
+		if _, contextErr := repositoryMonitorCommandContextFromMetadata(action.MetadataJSON); contextErr != nil {
+			now := time.Now()
+			action.Status = store.RepositoryMonitorWorkActionStatusFailed
+			action.Phase = repositoryMonitorCommandRejected
+			action.BlockedReason = RepositoryMonitorCommandRecordingInterrupted
+			action.CompletedAt = &now
+			if err := r.Store.UpdateWorkAction(ctx, action); err != nil {
+				return false, err
+			}
+			command.Status = repositoryMonitorCommandRejected
+			command.Error = RepositoryMonitorCommandRecordingInterrupted
+		} else {
+			command.Status = repositoryMonitorCommandAccepted
+			command.Error = ""
+		}
+	}
+	return true, r.Store.UpdateCommandEvent(ctx, command)
+}
+
+func (r *RepositoryMonitorReconciler) claimInterruptedRepositoryMonitorCommandAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, desiredAction string) (bool, error) {
+	if desiredAction == "" {
+		return true, nil
+	}
+	now := time.Now()
+	placeholder := &store.WorkAction{
+		ID:                store.RepositoryMonitorWorkActionID(command.ID, desiredAction),
+		MonitorNamespace:  monitor.Namespace,
+		MonitorName:       monitor.Name,
+		CommandEventID:    command.ID,
+		MonitorGeneration: monitor.Generation,
+		TargetKind:        command.Kind,
+		TargetNumber:      command.Number,
+		TargetSHA:         command.HeadSHA,
+		Intent:            command.Intent,
+		DesiredAction:     desiredAction,
+		Status:            store.RepositoryMonitorWorkActionStatusFailed,
+		Phase:             repositoryMonitorCommandRejected,
+		BlockedReason:     RepositoryMonitorCommandRecordingInterrupted,
+		CreatedAt:         now,
+		CompletedAt:       &now,
+	}
+	if err := r.Store.CreateWorkAction(ctx, placeholder); err != nil {
+		if store.IsDuplicateCreate(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }

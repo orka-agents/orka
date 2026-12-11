@@ -15,8 +15,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -31,6 +33,7 @@ type mockHealthChecker struct{}
 func (m *mockHealthChecker) HealthCheck(_ context.Context) error { return nil }
 
 func TestNewServer(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -63,6 +66,7 @@ func TestNewServer(t *testing.T) {
 }
 
 func TestServer_HealthEndpoints(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -99,6 +103,7 @@ func TestServer_HealthEndpoints(t *testing.T) {
 }
 
 func TestServer_APIRoutes_RequireAuth(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -135,6 +140,7 @@ func TestServer_APIRoutes_RequireAuth(t *testing.T) {
 }
 
 func TestCustomErrorHandler(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		err      error
@@ -180,6 +186,7 @@ func TestCustomErrorHandler(t *testing.T) {
 }
 
 func TestServerConfig(t *testing.T) {
+	t.Parallel()
 	config := ServerConfig{
 		Port:           8080,
 		WatchNamespace: "custom-ns",
@@ -194,6 +201,7 @@ func TestServerConfig(t *testing.T) {
 }
 
 func TestServer_CORS(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -213,13 +221,48 @@ func TestServer_CORS(t *testing.T) {
 		t.Fatalf("Test request failed: %v", err)
 	}
 
-	corsHeader := resp.Header.Get("Access-Control-Allow-Origin")
-	if corsHeader == "" {
-		t.Error("Missing Access-Control-Allow-Origin header")
+	if corsHeader := resp.Header.Get("Access-Control-Allow-Origin"); corsHeader != "" {
+		t.Errorf("Access-Control-Allow-Origin = %q without configured origins, want none", corsHeader)
+	}
+}
+
+func TestServerCORSAllowsOnlyConfiguredOrigins(t *testing.T) {
+	t.Setenv("ORKA_CORS_ALLOWED_ORIGINS", " https://dashboard.example.test , ")
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	for origin, want := range map[string]string{
+		"https://dashboard.example.test": "https://dashboard.example.test",
+		"https://other.example.test":     "",
+	} {
+		req := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		resp, err := server.app.Test(req)
+		if err != nil {
+			t.Fatalf("Test request failed: %v", err)
+		}
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("origin %q: Access-Control-Allow-Origin = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+func TestAPICORSAllowedOriginsIgnoresBlankEntries(t *testing.T) {
+	t.Parallel()
+	if got := apiCORSAllowedOrigins(""); len(got) != 0 {
+		t.Fatalf("apiCORSAllowedOrigins(empty) = %v, want none", got)
+	}
+	if got := apiCORSAllowedOrigins(" , "); len(got) != 0 {
+		t.Fatalf("apiCORSAllowedOrigins(blank) = %v, want none", got)
+	}
+	if got := apiCORSAllowedOrigins("https://a.example, https://b.example"); len(got) != 2 || got[1] != "https://b.example" {
+		t.Fatalf("apiCORSAllowedOrigins(list) = %v", got)
 	}
 }
 
 func TestServer_RequestID(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -243,6 +286,7 @@ func TestServer_RequestID(t *testing.T) {
 }
 
 func TestServer_Start_ContextCancellation(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -269,6 +313,7 @@ func TestServer_Start_ContextCancellation(t *testing.T) {
 }
 
 func TestCustomErrorHandler_NonFiberError(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{
 		ErrorHandler: customErrorHandler,
 	})
@@ -287,6 +332,7 @@ func TestCustomErrorHandler_NonFiberError(t *testing.T) {
 }
 
 func TestCustomErrorHandler_NonAPI404_ServesSPA(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{
 		ErrorHandler: customErrorHandler,
 	})
@@ -309,6 +355,7 @@ func TestCustomErrorHandler_NonAPI404_ServesSPA(t *testing.T) {
 }
 
 func TestCustomErrorHandler_NonAPI404_WithoutDashboardReturnsJSON(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{
 		ErrorHandler: customErrorHandler,
 	})
@@ -326,6 +373,7 @@ func TestCustomErrorHandler_NonAPI404_WithoutDashboardReturnsJSON(t *testing.T) 
 }
 
 func TestCustomErrorHandler_API404_ReturnsJSON(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{
 		ErrorHandler: customErrorHandler,
 	})
@@ -349,6 +397,7 @@ func TestCustomErrorHandler_API404_ReturnsJSON(t *testing.T) {
 }
 
 func TestCustomErrorHandler_Health404_ReturnsJSON(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{
 		ErrorHandler: customErrorHandler,
 	})
@@ -365,6 +414,7 @@ func TestCustomErrorHandler_Health404_ReturnsJSON(t *testing.T) {
 }
 
 func TestCustomErrorHandler_CompatAPI404_ReturnsProviderError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		path      string
@@ -444,6 +494,7 @@ func TestCustomErrorHandler_CompatAPI404_ReturnsProviderError(t *testing.T) {
 }
 
 func TestCustomErrorHandler_OpenAIConversations_ReturnsNotImplemented(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
 
 	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/openai/v1/conversations", nil))
@@ -471,6 +522,7 @@ func TestCustomErrorHandler_OpenAIConversations_ReturnsNotImplemented(t *testing
 }
 
 func TestServer_SetupRoutes_WithChat(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -497,6 +549,7 @@ func TestServer_SetupRoutes_WithChat(t *testing.T) {
 }
 
 func TestServer_SetupRoutes_OpenAI(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -531,6 +584,7 @@ func TestServer_SetupRoutes_OpenAI(t *testing.T) {
 }
 
 func TestServer_SetupRoutes_InternalAPI(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
@@ -575,5 +629,61 @@ func TestServer_SetupRoutes_InternalAPI(t *testing.T) {
 				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 			}
 		})
+	}
+}
+
+func TestMCPAllowedOriginsMatchTheAPIDefault(t *testing.T) {
+	t.Parallel()
+	server := &mcpServer{allowedOrigins: mcpAllowedOrigins("")}
+	if !server.originAllowed("") {
+		t.Fatal("request without an Origin header was refused")
+	}
+	if server.originAllowed("https://other.example") {
+		t.Fatal("cross-origin request allowed without configured origins")
+	}
+	configured := &mcpServer{allowedOrigins: mcpAllowedOrigins(" https://ide.example ")}
+	if !configured.originAllowed("https://ide.example") || configured.originAllowed("https://other.example") {
+		t.Fatal("configured origins were not applied exactly")
+	}
+}
+
+func TestServerBoundsConnectionReadsIdleTimeAndCount(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	config := server.app.Config()
+	if config.ReadTimeout <= 0 || config.ReadTimeout > 2*time.Minute {
+		t.Fatalf("ReadTimeout = %s, want a bounded header and body read deadline", config.ReadTimeout)
+	}
+	if config.IdleTimeout <= 0 || config.IdleTimeout > 5*time.Minute {
+		t.Fatalf("IdleTimeout = %s, want a bounded keep-alive idle period", config.IdleTimeout)
+	}
+	if config.Concurrency <= 0 || config.Concurrency > 16384 {
+		t.Fatalf("Concurrency = %d, want a bounded connection count", config.Concurrency)
+	}
+}
+
+func TestServerGivesArtifactUploadsALongerReadDeadline(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	header := func(method, target string) *fasthttp.RequestHeader {
+		var h fasthttp.RequestHeader
+		h.SetMethod(method)
+		h.SetRequestURI(target)
+		h.SetHost("orka.example")
+		return &h
+	}
+	digest := "/internal/v2/acp/artifacts/sha256/" + strings.Repeat("a", 64)
+	if got := server.requestConfig(header(fiber.MethodPut, digest)).ReadTimeout; got < 10*time.Minute {
+		t.Fatalf("artifact upload ReadTimeout = %s, want a deadline sized for large uploads", got)
+	}
+	if got := server.requestConfig(header(fiber.MethodGet, digest)).ReadTimeout; got != 0 {
+		t.Fatalf("artifact download ReadTimeout = %s, want the server default", got)
+	}
+	if got := server.requestConfig(header(fiber.MethodPut, "/api/v1/namespaces/default/tasks/x")).ReadTimeout; got != 0 {
+		t.Fatalf("ordinary PUT ReadTimeout = %s, want the server default", got)
 	}
 }

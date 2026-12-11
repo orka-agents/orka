@@ -38,5 +38,5 @@ type GatewaySessionCleanupPage struct {
 }
 
 type GatewaySessionCleanupCandidateStore interface {
-	ListGatewaySessionCleanupCandidates(context.Context, GatewaySessionCleanupFilter) (GatewaySessionCleanupPage, error)
+	ListGatewaySessionCleanupCandidates(ctx context.Context, filter GatewaySessionCleanupFilter) (GatewaySessionCleanupPage, error)
 }

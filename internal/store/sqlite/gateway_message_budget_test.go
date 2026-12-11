@@ -17,6 +17,7 @@ func budgetQuery(event store.GatewayEvent, id string) store.GatewayMessageBudget
 }
 
 func TestGatewayMessageBudgetReadOnlyReplayAndIncarnation(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC()
 	event := admitMessageTask(t, s, now)
@@ -51,6 +52,7 @@ func TestGatewayMessageBudgetReadOnlyReplayAndIncarnation(t *testing.T) {
 }
 
 func TestGatewayMessageBudgetRestartAndConcurrentLastSlot(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{2, 12} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "budget.db")

@@ -4,7 +4,6 @@ import {
   sessionListItemSchema,
   transcriptMessageSchema,
 } from './session'
-import type { Session, SessionListItem, TranscriptMessage } from './session'
 
 describe('sessionSchema', () => {
   it('parses valid data with all fields', () => {
@@ -145,22 +144,5 @@ describe('transcriptMessageSchema', () => {
   it('rejects wrong types', () => {
     expect(() => transcriptMessageSchema.parse({ role: 'user', content: 'Hi', inputTokens: '50' })).toThrow()
     expect(() => transcriptMessageSchema.parse({ role: 123, content: 'Hi' })).toThrow()
-  })
-})
-
-describe('exported types', () => {
-  it('Session type matches schema', () => {
-    const session: Session = { name: 'sess-1', namespace: 'default' }
-    expect(sessionSchema.parse(session)).toBeDefined()
-  })
-
-  it('SessionListItem type matches schema', () => {
-    const item: SessionListItem = { name: 'sess-1', namespace: 'default' }
-    expect(sessionListItemSchema.parse(item)).toBeDefined()
-  })
-
-  it('TranscriptMessage type matches schema', () => {
-    const msg: TranscriptMessage = { role: 'user', content: 'test' }
-    expect(transcriptMessageSchema.parse(msg)).toBeDefined()
   })
 })

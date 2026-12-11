@@ -45,7 +45,7 @@ func main() {
 }
 
 func generalWorkerExitCode(err error) int {
-	if errors.Is(err, errValidationCommandUnavailable) {
+	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
 	}
 	return 1
@@ -61,6 +61,9 @@ func run() (err error) {
 
 	if len(os.Args) > 1 && os.Args[1] == "--prepare-workspace-only" {
 		return prepareWorkspace(ctx)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--apply-workspace-delta" {
+		return applyWorkspaceDeltaInit(ctx, os.Args[2:])
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--materialize-validation-command" {
 		return materializeValidationCommand(os.Args[2:])
@@ -296,7 +299,10 @@ func configurePublicationRemote(workDir string) error {
 	if publicationRepo == "" || strings.TrimSpace(os.Getenv(workerenv.PushBranch)) == "" {
 		return nil
 	}
-	command := exec.Command("git", "-C", workDir, "remote", "set-url", "origin", publicationRepo)
+	if strings.HasPrefix(publicationRepo, "-") || strings.ContainsAny(publicationRepo, "\x00\r\n") {
+		return fmt.Errorf("configure publication Git remote: invalid repository value")
+	}
+	command := exec.Command("git", "-C", workDir, "remote", "set-url", "--", "origin", publicationRepo)
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("configure publication Git remote: %w", err)
 	}
@@ -310,6 +316,13 @@ func runSecurityMapper(ctx context.Context) error {
 	}
 	if workDir == "" {
 		return fmt.Errorf("security mapper requires a git workspace")
+	}
+	baseCommit := strings.TrimSpace(os.Getenv(security.EnvScanBaseCommit))
+	headCommit := strings.TrimSpace(os.Getenv(security.EnvScanHeadCommit))
+	if headCommit != "" && safeGitCommitID(headCommit) {
+		if err := checkoutPinnedSecurityMapperCommit(ctx, workDir, headCommit); err != nil {
+			return fmt.Errorf("checkout pinned scan head commit %s: %w", headCommit, err)
+		}
 	}
 	repositoryScan := strings.TrimSpace(os.Getenv(security.EnvRepositoryScanName))
 	var investigations []security.SecurityInvestigation
@@ -332,8 +345,6 @@ func runSecurityMapper(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	baseCommit := strings.TrimSpace(os.Getenv(security.EnvScanBaseCommit))
-	headCommit := strings.TrimSpace(os.Getenv(security.EnvScanHeadCommit))
 	changedFilesComputed, changedFiles, changedLineRanges, diffSummary, changedFilesError, resolvedHeadCommit :=
 		changedFilesForSecurityScan(ctx, workDir, baseCommit, headCommit)
 	if headCommit == "" {
@@ -381,6 +392,25 @@ func runSecurityMapper(ctx context.Context) error {
 	output := fmt.Sprintf("security mapper wrote %d review slices\n", len(slices))
 	fmt.Print(output)
 	return submitResult(ctx, workDir, output)
+}
+
+func checkoutPinnedSecurityMapperCommit(ctx context.Context, workDir, headCommit string) error {
+	currentOut, err := exec.CommandContext(ctx, "git", "-C", workDir, "rev-parse", "HEAD").CombinedOutput()
+	if err == nil && strings.EqualFold(strings.TrimSpace(string(currentOut)), headCommit) {
+		return nil
+	}
+	if err := ensureCommitAvailableForDiff(ctx, workDir, headCommit); err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", workDir, "checkout", "--detach", headCommit).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("git checkout --detach %s: %s", headCommit, msg)
+	}
+	return nil
 }
 
 func changedFilesForSecurityScan(

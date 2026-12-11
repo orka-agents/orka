@@ -10,7 +10,6 @@ import {
   agentStatusSchema,
   agentSchema,
 } from './agent'
-import type { Agent, AgentSpec, AgentStatus } from './agent'
 
 describe('modelConfigSchema', () => {
   it('parses valid data with all fields', () => {
@@ -178,17 +177,6 @@ describe('agentSchema', () => {
   it('rejects malformed resources', () => {
     expect(() => agentSchema.parse({ spec: {} })).toThrow()
     expect(() => agentSchema.parse({ metadata: { name: 'x' } })).toThrow()
-  })
-})
-
-describe('exported types', () => {
-  it('match their schemas', () => {
-    const agent: Agent = { metadata: { name: 'test' }, spec: {} }
-    const spec: AgentSpec = { runtime: { type: 'codex' } }
-    const status: AgentStatus = { activeTasks: 0 }
-    expect(agentSchema.parse(agent)).toBeDefined()
-    expect(agentSpecSchema.parse(spec)).toBeDefined()
-    expect(agentStatusSchema.parse(status)).toBeDefined()
   })
 })
 

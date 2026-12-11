@@ -116,6 +116,101 @@ label-to-Task trigger, and ordinary progress needs no label for each step. Plann
 research, decomposition, review, and repair can still be requested through the monitor API
 or CLI for ad hoc work.
 
+## Start from a comment
+
+A maintainer can also start issue work with a comment. Enable
+`spec.triggers.github.comments`, choose a prefix, and subscribe the repository webhook to
+`Issue comments` events:
+
+```yaml
+spec:
+  forgeCredentialRef:
+    name: orka-forge
+  triggers:
+    github:
+      comments:
+        enabled: true
+        prefix: /orka
+        requireActorPermission: maintain
+```
+
+A comment is a command only when its first line is `<prefix> <command>`:
+
+```text
+/orka plan keep the public API unchanged
+The parser change should stay behind the existing flag.
+```
+
+By default the commands are `ask`, `triage`, `research`, `plan`, `implement`, `decompose`,
+`stop`, and `resume`. Each issue command starts the issue workflow intent of the same name;
+`ask` is described below and is available only when `spec.agents.researcher` is set. List
+`spec.triggers.github.comments.commands` to choose other words; only the listed words are
+then accepted. No model decides whether a comment is a command.
+
+Intake follows the label path. The controller verifies `X-Hub-Signature-256`, checks that the
+issue belongs to the monitor's repository and target scope, checks the comment author's
+current repository permission, and records a durable command before starting any work. Every
+comment command, including the read-only ones, needs the
+`triggers.github.comments.requireActorPermission` minimum (default `maintain`), and
+`spec.policy.allowedRepositoryPermissions` also applies. A command from an author below the
+minimum is recorded as rejected and starts nothing.
+
+- Only newly created comments count. Edited and deleted comments are ignored, so an edit can
+  never turn a comment into a command or change one.
+- Comments from bots, GitHub Apps, and the account behind `forgeCredentialRef` are ignored.
+- The command ID is derived from the comment ID, so a redelivered webhook never creates a
+  second command or run. Intake wakes the controller before it stores the command context, and
+  accepts the command only once the context is stored, so a delivery that fails after that
+  point is finished by the controller: it queues the command's run, or reuses the run if one
+  already exists. If a delivery stops before the context is stored, redelivering it within two
+  minutes finishes the command; after that the controller rejects the command as interrupted,
+  a later redelivery is rejected too, and the comment has to be posted again. GitHub does not
+  redeliver failed webhooks on its own.
+- A second comment asking for the same work, with the same context, while that work is
+  active is coalesced into it. A comment with different context gets its own action, but
+  while the issue's current task in that phase is still running, that action is blocked
+  with `issue_action_already_active` and is not retried. Once the running task finishes,
+  the issue moves on to the next phase, so repeating the same phase is refused until the
+  issue's workflow restarts: edit the issue, or stop and resume it, then post the command
+  again.
+- On pull requests, only `ask` is accepted, and only when the monitor watches pull requests.
+
+Everything after the command word, including the following lines, is stored as command
+context. Before it is stored, hidden HTML comments, images, links, and URLs are removed,
+control characters are stripped, credentials are redacted, and the text is bounded to 80
+lines and 4 KiB. The context is frozen with a digest in the command's workflow action and
+passed to the action's agent as a separate, untrusted `commandContext` input. It can guide
+what the agent looks at, but it never selects the intent, the agent, the tools, the
+repository, the branch, or the output schema. The context is sent to the model provider
+with the rest of the prompt.
+
+### Ask a question
+
+`/orka ask <question>` answers a question about an issue or pull request, such as
+"what does this change?" or "summarize this PR", and changes nothing else:
+
+- The controller reads the issue or pull request and checks that it is open and in the
+  monitor's scope (for a pull request: base branch, draft setting, and include labels).
+  It refuses a target that was stopped, is held by a block that `resume` does not lift
+  (such as `security_sensitive`), carries a pause or protected label, or, for a pull
+  request, whose current head has an Orka review marked `security_sensitive`. It also
+  refuses an ask accepted for a repository other than the monitor's current `repoURL`. The same
+  checks run again before the answer is posted, and for a pull request the head the answer
+  was read at is checked too.
+- It starts one read-only Task with `spec.agents.researcher`: a read workspace at the
+  monitor's `spec.branch` (default `main`) for an issue or at the head commit for a pull
+  request, read-only tools,
+  and no publication or forge credential. The question is its untrusted `commandContext`.
+  An ask with no text asks for a summary.
+- When the Task succeeds, the controller posts its answer once as a reply comment, using
+  `forgeCredentialRef`. The answer is sanitized like the context (links, images, URLs, and
+  credentials removed; at most 200 lines and 8 KiB) and shown inside a code block, so
+  mentions, references, and Markdown in it never render. The reply is recorded as a GitHub
+  mutation and is attempted at most once; a failed or interrupted reply is not retried.
+
+At most two asks run at a time per monitor. A rejected or failed ask posts nothing. Asks
+with different text run separately; an identical ask while one is active is coalesced.
+
 ## Pause and stop
 
 - **`orka:pause`** (configurable with `spec.policy.pauseLabels`) is a persistent guard on one
@@ -125,7 +220,10 @@ or CLI for ad hoc work.
   reconciliation, not an approval or a replay of an old command.
 - **A `stop` command** cancels queued workflow actions and active monitor Tasks, and prevents
   stale Task results from mutating anything afterwards. It does not depend on label
-  propagation.
+  propagation. If the issue is already blocked for a reason that refuses commands and that
+  inventory never clears, such as `security_sensitive`, stop keeps that reason. Label changes,
+  closing and reopening the issue, a command made stale by an issue edit, and a later
+  `resume` do not lift it.
 - **`spec.suspend`** pauses background runs for the whole monitor. Queued and manual runs can
   still finish.
 
@@ -199,6 +297,12 @@ orka monitor pr fix orka-main 456 --target-sha '<head-sha>'
 orka monitor pr ready readiness orka-main 456
 orka monitor work-actions list orka-main --kind issue --number 123
 ```
+
+Orka keeps one status comment per issue. If writing it fails, or the controller stops before
+recording the result, later reconciles retry it with a growing backoff for up to 24 hours. A
+retry first looks on the issue for a status comment Orka already wrote, so it updates that
+comment instead of posting a second one. A mutation record that a later write of the same
+comment replaced, or that can no longer be retried, is marked `superseded`.
 
 Start debugging with the workflow timeline:
 

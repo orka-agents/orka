@@ -13,6 +13,8 @@ import (
 	"flag"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +35,7 @@ import (
 )
 
 func TestACPUpgradeDrainOptionsBindManifestFlags(t *testing.T) {
+	t.Parallel()
 	options := DefaultACPUpgradeDrainOptions()
 	flags := flag.NewFlagSet("upgrade-drain", flag.ContinueOnError)
 	options.BindFlags(flags)
@@ -43,6 +46,7 @@ func TestACPUpgradeDrainOptionsBindManifestFlags(t *testing.T) {
 		"--acp-upgrade-drain-marker-namespace=orka-system",
 		"--acp-upgrade-drain-trigger-url=http://127.0.0.1:18083/acp/upgrade-drain",
 		"--acp-upgrade-drain-trigger-timeout=4m15s",
+		"--acp-upgrade-drain-token-file=/tmp/drain.token",
 	})
 	if err != nil {
 		t.Fatalf("Parse flags: %v", err)
@@ -53,12 +57,14 @@ func TestACPUpgradeDrainOptionsBindManifestFlags(t *testing.T) {
 	if options.BindAddress != "127.0.0.1:18083" || options.Timeout != 4*time.Minute ||
 		options.PollInterval != 2*time.Second || options.MarkerNamespace != runtimePoolDefaultControllerNamespace ||
 		options.TriggerTimeout != 4*time.Minute+15*time.Second ||
-		options.TriggerURL != "http://127.0.0.1:18083/acp/upgrade-drain" {
+		options.TriggerURL != "http://127.0.0.1:18083/acp/upgrade-drain" ||
+		options.TokenFile != "/tmp/drain.token" {
 		t.Fatalf("parsed options = %#v", options)
 	}
 }
 
 func TestACPUpgradeDrainRequiresWatchNamespace(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	options := testUpgradeDrainOptions()
@@ -82,6 +88,7 @@ func TestACPUpgradeDrainRequiresWatchNamespace(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorCompletesExactInstanceDrain(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
@@ -151,6 +158,7 @@ func TestACPUpgradeDrainCoordinatorCompletesExactInstanceDrain(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorDrainsPreservedOldGenerationInstance(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	pool.Generation++
@@ -199,6 +207,7 @@ func TestACPUpgradeDrainCoordinatorDrainsPreservedOldGenerationInstance(t *testi
 }
 
 func TestACPUpgradeDrainRequiresStoppedAgentSandboxLifecycleWithoutActiveInstance(t *testing.T) {
+	t.Parallel()
 	pool, _, _, _ := upgradeDrainRuntimePoolFixture(t)
 	pool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{
 		Provider:      corev1alpha1.WorkspaceProviderAgentSandbox,
@@ -220,6 +229,7 @@ func TestACPUpgradeDrainRequiresStoppedAgentSandboxLifecycleWithoutActiveInstanc
 }
 
 func TestACPUpgradeDrainRejectsStaleIdentityAndInvalidCredentials(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*corev1alpha1.RuntimePool, *corev1.Secret)
@@ -283,6 +293,7 @@ func TestACPUpgradeDrainRejectsStaleIdentityAndInvalidCredentials(t *testing.T) 
 }
 
 func TestACPUpgradeDrainPreservesQueuedWorkAcrossPlannedHandoff(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -340,6 +351,7 @@ func TestACPUpgradeDrainPreservesQueuedWorkAcrossPlannedHandoff(t *testing.T) {
 }
 
 func TestACPUpgradeDrainDeletingPoolWaitsForLivePodQuiescence(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	pool, pod, auth, supervisor := upgradeDrainRuntimePoolFixture(t)
 	now := metav1.Now()
@@ -386,6 +398,7 @@ func TestACPUpgradeDrainDeletingPoolWaitsForLivePodQuiescence(t *testing.T) {
 }
 
 func TestACPUpgradeDrainScopesRuntimePoolsBeforeMutation(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-7"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -441,6 +454,7 @@ func TestACPUpgradeDrainScopesRuntimePoolsBeforeMutation(t *testing.T) {
 }
 
 func TestACPUpgradeDrainRequiresStableQuiescentRecheck(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 31, HolderID: "controller-31"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -481,6 +495,7 @@ func TestACPUpgradeDrainRequiresStableQuiescentRecheck(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorTimeoutFallsBackToUnplanned(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 11, HolderID: "controller-11"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -525,6 +540,7 @@ func TestACPUpgradeDrainCoordinatorTimeoutFallsBackToUnplanned(t *testing.T) {
 }
 
 func TestACPUpgradeDrainCoordinatorEpochLossCannotWriteCompletion(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 19, HolderID: "controller-19"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -561,6 +577,7 @@ func TestACPUpgradeDrainCoordinatorEpochLossCannotWriteCompletion(t *testing.T) 
 }
 
 func TestACPUpgradeDrainCompletionLosesCASWhenEpochTurnsOver(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 29, HolderID: "controller-29"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -595,6 +612,7 @@ func TestACPUpgradeDrainCompletionLosesCASWhenEpochTurnsOver(t *testing.T) {
 }
 
 func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	objects := []client.Object{
 		&corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Name: "queued", Namespace: "tenant-a"}, Status: corev1alpha1.PromptAttemptStatus{ExecutionState: corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionQueued), DeliveryState: corev1alpha1.PromptAttemptDeliveryState(store.PromptDeliveryNotRequested)}},
@@ -633,6 +651,7 @@ func TestKubernetesACPUpgradeDrainBarrierObserver(t *testing.T) {
 }
 
 func TestKubernetesACPUpgradeDrainBarrierObserverFencesOutboxMigration(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	counts := []int64{1, 0}
@@ -657,6 +676,7 @@ func TestKubernetesACPUpgradeDrainBarrierObserverFencesOutboxMigration(t *testin
 }
 
 func TestACPUpgradeDrainHandlerSupportsSameBinaryPreStop(t *testing.T) {
+	t.Parallel()
 	scheme := upgradeDrainTestScheme(t)
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 23, HolderID: "controller-23"}
 	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
@@ -672,12 +692,18 @@ func TestACPUpgradeDrainHandlerSupportsSameBinaryPreStop(t *testing.T) {
 		NewACPAdmissionGate(),
 		testUpgradeDrainOptions(),
 	)
+	tokenFile := filepath.Join(t.TempDir(), "drain.token")
+	token, err := writeACPUpgradeDrainToken(tokenFile)
+	if err != nil {
+		t.Fatalf("writeACPUpgradeDrainToken: %v", err)
+	}
+	coordinator.setTriggerToken(token)
 	server := httptest.NewServer(coordinator.Handler())
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	handled, err := RunACPUpgradeDrainTriggerMode(ctx, ACPUpgradeDrainOptions{
-		TriggerURL: server.URL + DefaultACPUpgradeDrainPath, TriggerTimeout: time.Second,
+		TriggerURL: server.URL + DefaultACPUpgradeDrainPath, TriggerTimeout: time.Second, TokenFile: tokenFile,
 	})
 	if err != nil || !handled {
 		t.Fatalf("RunACPUpgradeDrainTriggerMode() = %t, %v, want handled success", handled, err)
@@ -688,8 +714,9 @@ func TestACPUpgradeDrainHandlerSupportsSameBinaryPreStop(t *testing.T) {
 }
 
 func TestRequestACPUpgradeDrainUsesLoopbackSameBinaryEndpoint(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != DefaultACPUpgradeDrainPath {
+		if r.Method != http.MethodPost || r.URL.Path != DefaultACPUpgradeDrainPath || r.Header.Get("Authorization") != "Bearer drain-credential" {
 			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -697,15 +724,104 @@ func TestRequestACPUpgradeDrainUsesLoopbackSameBinaryEndpoint(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := RequestACPUpgradeDrain(ctx, server.URL+DefaultACPUpgradeDrainPath); err != nil {
+	if err := RequestACPUpgradeDrain(ctx, server.URL+DefaultACPUpgradeDrainPath, "drain-credential"); err != nil {
 		t.Fatalf("RequestACPUpgradeDrain: %v", err)
 	}
-	if err := RequestACPUpgradeDrain(ctx, "http://example.com"+DefaultACPUpgradeDrainPath); err == nil || !strings.Contains(err.Error(), "loopback") {
+	if err := RequestACPUpgradeDrain(ctx, "http://example.com"+DefaultACPUpgradeDrainPath, "drain-credential"); err == nil || !strings.Contains(err.Error(), "loopback") {
 		t.Fatalf("non-loopback trigger error = %v, want rejection", err)
+	}
+	if err := RequestACPUpgradeDrain(ctx, server.URL+DefaultACPUpgradeDrainPath, ""); err == nil {
+		t.Fatal("trigger without a credential succeeded")
+	}
+}
+
+func TestACPUpgradeDrainHandlerRefusesRequestsWithoutTheProcessCredential(t *testing.T) {
+	t.Parallel()
+	scheme := upgradeDrainTestScheme(t)
+	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 24, HolderID: "controller-24"}
+	epochRecord, epochLease := upgradeDrainEpochObjects(fence)
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(epochRecord, epochLease).Build()
+	coordinator := NewACPUpgradeDrainCoordinator(
+		kubeClient,
+		kubeClient,
+		fixedUpgradeDrainEpochSource{fence: fence},
+		&fakeUpgradeDrainEpochStore{current: store.ControllerEpoch{Name: fence.Name, Epoch: fence.Epoch, HolderID: fence.HolderID}},
+		ACPUpgradeDrainBarrierObserverFunc(func(context.Context) (ACPUpgradeDrainBarrierSnapshot, error) {
+			return ACPUpgradeDrainBarrierSnapshot{}, nil
+		}),
+		NewACPAdmissionGate(),
+		testUpgradeDrainOptions(),
+	)
+	handler := coordinator.Handler()
+	send := func(method, authorization string) int {
+		request := httptest.NewRequest(method, DefaultACPUpgradeDrainPath, nil)
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := send(http.MethodPost, "Bearer anything"); code != http.StatusUnauthorized {
+		t.Fatalf("trigger before a credential exists = %d, want 401", code)
+	}
+	coordinator.setTriggerToken("expected-credential")
+	for name, tc := range map[string]struct {
+		method, authorization string
+		want                  int
+	}{
+		"no credential":       {http.MethodPost, "", http.StatusUnauthorized},
+		"wrong credential":    {http.MethodPost, "Bearer other-credential", http.StatusUnauthorized},
+		"wrong scheme":        {http.MethodPost, "Basic expected-credential", http.StatusUnauthorized},
+		"get with credential": {http.MethodGet, "Bearer expected-credential", http.StatusMethodNotAllowed},
+	} {
+		if code := send(tc.method, tc.authorization); code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", name, code, tc.want)
+		}
+	}
+	if closed, _, _ := coordinator.AdmissionGate.Closed(); closed {
+		t.Fatal("refused trigger closed ACP admission")
+	}
+	if status := coordinator.Status(); status.Phase != ACPUpgradeDrainReady {
+		t.Fatalf("status phase = %s, want Ready", status.Phase)
+	}
+}
+
+func TestACPUpgradeDrainCredentialFileIsPrivateAndRotates(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "drain.token")
+	first, err := writeACPUpgradeDrainToken(path)
+	if err != nil {
+		t.Fatalf("writeACPUpgradeDrainToken: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat credential: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("credential mode = %v, want 0600", info.Mode().Perm())
+	}
+	read, err := readACPUpgradeDrainToken(path)
+	if err != nil || read != first || len(first) < 64 {
+		t.Fatalf("readACPUpgradeDrainToken = %q, %v, want the written credential", read, err)
+	}
+	second, err := writeACPUpgradeDrainToken(path)
+	if err != nil || second == first {
+		t.Fatalf("second credential = %q, %v, want a fresh value", second, err)
+	}
+	if _, err := readACPUpgradeDrainToken(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing credential file was accepted")
+	}
+	handled, err := RunACPUpgradeDrainTriggerMode(context.Background(), ACPUpgradeDrainOptions{
+		TriggerURL: "http://127.0.0.1:1" + DefaultACPUpgradeDrainPath, TokenFile: filepath.Join(t.TempDir(), "missing"),
+	})
+	if !handled || err == nil {
+		t.Fatalf("trigger mode without a credential file = %t, %v, want handled failure", handled, err)
 	}
 }
 
 func TestUpgradeDrainSupervisorQuiescenceIsStrict(t *testing.T) {
+	t.Parallel()
 	status := harnessv2.StatusResponse{Drain: harnessv2.DrainStatus{Requested: true, AcceptingNewSessions: false}}
 	if !upgradeDrainSupervisorIsQuiescent(status) {
 		t.Fatal("zero authenticated drain status was not quiescent")
@@ -925,6 +1041,7 @@ func (s *fakeUpgradeDrainSupervisor) drainCallCount() int {
 }
 
 func TestRuntimeSessionControlAvailableWithoutLeaseIsQuiescent(t *testing.T) {
+	t.Parallel()
 	control := &corev1alpha1.RuntimeSessionControl{Status: corev1alpha1.RuntimeSessionControlStatus{
 		Availability: corev1alpha1.RuntimeSessionControlAvailability(store.SessionAvailable),
 	}}

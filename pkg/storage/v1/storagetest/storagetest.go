@@ -30,6 +30,7 @@ var stateFamilies = []stateFamily{
 	{"session-cleanup-persistence", runSessionCleanupPersistence},
 	{"controller-epoch-mirror", runControllerEpochMirror},
 	{"outbox-persistence", runOutboxPersistence},
+	{"outbox-claim-bounds", runOutboxClaimBounds},
 	{"task-job-authority", runTaskJobAuthority},
 	{"execution-events", runExecutionEvents},
 	{"gateway-events", runGatewayEvents},
@@ -39,6 +40,7 @@ var stateFamilies = []stateFamily{
 	{"repository-monitors", runRepositoryMonitors},
 	{"usage", runUsage},
 	{"memories", runMemories},
+	{"text-rules", runTextRules},
 	{"ahp", runAHP},
 	{"auth-sessions", runAuthSessions},
 	{"sealed-snapshots", runSealedSnapshots},
@@ -82,7 +84,7 @@ func RunState(t *testing.T, newProvider StateFactory, options ...Option) {
 	settings := collectOptions(options)
 	if !settings.providerAttachesEnvelopes {
 		settings.run(t, "missing-envelopes", func(t *testing.T) {
-			runMissingEnvelopes(t, newProvider, wrapState, stateWriteCases)
+			runMissingEnvelopes(t, newProvider, wrapState, stateWriteCases, settings)
 		})
 	}
 	wrapped := stateFactory(newProvider, settings)
@@ -102,7 +104,7 @@ func RunArtifacts(t *testing.T, newProvider ArtifactFactory, options ...Option) 
 	settings := collectOptions(options)
 	if !settings.providerAttachesEnvelopes {
 		settings.run(t, "missing-envelopes", func(t *testing.T) {
-			runMissingEnvelopes(t, newProvider, wrapArtifacts, artifactWriteCases)
+			runMissingEnvelopes(t, newProvider, wrapArtifacts, artifactWriteCases, settings)
 		})
 	}
 	wrapped := artifactFactory(newProvider, settings)
@@ -136,12 +138,12 @@ func runOptionalFamilies[P suiteProvider](t *testing.T, newProvider func(t *test
 	t.Helper()
 	if selected.maintenance != nil {
 		selected.run(t, "maintenance", func(t *testing.T) {
-			runMaintenance(t, newProvider, cases, *selected.maintenance)
+			runMaintenance(t, newProvider, cases, *selected.maintenance, selected)
 		})
 	}
 	if selected.durability != nil {
 		selected.run(t, "durability", func(t *testing.T) {
-			runDurability(t, newProvider, cases, *selected.durability)
+			runDurability(t, newProvider, cases, *selected.durability, selected)
 		})
 	}
 }

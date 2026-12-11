@@ -370,7 +370,7 @@ exec "$REAL_GIT" "$@"
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFetch := "--depth=256 origin +refs/heads/*:refs/remotes/origin/*"
+	wantFetch := "--depth=256 -- origin +refs/heads/*:refs/remotes/origin/*"
 	if !strings.Contains(string(fetchLog), wantFetch) ||
 		strings.Contains(string(fetchLog), "--unshallow") {
 		t.Fatalf("fetch log = %q, want bounded remote-head fetch", fetchLog)
@@ -785,4 +785,47 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("close stdout reader: %v", err)
 	}
 	return string(out)
+}
+
+func TestCloneRepoRefusesOptionLikeRepositoryValues(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	for name, cfg := range map[string]*WorkspaceConfig{
+		"repository": {GitRepo: "--upload-pack=touch " + marker},
+		"branch":     {GitRepo: "https://example.invalid/repo.git", GitBranch: "--upload-pack=touch " + marker},
+		"ref":        {GitRepo: "https://example.invalid/repo.git", GitRef: "--upload-pack=touch " + marker},
+		"newline":    {GitRepo: "https://example.invalid/repo.git\n--upload-pack=touch " + marker},
+	} {
+		err := CloneRepo(context.Background(), cfg, filepath.Join(t.TempDir(), "clone-target"))
+		if err == nil || !strings.Contains(err.Error(), "must not start with '-'") {
+			t.Fatalf("%s: CloneRepo error = %v, want an option-like value refusal", name, err)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("marker exists or stat failed: %v", err)
+	}
+}
+
+func TestCloneRepoKeepsTheRepositoryAfterTheOptionSeparator(t *testing.T) {
+	bareDir := filepath.Join(t.TempDir(), "source.git")
+	runGit(t, t.TempDir(), "init", "--bare", bareDir)
+	seed := t.TempDir()
+	runGit(t, seed, "init", "-b", "main")
+	runGit(t, seed, "config", "user.email", "test@test.com")
+	runGit(t, seed, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(seed, "test.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, seed, "add", ".")
+	runGit(t, seed, "commit", "-m", "init")
+	runGit(t, seed, "push", bareDir, "main")
+	head := strings.TrimSpace(runGitOutput(t, seed, "rev-parse", "HEAD"))
+
+	cloneDir := filepath.Join(t.TempDir(), "cloned")
+	cfg := &WorkspaceConfig{GitRepo: bareDir, GitBranch: "main", GitRef: head}
+	if err := CloneRepo(context.Background(), cfg, cloneDir); err != nil {
+		t.Fatalf("CloneRepo failed: %v", err)
+	}
+	if got := strings.TrimSpace(runGitOutput(t, cloneDir, "rev-parse", "HEAD")); got != head {
+		t.Fatalf("HEAD = %q, want %q", got, head)
+	}
 }

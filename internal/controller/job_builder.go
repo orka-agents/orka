@@ -484,6 +484,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
+	patchVerifyTask := isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+	confinedTask := validationTask || patchVerifyTask
+	readOnlyWorkspace := confinedTask
 	jobName := buildTaskJobName(task)
 	execution := resolveExecution(task, agent)
 
@@ -502,7 +505,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:     new(int32(0)),
-			PodFailurePolicy: taskPodFailurePolicy(validationTask),
+			PodFailurePolicy: taskPodFailurePolicy(confinedTask),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: map[string]string{
@@ -514,7 +517,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           b.workerServiceAccountForTask(task),
 					AutomountServiceAccountToken: workerAutomountServiceAccountToken(task),
-					HostUsers:                    b.podHostUsers(validationTask),
+					HostUsers:                    b.podHostUsers(validationTask || patchVerifyTask),
 					SecurityContext:              b.buildPodSecurityContext(),
 					Containers: []corev1.Container{
 						container,
@@ -542,37 +545,28 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         runtimePoolTempVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(validationTask, repositoryValidationTmpSizeLimit)},
+		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask, repositoryValidationTmpSizeLimit)},
 	})
 
 	transactionTokenTask := task
-	if validationTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
+	if confinedTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
 		transactionTokenTask = task.DeepCopy()
 		delete(transactionTokenTask.Annotations, labels.AnnotationTransactionTokenSecret)
 	}
 	b.addTransactionTokenSecret(job, transactionTokenTask)
+	stripConfinedTaskOutboundEnv(job, confinedTask)
 
 	if taskNeedsWorkspace(task) {
-		b.addWorkspaceVolumes(job, task, validationTask)
+		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
 	} else if task.Spec.Type == corev1alpha1.TaskTypeAI {
 		addAIOutputWorkspace(job)
 	}
 
 	if taskNeedsWorkspaceInitContainer(task) {
-		b.addWorkspaceInitContainer(job, task, validationTask)
+		b.addWorkspaceInitContainer(job, task, confinedTask)
 	}
-	if validationTask {
-		applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
-		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
-			return nil, err
-		}
-		if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
-			return nil, err
-		}
-		if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
-			return nil, err
-		}
-		applyRepositoryMonitorValidationStorageBounds(job)
+	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
+		return nil, err
 	}
 
 	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
@@ -593,6 +587,40 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	return job, nil
+}
+
+func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
+	if !confinedTask || job == nil {
+		return
+	}
+	for i := range job.Spec.Template.Spec.Containers {
+		container := &job.Spec.Template.Spec.Containers[i]
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+	}
+}
+
+func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, task *corev1alpha1.Task, validationTask, patchVerifyTask bool) error {
+	if !validationTask && !patchVerifyTask {
+		return nil
+	}
+	applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
+	if validationTask {
+		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
+			return err
+		}
+	}
+	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
+		return err
+	}
+	if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
+		return err
+	}
+	if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
+		return err
+	}
+	applyRepositoryMonitorValidationStorageBounds(job)
+	return nil
 }
 
 func taskPodFailurePolicy(validationTask bool) *batchv1.PodFailurePolicy {
@@ -704,6 +732,15 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 					repositoryMonitorValidationShellWrapper,
 					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
 				}
+				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
+				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
+				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))
+				wrapped = append(wrapped, repositoryMonitorValidationSandboxWorkerMode)
+				wrapped = append(wrapped, container.Command...)
+				wrapped = append(wrapped, container.Args...)
+				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
+				container.Args = wrapped
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			}
@@ -2261,6 +2298,58 @@ func (b *JobBuilder) addWorkspaceInitContainer(job *batchv1.Job, task *corev1alp
 		})
 	}
 	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, initContainer)
+}
+
+func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *corev1alpha1.Task) error {
+	if task == nil || task.Annotations == nil {
+		return nil
+	}
+	deltaDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaDigest])
+	if deltaDigest == "" {
+		return nil
+	}
+	deltaSize := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaSize])
+	requestDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRequestDigest])
+	capabilitySecret := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaCapabilitySecret])
+	if deltaSize == "" || requestDigest == "" || capabilitySecret == "" {
+		return fmt.Errorf("validation workspace delta annotations are incomplete")
+	}
+	if strings.TrimSpace(b.ControllerURL) == "" {
+		return fmt.Errorf("controller URL is required to download validation workspace delta")
+	}
+	mode := int32(0o400)
+	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: repositoryMonitorValidationDeltaCapabilityVolume,
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  capabilitySecret,
+			DefaultMode: &mode,
+			Items: []corev1.KeyToPath{{
+				Key:  repositoryMonitorValidationDeltaCapabilityKey,
+				Path: repositoryMonitorValidationDeltaCapabilityKey,
+			}},
+		}},
+	})
+	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
+		Name:            repositoryMonitorValidationDeltaApplyContainer,
+		Image:           b.GeneralWorkerImage,
+		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
+		SecurityContext: b.buildContainerSecurityContext(),
+		Command:         []string{workerBinaryPath},
+		Args:            []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath},
+		Env: []corev1.EnvVar{
+			{Name: "ORKA_DELTA_ARTIFACT_API_URL", Value: b.ControllerURL},
+			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: deltaDigest},
+			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: deltaSize},
+			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: requestDigest},
+			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot])},
+			{Name: "ORKA_DELTA_CAPABILITY_FILE", Value: path.Join(repositoryMonitorValidationDeltaCapabilityMount, repositoryMonitorValidationDeltaCapabilityKey)},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: taskWorkspaceVolume, MountPath: workspaceRootPath},
+			{Name: repositoryMonitorValidationDeltaCapabilityVolume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
+		},
+	})
+	return nil
 }
 
 func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job, task *corev1alpha1.Task) error {

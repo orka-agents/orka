@@ -21,6 +21,7 @@ const (
 )
 
 func TestExecutionEventFallbackModelHistory(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{
 		"usage", "context", "completed", "failed", "cancelled", "outcome-unknown", "stream-failure", "terminal-usage",
@@ -49,6 +50,7 @@ func TestExecutionEventFallbackModelHistory(t *testing.T) {
 }
 
 func TestExecutionEventFallbackModelHistoryAfterReopen(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"usage", "completed", "stream-failure", "settlement-cancelled"} {
 		t.Run(kind, func(t *testing.T) {
 			fragment := modelHistoryFragment(t)
@@ -71,6 +73,7 @@ func TestExecutionEventFallbackModelHistoryAfterReopen(t *testing.T) {
 }
 
 func TestExecutionEventModelHistoryAcceptedReplay(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, modelHistoryBenign)
 	appendModelHistoryAccepted(t, state, true)
 	for range 3 {
@@ -89,13 +92,14 @@ func TestExecutionEventModelHistoryAcceptedReplay(t *testing.T) {
 }
 
 func TestExecutionEventModelFinalNormalization(t *testing.T) {
+	t.Parallel()
 	for _, model := range []struct {
 		name   string
 		value  string
 		benign bool
 	}{
-		{name: "split-key", value: "ken=X\tto ?x=1"},
-		{name: "benign", value: modelHistoryBenign + " ?x=1", benign: true},
+		{name: "split-key", value: "ken=X\tto \t"},
+		{name: "benign", value: modelHistoryBenign + " \t", benign: true},
 	} {
 		normalized := strings.TrimSpace(events.RedactExecutionEventText(model.value))
 		if !model.benign && events.RedactExecutionEventText(normalized+normalized) == normalized+normalized {

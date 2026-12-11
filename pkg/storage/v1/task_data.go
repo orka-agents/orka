@@ -17,9 +17,9 @@ type TaskJobIdentity struct {
 }
 
 type TaskJobAuthorityStore interface {
-	RevokeTaskJob(context.Context, TaskJobIdentity) error
-	CheckTaskJobAuthority(context.Context, TaskJobIdentity) error
-	DeleteTaskJobRevocations(context.Context, string, string, string) error
+	RevokeTaskJob(ctx context.Context, identity TaskJobIdentity) error
+	CheckTaskJobAuthority(ctx context.Context, identity TaskJobIdentity) error
+	DeleteTaskJobRevocations(ctx context.Context, namespace, taskName, taskUID string) error
 }
 
 type TaskDataFence struct {

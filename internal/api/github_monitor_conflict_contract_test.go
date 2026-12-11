@@ -81,6 +81,7 @@ func githubMonitorCreateErrorCases(t *testing.T) []struct {
 }
 
 func TestUpsertRepositoryMonitorCommandWorkActionUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range githubMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
@@ -88,7 +89,7 @@ func TestUpsertRepositoryMonitorCommandWorkActionUsesConflictContract(t *testing
 			handlers.repositoryMonitorStore = racing
 			monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "repo-monitor", Namespace: "demo"}}
 			command := &store.CommandEvent{ID: "cmd-race", Kind: repositoryMonitorTargetKindIssue, Number: 43, Intent: commandIntentPlan, Status: githubCommandStatusAccepted}
-			err := handlers.upsertRepositoryMonitorCommandWorkAction(t.Context(), monitor, command, "")
+			err := handlers.upsertRepositoryMonitorCommandWorkAction(t.Context(), monitor, command)
 			if racing.calls == 0 {
 				t.Fatal("the work action was never created")
 			}
@@ -100,6 +101,7 @@ func TestUpsertRepositoryMonitorCommandWorkActionUsesConflictContract(t *testing
 }
 
 func TestRecordRepositoryMonitorGitHubMutationUsesConflictContract(t *testing.T) {
+	t.Parallel()
 	for _, tc := range githubMonitorCreateErrorCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)

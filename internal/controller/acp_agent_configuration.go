@@ -95,6 +95,8 @@ func buildACPAgentSessionConfiguration(
 		MaxTurns:        effectiveACPMaxTurns(task, agent),
 		ReasoningEffort: effectiveACPReasoningEffort(agent),
 		SystemPrompt:    systemPrompt,
+
+		ToolOutputTokenLimit: effectiveACPToolOutputTokenLimit(agent),
 	}
 	if err := configuration.Validate(); err != nil {
 		return harnessv2.AgentSessionConfiguration{}, permanentACPAgentConfiguration(fmt.Errorf("ACP Agent session configuration: %w", err))
@@ -179,6 +181,15 @@ func validateACPAgentModelControls(runtimeCfg *corev1alpha1.AgentCLIRuntime, mod
 	if len(model.Fallbacks) > 0 {
 		return fmt.Errorf("built-in ACP runtime %q does not support spec.model.fallbacks", runtimeCfg.Type)
 	}
+	if model.ToolOutputTokenLimit != nil {
+		limit := *model.ToolOutputTokenLimit
+		if limit < harnessv2.MinToolOutputTokenLimit || limit > harnessv2.MaxToolOutputTokenLimit {
+			return fmt.Errorf("spec.model.toolOutputTokenLimit must be in range %d..%d", harnessv2.MinToolOutputTokenLimit, harnessv2.MaxToolOutputTokenLimit)
+		}
+		if !acp.BuiltInRuntimeSupportsToolOutputTokenLimit(string(runtimeCfg.Type)) {
+			return fmt.Errorf("built-in ACP runtime %q does not support spec.model.toolOutputTokenLimit", runtimeCfg.Type)
+		}
+	}
 	return nil
 }
 
@@ -198,6 +209,13 @@ func effectiveACPReasoningEffort(agent *corev1alpha1.Agent) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(agent.Spec.Runtime.DefaultReasoningEffort))
+}
+
+func effectiveACPToolOutputTokenLimit(agent *corev1alpha1.Agent) int32 {
+	if agent == nil || agent.Spec.Model == nil || agent.Spec.Model.ToolOutputTokenLimit == nil {
+		return 0
+	}
+	return *agent.Spec.Model.ToolOutputTokenLimit
 }
 
 func validateACPProviderNativePolicy(provider string, intent corev1alpha1.WorkspaceIntent, allowed, disallowed []string, allowBash bool) error {
@@ -254,11 +272,15 @@ func validateACPProviderSystemPrompt(provider string, configuration harnessv2.Ag
 	switch provider {
 	case string(corev1alpha1.AgentRuntimeCodex):
 		const maxCodexConfigEnvironmentBytes = 96 << 10
-		encoded, err := json.Marshal(map[string]any{
+		projected := map[string]any{
 			"model": configuration.Model, "openai_base_url": strings.Repeat("x", 2048),
 			"check_for_update_on_startup": false, "developer_instructions": configuration.SystemPrompt,
 			"model_reasoning_effort": configuration.ReasoningEffort,
-		})
+		}
+		if configuration.ToolOutputTokenLimit != 0 {
+			projected["tool_output_token_limit"] = configuration.ToolOutputTokenLimit
+		}
+		encoded, err := json.Marshal(projected)
 		if err != nil {
 			return err
 		}

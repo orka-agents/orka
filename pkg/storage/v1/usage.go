@@ -138,15 +138,15 @@ type UsageData struct {
 }
 
 type UsageStore interface {
-	RegisterUsageWork(context.Context, UsageWorkRequest) error
-	RegisterUsageTask(context.Context, UsageTask) error
-	RecordUsage(context.Context, UsageObservation) error
-	LinkUsagePullRequest(context.Context, UsagePRLink) error
-	RecordUsagePullRequest(context.Context, UsagePullRequest) error
-	LoadUsage(context.Context, UsageFilter) (UsageData, error)
-	ListUsagePullRequestLinks(context.Context, string, string, time.Time, int) ([]UsagePRLink, error)
+	RegisterUsageWork(ctx context.Context, work UsageWorkRequest) error
+	RegisterUsageTask(ctx context.Context, task UsageTask) error
+	RecordUsage(ctx context.Context, observation UsageObservation) error
+	LinkUsagePullRequest(ctx context.Context, link UsagePRLink) error
+	RecordUsagePullRequest(ctx context.Context, pullRequest UsagePullRequest) error
+	LoadUsage(ctx context.Context, filter UsageFilter) (UsageData, error)
+	ListUsagePullRequestLinks(ctx context.Context, namespace, monitorUID string, before time.Time, limit int) ([]UsagePRLink, error)
 	ListUsageTasksInSessions(ctx context.Context, namespace, namespaceUID string, sessions []string, startedBy time.Time, limit int) ([]UsageTask, error)
-	PruneUsage(context.Context, time.Time) error
+	PruneUsage(ctx context.Context, before time.Time) error
 }
 
 type TaskUsageObservationReader interface {

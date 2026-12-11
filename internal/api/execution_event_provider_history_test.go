@@ -12,15 +12,16 @@ import (
 )
 
 func TestExecutionEventProviderModelPublicCopies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, provider, model string
 		benign                bool
 	}{
 		{name: "split assignment", provider: "pw", model: "d=fixture-value"},
-		{name: "normalized provider", provider: "pw ?x=1", model: "d=fixture-value"},
+		{name: "normalized provider", provider: "pw\t ", model: "d=fixture-value"},
 		{name: "provider without model", provider: "ken=fixture-valueto"},
 		{name: "benign pair", provider: "pw", model: modelHistoryBenign, benign: true},
-		{name: "benign normalized provider", provider: "pw ?x=1", model: modelHistoryBenign, benign: true},
+		{name: "benign normalized provider", provider: "pw\t ", model: modelHistoryBenign, benign: true},
 	} {
 		for _, kind := range []string{
 			"accepted", "usage", "context", "completed", "completed-explicit", "failed", "cancelled", "outcome-unknown",
@@ -65,6 +66,7 @@ func TestExecutionEventProviderModelPublicCopies(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryAfterReopen(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	journal, state := newProviderHistoryJournal(t, fragment, "")
 	appendModelHistoryAccepted(t, state, true)
@@ -86,6 +88,7 @@ func TestExecutionEventProviderHistoryAfterReopen(t *testing.T) {
 }
 
 func TestExecutionEventProviderHistoryAcrossRecords(t *testing.T) {
+	t.Parallel()
 	fragment := modelHistoryFragment(t)
 	for _, kind := range []string{"usage", "completed", "stream-failure", "terminal-usage", "settlement-cancelled"} {
 		t.Run(kind, func(t *testing.T) {

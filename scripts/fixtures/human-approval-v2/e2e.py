@@ -216,10 +216,11 @@ class FixtureAcceptance(Acceptance):
         api_task = self.task(name)
         task = self.kube_json("get", "task", name, "-o", "json")
         require(recovery.identity(task) == recovery.identity(api_task), "Task identity changed while capturing admission")
-        self.cleanup_admissions[name] = recovery.admission_evidence(task, effect, self.witness)
-        self.report["admissions"][name] = self.cleanup_admissions[name]
-        self.report["exposures"].append({"task": name, **recovery.effect_evidence(effect)})
-        self.save()
+        with self._state_lock():
+            self.cleanup_admissions[name] = recovery.admission_evidence(task, effect, self.witness)
+            self.report["admissions"][name] = self.cleanup_admissions[name]
+            self.report["exposures"].append({"task": name, **recovery.effect_evidence(effect)})
+            self.save()
         return name
 
     def recovered(self, old_witness, epoch=None, proof_kind=None):
@@ -237,8 +238,9 @@ class FixtureAcceptance(Acceptance):
     def observe(self, name, enabled):
         if enabled:
             approval = self.approval(name)
-            self.cleanup_approvals[name] = [recovery._approval_evidence(approval)] if approval else []
-            self.cleanup_artifacts[name] = recovery.task_artifacts(self.cluster, self.task(name))
+            with self._state_lock():
+                self.cleanup_approvals[name] = [recovery._approval_evidence(approval)] if approval else []
+                self.cleanup_artifacts[name] = recovery.task_artifacts(self.cluster, self.task(name))
             return super().observe(name, True)
 
         def cleaned():
@@ -256,12 +258,14 @@ class FixtureAcceptance(Acceptance):
                   "artifacts": artifacts, "deleted": False, "productFinalizerReleased": True,
                   **recovery.cleanup_evidence(self.cluster, task, artifacts, self.cleanup_approvals[name], self.witnesses,
                                               self.cleanup_admissions[name])}
-        self.report["cleanup"].append(record)
-        self.save()
+        with self._state_lock():
+            self.report["cleanup"].append(record)
+            self.save()
         super().observe(name, False)
         self.wait("normal Task cleanup and unchanged retained receipts", lambda: recovery.verify_task_cleanup(self.cluster, record))
-        record["deleted"] = True
-        self.save()
+        with self._state_lock():
+            record["deleted"] = True
+            self.save()
 
     def cleanup_tasks(self):
         completed = {item["task"] for item in self.report["cleanup"] if item.get("deleted")}
@@ -339,9 +343,10 @@ def review_permissions(work, run):
     run.still_pending(task, pending)
     run.decision(task, pending, "decline")
     run.settled(task)
-    run.report["checks"].append({"scenario": "review-permissions", "task": task,
-        "readerDecisionHTTPStatus": status, "counts": run.counts(task, 1, 0)})
-    run.save()
+    with run._state_lock():
+        run.report["checks"].append({"scenario": "review-permissions", "task": task,
+            "readerDecisionHTTPStatus": status, "counts": run.counts(task, 1, 0)})
+        run.save()
 
 
 def failure_diagnostics(run):
@@ -568,10 +573,18 @@ def run_acceptance(cluster, args):
             runs.append(FixtureAcceptance(run_args, cluster, witness))
 
         def scenarios(run):
-            review_permissions(work, run)
-            for scenario in ("approve", "decline", "cancel", "expire"):
-                print("Starting " + run.args.backend + " " + scenario, flush=True)
-                run.run_case(scenario)
+            print("Starting " + run.args.backend + " approve", flush=True)
+            run.run_case("approve")
+            with ThreadPoolExecutor(max_workers=2) as case_pool:
+                expire_future = case_pool.submit(lambda: (
+                    print("Starting " + run.args.backend + " expire", flush=True),
+                    run.run_case("expire"),
+                ))
+                review_permissions(work, run)
+                for scenario in ("decline", "cancel"):
+                    print("Starting " + run.args.backend + " " + scenario, flush=True)
+                    run.run_case(scenario)
+                expire_future.result()
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(scenarios, run) for run in runs]
             for future in futures:

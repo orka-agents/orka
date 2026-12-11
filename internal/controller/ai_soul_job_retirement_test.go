@@ -17,6 +17,7 @@ import (
 )
 
 func TestAISoulDriftRetiresLostStatusJobBeforeTerminalizing(t *testing.T) {
+	t.Parallel()
 	for _, drift := range []string{"Agent", "ConfigMap", "removed soul"} {
 		t.Run(drift, func(t *testing.T) {
 			ctx := context.Background()

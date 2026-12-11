@@ -181,6 +181,30 @@ Before each new repair that a label grants, and again before a queued repair run
 
 Repair labels cannot be combined with issue implementation.
 
+### Limit who can request reviews
+
+A label gate lets anyone who can add labels start a review, and GitHub gives that to the Triage role. To limit review requests to the people who own the code, set `spec.review.requesters`:
+
+```yaml
+spec:
+  targets:
+    pullRequests:
+      includeLabels:
+        - orka:review
+  review:
+    trigger: open
+    requesters:
+      codeOwners: Repository
+      teams:
+        - my-org/maintainers
+```
+
+A labelled pull request is then reviewed only if an admitted account added one of its review labels (`targets.pullRequests.includeLabels` or `repair.includeLabels`). Orka checks the account that last added each review label still on the pull request, one admitted label is enough, and Orka checks that when selecting work. With `codeOwners: Repository`, an account is admitted if the CODEOWNERS file on the pull request's base branch names it on any rule, or names a visible team with write access to the repository where it has an active membership, and the account itself has write access to the repository, as GitHub requires of code owners. Each entry in `teams` admits that team's active members, whatever their repository role. Orka reads who added the label from the pull request's event history, so the check gives the same answer for scheduled and webhook runs. A repair label that causes reviews needs both this check and the permission check above. A refused review requester blocks full automatic repair, but a permitted account can still independently request CI-only repair with a `repair.ciOnlyLabels` label.
+
+When an admitted account removes a review label and adds it again after the last review started, Orka reviews the current head once more. That holds even if the head was already reviewed or `trigger: open` would otherwise skip it. A label added before the last review never triggers one, so turning the field on doesn't re-review existing pull requests. Whether the new review is published follows `review.publish.sameHeadPolicy`: with `skip`, a second review of an unchanged head is recorded but not posted. With `update`, Orka rewrites the published summary only when the re-review reaches a different verdict, and inline comments stay as first published, so a re-label that confirms the earlier verdict changes nothing visible.
+
+A pull request whose labeller is not admitted is skipped as `review_requester_not_authorized`. If Orka cannot complete the check, the pull request is skipped as `review_requesters_unavailable` and the monitor's `ReviewRequestersReady` condition is set to false. That happens when GitHub refuses a lookup (`GitHubPermissionMissing`), when there is no CODEOWNERS file on the base branch (`CodeOwnersUnavailable`), when a team is not visible to the credential (`TeamNotVisible`), or when the label history is longer than Orka reads or has no `labeled` event for a review label on the pull request (`EventHistoryIncomplete`). The credential needs Contents read permission for CODEOWNERS and organization Members read permission for team checks. Each skip records one `item_skipped` event when the pull request enters that state. A problem found by any run sets the condition to false. Only a run over every pull request sets it back to true, or to unknown (`NoRequestsChecked`) when no labelled pull request needed a check. If `targets.pullRequests.includeLabels` is empty, the API server rejects `review.requesters`, because every pull request would be reviewed and nothing would be gated. A review that was already queued when its label changed hands still runs. See [ADR 0071](https://github.com/orka-agents/orka/blob/main/docs/adr/0071-repository-monitor-review-requesters.md) for the design.
+
 If an existing monitor still uses `validation.mode` and `validation.commands`, migrate it before upgrading the controller. Apply the new CRD first, replace the legacy fields with a digest-pinned `validation.image`, and remove the old fields. The compatibility schema preserves a non-empty legacy command list long enough for the controller to report `LegacyValidationCommandsUnsupported`; it will not run the monitor with validation silently disabled.
 
 ## Run manually
@@ -275,6 +299,20 @@ The image is repository-specific, not language-specific. It must contain `/bin/s
 
 Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
+An executed validation command that exits non-zero ends in one of two states:
+
+- `failed`: the change broke validation. A `passed` review becomes `needs_changes`, and repair can address it.
+- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes, with two bounded exceptions: when `spec.review.staleReviewTTL` is set it becomes eligible again after the TTL, and when `spec.review.exhaustive` is on a review that added findings can take up to two more passes, as for any head. Readiness reports `Validation environment failed; the validation image needs attention.`
+
+```yaml
+spec:
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    unavailableExitCodes: [3, 4]
+```
+
+Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. 125 can't be listed either: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. When the command executed and failed, the validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
+
 ## Review results
 
 Review tasks must return a JSON object with schema version `orka.prReview.v1`. The controller validates the repository, PR number, and exact head SHA before accepting the result. When validation is configured, the controller also verifies the child validation Task independently of the reviewer's reported test status. Accepted results are stored as immutable review records and copied onto the current monitor item.
@@ -306,7 +344,9 @@ Each review asks the reviewer to report a defect that repeats a pattern once, na
 
 With `spec.review.maxRounds`, Orka stops a pull request that keeps failing review from cycling indefinitely. It counts the heads reviewed since the pull request's last passed review, counting several reviews of one head once and skipping failed or stale reviews. When a `needs_changes` review is of the head that reaches the limit, Orka records `needs_human` instead and prefixes the summary with a note asking the author to reconsider the approach. The findings stay open and published, but automatic repair of review findings stops; CI repair is unaffected. A later passed review resets the count, unless a later review of the same head, such as another exhaustive pass, did not pass. The limit is unset by default; `3` is a reasonable starting point.
 
-With `spec.review.trigger: open`, Orka reviews each pull request once; later heads are reviewed only on a `review` command. `staleReviewTTL` still applies to the reviewed head, so an unchanged head is reviewed again once its review is older than the TTL; leave the TTL unset for strictly one review per pull request. Pull requests that automatic repair may fix are still reviewed on every push, because each pushed fix needs a review.
+A review attempt that fails (the review Task failed or was cancelled, or its result was missing or malformed) is retried with backoff instead of on the next inventory poll. While a head is backing off it is skipped with reason `review_backoff` and readiness stays pending with the time of the next attempt. The first retry waits `spec.review.failedAttemptBackoff` (default `1m`); each further failure doubles the wait up to `spec.review.maxFailedAttemptBackoff` (default `1h`), with up to 25% jitter that stays within the cap. The backoff sets when a retry becomes due; the retry itself runs on the first inventory poll or repository event after that, so a monitor that only polls every 30 minutes retries on that schedule. After `spec.review.maxFailedAttempts` (default `3`) failures in a row on one head, Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. Orka counts the failures from the head's stored review records: any other review result on the head ends the run of failures, a `review` command on the pull request starts the count again, and a new head starts with no failures.
+
+With `spec.review.trigger: open`, Orka reviews each pull request once; later heads are reviewed only on a `review` command or, with [`review.requesters`](#limit-who-can-request-reviews) set, when an admitted account adds a review label again. `staleReviewTTL` still applies to the reviewed head, so an unchanged head is reviewed again once its review is older than the TTL; leave the TTL unset for strictly one review per pull request. Pull requests that automatic repair may fix are still reviewed on every push, because each pushed fix needs a review.
 
 ### Review metrics
 
@@ -337,6 +377,9 @@ orka monitor issues list orka-main --namespace orka-system
 
 Label commands — `orka:implement` to start the workflow and `orka:pause` to hold an item —
 are covered in [Issue-to-PR automation](issue-to-pr-automation.md#start-from-a-github-label).
+Maintainers can start the same issue intents with a comment such as `/orka plan`, or ask a
+read-only question about an issue or pull request with `/orka ask`; see
+[Start from a comment](issue-to-pr-automation.md#start-from-a-comment).
 Guard labels from `spec.policy.protectedLabels` and `spec.policy.pauseLabels` record blocked
 commands and do not queue work.
 
@@ -481,7 +524,31 @@ spec:
 - Human review-thread authors must hold at least `requireAuthorPermission` (`write`, `maintain`, or `admin`, default `write`) on the repository. Unaffiliated accounts are ignored before any comment enters a repair prompt.
 - Bot accounts are admitted only when explicitly listed in `allowedBots`.
 - After the repair commit is verified (`VerifiedExact`), Orka posts an idempotent reply referencing the pushed commit SHA on each addressed thread, and resolves threads only when allowed (`resolveBots` for allowlisted bots, `resolveOnFix` for human reviewers).
+- A reply that fails, or that Orka cannot confirm because the controller stopped mid-write, is retried by later reconciles with a growing backoff for up to 24 hours, only while the Task that made the repair still exists. Before replying again, Orka looks on the thread for a reply it already wrote, so a retry never posts a second one. A delayed retry never resolves a thread, because the thread may have changed since the repair; a resolution that failed is left for a reviewer or the next repair.
 - For immediate pickup without waiting for the polling interval, also subscribe your GitHub webhook to `Pull request reviews` (`pull_request_review`) and `Pull request review comments` (`pull_request_review_comment`) events.
+
+### Let a head settle before repair
+
+By default Orka acts on whatever has arrived at each poll, so a `fix` repair can start while checks are still running, and findings and CI failures go to separate repair rounds. Set `spec.repair.settle` to wait for the head to settle and then repair everything in one round:
+
+```yaml
+spec:
+  repair:
+    enabled: true
+    settle:
+      quietPeriod: 2m
+      reviewerGrace: 10m
+      maxWait: 45m
+```
+
+A head is settled when no new head has been pushed for `quietPeriod`, every check run and commit status on it has completed (the monitor's own readiness status never counts), and every login in `spec.repair.externalComments.allowedBots` has submitted a review on it or `reviewerGrace` has passed since the push. A head is also settled once `maxWait` has passed since the push, and Orka then goes ahead with whatever has arrived; checks still running are listed as `pendingChecks` in the repair prompt. Settling is off unless the `settle` block is set, and `maxWait: 0` turns it off.
+
+- Reviews wait for the quiet period and the reviewer grace, not for CI.
+- A settled head with review findings or unresolved external threads gets one `fix` repair whose prompt also carries the checks the pull request broke. `fix_ci` alone is used only when there are no findings or threads. `update_branch` still comes first and is not delayed.
+- While a head settles, the item's skip reason is `settling`, the readiness status description says what it waits for (for example "Waiting for 3 checks and 1 reviewer"), and an `item_skipped` event records the earliest deadline. The controller queues a run for that deadline, so a setup that relies on webhooks never waits for an event that may not come.
+- The push time comes from GitHub's own timestamps: the earliest check suite on the head, or a force-push event on the pull request timeline when the head has no check suite. When GitHub reports neither, Orka falls back to the head commit's date only if it is within the last `maxWait`, so a commit date can shorten a wait but never extend it; with no usable time, for example a repository without CI, Orka acts as it does without settling. A timestamp in the future counts as now.
+- Settling applies only to pull requests in the repair scope (all pull requests, or those with `repair.includeLabels` or `repair.ciOnlyLabels`). Once a head is past `maxWait`, deciding whether to act on it makes no extra GitHub reads; building a repair prompt still reads the checks so it can list the ones still running.
+- `fix`, `fix_ci` and `review` commands sent through the API run straight away.
 
 ### Clean-room rebase for `update_branch`
 

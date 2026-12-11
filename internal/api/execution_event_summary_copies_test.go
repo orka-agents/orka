@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutionEventPrefixedSummaryUsesPublishedCopies(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		prefix := "notice: "
 		switch kind {
@@ -98,10 +99,10 @@ func TestExecutionEventPrefixedSummaryUsesPublishedCopies(t *testing.T) {
 }
 
 func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, code, publicCode, prefix string }{
 		{name: "normalized", code: "note\tcode", publicCode: "note\tcode", prefix: "note code: "},
-		{name: "url-removed", code: "?discard=1", prefix: ": "},
-		{name: "whitespace-after-url-removal", code: "notice ?discard=1", publicCode: "notice ", prefix: "notice : "},
+		{name: "trailing-whitespace", code: "notice ", publicCode: "notice ", prefix: "notice : "},
 		{name: "unicode", code: "界", publicCode: "界", prefix: "界: "},
 	} {
 		for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
@@ -133,7 +134,35 @@ func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
 	}
 }
 
+func TestExecutionEventSummaryRedactsCodeQueryWithoutShorteningIt(t *testing.T) {
+	t.Parallel()
+	marker := events.ExecutionEventRedactedValue
+	for _, code := range []string{"?discard=1", "notice ?discard=1", "notice#section"} {
+		for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
+			t.Run(code+"/"+kind, func(t *testing.T) {
+				journal, state := newModelHistoryJournal(t, "")
+				for _, wantNew := range []bool{true, false} {
+					appendSummaryCopySource(t, state, 1, kind, code, "fixture message", wantNew)
+				}
+				rows := markerWhitespaceRows(t, journal, 1)
+				first := NewExecutionEventResponse(rows[0])
+				if first.Summary != marker+": "+marker {
+					t.Errorf("summary = %q, want code and message redacted together", first.Summary)
+				}
+				var content struct{ Code string }
+				if err := json.Unmarshal(first.Content, &content); err != nil {
+					t.Fatal(err)
+				}
+				if content.Code != marker {
+					t.Errorf("public code = %q, want %q", content.Code, marker)
+				}
+			})
+		}
+	}
+}
+
 func TestExecutionEventHistoryRedactsCodeAndMessageTogether(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
 		t.Run(kind, func(t *testing.T) {
 			journal, state := newModelHistoryJournal(t, "")
@@ -172,6 +201,7 @@ func TestExecutionEventHistoryRedactsCodeAndMessageTogether(t *testing.T) {
 }
 
 func TestExecutionEventSummaryChecksHistoryAndCurrentCopies(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		for _, source := range []string{"history", "current"} {
 			t.Run(kind+"/"+source, func(t *testing.T) {
@@ -206,6 +236,7 @@ func TestExecutionEventSummaryChecksHistoryAndCurrentCopies(t *testing.T) {
 }
 
 func TestExecutionEventPlanPrefixSurvivesHistoryRedaction(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, "")
 	appendMarkerWhitespaceUpdate(t, state, markerWhitespaceToolEvent(1, "Inspect", "pwd"), true)
 	event := modelHistoryEvent(2)
@@ -244,6 +275,7 @@ func TestExecutionEventPlanPrefixSurvivesHistoryRedaction(t *testing.T) {
 }
 
 func TestExecutionEventSummaryCopiesSurviveReplay(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"diagnostic", "failed", "outcome-unknown", "stream-failure", "plan"} {
 		t.Run(kind, func(t *testing.T) {
 			journal, state := newModelHistoryJournal(t, "")

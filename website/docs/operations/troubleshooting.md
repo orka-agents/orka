@@ -78,6 +78,11 @@ upgrade. The dataset records that history itself, so this applies even if every
 ordinary record has since been deleted. The controller refuses to mint a new key
 that could not read existing records. Restore the Secret from backup. If the data
 is expendable, delete the data volume and restart the controller to start over.
+
+With a storage adapter the message names `the dataset of storage adapter "<name>"`
+instead. The controller mints a key only for a dataset the adapter created
+empty that has not finished its first start. Restore the Secret from backup, or
+start from a new, empty dataset.
 See [Dataset identity and key bootstrap](upgrading.md#dataset-identity-and-key-bootstrap).
 
 ### `synchronize SQLite dataset metadata: checkpoint incomplete`
@@ -294,8 +299,8 @@ installs do not create it.
 
 ### Browser requests fail with a CORS error
 
-`ORKA_CORS_ALLOWED_ORIGINS` controls the allowed origins and defaults to `*`. If you have
-narrowed it, add your origin. See [Configuration](../reference/configuration.md).
+`ORKA_CORS_ALLOWED_ORIGINS` controls the allowed origins. The API allows no cross-origin
+requests until you set it; add your origin to the comma-separated list. See [Configuration](../reference/configuration.md).
 
 ## Upgrades
 

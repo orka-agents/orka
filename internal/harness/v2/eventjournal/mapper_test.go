@@ -30,6 +30,7 @@ const (
 )
 
 func TestMapUpdateMapsACPUpdateKinds(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	mapCtx := testMapContext()
 	tests := []struct {
@@ -121,6 +122,7 @@ func TestMapUpdateMapsACPUpdateKinds(t *testing.T) {
 }
 
 func TestMapUsagePreservesPromotedTelemetryContent(t *testing.T) {
+	t.Parallel()
 	event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
 		Kind:  harnessv2.UpdateUsage,
 		Usage: &harnessv2.UsageUpdate{InputTokens: 100, OutputTokens: 25, CachedInputTokens: new(uint64(60))},
@@ -142,6 +144,7 @@ func TestMapUsagePreservesPromotedTelemetryContent(t *testing.T) {
 }
 
 func TestMapUsagePreservesCacheFieldPresence(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		fields     string
@@ -194,6 +197,7 @@ func TestMapUsagePreservesCacheFieldPresence(t *testing.T) {
 }
 
 func TestMapContextWindowUsageDoesNotMasqueradeAsTokenAccounting(t *testing.T) {
+	t.Parallel()
 	used, size := uint64(53_000), uint64(200_000)
 	event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
 		Kind: harnessv2.UpdateUsage,
@@ -223,6 +227,7 @@ func TestMapContextWindowUsageDoesNotMasqueradeAsTokenAccounting(t *testing.T) {
 }
 
 func TestMapZeroUsageSnapshotRemainsTokenTelemetry(t *testing.T) {
+	t.Parallel()
 	mapped, err := mapUpdate(testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
 		Kind: harnessv2.UpdateUsage, Usage: &harnessv2.UsageUpdate{},
 	}), testMapContext(), mapUpdateOptions{})
@@ -235,6 +240,7 @@ func TestMapZeroUsageSnapshotRemainsTokenTelemetry(t *testing.T) {
 }
 
 func TestMapDiagnosticRedactsCredentialSplitAcrossFields(t *testing.T) {
+	t.Parallel()
 	message := strings.Repeat("a", 24)
 	secret := mapperTestSecretPrefix + message
 	mapped, err := mapUpdate(testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
@@ -260,6 +266,7 @@ func TestMapDiagnosticRedactsCredentialSplitAcrossFields(t *testing.T) {
 }
 
 func TestMapTerminalToolMetadataRedactsCredentialSplitAcrossFields(t *testing.T) {
+	t.Parallel()
 	kind := strings.Repeat("b", 24)
 	secret := mapperTestSecretPrefix + kind
 	mapped, err := mapUpdate(testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
@@ -286,6 +293,7 @@ func TestMapTerminalToolMetadataRedactsCredentialSplitAcrossFields(t *testing.T)
 }
 
 func TestMapTerminalToolRedactsCredentialSplitAcrossMetadataAndOutput(t *testing.T) {
+	t.Parallel()
 	output := strings.Repeat("c", 24)
 	event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
 		Kind: harnessv2.UpdateToolCallUpdate,
@@ -311,6 +319,7 @@ func TestMapTerminalToolRedactsCredentialSplitAcrossMetadataAndOutput(t *testing
 }
 
 func TestMapToolUpdatePreservesBenignOutputAfterPWDHistory(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	accepted := testUpdateEvent(1, now, harnessv2.UpdateEvent{})
 	accepted.Type = harnessv2.EventAccepted
@@ -373,6 +382,7 @@ func TestMapToolUpdatePreservesBenignOutputAfterPWDHistory(t *testing.T) {
 }
 
 func TestMapperJournalPreservesBenignToolSequenceAfterPWDCommand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -449,6 +459,7 @@ func TestMapperJournalPreservesBenignToolSequenceAfterPWDCommand(t *testing.T) {
 }
 
 func TestMapperJournalRedactsAssignmentsAcrossPublicRepresentations(t *testing.T) {
+	t.Parallel()
 	type testCase struct {
 		name        string
 		title       string
@@ -567,6 +578,7 @@ func TestMapperJournalRedactsAssignmentsAcrossPublicRepresentations(t *testing.T
 }
 
 func TestMapperJournalRedactsCredentialAcrossRepresentationsOfSameField(t *testing.T) {
+	t.Parallel()
 	for _, title := range []string{"ken=X\tto", "ken=fixture-valueto"} {
 		t.Run(title, func(t *testing.T) {
 			testMapperJournalRedactsCredentialAcrossRepresentations(t, title)
@@ -575,6 +587,7 @@ func TestMapperJournalRedactsCredentialAcrossRepresentationsOfSameField(t *testi
 }
 
 func TestMapperJournalPreservesPWDWithAdjacentWhitespace(t *testing.T) {
+	t.Parallel()
 	for _, whitespace := range []struct{ name, value string }{
 		{name: "space", value: " "},
 		{name: "tab", value: "\t"},
@@ -628,6 +641,7 @@ func TestMapperJournalPreservesPWDWithAdjacentWhitespace(t *testing.T) {
 }
 
 func TestMapperJournalRedactsPaddedCredentials(t *testing.T) {
+	t.Parallel()
 	const canary = "fixture-padded-value"
 	for _, padding := range []struct {
 		name     string
@@ -691,6 +705,7 @@ func TestMapperJournalRedactsPaddedCredentials(t *testing.T) {
 }
 
 func TestMapperJournalPreservesSinglePublicCopies(t *testing.T) {
+	t.Parallel()
 	const value = "ken=X\tto"
 	if executionevents.RedactExecutionEventText(value) != value ||
 		executionevents.RedactExecutionEventText(value+value) == value+value {
@@ -744,6 +759,7 @@ func TestMapperJournalPreservesSinglePublicCopies(t *testing.T) {
 }
 
 func TestMapperPreservesFieldsWithoutWhitespaceNormalization(t *testing.T) {
+	t.Parallel()
 	const value = "pwd\u00a0=fixture-value"
 	if executionevents.RedactExecutionEventText(value+value) != value+value ||
 		executionevents.RedactExecutionEventText(compactWhitespace(value)) == compactWhitespace(value) {
@@ -788,6 +804,7 @@ func TestMapperPreservesFieldsWithoutWhitespaceNormalization(t *testing.T) {
 }
 
 func TestMapperModelCopiesMatchPublicTelemetry(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"accepted", "completed", "usage"} {
 		for _, value := range []string{"pwd\u00a0=fixture-value", "ken=X\tto"} {
 			t.Run(kind+"/"+value, func(t *testing.T) {
@@ -883,6 +900,7 @@ func testMapperJournalRedactsCredentialAcrossRepresentations(t *testing.T, title
 }
 
 func TestMapperJournalRedactsCredentialUsingTwoIdenticalHistoricalCopies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -918,6 +936,7 @@ func TestMapperJournalRedactsCredentialUsingTwoIdenticalHistoricalCopies(t *test
 }
 
 func TestMapperJournalCountsInProgressPlanCopiesInHistory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -952,6 +971,7 @@ func TestMapperJournalCountsInProgressPlanCopiesInHistory(t *testing.T) {
 }
 
 func TestMapperJournalPreservesPWDWithoutAssignmentDelimiters(t *testing.T) {
+	t.Parallel()
 	for _, title := range []string{"pwd", "pwd\n"} {
 		for _, output := range []string{"", "/workspace\n"} {
 			t.Run(fmt.Sprintf("title=%q/output=%q", title, output), func(t *testing.T) {
@@ -1000,6 +1020,7 @@ func TestMapperJournalPreservesPWDWithoutAssignmentDelimiters(t *testing.T) {
 }
 
 func TestMapperJournalRedactsAssignmentsUsingDiagnosticSummaryColons(t *testing.T) {
+	t.Parallel()
 	for _, padding := range []int{0, 7} {
 		for _, kind := range []string{"diagnostic", "failed", "unknown", "stream failure", "historical diagnostic"} {
 			t.Run(fmt.Sprintf("%s/padding=%d", kind, padding), func(t *testing.T) {
@@ -1098,6 +1119,7 @@ func TestMapperJournalRedactsAssignmentsUsingDiagnosticSummaryColons(t *testing.
 }
 
 func TestMapperJournalKeepsGeneratedColonsAfterURLRedaction(t *testing.T) {
+	t.Parallel()
 	for _, padding := range []int{0, 7} {
 		for _, kind := range []string{"diagnostic", "failed", "unknown", "historical diagnostic", "empty diagnostic"} {
 			t.Run(fmt.Sprintf("%s/padding=%d", kind, padding), func(t *testing.T) {
@@ -1129,11 +1151,11 @@ func TestMapperJournalKeepsGeneratedColonsAfterURLRedaction(t *testing.T) {
 				}
 				if kind == "historical diagnostic" {
 					first := appendUpdate(harnessv2.UpdateEvent{Kind: harnessv2.UpdateDiagnostic, Diagnostic: &harnessv2.DiagnosticUpdate{Code: "?x=1", Message: "fixture-value"}})
-					if first.Summary != ": fixture-value" {
-						t.Fatal("initial diagnostic did not publish its generated colon")
+					if !strings.HasPrefix(first.Summary, executionevents.ExecutionEventRedactedValue) || strings.Contains(first.Summary, "fixture-value") {
+						t.Fatalf("initial diagnostic with a marked query exposed its message: %q", first.Summary)
 					}
-					if appendTitle("pwd", "").Summary != executionevents.ExecutionEventRedactedValue {
-						t.Fatal("later tool completed an assignment using a retained colon")
+					if got := appendTitle("pwd", "").Summary; got != "pwd" {
+						t.Fatalf("later tool was suppressed although no diagnostic value was retained: %q", got)
 					}
 					return
 				}
@@ -1176,6 +1198,7 @@ func TestMapperJournalKeepsGeneratedColonsAfterURLRedaction(t *testing.T) {
 }
 
 func TestMapperJournalRedactsPWDCompletedFromNormalizedHistory(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		update harnessv2.UpdateEvent
@@ -1251,6 +1274,7 @@ func TestMapperJournalRedactsPWDCompletedFromNormalizedHistory(t *testing.T) {
 }
 
 func TestMapperJournalRedactsCredentialsAfterSearchCap(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		fields []string
@@ -1323,6 +1347,7 @@ func TestMapperJournalRedactsCredentialsAfterSearchCap(t *testing.T) {
 }
 
 func TestLogicalFieldsPWDMarkerKeepsAssignmentContinuations(t *testing.T) {
+	t.Parallel()
 	for _, parts := range [][]string{
 		{"pwd"},
 		{"DB_PWD_suffix"},
@@ -1346,6 +1371,7 @@ func TestLogicalFieldsPWDMarkerKeepsAssignmentContinuations(t *testing.T) {
 }
 
 func TestProjectToolUpdateRedactsPWDCredentialsAcrossHistoryCaps(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		history []string
@@ -1393,6 +1419,7 @@ func TestProjectToolUpdateRedactsPWDCredentialsAcrossHistoryCaps(t *testing.T) {
 }
 
 func TestProjectPlanUpdateRedactsCredentialSplitAcrossEntries(t *testing.T) {
+	t.Parallel()
 	suffix := strings.Repeat("d", 24)
 	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
 		{Content: mapperTestSecretPrefix, Status: harnessv2.PlanEntryCompleted},
@@ -1405,6 +1432,7 @@ func TestProjectPlanUpdateRedactsCredentialSplitAcrossEntries(t *testing.T) {
 }
 
 func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
+	t.Parallel()
 	for _, status := range []harnessv2.PlanEntryStatus{
 		harnessv2.PlanEntryPending, harnessv2.PlanEntryCompleted, harnessv2.PlanEntryInProgress,
 	} {
@@ -1422,14 +1450,24 @@ func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
 				}
 				projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: entries})
 				for _, value := range []string{projection.Document, projection.EventDocument, projection.Summary} {
-					if strings.Contains(value, "fixture-value") {
-						t.Fatal("plan exposed a credential split across fields after URL removal and final trimming")
+					if strings.Contains(value, "pwd") || strings.Contains(value, "x=1") {
+						t.Fatalf("plan joined fields across a redacted URL query: %q", value)
 					}
 				}
 				if !strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
-					t.Fatal("plan did not redact the reconstructable credential")
+					t.Fatalf("plan did not mark the redacted URL query: %q", projection.Document)
 				}
 			})
+		}
+	}
+
+	trimmed := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
+		{Content: "pw \t", Status: harnessv2.PlanEntryInProgress},
+		{Content: "d=fixture-value", Status: harnessv2.PlanEntryInProgress},
+	}})
+	for _, value := range []string{trimmed.Document, trimmed.EventDocument, trimmed.Summary} {
+		if strings.Contains(value, "fixture-value") {
+			t.Fatalf("plan exposed a credential split across trimmed fields: %q", value)
 		}
 	}
 
@@ -1438,13 +1476,22 @@ func TestProjectPlanUpdateMatchesFinalTrimmedFields(t *testing.T) {
 		{Content: "pwd", Status: harnessv2.PlanEntryPending},
 		{Content: "ls", Status: harnessv2.PlanEntryPending},
 	}})
-	if !strings.Contains(projection.Document, "pwd && ls _(in progress)_ _(priority: high)_") ||
-		strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
-		t.Fatal("final trimming changed ordinary plan commands or priority")
+	marker := executionevents.ExecutionEventRedactedValue
+	if projection.Document != "# Plan\n- [ ] "+marker+" _(in progress)_ _(priority: "+marker+")_\n- [ ] "+marker+"\n- [ ] "+marker {
+		t.Fatalf("plan with a marked query beside credential-like commands was not fully redacted: %q", projection.Document)
+	}
+
+	projection = ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
+		{Content: "ls ?x=1", Priority: "high ?x=1", Status: harnessv2.PlanEntryInProgress},
+		{Content: "echo done", Status: harnessv2.PlanEntryPending},
+	}})
+	if strings.Contains(projection.Document, "x=1") || !strings.Contains(projection.Document, marker) {
+		t.Fatalf("plan with a redacted URL query beside another field = %q, want the query withheld", projection.Document)
 	}
 }
 
 func TestProjectPlanUpdateCountsAllPublicCopies(t *testing.T) {
+	t.Parallel()
 	fragment := mapperTestSecretPrefix + strings.Repeat("a", 7)
 	if twice := strings.Repeat(fragment, 2); executionevents.RedactExecutionEventText(twice) != twice {
 		t.Fatal("fixture must require more than two public copies")
@@ -1488,6 +1535,7 @@ func TestProjectPlanUpdateCountsAllPublicCopies(t *testing.T) {
 }
 
 func TestProjectPlanUpdateRedactsSplitLongAssignmentKeys(t *testing.T) {
+	t.Parallel()
 	tail := strings.Repeat("a", maxLogicalFieldBoundaryRunes)
 	for _, test := range []struct {
 		name   string
@@ -1536,6 +1584,7 @@ func TestProjectPlanUpdateRedactsSplitLongAssignmentKeys(t *testing.T) {
 }
 
 func TestProjectPlanUpdateRedactsCredentialSplitAcrossEntrySubset(t *testing.T) {
+	t.Parallel()
 	prefix := mapperTestSecretPrefix + strings.Repeat("a", 8)
 	suffix := strings.Repeat("b", 16)
 	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
@@ -1550,6 +1599,7 @@ func TestProjectPlanUpdateRedactsCredentialSplitAcrossEntrySubset(t *testing.T) 
 }
 
 func TestProjectPlanUpdateRedactsCredentialSplitAcrossFourFieldSubset(t *testing.T) {
+	t.Parallel()
 	fragment := strings.Repeat("a", 7)
 	prefix := mapperTestSecretPrefix + fragment
 	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
@@ -1565,6 +1615,7 @@ func TestProjectPlanUpdateRedactsCredentialSplitAcrossFourFieldSubset(t *testing
 }
 
 func TestProjectPlanUpdateRedactsCredentialSplitAcrossArbitraryFieldOrder(t *testing.T) {
+	t.Parallel()
 	left := strings.Repeat("a", 10)
 	right := strings.Repeat("b", 10)
 	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
@@ -1580,6 +1631,7 @@ func TestProjectPlanUpdateRedactsCredentialSplitAcrossArbitraryFieldOrder(t *tes
 }
 
 func TestProjectPlanUpdatePreservesBenignFieldsPastPermutationWorkCap(t *testing.T) {
+	t.Parallel()
 	contents := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"}
 	entries := make([]harnessv2.PlanEntry, len(contents))
 	for index, content := range contents {
@@ -1597,6 +1649,7 @@ func TestProjectPlanUpdatePreservesBenignFieldsPastPermutationWorkCap(t *testing
 }
 
 func TestLogicalFieldsMayReconstructSensitiveMarkerAcrossFragments(t *testing.T) {
+	t.Parallel()
 	fields := appendLogicalFieldBoundary(nil, "s")
 	fields = appendLogicalFieldBoundary(fields, "k-")
 	if !logicalFieldsMayReconstructSensitiveMarker(fields) {
@@ -1605,6 +1658,7 @@ func TestLogicalFieldsMayReconstructSensitiveMarkerAcrossFragments(t *testing.T)
 }
 
 func TestMapPromptLifecycle(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	accepted := testUpdateEvent(1, now, harnessv2.UpdateEvent{})
 	accepted.Type = harnessv2.EventAccepted
@@ -1649,6 +1703,7 @@ func TestMapPromptLifecycle(t *testing.T) {
 }
 
 func TestMapToolCallIDUsesStableNonSecretCorrelationID(t *testing.T) {
+	t.Parallel()
 	rawID := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjcmVkZW50aWFsIn0.signature"
 	mapTool := func(sequence uint64) *store.ExecutionEvent {
 		event := testUpdateEvent(sequence, time.Now().UTC(), harnessv2.UpdateEvent{
@@ -1674,6 +1729,7 @@ func TestMapToolCallIDUsesStableNonSecretCorrelationID(t *testing.T) {
 }
 
 func TestMapUpdateOmitsUnredactedStreamText(t *testing.T) {
+	t.Parallel()
 	tests := []harnessv2.UpdateEvent{
 		{
 			Kind:             harnessv2.UpdateAssistantMessageChunk,
@@ -1700,6 +1756,7 @@ func TestMapUpdateOmitsUnredactedStreamText(t *testing.T) {
 }
 
 func TestMapAssistantTranscriptRedactsCompleteText(t *testing.T) {
+	t.Parallel()
 	credential := mapperTestSecretPrefix + strings.Repeat("a", 24)
 	capabilityURL := "https://account.blob.core.windows.net/output.txt?sp=r&sig=usable-secret#download"
 	transcript := "hello Authorization: Bearer " + credential + " world\n" + capabilityURL
@@ -1721,6 +1778,7 @@ func TestMapAssistantTranscriptRedactsCompleteText(t *testing.T) {
 }
 
 func TestMapAssistantTranscriptPersistsOverflowAsOmitted(t *testing.T) {
+	t.Parallel()
 	mapped, err := MapAssistantTranscript(
 		testTerminalEvent(3, time.Now().UTC()), testMapContext(), "unsafe-prefix", true,
 	)
@@ -1737,6 +1795,7 @@ func TestMapAssistantTranscriptPersistsOverflowAsOmitted(t *testing.T) {
 }
 
 func TestProjectPlanUpdateBuildsProgressAndRedactsDocument(t *testing.T) {
+	t.Parallel()
 	projection := ProjectPlanUpdate(harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{
 		{Content: "inspect", Status: harnessv2.PlanEntryCompleted},
 		{Content: "Authorization: Bearer top-secret-token", Priority: "high", Status: harnessv2.PlanEntryInProgress},
@@ -1757,6 +1816,7 @@ func TestProjectPlanUpdateBuildsProgressAndRedactsDocument(t *testing.T) {
 }
 
 func TestProjectPlanUpdateKeepsFullPlanForStoreAndBoundsEvent(t *testing.T) {
+	t.Parallel()
 	entries := make([]harnessv2.PlanEntry, 9)
 	for index := range entries {
 		content := strings.Repeat("x", harnessv2.MaxProtocolStringBytes)
