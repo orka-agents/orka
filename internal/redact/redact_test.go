@@ -274,6 +274,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`{"js":"const password = \"C:\\\\keys\\\"; PRIVATE_CANARY; token=\" / /\"/.source.length;"}`:                             `{"js":"const password = \"[REDACTED]\" / /\"/.source.length;"}`,
 		`const password = "C:\\keys\"; PRIVATE_CANARY; token="; const note = '"';`:                                               `const password = "[REDACTED]"; const note = '"';`,
 		`{"js":"const password = \"C:\\\\keys\\\"; PRIVATE_CANARY; token=\"; const note = '\"';"}`:                               `{"js":"const password = \"[REDACTED]\"; const note = '\"';"}`,
+		`obj.password = "C:\\keys\"; PRIVATE_CANARY; token="; const note = '"';`:                                                 `obj.password = "[REDACTED]"; const note = '"';`,
+		`{"js":"obj.password = \"C:\\\\keys\\\"; PRIVATE_CANARY; token=\"; const note = '\"';"}`:                                 `{"js":"obj.password = \"[REDACTED]\"; const note = '\"';"}`,
+		`password = "C:\\keys\"; PRIVATE_CANARY; token="; const note = '"';`:                                                     `password = "[REDACTED]"; const note = '"';`,
+		`$password = "C:\\keys\"; PRIVATE_CANARY; token="; const note = '"';`:                                                    `$password = "[REDACTED]"; const note = '"';`,
 		`{"js":"const password = \"prefix\\\"; SYNTHETIC_CANARY; token=\"[0]; /\"/.test(\"x\");"}`:                               `{"js":"const password = \"[REDACTED]\"[0]; /\"/.test(\"x\");"}`,
 		"const password = `${(function* () { yield\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
 		"const password = `${(() => { return /*\n*/ {} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                          "const password = `[REDACTED]`;",
@@ -1304,6 +1308,11 @@ func TestJSONDocumentBoundedNestedStringEncoding(t *testing.T) {
 	wantRepeatedQuoted := strings.Repeat("password is '[REDACTED]', ", 15000)
 	if got := SensitiveText(manyRepeatedQuoted); got != wantRepeatedQuoted {
 		t.Fatalf("SensitiveText(manyRepeatedQuoted) failed to redact repeated quoted values linearly")
+	}
+	manyShortBackticks := strings.Repeat("password = `tiny`; ", 15000)
+	wantShortBackticks := strings.Repeat("password = `[REDACTED]`; ", 15000)
+	if got := SensitiveText(manyShortBackticks); got != wantShortBackticks {
+		t.Fatalf("SensitiveText(manyShortBackticks) failed to redact repeated short backtick assignments linearly")
 	}
 }
 

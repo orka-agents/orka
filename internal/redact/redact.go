@@ -138,7 +138,7 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 		}
 		return valStart + scanUnterminatedBacktickValue(s, valStart)
 	case '"', '\'':
-		end := scanQuotedAssignmentValue(s, valStart, false, true, parity)
+		end := scanQuotedAssignmentValue(s, valStart, false, false, parity)
 		if end > 0 && end < len(rest) && isAdjacentNaturalLanguageContinuation(s, matchStart, valStart, valStart+end, parity) {
 			return valStart + end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 		}
@@ -373,7 +373,7 @@ func hasOpenTemplateOrQuote(s string, matchStart, valStart int, head string, par
 		_, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
 		return !closed
 	case '"', '\'':
-		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentContext(s, matchStart, head), allowWindowsPathLiteralClose(s, matchStart), parity)
+		return !hasClosingQuote(s, valStart, rest[0], isShellAssignmentContext(s, matchStart, head), allowWindowsPathLiteralClose(s, matchStart, head), parity)
 	default:
 		return false
 	}
@@ -427,7 +427,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 		}
 		return scanUnterminatedBacktickValue(s, valStart)
 	case '"', '\'':
-		end := scanQuotedAssignmentValue(s, valStart, shellCtx, allowWindowsPathLiteralClose(s, matchStart), parity)
+		end := scanQuotedAssignmentValue(s, valStart, shellCtx, allowWindowsPathLiteralClose(s, matchStart, head), parity)
 		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) {
 			return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 		}
@@ -516,8 +516,25 @@ func isShellAssignmentContext(s string, matchStart int, head string) bool {
 	return !precededByNonShellDeclKeyword(s, matchStart)
 }
 
-func allowWindowsPathLiteralClose(s string, matchStart int) bool {
-	return !precededByNonShellDeclKeyword(s, matchStart)
+func allowWindowsPathLiteralClose(s string, matchStart int, head string) bool {
+	if strings.HasPrefix(head, "--") {
+		if matchStart == 0 {
+			return true
+		}
+		prev := s[matchStart-1]
+		return prev == ' ' || prev == '\t' || prev == '\r' || prev == '\n' || prev == '\f' || prev == ';' || prev == '&' || prev == '|'
+	}
+	if matchStart > 0 && s[matchStart-1] == '$' {
+		if matchStart == 1 {
+			return true
+		}
+		prev := s[matchStart-2]
+		if prev == '.' || isJSIdentChar(prev) {
+			return false
+		}
+		return !precededByNonShellDeclKeyword(s, matchStart-1)
+	}
+	return false
 }
 
 func precededByNonShellDeclKeyword(s string, matchStart int) bool {
@@ -818,9 +835,7 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 		return len(chunk), false
 	}
 	lastInterp := -1
-	if s.allowLiteralQuoteClose {
-		lastInterp = strings.LastIndex(chunk, "${")
-	}
+	lastInterpChecked := false
 	for ; i < len(chunk); i++ {
 		if s.unsupportedExpr {
 			return len(chunk), false
@@ -850,8 +865,17 @@ func (s *backtickTemplateScanner) feed(chunk string) (int, bool) {
 				continue
 			}
 			if len(s.stack) == 1 {
-				if evenBS || (s.allowLiteralQuoteClose && !s.seenExpr && lastInterp <= i && looksLikeWindowsPathBeforeQuote(chunk[:i]) && isLiteralQuoteClose(chunk, 0, i, '`', false, true, nil)) {
+				if evenBS {
 					return i + 1, true
+				}
+				if s.allowLiteralQuoteClose && !s.seenExpr && looksLikeWindowsPathBeforeQuote(chunk[:i]) {
+					if !lastInterpChecked {
+						lastInterp = strings.LastIndex(chunk, "${")
+						lastInterpChecked = true
+					}
+					if lastInterp <= i && isLiteralQuoteClose(chunk, 0, i, '`', false, true, nil) {
+						return i + 1, true
+					}
 				}
 			} else if evenBS {
 				s.stack = s.stack[:len(s.stack)-1]
@@ -1933,12 +1957,16 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		return false
 	}
 	if quote == '`' {
-		if strings.Contains(beforeNextQuote, "${") || looksLikeEmptyFollowingQuote(restAfterQuote) {
+		if strings.Contains(beforeNextQuote, "${") || strings.ContainsAny(beforeNextQuote, ";\r\n") || looksLikeEmptyFollowingQuote(restAfterQuote) {
 			return false
 		}
 		return countUnescapedQuotesOnFirstLine(restAfterQuote, '`') >= 1
 	}
-	if (!windowsPath || quote != '"') && looksLikeEmptyFollowingQuote(restAfterQuote) {
+	if windowsPath && quote == '"' {
+		if looksLikeEmptyFollowingQuoteAfterWindowsPath(restAfterQuote) {
+			return false
+		}
+	} else if looksLikeEmptyFollowingQuote(restAfterQuote) {
 		return false
 	}
 	restStart := trimmedOffset + len(beforeNextQuote) + 1
@@ -1946,6 +1974,21 @@ func nextQuoteBelongsToLaterAssignment(s string, afterStart int, quote byte, she
 		return parity.hasOddCloseQuotesOnLine(s, restStart, quote)
 	}
 	return countUnescapedQuotesOnFirstLine(restAfterQuote, quote)%2 == 1
+}
+
+func looksLikeEmptyFollowingQuoteAfterWindowsPath(restAfterQuote string) bool {
+	if restAfterQuote == "" {
+		return true
+	}
+	if restAfterQuote[0] == ' ' || restAfterQuote[0] == '\t' || restAfterQuote[0] == '\r' || restAfterQuote[0] == '\n' {
+		return looksLikeEmptyFollowingQuote(restAfterQuote)
+	}
+	switch restAfterQuote[0] {
+	case ';', ',', ')', ']', '}':
+		return len(restAfterQuote) == 1 || restAfterQuote[1] == ' ' || restAfterQuote[1] == '\t' || restAfterQuote[1] == '\r' || restAfterQuote[1] == '\n'
+	default:
+		return false
+	}
 }
 
 func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
