@@ -158,6 +158,14 @@ How security scans decide which findings report the same bug.
 | --- | --- | --- |
 | [0072](0072-security-finding-sink-identity.md) | Keep security findings with different sinks separate | Accepted |
 
+### Forges
+
+How Orka reaches code hosts through one provider contract.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0087](0087-forge-provider-contract.md) | Put forges behind one provider contract, so each forge can live out of tree | Proposed |
+
 ### Code comments
 
 Why the code carries no comments, and the decisions recovered from the comments it used to
