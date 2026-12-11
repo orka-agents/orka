@@ -501,7 +501,7 @@ var (
 	jsonSensitiveFieldNameRe     = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
 	jsonIncompleteHeaderPrefixRe = regexp.MustCompile(`(?i)^(?:(?:proxy-)?authorization\s*:\s*(?:bearer|basic|token|digest|negotiate|ntlm|apikey|api-key|key|bot|sso-key)|(?:set-)?cookie\s*:\s*[a-z0-9._~+-]+\s*=)$`)
 	jsonDecoratedSensitiveKeyRe  = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?|account[-_]?key|shared[-_]?access[-_]?(?:key|signature))$`)
-	jsonContextualKeyHintRe      = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
+	jsonContextualKeyHintRe      = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passphrase|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
 )
 
 func isJSONSensitiveFieldName(key string) bool {
@@ -528,14 +528,17 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	if len(value) == 0 {
 		return false
 	}
-	if value[0] == '{' || value[0] == '[' {
+	isNull := bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+	if value[0] == '{' || value[0] == '[' || isNull {
 		switch normalized {
 		case "tokenusage", "tokenstats", "tokencounts", "tokenmetrics":
 			return true
 		}
-		return false
+		if !isNull {
+			return false
+		}
 	}
-	if !isJSONNumberStart(value[0]) {
+	if !isJSONNumberStart(value[0]) && !isNull {
 		return false
 	}
 	switch normalized {
@@ -1498,7 +1501,7 @@ func isCompleteNewlineWordMask(leaves []string, runStart, idx int, nonExactMask 
 	return openQ == 0 && !hasTrailingOddBackslashes(cur)
 }
 
-var naturalLanguageLeadAtEndRe = regexp.MustCompile(`(?i)\b(?:api\s+key|token|secret|password|credential)\s+is\s+$`)
+var naturalLanguageLeadAtEndRe = regexp.MustCompile(`(?i)\b(?:api\s+key|token|secret|password|passphrase|credential)\s+is\s+$`)
 
 func hasNaturalLanguageLeadAtEnd(s string) bool {
 	return naturalLanguageLeadAtEndRe.MatchString(s)
