@@ -163,14 +163,28 @@ func isAdjacentNaturalLanguageContinuation(s string, matchStart, valStart, after
 }
 
 func trimOuterQuoteEnd(s string, matchStart, openIdx, valStart, limit int, openOuterDouble, openOuterSingle, allowProseClose bool, parity *lineQuoteParity) int {
+	hasOuterQuote := openOuterDouble || openOuterSingle
+	outerScopeOddBackticks := false
+	outerScopeChecked := false
 	for i := valStart; i < limit; i++ {
 		c := s[i]
 		if c == '\\' && i+1 < limit {
 			i++
 			continue
 		}
-		if c == '`' && isEnclosedInInlineCodeInScope(s, matchStart, openIdx, i, openOuterDouble || openOuterSingle, parity) {
-			return i
+		if c == '`' {
+			if hasOuterQuote {
+				if !outerScopeChecked {
+					start := min(openIdx+1, matchStart)
+					outerScopeOddBackticks = strings.Count(s[start:matchStart], "`")%2 == 1
+					outerScopeChecked = true
+				}
+				if outerScopeOddBackticks {
+					return i
+				}
+			} else if isEnclosedInInlineCode(s, matchStart, i, parity) {
+				return i
+			}
 		}
 		if c == '"' && openOuterDouble && (looksLikeOuterClosingDelimiter(s[i+1:]) || (allowProseClose && looksLikeProseClosingQuote(s[i+1:]))) {
 			return i
@@ -180,14 +194,6 @@ func trimOuterQuoteEnd(s string, matchStart, openIdx, valStart, limit int, openO
 		}
 	}
 	return limit
-}
-
-func isEnclosedInInlineCodeInScope(s string, matchStart, openIdx, backtickPos int, hasOuterQuote bool, parity *lineQuoteParity) bool {
-	if !hasOuterQuote {
-		return isEnclosedInInlineCode(s, matchStart, backtickPos, parity)
-	}
-	start := min(openIdx+1, matchStart)
-	return strings.Count(s[start:matchStart], "`")%2 == 1
 }
 
 func shouldConsumeNaturalLanguageRemainder(s string, valStart, firstTokenEnd int, label string) bool {

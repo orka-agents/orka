@@ -1173,4 +1173,9 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 	if !okSplitKeyNum || !json.Valid([]byte(gotSplitKeyNum)) || gotSplitKeyNum != wantSplitKeyNum {
 		t.Fatalf("JSONDocumentWithExactValues(splitKeyNum) = %s, %t, want %s", gotSplitKeyNum, okSplitKeyNum, wantSplitKeyNum)
 	}
+	manyProseBackticks := `He said "` + strings.Repeat("a", 20000) + ` password is head ` + strings.Repeat("`", 20000) + `"`
+	wantProseBackticks := `He said "` + strings.Repeat("a", 20000) + ` password is [REDACTED]"`
+	if got := SensitiveText(manyProseBackticks); got != wantProseBackticks {
+		t.Fatalf("SensitiveText(manyProseBackticks) failed to redact quoted prose with many backticks linearly")
+	}
 }
