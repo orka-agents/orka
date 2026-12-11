@@ -44,6 +44,26 @@ func TestRepositoryMonitorCommentArtAcceptsOnlyPlainHTTPSBases(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorCommentButtonsNeedImagesAndAPlainLink(t *testing.T) {
+	t.Parallel()
+	const link = "https://github.com/orka-agents/orka/pull/1"
+	art := newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)
+	if got := (repositoryMonitorCommentArt{}).button(repositoryMonitorButtonPR, link); got != "" {
+		t.Fatalf("text-label button = %q, want none", got)
+	}
+	if got := art.button("unknown", link); got != "" {
+		t.Fatalf("unknown button = %q, want none", got)
+	}
+	for _, href := range []string{"", link + `"><img src=x>`, link + " x", link + "'", link + "<", link + ">", link + "`", link + `\`, link + "\n"} {
+		if got := art.button(repositoryMonitorButtonPR, href); got != "" {
+			t.Errorf("button for %q = %q, want none", href, got)
+		}
+	}
+	if got := art.button(repositoryMonitorButtonPR, link); !strings.HasPrefix(got, `<a href="`+link+`"><picture>`) || !strings.Contains(got, `alt="View pull request"`) {
+		t.Fatalf("button = %q", got)
+	}
+}
+
 func TestRepositoryMonitorIssueStatusCommentLayout(t *testing.T) {
 	t.Parallel()
 	item := &store.MonitorItem{MonitorNamespace: "team", MonitorName: "main", Number: 12, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}
@@ -336,6 +356,14 @@ func TestRepositoryMonitorCommentImagesExistInTheSite(t *testing.T) {
 	for _, status := range []string{repositoryMonitorExternalThreadStatusFixed, repositoryMonitorExternalThreadStatusWont, repositoryMonitorExternalThreadStatusHuman} {
 		rendered = append(rendered, formatRepositoryMonitorExternalReplyBody(art, status, "abc", "", ""))
 	}
+	for name := range repositoryMonitorButtonLabels {
+		rendered = append(rendered, art.button(name, "https://github.com/orka-agents/orka/pull/1"))
+	}
+	rendered = append(rendered,
+		renderRepositoryMonitorIssueStatusComment(art, &store.MonitorItem{Number: 1, WorkflowPhase: repositoryMonitorIssuePhasePROpened, LinkedPRNumber: 2}, &store.ActionRecord{}, "https://github.com/orka-agents/orka/pull/2"),
+		renderRepositoryMonitorAskReply(art, &store.CommandEvent{ID: "c", CommentURL: "https://github.com/orka-agents/orka/pull/2#issuecomment-3"}, "orka-agents", "orka", "", "answer", false),
+		renderRepositoryMonitorReviewBody(art, repositoryMonitorInventoryTestMonitor(), &store.MonitorItem{Number: 1}, nil, &store.ReviewRecord{}, "p", []repositoryMonitorReviewFinding{{ID: "f-raised", Priority: "P1", Title: "t", Status: repositoryMonitorFindingStatusOpen, AlreadyRaised: "PRRT_1", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/2#discussion_r4"}}),
+	)
 	used := map[string]bool{}
 	for _, match := range regexp.MustCompile(`https://orka-agents\.github\.io/orka/bot/v1/([a-z0-9-]+\.svg)`).FindAllStringSubmatch(strings.Join(rendered, "\n"), -1) {
 		used[match[1]] = true
@@ -398,9 +426,13 @@ func TestRepositoryMonitorIssueStatusTrackEndsAtLinkedPullRequest(t *testing.T) 
 	art := newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)
 	images := renderRepositoryMonitorIssueStatusComment(art, item, record, link)
 	done := art.badge(repositoryMonitorBadgeDone)
-	want := "| " + done + " | " + done + ` | <a href="` + link + `">` + done + "</a> |\n\n"
-	if !strings.Contains(images, want) {
+	button := `<a href="` + link + `"><picture><source media="(prefers-color-scheme: dark)" srcset="` + repositoryMonitorCommentStyleTestBase + `/button-pull-request-dark.svg"><img alt="View pull request" height="24" align="absmiddle" src="` + repositoryMonitorCommentStyleTestBase + `/button-pull-request-light.svg"></picture></a>`
+	want := "| " + done + " | " + done + " | " + done + " |\n\n" + button + "\n\n"
+	if !strings.Contains(images, want) || strings.Count(images, link) != 1 {
 		t.Fatalf("image track missing %q:\n%s", want, images)
+	}
+	if unlinked := renderRepositoryMonitorIssueStatusComment(art, item, record, ""); strings.Contains(unlinked, "button-") {
+		t.Fatalf("track without a pull request link shows a button:\n%s", unlinked)
 	}
 	if unlinked := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, ""); strings.Contains(unlinked, "](") || !strings.Contains(unlinked, "| **Done** | **Done** | **Done** |\n\n") {
 		t.Fatalf("track without a pull request link = %s", unlinked)

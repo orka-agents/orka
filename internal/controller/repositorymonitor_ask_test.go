@@ -426,7 +426,7 @@ func TestRepositoryMonitorAskIsNotQueuedAsMonitorRun(t *testing.T) {
 
 func TestRenderRepositoryMonitorAskReply(t *testing.T) {
 	command := &store.CommandEvent{ID: "cmd-1", CommentURL: "https://github.com/orka-agents/orka/pull/9#issuecomment-1"}
-	reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "", "a ```` b", true)
+	reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", "", "a ```` b", true)
 	if !strings.Contains(reply, "`````text\na ```` b\n`````\n") || !strings.Contains(reply, "shortened") {
 		t.Fatalf("reply = %q, want a fence longer than the answer's backticks and a truncation note", reply)
 	}
@@ -434,14 +434,22 @@ func TestRenderRepositoryMonitorAskReply(t *testing.T) {
 		t.Fatalf("reply = %q, want no commit for an issue ask", reply)
 	}
 	head := strings.Repeat("ab12", 10)
-	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, ", read at commit `"+head+"`\n") {
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, ", read at commit `"+head+"`\n") {
 		t.Fatalf("reply = %q, want it to name the pull request head the answer read", reply)
 	}
-	if reply := renderRepositoryMonitorAskReply(command, "orka-agents", "orka", "main` @octocat", "answer", false); strings.Contains(reply, "read at commit") {
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", "main` @octocat", "answer", false); strings.Contains(reply, "read at commit") {
 		t.Fatalf("reply = %q, want a value that is not a commit SHA left out", reply)
 	}
 	if strings.HasPrefix(strings.TrimSpace(strings.SplitN(reply, "\n", 3)[1]), "/") {
 		t.Fatalf("reply = %q, its first visible line must be controller text", reply)
+	}
+	if reply := renderRepositoryMonitorAskReply(repositoryMonitorCommentArt{}, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, "**Orka's answer** to "+command.CommentURL+", read at commit `"+head+"`\n") {
+		t.Fatalf("text-label reply = %q, want the question linked in the heading", reply)
+	}
+	art := newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")
+	button := `<a href="` + command.CommentURL + `"><picture><source media="(prefers-color-scheme: dark)" srcset="https://orka.example.orka.ai/bot/button-question-dark.svg"><img alt="View question" height="24" align="absmiddle" src="https://orka.example.orka.ai/bot/button-question-light.svg"></picture></a>`
+	if reply := renderRepositoryMonitorAskReply(art, command, "orka-agents", "orka", head, "answer", false); !strings.Contains(reply, "**Orka's answer**, read at commit `"+head+"` "+button+"\n") || strings.Contains(reply, " to https://") {
+		t.Fatalf("image reply = %q, want the question as a button", reply)
 	}
 	for _, raw := range []string{
 		"https://evil.example/orka-agents/orka/issues/1#issuecomment-1",

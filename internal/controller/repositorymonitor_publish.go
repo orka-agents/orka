@@ -865,6 +865,9 @@ func renderRepositoryMonitorAlreadyRaisedFindingLine(art repositoryMonitorCommen
 	}
 	threadID := security.MarkdownCodeSpan(sanitizeRepositoryMonitorReviewText(finding.AlreadyRaised, 128))
 	if threadURL := repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL); threadURL != "" {
+		if button := art.button(repositoryMonitorButtonThread, threadURL); button != "" {
+			return fmt.Sprintf("%s%s — already raised %s", title, location, button)
+		}
 		return fmt.Sprintf("%s%s — already raised in [existing thread](%s)", title, location, threadURL)
 	}
 	return fmt.Sprintf("%s%s — already raised in thread %s", title, location, threadID)

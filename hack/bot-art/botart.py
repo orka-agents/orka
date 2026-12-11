@@ -44,6 +44,20 @@ BADGES = {
 
 COLOURS = {'blue': '#0369a1', 'green': '#15803d', 'amber': '#b45309', 'red': '#b91c1c', 'grey': '#5b5c63'}
 
+BUTTON_THEMES = {
+    'light': dict(bg='#f6f8fa', line='#d1d9e0', ink='#1f2328', icon='#59636e'),
+    'dark': dict(bg='#212830', line='#3d444d', ink='#f0f6fc', icon='#9198a1'),
+}
+
+BUTTONS = {
+    'pull-request': ('View pull request', 'pull'),
+    'thread': ('View thread', 'comment'),
+    'question': ('View question', 'comment'),
+}
+
+PULL = 'M4 5.25v5.5M12 10.75V6.5a2 2 0 0 0-2-2H7.5M9.25 2.75 7.5 4.5l1.75 1.75'
+COMMENT = 'M2.75 2.5h10.5c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25H8.5l-3 2.5v-2.5H2.75c-.69 0-1.25-.56-1.25-1.25v-6.5c0-.69.56-1.25 1.25-1.25Z'
+
 
 def uri(name):
     with open(os.path.join(ART, name + '.webp'), 'rb') as f:
@@ -86,6 +100,28 @@ def badge(label, colour):
     )
 
 
+def icon(kind, colour):
+    if kind == 'pull':
+        return (
+            '<g fill="none" stroke="%s" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+            '<circle cx="4" cy="3.5" r="1.75"/><circle cx="4" cy="12.5" r="1.75"/><circle cx="12" cy="12.5" r="1.75"/><path d="%s"/></g>' % (colour, PULL)
+        )
+    return '<path d="%s" fill="none" stroke="%s" stroke-width="1.5" stroke-linejoin="round"/>' % (COMMENT, colour)
+
+
+def button(label, kind, theme):
+    t = BUTTON_THEMES[theme]
+    text_length = round(len(label) * 6.6, 1)
+    width = round(text_length + 40)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="24" viewBox="0 0 %d 24" role="img" aria-label="%s"><title>%s</title>'
+        '<rect x="0.5" y="0.5" width="%d" height="23" rx="6" fill="%s" stroke="%s"/>'
+        '<svg x="10" y="5" width="14" height="14" viewBox="0 0 16 16">%s</svg>'
+        '<text x="30" y="16" textLength="%s" lengthAdjust="spacingAndGlyphs" fill="%s" style="font:500 12px -apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">%s</text></svg>\n'
+        % (width, width, label, label, width - 1, t['bg'], t['line'], icon(kind, t['icon']), text_length, t['ink'], label)
+    )
+
+
 def write(name, content):
     with open(os.path.join(OUT, name), 'w', encoding='utf-8', newline='\n') as f:
         f.write(content)
@@ -97,3 +133,6 @@ for state in STATES:
         write('panel-%s-%s.svg' % (state, theme), panel(state, theme))
 for name, (label, colour) in BADGES.items():
     write('badge-%s.svg' % name, badge(label, colour))
+for name, (label, kind) in BUTTONS.items():
+    for theme in BUTTON_THEMES:
+        write('button-%s-%s.svg' % (name, theme), button(label, kind, theme))

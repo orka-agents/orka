@@ -1024,6 +1024,11 @@ func TestRepositoryMonitorAlreadyRaisedValidationAndRendering(t *testing.T) {
 	if !strings.Contains(body, wantLink) {
 		t.Fatalf("rendered review body missing thread link %q:\n%s", wantLink, body)
 	}
+	images := renderRepositoryMonitorReviewBody(newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot"), monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
+	wantButton := ` — already raised <a href="https://github.com/orka-agents/orka/pull/1#discussion_r123"><picture><source media="(prefers-color-scheme: dark)" srcset="https://orka.example.orka.ai/bot/button-thread-dark.svg"><img alt="View thread" height="24" align="absmiddle" src="https://orka.example.orka.ai/bot/button-thread-light.svg"></picture></a>`
+	if !strings.Contains(images, wantButton) || strings.Contains(images, "](https://") {
+		t.Fatalf("rendered review body with images missing thread button %q:\n%s", wantButton, images)
+	}
 }
 
 func TestRepositoryMonitorFetchReviewContextThreadsAuthorFilterAndCaps(t *testing.T) {

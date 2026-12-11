@@ -2922,6 +2922,9 @@ func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, 
 			}
 		}
 		sections = append(sections, "| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
+		if button := art.button(repositoryMonitorButtonPR, pullRequestURL); button != "" {
+			sections = append(sections, button)
+		}
 	}
 	if note := repositoryMonitorIssueBlockNote(item); note != "" {
 		sections = append(sections, note)

@@ -37,6 +37,9 @@ const (
 	repositoryMonitorPanelNeedsYou  = "needs-you"
 	repositoryMonitorPanelFailed    = "failed"
 	repositoryMonitorSkipNeedsHuman = "needs_human"
+	repositoryMonitorButtonPR       = "pull-request"
+	repositoryMonitorButtonThread   = "thread"
+	repositoryMonitorButtonQuestion = "question"
 	repositoryMonitorSkipDecompose  = "implementation_plan_requires_decomposition"
 )
 
@@ -45,6 +48,12 @@ var repositoryMonitorVerdictBadges = map[string]string{
 	repositoryMonitorReviewVerdictNeedsChanges:      repositoryMonitorBadgeChanges,
 	repositoryMonitorReviewVerdictNeedsHuman:        repositoryMonitorBadgeNeedsYou,
 	repositoryMonitorReviewVerdictSecuritySensitive: repositoryMonitorBadgeSecurity,
+}
+
+var repositoryMonitorButtonLabels = map[string]string{
+	repositoryMonitorButtonPR:       "View pull request",
+	repositoryMonitorButtonThread:   "View thread",
+	repositoryMonitorButtonQuestion: "View question",
 }
 
 var repositoryMonitorPanelAlts = map[string]string{
@@ -103,14 +112,18 @@ func (a repositoryMonitorCommentArt) panel(name string) string {
 }
 
 func (a repositoryMonitorCommentArt) linkedBadge(name, href string) string {
-	switch {
-	case href == "":
+	if href == "" || a.baseURL != "" {
 		return a.badge(name)
-	case a.baseURL == "":
-		return "[" + a.badge(name) + "](" + href + ")"
-	default:
-		return `<a href="` + href + `">` + a.badge(name) + "</a>"
 	}
+	return "[" + a.badge(name) + "](" + href + ")"
+}
+
+func (a repositoryMonitorCommentArt) button(name, href string) string {
+	label := repositoryMonitorButtonLabels[name]
+	if a.baseURL == "" || label == "" || href == "" || strings.ContainsAny(href, "\"'<>`\\ \t\r\n") {
+		return ""
+	}
+	return fmt.Sprintf(`<a href="%s"><picture><source media="(prefers-color-scheme: dark)" srcset="%s/button-%s-dark.svg"><img alt="%s" height="24" align="absmiddle" src="%s/button-%s-light.svg"></picture></a>`, href, a.baseURL, name, label, a.baseURL, name)
 }
 
 func repositoryMonitorWebHost(apiBaseURL string) string {
