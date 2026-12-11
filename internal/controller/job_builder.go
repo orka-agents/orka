@@ -123,6 +123,7 @@ type JobBuilder struct {
 	TransactionCredentialReadScopes            []string
 	OutboundAccessTrustedGatewayServices       string
 	OutboundAccessTrustedTokenEndpointServices string
+	AllowPrivateToolEndpoints                  bool
 	EnableTelemetry                            bool
 	ClusterCapabilities                        k8scaps.Capabilities
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
@@ -597,6 +598,7 @@ func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
 		container := &job.Spec.Template.Spec.Containers[i]
 		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
 		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+		container.Env = setControllerEnvValue(container.Env, workerenv.AllowPrivateToolEndpoints, strconv.FormatBool(false))
 	}
 }
 
@@ -1429,6 +1431,8 @@ func (b *JobBuilder) addTransactionTokenSecret(job *batchv1.Job, task *corev1alp
 		container := &job.Spec.Template.Spec.Containers[i]
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices, b.OutboundAccessTrustedGatewayServices)
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices, b.OutboundAccessTrustedTokenEndpointServices)
+		allowPrivateToolEndpoints := strconv.FormatBool(b.AllowPrivateToolEndpoints)
+		container.Env = setControllerEnvValue(container.Env, workerenv.AllowPrivateToolEndpoints, allowPrivateToolEndpoints)
 		if injectTTS {
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSEndpoint, b.ContextTokenTTSEndpoint)
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSAudience, b.ContextTokenTTSAudience)

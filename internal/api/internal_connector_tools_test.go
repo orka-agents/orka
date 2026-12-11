@@ -82,7 +82,9 @@ func connectorTestToolWithSchema(name string, class corev1alpha1.AgentRuntimeBro
 	if parameters != "" {
 		spec.Parameters = &apiextensionsv1.JSON{Raw: []byte(parameters)}
 	}
-	return &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec}
+	return &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec, Status: corev1alpha1.ToolStatus{
+		Conditions: []metav1.Condition{{Type: corev1alpha1.ToolConditionAvailable, Status: metav1.ConditionTrue, Reason: "EndpointReachable"}},
+	}}
 }
 
 type connectorToolAppOptions struct {
@@ -1122,5 +1124,21 @@ func TestExecuteConnectorToolReportsAnUnreplayableReceipt(t *testing.T) {
 	})
 	if err != nil || len(claims) != 1 {
 		t.Fatalf("claim/release events = %d err = %v, want the claim kept spent", len(claims), err)
+	}
+}
+
+func TestLoadConnectorBackedToolRefusesToolWithoutCurrentValidation(t *testing.T) {
+	policy := &corev1alpha1.OutboundAccessPolicy{ObjectMeta: metav1.ObjectMeta{Name: "github-conn", Namespace: "default"}, Spec: connectorTestPolicySpec()}
+	tool := connectorTestTool("gh_search", corev1alpha1.AgentRuntimeBrokeredToolClassRead, "github-conn")
+	tool.Generation = 2
+	tool.Status.Conditions[0].ObservedGeneration = 2
+	tool.Status.Conditions[0].Status = metav1.ConditionFalse
+	tool.Status.Conditions[0].Reason = corev1alpha1.ToolReasonInvalidConfiguration
+	reader := fake.NewClientBuilder().WithScheme(internalCallerAuthScheme(t)).WithObjects(policy, tool).Build()
+
+	_, _, err := loadConnectorBackedTool(context.Background(), reader, "default", "gh_search")
+	var fiberErr *fiber.Error
+	if !errors.As(err, &fiberErr) || fiberErr.Code != fiber.StatusConflict {
+		t.Fatalf("loadConnectorBackedTool() error = %v, want 409", err)
 	}
 }

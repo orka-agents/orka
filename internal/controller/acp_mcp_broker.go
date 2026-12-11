@@ -664,6 +664,9 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			execCtx := workerexecutor.WithToolCallID(callCtx, request.Call.CallID)
 			execCtx = workerexecutor.WithToolIdempotencyKey(execCtx, string(request.Metadata.OperationID))
 			execCtx = workerexecutor.WithAgentUID(execCtx, authenticated.AgentUID)
+			if readyErr := workerexecutor.CheckToolReady(tool); readyErr != nil {
+				return "", customToolNoEffectError(readyErr)
+			}
 			result, err := executor.Execute(execCtx, tool, request.Call.Arguments)
 			return result, customToolNoEffectError(err)
 		}

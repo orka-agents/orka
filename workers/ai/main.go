@@ -111,6 +111,7 @@ func run(transcriptPath string) (err error) {
 	defer cancel()
 
 	workerEnv := workerenv.ParseAIWorkerEnv(os.Getenv)
+	worker.SetAllowPrivateToolEndpoints(workerenv.IsTrue(os.Getenv(workerenv.AllowPrivateToolEndpoints)))
 	taskName := workerEnv.TaskName
 	taskNamespace := workerEnv.TaskNamespace
 	eventRecorder := common.NewHTTPEventRecorderFromEnv()
@@ -469,6 +470,13 @@ func loadCustomTools(
 				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
 			}
 			fmt.Printf("Warning: tool %q not found as built-in or CRD: %v\n", name, err)
+			continue
+		}
+		if err := worker.CheckToolReady(tool); err != nil {
+			if frozen {
+				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
+			}
+			fmt.Printf("Warning: tool %q is not offered: %v\n", name, err)
 			continue
 		}
 		if aitools.IsRemoteMCP(tool) {

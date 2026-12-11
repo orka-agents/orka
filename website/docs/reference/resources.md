@@ -604,11 +604,32 @@ spec:
 | `spec.mcp.substrateActor.poolRef.name` | string | empty | Optional `SubstrateActorPool` for actor placement and reuse. The pool template must match the MCP actor template. |
 | `spec.mcp.substrateActor.poolRef.namespace` | string | Tool namespace | Namespace containing the referenced actor pool. |
 | `spec.mcp.substrateActor.boot` | boolean | `false` | Boots the actor from scratch on first resume; later reconciles reuse an already booted actor. |
-| `status.available` | boolean | false | Whether the controller can reach the resolved endpoint. |
+| `status.available` | boolean | false | Whether the controller validated the Tool and reached the resolved endpoint. The `Available` condition's reason is `InvalidConfiguration` when validation failed and `EndpointUnreachable` when only the reachability check failed. |
 | `status.endpoint` | string | empty | Resolved non-secret endpoint used by workers. For MCP actor-backed tools this is the Substrate router endpoint. |
 | `status.actor` | object | empty | Safe actor metadata, including provider, actor ID, route host, resolved template, and pool reference. |
 
 A Tool selects at most one MCP backend: `remote` or `substrateActor`.
+
+### Destination rules
+
+A plain HTTP Tool reaches only public addresses. Workers and the controller check every
+connection, including each redirect hop and each address its host name resolves to, and
+ignore proxy environment settings. Loopback, private, link-local, shared, reserved, and cloud
+metadata addresses are refused, including hosts that only resolve there after
+[`{{param}}` interpolation](#url-path-interpolation). A Tool behind a gateway
+[OutboundAccessPolicy](#outboundaccesspolicy) connects to the gateway, which applies its own
+rules, and credential-injecting policies keep their own checks.
+
+Orka offers and runs a Tool only after the controller has validated its current spec. The
+`Available` condition must report the current `metadata.generation` and must not have the
+reason `InvalidConfiguration`. A failed reachability check (reason `EndpointUnreachable`)
+does not withhold the Tool. Native `type: ai` workers leave a Tool that fails this check out
+of the model's tool list. Agent runtimes keep it listed and refuse each call.
+
+To call a Service inside the cluster, route the Tool through a gateway OutboundAccessPolicy.
+For local fixtures only, `--connectors-allow-private-endpoints` also lets plain HTTP Tools
+reach private and cluster-local addresses; cloud metadata and Kubernetes API addresses stay
+refused. See the [configuration reference](configuration.md).
 
 ### MCP servers in Substrate actors
 

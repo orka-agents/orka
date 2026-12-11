@@ -491,6 +491,9 @@ func loadConnectorBackedTool(ctx context.Context, reader client.Reader, namespac
 	if policy.Spec.Connection == nil {
 		return nil, nil, fiber.NewError(fiber.StatusForbidden, errConnectorToolOnly)
 	}
+	if workerexecutor.CheckToolReady(tool) != nil {
+		return nil, nil, fiber.NewError(fiber.StatusConflict, "tool has not passed validation for its current generation")
+	}
 	return tool, policy, nil
 }
 
