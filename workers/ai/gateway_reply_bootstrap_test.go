@@ -18,6 +18,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/llm"
 	"github.com/orka-agents/orka/internal/tools"
+	"github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workerenv"
 	"github.com/orka-agents/orka/workers/common"
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,8 @@ func TestMain(m *testing.M) {
 		}
 		_, _ = fmt.Fprintln(os.Stderr, message)
 	}, funcr.Options{}))
+	_ = os.Setenv(workerenv.AllowPrivateToolEndpoints, "true")
+	worker.SetAllowPrivateToolEndpoints(true)
 	os.Exit(m.Run())
 }
 

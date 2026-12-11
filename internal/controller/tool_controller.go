@@ -42,12 +42,13 @@ import (
 	"github.com/orka-agents/orka/internal/connectors"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	"github.com/orka-agents/orka/internal/taskwebhook"
 	workerexecutor "github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workspace"
 )
 
 const (
-	toolConditionAvailable         = "Available"
+	toolConditionAvailable         = corev1alpha1.ToolConditionAvailable
 	toolConditionEgressPolicyReady = "EgressPolicyReady"
 
 	toolHealthCheckInterval = 5 * time.Minute
@@ -133,7 +134,7 @@ func (r *ToolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		if tool.Spec.MCP != nil && tool.Spec.MCP.SubstrateActor != nil {
 			return r.failSubstrateMCPToolValidation(ctx, tool, err)
 		}
-		return r.updateStatus(ctx, tool, false, err.Error())
+		return r.updateInvalidStatus(ctx, tool, err.Error())
 	}
 	if tool.Spec.MCP != nil && tool.Spec.MCP.SubstrateActor != nil {
 		return r.reconcileSubstrateMCPTool(ctx, tool)
@@ -173,8 +174,8 @@ func (r *ToolReconciler) updateRemoteMCPStatus(ctx context.Context, tool *corev1
 	}
 	if validationErr != nil {
 		tool.Status.Error = validationErr.Error()
-		accepted.Status, accepted.Reason, accepted.Message = metav1.ConditionFalse, "InvalidConfiguration", validationErr.Error()
-		available.Status, available.Reason, available.Message = metav1.ConditionFalse, "InvalidConfiguration", validationErr.Error()
+		accepted.Status, accepted.Reason, accepted.Message = metav1.ConditionFalse, corev1alpha1.ToolReasonInvalidConfiguration, validationErr.Error()
+		available.Status, available.Reason, available.Message = metav1.ConditionFalse, corev1alpha1.ToolReasonInvalidConfiguration, validationErr.Error()
 	}
 	meta.SetStatusCondition(&tool.Status.Conditions, accepted)
 	meta.SetStatusCondition(&tool.Status.Conditions, available)
@@ -226,12 +227,12 @@ func (r *ToolReconciler) validateTool(ctx context.Context, tool *corev1alpha1.To
 		if err != nil {
 			return err
 		}
-		allowPrivate = fixtureMode
-	}
-	if allowPrivate {
-		if parsed, err := url.Parse(strings.TrimSpace(tool.Spec.HTTP.URL)); err != nil || !strings.EqualFold(parsed.Scheme, "https") {
-			return fmt.Errorf("a private connector endpoint requires an HTTPS Tool URL")
+		if fixtureMode {
+			if parsed, err := url.Parse(strings.TrimSpace(tool.Spec.HTTP.URL)); err != nil || !strings.EqualFold(parsed.Scheme, "https") {
+				return fmt.Errorf("a private connector endpoint requires an HTTPS Tool URL")
+			}
 		}
+		allowPrivate = fixtureMode || tool.Spec.HTTP.OutboundAccessPolicyRef == nil
 	}
 	return r.validateToolHTTPURL(tool.Spec.HTTP.URL, allowPrivate)
 }
@@ -734,11 +735,24 @@ func substrateMCPEgressVerified(tool *corev1alpha1.Tool) bool {
 }
 
 func (r *ToolReconciler) failSubstrateMCPTool(ctx context.Context, tool *corev1alpha1.Tool, message string) (ctrl.Result, error) {
+	return r.failSubstrateMCPToolStatus(ctx, tool, message, r.updateStatusUnavailable)
+}
+
+func (r *ToolReconciler) updateStatusUnavailable(ctx context.Context, tool *corev1alpha1.Tool, message string) (ctrl.Result, error) {
+	return r.updateStatus(ctx, tool, false, message)
+}
+
+func (r *ToolReconciler) failSubstrateMCPToolStatus(
+	ctx context.Context,
+	tool *corev1alpha1.Tool,
+	message string,
+	update func(context.Context, *corev1alpha1.Tool, string) (ctrl.Result, error),
+) (ctrl.Result, error) {
 	actor := tool.Status.Actor
 	hasActor := actor != nil && actor.Provider == corev1alpha1.WorkspaceProviderSubstrate && strings.TrimSpace(actor.ActorID) != ""
 	recorded := meta.FindStatusCondition(tool.Status.Conditions, toolConditionEgressPolicyReady) != nil
 	if substrateMCPEgressVerified(tool) || (!hasActor && !recorded) {
-		return r.updateStatus(ctx, tool, false, message)
+		return update(ctx, tool, message)
 	}
 	var stopErr error
 	if hasActor {
@@ -751,7 +765,7 @@ func (r *ToolReconciler) failSubstrateMCPTool(ctx context.Context, tool *corev1a
 		Message:            "actor egress policy is not verified for this specification: " + message,
 		ObservedGeneration: tool.Generation,
 	})
-	result, updateErr := r.updateStatus(ctx, tool, false, message)
+	result, updateErr := update(ctx, tool, message)
 	if updateErr == nil && stopErr != nil {
 		return ctrl.Result{}, stopErr
 	}
@@ -2055,7 +2069,7 @@ func (r *ToolReconciler) failSubstrateMCPToolValidation(ctx context.Context, too
 	message := validationErr.Error()
 	held, revokeErr := r.revokeSubstrateMCPToolActorEgress(ctx, tool)
 	if revokeErr == nil && len(held) == 0 {
-		return r.failSubstrateMCPTool(ctx, tool, message)
+		return r.failSubstrateMCPToolStatus(ctx, tool, message, r.updateInvalidStatus)
 	}
 	if revokeErr != nil {
 		message += "; actor egress was not revoked: " + revokeErr.Error()
@@ -2089,7 +2103,7 @@ func (r *ToolReconciler) failSubstrateMCPToolValidation(ctx context.Context, too
 	if stopErr != nil {
 		message += "; the actor could not be stopped: " + stopErr.Error()
 	}
-	result, updateErr := r.updateStatus(ctx, tool, false, message)
+	result, updateErr := r.updateInvalidStatus(ctx, tool, message)
 	if err := goerrors.Join(revokeErr, stopErr); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -2259,18 +2273,27 @@ func (r *ToolReconciler) getHTTPClient() *http.Client {
 	if r.HTTPClient != nil {
 		return r.HTTPClient
 	}
-	return &http.Client{
-		Timeout: toolHealthCheckTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			},
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
 		},
 	}
+	switch {
+	case r.SkipSSRFValidation:
+	case r.AllowPrivateConnectorEndpoints:
+		transport.DialContext = connectors.PrivateEndpointDialContext
+	default:
+		transport.DialContext = (&taskwebhook.Dialer{}).DialContext
+	}
+	return &http.Client{Timeout: toolHealthCheckTimeout, Transport: transport}
 }
 
 func (r *ToolReconciler) updateStatus(ctx context.Context, tool *corev1alpha1.Tool, available bool, errMsg string) (ctrl.Result, error) {
 	return r.updateStatusWithActor(ctx, tool, available, errMsg, "", nil)
+}
+
+func (r *ToolReconciler) updateInvalidStatus(ctx context.Context, tool *corev1alpha1.Tool, errMsg string) (ctrl.Result, error) {
+	return r.writeStatus(ctx, tool, false, errMsg, "", nil, corev1alpha1.ToolReasonInvalidConfiguration)
 }
 
 func (r *ToolReconciler) updateStatusWithActor(
@@ -2280,6 +2303,18 @@ func (r *ToolReconciler) updateStatusWithActor(
 	errMsg string,
 	endpoint string,
 	actor *corev1alpha1.ToolActorStatus,
+) (ctrl.Result, error) {
+	return r.writeStatus(ctx, tool, available, errMsg, endpoint, actor, "EndpointUnreachable")
+}
+
+func (r *ToolReconciler) writeStatus(
+	ctx context.Context,
+	tool *corev1alpha1.Tool,
+	available bool,
+	errMsg string,
+	endpoint string,
+	actor *corev1alpha1.ToolActorStatus,
+	unavailableReason string,
 ) (ctrl.Result, error) {
 	now := metav1.Now()
 	if actor == nil && !available && tool.Status.Actor != nil {
@@ -2305,7 +2340,7 @@ func (r *ToolReconciler) updateStatusWithActor(
 		condition.Message = "Tool endpoint is reachable"
 	} else {
 		condition.Status = metav1.ConditionFalse
-		condition.Reason = "EndpointUnreachable"
+		condition.Reason = unavailableReason
 		condition.Message = errMsg
 	}
 

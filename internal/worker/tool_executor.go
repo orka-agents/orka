@@ -39,6 +39,7 @@ import (
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/outboundaccess"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/taskwebhook"
 	"github.com/orka-agents/orka/internal/tokenexchange"
 	"github.com/orka-agents/orka/internal/tracing"
 	"github.com/orka-agents/orka/internal/tracing/genai"
@@ -117,6 +118,9 @@ type ToolExecutor struct {
 	k8sClient                  kubernetes.Interface
 	outboundResolver           outboundaccess.Resolver
 	skipDirectPublicValidation bool
+	toolDestination            toolDestinationMode
+	destinationResolver        taskwebhook.Resolver
+	destinationPolicy          taskwebhook.AddressPolicy
 
 	transactionAuthoritySet     bool
 	transactionToken            string
@@ -481,10 +485,17 @@ func (e *ToolExecutor) executePreparedToolRequest(ctx context.Context, prepared 
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 
+	if !prepared.direct && !prepared.gateway && !prepared.substrateMCP {
+		httpClient, err = e.destinationGuardedHTTPClient(httpClient)
+		if err != nil {
+			return "", err
+		}
+	}
+
 	if prepared.direct && !e.skipDirectPublicValidation {
 		dialContext := tokenexchange.PublicEndpointDialContext
 		switch {
-		case (prepared.connection || prepared.agentIdentity) && allowPrivateConnectionEndpoints.Load():
+		case (prepared.connection || prepared.agentIdentity) && allowPrivateToolEndpoints.Load():
 			dialContext = privateConnectionEndpointDialContext
 		}
 		httpClient, err = directCredentialHTTPClient(httpClient, dialContext)
@@ -575,9 +586,9 @@ func exactEndpointDialContext(endpoint *neturl.URL) func(context.Context, string
 	}
 }
 
-var allowPrivateConnectionEndpoints atomic.Bool
+var allowPrivateToolEndpoints atomic.Bool
 
-func SetAllowPrivateConnectionEndpoints(allowed bool) { allowPrivateConnectionEndpoints.Store(allowed) }
+func SetAllowPrivateToolEndpoints(allowed bool) { allowPrivateToolEndpoints.Store(allowed) }
 
 func toolHTTPClient(base *http.Client, timeout *metav1.Duration, gatewayTLS tokenexchange.TLSConfig, gateway, connection bool) (*http.Client, error) {
 	if base == nil {
