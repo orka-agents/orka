@@ -1692,3 +1692,30 @@ func TestStaticChartRepositoryMonitorCommentAssetBaseURL(t *testing.T) {
 		})
 	}
 }
+
+func TestStaticChartAIWorkerCodeExecEnv(t *testing.T) {
+	t.Parallel()
+	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
+	if strings.Contains(rendered, "ORKA_CODE_EXEC_") {
+		t.Fatalf("no code_exec env must render by default:\n%s", rendered)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME=gvisor")
+	want := "- name: \"ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME\"\n              value: \"gvisor\"\n"
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("workers.ai.codeExecEnv must render as controller env:\n%s", rendered)
+	}
+	output, err := helmTemplateStaticChart(t, "--set", "workers.ai.codeExecEnv.OTHER_SETTING=x")
+	if err == nil || !strings.Contains(output, "must start with ORKA_CODE_EXEC_") {
+		t.Fatalf("a non code_exec key must be rejected, err=%v:\n%s", err, output)
+	}
+	output, err = helmTemplateStaticChart(t, "--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_LOCAL_MEMORY_KB=1048576")
+	if err == nil || !strings.Contains(output, "must be a string") {
+		t.Fatalf("a non-string code_exec value must be rejected, err=%v:\n%s", err, output)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_IMAGE=null")
+	if strings.Contains(rendered, "ORKA_CODE_EXEC_K8S_IMAGE") {
+		t.Fatalf("a null code_exec value must render nothing:\n%s", rendered)
+	}
+}

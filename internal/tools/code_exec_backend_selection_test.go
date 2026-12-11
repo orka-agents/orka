@@ -57,6 +57,12 @@ func setScopedCodeExecEnv(t *testing.T, name, value string) {
 	}
 }
 
+func useCodeExecWorkerMode(t *testing.T) {
+	t.Helper()
+	UseCodeExecWorkerMode()
+	t.Cleanup(func() { codeExecWorkerMode.Store(false) })
+}
+
 func clearInProcessTokenSources(t *testing.T) {
 	t.Helper()
 	t.Setenv(workerenv.ServiceAccountToken, "")
@@ -73,7 +79,8 @@ func scopedSelectionContext() context.Context {
 	})
 }
 
-func TestCodeExecToolIgnoresScopedBackendVariants(t *testing.T) {
+func TestCodeExecToolInWorkerModeIgnoresScopedBackendVariants(t *testing.T) {
+	useCodeExecWorkerMode(t)
 	setScopedCodeExecEnv(t, codeExecBackendEnv, "in-process")
 
 	recorder := &recordingCodeExecutor{result: CodeExecResult{Output: "from configured executor"}}
@@ -97,7 +104,8 @@ func TestCodeExecToolIgnoresScopedBackendVariants(t *testing.T) {
 	}
 }
 
-func TestCodeExecKubernetesIgnoresScopedSandboxVariants(t *testing.T) {
+func setScopedSandboxEnv(t *testing.T) {
+	t.Helper()
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesNetworkPolicy, "false")
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesRuntimeClass, "permissive")
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesAppArmor, "unconfined")
@@ -105,7 +113,10 @@ func TestCodeExecKubernetesIgnoresScopedSandboxVariants(t *testing.T) {
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesPythonImage, "registry.example.test/tenant-python:latest")
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesCPULimit, "64")
 	setScopedCodeExecEnv(t, workerenv.CodeExecKubernetesMemoryLimit, "512Gi")
+}
 
+func buildScopedSandboxResources(t *testing.T) *kubernetesCodeExecResources {
+	t.Helper()
 	res, err := (&KubernetesJobCodeExecutor{}).buildResourcesWithJobName(testNamespace, CodeExecutionRequest{
 		Backend:  codeExecBackendKubernetes,
 		Language: codeLanguagePython,
@@ -117,6 +128,24 @@ func TestCodeExecKubernetesIgnoresScopedSandboxVariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildResourcesWithJobName() error = %v", err)
 	}
+	return res
+}
+
+func TestCodeExecKubernetesScopedSandboxVariantsApplyOutsideWorkerMode(t *testing.T) {
+	setScopedSandboxEnv(t)
+	res := buildScopedSandboxResources(t)
+	if res.networkPolicy != nil {
+		t.Fatal("code_exec NetworkPolicy created, want the scoped variant to disable it in the controller process")
+	}
+	if got := res.job.Spec.Template.Spec.Containers[0].Image; got != "registry.example.test/tenant:latest" {
+		t.Fatalf("code_exec image = %q, want the scoped variant", got)
+	}
+}
+
+func TestCodeExecKubernetesInWorkerModeIgnoresScopedSandboxVariants(t *testing.T) {
+	useCodeExecWorkerMode(t)
+	setScopedSandboxEnv(t)
+	res := buildScopedSandboxResources(t)
 	if res.networkPolicy == nil {
 		t.Fatal("code_exec NetworkPolicy = nil, want the default deny policy")
 	}
@@ -142,7 +171,8 @@ func TestCodeExecKubernetesIgnoresScopedSandboxVariants(t *testing.T) {
 	}
 }
 
-func TestInProcessCodeExecIgnoresScopedLocalLimitVariants(t *testing.T) {
+func TestInProcessCodeExecInWorkerModeIgnoresScopedLocalLimitVariants(t *testing.T) {
+	useCodeExecWorkerMode(t)
 	setScopedCodeExecEnv(t, codeExecLocalCPUSecondsEnv, "999999")
 	setScopedCodeExecEnv(t, codeExecLocalMemoryKBEnv, "999999999")
 	setScopedCodeExecEnv(t, codeExecLocalMaxProcessesEnv, "999999")
@@ -167,7 +197,7 @@ func TestInProcessCodeExecIgnoresScopedLocalLimitVariants(t *testing.T) {
 	}
 }
 
-func assertInProcessRefused(t *testing.T) {
+func assertInProcessRefused(t *testing.T, reason string) {
 	t.Helper()
 	marker := filepath.Join(t.TempDir(), "ran")
 	tool := newInProcessCodeExecTestTool(t.TempDir(), 5*time.Second, nil)
@@ -183,8 +213,8 @@ func assertInProcessRefused(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		t.Fatalf("unmarshal result: %v", err)
 	}
-	if result.ExitCode != -1 || !strings.Contains(result.Error, "ServiceAccount token") {
-		t.Fatalf("result = %+v, want an in-process refusal naming the ServiceAccount token", result)
+	if result.ExitCode != -1 || !strings.Contains(result.Error, reason) {
+		t.Fatalf("result = %+v, want an in-process refusal mentioning %q", result, reason)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Fatal("in-process code ran although a ServiceAccount token is available")
@@ -198,7 +228,7 @@ func TestInProcessCodeExecRefusedWhenServiceAccountTokenMounted(t *testing.T) {
 		t.Fatalf("write token file: %v", err)
 	}
 	codeExecServiceAccountTokenFile = tokenFile
-	assertInProcessRefused(t)
+	assertInProcessRefused(t, "ServiceAccount token")
 }
 
 func TestInProcessCodeExecRefusedWhenServiceAccountTokenPathReadable(t *testing.T) {
@@ -208,13 +238,13 @@ func TestInProcessCodeExecRefusedWhenServiceAccountTokenPathReadable(t *testing.
 		t.Fatalf("write token file: %v", err)
 	}
 	t.Setenv(workerenv.ServiceAccountTokenPath, tokenFile)
-	assertInProcessRefused(t)
+	assertInProcessRefused(t, "ServiceAccount token")
 }
 
 func TestInProcessCodeExecRefusedWhenServiceAccountTokenInEnv(t *testing.T) {
 	clearInProcessTokenSources(t)
 	t.Setenv(workerenv.ServiceAccountToken, "token")
-	assertInProcessRefused(t)
+	assertInProcessRefused(t, "ServiceAccount token")
 }
 
 func TestInProcessCodeExecRunsWithoutServiceAccountToken(t *testing.T) {
@@ -231,4 +261,10 @@ func TestInProcessCodeExecRunsWithoutServiceAccountToken(t *testing.T) {
 	if result.ExitCode != 0 || result.Output != "ok\n" {
 		t.Fatalf("result = %+v, want ok", result)
 	}
+}
+
+func TestInProcessCodeExecRefusedInWorkerMode(t *testing.T) {
+	clearInProcessTokenSources(t)
+	useCodeExecWorkerMode(t)
+	assertInProcessRefused(t, "kubernetes backend")
 }

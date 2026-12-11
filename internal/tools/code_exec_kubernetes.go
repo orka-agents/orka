@@ -302,11 +302,11 @@ func (e *KubernetesJobCodeExecutor) kubernetesClients(ctx context.Context) (kube
 
 //nolint:unparam // Tests use a fixed namespace while keeping the helper explicit about resource scope.
 func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, req CodeExecutionRequest, jobName string) (*kubernetesCodeExecResources, error) {
-	image, err := codeExecKubernetesImage(req.Language)
+	image, err := codeExecKubernetesImageForRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	resources, err := codeExecKubernetesResources()
+	resources, err := codeExecKubernetesResourcesForRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +338,7 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 	automountServiceAccountToken := false
 	fsGroup := int64(65532)
 	seccompType := corev1.SeccompProfileTypeRuntimeDefault
-	appArmorProfile, err := codeExecKubernetesAppArmorProfile()
+	appArmorProfile, err := codeExecKubernetesAppArmorProfileForRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +477,7 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 		},
 	}
 
-	if runtimeClassName := codeExecEnv(codeExecKubernetesRuntimeClassNameEnv); runtimeClassName != "" {
+	if runtimeClassName := codeExecKubernetesRuntimeClassNameForRequest(req); runtimeClassName != "" {
 		job.Spec.Template.Spec.RuntimeClassName = &runtimeClassName
 	}
 	if codeExecKubernetesEnvBool(codeExecKubernetesSuppStrictEnv) {
@@ -492,7 +492,7 @@ func (e *KubernetesJobCodeExecutor) buildResourcesWithJobName(namespace string, 
 		secret:         secret,
 		serviceAccount: serviceAccount,
 	}
-	if codeExecKubernetesNetworkPolicyEnabled() {
+	if codeExecKubernetesNetworkPolicyEnabledForRequest(req) {
 		resourcesToCreate.networkPolicy = buildKubernetesCodeExecNetworkPolicy(namespace, jobName, labels, annotations)
 	}
 
@@ -975,17 +975,21 @@ func codeExecDeadlineSeconds(timeout time.Duration) int64 {
 	return seconds
 }
 
-func codeExecKubernetesImage(language string) (string, error) {
-	if image := codeExecEnv(codeExecKubernetesImageEnv); image != "" {
+func codeExecKubernetesImageForRequest(req CodeExecutionRequest) (string, error) {
+	return codeExecKubernetesImageForScope(req.Language, codeExecRequestProviderScope(req), req.Tenant)
+}
+
+func codeExecKubernetesImageForScope(language, provider, tenant string) (string, error) {
+	if image := codeExecScopedEnv(codeExecKubernetesImageEnv, provider, tenant, ""); image != "" {
 		return image, nil
 	}
 	switch language {
 	case codeLanguagePython, python3BinaryName:
-		return codeExecEnvOrDefault(codeExecKubernetesPythonImageEnv, "python:3.12-alpine"), nil
+		return codeExecScopedEnv(codeExecKubernetesPythonImageEnv, provider, tenant, "python:3.12-alpine"), nil
 	case codeLanguageJavaScript, codeLanguageNode:
-		return codeExecEnvOrDefault(codeExecKubernetesNodeImageEnv, "node:22-alpine"), nil
+		return codeExecScopedEnv(codeExecKubernetesNodeImageEnv, provider, tenant, "node:22-alpine"), nil
 	case codeLanguageBash, codeLanguageShell:
-		return codeExecEnvOrDefault(codeExecKubernetesBashImageEnv, "bash:5.2"), nil
+		return codeExecScopedEnv(codeExecKubernetesBashImageEnv, provider, tenant, "bash:5.2"), nil
 	default:
 		return "", fmt.Errorf("unsupported language: %s", language)
 	}
@@ -1191,20 +1195,24 @@ func formatCodeExecTruncationMessage(limit, omitted int64) string {
 	return fmt.Sprintf("\n[truncated after %d bytes; %d bytes omitted]", limit, omitted)
 }
 
-func codeExecKubernetesResources() (corev1.ResourceRequirements, error) {
-	cpuRequest, err := codeExecQuantity(codeExecKubernetesCPURequestEnv, "50m")
+func codeExecKubernetesResourcesForRequest(req CodeExecutionRequest) (corev1.ResourceRequirements, error) {
+	return codeExecKubernetesResourcesForScope(codeExecRequestProviderScope(req), req.Tenant)
+}
+
+func codeExecKubernetesResourcesForScope(provider, tenant string) (corev1.ResourceRequirements, error) {
+	cpuRequest, err := codeExecQuantityForScope(codeExecKubernetesCPURequestEnv, provider, tenant, "50m")
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	cpuLimit, err := codeExecQuantity(codeExecKubernetesCPULimitEnv, "500m")
+	cpuLimit, err := codeExecQuantityForScope(codeExecKubernetesCPULimitEnv, provider, tenant, "500m")
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	memoryRequest, err := codeExecQuantity(codeExecKubernetesMemoryRequestEnv, "64Mi")
+	memoryRequest, err := codeExecQuantityForScope(codeExecKubernetesMemoryRequestEnv, provider, tenant, "64Mi")
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
-	memoryLimit, err := codeExecQuantity(codeExecKubernetesMemoryLimitEnv, "256Mi")
+	memoryLimit, err := codeExecQuantityForScope(codeExecKubernetesMemoryLimitEnv, provider, tenant, "256Mi")
 	if err != nil {
 		return corev1.ResourceRequirements{}, err
 	}
@@ -1221,8 +1229,12 @@ func codeExecKubernetesResources() (corev1.ResourceRequirements, error) {
 	}, nil
 }
 
-func codeExecKubernetesResourceAudit() (map[string]string, error) {
-	resources, err := codeExecKubernetesResources()
+func codeExecKubernetesResourceAuditForRequest(req CodeExecutionRequest) (map[string]string, error) {
+	return codeExecKubernetesResourceAuditForScope(codeExecRequestProviderScope(req), req.Tenant)
+}
+
+func codeExecKubernetesResourceAuditForScope(provider, tenant string) (map[string]string, error) {
+	resources, err := codeExecKubernetesResourcesForScope(provider, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -1234,9 +1246,24 @@ func codeExecKubernetesResourceAudit() (map[string]string, error) {
 	}, nil
 }
 
-func codeExecKubernetesAppArmorProfile() (*corev1.AppArmorProfile, error) {
-	value := codeExecEnv(codeExecKubernetesAppArmorProfileEnv)
-	sourceEnv := codeExecKubernetesAppArmorProfileEnv
+func codeExecKubernetesRuntimeClassNameForRequest(req CodeExecutionRequest) string {
+	return codeExecKubernetesRuntimeClassNameForScope(codeExecRequestProviderScope(req), req.Tenant)
+}
+
+func codeExecKubernetesRuntimeClassNameForScope(provider, tenant string) string {
+	return codeExecScopedEnv(codeExecKubernetesRuntimeClassNameEnv, provider, tenant, "")
+}
+
+func codeExecKubernetesAppArmorProfileForRequest(req CodeExecutionRequest) (*corev1.AppArmorProfile, error) {
+	return codeExecKubernetesAppArmorProfileForScope(codeExecRequestProviderScope(req), req.Tenant)
+}
+
+func codeExecKubernetesAppArmorProfileForScope(provider, tenant string) (*corev1.AppArmorProfile, error) {
+	value, sourceEnv := codeExecScopedEnvValue(codeExecKubernetesAppArmorProfileEnv, provider, tenant)
+	value = strings.TrimSpace(value)
+	if sourceEnv == "" {
+		sourceEnv = codeExecKubernetesAppArmorProfileEnv
+	}
 	normalized := strings.ToLower(value)
 	switch normalized {
 	case "", "0", falseStr, "no", "off", "disabled", "disable", "none":
@@ -1256,6 +1283,10 @@ func codeExecKubernetesAppArmorProfile() (*corev1.AppArmorProfile, error) {
 	}
 
 	return nil, fmt.Errorf("%s=%q is invalid: expected empty/disabled/none/off, runtime/default, runtime-default, default, unconfined, or localhost/<profile>", sourceEnv, value)
+}
+
+func codeExecKubernetesNetworkPolicyEnabledForRequest(req CodeExecutionRequest) bool {
+	return codeExecKubernetesNetworkPolicyEnabledForScope(codeExecRequestProviderScope(req), req.Tenant)
 }
 
 func parseCodeExecKubernetesBool(raw string) (bool, bool) {
@@ -1278,16 +1309,19 @@ func codeExecKubernetesHostUsersSetting() (bool, bool) {
 	return parseCodeExecKubernetesBool(os.Getenv(codeExecKubernetesHostUsersEnv))
 }
 
-func codeExecKubernetesNetworkPolicyEnabled() bool {
-	if enabled, ok := parseCodeExecKubernetesBool(codeExecEnv(codeExecKubernetesNetworkPolicyEnv)); ok {
+func codeExecKubernetesNetworkPolicyEnabledForScope(provider, tenant string) bool {
+	if enabled, ok := parseCodeExecKubernetesBool(codeExecScopedEnv(codeExecKubernetesNetworkPolicyEnv, provider, tenant, "")); ok {
 		return enabled
 	}
 	return true
 }
 
-func codeExecQuantity(envName, fallback string) (resource.Quantity, error) {
-	value := codeExecEnvOrDefault(envName, fallback)
-	sourceEnv := envName
+func codeExecQuantityForScope(envName, provider, tenant, fallback string) (resource.Quantity, error) {
+	value, sourceEnv := codeExecScopedEnvValue(envName, provider, tenant)
+	if value == "" {
+		value = fallback
+		sourceEnv = envName
+	}
 	quantity, err := resource.ParseQuantity(value)
 	if err != nil {
 		return resource.Quantity{}, fmt.Errorf("%s=%q is invalid: %w", sourceEnv, value, err)

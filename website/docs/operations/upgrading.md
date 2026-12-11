@@ -145,21 +145,25 @@ policy at it; the controller grants the AI worker TokenRequest for exactly that 
 
 ## `code_exec` settings come only from the controller {#code-exec-settings}
 
-- `code_exec` reads its settings only under the fixed names listed in
-  [`code_exec` settings](../reference/configuration.md#code-exec). Per-tenant and
-  per-provider variants such as `ORKA_CODE_EXEC_BACKEND_TENANT_<T>` or
-  `ORKA_CODE_EXEC_K8S_IMAGE_PROVIDER_<P>` are ignored. If you set any on the
-  controller, move the value to the plain name; it then applies to every tenant and
-  provider.
-- In AI worker Jobs, the controller now writes every `ORKA_CODE_EXEC_*` name itself.
-  Values in an Agent's `secretRef` Secret no longer reach the worker, just as
-  `Task.spec.env` values already did not. If you used an Agent Secret to choose a
-  sandbox image, RuntimeClass, AppArmor profile, resource limits or the `in-process`
-  backend for AI Tasks, those Tasks now use the defaults.
-- The `in-process` backend refuses to run when a Kubernetes ServiceAccount token is
-  available to the process. If you set `ORKA_CODE_EXEC_BACKEND=in-process` on the
-  controller Deployment, `code_exec` calls through the chat and compatibility APIs now
-  fail; remove the setting to use the `kubernetes` backend.
+Two changes can affect existing installations:
+
+- **`ORKA_CODE_EXEC_*` keys in an Agent's `secretRef` Secret no longer reach AI
+  workers.** The controller now writes every `ORKA_CODE_EXEC_*` name into AI
+  worker Jobs from its own environment, as `Task.spec.env` values already could
+  not set them. If you set a sandbox image, RuntimeClass, AppArmor profile or
+  resource limits in an Agent Secret, move the setting to the controller: with
+  Helm, under `workers.ai.codeExecEnv`; with kustomize, as `env` on the
+  controller container. It then applies to all AI Tasks. See
+  [Setting them for AI workers](../reference/configuration.md#setting-them-for-ai-workers).
+- **The `in-process` backend refuses to run while a ServiceAccount token is
+  mounted.** AI workers always use the `kubernetes` backend. If you set
+  `ORKA_CODE_EXEC_BACKEND=in-process` on the controller Deployment, `code_exec`
+  calls through the chat and compatibility APIs now return an error; remove the
+  setting to use the `kubernetes` backend.
+
+Everything else is unchanged: the controller's own `ORKA_CODE_EXEC_*` settings,
+including the per-tenant and per-provider variants, still apply to its own
+`code_exec` calls, and the defaults are the same.
 
 ## The class admin role no longer grants every verb {#class-admin-role}
 

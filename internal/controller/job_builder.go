@@ -125,6 +125,7 @@ type JobBuilder struct {
 	OutboundAccessTrustedTokenEndpointServices string
 	EnableTelemetry                            bool
 	ClusterCapabilities                        k8scaps.Capabilities
+	AIWorkerCodeExecEnv                        map[string]string
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -929,6 +930,14 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
 		}
+		for _, name := range reservedAIWorkerCodeExecEnvNames() {
+			if name == workerenv.CodeExecBackend {
+				continue
+			}
+			if value := strings.TrimSpace(b.AIWorkerCodeExecEnv[name]); value != "" {
+				envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(value))
+			}
+		}
 		if b.ClusterCapabilities.SupplementalGroupsStrict {
 			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
 		}
@@ -1672,6 +1681,19 @@ func controllerOwnedWorkerEnvNames() []string {
 	}
 	names = append(names, contextTokenTTSEnvNames()...)
 	return append(names, transactionEnvNames()...)
+}
+
+func AIWorkerCodeExecEnvFromProcess(getenv func(string) string) map[string]string {
+	values := map[string]string{}
+	for _, name := range reservedAIWorkerCodeExecEnvNames() {
+		if name == workerenv.CodeExecBackend {
+			continue
+		}
+		if value := strings.TrimSpace(getenv(name)); value != "" {
+			values[name] = value
+		}
+	}
+	return values
 }
 
 func reservedAIWorkerCodeExecEnvNames() []string {

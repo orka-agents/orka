@@ -834,10 +834,13 @@ func TestCodeExecTool_BackendSelector(t *testing.T) {
 	}
 }
 
-func TestCodeExecTool_ExecuteUsesConfiguredExecutorWithoutBackendOverride(t *testing.T) {
+func TestCodeExecTool_ExecuteUsesConfiguredExecutorWithoutScopedOverride(t *testing.T) {
 	provider := "test-provider-no-env"
 	tenant := "test-tenant-no-env"
 	t.Setenv(codeExecBackendEnv, "")
+	for _, envName := range codeExecScopedEnvNames(codeExecBackendEnv, provider, tenant) {
+		t.Setenv(envName, "")
+	}
 
 	recorder := &recordingCodeExecutor{result: CodeExecResult{Output: "from configured executor", ExitCode: 23}}
 	tool := &CodeExecTool{
@@ -882,10 +885,6 @@ func TestCodeExecTool_ExecuteUsesConfiguredExecutorWithoutBackendOverride(t *tes
 	if execResult.Output != "from configured executor" || execResult.ExitCode != 23 {
 		t.Fatalf("result = %+v, want configured executor result", execResult)
 	}
-}
-
-type captureLogSink struct {
-	entries strings.Builder
 }
 
 func TestCodeExecTool_ExecuteUsesConfiguredExecutor(t *testing.T) {
@@ -955,6 +954,53 @@ func TestCodeExecTool_ExecuteUsesConfiguredExecutor(t *testing.T) {
 	if !execResult.TimedOut || !execResult.OutputTruncated || !execResult.ErrorTruncated {
 		t.Fatalf("result flags = timed_out:%t output_truncated:%t error_truncated:%t, want all true", execResult.TimedOut, execResult.OutputTruncated, execResult.ErrorTruncated)
 	}
+}
+
+func TestCodeExecTool_ExecuteScopedBackendOverrideBypassesConfiguredExecutor(t *testing.T) {
+	provider := "test provider override"
+	tenant := "test tenant override"
+	t.Setenv(codeExecBackendEnv, "")
+	for _, envName := range codeExecScopedEnvNames(codeExecBackendEnv, provider, tenant) {
+		t.Setenv(envName, "")
+	}
+	t.Setenv(codeExecBackendEnv+"_PROVIDER_TEST_PROVIDER_OVERRIDE_TENANT_TEST_TENANT_OVERRIDE", "in_process")
+
+	recorder := &recordingCodeExecutor{result: CodeExecResult{Output: "should not be used", ExitCode: 99}}
+	tool := &CodeExecTool{
+		workDir:      t.TempDir(),
+		timeout:      time.Second,
+		allowedLangs: defaultCodeExecAllowedLangs(),
+		denyPatterns: defaultDenyPatterns,
+		executor:     recorder,
+		backend:      codeExecBackendKubernetes,
+	}
+	ctx := WithToolContext(context.Background(), &ToolContext{
+		Tenant:   tenant,
+		Provider: provider,
+	})
+
+	result, err := tool.Execute(ctx, json.RawMessage(`{"language":"bash","code":"echo scoped-override"}`))
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if recorder.calls != 0 {
+		t.Fatalf("configured executor calls = %d, want 0 after scoped backend override", recorder.calls)
+	}
+
+	var execResult CodeExecResult
+	if err := json.Unmarshal([]byte(result), &execResult); err != nil {
+		t.Fatalf("failed to unmarshal result: %v", err)
+	}
+	if execResult.ExitCode != 0 {
+		t.Fatalf("exit_code = %d, want 0; error=%q", execResult.ExitCode, execResult.Error)
+	}
+	if execResult.Output != "scoped-override\n" {
+		t.Fatalf("output = %q, want scoped override output", execResult.Output)
+	}
+}
+
+type captureLogSink struct {
+	entries strings.Builder
 }
 
 func (s *captureLogSink) Init(logr.RuntimeInfo) {}

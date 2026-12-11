@@ -405,9 +405,17 @@ func agentSecretSupplyingCodeExecEnv(names []string) map[string]string {
 
 func TestJobBuilderAgentSecretEnvFromCannotSupplyCodeExecSettings(t *testing.T) {
 	names := workerenvCodeExecEnvNamesFromSource(t)
+	operatorEnv := map[string]string{
+		workerenv.CodeExecBackend:                "in-process",
+		workerenv.CodeExecKubernetesRuntimeClass: "gvisor",
+		workerenv.CodeExecKubernetesImage:        "registry.example.test/operator:1",
+		workerenv.CodeExecKubernetesHostUsers:    "true",
+		workerenv.CodeExecKubernetesSuppStrict:   "false",
+	}
 	for _, tc := range []struct {
 		name         string
 		capabilities bool
+		operator     map[string]string
 		want         map[string]string
 	}{
 		{name: "without cluster capabilities", want: map[string]string{}},
@@ -415,11 +423,24 @@ func TestJobBuilderAgentSecretEnvFromCannotSupplyCodeExecSettings(t *testing.T) 
 			workerenv.CodeExecKubernetesSuppStrict: scheduledRunLabelValue,
 			workerenv.CodeExecKubernetesHostUsers:  "false",
 		}},
+		{name: "with operator values", operator: operatorEnv, want: map[string]string{
+			workerenv.CodeExecKubernetesRuntimeClass: "gvisor",
+			workerenv.CodeExecKubernetesImage:        "registry.example.test/operator:1",
+			workerenv.CodeExecKubernetesHostUsers:    "true",
+			workerenv.CodeExecKubernetesSuppStrict:   "false",
+		}},
+		{name: "with operator values and cluster capabilities", capabilities: true, operator: operatorEnv, want: map[string]string{
+			workerenv.CodeExecKubernetesRuntimeClass: "gvisor",
+			workerenv.CodeExecKubernetesImage:        "registry.example.test/operator:1",
+			workerenv.CodeExecKubernetesSuppStrict:   scheduledRunLabelValue,
+			workerenv.CodeExecKubernetesHostUsers:    "false",
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			builder := setupJobBuilder()
 			builder.ClusterCapabilities.SupplementalGroupsStrict = tc.capabilities
 			builder.ClusterCapabilities.PodUserNamespaces = tc.capabilities
+			builder.AIWorkerCodeExecEnv = AIWorkerCodeExecEnvFromProcess(func(name string) string { return tc.operator[name] })
 			task, agent := aiTaskWithAgentSecret(nil)
 			job, err := builder.Build(context.Background(), task, agent, nil)
 			if err != nil {
@@ -472,5 +493,55 @@ func TestReservedAIWorkerCodeExecEnvNamesCoverWorkerenv(t *testing.T) {
 		if strings.HasPrefix(envVar.Name, workerenv.CodeExecEnvPrefix) && !slices.Contains(reserved, envVar.Name) {
 			t.Errorf("controller writes %s but reservedAIWorkerCodeExecEnvNames() does not reserve it", envVar.Name)
 		}
+	}
+}
+
+func TestJobBuilderNeverPassesControllerCodeExecBackendToAIWorkers(t *testing.T) {
+	for _, backend := range []string{"in-process", "local", "kubernetes"} {
+		builder := setupJobBuilder()
+		builder.AIWorkerCodeExecEnv = map[string]string{workerenv.CodeExecBackend: backend}
+		if got := AIWorkerCodeExecEnvFromProcess(func(string) string { return backend }); got[workerenv.CodeExecBackend] != "" {
+			t.Errorf("AIWorkerCodeExecEnvFromProcess() kept %s = %q", workerenv.CodeExecBackend, got[workerenv.CodeExecBackend])
+		}
+		task, agent := aiTaskWithAgentSecret(nil)
+		for _, withAgent := range []*corev1alpha1.Agent{nil, agent} {
+			job, err := builder.Build(context.Background(), task, withAgent, nil)
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			if got, ok := findEnvVar(job.Spec.Template.Spec.Containers[0].Env, workerenv.CodeExecBackend); ok && got.Value != "" {
+				t.Errorf("controller backend %q: worker %s = %q, want unset so the worker uses kubernetes", backend, workerenv.CodeExecBackend, got.Value)
+			}
+		}
+	}
+}
+
+func TestJobBuilderWritesOperatorCodeExecEnvWithoutAgentSecret(t *testing.T) {
+	builder := setupJobBuilder()
+	builder.AIWorkerCodeExecEnv = AIWorkerCodeExecEnvFromProcess(func(name string) string {
+		switch name {
+		case workerenv.CodeExecKubernetesRuntimeClass:
+			return " gvisor "
+		case workerenv.CodeExecKubernetesImage:
+			return "   "
+		case workerenv.CodeExecKubernetesAppArmor:
+			return "localhost/$(AGENT_API_KEY)"
+		}
+		return ""
+	})
+	task, _ := aiTaskWithAgentSecret(nil)
+	job, err := builder.Build(context.Background(), task, nil, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	if got, ok := findEnvVar(env, workerenv.CodeExecKubernetesRuntimeClass); !ok || got.Value != "gvisor" {
+		t.Errorf("worker %s = %#v, want gvisor", workerenv.CodeExecKubernetesRuntimeClass, got)
+	}
+	if got, ok := findEnvVar(env, workerenv.CodeExecKubernetesImage); ok {
+		t.Errorf("worker %s = %#v, want unset for a blank operator value", workerenv.CodeExecKubernetesImage, got)
+	}
+	if got, ok := findEnvVar(env, workerenv.CodeExecKubernetesAppArmor); !ok || got.Value != "localhost/$$(AGENT_API_KEY)" {
+		t.Errorf("worker %s = %#v, want the operator value with $ escaped", workerenv.CodeExecKubernetesAppArmor, got)
 	}
 }

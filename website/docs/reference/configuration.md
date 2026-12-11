@@ -954,9 +954,7 @@ The new authorization checks require the controller-recorded Job UID. They rejec
 ## `code_exec` settings {#code-exec}
 
 The `code_exec` tool reads its backend and sandbox settings from these
-environment variables, and only under these exact names. The per-tenant and
-per-provider variants (`<NAME>_TENANT_<T>`, `<NAME>_PROVIDER_<P>` and
-`<NAME>_PROVIDER_<P>_TENANT_<T>`) are no longer read.
+environment variables.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -976,16 +974,49 @@ per-provider variants (`<NAME>_TENANT_<T>`, `<NAME>_PROVIDER_<P>` and
 | `ORKA_CODE_EXEC_LOCAL_MEMORY_KB` | `4194304` | Virtual memory limit for the in-process backend. |
 | `ORKA_CODE_EXEC_LOCAL_MAX_PROCESSES` | `1024` | Process limit for the in-process backend. |
 
-In AI worker Jobs, the controller owns all of these names. `Task.spec.env`
-cannot set any `ORKA_CODE_EXEC_*` name. When the Agent's `secretRef` Secret is
-mounted, the controller writes each name explicitly, empty unless it sets a
-value from the cluster's capabilities, so keys in that Secret cannot set them
-either.
-AI worker `code_exec` calls therefore always use the `kubernetes` backend with
-the defaults above.
+### Setting them for AI workers
 
-The controller process reads the same names from its own environment for
-`code_exec` calls made through the chat and compatibility APIs.
+The operator owns these settings. Set them on the controller: with Helm, under
+`workers.ai.codeExecEnv` (keyed by variable name); with kustomize, as `env` on
+the controller container. For example:
+
+```yaml
+workers:
+  ai:
+    codeExecEnv:
+      ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME: gvisor
+      ORKA_CODE_EXEC_K8S_MEMORY_LIMIT: 512Mi
+```
+
+Values must be strings; quote numbers and booleans. The controller writes its
+own value of each plain name into every AI worker Job.
+Where the cluster supports them, the capability-derived `HOST_USERS` and
+`SUPPLEMENTAL_GROUPS_STRICT` values take precedence. `Task.spec.env` cannot set
+any `ORKA_CODE_EXEC_*` name, and when the Agent's `secretRef` Secret is mounted,
+the controller writes every name explicitly (empty when unset), so keys in that
+Secret cannot set them either.
+
+AI workers always use the `kubernetes` backend. The controller never passes
+`ORKA_CODE_EXEC_BACKEND` to them, and the AI worker refuses the `in-process`
+backend. The AI worker also ignores the per-tenant and per-provider variants
+described below.
+
+### Per-tenant and per-provider variants
+
+In the controller process, which runs `code_exec` for the chat and
+compatibility APIs, each name can also be set per tenant (the request
+namespace) and per provider. The first non-empty value wins, in this order:
+
+1. `<NAME>_PROVIDER_<P>_TENANT_<T>`
+2. `<NAME>_TENANT_<T>`
+3. `<NAME>_PROVIDER_<P>`
+4. `<NAME>`
+
+`<T>` and `<P>` are upper-cased, with each run of other characters replaced by
+`_`. These variants apply only to the controller's own `code_exec` calls; they
+are not passed to AI workers.
+
+### The in-process backend
 
 The `in-process` backend refuses to run, and returns an error, whenever a
 Kubernetes ServiceAccount token is available to the process: the token file at

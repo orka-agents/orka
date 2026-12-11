@@ -2020,6 +2020,7 @@ func main() {
 	jobBuilder.ControllerURL = controllerURL
 	jobBuilder.EnableTelemetry = enableTracing
 	jobBuilder.ClusterCapabilities = clusterCaps
+	jobBuilder.AIWorkerCodeExecEnv = controller.AIWorkerCodeExecEnvFromProcess(os.Getenv)
 	jobBuilder.EnforceTransactionCredentialAuth =
 		contextTokenAuthzConfig.Mode == api.ContextTokenAuthorizationModeEnforce
 	jobBuilder.TransactionCredentialReadScopes = append(

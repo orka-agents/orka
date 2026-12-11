@@ -731,6 +731,14 @@ workers:
     # make other writes; that reopens the path to the controller's identity
     # (and the Task webhook signing key) under the default rbacProfile.
     identityProtection: true
+    # code_exec settings as string values keyed by ORKA_CODE_EXEC_* name (for
+    # example ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME: "gvisor"). They are set on
+    # the controller container. The controller writes the plain names into
+    # every AI worker Job, where Agent Secrets and Task env cannot override
+    # them. ORKA_CODE_EXEC_BACKEND and per-tenant or per-provider variants
+    # apply only to the controller's own code_exec calls; AI workers always use
+    # the kubernetes backend.
+    codeExecEnv: {}
     image:
       repository: ghcr.io/orka-agents/orka/ai-worker
       tag: "0.0.0-dev"
