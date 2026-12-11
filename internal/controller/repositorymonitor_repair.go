@@ -1192,6 +1192,10 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 		sessionKey = strings.ToLower(headRepo) + ":" + pr.HeadBranch
 	}
 	taskName := repositoryMonitorRepairTaskName(monitor, pr, command)
+	sessionName, err := r.awaitRepositoryMonitorRepairBranchClaim(ctx, monitor, taskName, headOwner, headRepository, pr.HeadBranch, sessionKey)
+	if err != nil {
+		return 0, nil, err
+	}
 	ciInput, storedPrompt, err := r.repositoryMonitorRepairTaskInput(ctx, monitor, command.Intent, taskName, monitoredRepo, pr)
 	if err != nil {
 		return 0, ciInput, err
@@ -1300,7 +1304,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 			Priority:  &priority,
 			Workspace: workspace,
 			SessionRef: &corev1alpha1.SessionReference{
-				Name: repositoryMonitorPublicationSessionName(monitor, sessionKey), Create: true, Append: false,
+				Name: sessionName, Create: true, Append: false,
 			},
 		},
 	}
@@ -1335,6 +1339,29 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 	eventMetadata := map[string]any{eventTaskNameField: taskName, intentField: command.Intent}
 	maps.Copy(eventMetadata, repositoryMonitorRepairCIEvidenceMetadata(ciInput))
 	return created, ciInput, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_task_created", fmt.Sprintf("Pull request #%d %s repair task queued", pr.Number, command.Intent), eventMetadata)
+}
+
+func (r *RepositoryMonitorReconciler) awaitRepositoryMonitorRepairBranchClaim(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName, headOwner, headRepository, branch, sessionKey string) (string, error) {
+	existing := &corev1alpha1.Task{}
+	err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, existing)
+	if err == nil {
+		if ref := existing.Spec.SessionRef; ref != nil && (ref.Name == repositoryMonitorPublicationSessionName(monitor, sessionKey) ||
+			ref.Name == repositoryMonitorRetiredRepairSessionName(monitor, sessionKey)) {
+			return ref.Name, nil
+		}
+		return r.repositoryMonitorRepairSessionName(ctx, monitor, sessionKey)
+	}
+	if !apierrors.IsNotFound(err) {
+		return "", err
+	}
+	sessionName, err := r.repositoryMonitorRepairSessionName(ctx, monitor, sessionKey)
+	if err != nil {
+		return "", err
+	}
+	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
+	return sessionName, r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
+		GitRepo: repositoryURL, PublicationGitRepo: repositoryURL, PushBranch: branch,
+	}, sessionName)
 }
 
 func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) (int, error) {

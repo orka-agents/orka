@@ -5815,7 +5815,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	branch := repositoryMonitorIssueTaskPushBranch(&implementationTask)
-	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
+	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
 		t.Fatalf("implementation task session = %#v, want stable branch owner", implementationTask.Spec.SessionRef)
 	}
 	markRepositoryMonitorTestTaskDelivered(t, ctx, cl, implTaskName, branch, "head77")
@@ -5878,8 +5878,11 @@ func TestRepositoryMonitorImplementationBudgetIgnoresFailedActionsButCountsMutat
 	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-blocked", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 44, SnapshotDigest: item.SnapshotDigest, Phase: repositoryMonitorIssuePhaseImplementationQueued, WorkActionID: "wa-blocked", CreatedAt: time.Now()}); err != nil {
 		t.Fatalf("CreateImplementationJob(blocked) error = %v", err)
 	}
+	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-opened", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 46, Phase: repositoryMonitorIssuePhasePROpened}); err != nil {
+		t.Fatalf("CreateImplementationJob(pr_opened) error = %v", err)
+	}
 	if reason, err := reconciler.issueImplementationBudgetBlockReason(ctx, monitor, item, ""); err != nil || reason != "" {
-		t.Fatalf("blocked job reason=%q err=%v, want no active budget block", reason, err)
+		t.Fatalf("blocked and pr_opened jobs reason=%q err=%v, want no active budget block", reason, err)
 	}
 
 	if err := monitorStore.CreateWorkAction(ctx, &store.WorkAction{ID: "wa-succeeded", MonitorNamespace: "default", MonitorName: monitor.Name, TargetKind: repositoryMonitorIssueKind, TargetNumber: 45, DesiredAction: "implement", Status: repositoryMonitorWorkActionStatusSucceeded, CreatedAt: time.Now()}); err != nil {

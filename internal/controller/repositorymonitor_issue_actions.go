@@ -603,7 +603,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		task.Spec.SessionRef = &corev1alpha1.SessionReference{
-			Name: repositoryMonitorPublicationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
+			Name: repositoryMonitorImplementationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
 		}
 	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
@@ -619,7 +619,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 			if getErr := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &existing); getErr != nil {
 				return "", false, fmt.Errorf("read existing issue action Task after create conflict: %w", getErr)
 			}
-			if validationErr := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, &existing); validationErr != nil {
+			if validationErr := validateRepositoryMonitorRecoveredIssueTask(monitor, task, &existing); validationErr != nil {
 				return "", false, validationErr
 			}
 			return taskName, false, r.retainMonitorUsageTask(ctx, &existing, usageWorkID, actionKind, 0)
@@ -627,7 +627,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		var persisted corev1alpha1.Task
 		getErr := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &persisted)
 		if getErr == nil {
-			if validationErr := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, &persisted); validationErr != nil {
+			if validationErr := validateRepositoryMonitorRecoveredIssueTask(monitor, task, &persisted); validationErr != nil {
 				return "", false, validationErr
 			}
 			return taskName, false, r.retainMonitorUsageTask(ctx, &persisted, usageWorkID, actionKind, 0)
@@ -638,6 +638,21 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		return "", false, err
 	}
 	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, actionKind, 0)
+}
+
+func validateRepositoryMonitorRecoveredIssueTask(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {
+	err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, expected, actual)
+	if err == nil || expected == nil || actual == nil || expected.Spec.SessionRef == nil || actual.Spec.SessionRef == nil || expected.Spec.Workspace == nil {
+		return err
+	}
+	branch := expected.Spec.Workspace.PushBranch
+	if branch == "" || expected.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) ||
+		actual.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) {
+		return err
+	}
+	legacy := expected.DeepCopy()
+	legacy.Spec.SessionRef.Name = repositoryMonitorPublicationSessionName(monitor, branch)
+	return validateRepositoryMonitorRecoveredIssueActionTask(monitor, legacy, actual)
 }
 
 func validateRepositoryMonitorRecoveredIssueActionTask(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {
