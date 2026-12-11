@@ -121,6 +121,7 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 		mutate       func(*testing.T, client.Client)
 		failReads    bool
 		noKey        bool
+		dataKey      string
 		wantStatus   int
 		wantCode     string
 		wantMaterial string
@@ -180,6 +181,10 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 			wantStatus: http.StatusGone, wantCode: workspacecredential.CodeAuthorityUnverified,
 		},
 		{
+			name: "reserved binding key", secret: brokerRotationSecret(brokerRotationSecretUID, brokerRotationTokenOne, brokerRotationAuthority),
+			dataKey: workspacecredential.AuthorityBindingKey, wantStatus: http.StatusGone, wantCode: workspacecredential.CodeAuthorityUnverified,
+		},
+		{
 			name: "read failure", secret: brokerRotationSecret(brokerRotationSecretUID, brokerRotationTokenOne, brokerRotationAuthority), failReads: true,
 			wantStatus: http.StatusServiceUnavailable, wantCode: workspacecredential.CodeBrokerUnavailable,
 		},
@@ -190,10 +195,14 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 			if err := kubeClient.Get(context.Background(), client.ObjectKeyFromObject(test.secret), queued); err != nil {
 				t.Fatal(err)
 			}
-			frozen := workspacecredential.Freeze(brokerRotationKey, queued, "default", defaultWorkspaceCredentialKey)
+			dataKey := defaultWorkspaceCredentialKey
+			if test.dataKey != "" {
+				dataKey = test.dataKey
+			}
+			frozen := workspacecredential.Freeze(brokerRotationKey, queued, "default", dataKey)
 			binding := corev1alpha1.PromptCredentialBinding{
 				Role: string(publisherservice.CredentialRoleTargetWrite), Namespace: "default",
-				SecretName: brokerRotationSecretName, SecretKey: defaultWorkspaceCredentialKey,
+				SecretName: brokerRotationSecretName, SecretKey: dataKey,
 				SecretUID: string(queued.UID), ResourceVersion: queued.ResourceVersion,
 			}
 			if !test.legacy {
@@ -203,7 +212,7 @@ func TestPublisherCredentialBrokerVerifiesFrozenAuthorityAtPublication(t *testin
 				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "finished", UID: types.UID("finished-task-uid")},
 				Spec: corev1alpha1.TaskSpec{Workspace: &corev1alpha1.WorkspaceConfig{
 					Intent:                   corev1alpha1.WorkspaceIntentWrite,
-					PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: brokerRotationSecretName},
+					PublicationCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: brokerRotationSecretName, Key: test.dataKey},
 				}},
 				Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
 					State: corev1alpha1.TaskExecutionStateSucceeded, Outcome: corev1alpha1.TaskExecutionOutcomeSucceeded,

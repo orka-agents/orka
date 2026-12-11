@@ -20,6 +20,7 @@ import (
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskterminal"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -427,6 +428,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			return acpPublicationResult{}, err
 		}
 	}
+	if code := publishCredentialRefusalCode(publishErr); code != "" && terminalReason != "" {
+		terminalReason = "publication write credential was refused with " + code + "; " + terminalReason
+	}
 	if publishErr != nil {
 		publishIdentity := store.ExternalEffectIdentity{Kind: publisherPublishOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: publishOperation}
 		if verification.Outcome == store.PublicationVerifiedExact || verification.Outcome == store.PublicationDeliveredSuperseded {
@@ -623,6 +627,14 @@ func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID 
 		return err
 	}
 	return d.transitionDelivery(ctx, attemptID, fence, attempt.DeliveryState, target, "publication-terminal-error", status.Message)
+}
+
+func publishCredentialRefusalCode(err error) string {
+	var clientErr *publisherservice.ClientError
+	if errors.As(err, &clientErr) && workspacecredential.IsTerminalCode(clientErr.Response.Code) {
+		return clientErr.Response.Code
+	}
+	return ""
 }
 
 func classifyPublisherDeliveryError(reason string, err error) error {

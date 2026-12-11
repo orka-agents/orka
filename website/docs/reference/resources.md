@@ -173,9 +173,15 @@ can actually do, so write access to the Secret is the trust boundary. The finger
 derived from the controller's snapshot key; replacing that key fails attempts queued before the
 change unless the authority binding applies.
 
-Any other change fails closed. Before the prompt starts the Task fails with reason
-`CredentialBlocked`; at publication the delivery outcome is `CredentialBlocked`. The message
-names the cause:
+A credential reference to the reserved `orka-credential-binding` key is rejected when the Task
+is queued, with reason `InvalidWorkspace`. Any other change fails closed. Before the prompt
+starts the Task fails with reason `CredentialBlocked`. During
+publication preflight, preparation or branch-claim refresh the delivery outcome is
+`CredentialBlocked`. If the write credential is refused for the push itself, Orka still verifies
+the remote branch, because a retried push may already have landed: a published commit is
+reported as delivered, and otherwise the outcome is the one verification establishes, usually
+`DeliveryConflict` or `PublicationOutcomeUnknown`, with the refusal code in the delivery
+message. The message names the cause:
 
 | Code | Cause |
 | --- | --- |

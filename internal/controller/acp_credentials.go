@@ -21,6 +21,8 @@ const (
 	maxACPWorkspaceCredentialBytes   = 32 << 10
 )
 
+var errReservedACPWorkspaceCredentialKey = errors.New("secret key is reserved for the credential authority binding")
+
 func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, task *corev1alpha1.Task, attemptID string) error {
 	if task == nil || task.Status.Execution == nil || task.Spec.Workspace == nil {
 		return nil
@@ -207,11 +209,14 @@ func resolvePromptCredentialBindings(
 	bindings := make([]store.PromptCredentialBinding, 0, len(requests))
 	versions := acpCredentialVersions{}
 	for _, requested := range requests {
+		key := effectiveACPWorkspaceCredentialKey(requested.reference)
+		if key == workspacecredential.AuthorityBindingKey {
+			return nil, acpCredentialVersions{}, fmt.Errorf("%w: %q", errReservedACPWorkspaceCredentialKey, key)
+		}
 		secret := &corev1.Secret{}
 		if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(requested.reference.Name)}, secret); err != nil {
 			return nil, acpCredentialVersions{}, err
 		}
-		key := effectiveACPWorkspaceCredentialKey(requested.reference)
 		if !validACPWorkspaceCredentialValue(secret.Data, key) {
 			return nil, acpCredentialVersions{}, fmt.Errorf("secret key %q is missing or invalid", key)
 		}

@@ -121,6 +121,9 @@ func VerifiedAuthority(secret *corev1.Secret, dataKey string, material []byte) s
 }
 
 func Verify(frozen Frozen, secret *corev1.Secret, key []byte, bearer bool) string {
+	if frozen.SecretKey == AuthorityBindingKey {
+		return CodeAuthorityUnverified
+	}
 	if secret == nil {
 		return CodeSecretMissing
 	}

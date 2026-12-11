@@ -163,3 +163,24 @@ func TestVerify(t *testing.T) {
 		t.Fatal("the unavailable code must stay retryable")
 	}
 }
+
+func TestVerifyRefusesTheReservedBindingKey(t *testing.T) {
+	t.Parallel()
+	key := []byte(strings.Repeat("k", 32))
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "credential", UID: "credential-uid", ResourceVersion: "7"},
+		Data:       map[string][]byte{AuthorityBindingKey: []byte(strings.Repeat("a", 64))},
+	}
+	material := Material(secret, AuthorityBindingKey)
+	for _, frozen := range []Frozen{
+		{Namespace: "default", SecretUID: "credential-uid", SecretKey: AuthorityBindingKey, ResourceVersion: "7"},
+		{
+			Scheme: SchemeV1, Namespace: "default", SecretUID: "credential-uid", SecretKey: AuthorityBindingKey, ResourceVersion: "7",
+			Fingerprint: Fingerprint(key, "default", "credential-uid", AuthorityBindingKey, material),
+		},
+	} {
+		if got := Verify(frozen, secret, key, true); got != CodeAuthorityUnverified {
+			t.Fatalf("Verify(scheme %q, reserved key) = %q, want %q", frozen.Scheme, got, CodeAuthorityUnverified)
+		}
+	}
+}

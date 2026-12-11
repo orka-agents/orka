@@ -46,6 +46,7 @@ import (
 	"github.com/orka-agents/orka/internal/tasktrace"
 	orkatracing "github.com/orka-agents/orka/internal/tracing"
 	tracingtest "github.com/orka-agents/orka/internal/tracing/testutil"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
@@ -3096,15 +3097,23 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 }
 
 func TestACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, "", false)
 }
 
 func TestACPDispatcherPublishesPreparedWorkspaceDeltaWithLegacyPublisher(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, false)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, false, "", false)
+}
+
+func TestACPDispatcherNamesTheRefusedPublishCredentialInTheDeliveryOutcome(t *testing.T) {
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, false)
+}
+
+func TestACPDispatcherReportsARefusedPublishRetryThatLandedAsDelivered(t *testing.T) {
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, true)
 }
 
 //nolint:gocyclo // The explicit state-machine branches are easier to audit together.
-func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPresentation bool) {
+func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPresentation bool, publishRefusalCode string, refusedPublishLanded bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -3210,6 +3219,8 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 		inspectPublish: func(request publisherservice.PublicationPublishRequest) {
 			publishRoots <- request.Prepared.RelativeRoot
 		},
+		publishRefusalCode:   publishRefusalCode,
+		refusedPublishLanded: refusedPublishLanded,
 	})
 	defer publisherServer.Close()
 	publisherClient, err := publisherservice.NewClient(publisherservice.ClientConfig{
@@ -3237,6 +3248,44 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 		},
 	}
 	result, err := dispatcher.publishWorkspaceDelta(ctx, task, attemptID, fence, delta.VerifiedBaseline, delta, session)
+	if publishRefusalCode != "" && refusedPublishLanded {
+		landed, getErr := controlStore.GetPublication(ctx, result.PublicationID)
+		if err != nil || result.Status.Outcome != corev1alpha1.TaskDeliveryOutcomeVerifiedExact || getErr != nil ||
+			landed.State != store.PublicationVerifiedExact || landed.TerminalReason != "" {
+			t.Fatalf("refused publish that landed = %#v err %v publication %#v %v, want verified exact without a terminal reason", result.Status, err, landed, getErr)
+		}
+		effectID, idErr := (store.ExternalEffectIdentity{
+			Kind: "publisher.publish", Namespace: task.Namespace, AggregateID: result.PublicationID,
+			OperationID: publicationOperationID("publish", task),
+		}).CanonicalID()
+		if idErr != nil {
+			t.Fatal(idErr)
+		}
+		if effect, effectErr := controlStore.GetExternalEffect(ctx, effectID); effectErr != nil || effect.State != store.ExternalEffectSucceeded {
+			t.Fatalf("publish effect = %#v err %v, want settled as succeeded", effect, effectErr)
+		}
+		cancelEpoch()
+		if err := <-epochDone; err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if publishRefusalCode != "" {
+		var deliveryErr *acpDeliveryError
+		if !errors.As(err, &deliveryErr) || result.Status.Outcome != corev1alpha1.TaskDeliveryOutcomeDeliveryConflict ||
+			!strings.Contains(result.Status.Message, publishRefusalCode) {
+			t.Fatalf("refused publish = %#v err %v, want a delivery conflict naming %s", result.Status, err, publishRefusalCode)
+		}
+		refused, getErr := controlStore.GetPublication(ctx, result.PublicationID)
+		if getErr != nil || refused.State != store.PublicationDeliveryConflict || !strings.Contains(refused.TerminalReason, publishRefusalCode) {
+			t.Fatalf("refused publication = %#v err %v", refused, getErr)
+		}
+		cancelEpoch()
+		if err := <-epochDone; err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3335,6 +3384,8 @@ type dispatcherPublisherServerOptions struct {
 	inspectPrepare        func(publisherservice.PublicationPrepareRequest)
 	inspectPublish        func(publisherservice.PublicationPublishRequest)
 	inspectPullRequest    func(publisher.PullRequestIntent)
+	publishRefusalCode    string
+	refusedPublishLanded  bool
 }
 
 //nolint:gocyclo // Publisher test fixture exposes protocol operations and their fault-injection controls.
@@ -3442,6 +3493,14 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if len(options) > 0 && options[0].publishRefusalCode != "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusGone)
+				_ = json.NewEncoder(w).Encode(publisherservice.ErrorResponse{
+					Code: options[0].publishRefusalCode, Message: "operation credential no longer matches the authority frozen at queue",
+				})
+				return
+			}
 			if len(options) > 0 && options[0].inspectPublish != nil {
 				options[0].inspectPublish(request)
 			}
@@ -3460,6 +3519,22 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Errorf("decode verify: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if len(options) > 0 && options[0].publishRefusalCode != "" {
+				outcome, observed := publisher.DeliveryConflict, request.Request.Claim.LastVerified
+				if options[0].refusedPublishLanded {
+					outcome, observed = publisher.VerifiedExact, publisher.RemoteRef{OID: request.Request.ExpectedCommitOID}
+				}
+				writeDispatcherJSON(w, publisherservice.PublicationVerifyResponse{
+					OperationID: request.Metadata.OperationID, RequestDigest: testControlDigestForDispatcher("verify-http"),
+					Receipt: publisher.VerificationReceipt{
+						PublicationID: request.Request.PublicationID, PublicationGeneration: request.Request.PublicationGeneration,
+						OperationID: request.Request.OperationID, RequestDigest: testControlDigestForDispatcher("verify"),
+						Outcome: outcome, TargetRepositoryID: request.Request.Target.ID, TargetRef: request.Request.TargetRef,
+						ExpectedCommitOID: request.Request.ExpectedCommitOID, ObservedRemote: observed,
+					},
+				})
 				return
 			}
 			writeDispatcherJSON(w, publisherservice.PublicationVerifyResponse{

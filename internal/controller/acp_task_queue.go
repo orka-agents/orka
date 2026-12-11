@@ -209,7 +209,7 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 		credentialBindings, credentialVersions, err = resolvePromptCredentialBindings(ctx, reader, frozenTask, r.WorkspaceCredentialFingerprintKey)
 		if err != nil {
 			credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
-			if !apierrors.IsNotFound(err) {
+			if !apierrors.IsNotFound(err) && !errors.Is(err, errReservedACPWorkspaceCredentialKey) {
 				return ctrl.Result{}, credentialErr
 			}
 			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
