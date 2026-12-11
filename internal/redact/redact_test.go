@@ -258,6 +258,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password := "first" + "correct-horse-battery"; note := "public"`:                                                        `password := "[REDACTED]"; note := "public"`,
 		"password := \"first\" +\n\"correct-horse-battery\"; note := \"public\"":                                                 "password := \"[REDACTED]\"; note := \"public\"",
 		`const password = "" + 'correct-horse-battery' + "tail";`:                                                                `const password = "[REDACTED]";`,
+		`const token = \"prefix\" + \"PRIVATE_CONCAT_CANARY\";`:                                                                  `const token = \"[REDACTED]\";`,
+		`const token = \'prefix\' + \'PRIVATE_CONCAT_CANARY\';`:                                                                  `const token = \'[REDACTED]\';`,
+		`const token = \"prefix\" + \"part2\" + \"PRIVATE_CONCAT_CANARY\"; note = \"ok\";`:                                       `const token = \"[REDACTED]\"; note = \"ok\";`,
+		`const token = \"\" + \"PRIVATE_CONCAT_CANARY\";`:                                                                        `const token = \"[REDACTED]\";`,
 		"const password = `` + `correct-horse-battery`;":                                                                         "const password = `[REDACTED]`;",
 		`{"go":"password := \"\" + \"correct-horse-battery\""}`:                                                                  `{"go":"password := \"[REDACTED]\""}`,
 		`const password = "prefix\"; SYNTHETIC_CANARY; token="[0]; /"/.test("x");`:                                               `const password = "[REDACTED]"[0]; /"/.test("x");`,
@@ -1216,6 +1220,23 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 	})
 	if strings.Contains(eventGot, "violet-meadow-copper-kettle") || eventGot != `{"Authorization: [REDACTED]":"[REDACTED]","status":"ok"}` {
 		t.Fatalf("JSONDocument(incomplete Authorization header key) = %s, want redacted value", eventGot)
+	}
+	splitEscapedConcatCases := map[string][]string{
+		"beforePlus":       {`const token = \"prefix\" `, `+ \"PRIVATE_ESC_CONCAT\";`},
+		"afterPlus":        {`const token = \"prefix\" + `, `\"PRIVATE_ESC_CONCAT\";`},
+		"splitBackslash":   {`const token = \"prefix\" + \`, `"PRIVATE_ESC_CONCAT\";`},
+		"splitOpenEscaped": {`const token = \"pre`, `fix\" + \"PRIVATE_ESC_CONCAT\";`},
+		"splitRedacted":    {`const token = \"[REDACTED]\"`, `+ \"PRIVATE_ESC_CONCAT\";`},
+	}
+	for name, parts := range splitEscapedConcatCases {
+		raw, err := json.Marshal(parts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := JSONDocumentMust(t, string(raw), SensitiveText)
+		if strings.Contains(got, "PRIVATE_ESC_CONCAT") {
+			t.Fatalf("JSONDocument(%s) = %s, leaked escaped concatenated credential", name, got)
+		}
 	}
 }
 

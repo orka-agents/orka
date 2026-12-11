@@ -400,11 +400,14 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 	if len(rest) == 0 {
 		return 0
 	}
+	shellCtx := isShellAssignmentContext(s, matchStart, head)
 	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
-		end, _ := scanEscapedQuotedValue(rest)
+		end, closed := scanEscapedQuotedValue(rest)
+		if closed {
+			return extendNonShellConcat(s, valStart, end, head, shellCtx, parity)
+		}
 		return end
 	}
-	shellCtx := isShellAssignmentContext(s, matchStart, head)
 	switch rest[0] {
 	case '`':
 		end, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head))
@@ -412,12 +415,7 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
 				return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 			}
-			if !shellCtx && end < len(rest) {
-				if concatEnd := extendConcatenatedQuotedLiterals(s, valStart, end, head, parity); concatEnd > end {
-					return concatEnd
-				}
-			}
-			return end
+			return extendNonShellConcat(s, valStart, end, head, shellCtx, parity)
 		}
 		return scanUnterminatedBacktickValue(s, valStart)
 	case '"', '\'':
@@ -425,15 +423,20 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) {
 			return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 		}
-		if !shellCtx && end > 0 && end < len(rest) {
-			if concatEnd := extendConcatenatedQuotedLiterals(s, valStart, end, head, parity); concatEnd > end {
-				return concatEnd
-			}
-		}
-		return end
+		return extendNonShellConcat(s, valStart, end, head, shellCtx, parity)
 	default:
 		return scanUnquotedAssignmentValue(s, matchStart, valStart, valStart, parity)
 	}
+}
+
+func extendNonShellConcat(s string, valStart, end int, head string, shellCtx bool, parity *lineQuoteParity) int {
+	if shellCtx || end <= 0 || valStart+end >= len(s) {
+		return end
+	}
+	if concatEnd := extendConcatenatedQuotedLiterals(s, valStart, end, head, parity); concatEnd > end {
+		return concatEnd
+	}
+	return end
 }
 
 func isGoRawBacktickHead(head string) bool {
@@ -458,6 +461,17 @@ func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, 
 		}
 		if i >= len(rest) {
 			break
+		}
+		if strings.HasPrefix(rest[i:], `\"`) || strings.HasPrefix(rest[i:], `\'`) {
+			nextLen, closed := scanEscapedQuotedValue(rest[i:])
+			if nextLen == 0 {
+				return cur
+			}
+			cur = i + nextLen
+			if !closed {
+				return cur
+			}
+			continue
 		}
 		switch rest[i] {
 		case '"', '\'':

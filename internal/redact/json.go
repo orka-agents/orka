@@ -869,7 +869,7 @@ func markConcatSplitMatches(leaves, redactedLeaves []string, start, end int, red
 }
 
 func isCompletedRedactedLeaf(leaf string) bool {
-	if !strings.HasSuffix(leaf, `"`+redactedValue+`"`) && !strings.HasSuffix(leaf, `'`+redactedValue+`'`) && !strings.HasSuffix(leaf, "`"+redactedValue+"`") {
+	if !strings.HasSuffix(leaf, `"`+redactedValue+`"`) && !strings.HasSuffix(leaf, `'`+redactedValue+`'`) && !strings.HasSuffix(leaf, "`"+redactedValue+"`") && !strings.HasSuffix(leaf, `\"`+redactedValue+`\"`) && !strings.HasSuffix(leaf, `\'`+redactedValue+`\'`) {
 		return false
 	}
 	return redactSensitiveAssignments(leaf) == leaf
@@ -985,6 +985,23 @@ func extendConcatenatedQuotedSpanAfterLeaf(leaves []string, runStart, idx, end i
 		}
 		runStart = idx
 	}
+	if hasPendingConcatBackslashAtEnd(leaves[idx]) {
+		nextCur, nextOffset, consumed := consumeConcatenatedQuotedLeaf(leaves, idx, len(leaves[idx])-1, end, isGoRawBacktickHead(head), stopMask)
+		if !consumed {
+			return idx, idx + 1
+		}
+		spanEnd := nextCur + 1
+		if nextOffset < len(leaves[nextCur]) {
+			if more := extendConcatenatedQuotedTailFromOffset(leaves, nextCur, nextOffset, end, isGoRawBacktickHead(head), stopMask); more > spanEnd {
+				return runStart, more
+			}
+			return runStart, spanEnd
+		}
+		if more := extendConcatenatedQuotedTailLeaves(leaves, nextCur, end, isGoRawBacktickHead(head), false, stopMask); more > spanEnd {
+			return runStart, more
+		}
+		return runStart, spanEnd
+	}
 	spanEnd := extendConcatenatedQuotedTailLeaves(leaves, idx, end, isGoRawBacktickHead(head), hasPendingConcatPlusAtEnd(leaves[idx]), stopMask)
 	if spanEnd <= idx+1 {
 		return idx, idx + 1
@@ -992,9 +1009,24 @@ func extendConcatenatedQuotedSpanAfterLeaf(leaves []string, runStart, idx, end i
 	return runStart, spanEnd
 }
 
+func hasPendingConcatBackslashAtEnd(text string) bool {
+	if !strings.HasSuffix(text, `\`) {
+		return false
+	}
+	withoutBS := strings.TrimRight(text[:len(text)-1], " \t\r\n")
+	return strings.HasSuffix(withoutBS, "+") && !strings.HasSuffix(withoutBS, "++")
+}
+
 func closedNonShellQuotedAssignmentHeadAtEnd(text string) (string, bool) {
 	trimmed := strings.TrimRight(text, " \t\r\n")
-	if strings.HasSuffix(trimmed, "+") && !strings.HasSuffix(trimmed, "++") {
+	if strings.HasSuffix(trimmed, `\`) {
+		withoutBS := strings.TrimRight(trimmed[:len(trimmed)-1], " \t\r\n")
+		if strings.HasSuffix(withoutBS, "+") && !strings.HasSuffix(withoutBS, "++") {
+			trimmed = strings.TrimRight(withoutBS[:len(withoutBS)-1], " \t")
+		} else {
+			trimmed = strings.TrimRight(text, " \t")
+		}
+	} else if strings.HasSuffix(trimmed, "+") && !strings.HasSuffix(trimmed, "++") {
 		trimmed = strings.TrimRight(trimmed[:len(trimmed)-1], " \t")
 	} else {
 		trimmed = strings.TrimRight(text, " \t")
@@ -1027,7 +1059,7 @@ func closedNonShellQuotedAssignmentHeadAtEnd(text string) (string, bool) {
 		}
 		if valStart+valLen == len(trimmed) && !isShellAssignmentContext(trimmed, matchStart, head) {
 			first := trimmed[valStart]
-			if first == '"' || first == '\'' || first == '`' {
+			if first == '"' || first == '\'' || first == '`' || strings.HasPrefix(trimmed[valStart:], `\"`) || strings.HasPrefix(trimmed[valStart:], `\'`) {
 				return head, true
 			}
 		}
@@ -1098,6 +1130,12 @@ func extendConcatenatedQuotedTailLeaves(leaves []string, idx, end int, goRaw, ha
 
 func consumeConcatenatedQuotedLeaf(leaves []string, startIdx, offset, end int, goRaw bool, stopMask map[int]bool) (int, int, bool) {
 	first := leaves[startIdx][offset]
+	if first == '\\' {
+		if quoteLeaf, quoteOffset, ok := resolveEscapedConcatQuoteStart(leaves, startIdx, offset, end, stopMask); ok {
+			return consumeConcatenatedEscapedQuotedLeaf(leaves, quoteLeaf, quoteOffset, end, stopMask)
+		}
+		return startIdx, offset, false
+	}
 	switch first {
 	case '"', '\'':
 		quote := first
@@ -1151,6 +1189,55 @@ func consumeConcatenatedQuotedLeaf(leaves []string, startIdx, offset, end int, g
 	default:
 		return startIdx, offset, false
 	}
+}
+
+func resolveEscapedConcatQuoteStart(leaves []string, startIdx, offset, end int, stopMask map[int]bool) (int, int, bool) {
+	if offset+1 < len(leaves[startIdx]) {
+		next := leaves[startIdx][offset+1]
+		if next == '"' || next == '\'' {
+			return startIdx, offset + 1, true
+		}
+		return startIdx, offset, false
+	}
+	cur := startIdx + 1
+	for cur < end && !stopMask[cur] && leaves[cur] == "" {
+		cur++
+	}
+	if cur < end && !stopMask[cur] && (leaves[cur][0] == '"' || leaves[cur][0] == '\'') {
+		return cur, 0, true
+	}
+	return startIdx, offset, false
+}
+
+func consumeConcatenatedEscapedQuotedLeaf(leaves []string, quoteLeaf, quoteOffset, end int, stopMask map[int]bool) (int, int, bool) {
+	quote := leaves[quoteLeaf][quoteOffset]
+	trailingBackslashes := 0
+	for cur := quoteLeaf; cur < end && !stopMask[cur]; cur++ {
+		leaf := leaves[cur]
+		i := 0
+		if cur == quoteLeaf {
+			i = quoteOffset + 1
+		}
+		for ; i < len(leaf); i++ {
+			if leaf[i] == '\\' {
+				trailingBackslashes++
+				continue
+			}
+			bs := trailingBackslashes
+			trailingBackslashes = 0
+			if leaf[i] == quote && (bs%2 == 0 || (bs/2)%2 == 0) {
+				if bs%2 == 0 {
+					return cur, i, true
+				}
+				return cur, i + 1, true
+			}
+		}
+	}
+	last := end - 1
+	for last > quoteLeaf && stopMask[last] {
+		last--
+	}
+	return last, len(leaves[last]), true
 }
 
 func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx, end int, redactText func(string) string, pemMask, nonExactMask map[int]bool) (int, int) {
@@ -1718,13 +1805,15 @@ func extendEscapedQuoteAssignmentSpanFromLeaf(leaves []string, quoteLeaf, startO
 	quote := first
 	spanEnd := quoteLeaf
 	trailingBackslashes := 0
+	closed := false
+	properlyClosed := false
+	endInLeaf := 0
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
 		startIdx := 0
 		if spanEnd == quoteLeaf {
 			startIdx = startOffset + 1
 		}
-		closed := false
 		for i := startIdx; i < len(leaf); i++ {
 			if leaf[i] == '\\' {
 				trailingBackslashes++
@@ -1734,12 +1823,33 @@ func extendEscapedQuoteAssignmentSpanFromLeaf(leaves []string, quoteLeaf, startO
 			trailingBackslashes = 0
 			if leaf[i] == quote && (bs%2 == 0 || (bs/2)%2 == 0) {
 				closed = true
+				if bs%2 == 1 {
+					properlyClosed = true
+					endInLeaf = i + 1
+				}
 				break
 			}
 		}
 		spanEnd++
 		if closed {
 			break
+		}
+	}
+	return extendAfterClosedEscapedQuote(leaves, spanEnd, endInLeaf, end, properlyClosed, stopMask)
+}
+
+func extendAfterClosedEscapedQuote(leaves []string, spanEnd, endInLeaf, end int, closed bool, stopMask map[int]bool) int {
+	if !closed || spanEnd == 0 {
+		return spanEnd
+	}
+	if endInLeaf < len(leaves[spanEnd-1]) {
+		if concatEnd := extendConcatenatedQuotedTailFromOffset(leaves, spanEnd-1, endInLeaf, end, false, stopMask); concatEnd > spanEnd {
+			return concatEnd
+		}
+	}
+	if spanEnd < end && !stopMask[spanEnd] {
+		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, false, hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
+			return concatEnd
 		}
 	}
 	return spanEnd
@@ -1792,22 +1902,25 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 
 func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMask map[int]bool) (int, bool) {
 	prefix := strings.Join(leaves[runStart:idx+1], "")
-	_, rest, ok := openSensitiveAssignmentTail(prefix)
+	headStart, head, rest, ok := openSensitiveAssignmentTailPos(prefix)
 	if !ok || (!strings.HasPrefix(rest, `\"`) && !strings.HasPrefix(rest, `\'`)) {
 		return 0, false
 	}
 	if endPos, closed := scanEscapedQuotedValue(rest); closed || endPos < len(rest) {
 		return 0, false
 	}
+	shellCtx := isShellAssignmentContext(prefix, headStart, head)
 	quote := rest[1]
 	trailingBackslashes := 0
 	for i := len(rest) - 1; i >= 2 && rest[i] == '\\'; i-- {
 		trailingBackslashes++
 	}
 	spanEnd := idx + 1
+	closed := false
+	properlyClosed := false
+	endInLeaf := 0
 	for spanEnd < end && !stopMask[spanEnd] {
 		leaf := leaves[spanEnd]
-		closed := false
 		for i := range len(leaf) {
 			if leaf[i] == '\\' {
 				trailingBackslashes++
@@ -1817,6 +1930,10 @@ func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMas
 			trailingBackslashes = 0
 			if leaf[i] == quote && (bs%2 == 0 || (bs/2)%2 == 0) {
 				closed = true
+				if bs%2 == 1 {
+					properlyClosed = true
+					endInLeaf = i + 1
+				}
 				break
 			}
 		}
@@ -1824,6 +1941,9 @@ func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMas
 		if closed {
 			break
 		}
+	}
+	if !shellCtx {
+		spanEnd = extendAfterClosedEscapedQuote(leaves, spanEnd, endInLeaf, end, properlyClosed, stopMask)
 	}
 	return spanEnd, true
 }

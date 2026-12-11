@@ -106,6 +106,8 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		"quoted interpolation delimiter": {[]string{"const password = `prefix${fn(\"}`first ", "private-tail\")}suffix` done"}, "private-tail"},
 		"unicode escape identifier":      {[]string{"const password = `${\\u{61}", "return/(/[}`]/.source.length)}PRIVATE_CANARY`;"}, "PRIVATE_CANARY"},
 		"escaped assignment":             {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
+		"escaped concat before plus":     {[]string{`const token = \"prefix\" `, `+ \"PRIVATE_CONCAT_CANARY\"; done`}, "PRIVATE_CONCAT_CANARY"},
+		"escaped concat after plus":      {[]string{`const token = \"prefix\" + `, `\"PRIVATE_CONCAT_CANARY\"; done`}, "PRIVATE_CONCAT_CANARY"},
 		"operator assignment":            {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
 		"split operator assignment":      {[]string{`secret :`, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
 		"split operator after space":     {[]string{`secret `, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
