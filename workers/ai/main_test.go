@@ -16,7 +16,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1140,15 +1139,27 @@ func TestFinishAIWorkerRun_SettlesBeforeTerminalPublication(t *testing.T) {
 	}
 }
 
-func TestFailedAIWorkerRecoversArtifactsOnlyAfterEmptyFinalReply(t *testing.T) {
+func TestDeliverAIRunKeepsArtifactsUnlessCanceled(t *testing.T) {
 	const invoice = `{"total_cents":1000}`
+	providerFailure := errors.New("provider unavailable")
+	reply := func(content, stopReason string) []*llm.CompletionResponse {
+		return []*llm.CompletionResponse{{Content: content, StopReason: stopReason}}
+	}
 	for _, test := range []struct {
 		name      string
 		responses []*llm.CompletionResponse
+		errs      []error
+		result    string
+		canceled  bool
 		uploads   int32
+		wantErr   bool
 	}{
-		{"empty after retry", []*llm.CompletionResponse{{StopReason: "stop"}, {Content: "\t", StopReason: "stop"}}, 1},
-		{"refused", []*llm.CompletionResponse{{StopReason: "refusal"}}, 0},
+		{name: "empty after retry", responses: append(reply("", "stop"), reply("\t", "stop")...), uploads: 1, wantErr: true},
+		{name: "token limit", responses: reply("partial", "length"), uploads: 1, wantErr: true},
+		{name: "provider error", errs: []error{providerFailure}, uploads: 1, wantErr: true},
+		{name: "result rejected", result: "done", uploads: 1, wantErr: true},
+		{name: "refused", responses: reply("", "refusal"), uploads: 1, wantErr: true},
+		{name: "canceled", responses: reply("partial", "length"), canceled: true, wantErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1160,8 +1171,8 @@ func TestFailedAIWorkerRecoversArtifactsOnlyAfterEmptyFinalReply(t *testing.T) {
 			}
 			var uploads atomic.Int32
 			mux := http.NewServeMux()
-			const endpoint = "POST /internal/v1/artifacts/default/writer/invoice.json"
-			mux.HandleFunc(endpoint, func(writer http.ResponseWriter, request *http.Request) {
+			const uploadRoute = "POST /internal/v1/artifacts/default/writer/invoice.json"
+			mux.HandleFunc(uploadRoute, func(writer http.ResponseWriter, request *http.Request) {
 				body, err := io.ReadAll(request.Body)
 				if err != nil || string(body) != invoice {
 					t.Errorf("invoice upload = %q, err = %v", body, err)
@@ -1169,22 +1180,31 @@ func TestFailedAIWorkerRecoversArtifactsOnlyAfterEmptyFinalReply(t *testing.T) {
 				uploads.Add(1)
 				writer.WriteHeader(http.StatusCreated)
 			})
+			mux.HandleFunc("/", func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(http.StatusForbidden)
+			})
 			server := httptest.NewServer(mux)
 			defer server.Close()
 			t.Setenv(workerenv.ControllerURL, server.URL)
-			provider := &mockProvider{responses: test.responses}
-			_, loopErr := executeAgentLoop(t.Context(), provider, nil, "", "test-model", nil, nil, nil)
-			recorder := common.NewFakeEventRecorder()
-			err := finishAIWorkerRun(t.Context(), recorder, "writer", loopErr)
-			if err == nil || !errors.Is(err, loopErr) {
-				t.Fatalf("terminal error = %v, want original failure %v", err, loopErr)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var runErr error
+			if test.result == "" {
+				provider := &mockProvider{responses: test.responses, errs: test.errs}
+				_, runErr = executeAgentLoop(ctx, provider, nil, "", "test-model", nil, nil, nil)
+				if runErr == nil {
+					t.Fatal("agent loop succeeded; want a failed run")
+				}
 			}
-			wantEvents := []string{events.ExecutionEventTypeWorkerFailed}
-			if test.uploads != 0 {
-				wantEvents = append([]string{events.ExecutionEventTypeArtifactUploadCompleted}, wantEvents...)
+			if test.canceled {
+				cancel()
 			}
-			if got := recorder.EventTypes(); !slices.Equal(got, wantEvents) {
-				t.Fatalf("events = %v, want %v", got, wantEvents)
+			err := deliverAIRun(ctx, common.NewFakeEventRecorder(), "writer", test.result, runErr)
+			if (err != nil) != test.wantErr || (runErr != nil && !errors.Is(err, runErr)) {
+				t.Fatalf("deliverAIRun() = %v, want original failure %v", err, runErr)
+			}
+			if test.name == "provider error" && !errors.Is(err, providerFailure) {
+				t.Fatalf("deliverAIRun() = %v, want provider failure preserved", err)
 			}
 			if got := uploads.Load(); got != test.uploads {
 				t.Fatalf("uploads = %d, want %d", got, test.uploads)

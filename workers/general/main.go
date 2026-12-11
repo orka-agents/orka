@@ -277,6 +277,14 @@ func submitResult(ctx context.Context, workDir, output string) error {
 	if os.Getenv(workerenv.ResultEndpoint) == "" && os.Getenv(workerenv.ControllerURL) == "" {
 		return nil
 	}
+	err := submitResultOnly(ctx, workDir, output)
+	if ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(err, common.UploadArtifactsContext(ctx))
+}
+
+func submitResultOnly(ctx context.Context, workDir, output string) error {
 	resultDir := ""
 	if workDir != "" {
 		resultDir = workspaceDir
@@ -288,10 +296,7 @@ func submitResult(ctx context.Context, workDir, output string) error {
 	if err != nil {
 		return err
 	}
-	if err := common.SubmitResultContext(ctx, resultBytes); err != nil {
-		return err
-	}
-	return common.UploadArtifactsContext(ctx)
+	return common.SubmitResultContext(ctx, resultBytes)
 }
 
 func configurePublicationRemote(workDir string) error {

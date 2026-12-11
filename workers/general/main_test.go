@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -790,5 +791,35 @@ func TestConfigurePublicationRemoteRefusesOptionLikeValues(t *testing.T) {
 		if got := runGit(t, work, "remote", "get-url", "origin"); got != "https://example.invalid/source.git" {
 			t.Fatalf("origin URL = %q after %q, want it unchanged", got, value)
 		}
+	}
+}
+
+func TestSubmitResultUploadsArtifactsWhenResultIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ORKA_ARTIFACTS_DIR", dir)
+	t.Setenv(workerenv.TaskName, "writer")
+	t.Setenv(workerenv.TaskNamespace, "default")
+	if err := os.WriteFile(filepath.Join(dir, "invoice.json"), []byte(`{"total_cents":1000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var uploads atomic.Int32
+	mux := http.NewServeMux()
+	const uploadRoute = "POST /internal/v1/artifacts/default/writer/invoice.json"
+	mux.HandleFunc(uploadRoute, func(writer http.ResponseWriter, _ *http.Request) {
+		uploads.Add(1)
+		writer.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("/", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusForbidden)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	t.Setenv(workerenv.ControllerURL, server.URL)
+
+	if err := submitResult(t.Context(), "", "exit output"); err == nil {
+		t.Fatal("submitResult() = nil, want the rejected result error")
+	}
+	if got := uploads.Load(); got != 1 {
+		t.Fatalf("uploads = %d, want 1", got)
 	}
 }

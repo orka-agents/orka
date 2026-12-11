@@ -1970,6 +1970,9 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		log.Error(err, "failed to create Job")
 		return r.failTask(ctx, task, fmt.Sprintf("failed to create job: %v", err))
 	}
+	if err := r.deleteFailedAttemptArtifacts(ctx, latest); err != nil {
+		log.Error(err, "failed to clear the previous attempt's artifacts")
+	}
 	task.Status.JobName = job.Name
 	task.Status.JobUID = string(job.UID)
 	task.Status.ConnectionBindings = connectionBindings
@@ -3550,6 +3553,18 @@ func (r *TaskReconciler) retryTaskAfterFailure(ctx context.Context, task *corev1
 		fmt.Sprintf("Attempt %d (Job %s) failed, retrying in %s: %s", attempt, jobName, result.RequeueAfter, failure),
 	)
 	return result, nil
+}
+
+func (r *TaskReconciler) deleteFailedAttemptArtifacts(ctx context.Context, task *corev1alpha1.Task) error {
+	condition := meta.FindStatusCondition(task.Status.Conditions, ConditionTypeJobCreated)
+	if r.ArtifactStore == nil || condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != taskRetryPendingReason {
+		return nil
+	}
+	owner := store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)}
+	if err := r.ArtifactStore.DeleteArtifacts(ctx, owner); err != nil {
+		return fmt.Errorf("delete failed attempt artifacts for task %s/%s: %w", task.Namespace, task.Name, err)
+	}
+	return nil
 }
 
 func (r *TaskReconciler) remainingRetryDelay(task *corev1alpha1.Task, now time.Time) time.Duration {

@@ -4310,6 +4310,53 @@ func TestRetryTask(t *testing.T) {
 	}
 }
 
+func TestRetryTaskDeletesFailedAttemptArtifactsAfterRevokingTheOldJob(t *testing.T) {
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "retry-artifacts", Namespace: "default", UID: "retry-artifacts-uid"},
+		Spec: corev1alpha1.TaskSpec{
+			Type:        corev1alpha1.TaskTypeAI,
+			RetryPolicy: &corev1alpha1.RetryPolicy{MaxRetries: 1},
+		},
+		Status: corev1alpha1.TaskStatus{
+			Phase: corev1alpha1.TaskPhaseRunning, Attempts: 1, JobName: "attempt-1", JobUID: "attempt-1-uid",
+			Conditions: []metav1.Condition{{Type: ConditionTypeJobCreated, Status: metav1.ConditionTrue, Reason: "JobCreated"}},
+		},
+	}
+	db := setupControllerSQLiteStore(t)
+	owner := store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)}
+	save := func() {
+		t.Helper()
+		request := store.SaveArtifactRequest{Owner: owner, Filename: "invoice.json", Data: []byte(`{"total_cents":900}`)}
+		if err := db.SaveArtifact(t.Context(), request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		t.Helper()
+		artifacts, err := db.ListArtifacts(t.Context(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(artifacts)
+	}
+	r := newUnitReconciler(newTestScheme(), task)
+	r.ArtifactStore = db
+	save()
+	if err := r.deleteFailedAttemptArtifacts(t.Context(), task); err != nil || count() != 1 {
+		t.Fatalf("running attempt cleanup = %v, artifacts = %d; want the running attempt's files kept", err, count())
+	}
+	if _, err := r.retryTask(t.Context(), task); err != nil {
+		t.Fatalf("retryTask() error = %v", err)
+	}
+	if task.Status.JobName != "" || task.Status.JobUID != "" {
+		t.Fatalf("retry kept the old worker identity %s/%s", task.Status.JobName, task.Status.JobUID)
+	}
+	save()
+	if err := r.deleteFailedAttemptArtifacts(t.Context(), task); err != nil || count() != 0 {
+		t.Fatalf("retry cleanup = %v, artifacts = %d; want none from the failed attempt", err, count())
+	}
+}
+
 func TestRetryTask_NoExistingJob(t *testing.T) {
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
@@ -8871,6 +8918,50 @@ func TestRequestedTaskCancellation(t *testing.T) {
 			message, ok := requestedTaskCancellation(tc.task)
 			if message != tc.message || ok != tc.ok {
 				t.Fatalf("requestedTaskCancellation() = %q, %v; want %q, %v", message, ok, tc.message, tc.ok)
+			}
+		})
+	}
+}
+
+func TestCreateTaskJobClearsFailedAttemptArtifactsOnlyOnceTheRetryJobExists(t *testing.T) {
+	for _, jobRejected := range []bool{true, false} {
+		t.Run(fmt.Sprintf("job rejected=%t", jobRejected), func(t *testing.T) {
+			r, task, agent, _ := newAISoulSessionPinFixture(t, "prompt")
+			agent.Spec.Soul = nil
+			ctx := t.Context()
+			task.Status.Attempts = 1
+			task.Status.Conditions = []metav1.Condition{{
+				Type: ConditionTypeJobCreated, Status: metav1.ConditionFalse, Reason: taskRetryPendingReason,
+				LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour)), Message: "waiting for the next retry attempt",
+			}}
+			if err := r.Status().Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			db := setupControllerSQLiteStore(t)
+			owner := store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)}
+			request := store.SaveArtifactRequest{Owner: owner, Filename: "invoice.json", Data: []byte(`{"total_cents":900}`)}
+			if err := db.SaveArtifact(ctx, request); err != nil {
+				t.Fatal(err)
+			}
+			r.ArtifactStore = db
+			wantPhase, wantArtifacts := corev1alpha1.TaskPhaseRunning, 0
+			if jobRejected {
+				wantPhase, wantArtifacts = corev1alpha1.TaskPhaseFailed, 1
+				r.Client = interceptor.NewClient(r.Client.(client.WithWatch), interceptor.Funcs{
+					Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						if _, ok := obj.(*batchv1.Job); ok {
+							return apierrors.NewForbidden(schema.GroupResource{Resource: "jobs"}, obj.GetName(), errors.New("quota exceeded"))
+						}
+						return c.Create(ctx, obj, opts...)
+					},
+				})
+			}
+			if _, err := r.createTaskJob(ctx, task, agent, nil); err != nil {
+				t.Fatalf("createTaskJob() error = %v", err)
+			}
+			artifacts, err := db.ListArtifacts(ctx, owner)
+			if err != nil || task.Status.Phase != wantPhase || len(artifacts) != wantArtifacts {
+				t.Fatalf("phase = %s, artifacts = %d, %v; want %s with %d", task.Status.Phase, len(artifacts), err, wantPhase, wantArtifacts)
 			}
 		})
 	}

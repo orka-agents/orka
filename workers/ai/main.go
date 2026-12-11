@@ -90,8 +90,6 @@ const roleUser = "user"
 const finalAnswerRetryPrompt = "Your last response was empty. Return the final answer now using the evidence " +
 	"already gathered. Do not call tools."
 
-var errEmptyFinalResponse = errors.New("model returned an empty final response after one retry")
-
 type completionDecision int
 
 const (
@@ -372,20 +370,7 @@ func run(transcriptPath string) (err error) {
 		ctx, llmProvider, messages, systemPrompt, model, settings,
 		llmTools, customTools, toolExecutor, eventRecorder, baseToolCtx,
 	)
-	if err != nil {
-		return fmt.Errorf("agent execution failed: %w", err)
-	}
-
-	if err := writeResult(ctx, result); err != nil {
-		return fmt.Errorf("failed to write result: %w", err)
-	}
-	common.RecordEvent(ctx, eventRecorder, events.ExecutionEventTypeResultSubmitted,
-		common.WithEventTaskName(taskName),
-		common.WithEventSummary("AI worker submitted result"),
-		common.WithEventContent(eventContent(map[string]any{logFieldResultLength: len(result)})),
-	)
-
-	if err := uploadAIArtifacts(ctx, eventRecorder, taskName); err != nil {
+	if err := deliverAIRun(ctx, eventRecorder, taskName, result, err); err != nil {
 		return err
 	}
 
@@ -1686,9 +1671,6 @@ func finishAIWorkerRun(
 		)
 	}
 	if runErr != nil {
-		if ctx.Err() == nil && errors.Is(runErr, errEmptyFinalResponse) {
-			runErr = errors.Join(runErr, uploadAIArtifacts(ctx, eventRecorder, taskName))
-		}
 		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeWorkerFailed, 0,
 			common.WithEventSeverity(events.ExecutionEventSeverityError),
 			common.WithEventTaskName(taskName),
@@ -1697,6 +1679,30 @@ func finishAIWorkerRun(
 		return runErr
 	}
 	return nil
+}
+
+func deliverAIRun(
+	ctx context.Context, eventRecorder common.EventRecorder, taskName, result string, runErr error,
+) error {
+	var err error
+	if runErr != nil {
+		err = fmt.Errorf("agent execution failed: %w", runErr)
+	} else if err = writeResult(ctx, result); err != nil {
+		err = fmt.Errorf("failed to write result: %w", err)
+	} else {
+		common.RecordEvent(ctx, eventRecorder, events.ExecutionEventTypeResultSubmitted,
+			common.WithEventTaskName(taskName),
+			common.WithEventSummary("AI worker submitted result"),
+			common.WithEventContent(eventContent(map[string]any{logFieldResultLength: len(result)})),
+		)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err == nil {
+			return ctxErr
+		}
+		return err
+	}
+	return errors.Join(err, uploadAIArtifacts(ctx, eventRecorder, taskName))
 }
 
 func uploadAIArtifacts(ctx context.Context, eventRecorder common.EventRecorder, taskName string) error {
@@ -1748,7 +1754,7 @@ func evaluateCompletionResponse(
 			return completionDecisionReturn, resp.Content, nil
 		}
 		if blankFinalRetried {
-			return completionDecisionReturn, "", errEmptyFinalResponse
+			return completionDecisionReturn, "", fmt.Errorf("model returned an empty final response after one retry")
 		}
 		return completionDecisionRetryFinal, "", nil
 	case llm.CompletionOutcomeToolCalls:
