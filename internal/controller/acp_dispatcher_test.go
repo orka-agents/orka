@@ -3097,23 +3097,29 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 }
 
 func TestACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, "", false)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, "", false, false)
 }
 
 func TestACPDispatcherPublishesPreparedWorkspaceDeltaWithLegacyPublisher(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, false, "", false)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, false, "", false, false)
 }
 
 func TestACPDispatcherNamesTheRefusedPublishCredentialInTheDeliveryOutcome(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, false)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, false, false)
 }
 
 func TestACPDispatcherReportsARefusedPublishRetryThatLandedAsDelivered(t *testing.T) {
-	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, true)
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, workspacecredential.CodeAuthorityChanged, true, false)
+}
+
+func TestACPDispatcherRetriesPreflightWhileTheCredentialBrokerIsUnavailable(t *testing.T) {
+	testACPDispatcherPublishesPreparedWorkspaceDelta(t, true, "", false, true)
 }
 
 //nolint:gocyclo // The explicit state-machine branches are easier to audit together.
-func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPresentation bool, publishRefusalCode string, refusedPublishLanded bool) {
+func testACPDispatcherPublishesPreparedWorkspaceDelta(
+	t *testing.T, supportsPresentation bool, publishRefusalCode string, refusedPublishLanded, preflightUnavailableOnce bool,
+) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -3212,6 +3218,11 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 	prIntents := make(chan publisher.PullRequestIntent, 1)
 	prepareRoots := make(chan string, 1)
 	publishRoots := make(chan string, 1)
+	var preflightUnavailable *atomic.Int32
+	if preflightUnavailableOnce {
+		preflightUnavailable = &atomic.Int32{}
+		preflightUnavailable.Store(1)
+	}
 	publisherServer := newDispatcherPublisherServer(t, treeOID, commitOID, bundleDigest, dispatcherPublisherServerOptions{
 		disablePRPresentation: !supportsPresentation,
 		inspectPullRequest:    func(intent publisher.PullRequestIntent) { prIntents <- intent },
@@ -3221,6 +3232,7 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 		},
 		publishRefusalCode:   publishRefusalCode,
 		refusedPublishLanded: refusedPublishLanded,
+		preflightUnavailable: preflightUnavailable,
 	})
 	defer publisherServer.Close()
 	publisherClient, err := publisherservice.NewClient(publisherservice.ClientConfig{
@@ -3288,6 +3300,9 @@ func testACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T, supportsPres
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if preflightUnavailable != nil && preflightUnavailable.Load() >= 0 {
+		t.Fatal("publication preflight was not retried after the credential broker was unavailable")
 	}
 	if result.Status.Outcome != corev1alpha1.TaskDeliveryOutcomeVerifiedExact || result.Status.ExpectedCommitSHA != commitOID || result.Status.VerifiedRemoteSHA != commitOID ||
 		result.Status.PRReceipt == nil || result.Status.PRReceipt.ID != "42" || result.Status.PRReceipt.HeadSHA != commitOID {
@@ -3386,6 +3401,7 @@ type dispatcherPublisherServerOptions struct {
 	inspectPullRequest    func(publisher.PullRequestIntent)
 	publishRefusalCode    string
 	refusedPublishLanded  bool
+	preflightUnavailable  *atomic.Int32
 }
 
 //nolint:gocyclo // Publisher test fixture exposes protocol operations and their fault-injection controls.
@@ -3455,6 +3471,14 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Errorf("decode preflight: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if len(options) > 0 && options[0].preflightUnavailable != nil && options[0].preflightUnavailable.Add(-1) >= 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(publisherservice.ErrorResponse{
+					Code: workspacecredential.CodeBrokerUnavailable, Message: "operation credential broker could not read the credential", Retryable: true,
+				})
 				return
 			}
 			writeDispatcherJSON(w, publisherservice.PublicationPreflightResponse{

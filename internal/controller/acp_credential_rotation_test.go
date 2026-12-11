@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	kubestore "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/orka-agents/orka/internal/store/sqlite"
@@ -193,8 +196,6 @@ func newFrozenCredentialFixture(
 
 func TestResolvePromptCredentialBindingsFreezesAuthorityNotStorageVersion(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	for _, test := range []struct {
 		name            string
 		key             []byte
@@ -225,6 +226,8 @@ func TestResolvePromptCredentialBindingsFreezesAuthorityNotStorageVersion(t *tes
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			scheme := runtime.NewScheme()
 			if err := corev1.AddToScheme(scheme); err != nil {
 				t.Fatal(err)
@@ -706,5 +709,59 @@ func TestQueueKeepsThePersistedAttemptWhenItsSecretIsGone(t *testing.T) {
 	}
 	if len(kept.CredentialBindings) != 1 || kept.CredentialBindings[0] != persisted.CredentialBindings[0] {
 		t.Fatalf("kept bindings = %#v, want %#v", kept.CredentialBindings, persisted.CredentialBindings)
+	}
+}
+
+func TestPublisherDeliveryErrorsBlockOnlyOnTerminalCredentialCodes(t *testing.T) {
+	t.Parallel()
+	clientError := func(status int, code string, retryable bool) error {
+		return fmt.Errorf("publisher: %w", &publisherservice.ClientError{
+			StatusCode: status, Response: publisherservice.ErrorResponse{Code: code, Retryable: retryable},
+		})
+	}
+	for _, reason := range []string{"PublicationPreflightFailed", "BranchClaimRefreshFailed"} {
+		for _, test := range []struct {
+			name    string
+			err     error
+			blocked bool
+		}{
+			{"broker unavailable", clientError(http.StatusServiceUnavailable, workspacecredential.CodeBrokerUnavailable, true), false},
+			{"broker transport failure", clientError(http.StatusBadGateway, "credential_broker_transport_failed", true), false},
+			{"retryable credential code", clientError(http.StatusConflict, "credential_unavailable", true), false},
+			{"code that only mentions credentials", clientError(http.StatusConflict, "publication_credential_hint", false), false},
+			{"secret missing", clientError(http.StatusGone, workspacecredential.CodeSecretMissing, false), true},
+			{"authority changed", clientError(http.StatusGone, workspacecredential.CodeAuthorityChanged, false), true},
+			{"credential provider not configured", clientError(http.StatusServiceUnavailable, "credential_unavailable", false), true},
+			{"broker rejected", clientError(http.StatusForbidden, "credential_broker_rejected", false), true},
+			{"forbidden", clientError(http.StatusForbidden, "forbidden", false), true},
+		} {
+			var deliveryErr *acpDeliveryError
+			if !errors.As(classifyPublisherDeliveryError(reason, test.err), &deliveryErr) {
+				t.Fatalf("%s %s: not a delivery error", reason, test.name)
+			}
+			blocked := deliveryErr.state == corev1alpha1.TaskDeliveryStateCredentialBlocked
+			if blocked != test.blocked || string(deliveryErr.reason) != reason {
+				t.Fatalf("%s %s: state %s reason %s, want credential blocked %v", reason, test.name, deliveryErr.state, deliveryErr.reason, test.blocked)
+			}
+			if test.blocked && retryableACPExternalEffectError(test.err) {
+				t.Fatalf("%s %s: a credential refusal is retryable", reason, test.name)
+			}
+		}
+	}
+}
+
+func TestBoundedExternalEffectRetryKeepsTheLastCallError(t *testing.T) {
+	t.Parallel()
+	unavailable := &publisherservice.ClientError{
+		StatusCode: http.StatusServiceUnavailable,
+		Response:   publisherservice.ErrorResponse{Code: workspacecredential.CodeBrokerUnavailable, Retryable: true},
+	}
+	err := fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(context.DeadlineExceeded, unavailable))
+	var clientErr *publisherservice.ClientError
+	classified := classifyPublisherDeliveryError("PublicationPreflightFailed", err)
+	var deliveryErr *acpDeliveryError
+	if !errors.As(err, &clientErr) || !errors.As(classified, &deliveryErr) ||
+		deliveryErr.state == corev1alpha1.TaskDeliveryStateCredentialBlocked || !strings.Contains(deliveryErr.message, workspacecredential.CodeBrokerUnavailable) {
+		t.Fatalf("expired retry = %v classified %#v, want the broker cause kept and not credential blocked", err, classified)
 	}
 }

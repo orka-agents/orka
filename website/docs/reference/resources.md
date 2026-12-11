@@ -152,8 +152,9 @@ When an attempt is queued, the controller records each credential Secret's UID a
 non-reversible fingerprint of its value. Before the prompt starts, and again at every
 credential release, it reads the Secret and accepts it only if the UID is unchanged and:
 
-- the value is unchanged, so re-applying a Secret with the same value passes whatever its
-  `resourceVersion`; or
+- the value is unchanged and so is any authority recorded when the attempt was queued, so
+  re-applying a Secret with the same value and the same `orka.ai/credential-authority`
+  annotation passes whatever its `resourceVersion`; or
 - for a bearer token (any role except `commitSigningCredentialRef`), the Secret carried a
   verified authority when the attempt was queued, the authority is unchanged, and the new value
   is bound to it.

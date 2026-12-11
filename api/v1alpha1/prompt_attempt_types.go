@@ -40,8 +40,10 @@ type PromptCredentialBinding struct {
 	SecretUID string `json:"secretUid"`
 
 	// ResourceVersion is the Secret version read when the attempt was queued.
-	// A binding without a materialFingerprint requires this exact version on
-	// every use.
+	// A binding without a scheme requires this exact version on every use. A
+	// binding with a scheme but no materialFingerprint requires it too, except
+	// that a bearer role also accepts a new value bound to its unchanged
+	// verified authority.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	ResourceVersion string `json:"resourceVersion"`
