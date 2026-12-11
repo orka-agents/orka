@@ -22,6 +22,7 @@ import (
 	neturl "net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1961,6 +1962,7 @@ func (e *ToolExecutor) toolTransactionExchangeConfig() (contexttoken.TTSConfig, 
 		"",
 		os.Getenv(workerenv.ContextTokenToolTokenTTL),
 	)
+	config.DisableProxy = true
 	return config, "", "", err
 }
 
@@ -2094,6 +2096,7 @@ func outboundTTSClientKey(cfg contexttoken.TTSConfig) string {
 		strings.TrimSpace(cfg.TokenSource),
 		cfg.ChildTokenTTL.String(),
 		cfg.ToolTokenTTL.String(),
+		strconv.FormatBool(cfg.DisableProxy),
 	}, "\x00")
 }
 

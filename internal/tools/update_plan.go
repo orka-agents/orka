@@ -111,7 +111,7 @@ func (t *UpdatePlanTool) Execute(ctx context.Context, args json.RawMessage) (str
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := workerenv.ControllerHTTPClient(0).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to save plan: %w", err)
 	}

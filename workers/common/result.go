@@ -35,6 +35,8 @@ const (
 
 var retryWait retryWaitFunc = waitForRetry
 
+var controllerHTTPTransport = func() http.RoundTripper { return workerenv.ControllerTransport() }
+
 func SubmitResultContext(ctx context.Context, result []byte) error {
 	if len(bytes.TrimSpace(result)) == 0 {
 		return fmt.Errorf("result must not be blank")
@@ -90,7 +92,7 @@ func doPostWithRetry(
 			}
 		}
 
-		client := &http.Client{Timeout: timeout}
+		client := &http.Client{Timeout: timeout, Transport: controllerHTTPTransport()}
 		if authorize != nil {
 			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		}
@@ -173,7 +175,7 @@ func doPostOnce(
 ) error {
 	ctx = contextOrBackground(ctx)
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Transport: controllerHTTPTransport()}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
