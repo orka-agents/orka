@@ -199,19 +199,21 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	credentialBindings, credentialVersions, err := resolvePromptCredentialBindings(ctx, reader, frozenTask, r.WorkspaceCredentialFingerprintKey)
-	if err != nil {
-		credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
-		if !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, credentialErr
-		}
-		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
-	}
-	credentialBindings, credentialVersions, err = persistedPromptCredentialBindings(
-		ctx, r.DurableControlStore, attemptID, credentialBindings, credentialVersions,
+	credentialBindings, credentialVersions, adopted, err := persistedPromptCredentialBindings(
+		ctx, r.DurableControlStore, attemptID, frozenTask,
 	)
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if !adopted {
+		credentialBindings, credentialVersions, err = resolvePromptCredentialBindings(ctx, reader, frozenTask, r.WorkspaceCredentialFingerprintKey)
+		if err != nil {
+			credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
+			if !apierrors.IsNotFound(err) {
+				return ctrl.Result{}, credentialErr
+			}
+			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
+		}
 	}
 	attempt, err = r.DurableControlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: requestDigest,

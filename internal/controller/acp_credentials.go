@@ -167,6 +167,33 @@ type acpCredentialVersions struct {
 	CommitSign  string
 }
 
+type promptCredentialRequest struct {
+	role      store.PromptCredentialRole
+	reference *corev1alpha1.WorkspaceCredentialReference
+	set       func(*acpCredentialVersions, string)
+}
+
+func promptCredentialRequests(task *corev1alpha1.Task) []promptCredentialRequest {
+	if task == nil || task.Spec.Workspace == nil {
+		return nil
+	}
+	workspace := task.Spec.Workspace
+	candidates := []promptCredentialRequest{
+		{store.PromptCredentialSourceRead, workspace.ReadCredentialRef, func(v *acpCredentialVersions, value string) { v.SourceRead = value }},
+		{store.PromptCredentialTargetRead, workspace.PublicationReadCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetRead = value }},
+		{store.PromptCredentialTargetWrite, workspace.PublicationCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
+		{store.PromptCredentialForge, workspace.ForgeCredentialRef, func(v *acpCredentialVersions, value string) { v.Forge = value }},
+		{store.PromptCredentialCommitSign, workspace.CommitSigningCredentialRef, func(v *acpCredentialVersions, value string) { v.CommitSign = value }},
+	}
+	requests := make([]promptCredentialRequest, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.reference != nil && strings.TrimSpace(candidate.reference.Name) != "" {
+			requests = append(requests, candidate)
+		}
+	}
+	return requests
+}
+
 func resolvePromptCredentialBindings(
 	ctx context.Context,
 	reader client.Reader,
@@ -176,25 +203,10 @@ func resolvePromptCredentialBindings(
 	if reader == nil || task == nil || task.Spec.Workspace == nil {
 		return nil, acpCredentialVersions{}, nil
 	}
-	type requestedBinding struct {
-		role      store.PromptCredentialRole
-		reference *corev1alpha1.WorkspaceCredentialReference
-		set       func(*acpCredentialVersions, string)
-	}
-	workspace := task.Spec.Workspace
-	requests := []requestedBinding{
-		{store.PromptCredentialSourceRead, workspace.ReadCredentialRef, func(v *acpCredentialVersions, value string) { v.SourceRead = value }},
-		{store.PromptCredentialTargetRead, workspace.PublicationReadCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetRead = value }},
-		{store.PromptCredentialTargetWrite, workspace.PublicationCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
-		{store.PromptCredentialForge, workspace.ForgeCredentialRef, func(v *acpCredentialVersions, value string) { v.Forge = value }},
-		{store.PromptCredentialCommitSign, workspace.CommitSigningCredentialRef, func(v *acpCredentialVersions, value string) { v.CommitSign = value }},
-	}
+	requests := promptCredentialRequests(task)
 	bindings := make([]store.PromptCredentialBinding, 0, len(requests))
 	versions := acpCredentialVersions{}
 	for _, requested := range requests {
-		if requested.reference == nil || strings.TrimSpace(requested.reference.Name) == "" {
-			continue
-		}
 		secret := &corev1.Secret{}
 		if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(requested.reference.Name)}, secret); err != nil {
 			return nil, acpCredentialVersions{}, err
@@ -223,47 +235,31 @@ func persistedPromptCredentialBindings(
 	ctx context.Context,
 	attempts store.PromptAttemptStore,
 	attemptID string,
-	resolved []store.PromptCredentialBinding,
-	versions acpCredentialVersions,
-) ([]store.PromptCredentialBinding, acpCredentialVersions, error) {
+	task *corev1alpha1.Task,
+) ([]store.PromptCredentialBinding, acpCredentialVersions, bool, error) {
+	requests := promptCredentialRequests(task)
+	if len(requests) == 0 {
+		return nil, acpCredentialVersions{}, false, nil
+	}
 	existing, err := attempts.GetPromptAttempt(ctx, attemptID)
 	if errors.Is(err, store.ErrNotFound) {
-		return resolved, versions, nil
+		return nil, acpCredentialVersions{}, false, nil
 	}
 	if err != nil {
-		return nil, acpCredentialVersions{}, fmt.Errorf("read persisted ACP prompt attempt credential bindings: %w", err)
+		return nil, acpCredentialVersions{}, false, fmt.Errorf("read persisted ACP prompt attempt credential bindings: %w", err)
 	}
-	if !samePromptCredentialIdentities(existing.CredentialBindings, resolved) {
-		return resolved, versions, nil
+	if len(existing.CredentialBindings) != len(requests) {
+		return nil, acpCredentialVersions{}, false, nil
 	}
-	persisted := acpCredentialVersions{}
-	for _, binding := range existing.CredentialBindings {
-		switch binding.Role {
-		case store.PromptCredentialSourceRead:
-			persisted.SourceRead = binding.ResourceVersion
-		case store.PromptCredentialTargetRead:
-			persisted.TargetRead = binding.ResourceVersion
-		case store.PromptCredentialTargetWrite:
-			persisted.TargetWrite = binding.ResourceVersion
-		case store.PromptCredentialForge:
-			persisted.Forge = binding.ResourceVersion
-		case store.PromptCredentialCommitSign:
-			persisted.CommitSign = binding.ResourceVersion
+	versions := acpCredentialVersions{}
+	for _, requested := range requests {
+		binding := promptAttemptCredentialBinding(existing, requested.role)
+		if binding == nil || binding.Validate() != nil || binding.Namespace != task.Namespace ||
+			binding.SecretName != strings.TrimSpace(requested.reference.Name) ||
+			binding.SecretKey != effectiveACPWorkspaceCredentialKey(requested.reference) {
+			return nil, acpCredentialVersions{}, false, nil
 		}
+		requested.set(&versions, binding.ResourceVersion)
 	}
-	return existing.CredentialBindings, persisted, nil
-}
-
-func samePromptCredentialIdentities(persisted, resolved []store.PromptCredentialBinding) bool {
-	if len(persisted) == 0 || len(persisted) != len(resolved) {
-		return false
-	}
-	for _, binding := range persisted {
-		match := promptAttemptCredentialBinding(&store.PromptAttempt{CredentialBindings: resolved}, binding.Role)
-		if match == nil || match.Namespace != binding.Namespace || match.SecretName != binding.SecretName ||
-			match.SecretKey != binding.SecretKey || match.SecretUID != binding.SecretUID {
-			return false
-		}
-	}
-	return true
+	return existing.CredentialBindings, versions, true, nil
 }

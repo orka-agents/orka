@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -497,7 +498,7 @@ func TestQueueAdoptsCredentialBindingsOfAPersistedAttempt(t *testing.T) {
 	if len(fixture.bindings) != 1 || fixture.bindings[0].Scheme != "" {
 		t.Fatalf("persisted legacy bindings = %#v", fixture.bindings)
 	}
-	resolved, versions, err := resolvePromptCredentialBindings(ctx, fixture.kubeClient, fixture.task, rotationFingerprintKey)
+	resolved, _, err := resolvePromptCredentialBindings(ctx, fixture.kubeClient, fixture.task, rotationFingerprintKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,27 +518,157 @@ func TestQueueAdoptsCredentialBindingsOfAPersistedAttempt(t *testing.T) {
 	if err := retry(resolved); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("recreating the attempt with freshly resolved bindings = %v, want the conflict adoption avoids", err)
 	}
-	adopted, adoptedVersions, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, fixture.attemptID, resolved, versions)
+	adoptPersisted := func(name string, task *corev1alpha1.Task) {
+		t.Helper()
+		adopted, versions, ok, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, fixture.attemptID, task)
+		if err != nil || !ok || len(adopted) != 1 || adopted[0] != fixture.bindings[0] ||
+			versions != (acpCredentialVersions{SourceRead: fixture.bindings[0].ResourceVersion}) {
+			t.Fatalf("%s: adopted bindings = %#v versions %#v ok %v err %v, want the persisted binding %#v",
+				name, adopted, versions, ok, err, fixture.bindings[0])
+		}
+		if err := retry(adopted); err != nil {
+			t.Fatalf("%s: recreating the attempt with adopted bindings: %v", name, err)
+		}
+	}
+	adoptPersisted("current Secret", fixture.task)
+	rewriteRotationSecret(t, ctx, fixture.kubeClient, func(secret *corev1.Secret) {
+		secret.Data = rotationSecretData(secret.UID, defaultACPWorkspaceCredentialKey, rotationTokenTwo, rotationAuthority)
+	})
+	adoptPersisted("rotated Secret", fixture.task)
+	if err := fixture.kubeClient.Delete(ctx, rotationSecret(rotationSecretUID, rotationTokenOne, rotationAuthority)); err != nil {
+		t.Fatal(err)
+	}
+	adoptPersisted("deleted Secret", fixture.task)
+
+	notAdopted := func(name string, task *corev1alpha1.Task, attemptID string) {
+		t.Helper()
+		bindings, versions, ok, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, attemptID, task)
+		if err != nil || ok || bindings != nil || versions != (acpCredentialVersions{}) {
+			t.Fatalf("%s: bindings = %#v versions %#v ok %v err %v, want nothing adopted", name, bindings, versions, ok, err)
+		}
+	}
+	otherSecret := fixture.task.DeepCopy()
+	otherSecret.Spec.Workspace.ReadCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: "other-credential"}
+	notAdopted("another Secret", otherSecret, fixture.attemptID)
+	otherKey := fixture.task.DeepCopy()
+	otherKey.Spec.Workspace.ReadCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: rotationSecretName, Key: "other"}
+	notAdopted("another key", otherKey, fixture.attemptID)
+	moreRoles := fixture.task.DeepCopy()
+	moreRoles.Spec.Workspace.ForgeCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: rotationSecretName}
+	notAdopted("another role", moreRoles, fixture.attemptID)
+	noReferences := fixture.task.DeepCopy()
+	noReferences.Spec.Workspace.ReadCredentialRef = nil
+	notAdopted("no references", noReferences, fixture.attemptID)
+	notAdopted("no persisted attempt", fixture.task, "missing-attempt")
+}
+
+func TestQueueKeepsThePersistedAttemptWhenItsSecretIsGone(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const name = "persisted-secret-gone"
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1alpha1.AddToScheme, corev1.AddToScheme, coordinationv1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: types.UID("98989898-9898-9898-9898-989898989898"), Generation: 1},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent, Prompt: "inspect",
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent: corev1alpha1.WorkspaceIntentRead, GitRepo: "https://github.com/orka-agents/orka.git",
+				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: rotationSecretName},
+			},
+		},
+	}
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent", UID: types.UID("abababab-abab-abab-abab-abababababab"), Generation: 1},
+		Spec: corev1alpha1.AgentSpec{Model: &corev1alpha1.ModelConfig{Name: acpTestModel}, Runtime: &corev1alpha1.AgentCLIRuntime{
+			Type:            corev1alpha1.AgentRuntimeCodex,
+			ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
+		}},
+	}
+	kubeClient := withControllerEpochLeaseUIDs(t, fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(
+			&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{},
+			&corev1alpha1.ControllerEpoch{}, &corev1alpha1.PromptAttempt{},
+		).WithObjects(task, rotationSecret(rotationSecretUID, rotationTokenOne, rotationAuthority)).Build())
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), name+".db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(adopted) != 1 || adopted[0] != fixture.bindings[0] || adoptedVersions.SourceRead != fixture.bindings[0].ResourceVersion {
-		t.Fatalf("adopted bindings = %#v versions %#v, want the persisted binding %#v", adopted, adoptedVersions, fixture.bindings[0])
+	t.Cleanup(func() { _ = db.Close() })
+	sqliteStore := sealedStore(t, sqlite.NewStore(db, name))
+	controlStore, err := kubestore.NewComposite(kubeClient, "orka-system", sqliteStore)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := retry(adopted); err != nil {
-		t.Fatalf("recreating the attempt with adopted bindings: %v", err)
+	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, controlStore, name+"-controller", sqliteStore)
+	t.Cleanup(stopEpoch)
+	reconciler := &TaskReconciler{
+		Client: kubeClient, Scheme: scheme, Recorder: record.NewFakeRecorder(10), DurableControlStore: controlStore,
+		ControllerEpochManager: epochs, ACPRuntimeNamespace: acpTestRuntimeNamespace,
+		ACPRuntimeImages:                  ACPRuntimeImages{Codex: "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)},
+		WorkspaceCredentialFingerprintKey: rotationFingerprintKey,
 	}
-	replaced := append([]store.PromptCredentialBinding(nil), resolved...)
-	replaced[0].SecretUID = "recreated-uid"
-	notAdopted, notAdoptedVersions, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, fixture.attemptID, replaced, versions)
-	if err != nil || len(notAdopted) != 1 || notAdopted[0] != replaced[0] || notAdoptedVersions != versions {
-		t.Fatalf("bindings for a different Secret identity = %#v %#v %v, want the resolved bindings kept", notAdopted, notAdoptedVersions, err)
+	bound := bindACPQueueTaskForTest(t, ctx, reconciler, task, agent)
+	if _, err := reconciler.queueACPRuntimeTask(ctx, bound.DeepCopy(), agent); err != nil {
+		t.Fatalf("queue: %v", err)
 	}
-	if err := retry(notAdopted); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("recreating the attempt for a different Secret identity = %v, want a conflict", err)
+	queued := &corev1alpha1.Task{}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), queued); err != nil {
+		t.Fatal(err)
 	}
-	missing, missingVersions, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, "missing-attempt", resolved, versions)
-	if err != nil || len(missing) != 1 || missing[0] != resolved[0] || missingVersions != versions {
-		t.Fatalf("bindings without a persisted attempt = %#v %#v %v, want the resolved bindings", missing, missingVersions, err)
+	if queued.Status.Execution == nil || queued.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued ||
+		queued.Status.Execution.ReadCredentialResourceVersion == "" {
+		t.Fatalf("queued status = %#v", queued.Status.Execution)
+	}
+	attemptID, err := promptAttemptIDFromTask(queued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := controlStore.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.CredentialBindings) != 1 || persisted.CredentialBindings[0].Authority != rotationAuthority {
+		t.Fatalf("persisted bindings = %#v", persisted.CredentialBindings)
+	}
+	frozenVersion, frozenAttempt := queued.Status.Execution.ReadCredentialResourceVersion, queued.Status.Execution.Attempt
+
+	queued.Status = bound.Status
+	if err := kubeClient.Status().Update(ctx, queued); err != nil {
+		t.Fatalf("drop the queued status as a lost write would: %v", err)
+	}
+	if err := kubeClient.Delete(ctx, rotationSecret(rotationSecretUID, rotationTokenOne, rotationAuthority)); err != nil {
+		t.Fatal(err)
+	}
+	retry := &corev1alpha1.Task{}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), retry); err != nil {
+		t.Fatal(err)
+	}
+	if retry.Status.Execution != nil && retry.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued {
+		t.Fatalf("status was not reset: %#v", retry.Status.Execution)
+	}
+	if _, err := reconciler.queueACPRuntimeTask(ctx, retry, agent); err != nil {
+		t.Fatalf("queue again after the Secret was deleted: %v", err)
+	}
+	requeued := &corev1alpha1.Task{}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), requeued); err != nil {
+		t.Fatal(err)
+	}
+	if requeued.Status.Execution == nil || requeued.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued ||
+		requeued.Status.Execution.Attempt != frozenAttempt ||
+		requeued.Status.Execution.ReadCredentialResourceVersion != frozenVersion {
+		t.Fatalf("requeued status = %#v, want the persisted attempt queued with its frozen version %q", requeued.Status.Execution, frozenVersion)
+	}
+	kept, err := controlStore.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.CredentialBindings) != 1 || kept.CredentialBindings[0] != persisted.CredentialBindings[0] {
+		t.Fatalf("kept bindings = %#v, want %#v", kept.CredentialBindings, persisted.CredentialBindings)
 	}
 }
