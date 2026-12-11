@@ -904,13 +904,13 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 		followUp = renderRepositoryMonitorFollowUpInstructions(plan, renderRepositoryMonitorReviewDelta(delta))
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, max(0, repositoryMonitorReviewContextMaxBytes-len(followUp)))
 	} else {
-		if plan.Mode == repositoryMonitorReviewModeSameHead && plan.Base != nil {
+		if (plan.Mode == repositoryMonitorReviewModeSameHead || plan.Mode == repositoryMonitorReviewModeFull) && plan.Base != nil {
 			followUp = renderRepositoryMonitorFollowUpInstructions(plan, "")
 		}
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes-repositoryMonitorReviewPrefixReserveBytes)
 	}
 	if followUp != "" {
-		followUp = "\n" + followUp + "\nAdd \"previousFindings\": [{\"id\": \"f-...\", \"status\": \"fixed|open\"}] to the JSON object.\n"
+		followUp = "\n" + renderRepositoryMonitorReviewPlanLine(plan) + "\n" + followUp + "\n" + repositoryMonitorReviewPreviousFindingsInstruction + "\n"
 	}
 	return fmt.Sprintf(`Review this exact pull request head for correctness, tests, security, and maintainability.
 

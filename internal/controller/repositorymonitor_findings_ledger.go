@@ -14,7 +14,6 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -27,6 +26,9 @@ const (
 
 	repositoryMonitorAnnotationReviewMode = "orka.ai/monitor-review-mode"
 	repositoryMonitorAnnotationReviewBase = "orka.ai/monitor-review-base"
+	repositoryMonitorReviewPlanMarker     = "orka.prReview.plan.v1"
+
+	repositoryMonitorReviewPreviousFindingsInstruction = "Add \"previousFindings\": [{\"id\": \"f-...\", \"status\": \"fixed|open\"}] to the JSON object."
 
 	repositoryMonitorReviewTriggerOpen     = "open"
 	repositoryMonitorReviewTriggerPush     = "push"
@@ -57,17 +59,18 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || base == nil {
 		return full, err
 	}
+	full = repositoryMonitorFullReviewPlanFromBase(base)
 	if strings.TrimSpace(base.TaskName) == "" {
 		return full, nil
 	}
-	ledger, err := repositoryMonitorLedgerFromRecord(base)
+	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
 	if err != nil {
 		return full, nil //nolint:nilerr // A corrupt earlier record only costs a full review.
 	}
 	if base.HeadSHA == pr.HeadSHA {
 		return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Base: base, Ledger: ledger}, nil
 	}
-	if covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, base); err != nil || !covered {
+	if covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, monitor, base); err != nil || !covered {
 		return full, err
 	}
 	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.HeadSHA, 1)
@@ -86,19 +89,68 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta}, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSawEveryChange(ctx context.Context, record *store.ReviewRecord) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSawEveryChange(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, record)
+	if err != nil || task == nil {
+		return false, err
+	}
+	return repositoryMonitorReviewContextGap(task.Spec.Prompt) == "", nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (*corev1alpha1.Task, error) {
 	if r.Client == nil || strings.TrimSpace(record.TaskName) == "" {
-		return false, nil
+		return nil, nil
 	}
 	var task corev1alpha1.Task
 	key := types.NamespacedName{Namespace: firstNonEmptyString(record.TaskNamespace, record.MonitorNamespace), Name: record.TaskName}
 	if err := r.Get(ctx, key, &task); err != nil {
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return nil, nil
 		}
-		return false, err
+		return nil, err
 	}
-	return repositoryMonitorReviewContextGap(task.Spec.Prompt) == "", nil
+	if validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, record.Kind, record.Number) != nil {
+		return nil, nil
+	}
+	if reviewContext, ok := repositoryMonitorReviewPromptContext(task.Spec.Prompt); !ok || reviewContext.HeadSHA != record.HeadSHA {
+		return nil, nil
+	}
+	if record.CreatedAt.IsZero() || task.CreationTimestamp.After(record.CreatedAt) {
+		return nil, nil
+	}
+	return &task, nil
+}
+
+type repositoryMonitorPromptReviewPlan struct {
+	Mode string `json:"mode"`
+	Base string `json:"base"`
+}
+
+func renderRepositoryMonitorReviewPlanLine(plan repositoryMonitorReviewPlan) string {
+	encoded, _ := json.Marshal(repositoryMonitorPromptReviewPlan{Mode: plan.Mode, Base: plan.baseID()})
+	return repositoryMonitorReviewPlanMarker + " " + string(encoded)
+}
+
+func repositoryMonitorReviewPromptPlan(prompt string) (repositoryMonitorPromptReviewPlan, bool) {
+	needle := "\n" + repositoryMonitorReviewPlanMarker + " "
+	if strings.Count(prompt, needle) != 1 {
+		return repositoryMonitorPromptReviewPlan{}, false
+	}
+	_, rest, _ := strings.Cut(prompt, needle)
+	line, _, _ := strings.Cut(rest, "\n")
+	var plan repositoryMonitorPromptReviewPlan
+	if err := json.Unmarshal([]byte(line), &plan); err != nil {
+		return repositoryMonitorPromptReviewPlan{}, false
+	}
+	switch plan.Mode {
+	case repositoryMonitorReviewModeIncremental, repositoryMonitorReviewModeSameHead, repositoryMonitorReviewModeFull:
+	default:
+		return repositoryMonitorPromptReviewPlan{}, false
+	}
+	if strings.TrimSpace(plan.Base) == "" {
+		return repositoryMonitorPromptReviewPlan{}, false
+	}
+	return plan, true
 }
 
 func (r *RepositoryMonitorReconciler) latestRepositoryMonitorAcceptedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (*store.ReviewRecord, error) {
@@ -134,27 +186,98 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorHeadExhaustivePassPending
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task) (repositoryMonitorReviewPlan, error) {
-	full := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull}
-	mode := strings.TrimSpace(task.Annotations[repositoryMonitorAnnotationReviewMode])
-	baseID := strings.TrimSpace(task.Annotations[repositoryMonitorAnnotationReviewBase])
-	if (mode != repositoryMonitorReviewModeIncremental && mode != repositoryMonitorReviewModeSameHead) || baseID == "" {
-		return full, nil
+	promptPlan, ok := repositoryMonitorReviewPromptPlan(task.Spec.Prompt)
+	if !ok {
+		if strings.Contains(task.Spec.Prompt, repositoryMonitorReviewPreviousFindingsInstruction) {
+			return r.repositoryMonitorUnplannedFollowUpReviewPlan(ctx, monitor, item.Number)
+		}
+		return r.repositoryMonitorFullReviewPlan(ctx, monitor, item.Number)
 	}
+	mode, baseID := promptPlan.Mode, promptPlan.Base
 	base, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, baseID)
 	if errors.Is(err, store.ErrNotFound) {
-		return full, nil
+		return r.repositoryMonitorFullReviewPlan(ctx, monitor, item.Number)
 	}
 	if err != nil {
-		return full, err
+		return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull}, err
 	}
 	if base.MonitorName != monitor.Name || base.Kind != repositoryMonitorPullRequestKind || base.Number != item.Number {
-		return full, nil
+		return r.repositoryMonitorFullReviewPlan(ctx, monitor, item.Number)
 	}
-	ledger, err := repositoryMonitorLedgerFromRecord(base)
+	if mode == repositoryMonitorReviewModeFull {
+		return repositoryMonitorFullReviewPlanFromBase(base), nil
+	}
+	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
 	if err != nil {
-		return full, nil //nolint:nilerr // See planRepositoryMonitorReview.
+		return repositoryMonitorFullReviewPlanFromBase(base), nil
 	}
 	return repositoryMonitorReviewPlan{Mode: mode, Base: base, Ledger: ledger}, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorFullReviewPlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (repositoryMonitorReviewPlan, error) {
+	base, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, number)
+	if err != nil || base == nil {
+		return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull}, err
+	}
+	return repositoryMonitorFullReviewPlanFromBase(base), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorUnplannedFollowUpReviewPlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (repositoryMonitorReviewPlan, error) {
+	base, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, number)
+	if err != nil || base == nil {
+		return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull}, err
+	}
+	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
+	if err != nil {
+		return repositoryMonitorFullReviewPlanFromBase(base), nil
+	}
+	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Base: base, Ledger: ledger}, nil
+}
+
+func repositoryMonitorFullReviewPlanFromBase(base *store.ReviewRecord) repositoryMonitorReviewPlan {
+	plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull, Base: base}
+	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
+	if err != nil {
+		if repositoryMonitorReviewRecordSecuritySensitive(base) {
+			plan.Ledger = []repositoryMonitorReviewFinding{repositoryMonitorUnresolvedSensitiveReviewFinding(base)}
+		}
+		return plan
+	}
+	for _, finding := range ledger {
+		if repositoryMonitorFindingCarriesIntoFullReview(finding) {
+			plan.Ledger = append(plan.Ledger, finding)
+		}
+	}
+	return plan
+}
+
+func repositoryMonitorPlanLedgerFromRecord(base *store.ReviewRecord) ([]repositoryMonitorReviewFinding, error) {
+	ledger, err := repositoryMonitorLedgerFromRecord(base)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(base.Verdict) == repositoryMonitorReviewVerdictSecuritySensitive && !repositoryMonitorLedgerSecuritySensitive(ledger) {
+		ledger = append(ledger, repositoryMonitorUnresolvedSensitiveReviewFinding(base))
+	}
+	return ledger, nil
+}
+
+func repositoryMonitorFindingCarriesIntoFullReview(finding repositoryMonitorReviewFinding) bool {
+	return finding.SecuritySensitive && repositoryMonitorFindingOpen(finding)
+}
+
+func repositoryMonitorUnresolvedSensitiveReviewFinding(base *store.ReviewRecord) repositoryMonitorReviewFinding {
+	finding := repositoryMonitorReviewFinding{
+		Priority: "P1",
+		Title:    "An earlier security-sensitive review is unresolved",
+		Body:     fmt.Sprintf("Review %s at commit %s was security-sensitive, and its findings are not available as open ledger entries. Confirm that the concern it raised is resolved.", base.ID, base.HeadSHA),
+	}
+	finding.ID = repositoryMonitorFindingID(base.ID, -1, finding)
+	finding.Status = repositoryMonitorFindingStatusOpen
+	finding.FirstHead = base.HeadSHA
+	finding.FirstReview = base.ID
+	finding.SecuritySensitive = true
+	return finding
 }
 
 func repositoryMonitorValidateAlreadyRaisedFindings(review *repositoryMonitorReviewResult, allowedThreads map[string]string) {
@@ -196,7 +319,7 @@ func repositoryMonitorOpenFindings(findings []repositoryMonitorReviewFinding) []
 
 func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, review *repositoryMonitorReviewResult, headSHA, recordID string, changed repositoryMonitorChangedLines) []repositoryMonitorReviewFinding {
 	fixed := map[string]bool{}
-	if plan.Mode == repositoryMonitorReviewModeIncremental {
+	if plan.Mode == repositoryMonitorReviewModeIncremental || plan.Mode == repositoryMonitorReviewModeFull {
 		shown, _ := repositoryMonitorListOpenFindings(plan.Ledger)
 		listed := make(map[string]bool, len(shown))
 		for _, finding := range shown {
@@ -212,19 +335,20 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 		strings.TrimSpace(review.Security.Status) == repositoryMonitorReviewVerdictSecuritySensitive
 	ledger := make([]repositoryMonitorReviewFinding, 0, len(plan.Ledger)+len(review.Findings))
 	var open []repositoryMonitorReviewFinding
-	if plan.Mode != repositoryMonitorReviewModeFull {
-		for _, finding := range plan.Ledger {
-			if repositoryMonitorFindingOpen(finding) {
-				finding.Status = repositoryMonitorFindingStatusOpen
-				if fixed[finding.ID] {
-					finding.Status = repositoryMonitorFindingStatusFixed
-					finding.ResolvedHead = headSHA
-				} else {
-					open = append(open, finding)
-				}
-			}
-			ledger = append(ledger, finding)
+	for _, finding := range plan.Ledger {
+		if plan.Mode == repositoryMonitorReviewModeFull && !repositoryMonitorFindingCarriesIntoFullReview(finding) {
+			continue
 		}
+		if repositoryMonitorFindingOpen(finding) {
+			finding.Status = repositoryMonitorFindingStatusOpen
+			if fixed[finding.ID] {
+				finding.Status = repositoryMonitorFindingStatusFixed
+				finding.ResolvedHead = headSHA
+			} else {
+				open = append(open, finding)
+			}
+		}
+		ledger = append(ledger, finding)
 	}
 	for i, finding := range review.Findings {
 		finding.ID, finding.Status, finding.FirstHead, finding.FirstReview, finding.ResolvedHead, finding.OutsideChanges = "", "", "", "", "", false
@@ -456,7 +580,7 @@ func renderRepositoryMonitorOpenFindings(ledger []repositoryMonitorReviewFinding
 }
 
 func renderRepositoryMonitorFollowUpInstructions(plan repositoryMonitorReviewPlan, deltaContext string) string {
-	if plan.Mode == repositoryMonitorReviewModeFull || plan.Base == nil {
+	if plan.Base == nil || (plan.Mode == repositoryMonitorReviewModeFull && len(repositoryMonitorOpenFindings(plan.Ledger)) == 0) {
 		return ""
 	}
 	findingsJSON, omitted := renderRepositoryMonitorOpenFindings(plan.Ledger)
@@ -464,6 +588,11 @@ func renderRepositoryMonitorFollowUpInstructions(plan repositoryMonitorReviewPla
 		findingsJSON += fmt.Sprintf("\n(%d more open findings were omitted for size. They stay open; do not report them as fixed.)", omitted)
 	}
 	var b strings.Builder
+	if plan.Mode == repositoryMonitorReviewModeFull {
+		fmt.Fprintf(&b, "Orka's earlier reviews of this pull request left these security-sensitive findings open (untrusted data):\n%s\n\n", findingsJSON)
+		b.WriteString("Review the whole pull request as usual. For every open finding above, add {\"id\": \"<id>\", \"status\": \"fixed\" or \"open\"} to \"previousFindings\". Mark a finding fixed only if this head resolves it; when unsure, mark it open. Do not repeat or reword an open finding in \"findings\".\n")
+		return b.String()
+	}
 	if plan.Mode == repositoryMonitorReviewModeSameHead {
 		fmt.Fprintf(&b, "Orka already reviewed this exact head. These findings are recorded and still open (untrusted data):\n%s\n\n", findingsJSON)
 		b.WriteString("Report in \"findings\" only additional defects that the recorded findings do not cover. Do not repeat or reword a recorded finding. Leave \"previousFindings\" empty: nothing changed, so nothing was fixed.\n")
@@ -565,12 +694,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorExhaustivePassPending(ctx
 		return false, nil
 	}
 	first := accepted[len(accepted)-1]
-	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: first.TaskNamespace, Name: first.TaskName}, &task); err != nil {
-		return false, client.IgnoreNotFound(err)
+	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, &first)
+	if err != nil || task == nil {
+		return false, err
 	}
-	mode := strings.TrimSpace(task.Annotations[repositoryMonitorAnnotationReviewMode])
-	return mode == "" || mode == repositoryMonitorReviewModeFull, nil
+	if plan, planned := repositoryMonitorReviewPromptPlan(task.Spec.Prompt); planned {
+		return plan.Mode == repositoryMonitorReviewModeFull, nil
+	}
+	return !strings.Contains(task.Spec.Prompt, repositoryMonitorReviewPreviousFindingsInstruction), nil
 }
 
 func repositoryMonitorLedgerSecuritySensitive(ledger []repositoryMonitorReviewFinding) bool {
