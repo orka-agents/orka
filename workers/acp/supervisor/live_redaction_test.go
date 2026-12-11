@@ -918,6 +918,18 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 			chunks: []string{"password := \"first\" +\n", `"PRIVATE_CONCAT_CANARY";`},
 			canary: "PRIVATE_CONCAT_CANARY",
 		},
+		"concatNewlineBeforePlus": {
+			chunks: []string{"const password = \"head\"\n", `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatBlockComment": {
+			chunks: []string{`password := "" + /* annotation */ `, `"PRIVATE_CONCAT_CANARY"`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitBlockComment": {
+			chunks: []string{`password := "" + /* ann`, `otation */ "PRIVATE_CONCAT_CANARY"`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
 		"concatMulti": {
 			chunks: []string{`password := "a" `, `+ "b" `, `+ "PRIVATE_CONCAT_CANARY";`},
 			canary: "PRIVATE_CONCAT_CANARY",

@@ -1122,155 +1122,231 @@ func extendConcatenatedQuotedSpanAfterLeaf(leaves []string, runStart, idx, end i
 		return idx, idx + 1
 	}
 	prefix := strings.Join(leaves[runStart:idx+1], "")
-	head, ok := closedNonShellQuotedAssignmentHeadAtEnd(prefix)
+	head, valEnd, ok := closedNonShellQuotedAssignmentAtEnd(prefix)
 	if !ok {
-		head, ok = closedNonShellQuotedAssignmentHeadAtEnd(leaves[idx])
+		head, valEnd, ok = closedNonShellQuotedAssignmentAtEnd(leaves[idx])
 		if !ok {
 			return idx, idx + 1
 		}
 		runStart = idx
+		prefix = leaves[idx]
 	}
-	if hasPendingConcatBackslashAtEnd(leaves[idx]) {
-		nextCur, nextOffset, consumed := consumeConcatenatedQuotedLeaf(leaves, idx, len(leaves[idx])-1, end, isGoRawBacktickHead(head), stopMask)
-		if !consumed {
-			return idx, idx + 1
-		}
-		spanEnd := nextCur + 1
-		if nextOffset < len(leaves[nextCur]) {
-			if more := extendConcatenatedQuotedTailFromOffset(leaves, nextCur, nextOffset, end, isGoRawBacktickHead(head), stopMask); more > spanEnd {
-				return runStart, more
-			}
-			return runStart, spanEnd
-		}
-		if more := extendConcatenatedQuotedTailLeaves(leaves, nextCur, end, isGoRawBacktickHead(head), false, stopMask); more > spanEnd {
-			return runStart, more
-		}
-		return runStart, spanEnd
-	}
-	spanEnd := extendConcatenatedQuotedTailLeaves(leaves, idx, end, isGoRawBacktickHead(head), hasPendingConcatPlusAtEnd(leaves[idx]), stopMask)
+	tailStart := max(len(leaves[idx])-(len(prefix)-valEnd), 0)
+	spanEnd := extendConcatenatedQuotedTailFromOffset(leaves, idx, tailStart, end, isGoRawBacktickHead(head), stopMask)
 	if spanEnd <= idx+1 {
 		return idx, idx + 1
 	}
 	return runStart, spanEnd
 }
 
-func hasPendingConcatBackslashAtEnd(text string) bool {
-	if !strings.HasSuffix(text, `\`) {
-		return false
-	}
-	withoutBS := strings.TrimRight(text[:len(text)-1], " \t\r\n")
-	return strings.HasSuffix(withoutBS, "+") && !strings.HasSuffix(withoutBS, "++")
-}
-
-func closedNonShellQuotedAssignmentHeadAtEnd(text string) (string, bool) {
-	trimmed := strings.TrimRight(text, " \t\r\n")
-	if strings.HasSuffix(trimmed, `\`) {
-		withoutBS := strings.TrimRight(trimmed[:len(trimmed)-1], " \t\r\n")
-		if strings.HasSuffix(withoutBS, "+") && !strings.HasSuffix(withoutBS, "++") {
-			trimmed = strings.TrimRight(withoutBS[:len(withoutBS)-1], " \t")
-		} else {
-			trimmed = strings.TrimRight(text, " \t")
-		}
-	} else if strings.HasSuffix(trimmed, "+") && !strings.HasSuffix(trimmed, "++") {
-		trimmed = strings.TrimRight(trimmed[:len(trimmed)-1], " \t")
-	} else {
-		trimmed = strings.TrimRight(text, " \t")
-	}
-	if trimmed == "" {
-		return "", false
-	}
-	lastChar := trimmed[len(trimmed)-1]
-	if lastChar != '"' && lastChar != '\'' && lastChar != '`' {
-		return "", false
-	}
+func closedNonShellQuotedAssignmentAtEnd(text string) (string, int, bool) {
 	var parity lineQuoteParity
 	pos := 0
-	for pos < len(trimmed) {
-		loc := sensitiveAssignmentHeadRe.FindStringIndex(trimmed[pos:])
+	for pos < len(text) {
+		loc := sensitiveAssignmentHeadRe.FindStringIndex(text[pos:])
 		if loc == nil {
-			return "", false
+			return "", 0, false
 		}
 		matchStart := pos + loc[0]
-		valStart, skip := normalizeArrowAssignment(trimmed, matchStart, pos+loc[1])
+		valStart, skip := normalizeArrowAssignment(text, matchStart, pos+loc[1])
 		if skip {
 			pos = valStart
 			continue
 		}
-		head := trimmed[matchStart:valStart]
-		valLen := scanSensitiveAssignmentValue(trimmed, matchStart, valStart, head, &parity)
+		head := text[matchStart:valStart]
+		valLen := scanSensitiveAssignmentValue(text, matchStart, valStart, head, &parity)
 		if valLen == 0 {
 			pos = valStart
 			continue
 		}
-		if valStart+valLen == len(trimmed) && !isShellAssignmentContext(trimmed, matchStart, head) {
-			first := trimmed[valStart]
-			if first == '"' || first == '\'' || first == '`' || strings.HasPrefix(trimmed[valStart:], `\"`) || strings.HasPrefix(trimmed[valStart:], `\'`) {
-				return head, true
+		valEnd := valStart + valLen
+		if !isShellAssignmentContext(text, matchStart, head) {
+			first := text[valStart]
+			if first == '"' || first == '\'' || first == '`' || strings.HasPrefix(text[valStart:], `\"`) || strings.HasPrefix(text[valStart:], `\'`) {
+				if isValidConcatTailRemainder(text[valEnd:]) {
+					return head, valEnd, true
+				}
 			}
 		}
-		pos = valStart + valLen
+		pos = valEnd
 	}
-	return "", false
+	return "", 0, false
 }
 
-func hasPendingConcatPlusAtEnd(text string) bool {
-	trimmed := strings.TrimRight(text, " \t\r\n")
-	return strings.HasSuffix(trimmed, "+") && !strings.HasSuffix(trimmed, "++")
+func isValidConcatTailRemainder(rem string) bool {
+	if rem == "" {
+		return true
+	}
+	i, closed := skipConcatTriviaOrOpenComment(rem, 0)
+	if !closed {
+		return true
+	}
+	if i == len(rem) {
+		return true
+	}
+	if rem[i] != '+' || (i+1 < len(rem) && (rem[i+1] == '+' || rem[i+1] == '=')) {
+		return false
+	}
+	i, closed = skipConcatTriviaOrOpenComment(rem, i+1)
+	if !closed || i == len(rem) {
+		return true
+	}
+	return rem[i:] == `\`
+}
+
+func skipConcatTriviaOrOpenComment(s string, i int) (int, bool) {
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			i++
+			continue
+		}
+		if c == '/' {
+			if i+1 == len(s) {
+				return i, false
+			}
+			if s[i+1] == '/' {
+				i += 2
+				for i < len(s) && s[i] != '\n' && s[i] != '\r' {
+					i++
+				}
+				if i == len(s) {
+					return i, false
+				}
+				continue
+			}
+			if s[i+1] == '*' {
+				endIdx := strings.Index(s[i+2:], "*/")
+				if endIdx < 0 {
+					return i, false
+				}
+				i += 2 + endIdx + 2
+				continue
+			}
+		}
+		break
+	}
+	return i, true
 }
 
 func extendConcatenatedQuotedTailLeaves(leaves []string, idx, end int, goRaw, havePlus bool, stopMask map[int]bool) int {
-	spanEnd := idx + 1
-	cur := spanEnd
-	wantPlus := !havePlus
+	return extendConcatenatedQuotedLeavesFrom(leaves, idx+1, 0, idx+1, end, goRaw, !havePlus, stopMask)
+}
+
+func extendConcatenatedQuotedTailFromOffset(leaves []string, idx, offset, end int, goRaw bool, stopMask map[int]bool) int {
+	return extendConcatenatedQuotedLeavesFrom(leaves, idx, offset, idx+1, end, goRaw, true, stopMask)
+}
+
+func extendConcatenatedQuotedLeavesFrom(leaves []string, cur, i, spanEnd, end int, goRaw, wantPlus bool, stopMask map[int]bool) int {
 	for cur < end && !stopMask[cur] {
-		leaf := leaves[cur]
-		if leaf == "" {
-			cur++
-			continue
+		var ok bool
+		cur, i, ok = skipConcatTriviaAcrossLeaves(leaves, cur, i, end, stopMask)
+		if !ok || cur >= end || stopMask[cur] {
+			return spanEnd
 		}
-		i := 0
-		for cur < end && !stopMask[cur] {
-			leaf = leaves[cur]
-			if wantPlus {
-				for i < len(leaf) && (leaf[i] == ' ' || leaf[i] == '\t') {
-					i++
-				}
-				if i == len(leaf) {
-					cur++
-					i = 0
-					continue
-				}
-				if leaf[i] != '+' || (i+1 < len(leaf) && (leaf[i+1] == '+' || leaf[i+1] == '=')) {
-					return spanEnd
-				}
-				i++
-				wantPlus = false
-				continue
-			}
-			for i < len(leaf) && (leaf[i] == ' ' || leaf[i] == '\t' || leaf[i] == '\r' || leaf[i] == '\n') {
-				i++
-			}
-			if i == len(leaf) {
-				cur++
-				i = 0
-				continue
-			}
-			nextCur, nextOffset, ok := consumeConcatenatedQuotedLeaf(leaves, cur, i, end, goRaw, stopMask)
-			if !ok {
+		leaf := leaves[cur]
+		if wantPlus {
+			if leaf[i] != '+' || isDoublePlusOrAssignAcrossLeaves(leaves, cur, i, end, stopMask) {
 				return spanEnd
 			}
-			spanEnd = nextCur + 1
-			if nextOffset >= len(leaves[nextCur]) {
-				cur = nextCur + 1
+			i++
+			if i >= len(leaf) {
+				cur++
 				i = 0
-			} else {
-				cur = nextCur
-				i = nextOffset
 			}
-			wantPlus = true
+			wantPlus = false
+			continue
 		}
+		nextCur, nextOffset, consumed := consumeConcatenatedQuotedLeaf(leaves, cur, i, end, goRaw, stopMask)
+		if !consumed {
+			return spanEnd
+		}
+		spanEnd = nextCur + 1
+		if nextOffset >= len(leaves[nextCur]) {
+			cur = nextCur + 1
+			i = 0
+		} else {
+			cur = nextCur
+			i = nextOffset
+		}
+		wantPlus = true
 	}
 	return spanEnd
+}
+
+func isDoublePlusOrAssignAcrossLeaves(leaves []string, cur, i, end int, stopMask map[int]bool) bool {
+	nextCur, nextI := cur, i+1
+	for nextCur < end && !stopMask[nextCur] && nextI >= len(leaves[nextCur]) {
+		nextCur++
+		nextI = 0
+	}
+	if nextCur >= end || stopMask[nextCur] {
+		return false
+	}
+	c := leaves[nextCur][nextI]
+	return c == '+' || c == '='
+}
+
+func skipConcatTriviaAcrossLeaves(leaves []string, cur, i, end int, stopMask map[int]bool) (int, int, bool) {
+	const (
+		triviaNone = iota
+		triviaPendingSlash
+		triviaLineComment
+		triviaBlockComment
+		triviaBlockStar
+	)
+	mode := triviaNone
+	for cur < end && !stopMask[cur] {
+		leaf := leaves[cur]
+		for i < len(leaf) {
+			c := leaf[i]
+			switch mode {
+			case triviaNone:
+				if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+					i++
+					continue
+				}
+				if c == '/' {
+					mode = triviaPendingSlash
+					i++
+					continue
+				}
+				return cur, i, true
+			case triviaPendingSlash:
+				if c == '/' {
+					mode = triviaLineComment
+					i++
+					continue
+				}
+				if c == '*' {
+					mode = triviaBlockComment
+					i++
+					continue
+				}
+				return cur, i, false
+			case triviaLineComment:
+				if c == '\n' || c == '\r' {
+					mode = triviaNone
+				}
+				i++
+			case triviaBlockComment:
+				if c == '*' {
+					mode = triviaBlockStar
+				}
+				i++
+			case triviaBlockStar:
+				if c == '/' {
+					mode = triviaNone
+				} else if c != '*' {
+					mode = triviaBlockComment
+				}
+				i++
+			}
+		}
+		cur++
+		i = 0
+	}
+	return cur, i, mode == triviaNone
 }
 
 func consumeConcatenatedQuotedLeaf(leaves []string, startIdx, offset, end int, goRaw bool, stopMask map[int]bool) (int, int, bool) {
@@ -1588,7 +1664,7 @@ func extendNonShellQuoteConcatAfterClose(leaves []string, spanEnd, closeOffset, 
 		return spanEnd
 	}
 	if spanEnd < end && !stopMask[spanEnd] {
-		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, goRaw, hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
+		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, goRaw, false, stopMask); concatEnd > spanEnd {
 			return concatEnd
 		}
 	}
@@ -1918,40 +1994,9 @@ func extendAfterClosedBacktickLeaf(leaves []string, spanEnd, endInLeaf, end int,
 		}
 	}
 	if !shellCtx && spanEnd < end && !stopMask[spanEnd] {
-		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, goRaw, hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
+		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, goRaw, false, stopMask); concatEnd > spanEnd {
 			return concatEnd
 		}
-	}
-	return spanEnd
-}
-
-func extendConcatenatedQuotedTailFromOffset(leaves []string, idx, offset, end int, goRaw bool, stopMask map[int]bool) int {
-	tail := leaves[idx][offset:]
-	trimmed := strings.TrimLeft(tail, " \t")
-	if trimmed == "" {
-		return extendConcatenatedQuotedTailLeaves(leaves, idx, end, goRaw, false, stopMask)
-	}
-	if trimmed[0] != '+' || (len(trimmed) > 1 && (trimmed[1] == '+' || trimmed[1] == '=')) {
-		return idx + 1
-	}
-	afterPlus := strings.TrimLeft(trimmed[1:], " \t\r\n")
-	if afterPlus == "" {
-		return extendConcatenatedQuotedTailLeaves(leaves, idx, end, goRaw, true, stopMask)
-	}
-	startOffset := len(leaves[idx]) - len(afterPlus)
-	nextCur, nextOffset, ok := consumeConcatenatedQuotedLeaf(leaves, idx, startOffset, end, goRaw, stopMask)
-	if !ok {
-		return idx + 1
-	}
-	spanEnd := nextCur + 1
-	if nextOffset < len(leaves[nextCur]) {
-		if more := extendConcatenatedQuotedTailFromOffset(leaves, nextCur, nextOffset, end, goRaw, stopMask); more > spanEnd {
-			return more
-		}
-		return spanEnd
-	}
-	if more := extendConcatenatedQuotedTailLeaves(leaves, nextCur, end, goRaw, false, stopMask); more > spanEnd {
-		return more
 	}
 	return spanEnd
 }
@@ -2043,7 +2088,7 @@ func extendAfterClosedEscapedQuote(leaves []string, spanEnd, endInLeaf, end int,
 		}
 	}
 	if spanEnd < end && !stopMask[spanEnd] {
-		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, false, hasPendingConcatPlusAtEnd(leaves[spanEnd-1]), stopMask); concatEnd > spanEnd {
+		if concatEnd := extendConcatenatedQuotedTailLeaves(leaves, spanEnd-1, end, false, false, stopMask); concatEnd > spanEnd {
 			return concatEnd
 		}
 	}

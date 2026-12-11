@@ -456,18 +456,12 @@ func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, 
 	goRaw := isGoRawBacktickHead(head)
 	cur := end
 	for cur < len(rest) {
-		i := cur
-		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
-			i++
-		}
-		if i >= len(rest) || rest[i] != '+' || (i+1 < len(rest) && (rest[i+1] == '+' || rest[i+1] == '=')) {
+		i, ok := skipConcatTrivia(rest, cur)
+		if !ok || i >= len(rest) || rest[i] != '+' || (i+1 < len(rest) && (rest[i+1] == '+' || rest[i+1] == '=')) {
 			break
 		}
-		i++
-		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\r' || rest[i] == '\n') {
-			i++
-		}
-		if i >= len(rest) {
+		i, ok = skipConcatTrivia(rest, i+1)
+		if !ok || i >= len(rest) {
 			break
 		}
 		if strings.HasPrefix(rest[i:], `\"`) || strings.HasPrefix(rest[i:], `\'`) {
@@ -500,6 +494,35 @@ func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, 
 		}
 	}
 	return cur
+}
+
+func skipConcatTrivia(s string, i int) (int, bool) {
+	for i < len(s) {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			i++
+			continue
+		}
+		if c == '/' && i+1 < len(s) {
+			if s[i+1] == '/' {
+				i += 2
+				for i < len(s) && s[i] != '\n' && s[i] != '\r' {
+					i++
+				}
+				continue
+			}
+			if s[i+1] == '*' {
+				endIdx := strings.Index(s[i+2:], "*/")
+				if endIdx < 0 {
+					return i, false
+				}
+				i += 2 + endIdx + 2
+				continue
+			}
+		}
+		break
+	}
+	return i, true
 }
 
 func isShellAssignmentContext(s string, matchStart int, head string) bool {

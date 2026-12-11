@@ -260,6 +260,11 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`password := "" + "correct-horse-battery"`:                                                                               `password := "[REDACTED]"`,
 		`password := "first" + "correct-horse-battery"; note := "public"`:                                                        `password := "[REDACTED]"; note := "public"`,
 		"password := \"first\" +\n\"correct-horse-battery\"; note := \"public\"":                                                 "password := \"[REDACTED]\"; note := \"public\"",
+		"const password = \"head\"\n+ \"PRIVATE_CONCAT_CANARY\";":                                                                "const password = \"[REDACTED]\";",
+		`{"js":"const password = \"head\"\n+ \"PRIVATE_CONCAT_CANARY\";"}`:                                                       `{"js":"const password = \"[REDACTED]\";"}`,
+		`password := "" + /* annotation */ "violet-meadow-copper-kettle"`:                                                        `password := "[REDACTED]"`,
+		`{"go":"password := \"\" + /* annotation */ \"violet-meadow-copper-kettle\""}`:                                           `{"go":"password := \"[REDACTED]\""}`,
+		"const password = \"head\" /* c1 */ + // c2\n\"PRIVATE_CONCAT_CANARY\"; note = \"ok\";":                                  "const password = \"[REDACTED]\"; note = \"ok\";",
 		`const password = "" + 'correct-horse-battery' + "tail";`:                                                                `const password = "[REDACTED]";`,
 		`const token = \"prefix\" + \"PRIVATE_CONCAT_CANARY\";`:                                                                  `const token = \"[REDACTED]\";`,
 		`const token = \'prefix\' + \'PRIVATE_CONCAT_CANARY\';`:                                                                  `const token = \'[REDACTED]\';`,
@@ -1253,6 +1258,10 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		"splitHeadQuotePlus":   {`password := `, `"a`, `b"`, ` + "PRIVATE_ESC_CONCAT";`},
 		"splitHeadQuoteSamePl": {`password := `, `"a`, `b" + `, `"PRIVATE_ESC_CONCAT";`},
 		"splitSingleThenPlus":  {`const password = 'a`, `b'`, ` + 'PRIVATE_ESC_CONCAT';`},
+		"splitNewlineBeforePl": {"const password = \"head\"\n", `+ "PRIVATE_ESC_CONCAT";`},
+		"splitCommentAfterPl":  {`password := "" + /* ann`, `otation */ "PRIVATE_ESC_CONCAT"`},
+		"splitCommentBeforePl": {`const password = "head" /* c`, ` */ + "PRIVATE_ESC_CONCAT";`},
+		"splitLineCommentPl":   {"const password = \"head\" // note\n", `+ "PRIVATE_ESC_CONCAT";`},
 	}
 	for name, parts := range splitEscapedConcatCases {
 		raw, err := json.Marshal(parts)
