@@ -222,6 +222,28 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		`{"js":"const password = ` + "`${(() => {let using; for (using of /[}}`]/.source) {} })()}PRIVATE_USING_CANARY`;" + `"}`:                          `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
 		`{"js":"const password = ` + "`${(async () => {for (await using x of /[}}`]/.source) {} })()}PRIVATE_USING_CANARY`;" + `"}`:                       `{"js":"const password = ` + "`[REDACTED]`;" + `"}`,
 		"const password = `${(() => { return\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                         "const password = `[REDACTED]`;",
+		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
+		"const password = `${(() => { var x\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                                  "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                           "const password = [REDACTED]",
+		"const password = `${(() => { let x = [1, 2], y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                      "const password = [REDACTED]",
+		"const password = `${(() => { let x\n= 1 / /[}}`]/.source; return x; })()}SYNTHETIC_ASI_CANARY`;":                                                 "const password = `[REDACTED]`;",
+		"const password = `${(() => { let x\n([]), x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                                  "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n\"a\", x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                             "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n++x, x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                               "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n!x, x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                                "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                         "const password = [REDACTED]",
+		"const password = `${(() => { let x\n, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                             "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n.5, x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                                "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n/*c*/\"a\", x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                        "const password = [REDACTED]",
+		"const password = `${(() => { var let = 1, x = 2; let\nthis, x\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                "const password = [REDACTED]",
+		"const password = `${(() => { let x = 1\n!= 2, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                     "const password = [REDACTED]",
+		"const password = `${(() => { var let = 1, y = 2; let = 2, y\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                  "const password = [REDACTED]",
+		"const password = `${(() => { var let = 1, y = 2; let + 1, y\n/ /[}}`]/.source; return 0; })()}SYNTHETIC_LEAK`;":                                  "const password = [REDACTED]",
+		"const password = `${(() => { let [a] = [1], y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                       "const password = [REDACTED]",
+		"const password = `${(() => { let {a} = {a: 1}, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                    "const password = [REDACTED]",
+		`{"js":"const password = ` + "`${(() => { let x\\n/[}}`]/.test(\\\"x\\\"); return 0; })()}SYNTHETIC_ASI_CANARY`;" + `"}`:                          `{"js":"const password = [REDACTED]"}`,
+		`const password = "prefix\"; SYNTHETIC_CANARY; token="[0]; /"/.test("x");`:                                                                        `const password = "[REDACTED]"[0]; /"/.test("x");`,
+		`{"js":"const password = \"prefix\\\"; SYNTHETIC_CANARY; token=\"[0]; /\"/.test(\"x\");"}`:                                                        `{"js":"const password = \"[REDACTED]\"[0]; /\"/.test(\"x\");"}`,
 		"const password = `${(function* () { yield\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                   "const password = `[REDACTED]`;",
 		"const password = `${(() => { return /*\n*/ {} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                   "const password = `[REDACTED]`;",
 		"const password = `${(() => { return {}\n })()}PRIVATE_SUFFIX_CANARY`;":                                                                           "const password = `[REDACTED]`;",
@@ -891,6 +913,7 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 		"const password = `${class extends function() {} {} / /[}`]/.source}",
 		"const password = `${(() => {for (using x of /[}}`]/.source) {} })()}",
 		"const password = `${(() => { return\n{} /[}}`]/.test('x'); })()}",
+		"const password = `${(() => { let x\n/[}}`]/.test(\"x\"); return 0; })()}",
 	} {
 		if !HasOpenSensitiveAssignment(open) {
 			t.Fatalf("HasOpenSensitiveAssignment(%q) = false, want true", open)
@@ -1013,6 +1036,14 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 		"returnNewlineBlockSplit": {
 			parts:  []string{"const password = `${(() => { return\n{} /[}`", "`]/.test('x'); })()}PRIVATE_RET_ASI_SPLIT`;"},
 			canary: "PRIVATE_RET_ASI_SPLIT",
+		},
+		"letUninitASISplit": {
+			parts:  []string{"const password = `${(() => { let x\n/[}`", "`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_SPLIT`;"},
+			canary: "SYNTHETIC_ASI_SPLIT",
+		},
+		"quotedIndexAfterEscQuote": {
+			parts:  []string{`const password = "prefix\"; SYNTHETIC_IDX_CANARY; token="[0]; /"/.test("x");`},
+			canary: "SYNTHETIC_IDX_CANARY",
 		},
 	}
 	for name, tc := range splitJSRedactions {

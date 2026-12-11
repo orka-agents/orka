@@ -1085,6 +1085,10 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 		top.afterPropDot = false
 		top.identAtStmtStart = false
 		top.prevLabelColon = false
+		if top.atStmtStart && !top.canRegex && !isLineTerm {
+			s.unsupportedExpr = true
+			return
+		}
 		top.atStmtStart = false
 		if top.canRegex && !isLineTerm {
 			s.inRegex = true
@@ -1259,6 +1263,10 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 	}
 	if c == '*' {
 		s.inBlockComment = true
+		return true
+	}
+	if top.atStmtStart && !top.canRegex && c != '\r' && c != '\n' {
+		s.unsupportedExpr = true
 		return true
 	}
 	if top.canRegex && c != '\r' && c != '\n' {
@@ -1827,7 +1835,7 @@ func looksLikeEmptyFollowingQuote(restAfterQuote string) bool {
 		return true
 	}
 	switch trimmed[0] {
-	case ';', ',', ')', ']', '}', '+', '|', '&', '?', ':', '=', '!', '#', '.', '\r', '\n':
+	case ';', ',', ')', '[', ']', '}', '+', '|', '&', '?', ':', '=', '!', '#', '.', '\r', '\n':
 		return true
 	default:
 		return false
