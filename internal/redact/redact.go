@@ -48,11 +48,11 @@ func SensitiveText(s string) string {
 	if len(trimmed) >= 2 {
 		switch trimmed[0] {
 		case '{', '[':
-			if doc, ok := JSONDocument(s, sensitiveTextPlain); ok {
+			if doc, ok := JSONDocument(s, SensitiveText); ok {
 				return doc
 			}
 		case '"':
-			if scalar, ok := JSONStringScalar(s, sensitiveTextPlain); ok {
+			if scalar, ok := JSONStringScalar(s, SensitiveText); ok {
 				return scalar
 			}
 		}

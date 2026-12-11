@@ -467,7 +467,7 @@ func isJSONSensitiveHeaderKey(key string) bool {
 	trimmed := strings.TrimSpace(key)
 	trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, ":"))
 	switch strings.ToLower(trimmed) {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "txn-token", "transaction-token":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "txn-token", "transaction-token", "accountkey", "sharedaccesskey", "sharedaccesssignature":
 		return true
 	}
 	if isJSONURLOrHeaderKey(key) {
@@ -483,7 +483,7 @@ func isJSONEmptyOrNull(value []byte) bool {
 
 var (
 	jsonSensitiveFieldNameRe    = regexp.MustCompile(`(?i)^` + sensitiveName + `$`)
-	jsonDecoratedSensitiveKeyRe = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?)$`)
+	jsonDecoratedSensitiveKeyRe = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[-_.\s]+)*(?:(?:proxy[-_]?)?authorization(?:[-_]?(?:header|headers|value|values|token|tokens|key|keys|secret|secrets|credential|credentials|data|payload))?|(?:set[-_]?)?cookies?(?:[-_]?(?:jar|jars|header|headers|value|values|store|string|data|payload|list|map))?|(?:txn|transaction)[-_]?tokens?(?:[-_]?(?:header|headers|value|values|string|data|payload))?|account[-_]?key|shared[-_]?access[-_]?(?:key|signature))$`)
 	jsonContextualKeyHintRe     = regexp.MustCompile(`(?i)(?:api[-_]?key|token|secret|password|passwd|pwd|credential|private[-_]?key|authorization|cookie|accountkey|sharedaccesskey|sharedaccesssignature)`)
 )
 

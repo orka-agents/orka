@@ -1189,3 +1189,20 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 		t.Fatalf("SensitiveText(manyProseBackticks) failed to redact quoted prose with many backticks linearly")
 	}
 }
+
+func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
+	nestedJSONCases := map[string]string{
+		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}"}`:                       `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}"}`,
+		`{"embedded":"{\"cookieJar\":\"arbitrary-secret\"}","status":"ok"}`:         `{"embedded":"{\"cookieJar\":\"[REDACTED]\"}","status":"ok"}`,
+		`"{\"cookieJar\":\"arbitrary-secret\"}"`:                                    `"{\"cookieJar\":\"[REDACTED]\"}"`,
+		`{"AccountKey":"arbitrary-secret","SharedAccessKey":"sak-secret","keep":1}`: `{"AccountKey":"[REDACTED]","SharedAccessKey":"[REDACTED]","keep":1}`,
+		`{"SharedAccessSignature":"sas-secret","azure_account_key":"ak-secret"}`:    `{"SharedAccessSignature":"[REDACTED]","azure_account_key":"[REDACTED]"}`,
+		`{"embedded":"{\"AccountKey\":\"nested-account-secret\"}"}`:                 `{"embedded":"{\"AccountKey\":\"[REDACTED]\"}"}`,
+		`{"AccountKey":"","SharedAccessKey":null}`:                                  `{"AccountKey":"","SharedAccessKey":null}`,
+	}
+	for input, want := range nestedJSONCases {
+		if got := SensitiveText(input); got != want || SensitiveText(got) != got {
+			t.Fatalf("SensitiveText(%s) = %s, want %s", input, got, want)
+		}
+	}
+}
