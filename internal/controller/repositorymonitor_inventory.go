@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -616,33 +617,43 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
 		return "", false, err
 	}
-	if strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) != "" {
-		binding, bindingErr := tools.RepositoryValidationReviewBindingEvent(task, monitor)
-		if bindingErr != nil {
-			return "", false, bindingErr
-		}
-		if bindingErr := tools.EnsureRepositoryValidationReviewBinding(ctx, r.Store, binding); bindingErr != nil {
-			return "", false, bindingErr
-		}
-	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorPullRequestKind, pr.Number)
 	if err != nil {
 		return "", false, err
 	}
+	reader := uncachedReader(r.APIReader, r.Client)
+	taskKey := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	adopt := func(existing *corev1alpha1.Task) (string, bool, error) {
+		if requestKey != "" {
+			repositoryMonitorNoteTaskCreatedAt(createdAt, existing)
+			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing)
+		}
+		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan); err != nil {
+			return "", false, err
+		}
+		if err := r.validateRepositoryMonitorReviewTaskSettings(ctx, monitor, existing); err != nil {
+			return "", false, err
+		}
+		return taskName, false, r.retainMonitorUsageTask(ctx, existing, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+	}
+	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
+		var existing corev1alpha1.Task
+		if err := reader.Get(ctx, taskKey, &existing); err == nil {
+			return adopt(&existing)
+		} else if !apierrors.IsNotFound(err) {
+			return "", false, err
+		}
+		if err := tools.FreezeRepositoryValidationReviewBinding(ctx, r.Store, task, monitor); err != nil {
+			return "", false, err
+		}
+	}
 	if err := r.Create(ctx, task); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			var existing corev1alpha1.Task
-			if getErr := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &existing); getErr != nil {
+			if getErr := reader.Get(ctx, taskKey, &existing); getErr != nil {
 				return "", false, getErr
 			}
-			if requestKey != "" {
-				repositoryMonitorNoteTaskCreatedAt(createdAt, &existing)
-				return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, &existing)
-			}
-			if bindingErr := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, task, monitor, run, owner, repository, pr, plan); bindingErr != nil {
-				return "", false, bindingErr
-			}
-			return taskName, false, r.retainMonitorUsageTask(ctx, &existing, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+			return adopt(&existing)
 		}
 		return "", false, err
 	}
@@ -667,11 +678,21 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTas
 	if err := validateRepositoryMonitorReviewTaskRunBinding(task, monitor, &store.MonitorRun{ID: originalRunID}, repository, pr); err != nil {
 		return err
 	}
+	if err := r.validateRepositoryMonitorReviewTaskSettings(ctx, monitor, task); err != nil {
+		return err
+	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, repository, repositoryMonitorPullRequestKind, pr.Number)
 	if err != nil {
 		return err
 	}
 	return r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+}
+
+func (r *RepositoryMonitorReconciler) validateRepositoryMonitorReviewTaskSettings(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) error {
+	if task.Annotations[labels.AnnotationRepositoryValidationImage] == "" {
+		return nil
+	}
+	return tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, task, monitor)
 }
 
 func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) error {
@@ -688,7 +709,11 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	if !reflect.DeepEqual(existing.Labels, expected.Labels) {
 		return fmt.Errorf("existing review task %s/%s labels do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
-	if !reflect.DeepEqual(existing.Annotations, expected.Annotations) {
+	existingAnnotations := maps.Clone(existing.Annotations)
+	expectedAnnotations := maps.Clone(expected.Annotations)
+	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
+	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
+	if !maps.Equal(existingAnnotations, expectedAnnotations) {
 		return fmt.Errorf("existing review task %s/%s annotations do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
 	if !reflect.DeepEqual(existing.OwnerReferences, expected.OwnerReferences) {
@@ -1316,7 +1341,17 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 				marksFresh = retryState.exhausted
 			}
 		}
-		if !marksFresh || !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, &record) {
+		if !marksFresh {
+			continue
+		}
+		matches, err := r.repositoryMonitorReviewRecordMatchesFreshnessPolicy(ctx, monitor, &record)
+		if err != nil {
+			return false, err
+		}
+		if !matches {
+			if record.ValidationStatus == repositoryMonitorValidationStatusEnvFailed && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, &record) {
+				return false, nil
+			}
 			continue
 		}
 		if ttl == nil || ttl.Duration <= 0 {

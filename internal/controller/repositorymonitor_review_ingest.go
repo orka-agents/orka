@@ -407,6 +407,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			return result, false, fmt.Errorf("load repository validation command binding: %w", bindingErr)
 		}
 		if binding != nil {
+			if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
+				if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+					return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
+				}
+				result.Status = repositoryMonitorValidationStatusFailed
+				result.Evidence = "The review task no longer matches its stored binding."
+				return result, false, nil
+			}
 			if !binding.MatchesReview(reviewTask, monitor, result.Image, strings.TrimSpace(reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])) {
 				result.Status = repositoryMonitorValidationStatusFailed
 				result.Evidence = "The stored validation command binding does not match this review."
@@ -807,6 +815,16 @@ func repositoryMonitorReviewRecordMatchesValidationPolicy(monitor *corev1alpha1.
 	return record != nil && strings.TrimSpace(record.ValidationImage) == image
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordMatchesFreshnessPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
+		return false, nil
+	}
+	if record.ValidationStatus != repositoryMonitorValidationStatusEnvFailed {
+		return true, nil
+	}
+	return tools.RepositoryValidationReviewSettingsMatch(ctx, r.Store, monitor, record)
+}
+
 func repositoryMonitorReviewRecordAllowsAutomerge(monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) bool {
 	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
 		return false
@@ -1091,7 +1109,13 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecordToItem(c
 			}
 			marksFresh = !pending
 		}
-		if reason == "" && marksFresh && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
+		if reason == "" && marksFresh {
+			marksFresh, err = r.repositoryMonitorReviewRecordMatchesFreshnessPolicy(ctx, monitor, record)
+			if err != nil {
+				return err
+			}
+		}
+		if reason == "" && marksFresh {
 			item.LastReviewedHeadSHA = record.HeadSHA
 		} else {
 			item.LastReviewedHeadSHA = ""

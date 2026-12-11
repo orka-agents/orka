@@ -477,6 +477,43 @@ func TestRepositoryValidationReviewBindingVersionsRenderedTask(t *testing.T) {
 	}
 }
 
+func TestRepositoryValidationReviewBindingRejectsAlternativeSettings(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	ctx := context.Background()
+	bindingStore := newRunValidationBindingStore()
+	legacy, err := RepositoryValidationReviewBindingEvent(parent, monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	if err := FreezeRepositoryValidationReviewBinding(ctx, bindingStore, parent, monitor); err != nil {
+		t.Fatal(err)
+	}
+	monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: 30 * time.Minute}
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	alternative, err := RepositoryValidationReviewBindingEvent(parent, monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureRepositoryValidationReviewBinding(ctx, bindingStore, alternative); !IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("binding alternate settings = %v, want conflict", err)
+	}
+	alternative.ID = legacyRepositoryValidationReviewBindingEventID(parent.Namespace, parent.Name, alternative.MetadataJSON)
+	if err := bindingStore.CreateMonitorEvent(ctx, alternative); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateRepositoryValidationReviewBinding(ctx, bindingStore, parent, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("validating alternate settings with an old binding = %v, want conflict", err)
+	}
+	if err := bindingStore.CreateMonitorEvent(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	delete(parent.Annotations, labels.AnnotationRepositoryValidationSettings)
+	if err := ValidateRepositoryValidationReviewBinding(ctx, bindingStore, parent, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("validating removed settings with an old binding = %v, want conflict", err)
+	}
+}
+
 func TestValidRepositoryValidationImage(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	tests := []struct {

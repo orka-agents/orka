@@ -4722,6 +4722,80 @@ func TestRepositoryMonitorReviewTaskFreezesValidationSettings(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorReviewTaskReusesReservedSettingsAfterCreateFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	initial, err := tools.EncodeRepositoryValidationSettings(fixture.monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := fixture.create(t); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Annotations[labels.AnnotationRepositoryValidationSettings]; got != initial {
+		t.Fatalf("retry settings = %q, want reserved settings %q", got, initial)
+	}
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+type repositoryMonitorReviewCreateErrorClient struct {
+	crclient.Client
+	err error
+}
+
+func (client repositoryMonitorReviewCreateErrorClient) Create(context.Context, crclient.Object, ...crclient.CreateOption) error {
+	return client.err
+}
+
+func TestRepositoryMonitorReviewTaskAdoptsPreUpgradeBinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	delete(task.Annotations, labels.AnnotationRepositoryValidationSettings)
+	if err := fixture.reconciler.Update(ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	legacyStore := setupControllerSQLiteStore(t)
+	fixture.reconciler.Store = legacyStore
+	event, err := tools.RepositoryValidationReviewBindingEvent(&task, fixture.monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyStore.CreateMonitorEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt legacy = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
 func TestRepositoryValidationDefaultsMatchTaskResourceDefaults(t *testing.T) {
 	t.Parallel()
 	got := tools.DefaultRepositoryValidationSettings().Resources
