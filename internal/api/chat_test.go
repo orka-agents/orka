@@ -1819,6 +1819,15 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "fire-and-forget as review subject", msg: "Review fire-and-forget cancellation handling", want: false},
 		{name: "tests for background tasks subject", msg: "Run the tests for background tasks", want: false},
 		{name: "tests on code using background tasks", msg: "Run the tests on code that uses background tasks", want: false},
+		{name: "review jobs that run in the background", msg: "Run a review and identify jobs that run in the background.", want: false},
+		{name: "review jobs that start and run in the background", msg: "Run a review of jobs that start and run in the background.", want: false},
+		{name: "check services running in the background", msg: "Run a check on services that execute in the background.", want: false},
+		{name: "inspect workers that run asynchronously", msg: "Run a review of workers that run asynchronously.", want: false},
+		{name: "review and list background services", msg: "Run a review and list services running in the background.", want: false},
+		{name: "tests on code that runs as a background task", msg: "Run the tests on code that runs as a background task.", want: false},
+		{name: "review jobs that start a background task", msg: "Run a review of jobs that start a background task.", want: false},
+		{name: "background launch after relative clause in earlier clause", msg: "Check the PR that touches auth, and run the build in the background.", want: true},
+		{name: "background launch with coordinated nouns", msg: "Run the build, tests, and lint in the background.", want: true},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
 		{name: "background request with filename period", msg: "Run the tests for foo_test.go in the background.", want: true},
 		{name: "background request with url query", msg: "Run a check on https://example.com/path?foo=1 in the background.", want: true},
@@ -1871,10 +1880,16 @@ func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
 	manyQuotes := strings.Repeat(`"a" `, 10000)
 	unmatchedSingles := strings.Repeat(`'a `, 50000)
 	manyBackgroundMarkers := strings.Repeat("in the background ", 20000)
+	manyRejectedAdverbialMarkers := "Run that " + strings.Repeat("in the background ", 20000)
+	manyRejectedDirectObjectMarkers := "Run " + strings.Repeat("foo background task ", 20000)
+	manyModifierDirectObjectMarkers := "Run foo " + strings.Repeat("a background task ", 20000)
 	start := time.Now()
 	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyQuotes}}))
 	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: unmatchedSingles}}))
 	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyBackgroundMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedAdverbialMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedDirectObjectMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyModifierDirectObjectMarkers}}))
 	assert.Less(t, time.Since(start), time.Second)
 }
 

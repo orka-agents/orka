@@ -1651,6 +1651,15 @@ const (
 	noWaitDirectObjectModifiers = `(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long[\s-]+running|isolated|read[\s-]+only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*`
 )
 
+var noWaitDirectObjectModifierWords = map[string]struct{}{
+	"a": {}, "an": {}, "the": {}, "this": {}, "that": {}, "these": {}, "those": {},
+	"some": {}, "another": {}, "one": {}, "two": {}, "three": {}, "four": {}, "five": {},
+	"six": {}, "seven": {}, "eight": {}, "nine": {}, "ten": {}, "new": {}, "separate": {},
+	"quick": {}, "short": {}, "small": {}, "long-running": {}, "isolated": {}, "read-only": {},
+	"parallel": {}, "concurrent": {}, "dedicated": {}, "fresh": {}, "single": {}, "multiple": {},
+	"several": {},
+}
+
 var (
 	noWaitDelegatedPromptIntroPattern = regexp.MustCompile(
 		`(?i)\b(?:prompt|message|instructions?|command|script|saying|says|ask(?:ing)?\s+it\s+to|tell(?:ing)?\s+it\s+to)\s*(?::|=)?\s*$`,
@@ -1681,8 +1690,19 @@ var (
 	noWaitBackgroundMarkerPattern = regexp.MustCompile(
 		`(?i)\b(?:in\s+the\s+background|(?:background|fire[\s-]+and[\s-]+forget)\s+(?:` + noWaitTaskNouns + `|container\s+task|agent\s+task)|asynchronously)\b`,
 	)
-	noWaitDirectObjectGapPattern = regexp.MustCompile(
-		`(?i)(?:^\s+|\bas\s+)` + noWaitDirectObjectModifiers + `$`,
+	noWaitRelativeClauseIntroPattern = regexp.MustCompile(
+		`(?i)\b(?:that|which|who|where)\b`,
+	)
+	noWaitClauseResetPattern = regexp.MustCompile(
+		`(?i)\b(?:but|however|instead|rather)\b`,
+	)
+	noWaitAdverbialClauseResetPattern = regexp.MustCompile(
+		`(?i)\b(?:then|but|however|instead|rather)\b|,|:\s+`,
+	)
+	noWaitAdverbialGapBlockerPattern = regexp.MustCompile(
+		`(?i)\b(?:that|which|who|where|then|but|however|instead|rather|running|executing|working|operating|happening|occurring)\b|` +
+			`\b(?:and|or)\s+(?:identify|find|list|show|check|inspect|review|audit|describe|explain|analyze|report|summarize|detect|flag|verify|search|look|watch|monitor)\b|` +
+			`:\s+`,
 	)
 	noWaitNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
@@ -1692,9 +1712,6 @@ var (
 	)
 	noWaitCoordinatedOrTailPattern = regexp.MustCompile(
 		`(?i)\bor\s+$`,
-	)
-	noWaitClauseResetPattern = regexp.MustCompile(
-		`(?i)\b(?:but|however|instead|rather)\b`,
 	)
 )
 
@@ -1913,26 +1930,133 @@ func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
 			verbNegated[i] = true
 		}
 	}
+	verbInRelClause := computeVerbsInRelativeClause(sentence, verbs)
+	var adverbialBlockers [][]int
+	adverbialBlockersLoaded := false
+	blockerIdx := 0
+	hasAdverbialBlocker := func(start, end int) bool {
+		if !adverbialBlockersLoaded {
+			adverbialBlockers = noWaitAdverbialGapBlockerPattern.FindAllStringIndex(sentence, -1)
+			adverbialBlockersLoaded = true
+		}
+		for blockerIdx < len(adverbialBlockers) && adverbialBlockers[blockerIdx][0] < start {
+			blockerIdx++
+		}
+		return blockerIdx < len(adverbialBlockers) && adverbialBlockers[blockerIdx][1] <= end
+	}
 	verbIdx := -1
 	for _, marker := range markers {
 		for verbIdx+1 < len(verbs) && verbs[verbIdx+1][1] <= marker[0] {
 			verbIdx++
 		}
-		if verbIdx < 0 || verbNegated[verbIdx] {
+		if verbIdx < 0 || verbNegated[verbIdx] || verbInRelClause[verbIdx] {
 			continue
 		}
 		markerPrefix := sentence[max(0, marker[0]-64):marker[0]]
 		if noWaitMarkerNegationTailPattern.MatchString(markerPrefix) {
 			continue
 		}
-		if !strings.HasPrefix(strings.ToLower(sentence[marker[0]:marker[1]]), "in the background") &&
-			!strings.EqualFold(sentence[marker[0]:marker[1]], "asynchronously") &&
-			!noWaitDirectObjectGapPattern.MatchString(sentence[verbs[verbIdx][1]:marker[0]]) {
-			continue
+		verbEnd := verbs[verbIdx][1]
+		if strings.HasPrefix(strings.ToLower(sentence[marker[0]:marker[1]]), "in the background") ||
+			strings.EqualFold(sentence[marker[0]:marker[1]], "asynchronously") {
+			if hasAdverbialBlocker(verbEnd, marker[0]) {
+				continue
+			}
+		} else {
+			matched, asOffset := matchesNoWaitDirectObjectGap(sentence[verbEnd:marker[0]])
+			if !matched {
+				continue
+			}
+			if asOffset >= 0 && hasAdverbialBlocker(verbEnd, verbEnd+asOffset) {
+				continue
+			}
 		}
 		return true
 	}
 	return false
+}
+
+func matchesNoWaitDirectObjectGap(gap string) (matched bool, asOffset int) {
+	i := len(gap)
+	if i == 0 || gap[i-1] != ' ' {
+		return false, -1
+	}
+	for i > 0 {
+		if gap[i-1] == ' ' {
+			i--
+			if i == 0 {
+				return true, -1
+			}
+			continue
+		}
+		end := i
+		for i > 0 && gap[i-1] != ' ' {
+			i--
+		}
+		word := strings.ToLower(gap[i:end])
+		if word == "as" {
+			if i > 0 && gap[i-1] == ' ' {
+				return true, i
+			}
+			return false, -1
+		}
+		if word == "running" && i >= 5 && strings.EqualFold(gap[i-5:i], "long ") && (i == 5 || gap[i-6] == ' ') {
+			i -= 5
+			if i == 0 {
+				return false, -1
+			}
+			continue
+		}
+		if word == "only" && i >= 5 && strings.EqualFold(gap[i-5:i], "read ") && (i == 5 || gap[i-6] == ' ') {
+			i -= 5
+			if i == 0 {
+				return false, -1
+			}
+			continue
+		}
+		if _, ok := noWaitDirectObjectModifierWords[word]; ok || isNoWaitDigits(word) {
+			if i == 0 {
+				return false, -1
+			}
+			continue
+		}
+		return false, -1
+	}
+	return false, -1
+}
+
+func isNoWaitDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func computeVerbsInRelativeClause(sentence string, verbs [][]int) []bool {
+	relMatches := noWaitRelativeClauseIntroPattern.FindAllStringIndex(sentence, -1)
+	if len(relMatches) == 0 {
+		return make([]bool, len(verbs))
+	}
+	resetMatches := noWaitAdverbialClauseResetPattern.FindAllStringIndex(sentence, -1)
+	result := make([]bool, len(verbs))
+	relIdx, resetIdx := -1, -1
+	for i, verb := range verbs {
+		for relIdx+1 < len(relMatches) && relMatches[relIdx+1][1] <= verb[0] {
+			relIdx++
+		}
+		for resetIdx+1 < len(resetMatches) && resetMatches[resetIdx+1][1] <= verb[0] {
+			resetIdx++
+		}
+		if relIdx >= 0 && (resetIdx < 0 || resetMatches[resetIdx][0] < relMatches[relIdx][1]) {
+			result[i] = true
+		}
+	}
+	return result
 }
 
 func hasRunningTasks(ctx context.Context, c client.Client, namespace, sessionID string) bool {
