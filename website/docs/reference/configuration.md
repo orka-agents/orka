@@ -958,7 +958,7 @@ Orka registers the following Prometheus metrics on the controller-runtime regist
 --metrics-bind-address=:8080   # HTTP, with --metrics-secure=false
 ```
 
-Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not shipped with the chart; point your monitoring stack at the metrics port directly.
+The Helm chart serves metrics on `controller.metricsPort` over HTTPS and authorizes each scrape with a TokenReview and SubjectAccessReview, so the scraper needs a bearer token whose identity may `get` the `/metrics` non-resource URL (for example through a ClusterRole with `nonResourceURLs: ["/metrics"]`). Without `--metrics-cert-path`, the certificate is self-signed. Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not shipped with the chart; point your monitoring stack at the metrics port directly.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|

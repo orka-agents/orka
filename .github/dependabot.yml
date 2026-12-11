@@ -46,3 +46,8 @@ updates:
     directory: "/workers/general"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/cmd/orka-workspace-agent"
+    schedule:
+      interval: "weekly"

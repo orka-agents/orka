@@ -182,7 +182,9 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	}
 	reviewTask := func(name, prompt string) {
 		t.Helper()
-		task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: monitor.Namespace}, Spec: corev1alpha1.TaskSpec{Prompt: prompt}}
+		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 7, "reviewed")
+		task.Namespace = monitor.Namespace
+		task.Spec.Prompt = prompt
 		if err := cl.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}
@@ -304,8 +306,7 @@ func TestRepositoryMonitorIngestsIncrementalReview(t *testing.T) {
 	ingest := func(taskName, head, mode, reviewerVerdict string) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(taskName, monitor.Name, 91, head)
-		task.Annotations[repositoryMonitorAnnotationReviewMode] = mode
-		task.Annotations[repositoryMonitorAnnotationReviewBase] = "review-old"
+		setRepositoryMonitorTestReviewPlan(task, mode, "review-old")
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 		r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 		result := repositoryMonitorReviewResultEnvelopeWith(t, 91, head, reviewerVerdict, func(payload map[string]any) {
@@ -495,7 +496,7 @@ func TestRepositoryMonitorExhaustiveReviewPasses(t *testing.T) {
 	}
 	queued := false
 	for _, task := range tasks.Items {
-		if task.Annotations[repositoryMonitorAnnotationReviewMode] == repositoryMonitorReviewModeSameHead && task.Annotations[repositoryMonitorAnnotationReviewBase] == "pass-1" {
+		if plan, ok := repositoryMonitorReviewPromptPlan(task.Spec.Prompt); ok && plan.Mode == repositoryMonitorReviewModeSameHead && plan.Base == "pass-1" {
 			queued = true
 		}
 	}
@@ -538,7 +539,7 @@ func TestRepositoryMonitorExhaustiveReviewSkipsFollowUps(t *testing.T) {
 	monitor, _ := repositoryMonitorInventoryTestObjects("exhaustive-follow-up")
 	monitor.Spec.Review.Exhaustive = true
 	task := repositoryMonitorReviewIngestTestTask("follow-up", monitor.Name, 1, "sha2")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "earlier-review")
 	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build(), Scheme: scheme, Store: db}
 	findingsJSON, err := repositoryMonitorReviewFindingsJSON([]repositoryMonitorReviewFinding{{ID: "f-new", Priority: "P2", FirstHead: "sha2", FirstReview: "follow-up-review", Status: repositoryMonitorFindingStatusOpen}})
 	if err != nil {
@@ -610,8 +611,7 @@ func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := repositoryMonitorReviewIngestTestTask("pass-2", monitor.Name, 5, "h5")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeSameHead
-	task.Annotations[repositoryMonitorAnnotationReviewBase] = "pass-1"
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeSameHead, "pass-1")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 	if err := db.SaveResult(ctx, "default", task.Name, repositoryMonitorReviewResultEnvelope(t, 5, "h5", repositoryMonitorReviewVerdictPassed)); err != nil {
@@ -657,8 +657,7 @@ func TestRepositoryMonitorReviewShownSensitiveFindingStaysUnpublished(t *testing
 		t.Fatal(err)
 	}
 	task := repositoryMonitorReviewIngestTestTask("fixes-it", monitor.Name, 6, "h7")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
-	task.Annotations[repositoryMonitorAnnotationReviewBase] = "sensitive-base"
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "sensitive-base")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 	result := repositoryMonitorReviewResultEnvelopeWith(t, 6, "h7", repositoryMonitorReviewVerdictPassed, func(payload map[string]any) {
@@ -935,8 +934,7 @@ func TestRepositoryMonitorSensitiveFindingDoesNotTaintLaterHeads(t *testing.T) {
 	ingest := func(name, head, base, verdict string, mutate func(map[string]any)) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 8, head)
-		task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
-		task.Annotations[repositoryMonitorAnnotationReviewBase] = base
+		setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, base)
 		if err := cl.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}

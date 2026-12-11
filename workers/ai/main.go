@@ -62,13 +62,14 @@ const (
 )
 
 const (
-	defaultMemoryContextLimit      = 5
-	maxMemoryContextLimit          = 8
-	defaultMemoryContextMaxChars   = 6000
-	memoryContextPerEntryMaxChars  = 1200
-	memoryContextResponseBodyLimit = 1 << 20
-	serviceAccountTokenPath        = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-	secretCredentialReadScope      = "orka:secrets:credentials:read"
+	defaultMemoryContextLimit       = 5
+	maxMemoryContextLimit           = 8
+	defaultMemoryContextMaxChars    = 6000
+	memoryContextPerEntryMaxChars   = 1200
+	memoryContextResponseBodyLimit  = 1 << 20
+	durableMemoryUnavailableRetries = 5
+	serviceAccountTokenPath         = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	secretCredentialReadScope       = "orka:secrets:credentials:read"
 
 	durableMemoryContextHeader = "## Durable Memory\n\n" +
 		"Reviewed namespace-scoped memories from prior work. " +
@@ -807,6 +808,8 @@ func registerMemoryTools() {
 	tools.DefaultRegistry.Register(tools.NewSearchTranscriptTool())
 }
 
+var durableMemoryRetryBackoff = 250 * time.Millisecond
+
 func loadDurableMemoryContext(ctx context.Context) string {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(workerenv.MemoryContextEnabled)), "false") {
 		return ""
@@ -823,10 +826,31 @@ func loadDurableMemoryContext(ctx context.Context) string {
 	values.Set("limit", strconv.Itoa(limit))
 	endpoint := fmt.Sprintf("%s/internal/v1/memories/%s?%s", controllerURL, url.PathEscape(namespace), values.Encode())
 
+	backoff := durableMemoryRetryBackoff
+	for attempt := 0; ; attempt++ {
+		memories, status, err := fetchDurableMemories(ctx, endpoint)
+		if status == http.StatusServiceUnavailable && attempt < durableMemoryUnavailableRetries {
+			select {
+			case <-ctx.Done():
+				fmt.Printf("Warning: %v\n", err)
+				return ""
+			case <-time.After(backoff):
+			}
+			backoff *= 2
+			continue
+		}
+		if err != nil {
+			fmt.Printf("Warning: %v\n", err)
+			return ""
+		}
+		return formatDurableMemoryContextWithLimit(memories, limit, memoryContextMaxChars())
+	}
+}
+
+func fetchDurableMemories(ctx context.Context, endpoint string) ([]store.Memory, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		fmt.Printf("Warning: failed to create durable memory request: %v\n", err)
-		return ""
+		return nil, 0, fmt.Errorf("failed to create durable memory request: %w", err)
 	}
 	if token := workerServiceAccountToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -834,24 +858,21 @@ func loadDurableMemoryContext(ctx context.Context) string {
 
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		fmt.Printf("Warning: failed to fetch durable memory: %v\n", err)
-		return ""
+		return nil, 0, fmt.Errorf("failed to fetch durable memory: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		fmt.Printf("Warning: durable memory fetch returned HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
-		return ""
+		return nil, resp.StatusCode, fmt.Errorf("durable memory fetch returned HTTP %d: %s",
+			resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var memories []store.Memory
 	if err := json.NewDecoder(io.LimitReader(resp.Body, memoryContextResponseBodyLimit)).Decode(&memories); err != nil {
-		fmt.Printf("Warning: failed to decode durable memory context: %v\n", err)
-		return ""
+		return nil, resp.StatusCode, fmt.Errorf("failed to decode durable memory context: %w", err)
 	}
-
-	return formatDurableMemoryContextWithLimit(memories, limit, memoryContextMaxChars())
+	return memories, resp.StatusCode, nil
 }
 
 func workerServiceAccountToken() string {

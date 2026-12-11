@@ -1314,7 +1314,7 @@ func TestMCPAcceptsChunkedRequestThroughServer(t *testing.T) {
 }
 
 func TestMCPCORSPreflightAllowsMCPHeaders(t *testing.T) {
-	t.Parallel()
+	t.Setenv("ORKA_CORS_ALLOWED_ORIGINS", "https://ide.example.com")
 	preflight := func(server *Server) http.Header {
 		request := httptest.NewRequest(http.MethodOptions, mcpEndpointPath, nil)
 		request.Header.Set("Origin", "https://ide.example.com")

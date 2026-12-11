@@ -2390,6 +2390,9 @@ func hasSplitTailURL(leaf, redactedLeaf string) bool {
 	if idx := strings.LastIndexAny(redactedLeaf, "\r\n"); idx >= 0 {
 		redactedLastLine = redactedLeaf[idx+1:]
 	}
+	if strings.HasSuffix(redactedLastLine, "?"+redactedValue) || strings.HasSuffix(redactedLastLine, "#"+redactedValue) {
+		return true
+	}
 	return len(redactedLastLine) < len(lastLine) && strings.HasPrefix(lastLine, redactedLastLine)
 }
 

@@ -328,7 +328,15 @@ func fencedOperations(at time.Time) []fencedOperation {
 			_, _, err := p.ListMemoryConsolidationSessions(ctx, ns, at.Add(-time.Hour), at, 10)
 			return err
 		}},
+		{"CreateMemoryProposal", func(ctx context.Context, p storagev1.StateProvider) error {
+			return p.CreateMemoryProposal(ctx, fencedMemoryProposal(at, "proposal-fenced"))
+		}},
 	}
+}
+
+func fencedMemoryProposal(at time.Time, id string) *storagev1.MemoryProposal {
+	return &storagev1.MemoryProposal{ID: id, Namespace: conditionalNamespace, TaskName: "task-fenced", Title: id,
+		Content: "proposal", CreatedAt: at, UpdatedAt: at}
 }
 
 func requireNoFencedEffects(t *testing.T, p storagev1.StateProvider) {
@@ -344,6 +352,9 @@ func requireNoFencedEffects(t *testing.T, p storagev1.StateProvider) {
 	require.Empty(t, listEvents(t, p, storagev1.ExecutionEventFilter{Namespace: conditionalNamespace, StreamID: "task-fenced"}), "refused appends")
 	_, err = p.GetMemoryConsolidationRun(ctx, conditionalNamespace, "consolidation-fenced")
 	require.ErrorIs(t, err, storagev1.ErrNotFound, "a refused consolidation run")
+	proposals, err := p.ListMemoryProposals(ctx, storagev1.MemoryProposalFilter{Namespace: conditionalNamespace})
+	require.NoError(t, err)
+	require.Empty(t, proposals, "a refused memory proposal")
 }
 
 func runTaskDataFences(t *testing.T, newProvider StateFactory) {
@@ -451,6 +462,10 @@ func runTaskDataFences(t *testing.T, newProvider StateFactory) {
 		result, err := p.GetResult(ctx, conditionalNamespace, "task-fenced")
 		require.NoError(t, err)
 		require.Equal(t, "first", string(result), "a revoked Job's write has no effect")
+		require.ErrorIs(t, p.CreateMemoryProposal(fenced, fencedMemoryProposal(time.Now().UTC(), "proposal-late")), storagev1.ErrTaskJobRevoked)
+		proposals, err := p.ListMemoryProposals(ctx, storagev1.MemoryProposalFilter{Namespace: conditionalNamespace})
+		require.NoError(t, err)
+		require.Empty(t, proposals, "a revoked Job's memory proposal has no effect")
 	})
 
 	t.Run("fenced writes racing cleanup leave nothing behind", func(t *testing.T) {

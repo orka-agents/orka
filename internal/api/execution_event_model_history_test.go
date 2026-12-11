@@ -98,8 +98,8 @@ func TestExecutionEventModelFinalNormalization(t *testing.T) {
 		value  string
 		benign bool
 	}{
-		{name: "split-key", value: "ken=X\tto ?x=1"},
-		{name: "benign", value: modelHistoryBenign + " ?x=1", benign: true},
+		{name: "split-key", value: "ken=X\tto \t"},
+		{name: "benign", value: modelHistoryBenign + " \t", benign: true},
 	} {
 		normalized := strings.TrimSpace(events.RedactExecutionEventText(model.value))
 		if !model.benign && events.RedactExecutionEventText(normalized+normalized) == normalized+normalized {
