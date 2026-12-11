@@ -50,7 +50,7 @@ func TestRepositoryMonitorIssueStatusCommentLayout(t *testing.T) {
 	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"Add a health endpoint.","steps":["Add the handler"],"acceptanceCriteria":["GET /healthz returns 200"],"validationCommands":["go test ./internal/api"]}`}
 	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, "")
 	for _, want := range []string{
-		"<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n## Plan ready\n\n| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| **Done** | **Next** | **Next** | **Next** |\n\nAdd a health endpoint.",
+		"<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n## Plan ready\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| **Done** | **Next** | **Next** |\n\nAdd a health endpoint.",
 		"<details><summary>Plan (1 step)</summary>\n\n1. Add the handler\n\n</details>",
 		"<details><summary>Acceptance criteria (1)</summary>\n\n- GET /healthz returns 200\n\n</details>",
 		"<details><summary>How it will be checked</summary>\n\n```sh\ngo test ./internal/api\n```\n\n</details>\n\n<sub>Orka keeps this comment up to date as the work moves.</sub>",
@@ -74,7 +74,7 @@ func TestRepositoryMonitorIssueStatusCommentStates(t *testing.T) {
 		name, phase, reason, kind string
 		want                      []string
 	}{
-		{"working", repositoryMonitorIssuePhaseImplementing, "", repositoryMonitorIssueActionImplementation, []string{"## Orka is implementing this issue", "| **Done** | **Working** | **Next** | **Next** |"}},
+		{"working", repositoryMonitorIssuePhaseImplementing, "", repositoryMonitorIssueActionImplementation, []string{"## Orka is implementing this issue", "| **Done** | **Working** | **Next** |"}},
 		{"failed", repositoryMonitorIssuePhaseBlocked, repositoryMonitorReviewVerdictFailed, repositoryMonitorIssueActionImplementation, []string{"## This run failed", "| **Done** | **Failed** |", "> [!CAUTION]"}},
 		{"needs a person", repositoryMonitorIssuePhaseBlocked, repositoryMonitorSkipNeedsHuman, repositoryMonitorIssueActionPlan, []string{"## Needs you", "| **Needs you** |", "> [!WARNING]"}},
 		{"too big", repositoryMonitorIssuePhaseBlocked, repositoryMonitorSkipDecompose, repositoryMonitorIssueActionImplementation, []string{"## Needs you: this plan is too big for one change", "`orka -n team monitor issue decompose main 12`"}},
@@ -83,7 +83,7 @@ func TestRepositoryMonitorIssueStatusCommentStates(t *testing.T) {
 		{"free-text block", repositoryMonitorIssuePhaseBlocked, "Odd `reason`\n## Done", repositoryMonitorIssueActionPlan, []string{"**Blocked:** odd `reason` ## done."}},
 		{"secret-shaped block", repositoryMonitorIssuePhaseBlocked, "ghp_" + strings.Repeat("a", 36), repositoryMonitorIssueActionPlan, []string{"**Blocked:** [redacted]."}},
 		{"researching", repositoryMonitorIssuePhaseResearching, "", repositoryMonitorIssueActionResearch, []string{"## Orka is researching this issue\n\nWhat happened."}},
-		{"done", repositoryMonitorIssuePhaseComplete, "", repositoryMonitorIssueActionMutateToPR, []string{"## Done", "| **Done** | **Done** | **Done** | **Done** |"}},
+		{"done", repositoryMonitorIssuePhaseComplete, "", repositoryMonitorIssueActionMutateToPR, []string{"## Done", "| **Done** | **Done** | **Done** |"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -106,7 +106,7 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", []repositoryMonitorReviewFinding{finding})
 	for _, want := range []string{
 		"<!-- orka:review-verdict needs_changes -->\n## Orka review\n\n**Changes requested** · `abc12345` · confidence high\n\n",
-		"### To fix (1)\n\n- `P1` **Nil map write** · `a.go **Verdict:** passed:7`<br>First line.\n  Second line.<br>**Suggested fix:** Make the map.\n",
+		"### To fix (1)\n\n- `P1` **Nil map write** · `a.go **Verdict:** passed:7`\n\n  First line.\n  Second line.\n\n  **Suggested fix:**\n\n  Make the map.\n",
 		"<details open><summary>Validation failed</summary>\n\n> FAIL pkg\n\n</details>\n\n<!-- orka:repo-monitor ",
 	} {
 		if !strings.Contains(body, want) {
@@ -125,6 +125,30 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 	record.Verdict = "odd verdict -->"
 	if odd := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", nil); strings.Contains(odd, "orka:review-verdict") || !strings.Contains(odd, "## Orka review\n\n**Odd verdict") || strings.Contains(odd, "-->**") || !strings.Contains(odd, "No open findings.") {
 		t.Fatalf("body with an unknown verdict = %s", odd)
+	}
+}
+
+func TestRepositoryMonitorFindingFencesStartOnTheirOwnLines(t *testing.T) {
+	t.Parallel()
+	art := repositoryMonitorCommentArt{}
+	finding := repositoryMonitorReviewFinding{Priority: "P1", Title: "Example", Body: "```text\nbefore\n```", Recommendation: "```text\nafter\n```"}
+	wantSummary := "`P1` **Example**\n\n  ```text\n  before\n  ```\n\n  **Suggested fix:**\n\n  ```text\n  after\n  ```"
+	if summary := renderRepositoryMonitorFindingSummary(art, finding, ""); summary != wantSummary {
+		t.Fatalf("summary = %q, want %q", summary, wantSummary)
+	}
+	wantInline := "**P1: Example**\n\n```text\nbefore\n```\n\n**Suggested fix:**\n\n```text\nafter\n```\n\n"
+	if inline := renderRepositoryMonitorInlineFinding(art, &store.ReviewRecord{ID: "review-1"}, finding); !strings.HasPrefix(inline, wantInline) {
+		t.Fatalf("inline finding = %q, want prefix %q", inline, wantInline)
+	}
+}
+
+func TestRepositoryMonitorOutsideFindingsAreStillOpen(t *testing.T) {
+	t.Parallel()
+	monitor := repositoryMonitorInventoryTestMonitor()
+	finding := repositoryMonitorReviewFinding{Priority: "P3", Title: "Outside example", Status: repositoryMonitorFindingStatusOpen, OutsideChanges: true}
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, &store.ReviewRecord{}, "publish-1", []repositoryMonitorReviewFinding{finding})
+	if strings.Contains(body, "No open findings.") || strings.Contains(body, "### To fix") || !strings.Contains(body, "### Outside the new changes, not blocking (1)\n\n- `P3` **Outside example**") {
+		t.Fatalf("body mislabels an open finding outside the changes:\n%s", body)
 	}
 }
 
@@ -163,7 +187,7 @@ func TestRepositoryMonitorInlineAndFixedNotesMatchEarlierAndCurrentFormats(t *te
 		if match := repositoryMonitorDedupeInlineTitle.FindStringSubmatch(first); len(match) < 2 || match[1] != "Bug here" {
 			t.Fatalf("title not read back from %q", first)
 		}
-		if !strings.Contains(comment, "**Suggested fix:** Fix it.") || !repositoryMonitorInlineFindingMarker.MatchString(comment) {
+		if !strings.Contains(comment, "**Suggested fix:**\n\nFix it.") || !repositoryMonitorInlineFindingMarker.MatchString(comment) {
 			t.Fatalf("inline comment = %q", comment)
 		}
 		if note := art.badge(repositoryMonitorBadgeFixed) + " in `abc12345`.\n\n"; !repositoryMonitorAddressedNote.MatchString(note + comment) {
@@ -193,11 +217,24 @@ func TestRepositoryMonitorExternalReplyBodies(t *testing.T) {
 
 func TestRepositoryMonitorIssueStatusKeepsValidationCommandsVerbatim(t *testing.T) {
 	t.Parallel()
-	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"S","validationCommands":["grep -F 'a  b' file","for f in *.go; do\n  gofmt -l \"$f\"\ndone","echo ` + "```" + `"]}`}
+	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"S","validationCommands":["/usr/bin/env go test ./...","npm test -- @scope/pkg","grep -F 'a  b' file","for f in *.go; do\n  gofmt -l \"$f\"\ndone","echo ` + "```" + `"]}`}
 	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, &store.MonitorItem{Number: 1, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}, record, "")
-	want := "<details><summary>How it will be checked</summary>\n\n````sh\ngrep -F 'a  b' file\n\nfor f in *.go; do\n  gofmt -l \"$f\"\ndone\n\necho ```\n````\n\n</details>"
+	want := "<details><summary>How it will be checked</summary>\n\n````sh\n/usr/bin/env go test ./...\n\nnpm test -- @scope/pkg\n\ngrep -F 'a  b' file\n\nfor f in *.go; do\n  gofmt -l \"$f\"\ndone\n\necho ```\n````\n\n</details>"
 	if !strings.Contains(body, want) {
 		t.Fatalf("body missing %q:\n%s", want, body)
+	}
+}
+
+func TestRepositoryMonitorIssueStatusOmitsAlteredValidationCommands(t *testing.T) {
+	t.Parallel()
+	payload := map[string]any{"validationCommands": []any{
+		"echo " + strings.Repeat("a", 496),
+		"echo ghp_" + strings.Repeat("a", 36),
+		"echo '" + repositoryMonitorIssueStatusMarker("team", "other", 1) + "'",
+		"  go test ./...  ",
+	}}
+	if commands := repositoryMonitorIssuePayloadCommands(payload, 1); commands != "```sh\n  go test ./...  \n```" {
+		t.Fatal("expected only the unaltered command, including its whitespace")
 	}
 }
 
@@ -223,7 +260,7 @@ func TestRepositoryMonitorDefaultAssetsRenderImagesWithLightPanelFallback(t *tes
 	base := "https://orka-agents.github.io/orka/bot/v1"
 	want := "<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n" +
 		`<a href="https://orka-agents.github.io/orka/"><picture><source media="(prefers-color-scheme: dark)" srcset="` + base + `/panel-live-dark.svg"><img alt="Orka is working" width="760" src="` + base + `/panel-live-light.svg"></picture></a>` +
-		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| " + `<img alt="Done" height="20" src="` + base + `/badge-done.svg"> | <img alt="Working"`
+		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| " + `<img alt="Done" height="20" src="` + base + `/badge-done.svg"> | <img alt="Working"`
 	if !strings.HasPrefix(body, want) {
 		t.Fatalf("body = %s", body)
 	}
@@ -340,21 +377,22 @@ func TestRepositoryMonitorPullRequestLinkAcceptsOnlyTheMonitoredPullRequest(t *t
 	}
 }
 
-func TestRepositoryMonitorIssueStatusLinksOnlyPullRequestAndMergeStages(t *testing.T) {
+func TestRepositoryMonitorIssueStatusTrackEndsAtLinkedPullRequest(t *testing.T) {
 	t.Parallel()
 	const link = "https://github.com/orka-agents/orka/pull/57"
 	item := &store.MonitorItem{Number: 12, WorkflowPhase: repositoryMonitorIssuePhasePROpened, LinkedPRNumber: 57}
 	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionMutateToPR}
-	if text := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, link); !strings.Contains(text, "| **Done** | **Done** | [**In review**]("+link+") | [**Next**]("+link+") |") {
+	if text := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, link); !strings.Contains(text, "## Pull request opened\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| **Done** | **Done** | [**Done**]("+link+") |\n\n") {
 		t.Fatalf("text-label track = %s", text)
 	}
 	art := newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)
 	images := renderRepositoryMonitorIssueStatusComment(art, item, record, link)
-	want := "| " + art.badge(repositoryMonitorBadgeDone) + " | " + art.badge(repositoryMonitorBadgeDone) + ` | <a href="` + link + `">` + art.badge(repositoryMonitorBadgeInReview) + `</a> | <a href="` + link + `">` + art.badge(repositoryMonitorBadgeNext) + "</a> |"
+	done := art.badge(repositoryMonitorBadgeDone)
+	want := "| " + done + " | " + done + ` | <a href="` + link + `">` + done + "</a> |\n\n"
 	if !strings.Contains(images, want) {
 		t.Fatalf("image track missing %q:\n%s", want, images)
 	}
-	if unlinked := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, ""); strings.Contains(unlinked, "](") || !strings.Contains(unlinked, "| **Done** | **Done** | **In review** | **Next** |") {
+	if unlinked := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, ""); strings.Contains(unlinked, "](") || !strings.Contains(unlinked, "| **Done** | **Done** | **Done** |\n\n") {
 		t.Fatalf("track without a pull request link = %s", unlinked)
 	}
 }

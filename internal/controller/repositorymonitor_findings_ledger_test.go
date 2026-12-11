@@ -896,7 +896,7 @@ func TestRepositoryMonitorReviewBodyFitsManyFindings(t *testing.T) {
 		if len(body) > repositoryMonitorReviewBodyMaxBytes {
 			t.Fatalf("body is %d bytes, over the %d-byte limit", len(body), repositoryMonitorReviewBodyMaxBytes)
 		}
-		if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "**Suggested fix:** r") {
+		if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "**Suggested fix:**\n\n  r") {
 			t.Fatalf("body does not shorten findings past the budget:\n%s", body[len(body)-2000:])
 		}
 	}

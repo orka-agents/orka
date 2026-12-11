@@ -18,7 +18,6 @@ const (
 	repositoryMonitorIssueActionPRCreated       = "github_pr_created"
 
 	repositoryMonitorBadgeWorking   = "working"
-	repositoryMonitorBadgeInReview  = "in-review"
 	repositoryMonitorBadgeDone      = "done"
 	repositoryMonitorBadgeFixed     = "fixed"
 	repositoryMonitorBadgeNeedsYou  = "needs-you"
@@ -192,7 +191,7 @@ func repositoryMonitorValidationHeadline(status string) string {
 }
 
 func repositoryMonitorIssueTrack(done int, current string) []string {
-	track := make([]string, 4)
+	track := make([]string, 3)
 	for i := range track {
 		switch {
 		case i < done:
@@ -237,9 +236,9 @@ func repositoryMonitorIssueStageFor(item *store.MonitorItem, actionKind string) 
 	case repositoryMonitorIssuePhasePatchReady, repositoryMonitorIssuePhaseMutationQueued, repositoryMonitorIssuePhaseMutatingToPR:
 		return tracked("Orka is opening a pull request", repositoryMonitorPanelLive, 2, repositoryMonitorBadgeWorking)
 	case repositoryMonitorIssuePhasePROpened:
-		return tracked("Pull request opened", "", 2, repositoryMonitorBadgeInReview)
+		return tracked("Pull request opened", "", 3, "")
 	case repositoryMonitorIssuePhaseComplete:
-		return tracked("Done", "", 4, "")
+		return tracked("Done", "", 3, "")
 	case repositoryMonitorIssuePhasePaused:
 		return tracked("Paused", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
 	case repositoryMonitorIssuePhaseBlocked:
@@ -310,7 +309,8 @@ func repositoryMonitorIssuePayloadCommands(payload map[string]any, limit int) st
 	var commands []string
 	for _, entry := range raw {
 		text, _ := entry.(string)
-		if text = sanitizeRepositoryMonitorReviewText(text, 500); text != "" {
+		if strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 500 &&
+			!strings.Contains(text, "<!-- orka") && redactRepositoryMonitorReviewText(text) == text {
 			commands = append(commands, text)
 		}
 		if len(commands) == limit {

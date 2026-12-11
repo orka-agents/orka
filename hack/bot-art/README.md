@@ -26,6 +26,6 @@ The files may contain only shapes, text and `data:` images: no script and no ext
 
 ## Changing the images
 
-- `v1` is append-only. Comments that are already posted keep linking to these files, so change or remove one only in a new `v2` directory, with a new default base URL in `internal/controller/repositorymonitor_comment_style.go`.
+- `v1` is append-only. Keep its assets for comments that already link to them. To change or remove an existing image, publish the new set in a new version directory. Update the default base URL in `internal/controller/repositorymonitor_comment_style.go` and `cmd/build/helmify/static/values.yaml`, update the Helm rendering test in `cmd/build/helmify/main_test.go`, and run `make manifests` to regenerate the staging chart.
 - To add a badge, add it to `BADGES` in `botart.py` and rebuild. `TestRepositoryMonitorCommentImagesExistInTheSite` fails when the renderer can emit an image that the directory does not hold.
 - For sharper panels, put a larger drawing in place of `calm-sea.png` and scale every pixel value in `build.sh` by the same factor: the crops, the erased box, the feather widths and the 200 px fill offset. The panels keep their 864×230 `viewBox`, so a larger mask is drawn more sharply.

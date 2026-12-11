@@ -785,9 +785,9 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 			omitted++
 		}
 	}
-	if len(open) == 0 {
+	if len(open) == 0 && len(outside) == 0 {
 		b.WriteString("No open findings.\n\n")
-	} else {
+	} else if len(open) > 0 {
 		fmt.Fprintf(&b, "### To fix (%d)\n\n", len(open))
 		for _, finding := range open {
 			if strings.TrimSpace(finding.AlreadyRaised) != "" {
@@ -895,9 +895,9 @@ func renderRepositoryMonitorFindingSummary(art repositoryMonitorCommentArt, find
 		parts = append(parts, indent.Replace(body))
 	}
 	if recommendation := sanitizeRepositoryMonitorReviewText(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
-		parts = append(parts, "**Suggested fix:** "+indent.Replace(recommendation))
+		parts = append(parts, "**Suggested fix:**", indent.Replace(recommendation))
 	}
-	return strings.Join(parts, "<br>")
+	return strings.Join(parts, "\n\n  ")
 }
 
 func repositoryMonitorEligibleInlineFindings(findings []repositoryMonitorReviewFinding, commentable map[string]map[int64]struct{}, publish corev1alpha1.RepositoryMonitorReviewPublishSpec) []repositoryMonitorReviewFinding {
@@ -954,7 +954,7 @@ func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, recor
 		b.WriteString("\n\n")
 	}
 	if recommendation := sanitizeRepositoryMonitorReviewText(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
-		b.WriteString("**Suggested fix:** ")
+		b.WriteString("**Suggested fix:**\n\n")
 		b.WriteString(recommendation)
 		b.WriteString("\n\n")
 	}
@@ -1054,15 +1054,17 @@ func repositoryMonitorPriorityRank(priority string) (int, bool) {
 }
 
 func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
-	value = strings.TrimSpace(value)
+	value = redactRepositoryMonitorReviewText(strings.TrimSpace(value))
+	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
+}
+
+func redactRepositoryMonitorReviewText(value string) string {
 	sanitized := repositoryMonitorReviewContextSanitize(value)
 	unwrap := strings.NewReplacer("\r", "", "\n", "")
 	if security.LooksLikeSecret(unwrap.Replace(value)) || security.LooksLikeSecret(unwrap.Replace(sanitized)) {
-		value = "[REDACTED]"
-	} else {
-		value = sanitized
+		return "[REDACTED]"
 	}
-	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
+	return sanitized
 }
 
 func neutralizeRepositoryMonitorActiveText(value string) string {

@@ -2915,13 +2915,13 @@ func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, 
 	if len(stage.track) > 0 {
 		cells := make([]string, len(stage.track))
 		for i, name := range stage.track {
-			if i >= 2 {
+			if i == 2 {
 				cells[i] = art.linkedBadge(name, pullRequestURL)
 			} else {
 				cells[i] = art.badge(name)
 			}
 		}
-		sections = append(sections, "| Plan | Build | Pull request | Merge |\n|:-:|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
+		sections = append(sections, "| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
 	}
 	if note := repositoryMonitorIssueBlockNote(item); note != "" {
 		sections = append(sections, note)
