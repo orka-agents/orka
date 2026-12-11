@@ -11,7 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-var memoryCreateRoutes = []string{"/api/v1/memories", "/internal/v1/memories/default"}
+var memoryCreateRoutes = []string{"/api/v1/memories"}
 
 func memoryPermission(verb, resource, name string) authorizationv1.ResourceAttributes {
 	return authorizationv1.ResourceAttributes{Namespace: "default", Group: "core.orka.ai", Resource: resource, Verb: verb, Name: name}
@@ -75,7 +75,7 @@ func TestMemoryCreateKeepsClientSource(t *testing.T) {
 	}
 }
 
-var memoryUpdateRoutes = []string{"/api/v1/memories/", "/internal/v1/memories/default/"}
+var memoryUpdateRoutes = []string{"/api/v1/memories/"}
 
 func TestMemoryUpdateRejectsClientProposalSource(t *testing.T) {
 	t.Parallel()

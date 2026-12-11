@@ -4,6 +4,7 @@
 {{- include "orka.validateSQLiteController" . }}
 {{- include "orka.validateStorage" . }}
 {{- $storageConfigEnabled := include "orka.storageConfigEnabled" . -}}
+{{- $storageTokens := include "orka.storageServiceAccountTokens" . | fromJson -}}
 {{- include "orka.validateWebhooks" . }}
 {{- include "orka.validatePublisherAuth" . }}
 {{- include "orka.validateSubstrateCredentials" . }}
@@ -91,7 +92,6 @@ spec:
             - --controller-url=http://{{ include "orka.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain | default "cluster.local" }}:{{ .Values.service.port }}
             - --metrics-bind-address=:{{ .Values.controller.metricsPort }}
             - --health-probe-bind-address=:{{ .Values.controller.healthPort }}
-            - --metrics-secure=false
             - --watch-namespace={{ include "orka.watchNamespace" . }}
             - --leader-elect={{ .Values.controller.leaderElect }}
             - --controller-mode={{ .Values.controller.mode }}
@@ -444,6 +444,9 @@ spec:
             {{- end }}
             {{- if $storageConfigEnabled }}
             - --storage-config=/etc/orka/storage/storage.yaml
+            {{- if dig "experimental" "allowPartialWire" false (.Values.storage | default dict) }}
+            - --storage-allow-partial-wire
+            {{- end }}
             {{- if include "orka.storageUsesSQLite" . }}
             - --store-path={{ .Values.store.path }}
             - --store-sqlite-synchronous={{ .Values.store.sqliteSynchronous | default "normal" }}
@@ -469,6 +472,9 @@ spec:
             - --enforce-namespace-isolation=true
             {{- if gt (int .Values.controller.maxTasksPerNamespace) 0 }}
             - --max-tasks-per-namespace={{ .Values.controller.maxTasksPerNamespace }}
+            {{- end }}
+            {{- if hasKey .Values.controller "repositoryMonitorCommentAssetBaseURL" }}
+            - {{ printf "--repository-monitor-comment-asset-base-url=%s" (toString .Values.controller.repositoryMonitorCommentAssetBaseURL) | quote }}
             {{- end }}
             {{- if .Values.controller.executionWorkspace.dispatchEnabled }}
             - --enable-workspace-provider-api=true
@@ -634,6 +640,13 @@ spec:
               mountPath: /etc/orka/storage
               readOnly: true
             {{- end }}
+            {{- if $storageTokens }}
+            # In-cluster storage adapters verify these tokens; storage.yaml
+            # names each adapter's file.
+            - name: storage-adapter-tokens
+              mountPath: /var/run/secrets/orka.ai/storage
+              readOnly: true
+            {{- end }}
 
             - name: acp-artifact-capability
               mountPath: /var/run/orka/acp-artifacts
@@ -734,6 +747,21 @@ spec:
             items:
               - key: storage.yaml
                 path: storage.yaml
+        {{- end }}
+        {{- if $storageTokens }}
+        # One short-lived token per adapter, at <adapter>/token, bound to that
+        # adapter's audience alone so neither the API server nor another
+        # adapter accepts it. The kubelet replaces it before it expires.
+        - name: storage-adapter-tokens
+          projected:
+            sources:
+              {{- range $name := keys $storageTokens | sortAlpha }}
+              {{- $token := get $storageTokens $name }}
+              - serviceAccountToken:
+                  audience: {{ $token.audience | quote }}
+                  expirationSeconds: {{ $token.expirationSeconds | int64 }}
+                  path: {{ printf "%s/token" $name | quote }}
+              {{- end }}
         {{- end }}
         {{- if .Values.publisher.enabled }}
         - name: workspace-publisher-auth

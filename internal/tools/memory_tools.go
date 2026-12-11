@@ -246,10 +246,6 @@ func (t *ProposeMemoryTool) Parameters() json.RawMessage {
 			"patch": {
 				"type": "string",
 				"description": "Optional patch/diff when proposing a change to an existing skill or memory"
-			},
-			"agent_name": {
-				"type": "string",
-				"description": "Optional agent name override; ORKA_AGENT_NAME is used by default when present"
 			}
 		},
 		"required": ["title"]
@@ -264,8 +260,6 @@ type proposeMemoryArgs struct {
 	Description    string `json:"description,omitempty"`
 	Content        string `json:"content,omitempty"`
 	Patch          string `json:"patch,omitempty"`
-	AgentName      string `json:"agent_name,omitempty"`
-	AgentNameCamel string `json:"agentName,omitempty"`
 }
 
 type proposeMemoryPayload struct {
@@ -300,12 +294,11 @@ func (t *ProposeMemoryTool) Execute(ctx context.Context, args json.RawMessage) (
 	if proposalType == "" {
 		proposalType = "skill"
 	}
-	agentName := firstNonEmpty(a.AgentName, a.AgentNameCamel, cfg.AgentName)
 
 	payload := proposeMemoryPayload{
 		Namespace:   cfg.Namespace,
 		TaskName:    cfg.TaskName,
-		AgentName:   agentName,
+		AgentName:   cfg.AgentName,
 		Type:        proposalType,
 		SkillName:   firstNonEmpty(a.SkillName, a.SkillNameCamel),
 		Title:       title,
@@ -351,14 +344,6 @@ func (t *RememberMemoryTool) Parameters() json.RawMessage {
 				"type": "array",
 				"items": {"type": "string"},
 				"description": "Optional tags for reviewer context"
-			},
-			"agent_name": {
-				"type": "string",
-				"description": "Optional agent name override; ORKA_AGENT_NAME is used by default when present"
-			},
-			"agentName": {
-				"type": "string",
-				"description": "Camel-case alias for agent_name"
 			}
 		},
 		"required": ["content"]
@@ -366,12 +351,10 @@ func (t *RememberMemoryTool) Parameters() json.RawMessage {
 }
 
 type rememberMemoryArgs struct {
-	Title          string               `json:"title,omitempty"`
-	Description    string               `json:"description,omitempty"`
-	Content        string               `json:"content,omitempty"`
-	Tags           memoryToolStringList `json:"tags,omitempty"`
-	AgentName      string               `json:"agent_name,omitempty"`
-	AgentNameCamel string               `json:"agentName,omitempty"`
+	Title       string               `json:"title,omitempty"`
+	Description string               `json:"description,omitempty"`
+	Content     string               `json:"content,omitempty"`
+	Tags        memoryToolStringList `json:"tags,omitempty"`
 }
 
 func (t *RememberMemoryTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
@@ -394,13 +377,12 @@ func (t *RememberMemoryTool) Execute(ctx context.Context, args json.RawMessage) 
 	if title == "" {
 		title = deriveRememberTitle(content)
 	}
-	agentName := firstNonEmpty(a.AgentName, a.AgentNameCamel, cfg.AgentName)
 	description := appendRememberTags(strings.TrimSpace(a.Description), a.Tags)
 
 	payload := proposeMemoryPayload{
 		Namespace:   cfg.Namespace,
 		TaskName:    cfg.TaskName,
-		AgentName:   agentName,
+		AgentName:   cfg.AgentName,
 		Type:        "memory",
 		Title:       title,
 		Description: description,
@@ -718,7 +700,7 @@ func doInternalControllerRequest(ctx context.Context, cfg internalControllerConf
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := workerenv.ControllerHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("HTTP request failed: %w", err)

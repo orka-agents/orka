@@ -45,6 +45,7 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.metricsPort` | `8081` | Metrics endpoint port |
 | `controller.healthPort` | `8082` | Health probe port |
 | `controller.logLevel` | `info` | Log level (debug/info/warn/error) |
+| `controller.repositoryMonitorCommentAssetBaseURL` | `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). `""` shows text labels instead |
 | `controller.dashboard.enabled` | `false` | Serve the [web dashboard](../guides/ui.md) on the API port. |
 | `controller.connectors.enabled` / `controller.connectors.callbackBaseUrl` | `false` / `""` | Enable per-person [connectors](../guides/connectors.md), and the public https origin the OAuth provider redirects back to. |
 | `controller.githubSignIn.enabled` / `.allowedOrgs` / `.allowedTeams` / `.createHosts` | `false` / `[]` / `[]` / `true` | Sign people in with GitHub (`orka login`) through the agent-host GitHub App. Only active members of the allowed orgs or teams sign in, and each sign-in links their account and, with `createHosts`, starts their agent host. Needs `controller.agentHosts.github`. |
@@ -103,6 +104,7 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `service.type` | `ClusterIP` | Service type |
 | `storage.bindings.state` / `storage.bindings.artifacts` | `sqlite` / `sqlite` | Backend for each storage contract: `sqlite` or a name in `storage.adapters`. See [Storage bindings](#storage-bindings). |
 | `storage.adapters` | `{}` | Storage adapters in the release namespace, keyed by name. |
+| `storage.experimental.allowPartialWire` | `false` | Experimental: serve storage from an adapter whose wire does not carry every contract family yet. See [Connecting to a storage adapter](#connecting-to-a-storage-adapter). |
 | `client.create` | `true` | Create client ServiceAccount for API access |
 | `client.name` | `orka-client` | Client ServiceAccount name |
 | `client.namespace` | Helm release namespace | Client ServiceAccount namespace; must match `controller.watchNamespace`. |
@@ -325,25 +327,115 @@ storage:
     artifacts: postgres
   adapters:
     postgres:
-      serviceRef: {name: orka-storage-postgres, port: 8443}   # or url: https://...
+      serviceRef: {name: storage-adapter, port: 8443}
       tls:
-        serverName: orka-storage-postgres.orka-system.svc     # optional
-        caSecretRef: {name: orka-storage-postgres-ca, key: ca.crt}   # optional; system roots otherwise
+        serverName: storage-adapter.orka-system.svc     # optional
+        caSecretRef: {name: storage-adapter-ca, key: ca.crt}   # optional; system roots otherwise
       clientAuth:
-        bearerTokenSecretRef: {name: orka-storage-postgres-client, key: token}
+        serviceAccountToken: {}   # optional: audience, expirationSeconds
 ```
 
 Each adapter sets exactly one of `serviceRef` and an `https://` `url`, and
 must be bound to at least one contract. Services and Secrets are in the
-release namespace. The controller reads the Secrets directly at startup; they
-are not mounted. A bearer token needs at least 32 visible ASCII characters.
+release namespace.
 
-:::caution[SQLite only in this release]
-The controller cannot reach a storage adapter yet. With a contract bound to an
-adapter it reports `AdapterTransportUnavailable` and does not start, and it
-never falls back to SQLite. Keep both bindings on `sqlite`. The store volume is
-required either way.
-:::
+Each adapter also sets exactly one `clientAuth` mode:
+
+- `serviceAccountToken` is recommended for an adapter in the cluster
+  (`serviceRef`). The controller presents a short-lived token for its own
+  ServiceAccount, which the adapter verifies with a TokenReview, so there is
+  no static credential to store or rotate. The chart projects the token into
+  the controller Pod at `/var/run/secrets/orka.ai/storage/<adapter>/token`,
+  and the kubelet replaces it before it expires. `audience` defaults to
+  `orka.ai/storage/<adapter>`; set another only if the adapter expects it,
+  never one the Kubernetes API server accepts, and give each adapter its own.
+  `expirationSeconds` defaults to `3600` and must be between `600` and
+  `4294967296`. A `url` adapter cannot use this mode, because the token must
+  not leave the cluster.
+- `bearerTokenSecretRef` names a static token of at least 32 visible ASCII
+  characters. Use it for a `url` adapter outside the cluster. With
+  `serviceRef` it still works but is deprecated in favour of
+  `serviceAccountToken`. The controller reads the Secret directly at startup;
+  it is not mounted. For example, with both contracts bound to `blobs`:
+
+```yaml
+storage:
+  adapters:
+    blobs:
+      url: https://blobs.example.com:8443
+      clientAuth:
+        bearerTokenSecretRef: {name: blobs-client, key: token}
+```
+
+One backend serves both contracts: bind both to `sqlite`, or both to the same
+adapter. Contracts bound to different backends, including `sqlite` for one and
+an adapter for the other, stop startup with `SplitBindingUnsupported`. The
+controller never falls back to SQLite, and the store volume stays required
+either way.
+
+#### Connecting to a storage adapter
+
+At startup the controller opens two connections to the adapter, one for
+ordinary calls and one for artifact and result bytes. Both use TLS 1.3 and
+verify the adapter's certificate against `tls.caSecretRef` (or the system
+roots) and `tls.serverName`, which defaults to `<service>.<namespace>.svc` for
+a `serviceRef` and to the host for a `url`. Every call presents the adapter's
+credential: the ServiceAccount token, read from its projected file on every
+call so a rotated token takes effect at once, or the bearer token. The
+controller sends a ServiceAccount token only to the in-cluster Service name. A
+`url` endpoint must not have a path: the wire is gRPC.
+
+The controller then asks the adapter to describe itself and checks the answer
+before any controller, API handler or worker uses storage. Each failure stops
+startup with a stable reason, and Kubernetes restarts the Pod:
+
+| Reason | Condition |
+| --- | --- |
+| `AdapterUnavailable` | The adapter did not answer within `--storage-adapter-connect-timeout` (default `2m`). The controller retries with backoff until then. An unreadable token counts here and is named in the message. |
+| `AdapterTLSFailed` | The adapter's certificate does not verify for the server name and CA, or the TLS handshake is refused. Not retried. |
+| `AdapterAuthRefused` | The adapter rejected the controller's credentials. Not retried. |
+| `AdapterIncompatible` | The adapter implements another contract version, an older contract revision, or an older protocol revision than this controller, reports its dataset as incompatible, or declares no contract families because it was built with an older storage library. |
+| `AdapterContractMissing` | The adapter does not serve a contract bound to it. |
+| `AdapterWireIncomplete` | The adapter does not implement a contract family every controller needs, or the storage wire does not carry every contract family. See below. |
+
+Next, the controller loads the snapshot key. A new key is minted into the
+chart-created Secret only for a dataset the adapter created empty that is
+ready, has not finished its first start and holds no record. Any other dataset
+without a key in the Secret stops startup, because its sealed records need the
+key that sealed them. The controller authenticates retained sealed records with
+the key and records that the dataset finished its first start.
+
+The first controller epoch advance records the installation on the dataset,
+and the adapter refuses any other installation's controller from then on, so
+two Orka installations cannot share one dataset. While the controller runs,
+`orka_storage_adapter_up{contract,backend}` is `1` while the adapter answers
+health checks. An adapter that becomes unavailable makes storage calls fail as
+unavailable: API requests answer `503` with `Retry-After`, and controllers
+retry. A different dataset behind the same adapter, or one that lost writes,
+holds the installation for recovery as with SQLite.
+
+#### Partial wire (experimental)
+
+The `orka.storage.v1` wire does not carry every contract family yet, so
+without `storage.experimental.allowPartialWire` (`--storage-allow-partial-wire`)
+the controller refuses every adapter with `AdapterWireIncomplete`, naming the
+missing families. With it, the controller logs a warning and starts:
+
+- A call to a missing family fails as incompatible and is not retried. The API
+  answers `501` naming the family.
+- Startup still refuses `--enable-ahp-api`, `--github-sign-in-enabled`,
+  `--connectors-enabled` and `--gateway-enabled` (on by default) when their
+  families are missing, naming the flag.
+- Snapshot key activation skips sealed families the wire does not carry; it
+  verifies them once they are on the wire.
+- The adapter declares the families it implements, and those it doesn't count
+  as missing. It must implement every family the wire carries except the
+  gateway's delivery and cleanup families, which only `--gateway-enabled`
+  needs; otherwise startup refuses it with `AdapterWireIncomplete`, naming the
+  families. An adapter that declares no families was built with an older
+  storage library, and startup refuses it with `AdapterIncompatible`.
+
+Use it only to develop against an adapter, never in production.
 
 ### Helm CRD lifecycle
 
@@ -438,7 +530,7 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--ahp-workspace-image` | `""` | Digest-pinned image with `sh`, `git` and the common tools Orka's scripts run there (`cat`, `dirname`, `find`, `grep`, `head`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `rm`, `sed`, `sleep`, `stat`) for AHP workspaces. Empty disables workspaces and terminals. Helm: `controller.ahp.workspaceImage`. Env: `ORKA_AHP_WORKSPACE_IMAGE` |
 | `--ahp-workspace-idle-timeout` | `4h` | Remove an AHP workspace this long after its last use, while no shell or turn runs and nothing in it is unpushed. `0` keeps workspaces until their user's last session and shell end. Helm: `controller.ahp.workspaceIdleTimeout` |
 | `--ahp-workspace-connector-provider` | `""` | ConnectorProvider, in each user's namespace, whose github.com links give that user's AHP workspace read access to their private repositories. Requires `--connectors-enabled`. Helm: `controller.ahp.workspaceConnectorProvider`. Env: `ORKA_AHP_WORKSPACE_CONNECTOR_PROVIDER` |
-| `--connectors-allow-private-endpoints` | empty | **Local fixtures only.** Accept private, loopback, and cluster-local connector provider endpoints and, for Tools behind a connection-mode or `agentIdentity` outbound access policy, private tool endpoints (HTTPS is still required), and let linked-account and Agent identity requests reach them over the same hardened transport (no proxy, verified TLS). A person's or an Agent's token would be sent to such an address, so the flag takes only the literal `i-understand-tokens-may-leave-the-cluster`, and the controller refuses to start with it unless `--connector-callback-base-url` is a plain-http `localhost` origin, which no production deployment has. The Live Connectors E2E uses it for its in-cluster fake provider, and the Agent identity E2E for its in-cluster fake Entra resource. Env: `ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS` |
+| `--connectors-allow-private-endpoints` | empty | **Local fixtures only.** Accept private, loopback, and cluster-local connector provider endpoints and private Tool endpoints: for plain HTTP Tools without an outbound access policy, and for Tools behind a connection-mode or `agentIdentity` outbound access policy (HTTPS is still required for those). Plain HTTP Tool calls from the controller and from native AI workers may then reach such addresses, and linked-account and Agent identity requests reach them over the same hardened transport (no proxy, verified TLS). A person's or an Agent's token would be sent to such an address, so the flag takes only the literal `i-understand-tokens-may-leave-the-cluster`, and the controller refuses to start with it unless `--connector-callback-base-url` is a plain-http `localhost` origin, which no production deployment has. The Live Connectors E2E uses it for its in-cluster fake provider, the Agent identity E2E for its in-cluster fake Entra resource, and the Tools E2E for its in-cluster echo Tool. Env: `ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS` |
 | `--connector-callback-base-url` | `ORKA_CONNECTOR_CALLBACK_BASE_URL` env or `""` | Required with `--connectors-enabled`. Absolute https origin (scheme and host only, no path) the OAuth provider redirects back to; the provider must register exactly this origin plus `/api/v1/connections/callback`. Plain http is accepted only for `localhost`. Helm: `controller.connectors.callbackBaseUrl`. Sealed linked-account credentials live in the controller store, which the chart already requires to be persistent in every mode. |
 | `--gateway-pending-per-session` | `100` | Maximum pending gateway events per Session |
 | `--gateway-interim-messages-per-task` | `10` | Lifetime cap for distinct accepted interim messages per Task; failed/expired messages count, retries do not. Helm: `controller.gateway.interimMessagesPerTask` |
@@ -456,6 +548,7 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--claim-namespace-mode` | `true` | Label an unlabeled watched namespace with the controller's mode on first start. Set `false` to require an operator-applied label. |
 | `--enforce-namespace-isolation` | `false` | Restrict users to their ServiceAccount's namespace |
 | `--max-tasks-per-namespace` | `0` | Max admitted tasks per namespace (0 = unlimited, at most 4096). A Pending task waiting for a slot does not count. |
+| `--repository-monitor-comment-asset-base-url` | `ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL` env, even when empty, or `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). An empty or invalid value shows text labels instead |
 | `--acp-permission-timeout` | `ORKA_ACP_PERMISSION_TIMEOUT` env or `0` | How long built-in runtimes wait for the answer to a permission request, between `1m` and `1h`. Bounds how long a Task's requester has to decide a [held permission request](../guides/human-approval-v2.md#permission-requests-from-built-in-runtimes). `0` keeps the runtime default of 5m |
 | `--acp-workspace-dispatch-enabled` | `ORKA_ACP_WORKSPACE_DISPATCH_ENABLED` env or `false` | Admit workspace-provider-backed ACP RuntimeSession dispatch; when false, workspace-backed agent Tasks fail closed |
 | `--acp-workspace-default-suspend-after-detach` | `0` | Warm-detach window frozen into each new session-reused Substrate workspace whose profile sets none; `0` (the default) disables the controller default, while class annotations still apply (ADR 0057) |
@@ -545,6 +638,8 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--store-path` | `/data/orka.db` | Path to the SQLite transcript/outbox/artifact database file, used by every storage contract bound to `sqlite`. |
 | `--store-sqlite-synchronous` | `normal` | SQLite synchronous mode. `normal` syncs the write-ahead log at checkpoints, so the latest commits can be lost if the node or its disk fails (durability class `local-buffered`); `full` syncs every commit (`local-fsync`). The chart sets it from `store.sqliteSynchronous`. |
 | `--storage-config` | `""` | Storage configuration file binding each storage contract to `sqlite` or a storage adapter. Empty binds both contracts to SQLite at `--store-path`. See [Storage bindings](#storage-bindings). |
+| `--storage-adapter-connect-timeout` | `2m` | How long startup retries a storage adapter that does not answer before the controller exits with `AdapterUnavailable`. |
+| `--storage-allow-partial-wire` | `false` | Experimental: serve storage from an adapter whose wire does not carry every contract family. Helm: `storage.experimental.allowPartialWire`. See [Partial wire](#partial-wire-experimental). |
 | `--ai-worker-service-account-name` | `orka-ai-worker` | ServiceAccount name for AI worker Jobs and dynamically ensured worker RBAC |
 | `--vendor-worker-service-account-name` | `orka-vendor-worker` | ServiceAccount name for vendor/agent worker Jobs and dynamically ensured worker RBAC |
 | `--container-worker-service-account-name` | `orka-container-worker` | ServiceAccount name for container worker Jobs and dynamically ensured worker RBAC |
@@ -865,7 +960,7 @@ Orka registers the following Prometheus metrics on the controller-runtime regist
 --metrics-bind-address=:8080   # HTTP, with --metrics-secure=false
 ```
 
-Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not shipped with the chart; point your monitoring stack at the metrics port directly.
+The Helm chart serves metrics on `controller.metricsPort` over HTTPS and authorizes each scrape with a TokenReview and SubjectAccessReview, so the scraper needs a bearer token whose identity may `get` the `/metrics` non-resource URL (for example through a ClusterRole with `nonResourceURLs: ["/metrics"]`). Without `--metrics-cert-path`, the certificate is self-signed. Scrape configuration (for example a Prometheus Operator ServiceMonitor) is not shipped with the chart; point your monitoring stack at the metrics port directly.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|

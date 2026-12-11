@@ -115,6 +115,7 @@ type repositoryMonitorRawExternalComment struct {
 	Author     string
 	AuthorType string
 	Body       string
+	URL        string
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorExternalReviewThreads(
@@ -347,6 +348,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
       id
       updatedAt
       body
+      url
       author { __typename login }
      }
     }
@@ -374,6 +376,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
 									ID        string `json:"id"`
 									UpdatedAt string `json:"updatedAt"`
 									Body      string `json:"body"`
+									URL       string `json:"url"`
 									Author    *struct {
 										TypeName string `json:"__typename"`
 										Login    string `json:"login"`
@@ -425,6 +428,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorExternalReviewThreads
 					Author:     login,
 					AuthorType: authorType,
 					Body:       c.Body,
+					URL:        c.URL,
 				})
 			}
 			threads = append(threads, item)
@@ -476,27 +480,31 @@ func parseRepositoryMonitorRepairExternalResult(raw []byte) repositoryMonitorRep
 	return repositoryMonitorRepairExternalResult{}
 }
 
+func repositoryMonitorExternalReplyPromptThreads(monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task) []repositoryMonitorExternalReviewThread {
+	if !repositoryMonitorExternalCommentsEnabled(monitor) || job == nil || task == nil {
+		return nil
+	}
+	if job.Intent != repositoryMonitorCommandIntentFix || job.Phase != repositoryMonitorRepairPhaseSucceeded || strings.TrimSpace(job.PushedSHA) == "" {
+		return nil
+	}
+	spec := monitor.Spec.Repair.ExternalComments
+	if !repositoryMonitorExternalCommentsReplyOnFix(spec) && !spec.ResolveBots && !spec.ResolveOnFix {
+		return nil
+	}
+	return repositoryMonitorExternalThreadsFromPrompt(task.Spec.Prompt)
+}
+
 func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepairBestEffort(
 	ctx context.Context,
 	monitor *corev1alpha1.RepositoryMonitor,
 	job *store.RepairJob,
 	task *corev1alpha1.Task,
 ) {
-	if !repositoryMonitorExternalCommentsEnabled(monitor) || job == nil || task == nil {
-		return
-	}
-	if job.Intent != repositoryMonitorCommandIntentFix || job.Phase != repositoryMonitorRepairPhaseSucceeded || strings.TrimSpace(job.PushedSHA) == "" {
-		return
-	}
-	spec := monitor.Spec.Repair.ExternalComments
-	if !repositoryMonitorExternalCommentsReplyOnFix(spec) && !spec.ResolveBots && !spec.ResolveOnFix {
-		return
-	}
-	promptThreads := repositoryMonitorExternalThreadsFromPrompt(task.Spec.Prompt)
+	promptThreads := repositoryMonitorExternalReplyPromptThreads(monitor, job, task)
 	if len(promptThreads) == 0 {
 		return
 	}
-	if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, task, promptThreads); err != nil {
+	if err := r.replyExternalReviewThreadsAfterRepair(ctx, monitor, job, task, promptThreads, true); err != nil {
 		log.FromContext(ctx).Info("could not reply to external review threads after repair", "pr", job.PRNumber, "task", task.Name, "error", err.Error())
 	}
 }
@@ -507,25 +515,15 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 	job *store.RepairJob,
 	task *corev1alpha1.Task,
 	promptThreads []repositoryMonitorExternalReviewThread,
+	resolve bool,
 ) error {
-	allowedThreads := make(map[string]repositoryMonitorExternalReviewThread, len(promptThreads))
-	for _, thread := range promptThreads {
-		if strings.TrimSpace(thread.ThreadID) != "" {
-			allowedThreads[thread.ThreadID] = thread
-		}
-	}
+	allowedThreads := repositoryMonitorAllowedExternalThreads(promptThreads)
 	if len(allowedThreads) == 0 {
 		return nil
 	}
-
-	var addressed []repositoryMonitorAddressedThread
-	if r.ResultStore != nil {
-		if raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name); err == nil {
-			addressed = parseRepositoryMonitorRepairExternalResult(raw).AddressedThreads
-		}
-	}
-	if len(addressed) == 0 {
-		return nil
+	addressed, err := r.repositoryMonitorAddressedExternalThreads(ctx, task)
+	if err != nil || len(addressed) == 0 {
+		return err
 	}
 
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
@@ -537,74 +535,140 @@ func (r *RepositoryMonitorReconciler) replyExternalReviewThreadsAfterRepair(
 	}
 
 	spec := monitor.Spec.Repair.ExternalComments
-	replyOnFix := repositoryMonitorExternalCommentsReplyOnFix(spec)
-	shortPushed := shortRepositoryMonitorHead(job.PushedSHA)
-	marker := fmt.Sprintf("<!-- orka:repo-monitor-reply head=%s -->", strings.ToLower(strings.TrimSpace(job.HeadSHA)))
-	seen := map[string]bool{}
-
-	headStillMatchesPushed := false
-	if spec.ResolveBots || spec.ResolveOnFix {
-		if owner, repo, ownerErr := repositoryMonitorOwnerRepository(monitor); ownerErr == nil {
-			if livePR, prErr := r.fetchRepositoryMonitorPullRequest(ctx, owner, repo, token, job.PRNumber); prErr == nil && livePR != nil {
-				headStillMatchesPushed = strings.EqualFold(strings.TrimSpace(livePR.HeadSHA), strings.TrimSpace(job.PushedSHA))
-			}
-		}
+	handler := repositoryMonitorExternalThreadHandler{
+		reconciler:   r,
+		monitor:      monitor,
+		job:          job,
+		token:        token,
+		spec:         spec,
+		replyOnFix:   repositoryMonitorExternalCommentsReplyOnFix(spec),
+		shortPushed:  shortRepositoryMonitorHead(job.PushedSHA),
+		marker:       repositoryMonitorExternalReplyMarker(monitor, job),
+		headMatches:  resolve && (spec.ResolveBots || spec.ResolveOnFix) && r.repositoryMonitorHeadStillMatchesPushed(ctx, monitor, job, token),
+		allowed:      allowedThreads,
+		seenThreadID: map[string]bool{},
 	}
 
 	var errs []error
 	for _, entry := range addressed {
-		threadID := strings.TrimSpace(entry.ThreadID)
-		thread, ok := allowedThreads[threadID]
-		if !ok || seen[threadID] {
-			continue
-		}
-		seen[threadID] = true
-
-		status := strings.ToLower(strings.TrimSpace(entry.Status))
-		switch status {
-		case repositoryMonitorExternalThreadStatusFixed, repositoryMonitorExternalThreadStatusWont, repositoryMonitorExternalThreadStatusHuman:
-		default:
-			status = repositoryMonitorExternalThreadStatusHuman
-		}
-		note := sanitizeRepositoryMonitorReviewText(entry.Note, repositoryMonitorMaxExternalReplyNoteRunes)
-		if security.LooksLikeSecret(note) {
-			note = ""
-		}
-
-		if replyOnFix {
-			body := formatRepositoryMonitorExternalReplyBody(status, shortPushed, note, marker)
-			if err := r.postRepositoryMonitorExternalThreadReply(ctx, monitor, job, threadID, body, token); err != nil {
-				errs = append(errs, err)
-			}
-		}
-
-		if thread.Revision != "" {
-			if err := r.recordRepositoryMonitorExternalThreadAck(ctx, monitor, job, threadID, thread.Revision); err != nil {
-				errs = append(errs, err)
-			}
-		}
-
-		shouldResolve := headStillMatchesPushed &&
-			status == repositoryMonitorExternalThreadStatusFixed &&
-			((thread.IsBot && spec.ResolveBots) || (!thread.IsBot && spec.ResolveOnFix))
-		if shouldResolve {
-			if err := r.resolveRepositoryMonitorExternalThreadOnce(ctx, monitor, job, threadID, token); err != nil {
-				errs = append(errs, err)
-			}
+		entryErrs := handler.handle(ctx, entry)
+		errs = append(errs, entryErrs...)
+		if !resolve && slices.ContainsFunc(entryErrs, repositoryMonitorGitHubUnavailable) {
+			break
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func formatRepositoryMonitorExternalReplyBody(status, shortPushedSHA, note, marker string) string {
+type repositoryMonitorExternalThreadHandler struct {
+	reconciler   *RepositoryMonitorReconciler
+	monitor      *corev1alpha1.RepositoryMonitor
+	job          *store.RepairJob
+	token        string
+	spec         corev1alpha1.RepositoryMonitorRepairExternalCommentsSpec
+	replyOnFix   bool
+	shortPushed  string
+	marker       string
+	headMatches  bool
+	allowed      map[string]repositoryMonitorExternalReviewThread
+	seenThreadID map[string]bool
+}
+
+func (h *repositoryMonitorExternalThreadHandler) handle(ctx context.Context, entry repositoryMonitorAddressedThread) []error {
+	threadID := strings.TrimSpace(entry.ThreadID)
+	thread, ok := h.allowed[threadID]
+	if !ok || h.seenThreadID[threadID] {
+		return nil
+	}
+	h.seenThreadID[threadID] = true
+
+	status := repositoryMonitorNormalizedExternalThreadStatus(entry.Status)
+	note := repositoryMonitorExternalReplyNote(entry.Note)
+
+	var errs []error
+	replyDone := true
+	if h.replyOnFix {
+		body := formatRepositoryMonitorExternalReplyBody(h.reconciler.commentArt(), status, h.shortPushed, note, h.marker)
+		if err := h.reconciler.postRepositoryMonitorExternalThreadReply(ctx, h.monitor, h.job, threadID, body, h.token); err != nil {
+			errs = append(errs, err)
+			replyDone = false
+		}
+	}
+	if thread.Revision != "" && replyDone {
+		if err := h.reconciler.recordRepositoryMonitorExternalThreadAck(ctx, h.monitor, h.job, threadID, thread.Revision); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	shouldResolve := replyDone && h.headMatches &&
+		status == repositoryMonitorExternalThreadStatusFixed &&
+		((thread.IsBot && h.spec.ResolveBots) || (!thread.IsBot && h.spec.ResolveOnFix))
+	if shouldResolve {
+		if err := h.reconciler.resolveRepositoryMonitorExternalThreadOnce(ctx, h.monitor, h.job, threadID, h.token); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+func repositoryMonitorNormalizedExternalThreadStatus(raw string) string {
+	status := strings.ToLower(strings.TrimSpace(raw))
+	switch status {
+	case repositoryMonitorExternalThreadStatusFixed, repositoryMonitorExternalThreadStatusWont, repositoryMonitorExternalThreadStatusHuman:
+		return status
+	default:
+		return repositoryMonitorExternalThreadStatusHuman
+	}
+}
+
+func repositoryMonitorAllowedExternalThreads(promptThreads []repositoryMonitorExternalReviewThread) map[string]repositoryMonitorExternalReviewThread {
+	allowed := make(map[string]repositoryMonitorExternalReviewThread, len(promptThreads))
+	for _, thread := range promptThreads {
+		if strings.TrimSpace(thread.ThreadID) != "" {
+			allowed[thread.ThreadID] = thread
+		}
+	}
+	return allowed
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorAddressedExternalThreads(ctx context.Context, task *corev1alpha1.Task) ([]repositoryMonitorAddressedThread, error) {
+	if r.ResultStore == nil {
+		return nil, nil
+	}
+	raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseRepositoryMonitorRepairExternalResult(raw).AddressedThreads, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorHeadStillMatchesPushed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, token string) bool {
+	owner, repo, err := repositoryMonitorOwnerRepository(monitor)
+	if err != nil {
+		return false
+	}
+	livePR, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repo, token, job.PRNumber)
+	if err != nil || livePR == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(livePR.HeadSHA), strings.TrimSpace(job.PushedSHA))
+}
+
+func repositoryMonitorExternalReplyMarker(monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob) string {
+	return fmt.Sprintf("<!-- orka:repo-monitor-reply head=%s namespace=%s monitor=%s -->", strings.ToLower(strings.TrimSpace(job.HeadSHA)), monitor.Namespace, monitor.Name)
+}
+
+func formatRepositoryMonitorExternalReplyBody(art repositoryMonitorCommentArt, status, shortPushedSHA, note, marker string) string {
 	var prefix string
 	switch status {
 	case repositoryMonitorExternalThreadStatusWont:
-		prefix = fmt.Sprintf("Reviewed in `%s` (no code change required).", shortPushedSHA)
+		prefix = fmt.Sprintf("%s · reviewed at `%s`; no code change was needed.", art.badge(repositoryMonitorBadgeNoChange), shortPushedSHA)
 	case repositoryMonitorExternalThreadStatusHuman:
-		prefix = fmt.Sprintf("Needs human follow-up after `%s`.", shortPushedSHA)
+		prefix = fmt.Sprintf("%s · a person needs to follow up after `%s`.", art.badge(repositoryMonitorBadgeNeedsYou), shortPushedSHA)
 	default:
-		prefix = fmt.Sprintf("Addressed in `%s`.", shortPushedSHA)
+		prefix = fmt.Sprintf("%s in `%s`.", art.badge(repositoryMonitorBadgeFixed), shortPushedSHA)
 	}
 	if note != "" {
 		return prefix + "\n\n" + note + "\n\n" + marker
@@ -620,33 +684,40 @@ func (r *RepositoryMonitorReconciler) postRepositoryMonitorExternalThreadReply(
 ) error {
 	mutID := repositoryMonitorExternalReplyMutationID(monitor, job.PRNumber, threadID, job.HeadSHA)
 	var mutation *store.GitHubMutationRecord
+	resumed := false
 	if r.Store != nil {
-		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			mutation = &store.GitHubMutationRecord{
-				ID:           mutID,
-				Operation:    repositoryMonitorExternalReplyOperation,
-				TargetKind:   repositoryMonitorPullRequestKind,
-				TargetNumber: job.PRNumber,
-				TargetSHA:    job.HeadSHA,
-				Reason:       threadID,
-				ExternalID:   job.PushedSHA,
-				Status:       repositoryMonitorAutomergeStateStarted,
-			}
-			if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-				return err
-			}
-		case err != nil:
+		var err error
+		mutation, resumed, err = r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{
+			ID:           mutID,
+			Operation:    repositoryMonitorExternalReplyOperation,
+			TargetKind:   repositoryMonitorPullRequestKind,
+			TargetNumber: job.PRNumber,
+			TargetSHA:    job.HeadSHA,
+			Reason:       threadID,
+			ExternalID:   job.PushedSHA,
+		})
+		if err != nil {
 			return err
-		case existing.Status == repositoryMonitorRunPhaseSucceeded:
+		}
+		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 			return nil
-		default:
-			mutation = existing
 		}
 	}
 
-	replyCommentID, replyErr := r.addRepositoryMonitorReviewThreadReply(ctx, token, threadID, body)
+	var replyCommentID string
+	var replyErr error
+	if resumed {
+		adopted, lookupErr := r.findOwnedReviewThreadReply(ctx, token, threadID, repositoryMonitorExternalReplyMarker(monitor, job))
+		if lookupErr != nil {
+			return r.failRepositoryMonitorGitHubMutation(ctx, monitor, mutation, lookupErr)
+		}
+		if adopted != nil {
+			replyCommentID = adopted.ID
+		}
+	}
+	if replyCommentID == "" {
+		replyCommentID, replyErr = r.addRepositoryMonitorReviewThreadReply(ctx, token, threadID, body)
+	}
 	if replyErr == nil && replyCommentID != "" && r.Store != nil {
 		ownedID := repositoryMonitorExternalOwnedReplyID(monitor, job.PRNumber, threadID, replyCommentID)
 		_ = r.recordRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{
@@ -681,28 +752,21 @@ func (r *RepositoryMonitorReconciler) resolveRepositoryMonitorExternalThreadOnce
 	mutID := repositoryMonitorExternalResolveMutationID(monitor, job.PRNumber, threadID, job.HeadSHA)
 	var mutation *store.GitHubMutationRecord
 	if r.Store != nil {
-		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			mutation = &store.GitHubMutationRecord{
-				ID:           mutID,
-				Operation:    repositoryMonitorExternalResolveOperation,
-				TargetKind:   repositoryMonitorPullRequestKind,
-				TargetNumber: job.PRNumber,
-				TargetSHA:    job.HeadSHA,
-				Reason:       threadID,
-				ExternalID:   job.PushedSHA,
-				Status:       repositoryMonitorAutomergeStateStarted,
-			}
-			if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-				return err
-			}
-		case err != nil:
+		var err error
+		mutation, _, err = r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{
+			ID:           mutID,
+			Operation:    repositoryMonitorExternalResolveOperation,
+			TargetKind:   repositoryMonitorPullRequestKind,
+			TargetNumber: job.PRNumber,
+			TargetSHA:    job.HeadSHA,
+			Reason:       threadID,
+			ExternalID:   job.PushedSHA,
+		})
+		if err != nil {
 			return err
-		case existing.Status == repositoryMonitorRunPhaseSucceeded:
+		}
+		if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 			return nil
-		default:
-			mutation = existing
 		}
 	}
 
@@ -771,6 +835,100 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorExternalThreadAck(
 	return r.updateRepositoryMonitorGitHubMutation(ctx, monitor, rec)
 }
 
+const (
+	repositoryMonitorReviewContextMaxExistingThreads    = 50
+	repositoryMonitorReviewContextMaxThreadCommentRunes = 500
+)
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorReviewContextThreads(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	owner, repository, token string,
+	prNumber int64,
+) ([]repositoryMonitorReviewContextThread, error) {
+	if monitor == nil || prNumber <= 0 {
+		return nil, nil
+	}
+	rawThreads, err := r.listRepositoryMonitorExternalReviewThreadsRaw(ctx, owner, repository, token, prNumber)
+	if err != nil {
+		return nil, err
+	}
+	if len(rawThreads) == 0 {
+		return nil, nil
+	}
+	baseURL := repositoryMonitorGitHubBaseURL(r)
+	permCache := map[string]bool{}
+	externalEnabled := repositoryMonitorExternalCommentsEnabled(monitor)
+	out := make([]repositoryMonitorReviewContextThread, 0, min(len(rawThreads), repositoryMonitorReviewContextMaxExistingThreads))
+
+	for _, raw := range rawThreads {
+		if len(out) >= repositoryMonitorReviewContextMaxExistingThreads {
+			break
+		}
+		if raw.IsResolved || raw.IsOutdated || strings.TrimSpace(raw.ID) == "" || len(raw.Comments) == 0 {
+			continue
+		}
+		root := raw.Comments[0]
+		author := strings.TrimSpace(root.Author)
+		if author == "" {
+			continue
+		}
+		isBotActor := strings.EqualFold(strings.TrimSpace(root.AuthorType), "Bot")
+		allowed, err := r.repositoryMonitorReviewContextThreadAuthorAllowed(ctx, monitor, baseURL, owner, repository, token, author, isBotActor, externalEnabled, permCache)
+		if err != nil {
+			log.FromContext(ctx).Info("skipping review thread whose author could not be checked", "pr", prNumber, "thread", raw.ID, "error", err.Error())
+			continue
+		}
+		if !allowed {
+			continue
+		}
+		body := sanitizeRepositoryMonitorReviewText(root.Body, repositoryMonitorReviewContextMaxThreadCommentRunes)
+		if body == "" {
+			continue
+		}
+		out = append(out, repositoryMonitorReviewContextThread{
+			ThreadID: strings.TrimSpace(raw.ID),
+			Author:   author,
+			Path:     sanitizeRepositoryMonitorReviewText(raw.Path, 256),
+			Line:     raw.Line,
+			Body:     body,
+			URL:      strings.TrimSpace(root.URL),
+		})
+	}
+	return out, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewContextThreadAuthorAllowed(
+	ctx context.Context,
+	monitor *corev1alpha1.RepositoryMonitor,
+	baseURL, owner, repository, token, login string,
+	isBotActor, externalEnabled bool,
+	cache map[string]bool,
+) (bool, error) {
+	if externalEnabled {
+		allowed, _, err := r.repositoryMonitorExternalCommentAuthorAllowed(ctx, monitor, baseURL, owner, repository, token, login, isBotActor, cache)
+		return allowed, err
+	}
+	key := strings.ToLower(strings.TrimSpace(login))
+	if key == "" || isBotActor {
+		return false, nil
+	}
+	if cached, ok := cache[key]; ok {
+		return cached, nil
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, baseURL, owner, repository, token, login)
+	if err != nil {
+		return false, err
+	}
+	allowed := repositoryMonitorPermissionListed([]string{githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}, permission)
+	if allowed {
+		policy := monitor.Spec.Policy.AllowedRepositoryPermissions
+		allowed = len(policy) == 0 || repositoryMonitorPermissionListed(policy, permission)
+	}
+	cache[key] = allowed
+	return allowed, nil
+}
+
 func repositoryMonitorExternalOwnedReplyID(monitor *corev1alpha1.RepositoryMonitor, prNumber int64, threadID, commentID string) string {
 	key := strings.Join([]string{monitor.Namespace, monitor.Name, strconv.FormatInt(prNumber, 10), threadID, commentID, "ext-owned-reply"}, "|")
 	return "ghmut-" + repositoryMonitorShortHash(key)
@@ -789,4 +947,12 @@ func repositoryMonitorExternalReplyMutationID(monitor *corev1alpha1.RepositoryMo
 func repositoryMonitorExternalResolveMutationID(monitor *corev1alpha1.RepositoryMonitor, prNumber int64, threadID, headSHA string) string {
 	key := strings.Join([]string{monitor.Namespace, monitor.Name, strconv.FormatInt(prNumber, 10), threadID, headSHA, "ext-resolve"}, "|")
 	return "ghmut-" + repositoryMonitorShortHash(key)
+}
+
+func repositoryMonitorExternalReplyNote(raw string) string {
+	note := sanitizeRepositoryMonitorReviewText(raw, repositoryMonitorMaxExternalReplyNoteRunes)
+	if security.LooksLikeSecret(note) {
+		return ""
+	}
+	return security.NeutralizeMarkdownEmbeds(note)
 }

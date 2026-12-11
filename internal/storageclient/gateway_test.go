@@ -175,3 +175,20 @@ func TestClientRefusesInvalidGatewayMessageText(t *testing.T) {
 	}
 	require.Contains(t, received, redacted, "text the service already redacted is unchanged")
 }
+
+func TestClientReplacesU0000InGatewayMessageText(t *testing.T) {
+	recorder := newRecordingStore(t)
+	client := storageclienttest.NewEmbedded(t, recorder)
+	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
+	_, _, _ = client.EnqueueGatewayMessage(t.Context(), store.GatewayMessageEnqueue{
+		Namespace: "tenant", NamespaceUID: "tenant-uid", EventID: "gwe-1", TaskName: "task", TaskUID: "task-uid",
+		RequestID: "request", Text: "progress\x00done", MaxMessages: 10, MaxAttempts: 3, Now: now, ExpiresAt: now.Add(time.Hour),
+	})
+	var received []string
+	for _, text := range recorder.texts {
+		if text.method == "EnqueueGatewayMessage" {
+			received = append(received, text.value)
+		}
+	}
+	require.Contains(t, received, "progress\uFFFDdone")
+}

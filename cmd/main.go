@@ -91,6 +91,7 @@ import (
 	storekube "github.com/orka-agents/orka/internal/store/kube"
 
 	"github.com/orka-agents/orka/internal/storageclient"
+	"github.com/orka-agents/orka/internal/storageclient/remote"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/taskwebhook"
 	"github.com/orka-agents/orka/internal/tokenexchange"
@@ -352,6 +353,7 @@ func main() {
 	var controllerURL string
 	var enforceNamespaceIsolation bool
 	var maxTasksPerNamespace int
+	var repositoryMonitorCommentAssetBaseURL string
 	var controllerModeValue string
 	var claimNamespaceModeEnabled bool
 	var executionModeControllerUsernames string
@@ -629,8 +631,8 @@ func main() {
 		"External URL of the MCP endpoint, such as https://orka.example.com/mcp. With --mcp-server-enabled and OIDC, "+
 			"serves OAuth protected-resource metadata naming --oidc-issuer, so MCP clients can sign in there. Requires https, or http only for localhost.")
 	flag.StringVar(&connectorsAllowPrivateEndpointsAck, "connectors-allow-private-endpoints", os.Getenv("ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS"),
-		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and tool endpoints, "+
-			"and let linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
+		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and Tool endpoints, including plain HTTP Tools, "+
+			"and let Tool calls, linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
 			ConnectorPrivateEndpointsAcknowledgement+" and only with a plain-http localhost --connector-callback-base-url; never enable this in production.")
 	flag.StringVar(&connectorCallbackBaseURL, "connector-callback-base-url", os.Getenv("ORKA_CONNECTOR_CALLBACK_BASE_URL"),
 		"Absolute origin the OAuth provider redirects back to for connector consent, for example https://orka.example.com. "+
@@ -703,6 +705,10 @@ func main() {
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
 		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
+	flag.StringVar(&repositoryMonitorCommentAssetBaseURL, "repository-monitor-comment-asset-base-url",
+		envLookupDefault("ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL", controller.RepositoryMonitorDefaultCommentAssetBaseURL),
+		"Public https base URL of the badge and status-panel images in repository monitor comments. "+
+			"An empty or invalid value renders text labels instead of images.")
 	flag.DurationVar(&acpIdlePoolTTL, "acp-idle-pool-ttl", envDurationDefault("ORKA_ACP_IDLE_POOL_TTL", controller.DefaultACPIdlePoolTTL),
 		"Scale an idle ACP RuntimePool to zero after this duration.")
 	flag.DurationVar(&acpPermissionTimeout, "acp-permission-timeout", envDurationDefault("ORKA_ACP_PERMISSION_TIMEOUT", 0),
@@ -1595,34 +1601,79 @@ func main() {
 		"state", storageConfig.Bindings[storagev1.StateContract].Backend,
 		"artifacts", storageConfig.Bindings[storagev1.ArtifactsContract].Backend)
 	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), storageConfigResolveTimeout)
-	_, err = storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
+	resolvedStorage, err := storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
 	cancelResolve()
 	if err != nil {
 		storageLog.Error(err, "unable to resolve the storage configuration")
 		os.Exit(1)
 	}
-	storePath, err := storageConfig.RequireEmbeddedSQLite()
+	storagePlan, err := storageConfig.Plan()
 	if err != nil {
 		storageLog.Error(err, "unsupported storage configuration")
 		os.Exit(1)
 	}
 	storageLog.Info("storage configuration loaded")
 
-	sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
-	if err != nil {
-		setupLog.Error(err, "invalid --store-sqlite-synchronous")
-		os.Exit(1)
-	}
-	sqliteStore, appStorage, snapshotKey, err := openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
-		if agentExecutionSnapshotSecretOpts.enabled() {
-			return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
-				currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+	var appStorage *storageclient.Client
+	var snapshotKey []byte
+	if storagePlan.Adapter == nil {
+		storePath := storagePlan.SQLitePath
+		sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
+		if err != nil {
+			setupLog.Error(err, "invalid --store-sqlite-synchronous")
+			os.Exit(1)
 		}
-		return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
-	}, sqlite.WithSynchronous(sqliteSynchronous))
-	if err != nil {
-		setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
-		os.Exit(1)
+		var sqliteStore *sqlite.Store
+		sqliteStore, appStorage, snapshotKey, err = openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
+			if agentExecutionSnapshotSecretOpts.enabled() {
+				return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+					currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+			}
+			return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+		}, sqlite.WithSynchronous(sqliteSynchronous))
+		if err != nil {
+			setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
+			os.Exit(1)
+		}
+		if err := mgr.Add(sqliteStore); err != nil {
+			setupLog.Error(err, "unable to add SQLite store as runnable")
+			os.Exit(1)
+		}
+	} else {
+		adapter := storagePlan.Adapter
+		storageLog = storageLog.WithValues("adapter", adapter.Name)
+		if storageConfig.AllowPartialWire {
+			storageLog.Info("WARNING: --storage-allow-partial-wire is set; contract families the storage wire does not " +
+				"carry yet fail as incompatible. This is experimental and must never be enabled in production")
+		}
+		adapterOptions, err := remote.NewOptions(storageConfig, adapter, resolvedStorage.Credentials[adapter.Name], currentPodNamespace())
+		if err != nil {
+			storageLog.Error(err, "invalid storage adapter configuration")
+			os.Exit(1)
+		}
+		connection, client, key, err := openControllerAdapterStore(context.Background(), adapterOptions,
+			partialWireFeatures(ahpAPIEnabled, githubSignInEnabled, connectorsEnabled, gatewayEnabled),
+			func(info storagev1.ProviderInfo) ([]byte, error) {
+				if agentExecutionSnapshotSecretOpts.enabled() {
+					return ensureDatasetSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+						currentPodNamespace(), agentExecutionSnapshotSecretOpts, canBootstrapRemoteSnapshotKey(info),
+						fmt.Sprintf("dataset of storage adapter %q", adapter.Name))
+				}
+				return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+			})
+		if err != nil {
+			storageLog.Error(err, "unable to connect to the storage adapter and activate the snapshot key")
+			os.Exit(1)
+		}
+		appStorage, snapshotKey = client, key
+		server := connection.Server()
+		storageLog.Info("storage adapter connected", "dataset", connection.Info().DatasetID,
+			"adapterName", server.AdapterName, "adapterVersion", server.AdapterVersion,
+			"protocolRevision", server.ProtocolRevision, "unservedFamilies", connection.UnservedFamilies())
+		if err := mgr.Add(connection); err != nil {
+			setupLog.Error(err, "unable to add the storage adapter connection as runnable")
+			os.Exit(1)
+		}
 	}
 	if err := appStorage.SetNativeSessionMaxBytes(nativeSessionMaxBytes); err != nil {
 		setupLog.Error(err, "unable to configure native session store limit")
@@ -1638,10 +1689,6 @@ func main() {
 		outboundAccessResolver.DelegationLive = controller.DelegationLiveness{
 			Reader: mgr.GetAPIReader(), Sessions: appStorage,
 		}.Check
-	}
-	if err := mgr.Add(sqliteStore); err != nil {
-		setupLog.Error(err, "unable to add SQLite store as runnable")
-		os.Exit(1)
 	}
 	if err := mgr.Add(&storageclient.ClockMonitor{Client: appStorage}); err != nil {
 		setupLog.Error(err, "unable to add the storage clock monitor")
@@ -1663,9 +1710,9 @@ func main() {
 		os.Exit(1)
 	}
 	if connectorsAllowPrivateEndpoints {
-		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; connector and Agent identity Tool endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
+		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; HTTP Tool, connector and Agent identity endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
 		connectors.SetAllowPrivateEndpoints(true)
-		worker.SetAllowPrivateConnectionEndpoints(true)
+		worker.SetAllowPrivateToolEndpoints(true)
 	}
 	connectorOAuthClient := connectors.NewOAuthClient(connectors.OAuthClientOptions{AllowPrivateEndpoints: connectorsAllowPrivateEndpoints})
 	if connectorsEnabled {
@@ -1981,6 +2028,7 @@ func main() {
 	)
 	jobBuilder.OutboundAccessTrustedGatewayServices = outboundAccessTrustedGatewayServices
 	jobBuilder.OutboundAccessTrustedTokenEndpointServices = outboundAccessTrustedTokenEndpointServices
+	jobBuilder.AllowPrivateToolEndpoints = connectorsAllowPrivateEndpoints
 	if jobBuilder.ControllerURL == "" {
 		ns := os.Getenv(workerenv.PodNamespace)
 		if ns == "" {
@@ -2466,6 +2514,7 @@ func main() {
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
+		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)
@@ -2664,7 +2713,9 @@ func main() {
 					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, taskProvenanceProtected, dataGuard),
 				GatewayReplySender: gatewayReplySender,
 				DashboardEnabled:   dashboardEnabled,
-				MemoryReader:       appStorage, MemoryRecallRecorder: appStorage, MemoryProposalWriter: appStorage,
+				MemoryReader:       appStorage, MemoryRecallRecorder: appStorage,
+				MemoryProposalWriter: api.NewTaskMemoryProposalWriter(mgr.GetAPIReader(), appStorage,
+					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, dataGuard),
 				TranscriptSearcher: api.NewTaskTranscriptSearcher(mgr.GetAPIReader(), appStorage, appStorage,
 					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, taskProvenanceProtected, dataGuard),
 			}, nil
@@ -2808,6 +2859,13 @@ func workspacePublisherClientFromEnv(
 		return nil, nil, 0, fmt.Errorf("Workspace/Publisher max workspace artifact bytes must be positive and less than %d", int64(math.MaxInt64))
 	}
 	return client, artifactSecret, maxArtifactBytes, nil
+}
+
+func envLookupDefault(name, fallback string) string {
+	if value, ok := os.LookupEnv(name); ok {
+		return value
+	}
+	return fallback
 }
 
 func envDurationDefault(name string, fallback time.Duration) time.Duration {

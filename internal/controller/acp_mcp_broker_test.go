@@ -90,6 +90,7 @@ func TestRegistryACPMCPToolExecutorReusesCustomToolExecutorWithIdempotency(t *te
 			Parameters: &apiextensionsJSONForMCPTest,
 			HTTP:       &corev1alpha1.HTTPExecution{URL: upstream.URL, Method: http.MethodPost},
 		},
+		Status: validatedToolStatus(0),
 	}
 	descriptor, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -150,6 +151,7 @@ func TestRegistryACPMCPToolExecutorBindsTaskTransactionAuthority(t *testing.T) {
 				AuthSecretRef: &corev1alpha1.SecretKeySelector{Name: "tool-credential", Key: "token"},
 			},
 		},
+		Status: validatedToolStatus(0),
 	}
 	descriptor, err := customACPMCPToolDescriptor(tool)
 	if err != nil {

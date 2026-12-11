@@ -182,7 +182,9 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	}
 	reviewTask := func(name, prompt string) {
 		t.Helper()
-		task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: monitor.Namespace}, Spec: corev1alpha1.TaskSpec{Prompt: prompt}}
+		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 7, "reviewed")
+		task.Namespace = monitor.Namespace
+		task.Spec.Prompt = prompt
 		if err := cl.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}
@@ -304,8 +306,7 @@ func TestRepositoryMonitorIngestsIncrementalReview(t *testing.T) {
 	ingest := func(taskName, head, mode, reviewerVerdict string) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(taskName, monitor.Name, 91, head)
-		task.Annotations[repositoryMonitorAnnotationReviewMode] = mode
-		task.Annotations[repositoryMonitorAnnotationReviewBase] = "review-old"
+		setRepositoryMonitorTestReviewPlan(task, mode, "review-old")
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 		r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 		result := repositoryMonitorReviewResultEnvelopeWith(t, 91, head, reviewerVerdict, func(payload map[string]any) {
@@ -356,8 +357,8 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	}
 	task := repositoryMonitorReviewIngestTestTask("review-task", monitor.Name, 1, "new1234567")
 	item := &store.MonitorItem{Number: 1}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", findings)
-	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### Fixed in this commit\n\n- P1: **Fixed bug**", "### Outside the new changes (not blocking)", "Old nit"} {
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", findings)
+	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "### Fixed in this commit (1)\n\n- `P1` **Fixed bug**", "### Outside the new changes, not blocking (1)", "Old nit"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
 		}
@@ -369,7 +370,7 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	if len(inline) != 1 || inline[0].ID != "f-new" {
 		t.Fatalf("inline findings = %+v, want only the new one inside the changes", inline)
 	}
-	comment := renderRepositoryMonitorInlineFinding(record, inline[0])
+	comment := renderRepositoryMonitorInlineFinding(repositoryMonitorCommentArt{}, record, inline[0])
 	if !strings.Contains(comment, "finding=f-new -->") {
 		t.Fatalf("inline comment lacks its finding marker: %q", comment)
 	}
@@ -495,7 +496,7 @@ func TestRepositoryMonitorExhaustiveReviewPasses(t *testing.T) {
 	}
 	queued := false
 	for _, task := range tasks.Items {
-		if task.Annotations[repositoryMonitorAnnotationReviewMode] == repositoryMonitorReviewModeSameHead && task.Annotations[repositoryMonitorAnnotationReviewBase] == "pass-1" {
+		if plan, ok := repositoryMonitorReviewPromptPlan(task.Spec.Prompt); ok && plan.Mode == repositoryMonitorReviewModeSameHead && plan.Base == "pass-1" {
 			queued = true
 		}
 	}
@@ -538,7 +539,7 @@ func TestRepositoryMonitorExhaustiveReviewSkipsFollowUps(t *testing.T) {
 	monitor, _ := repositoryMonitorInventoryTestObjects("exhaustive-follow-up")
 	monitor.Spec.Review.Exhaustive = true
 	task := repositoryMonitorReviewIngestTestTask("follow-up", monitor.Name, 1, "sha2")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "earlier-review")
 	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build(), Scheme: scheme, Store: db}
 	findingsJSON, err := repositoryMonitorReviewFindingsJSON([]repositoryMonitorReviewFinding{{ID: "f-new", Priority: "P2", FirstHead: "sha2", FirstReview: "follow-up-review", Status: repositoryMonitorFindingStatusOpen}})
 	if err != nil {
@@ -567,6 +568,9 @@ func TestRepositoryMonitorFindingRepeats(t *testing.T) {
 		{name: "more severe same title is new", finding: repositoryMonitorReviewFinding{Priority: "P0", File: "a.go", Line: 10, Title: "Error ignored"}},
 		{name: "less severe nearby finding at another priority is new", finding: repositoryMonitorReviewFinding{Priority: "P3", File: "a.go", Line: 11, Title: "Naming"}},
 		{name: "other file", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "b.go", Line: 10, Title: "Error ignored"}},
+		{name: "same title with a leading ./ path", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "./a.go", Line: 12, Title: "Error ignored"}, want: true},
+		{name: "rephrased nearby finding is new", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 12, Title: "Missing nil check on response", Body: "converting to int64"}},
+		{name: "distinct bug on same line", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 10, Title: "Race condition on shared map"}},
 	} {
 		if got := repositoryMonitorFindingRepeats(tc.finding, open); got != tc.want {
 			t.Errorf("%s: repeats = %t, want %t", tc.name, got, tc.want)
@@ -607,8 +611,7 @@ func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := repositoryMonitorReviewIngestTestTask("pass-2", monitor.Name, 5, "h5")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeSameHead
-	task.Annotations[repositoryMonitorAnnotationReviewBase] = "pass-1"
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeSameHead, "pass-1")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 	if err := db.SaveResult(ctx, "default", task.Name, repositoryMonitorReviewResultEnvelope(t, 5, "h5", repositoryMonitorReviewVerdictPassed)); err != nil {
@@ -633,7 +636,7 @@ func TestRepositoryMonitorCarriedSensitiveFindingsStayRestricted(t *testing.T) {
 		t.Fatalf("publish records = %+v err=%v, want a security-sensitive skip", publishes, err)
 	}
 
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, &store.ReviewRecord{ID: "later", HeadSHA: "h6", Verdict: repositoryMonitorReviewVerdictPassed},
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, &store.ReviewRecord{ID: "later", HeadSHA: "h6", Verdict: repositoryMonitorReviewVerdictPassed},
 		"publish-2", []repositoryMonitorReviewFinding{{ID: "f-s", Priority: "P1", Title: "Token logged", Status: repositoryMonitorFindingStatusFixed, ResolvedHead: "h6", SecuritySensitive: true}})
 	if strings.Contains(body, "Token logged") {
 		t.Fatalf("published body names a security-sensitive finding:\n%s", body)
@@ -654,8 +657,7 @@ func TestRepositoryMonitorReviewShownSensitiveFindingStaysUnpublished(t *testing
 		t.Fatal(err)
 	}
 	task := repositoryMonitorReviewIngestTestTask("fixes-it", monitor.Name, 6, "h7")
-	task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
-	task.Annotations[repositoryMonitorAnnotationReviewBase] = "sensitive-base"
+	setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "sensitive-base")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, task).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db}
 	result := repositoryMonitorReviewResultEnvelopeWith(t, 6, "h7", repositoryMonitorReviewVerdictPassed, func(payload map[string]any) {
@@ -721,7 +723,7 @@ func TestRepositoryMonitorSensitiveReviewRestrictsFindingsItFixes(t *testing.T) 
 	}
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "default"}}
 	same := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Ledger: loaded}, &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictPassed}, "new", "review-same", nil)
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, &corev1alpha1.Task{}, &store.ReviewRecord{ID: "review-same", HeadSHA: "new", Verdict: repositoryMonitorReviewVerdictPassed}, "publish-1", same)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, &corev1alpha1.Task{}, &store.ReviewRecord{ID: "review-same", HeadSHA: "new", Verdict: repositoryMonitorReviewVerdictPassed}, "publish-1", same)
 	if strings.Contains(body, "Leaky log line") {
 		t.Fatalf("published body names a finding a security-sensitive review fixed:\n%s", body)
 	}
@@ -888,12 +890,14 @@ func TestRepositoryMonitorReviewBodyFitsManyFindings(t *testing.T) {
 		finding.Recommendation = strings.Repeat("r", repositoryMonitorReviewFindingMaxRunes)
 		findings = append(findings, finding)
 	}
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", findings)
-	if len(body) > repositoryMonitorReviewBodyMaxBytes {
-		t.Fatalf("body is %d bytes, over the %d-byte limit", len(body), repositoryMonitorReviewBodyMaxBytes)
-	}
-	if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "Recommendation: r") {
-		t.Fatalf("body does not shorten findings past the budget:\n%s", body[len(body)-2000:])
+	for _, art := range []repositoryMonitorCommentArt{{}, newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")} {
+		body := renderRepositoryMonitorReviewBody(art, monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", findings)
+		if len(body) > repositoryMonitorReviewBodyMaxBytes {
+			t.Fatalf("body is %d bytes, over the %d-byte limit", len(body), repositoryMonitorReviewBodyMaxBytes)
+		}
+		if !strings.Contains(body, "Finding 59") || !strings.Contains(body, "are shown by title only and 0 are omitted") || !strings.Contains(body, "**Suggested fix:**\n\n  r") {
+			t.Fatalf("body does not shorten findings past the budget:\n%s", body[len(body)-2000:])
+		}
 	}
 }
 
@@ -932,8 +936,7 @@ func TestRepositoryMonitorSensitiveFindingDoesNotTaintLaterHeads(t *testing.T) {
 	ingest := func(name, head, base, verdict string, mutate func(map[string]any)) *store.ReviewRecord {
 		t.Helper()
 		task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 8, head)
-		task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeIncremental
-		task.Annotations[repositoryMonitorAnnotationReviewBase] = base
+		setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, base)
 		if err := cl.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}
@@ -1017,5 +1020,25 @@ func TestRepositoryMonitorLedgerFromUnmarkedSensitiveRecordStaysRestricted(t *te
 	loaded, err := repositoryMonitorLedgerFromRecord(record)
 	if err != nil || len(loaded) != 1 || !loaded[0].SecuritySensitive || !repositoryMonitorLedgerSecuritySensitive(loaded) {
 		t.Fatalf("loaded = %+v err=%v, want the unmarked finding of a security-sensitive record restricted", loaded, err)
+	}
+}
+
+func TestRepositoryMonitorMergeFindingLedgerKeepsAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", AlreadyRaised: "T-human", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].ID != "f-open" || ledger[0].AlreadyRaised != "T-human" || ledger[0].AlreadyRaisedURL == "" {
+		t.Fatalf("ledger = %+v, want the repeated finding to carry alreadyRaised", ledger)
+	}
+}
+
+func TestRepositoryMonitorMergeFindingLedgerClearsStaleAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old", AlreadyRaised: "T-gone", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].AlreadyRaised != "" || ledger[0].AlreadyRaisedURL != "" {
+		t.Fatalf("ledger = %+v, want stale alreadyRaised cleared", ledger)
 	}
 }

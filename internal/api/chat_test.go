@@ -1669,6 +1669,245 @@ func TestRunToolLoopPreservesContinuationAndProgressAcrossTruncation(t *testing.
 	assert.Equal(t, want, stored)
 }
 
+func TestRunToolLoopHonorsNoWaitRequest(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		sessionID string
+		msg       string
+		wantCalls int
+	}{
+		{
+			name:      "explicit do not wait stops immediately",
+			sessionID: "no-wait-session",
+			msg:       "Start a background task. Do not wait for it to finish.",
+			wantCalls: 1,
+		},
+		{
+			name:      "delegated prompt containing report results still honors no wait",
+			sessionID: "delegated-prompt-no-wait-session",
+			msg:       `Start a background task with prompt "Run the tests and report the results". Do not wait for it to finish.`,
+			wantCalls: 1,
+		},
+		{
+			name:      "background only request stops immediately",
+			sessionID: "bg-only-session",
+			msg:       "Start the build in the background.",
+			wantCalls: 1,
+		},
+		{
+			name:      "negated background request still waits",
+			sessionID: "negated-bg-session",
+			msg:       "Do not run the build in the background; tell me whether it passes.",
+			wantCalls: 3,
+		},
+		{
+			name:      "negated background marker still waits",
+			sessionID: "negated-bg-marker-session",
+			msg:       "Run the build, but not in the background.",
+			wantCalls: 3,
+		},
+		{
+			name:      "reviewing fire-and-forget subject still waits",
+			sessionID: "fire-and-forget-subject-session",
+			msg:       "Review fire-and-forget cancellation handling in internal/api/chat.go",
+			wantCalls: 3,
+		},
+		{
+			name:      "modified background task stops immediately",
+			sessionID: "modified-bg-task-session",
+			msg:       "Start a read-only background task to index the docs.",
+			wantCalls: 1,
+		},
+		{
+			name:      "count-qualified background tasks stop immediately",
+			sessionID: "count-bg-tasks-session",
+			msg:       "Start two background tasks to index the docs.",
+			wantCalls: 1,
+		},
+		{
+			name:      "background and return task name immediately stops immediately",
+			sessionID: "bg-return-session",
+			msg:       "Start the build in the background and return its task name immediately",
+			wantCalls: 1,
+		},
+		{
+			name:      "mixed async and explicit wait still waits",
+			sessionID: "mixed-async-wait-session",
+			msg:       "Start lint asynchronously, wait for the build to finish, then return the lint task ID",
+			wantCalls: 3,
+		},
+		{
+			name:      "quoted completion target still waits",
+			sessionID: "quoted-target-wait-session",
+			msg:       `Start lint in the background, but wait for the "tests" to finish.`,
+			wantCalls: 3,
+		},
+		{
+			name:      "do not wait for approval still waits for build completion",
+			sessionID: "skip-approval-wait-build-session",
+			msg:       "Do not wait for my approval; wait for the build to finish and report the result",
+			wantCalls: 3,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "bg-task", Namespace: "default",
+					Labels: map[string]string{labels.LabelChatSession: tc.sessionID},
+				},
+				Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
+			}
+			fakeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).
+				WithStatusSubresource(task).Build()
+			ss := newTestSessionStore(t)
+			rs := newTestResultStore(t)
+			cfg := DefaultChatConfig()
+			cfg.MaxIterations = 2
+			ch := newTestChatHandler(t, fakeClient, ss, rs, cfg)
+			turnID := reserveTestChatTurn(t, ch, tc.sessionID)
+			provider := &chatMockProvider{
+				responses: []*llm.CompletionResponse{
+					{Content: "Started bg-task in the background.", InputTokens: 5, OutputTokens: 7},
+					{Content: "Still running after continuation.", InputTokens: 6, OutputTokens: 8},
+					{Content: "Final summary after max iterations.", InputTokens: 7, OutputTokens: 9},
+				},
+			}
+			exec := NewToolExecutor(fakeClient, nil, "default", tc.sessionID, "", false, 5, time.Minute, rs)
+			exec.tasksCreated = 1
+			_, usage, _, err := ch.runToolLoop(
+				ctx, provider, []llm.Message{{Role: "user", Content: tc.msg}},
+				"system prompt", nil, exec, tc.sessionID, "default", "test-model", 0.7, 4096, 0, nil, turnID,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCalls, usage.LLMCalls)
+		})
+	}
+}
+
+func TestUserRequestedNoWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		msg  string
+		want bool
+	}{
+		{name: "do not wait", msg: "Start a task. Do not wait for it to finish.", want: true},
+		{name: "do not wait for scan", msg: "Start a scan. Do not wait for the scan to finish.", want: true},
+		{name: "without waiting for audit", msg: "Run the audit without waiting for the audit to complete.", want: true},
+		{name: "do not wait for deployment", msg: "Trigger a deployment and don't wait for the deployment to finish.", want: true},
+		{name: "don't wait", msg: "Run this job, don't wait for completion.", want: true},
+		{name: "curly apostrophe don't wait", msg: "Run the tests and don\u2019t wait.", want: true},
+		{name: "curly double quotes delegated prompt", msg: "Start a background task with prompt \u201cRun the tests and report the results\u201d.", want: true},
+		{name: "don't wait until it finishes", msg: "Run the build. Don't wait until it finishes.", want: true},
+		{name: "don't need to wait after background", msg: "Start the build in the background; you don't need to wait for it to finish.", want: true},
+		{name: "do not need to wait standalone", msg: "Start the build. You do not need to wait for it to finish.", want: true},
+		{name: "don't have to wait standalone", msg: "Run the build; you don't have to wait for completion.", want: true},
+		{name: "don't need to report results", msg: "Start the build in the background; you don't need to report the results.", want: true},
+		{name: "don't need to run in background", msg: "You don't need to run the build in the background.", want: false},
+		{name: "without waiting until completion", msg: "Run the build without waiting until completion.", want: true},
+		{name: "don't wait for results without article", msg: "Start the job; don't wait for results.", want: true},
+		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},
+		{name: "without waiting for output without article", msg: "Run the job without waiting for output.", want: true},
+		{name: "fire and forget", msg: "Start a fire-and-forget container task.", want: true},
+		{name: "delegated prompt report results with no wait", msg: `Start a background task with prompt "Run the tests and report the results". Do not wait for it to finish.`, want: true},
+		{name: "delegated prompt with escaped double quotes", msg: `Start a background task with prompt "Print \"wait for tests\" to stdout"`, want: true},
+		{name: "delegated prompt with escaped backslash before closing quote", msg: `Start a background task with prompt "path\\"; wait for it to finish.`, want: false},
+		{name: "single-quoted delegated prompt report results", msg: `Start a background task with prompt 'Run the tests and report the results'.`, want: true},
+		{name: "single-quoted delegated prompt with contraction outside", msg: `Start a task with prompt 'Run the tests and report the results'. Don't wait for it to finish.`, want: true},
+		{name: "quoted heading does not force wait", msg: `Run the build. Do not wait for it to finish. Use the heading "Wait for the build".`, want: true},
+		{name: "negated background launch", msg: "Do not run the build in the background; tell me whether it passes.", want: false},
+		{name: "negated coordinated or launch", msg: "Don't start the tests or run the build in the background. Run the build normally.", want: false},
+		{name: "negated background marker", msg: "Run the build, but not in the background.", want: false},
+		{name: "negated background marker across extra whitespace", msg: "Run the build, but not" + strings.Repeat(" ", 40) + "in the background.", want: false},
+		{name: "negated launch verb across extra whitespace", msg: "Do not" + strings.Repeat(" ", 30) + "run the build in the background.", want: false},
+		{name: "negated async marker", msg: "Run the build, not asynchronously.", want: false},
+		{name: "fire-and-forget as review subject", msg: "Review fire-and-forget cancellation handling", want: false},
+		{name: "tests for background tasks subject", msg: "Run the tests for background tasks", want: false},
+		{name: "tests on code using background tasks", msg: "Run the tests on code that uses background tasks", want: false},
+		{name: "review jobs that run in the background", msg: "Run a review and identify jobs that run in the background.", want: false},
+		{name: "review that runs in the background", msg: "Run a review that checks jobs running in the background.", want: false},
+		{name: "check that runs in the background", msg: "Start a check that runs in the background.", want: false},
+		{name: "lint that runs in the background", msg: "Run lint that executes in the background.", want: false},
+		{name: "review jobs that start and run in the background", msg: "Run a review of jobs that start and run in the background.", want: false},
+		{name: "check services running in the background", msg: "Run a check on services that execute in the background.", want: false},
+		{name: "inspect workers that run asynchronously", msg: "Run a review of workers that run asynchronously.", want: false},
+		{name: "review and list background services", msg: "Run a review and list services running in the background.", want: false},
+		{name: "tests on code that runs as a background task", msg: "Run the tests on code that runs as a background task.", want: false},
+		{name: "review jobs that start a background task", msg: "Run a review of jobs that start a background task.", want: false},
+		{name: "background launch after relative clause in earlier clause", msg: "Check the PR that touches auth, and run the build in the background.", want: true},
+		{name: "background launch with coordinated nouns", msg: "Run the build, tests, and lint in the background.", want: true},
+		{name: "background only request", msg: "Start the build in the background.", want: true},
+		{name: "execute tests in background", msg: "Execute the tests in the background.", want: true},
+		{name: "trigger background task", msg: "Trigger a background scan.", want: true},
+		{name: "rerun build asynchronously", msg: "Rerun that build asynchronously.", want: true},
+		{name: "demonstrative that build in background", msg: "Run that build in the background.", want: true},
+		{name: "demonstrative that build asynchronously", msg: "Run that build asynchronously.", want: true},
+		{name: "demonstrative that branch in background", msg: "Run the tests on that branch in the background.", want: true},
+		{name: "demonstrative that PR then run in background", msg: "Check that PR and run the build in the background.", want: true},
+		{name: "background request with filename period", msg: "Run the tests for foo_test.go in the background.", want: true},
+		{name: "background request with url query", msg: "Run a check on https://example.com/path?foo=1 in the background.", want: true},
+		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
+		{name: "run as a background task", msg: "Run the build as a background task.", want: true},
+		{name: "modified background task request", msg: "Start a read-only background task to index the docs.", want: true},
+		{name: "spaced long running background task request", msg: "Start a long running background task to index the docs.", want: true},
+		{name: "negated as a modified background task", msg: "Run the build, not as a read-only background task.", want: false},
+		{name: "count-qualified background task request", msg: "Start two background tasks to index the docs.", want: true},
+		{name: "numeric-count background task request", msg: "Launch 3 parallel background tasks to index the docs.", want: true},
+		{name: "background task to summarize output", msg: "Start a background task to summarize the output.", want: true},
+		{name: "background return task name immediately", msg: "Start the build in the background and return its task name immediately", want: true},
+		{name: "background with negated report results", msg: "Run the build in the background. Do not report the results; just return the task name", want: true},
+		{name: "background with negated completion notification", msg: "Run the build in the background; don't tell me when it finishes.", want: true},
+		{name: "negated launch then affirmative background launch", msg: "Don't start the tests, but run the build in the background", want: true},
+		{name: "background launch with unrelated negated wait", msg: "Run the build in the background, but don't wait for approval", want: true},
+		{name: "quoted background launch review material", msg: `Create a code-review task to analyze the string "run the build in the background"`, want: false},
+		{name: "mixed background and completion notification", msg: "Run the build in the background, but tell me when it finishes.", want: false},
+		{name: "mixed background and let me know when", msg: "Run the build in the background and let me know when it finishes.", want: false},
+		{name: "mixed background and summarize output", msg: "Run the build in the background and summarize the output when it finishes.", want: false},
+		{name: "mixed background and show exit code", msg: "Run the build in the background and show me the exit code.", want: false},
+		{name: "mixed background and quoted reporting object", msg: `Run the build in the background and report "the results".`, want: false},
+		{name: "mixed background and give me output", msg: "Start the tests in the background and give me the results.", want: false},
+		{name: "mixed background and standalone give me results", msg: "Run the build in the background. Give me the results when it finishes.", want: false},
+		{name: "mixed background and standalone summarize output", msg: "Run the build in the background. Please summarize the output when it finishes.", want: false},
+		{name: "background with negated show exit code", msg: "Run the build in the background; don't show me the exit code.", want: true},
+		{name: "mixed async and explicit wait", msg: "Start lint asynchronously, wait for the build to finish, then return the lint task ID", want: false},
+		{name: "mixed background and wait until tests finish", msg: "Run the build in the background, but wait until the tests finish", want: false},
+		{name: "mixed background and wait until completion", msg: "Run the build in the background, but wait until completion", want: false},
+		{name: "mixed background and don't return until complete", msg: "Run the build in the background, but don't return until it completes", want: false},
+		{name: "mixed background and do not return until is complete", msg: "Run the build in the background, but do not return until it is complete", want: false},
+		{name: "mixed background and double-quoted completion target", msg: `Start lint in the background, but wait for the "tests" to finish.`, want: false},
+		{name: "mixed background and single-quoted completion target", msg: `Start lint in the background, but wait for the 'tests' to finish.`, want: false},
+		{name: "mixed background and backticked completion target", msg: "Start lint in the background, but wait for `tests` to finish.", want: false},
+		{name: "mixed explicit wait before background clause", msg: "Start lint, wait for the build to finish, and run deploy in the background.", want: false},
+		{name: "background but still asks for result", msg: "Start the build in the background and wait for it to finish and report the result.", want: false},
+		{name: "do not wait for approval but wait for build", msg: "do not wait for my approval; wait for the build to finish and report the result", want: false},
+		{name: "do not wait for approval alone", msg: "do not wait for my approval, run the tests", want: false},
+		{name: "normal wait", msg: "Run a task and tell me the result.", want: false},
+		{name: "negation unrelated", msg: "Wait for it to finish and report back.", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: tc.msg}})
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
+	manyQuotes := strings.Repeat(`"a" `, 10000)
+	unmatchedSingles := strings.Repeat(`'a `, 50000)
+	manyBackgroundMarkers := strings.Repeat("in the background ", 20000)
+	manyRejectedAdverbialMarkers := "Run a check on jobs that execute " + strings.Repeat("in the background ", 20000)
+	manyRejectedDirectObjectMarkers := "Run " + strings.Repeat("foo background task ", 20000)
+	manyModifierDirectObjectMarkers := "Run foo " + strings.Repeat("a background task ", 20000)
+	start := time.Now()
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyQuotes}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: unmatchedSingles}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyBackgroundMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedAdverbialMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyRejectedDirectObjectMarkers}}))
+	assert.False(t, userRequestedNoWait([]llm.Message{{Role: chatRoleUser, Content: manyModifierDirectObjectMarkers}}))
+	assert.Less(t, time.Since(start), time.Second)
+}
+
 func TestRunToolLoopKeepsTruncatedPrefixStable(t *testing.T) {
 	ctx := context.Background()
 	const sessionID = "stable-prefix-session"

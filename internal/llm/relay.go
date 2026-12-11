@@ -7,9 +7,11 @@ package llm
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 type ControllerRelay struct {
@@ -36,13 +38,30 @@ func NewControllerRelayHTTPClient(baseURL string, relay *ControllerRelay) (*http
 	}
 	return &http.Client{
 		Transport: &relayTransport{
-			base:       SharedHTTPClient().Transport,
+			base:       controllerRelayTransport(),
 			origin:     origin,
 			relay:      target,
 			relayToken: relay.Token,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
+}
+
+func controllerRelayTransport() *http.Transport {
+	if shared, ok := SharedHTTPClient().Transport.(*http.Transport); ok {
+		clone := shared.Clone()
+		clone.Proxy = nil
+		return clone
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: providerResponseHeaderTimeout,
+	}
 }
 
 type relayTransport struct {

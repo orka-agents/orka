@@ -168,57 +168,47 @@ func (f zeroLengthRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, e
 }
 
 func TestToolExecutor_Execute_CustomTransportReadsZeroContentLengthBody(t *testing.T) {
-	executor := &ToolExecutor{
-		client: &http.Client{Transport: zeroLengthRoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
-			}, nil
-		})},
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-	tool := &corev1alpha1.Tool{
-		Spec: corev1alpha1.ToolSpec{
-			HTTP: &corev1alpha1.HTTPExecution{URL: "http://tool.test"},
-		},
+	client := &http.Client{Transport: zeroLengthRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+		}, nil
+	})}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://tool.test", strings.NewReader(`{"x":1}`))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	result, err := executor.Execute(context.Background(), tool, json.RawMessage(`{"x":1}`))
+	result, err := executeToolHTTPRequest(client, req, false)
 	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
+		t.Fatalf("executeToolHTTPRequest() error = %v", err)
 	}
-	if result != `{"ok":true}` {
-		t.Fatalf("Execute() = %q, want response body", result)
+	if string(result) != `{"ok":true}` {
+		t.Fatalf("executeToolHTTPRequest() = %q, want %q", result, `{"ok":true}`)
 	}
 }
 
 func TestToolExecutor_Execute_CustomTransportAllowsBodylessOversizedRepresentation(t *testing.T) {
-	executor := &ToolExecutor{
-		client: &http.Client{Transport: zeroLengthRoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode:    http.StatusOK,
-				Header:        make(http.Header),
-				Body:          io.NopCloser(strings.NewReader(``)),
-				ContentLength: toolHTTPResponseBodyLimit + 1,
-			}, nil
-		})},
-		namespace:  "default",
-		secretPath: "/secrets/tools",
-	}
-	tool := &corev1alpha1.Tool{
-		Spec: corev1alpha1.ToolSpec{
-			HTTP: &corev1alpha1.HTTPExecution{URL: "http://tool.test"},
-		},
+	client := &http.Client{Transport: zeroLengthRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        make(http.Header),
+			Body:          io.NopCloser(strings.NewReader(``)),
+			ContentLength: toolHTTPResponseBodyLimit + 1,
+		}, nil
+	})}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://tool.test", strings.NewReader(`{"x":1}`))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	result, err := executor.Execute(context.Background(), tool, json.RawMessage(`{"x":1}`))
+	result, err := executeToolHTTPRequest(client, req, false)
 	if err != nil {
-		t.Fatalf("Execute() error = %v", err)
+		t.Fatalf("executeToolHTTPRequest() error = %v", err)
 	}
-	if result != "" {
-		t.Fatalf("Execute() = %q, want empty response body", result)
+	if string(result) != "" {
+		t.Fatalf("executeToolHTTPRequest() = %q, want %q", result, "")
 	}
 }
 

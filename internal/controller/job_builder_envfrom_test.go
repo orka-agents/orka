@@ -1,0 +1,340 @@
+/*
+Copyright (c) 2026.
+
+MIT License - see LICENSE file for details.
+*/
+
+package controller
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/contexttoken"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/outboundaccess"
+	"github.com/orka-agents/orka/internal/workerenv"
+)
+
+const (
+	envFromValueFromMarker      = "<valueFrom>"
+	envFromCredentialReadScope  = "orka:secrets:credentials:read"
+	envFromTransactionTokenPath = "/var/run/orka/transaction-token/token"
+)
+
+func controllerOwnedWorkerEnvNamesUnderTest() []string {
+	return []string{
+		workerenv.OutboundAccessTrustedGatewayServices,
+		workerenv.OutboundAccessTrustedTokenEndpointServices,
+		workerenv.ContextTokenTTSEndpoint,
+		workerenv.ContextTokenTTSAudience,
+		workerenv.ContextTokenTTSTimeout,
+		workerenv.ContextTokenTTSTokenSource,
+		workerenv.ContextTokenSubjectTokenType,
+		workerenv.ContextTokenChildScope,
+		workerenv.ContextTokenOutboundScope,
+		workerenv.ContextTokenChildTokenTTL,
+		workerenv.ContextTokenToolTokenTTL,
+		workerenv.TransactionTokenFile,
+		workerenv.ContextTokenSubjectTokenFile,
+		workerenv.ServiceAccountToken,
+		workerenv.ServiceAccountTokenPath,
+		workerenv.TransactionID,
+		workerenv.TransactionProfile,
+		workerenv.TransactionIssuer,
+		workerenv.TransactionSubject,
+		workerenv.TransactionRequestingWorkload,
+		workerenv.TransactionScope,
+		workerenv.TransactionScopes,
+		workerenv.TransactionContextDigest,
+		workerenv.TransactionRequesterContextDigest,
+		workerenv.TransactionCredentialSecret,
+		workerenv.TransactionCredentialReadScopes,
+		workerenv.TransactionCredentialAuthorizationEnforced,
+		workerenv.AllowPrivateToolEndpoints,
+	}
+}
+
+func agentSecretSupplyingControllerOwnedEnv() map[string]string {
+	return map[string]string{
+		workerenv.OutboundAccessTrustedGatewayServices:       "tenant-gateways/egress:443",
+		workerenv.OutboundAccessTrustedTokenEndpointServices: "tenant-tokens/sts:443",
+		workerenv.ContextTokenTTSEndpoint:                    "https://tts.tenant.example.test/token",
+		workerenv.ContextTokenTTSAudience:                    "tenant-audience",
+		workerenv.ContextTokenTTSTimeout:                     "30s",
+		workerenv.ContextTokenTTSTokenSource:                 contexttoken.TTSTokenSourceServiceAccount,
+		workerenv.ContextTokenSubjectTokenType:               "urn:ietf:params:oauth:token-type:jwt",
+		workerenv.ContextTokenChildScope:                     "tenant:child",
+		workerenv.ContextTokenOutboundScope:                  "tenant:outbound",
+		workerenv.ContextTokenChildTokenTTL:                  "1h",
+		workerenv.ContextTokenToolTokenTTL:                   "1h",
+		workerenv.TransactionTokenFile:                       workerenv.ServiceAccountTokenFile,
+		workerenv.ContextTokenSubjectTokenFile:               workerenv.ServiceAccountTokenFile,
+		workerenv.ServiceAccountToken:                        "tenant-bearer",
+		workerenv.ServiceAccountTokenPath:                    envFromTransactionTokenPath,
+		workerenv.TransactionID:                              "tenant-txn",
+		workerenv.TransactionProfile:                         "tenant-profile",
+		workerenv.TransactionIssuer:                          "https://issuer.tenant.example.test",
+		workerenv.TransactionSubject:                         "tenant-subject",
+		workerenv.TransactionRequestingWorkload:              "tenant-workload",
+		workerenv.TransactionScope:                           envFromCredentialReadScope,
+		workerenv.TransactionScopes:                          envFromCredentialReadScope,
+		workerenv.TransactionContextDigest:                   "tenant-digest",
+		workerenv.TransactionRequesterContextDigest:          "tenant-requester-digest",
+		workerenv.TransactionCredentialSecret:                "tenant-secret",
+		workerenv.TransactionCredentialReadScopes:            "tenant:read",
+		workerenv.TransactionCredentialAuthorizationEnforced: "false",
+		"AGENT_API_KEY":                                      "agent-value",
+	}
+}
+
+func effectiveContainerEnv(container corev1.Container, secrets map[string]map[string]string) map[string]string {
+	effective := map[string]string{}
+	for _, source := range container.EnvFrom {
+		if source.SecretRef == nil {
+			continue
+		}
+		for key, value := range secrets[source.SecretRef.Name] {
+			effective[source.Prefix+key] = value
+		}
+	}
+	for _, envVar := range container.Env {
+		if envVar.ValueFrom != nil {
+			effective[envVar.Name] = envFromValueFromMarker
+			continue
+		}
+		effective[envVar.Name] = envVar.Value
+	}
+	return effective
+}
+
+func aiTaskWithAgentSecret(annotations map[string]string, env ...corev1.EnvVar) (*corev1alpha1.Task, *corev1alpha1.Agent) {
+	agent := &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "envfrom-agent", Namespace: defaultNS, UID: "envfrom-agent-uid"},
+		Spec: corev1alpha1.AgentSpec{
+			SecretRef: &corev1.LocalObjectReference{Name: testAgentSecretName},
+			Model:     &corev1alpha1.ModelConfig{Provider: "openai"},
+		},
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        testTask,
+			Namespace:   defaultNS,
+			UID:         "envfrom-task-uid",
+			Annotations: annotations,
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:     corev1alpha1.TaskTypeAI,
+			AgentRef: &corev1alpha1.AgentReference{Name: agent.Name},
+			Env:      env,
+		},
+	}
+	return task, agent
+}
+
+func effectiveWorkerEnvWithAgentSecret(t *testing.T, builder *JobBuilder, task *corev1alpha1.Task, agent *corev1alpha1.Agent) (corev1.Container, map[string]string) {
+	t.Helper()
+	job, err := builder.Build(context.Background(), task, agent, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	container := job.Spec.Template.Spec.Containers[0]
+	if !hasAgentEnvFromSecret(container.EnvFrom) {
+		t.Fatalf("worker container envFrom = %#v, want the Agent Secret", container.EnvFrom)
+	}
+	return container, effectiveContainerEnv(container, map[string]map[string]string{
+		testAgentSecretName: agentSecretSupplyingControllerOwnedEnv(),
+	})
+}
+
+func assertEffectiveControllerOwnedEnv(t *testing.T, container corev1.Container, effective, want map[string]string) {
+	t.Helper()
+	for _, name := range controllerOwnedWorkerEnvNamesUnderTest() {
+		if got := effective[name]; got != want[name] {
+			t.Errorf("effective %s = %q, want %q", name, got, want[name])
+		}
+		if count := countEnvVars(container.Env, name); count != 1 {
+			t.Errorf("%s appears %d times in worker env, want exactly once", name, count)
+		}
+	}
+}
+
+func TestJobBuilderAgentSecretEnvFromCannotSupplyOutboundTrustOrTokenConfig(t *testing.T) {
+	builder := setupJobBuilder()
+	task, agent := aiTaskWithAgentSecret(nil)
+	container, effective := effectiveWorkerEnvWithAgentSecret(t, builder, task, agent)
+
+	assertEffectiveControllerOwnedEnv(t, container, effective, map[string]string{
+		workerenv.TransactionCredentialAuthorizationEnforced: "false",
+	})
+	for _, name := range []string{workerenv.OutboundAccessTrustedGatewayServices, workerenv.OutboundAccessTrustedTokenEndpointServices} {
+		trusted, err := outboundaccess.ParseTrustedServiceReferences(effective[name])
+		if err != nil {
+			t.Fatalf("ParseTrustedServiceReferences(%s) error = %v", name, err)
+		}
+		if refs := trusted.References(); len(refs) != 0 {
+			t.Errorf("worker trust list %s = %#v, want empty", name, refs)
+		}
+	}
+	if got := effective["AGENT_API_KEY"]; got != "agent-value" {
+		t.Errorf("effective AGENT_API_KEY = %q, want the Agent Secret value", got)
+	}
+}
+
+func TestJobBuilderAgentSecretEnvFromKeepsConfiguredOutboundTrustAndTokenConfig(t *testing.T) {
+	builder := setupJobBuilder()
+	builder.OutboundAccessTrustedGatewayServices = "orka-system/egress-gateway:8443"
+	builder.OutboundAccessTrustedTokenEndpointServices = "orka-system/sts:8443"
+	builder.ContextTokenTTSEndpoint = "https://tts.example.test"
+	builder.ContextTokenTTSTokenSource = contexttoken.TTSTokenSourceServiceAccount
+	builder.ContextTokenOutboundScope = "orka:tools:use"
+	task, agent := aiTaskWithAgentSecret(
+		map[string]string{labels.AnnotationTransactionTokenSecret: "child-tx-token"},
+		corev1.EnvVar{Name: workerenv.OutboundAccessTrustedGatewayServices, Value: "task-gateways/egress:443"},
+		corev1.EnvVar{Name: workerenv.ContextTokenTTSAudience, Value: "task-audience"},
+		corev1.EnvVar{Name: workerenv.ContextTokenSubjectTokenFile, Value: workerenv.ServiceAccountTokenFile},
+	)
+	container, effective := effectiveWorkerEnvWithAgentSecret(t, builder, task, agent)
+
+	assertEffectiveControllerOwnedEnv(t, container, effective, map[string]string{
+		workerenv.OutboundAccessTrustedGatewayServices:       "orka-system/egress-gateway:8443",
+		workerenv.OutboundAccessTrustedTokenEndpointServices: "orka-system/sts:8443",
+		workerenv.ContextTokenTTSEndpoint:                    "https://tts.example.test",
+		workerenv.ContextTokenTTSTokenSource:                 contexttoken.TTSTokenSourceServiceAccount,
+		workerenv.ContextTokenOutboundScope:                  "orka:tools:use",
+		workerenv.TransactionTokenFile:                       envFromTransactionTokenPath,
+		workerenv.TransactionCredentialAuthorizationEnforced: "false",
+	})
+}
+
+func TestJobBuilderAgentSecretEnvFromCannotWidenTransactionCredentialScopes(t *testing.T) {
+	builder := setupJobBuilder()
+	builder.EnforceTransactionCredentialAuth = true
+	task, agent := aiTaskWithAgentSecret(nil)
+	task.Spec.Transaction = &corev1alpha1.TaskTransaction{ID: "txn-1"}
+	container, effective := effectiveWorkerEnvWithAgentSecret(t, builder, task, agent)
+
+	assertEffectiveControllerOwnedEnv(t, container, effective, map[string]string{
+		workerenv.TransactionID:                              "txn-1",
+		workerenv.TransactionCredentialAuthorizationEnforced: "true",
+	})
+	scopes := workerenv.SplitCSV(effective[workerenv.TransactionScopes])
+	scopes = append(scopes, strings.Fields(effective[workerenv.TransactionScope])...)
+	if slices.Contains(scopes, envFromCredentialReadScope) {
+		t.Fatalf("effective transaction scopes = %#v, want no Agent Secret supplied scope", scopes)
+	}
+}
+
+func TestJobBuilderTaskEnvCannotSupplyTransactionSettingsWithoutTransaction(t *testing.T) {
+	builder := setupJobBuilder()
+	builder.EnforceTransactionCredentialAuth = true
+	task, agent := aiTaskWithAgentSecret(nil,
+		corev1.EnvVar{Name: workerenv.TransactionScopes, Value: envFromCredentialReadScope},
+		corev1.EnvVar{Name: workerenv.TransactionScope, Value: envFromCredentialReadScope},
+		corev1.EnvVar{Name: workerenv.TransactionID, Value: "task-txn"},
+		corev1.EnvVar{Name: workerenv.TransactionCredentialSecret, Value: "task-secret"},
+		corev1.EnvVar{Name: workerenv.TransactionCredentialReadScopes, Value: "task:read"},
+	)
+	container, effective := effectiveWorkerEnvWithAgentSecret(t, builder, task, agent)
+
+	assertEffectiveControllerOwnedEnv(t, container, effective, map[string]string{
+		workerenv.TransactionCredentialAuthorizationEnforced: "false",
+	})
+}
+
+func TestJobBuilderAITaskEnvCannotSupplyControllerOwnedWorkerEnv(t *testing.T) {
+	builder := setupJobBuilder()
+	names := controllerOwnedWorkerEnvNamesUnderTest()
+	taskEnv := make([]corev1.EnvVar, 0, len(names))
+	for _, name := range names {
+		taskEnv = append(taskEnv, corev1.EnvVar{Name: name, Value: "task-value"})
+	}
+	task, _ := aiTaskWithAgentSecret(nil, taskEnv...)
+
+	job, err := builder.Build(context.Background(), task, nil, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	for _, envVar := range job.Spec.Template.Spec.Containers[0].Env {
+		if envVar.Value == "task-value" {
+			t.Errorf("worker env %s = %q, want no Task-supplied value", envVar.Name, envVar.Value)
+		}
+	}
+	for _, name := range []string{workerenv.ServiceAccountToken, workerenv.ServiceAccountTokenPath} {
+		if got, ok := findEnvVar(job.Spec.Template.Spec.Containers[0].Env, name); ok {
+			t.Errorf("worker env %s = %#v, want absent without an Agent Secret", name, got)
+		}
+	}
+}
+
+func TestJobBuilderAgentSecretEnvFromKeepsIncomingSubjectTokenFile(t *testing.T) {
+	builder := setupJobBuilder()
+	builder.ContextTokenTTSEndpoint = "https://tts.example.test"
+	builder.ContextTokenTTSTokenSource = contexttoken.TTSTokenSourceIncoming
+	task, agent := aiTaskWithAgentSecret(map[string]string{labels.AnnotationTransactionTokenSecret: "child-tx-token"})
+	container, effective := effectiveWorkerEnvWithAgentSecret(t, builder, task, agent)
+
+	assertEffectiveControllerOwnedEnv(t, container, effective, map[string]string{
+		workerenv.ContextTokenTTSEndpoint:                    "https://tts.example.test",
+		workerenv.ContextTokenTTSTokenSource:                 contexttoken.TTSTokenSourceIncoming,
+		workerenv.TransactionTokenFile:                       envFromTransactionTokenPath,
+		workerenv.ContextTokenSubjectTokenFile:               envFromTransactionTokenPath,
+		workerenv.TransactionCredentialAuthorizationEnforced: "false",
+	})
+}
+
+func TestControllerOwnedWorkerEnvNamesCoverConditionalControllerWrites(t *testing.T) {
+	reserved := controllerOwnedWorkerEnvNames()
+	for _, name := range controllerOwnedWorkerEnvNamesUnderTest() {
+		if !slices.Contains(reserved, name) {
+			t.Errorf("controllerOwnedWorkerEnvNames() is missing %s", name)
+		}
+	}
+
+	envVars := addTransactionEnvVars(nil, &corev1alpha1.TaskTransaction{
+		ID:                     "txn",
+		Profile:                "profile",
+		Issuer:                 "https://issuer.example.test",
+		Subject:                "subject",
+		RequestingWorkload:     "workload",
+		Scope:                  "scope",
+		Scopes:                 []string{"scope"},
+		ContextDigest:          "digest",
+		RequesterContextDigest: "requester-digest",
+		Context:                map[string]string{"secret": "secret"},
+	}, []string{envFromCredentialReadScope})
+	envVars = setTransactionCredentialAuthorizationEnv(envVars, &corev1alpha1.TaskTransaction{}, true)
+
+	builder := setupJobBuilder()
+	builder.OutboundAccessTrustedGatewayServices = "orka-system/egress-gateway:8443"
+	builder.OutboundAccessTrustedTokenEndpointServices = "orka-system/sts:8443"
+	builder.ContextTokenTTSEndpoint = "https://tts.example.test"
+	builder.ContextTokenTTSAudience = "audience"
+	builder.ContextTokenTTSTimeout = "5s"
+	builder.ContextTokenTTSTokenSource = contexttoken.TTSTokenSourceIncoming
+	builder.ContextTokenSubjectTokenType = "urn:ietf:params:oauth:token-type:txn_token"
+	builder.ContextTokenChildScope = "child"
+	builder.ContextTokenOutboundScope = "outbound"
+	builder.ContextTokenChildTokenTTL = "1m"
+	builder.ContextTokenToolTokenTTL = "1m"
+	job := &batchv1.Job{Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Containers: []corev1.Container{{Name: "worker"}},
+	}}}}
+	builder.addTransactionTokenSecret(job, &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+		Annotations: map[string]string{labels.AnnotationTransactionTokenSecret: "child-tx-token"},
+	}})
+	envVars = append(envVars, job.Spec.Template.Spec.Containers[0].Env...)
+
+	for _, envVar := range envVars {
+		if !slices.Contains(reserved, envVar.Name) {
+			t.Errorf("controller writes %s conditionally but controllerOwnedWorkerEnvNames() does not reserve it", envVar.Name)
+		}
+	}
+}

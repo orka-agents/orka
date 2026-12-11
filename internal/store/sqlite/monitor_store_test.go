@@ -71,6 +71,48 @@ func TestRepositoryMonitorStoreCRUD(t *testing.T) {
 	}
 }
 
+func TestUpsertRepositoryMonitorSameGenerationKeepsStoredRecord(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	ctx := context.Background()
+	record := func(generation int64) *store.RepositoryMonitorRecord {
+		return &store.RepositoryMonitorRecord{
+			Namespace: "demo", Name: "orka", UID: "uid-1", RepoURL: "https://github.com/orka-agents/orka",
+			Owner: "orka-agents", Repository: "orka", Branch: "main", Generation: generation,
+		}
+	}
+	first := record(1)
+	if err := s.UpsertRepositoryMonitor(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetRepositoryMonitor(ctx, "demo", "orka")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	again := record(1)
+	again.CreatedAt = first.CreatedAt.Add(time.Hour)
+	if err := s.UpsertRepositoryMonitor(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if !again.CreatedAt.Equal(stored.CreatedAt) || !again.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Fatalf("same-generation upsert returned created=%v updated=%v, want stored %v and %v", again.CreatedAt, again.UpdatedAt, stored.CreatedAt, stored.UpdatedAt)
+	}
+	unchanged, err := s.GetRepositoryMonitor(ctx, "demo", "orka")
+	if err != nil || !unchanged.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Fatalf("same-generation upsert rewrote the record: %#v err=%v", unchanged, err)
+	}
+
+	next := record(2)
+	if err := s.UpsertRepositoryMonitor(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.GetRepositoryMonitor(ctx, "demo", "orka")
+	if err != nil || updated.Generation != 2 {
+		t.Fatalf("new-generation upsert = %#v err=%v, want generation 2", updated, err)
+	}
+}
+
 //nolint:gocyclo // This store smoke test intentionally covers related monitor tables together.
 func TestMonitorStoreRunsItemsReviewsRepairsAndEvents(t *testing.T) {
 	t.Parallel()

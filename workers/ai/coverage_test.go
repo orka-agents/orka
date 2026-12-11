@@ -269,6 +269,7 @@ func TestLoadCustomTools_WithFakeClient(t *testing.T) {
 		Spec: corev1alpha1.ToolSpec{
 			Description: "A test tool",
 		},
+		Status: validatedToolStatus(0),
 	}
 
 	fakeClient := fake.NewClientBuilder().
@@ -308,6 +309,7 @@ func TestLoadCustomTools_MixedBuiltinAndCustom(t *testing.T) {
 		Spec: corev1alpha1.ToolSpec{
 			Description: "custom",
 		},
+		Status: validatedToolStatus(0),
 	}
 
 	fakeClient := fake.NewClientBuilder().

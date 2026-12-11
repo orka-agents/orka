@@ -7,6 +7,9 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -101,6 +104,9 @@ func TestPrepareCompatCoordinatorToolsEnabledInjectsPromptToolsAndStripsClientTo
 	}
 	if !strings.HasPrefix(req.SystemPrompt, coordinatorSystemPrompt("default")+"\n\n") {
 		t.Fatalf("system prompt = %q, want coordinator prefix", req.SystemPrompt)
+	}
+	if prefix := coordinatorSystemPrompt("default") + "\n\n"; req.SystemPromptStable != len(prefix) || req.SystemPrompt[req.SystemPromptStable:] != "original prompt" {
+		t.Fatalf("stable prefix ends at %d, want %d before the client prompt", req.SystemPromptStable, len(prefix))
 	}
 	if len(req.Messages) != 2 || req.Messages[1].Role != testRoleAssistant || len(req.Messages[1].ToolCalls) != 0 {
 		t.Fatalf("messages = %#v, want tool result removed and assistant tool calls stripped", req.Messages)
@@ -212,5 +218,49 @@ func TestPrepareCompatCoordinatorToolsToolUseAuthErrorDoesNotApplyPromptOrStripM
 	}
 	if len(req.Messages) != 2 || len(req.Messages[0].ToolCalls) != 1 || req.Messages[1].Role != testRoleTool {
 		t.Fatalf("messages = %#v, want unstripped client tool history", req.Messages)
+	}
+}
+
+type stablePrefixStreamProvider struct {
+	requests []llm.CompletionRequest
+}
+
+func (p *stablePrefixStreamProvider) Name() string { return "stable-prefix" }
+
+func (p *stablePrefixStreamProvider) Complete(context.Context, *llm.CompletionRequest) (*llm.CompletionResponse, error) {
+	return nil, errors.New("unexpected completion")
+}
+
+func (p *stablePrefixStreamProvider) Stream(_ context.Context, req *llm.CompletionRequest) (<-chan llm.StreamChunk, error) {
+	p.requests = append(p.requests, *req)
+	chunks := make(chan llm.StreamChunk, 2)
+	chunks <- llm.StreamChunk{Content: goalStateSentinel + "done"}
+	chunks <- llm.StreamChunk{Done: true, StopReason: oaiStopReasonEndTurn, InputTokens: 1, OutputTokens: 1, UsageReported: true}
+	close(chunks)
+	return chunks, nil
+}
+
+func TestHandleStreamingMessagesKeepsStableSystemPrefix(t *testing.T) {
+	t.Parallel()
+	const prefix = "coordinator instructions\n\n"
+	provider := &stablePrefixStreamProvider{}
+	handler, app := setupTestAnthropicHandler()
+	app.Post("/test", func(c fiber.Ctx) error {
+		return handler.handleStreamingMessages(c, context.Background(), provider, &llm.CompletionRequest{
+			Model: "claude-sonnet-4-6", SystemPrompt: prefix + "client prompt", SystemPromptStable: len(prefix),
+		}, "claude-sonnet-4-6", nil)
+	})
+	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/test", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if len(provider.requests) == 0 {
+		t.Fatalf("provider was not called: %s", body)
+	}
+	for i, req := range provider.requests {
+		if req.SystemPromptStable != len(prefix) {
+			t.Fatalf("request %d SystemPromptStable = %d, want %d", i, req.SystemPromptStable, len(prefix))
+		}
 	}
 }
