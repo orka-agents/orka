@@ -1200,7 +1200,7 @@ func (s *backtickTemplateScanner) stepExprToken(c byte, top *templateScanFrame) 
 			top.dotCount = 0
 		} else {
 			top.dotCount = dotCount
-			top.afterPropDot = dotCount == 1
+			top.afterPropDot = true
 		}
 		return
 	}

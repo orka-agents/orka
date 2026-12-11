@@ -886,6 +886,9 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 		}
 		return runStart, idx + 1
 	}
+	if openWord && hasOpenMultiwordNaturalLanguageTail(prefix) {
+		return runStart, extendContinuationTail(leaves, idx, end, true, false, false, openWordScanState{}, pemMask, nonExactMask)
+	}
 	if openWord && isCompleteNewlineWordMask(leaves, runStart, idx, nonExactMask) {
 		return idx, idx + 1
 	}
@@ -1420,6 +1423,9 @@ func extendOpenTailSpan(leaves, redactedLeaves []string, idx, end int, pemMask, 
 		return idx + 1
 	}
 	stopMask := pemMask
+	if openWord && hasOpenMultiwordNaturalLanguageTail(leaves[idx]) {
+		return extendContinuationTail(leaves, idx, end, true, false, false, openWordScanState{}, stopMask, nonExactMask)
+	}
 	if openWord {
 		if spanEnd, ok := extendOpenBacktickTemplateSpan(leaves, idx, idx, end, stopMask); ok {
 			return spanEnd
@@ -1791,7 +1797,7 @@ func hasSplitTailWordSecret(leaf string) bool {
 	if lastLine == "" {
 		return false
 	}
-	if matchesToEnd(lastLine, naturalLanguageSecretRe) {
+	if matchesToEnd(lastLine, naturalLanguageSecretRe) || hasOpenMultiwordNaturalLanguageTail(lastLine) {
 		return true
 	}
 	if HasOpenSensitiveAssignment(lastLine) {
@@ -1805,6 +1811,38 @@ func hasSplitTailWordSecret(leaf string) bool {
 		trimmed := strings.TrimSuffix(lastLine, `\`)
 		trimmedRedacted := redactSensitiveAssignments(trimmed)
 		return trimmedRedacted != trimmed && strings.HasSuffix(trimmedRedacted, redactedValue)
+	}
+	return false
+}
+
+func hasOpenMultiwordNaturalLanguageTail(text string) bool {
+	lastLine := lastLogicalLine(text)
+	if lastLine == "" {
+		return false
+	}
+	var parity lineQuoteParity
+	pos := 0
+	for pos < len(lastLine) {
+		loc := naturalLanguageSecretRe.FindStringSubmatchIndex(lastLine[pos:])
+		if loc == nil {
+			return false
+		}
+		matchStart := pos + loc[0]
+		label := strings.ToLower(strings.TrimSpace(lastLine[matchStart : pos+loc[3]]))
+		valStart := pos + loc[4]
+		firstTokenEnd := pos + loc[5]
+		valEnd := scanNaturalLanguageSecretValue(lastLine, matchStart, valStart, firstTokenEnd, label, &parity)
+		if valEnd <= valStart {
+			pos = valStart
+			continue
+		}
+		if strings.TrimRight(lastLine[valEnd:], " \t") == "" && !strings.HasPrefix(label, "token") {
+			val := lastLine[valStart:valEnd]
+			if len(val) > 0 && val[0] != '"' && val[0] != '\'' && val[0] != '`' && !strings.HasPrefix(val, `\"`) && !strings.HasPrefix(val, `\'`) {
+				return true
+			}
+		}
+		pos = valEnd
 	}
 	return false
 }
