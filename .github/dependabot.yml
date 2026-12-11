@@ -32,22 +32,28 @@ updates:
     schedule:
       interval: "weekly"
 
+  # Go patch bumps auto-merge: test/gopins only requires golang images to stay on the go.mod toolchain's
+  # minor at or above its patch. Minor bumps are ignored here and done by hand with the toolchain lines,
+  # workflow go-version, website/docs/development/development.md and workers/acp/images/README.md.
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.devcontainer"
+      - "/cmd/*"
+      - "/examples/*"
+      - "/hack/demos/images/*"
+      - "/scripts/fixtures/*"
+      - "/test/e2e/fixtures/toolboxes/*"
+      - "/test/fixtures/*"
+      - "/workers/*"
+      - "/workers/acp/images/*"
     schedule:
       interval: "weekly"
-
-  - package-ecosystem: "docker"
-    directory: "/workers/ai"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "docker"
-    directory: "/workers/general"
-    schedule:
-      interval: "weekly"
-
-  - package-ecosystem: "docker"
-    directory: "/cmd/orka-workspace-agent"
-    schedule:
-      interval: "weekly"
+    groups:
+      golang-images:
+        group-by: dependency-name
+        patterns:
+          - "library/golang"
+    ignore:
+      - dependency-name: "library/golang"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
