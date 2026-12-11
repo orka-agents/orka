@@ -207,6 +207,12 @@ credentials from that Task's workspace: tools that write to GitHub (`create_pull
 use its `forgeCredentialRef` and never fall back to
 another credential, and read tools use its `readCredentialRef`.
 
+The write tools publish the agent's Markdown as written, including remote images and links,
+which GitHub renders when someone views the page. Grant them, or a write-class GitHub
+connection, only to agents you trust to publish arbitrary Markdown. Orka's own review and
+status publishing from RepositoryMonitor and RepositoryScan renders images, raw HTML tags,
+links, and URLs in agent text as plain text.
+
 ### `create_pull_request`
 
 Creates a pull request from a branch that Orka independently verified for a completed agent

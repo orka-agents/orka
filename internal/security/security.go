@@ -1029,7 +1029,7 @@ func neutralizePublishedText(value string) string {
 			lines[i] = indent + "\u200b" + trimmed
 		}
 	}
-	return strings.Join(lines, "\n")
+	return NeutralizeMarkdownEmbeds(strings.Join(lines, "\n"))
 }
 
 func truncateOnRuneBoundary(text string, limit int) string {
@@ -1085,7 +1085,7 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 			if finding.Line > 0 {
 				location = fmt.Sprintf("%s:%d", finding.FilePath, finding.Line)
 			}
-			section("**Location:**", "`"+location+"`")
+			section("**Location:**", MarkdownCodeSpan(location))
 		}
 		section("**Summary:**", finding.Summary)
 		section("**Root cause:**", finding.RootCause)
@@ -1096,9 +1096,9 @@ func RemediationPullRequestBody(finding *store.Finding, summary *PatchSummaryArt
 		if len(summary.ChangedFiles) > 0 {
 			var files strings.Builder
 			for _, file := range summary.ChangedFiles {
-				files.WriteString("- `")
-				files.WriteString(file)
-				files.WriteString("`\n")
+				files.WriteString("- ")
+				files.WriteString(MarkdownCodeSpan(file))
+				files.WriteString("\n")
 			}
 			section("**Changed files:**", files.String())
 		}
