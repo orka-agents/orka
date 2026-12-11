@@ -603,7 +603,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		task.Spec.SessionRef = &corev1alpha1.SessionReference{
-			Name: repositoryMonitorPublicationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
+			Name: repositoryMonitorImplementationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
 		}
 	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {

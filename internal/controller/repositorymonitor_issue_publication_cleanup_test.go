@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -13,11 +15,13 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/publisher"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
+	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/store"
 	storekube "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -85,8 +89,12 @@ func TestRepositoryMonitorIssuePublicationSessionHandoff(t *testing.T) {
 	_, err = controls.GetBranchClaim(ctx, claim.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	require.NoError(t, kubeClient.Get(ctx, client.ObjectKeyFromObject(task), &corev1alpha1.Task{}))
-	require.NoError(t, reconciler.cleanupBoundIssuePublicationSession(ctx, task.Namespace, sessionName, publication.SessionUID))
-	require.ErrorIs(t, reconciler.cleanupBoundIssuePublicationSession(ctx, task.Namespace, sessionName, repairUID), store.ErrNotReady)
+	done, err := reconciler.cleanupBoundIssuePublicationSession(ctx, task.Namespace, sessionName, publication.SessionUID)
+	require.NoError(t, err)
+	require.True(t, done)
+	done, err = reconciler.cleanupBoundIssuePublicationSession(ctx, task.Namespace, sessionName, repairUID)
+	require.ErrorIs(t, err, store.ErrNotReady)
+	require.False(t, done)
 
 	observed := store.RemoteRefState{SHA: strings.Repeat("b", 40)}
 	repairClaim, created, err := dispatcher.ensureBranchClaim(ctx, fence, target, publication.TargetRef, store.BranchClaimOwnerSession, repairUID, observed, "repair-publication")
@@ -149,27 +157,30 @@ func TestRepositoryMonitorIssuePublicationSessionSweep(t *testing.T) {
 				Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: publication.SessionUID,
 			}}
 			attempts := 0
-			reconciler := &RepositoryMonitorReconciler{Store: state, DurableControlStore: controls,
-				Client: fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build(),
-				SessionDeleter: issuePublicationDeleteFunc(func(_ context.Context, namespace, name string) error {
-					require.Equal(t, task.Namespace, namespace)
-					require.Equal(t, task.Spec.SessionRef.Name, name)
-					attempts++
-					return outcome
-				}),
+			kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build()
+			newReconciler := func() *RepositoryMonitorReconciler {
+				return &RepositoryMonitorReconciler{Store: state, DurableControlStore: controls, Client: kubeClient,
+					SessionDeleter: issuePublicationDeleteFunc(func(_ context.Context, namespace, name string) error {
+						require.Equal(t, task.Namespace, namespace)
+						require.Equal(t, task.Spec.SessionRef.Name, name)
+						attempts++
+						return outcome
+					}),
+				}
 			}
 			monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
-			require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+			require.NoError(t, newReconciler().sweepIssuePublicationSessions(ctx, monitor))
 			require.Zero(t, attempts)
 			monitor.Spec.Agents.Repairer = nil
 			controls.control.SessionUID = "foreign-session-uid"
-			require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+			require.NoError(t, newReconciler().sweepIssuePublicationSessions(ctx, monitor))
 			require.Zero(t, attempts)
 			controls.control.SessionUID = publication.SessionUID
 			publication.SessionUID = ""
-			require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+			require.NoError(t, newReconciler().sweepIssuePublicationSessions(ctx, monitor))
 			require.Zero(t, attempts)
 			publication.SessionUID = controls.control.SessionUID
+			reconciler := newReconciler()
 			for range 2 {
 				require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
 			}
@@ -228,11 +239,25 @@ func issuePublicationCleanupFixture() (*corev1alpha1.RepositoryMonitor, *corev1a
 
 type issuePublicationCleanupControls struct {
 	store.DurableControlStore
-	publication *store.Publication
-	control     *store.SessionControl
+	publication  *store.Publication
+	control      *store.SessionControl
+	lookups      int
+	claimLookups error
+	claim        *store.BranchClaim
+}
+
+func (s *issuePublicationCleanupControls) GetBranchClaim(ctx context.Context, id string) (*store.BranchClaim, error) {
+	if s.claimLookups != nil {
+		return nil, s.claimLookups
+	}
+	if s.claim != nil {
+		return s.claim, nil
+	}
+	return s.DurableControlStore.GetBranchClaim(ctx, id)
 }
 
 func (s *issuePublicationCleanupControls) GetPublication(_ context.Context, id string) (*store.Publication, error) {
+	s.lookups++
 	if s.publication.ID != id {
 		return nil, store.ErrNotFound
 	}
@@ -250,4 +275,319 @@ type issuePublicationDeleteFunc func(context.Context, string, string) error
 
 func (fn issuePublicationDeleteFunc) DeleteSession(ctx context.Context, namespace, name string) error {
 	return fn(ctx, namespace, name)
+}
+
+type issuePublicationHandoffEnv struct {
+	state      *storageclient.Client
+	kubeClient client.WithWatch
+	controls   store.DurableControlStore
+	fence      store.ControllerEpochFence
+	manager    *SessionManager
+	dispatcher *ACPDispatcher
+}
+
+func newIssuePublicationHandoffEnv(t *testing.T, ctx context.Context, objects ...client.Object) *issuePublicationHandoffEnv {
+	t.Helper()
+	state := setupControllerSQLiteStore(t)
+	kubeClient := withControllerEpochLeaseUIDs(t, fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithStatusSubresource(&corev1alpha1.ControllerEpoch{}, &corev1alpha1.RuntimeSessionControl{}, &corev1alpha1.BranchClaim{}, &corev1alpha1.ExternalEffect{}, &corev1alpha1.RepositoryMonitor{}).
+		WithObjects(objects...).Build())
+	controls, err := storekube.NewComposite(kubeClient, "orka-system", state)
+	require.NoError(t, err)
+	epochs, stop := startACPRecoveryEpochManager(t, ctx, controls, "publication-cleanup", state)
+	t.Cleanup(stop)
+	fence, err := epochs.CurrentFence(ctx)
+	require.NoError(t, err)
+	manager := NewSessionManager(state)
+	manager.SetACPSessionCleanup(controls, epochs)
+	return &issuePublicationHandoffEnv{state: state, kubeClient: kubeClient, controls: controls, fence: fence, manager: manager, dispatcher: &ACPDispatcher{Store: controls}}
+}
+
+func (env *issuePublicationHandoffEnv) setAvailability(t *testing.T, ctx context.Context, namespace string, uid string, availability store.SessionAvailability) {
+	t.Helper()
+	sessions := &corev1alpha1.RuntimeSessionControlList{}
+	require.NoError(t, env.kubeClient.List(ctx, sessions, client.InNamespace(namespace)))
+	for i := range sessions.Items {
+		if sessions.Items[i].Spec.SessionUID != uid {
+			continue
+		}
+		sessions.Items[i].Status.Availability = corev1alpha1.RuntimeSessionControlAvailability(availability)
+		require.NoError(t, env.kubeClient.Status().Update(ctx, &sessions.Items[i]))
+		return
+	}
+	t.Fatalf("no RuntimeSessionControl with Session UID %q", uid)
+}
+
+func TestRepositoryMonitorRepairSessionAfterImplementationRetirement(t *testing.T) {
+	ctx := t.Context()
+	monitor, task, job, publication := issuePublicationCleanupFixture()
+	env := newIssuePublicationHandoffEnv(t, ctx, task)
+	legacyName := task.Spec.SessionRef.Name
+	require.Equal(t, repositoryMonitorPublicationSessionName(monitor, job.Branch), legacyName)
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, task.Namespace, legacyName, publication.SessionUID)
+	require.NoError(t, env.state.CreateImplementationJob(ctx, &job))
+	reconciler := &RepositoryMonitorReconciler{Client: env.kubeClient, Store: env.state,
+		DurableControlStore: &issuePublicationCleanupControls{DurableControlStore: env.controls, publication: publication},
+		SessionDeleter:      env.manager, SessionCleanupCompletions: env.state}
+	require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	_, err := env.controls.GetSessionControl(ctx, task.Namespace, legacyName)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+	repairName, err := reconciler.repositoryMonitorRepairSessionName(ctx, monitor, job.Branch)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRetiredRepairSessionName(monitor, job.Branch), repairName)
+	require.NotEqual(t, legacyName, repairName)
+	require.ErrorIs(t, env.state.CreateSession(ctx, &store.SessionRecord{Namespace: task.Namespace, Name: legacyName, SessionType: "task"}), store.ErrConflict)
+	require.NoError(t, env.state.CreateSession(ctx, &store.SessionRecord{Namespace: task.Namespace, Name: repairName, SessionType: "task"}))
+	again, err := reconciler.repositoryMonitorRepairSessionName(ctx, monitor, job.Branch)
+	require.NoError(t, err)
+	require.Equal(t, repairName, again)
+
+	untouched, err := reconciler.repositoryMonitorRepairSessionName(ctx, monitor, "orka/issue-43")
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorPublicationSessionName(monitor, "orka/issue-43"), untouched)
+	require.NotEqual(t, repositoryMonitorPublicationSessionName(monitor, job.Branch), repositoryMonitorImplementationSessionName(monitor, job.Branch))
+}
+
+func TestRepositoryMonitorRepairDispatchWaitsForImplementationClaimRelease(t *testing.T) {
+	ctx := t.Context()
+	monitor, task, job, publication := issuePublicationCleanupFixture()
+	task.Spec.SessionRef.Name = repositoryMonitorImplementationSessionName(monitor, job.Branch)
+	env := newIssuePublicationHandoffEnv(t, ctx, task)
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, task.Namespace, task.Spec.SessionRef.Name, publication.SessionUID)
+	require.NoError(t, env.state.CreateImplementationJob(ctx, &job))
+	target := publisher.Repository{ID: publication.TargetRepositoryID, Provider: "github", URL: monitor.Spec.RepoURL}
+	head := store.RemoteRefState{SHA: task.Status.Delivery.VerifiedRemoteSHA}
+	_, created, err := env.dispatcher.ensureBranchClaim(ctx, env.fence, target, publication.TargetRef, store.BranchClaimOwnerSession, publication.SessionUID, head, publication.ID)
+	require.NoError(t, err)
+	require.True(t, created)
+	env.setAvailability(t, ctx, task.Namespace, publication.SessionUID, store.SessionReconciliationBlocked)
+
+	controls := &issuePublicationCleanupControls{DurableControlStore: env.controls, publication: publication}
+	implementations := &RepositoryMonitorReconciler{Client: env.kubeClient, Store: env.state, DurableControlStore: controls,
+		SessionDeleter: env.manager, SessionCleanupCompletions: env.state}
+	repairMonitor := monitor.DeepCopy()
+	repairMonitor.Name, repairMonitor.UID = "repairs", "repairs-uid"
+	repairMonitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+	repairs := &RepositoryMonitorReconciler{Client: env.kubeClient, Store: env.state, DurableControlStore: controls, SessionCleanupCompletions: env.state}
+	repairSession, err := repairs.repositoryMonitorRepairSessionName(ctx, repairMonitor, job.Branch)
+	require.NoError(t, err)
+	workspace := &corev1alpha1.WorkspaceConfig{GitRepo: monitor.Spec.RepoURL, PublicationGitRepo: monitor.Spec.RepoURL, PushBranch: job.Branch}
+	await := func(session string) error {
+		if session != repairSession {
+			return repairs.repositoryMonitorRepairBranchClaimReleased(ctx, repairMonitor.Namespace, workspace, session)
+		}
+		name, err := repairs.awaitRepositoryMonitorRepairBranchClaim(ctx, repairMonitor, "repair-task", "example", "project", job.Branch, job.Branch)
+		require.Equal(t, repairSession, name)
+		return err
+	}
+
+	err = await(repairSession)
+	require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+	require.Equal(t, repositoryMonitorRunRetryScheduled, repositoryMonitorRunFailureState(err))
+	require.NoError(t, implementations.sweepIssuePublicationSessions(ctx, monitor))
+	require.ErrorIs(t, await(repairSession), errRepositoryMonitorBranchClaimHandoffPending)
+
+	controls.claimLookups = errors.New("branch claim lookup unavailable")
+	err = await(repairSession)
+	require.ErrorContains(t, err, "branch claim lookup unavailable")
+	require.NotErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+	controls.claimLookups = nil
+
+	env.setAvailability(t, ctx, task.Namespace, publication.SessionUID, store.SessionAvailable)
+	require.NoError(t, implementations.sweepIssuePublicationSessions(ctx, monitor))
+	require.NoError(t, await(repairSession))
+
+	const repairUID = "repair-session-uid"
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, task.Namespace, repairSession, repairUID)
+	observed := store.RemoteRefState{SHA: strings.Repeat("b", 40)}
+	_, created, err = env.dispatcher.ensureBranchClaim(ctx, env.fence, target, publication.TargetRef, store.BranchClaimOwnerSession, repairUID, observed, "repair-publication")
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NoError(t, await(repairSession))
+	require.ErrorIs(t, await("another-session"), errRepositoryMonitorBranchClaimHandoffPending)
+
+	env.setAvailability(t, ctx, task.Namespace, repairUID, store.SessionReconciliationBlocked)
+	recovered := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "repair-task", Namespace: task.Namespace},
+		Spec: corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: repairSession}}}
+	require.NoError(t, env.kubeClient.Create(ctx, recovered))
+	require.NoError(t, await(repairSession))
+}
+
+func TestRepositoryMonitorIssuePublicationSweepIsBounded(t *testing.T) {
+	ctx := t.Context()
+	monitor, task, job, publication := issuePublicationCleanupFixture()
+	state := setupControllerSQLiteStore(t)
+	const pageSize = repositoryMonitorIssuePublicationCleanupPageSize
+	const jobs = 2*pageSize + 10
+	for i := range jobs {
+		opened := job
+		opened.ID = fmt.Sprintf("opened-job-%03d", i)
+		opened.IssueNumber = int64(100 + i)
+		require.NoError(t, state.CreateImplementationJob(ctx, &opened))
+	}
+	controls := &issuePublicationCleanupControls{publication: publication, control: &store.SessionControl{
+		Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: publication.SessionUID,
+	}}
+	deletes := 0
+	reconciler := &RepositoryMonitorReconciler{Store: state, DurableControlStore: controls,
+		Client: fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build(),
+		SessionDeleter: issuePublicationDeleteFunc(func(context.Context, string, string) error {
+			deletes++
+			return nil
+		}),
+		SessionCleanupCompletions: issuePublicationCompletionFunc(func(_ context.Context, namespace, name string) (*store.SessionCleanupCompletion, error) {
+			return &store.SessionCleanupCompletion{Namespace: namespace, SessionName: name, SessionUID: publication.SessionUID}, nil
+		}),
+	}
+	require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	require.Equal(t, pageSize, controls.lookups)
+
+	opened := job
+	opened.ID, opened.IssueNumber = "opened-job-new", 999
+	require.NoError(t, state.CreateImplementationJob(ctx, &opened))
+	require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	_, cleaned := reconciler.issuePublicationCleanup.forMonitor(monitor.UID).done[opened.ID]
+	require.True(t, cleaned)
+	require.LessOrEqual(t, controls.lookups, 2*pageSize+1)
+
+	for range 2 {
+		require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+		require.LessOrEqual(t, controls.lookups, jobs+1)
+	}
+	require.Equal(t, jobs+1, controls.lookups)
+	for range 3 {
+		require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	}
+	require.Equal(t, jobs+1, controls.lookups)
+	require.Equal(t, jobs+1, deletes)
+}
+
+func TestRepositoryMonitorRepairDispatchWaitsForForeignClaims(t *testing.T) {
+	monitor, _, job, _ := issuePublicationCleanupFixture()
+	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+	sessionName := repositoryMonitorPublicationSessionName(monitor, job.Branch)
+	control := &store.SessionControl{Namespace: monitor.Namespace, SessionName: sessionName, SessionUID: "repair-session-uid"}
+	controls := &issuePublicationCleanupControls{control: control}
+	reconciler := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(newTestScheme()).Build(), DurableControlStore: controls}
+	for name, claim := range map[string]store.BranchClaim{
+		"task owned":          {OwnerKind: store.BranchClaimOwnerTask, OwnerUID: "implementation-task-uid", Availability: store.BranchClaimAvailable},
+		"blocked own session": {OwnerKind: store.BranchClaimOwnerSession, OwnerUID: control.SessionUID, Availability: store.BranchClaimReconciliationBlocked},
+		"other session":       {OwnerKind: store.BranchClaimOwnerSession, OwnerUID: "implementation-session-uid", Availability: store.BranchClaimAvailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			controls.claim = &claim
+			_, err := reconciler.awaitRepositoryMonitorRepairBranchClaim(t.Context(), monitor, "repair-task", "example", "project", job.Branch, job.Branch)
+			require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+		})
+	}
+	controls.claim = &store.BranchClaim{OwnerKind: store.BranchClaimOwnerSession, OwnerUID: control.SessionUID, Availability: store.BranchClaimAvailable}
+	name, err := reconciler.awaitRepositoryMonitorRepairBranchClaim(t.Context(), monitor, "repair-task", "example", "project", job.Branch, job.Branch)
+	require.NoError(t, err)
+	require.Equal(t, sessionName, name)
+}
+
+type issuePublicationCompletionFunc func(context.Context, string, string) (*store.SessionCleanupCompletion, error)
+
+func (fn issuePublicationCompletionFunc) GetSessionCleanupCompletion(ctx context.Context, namespace, name string) (*store.SessionCleanupCompletion, error) {
+	return fn(ctx, namespace, name)
+}
+
+func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const branch = "orka/issue-31-handoff"
+	const repositoryID = "github.com/orka-agents/orka"
+	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, `{"number":31,"title":"Implement #31","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"orka-agents[bot]"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"`+branch+`","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
+	t.Cleanup(server.Close)
+	monitor, secret := repositoryMonitorInventoryTestObjects("handoff")
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+	monitor.Spec.Repair.Enabled = true
+	configureRepositoryMonitorTestWriteCredentials(monitor)
+
+	head := strings.Repeat("a", 40)
+	before := ""
+	implementation := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "handoff-implementation", Namespace: monitor.Namespace, UID: "handoff-implementation-uid",
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(monitor, corev1alpha1.GroupVersion.WithKind("RepositoryMonitor"))}},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent, AgentRef: monitor.Spec.Agents.Implementer,
+			SessionRef: &corev1alpha1.SessionReference{Name: repositoryMonitorImplementationSessionName(monitor, branch), Create: true},
+			Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: monitor.Spec.RepoURL,
+				PublicationGitRepo: monitor.Spec.RepoURL, Branch: "main", PushBranch: branch},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "handoff-prompt"}},
+	}
+	publication := &store.Publication{ID: publicationID(implementation), Namespace: monitor.Namespace, TaskUID: string(implementation.UID),
+		SessionUID: "handoff-implementation-session-uid", State: store.PublicationVerifiedExact, TargetRepositoryID: repositoryID, TargetRef: "refs/heads/" + branch}
+	implementation.Status.Delivery = &corev1alpha1.TaskDeliveryStatus{
+		State: corev1alpha1.TaskDeliveryStateVerifiedExact, Outcome: corev1alpha1.TaskDeliveryOutcomeVerifiedExact,
+		PublicationID: publication.ID, Branch: branch, RemoteBeforeSHA: &before, ExpectedCommitSHA: head, VerifiedRemoteSHA: head,
+		PublicationRepository: &corev1alpha1.RepositoryIdentity{Provider: "github", ID: repositoryID}, ArtifactDigest: store.CanonicalBytesDigest([]byte("delta")),
+	}
+	env := newIssuePublicationHandoffEnv(t, ctx, repositoryMonitorControllerObjects(monitor, secret, implementation)...)
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, monitor.Namespace, implementation.Spec.SessionRef.Name, publication.SessionUID)
+	require.NoError(t, env.state.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "handoff-job", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Repo: "orka-agents/orka", IssueNumber: 30, Phase: repositoryMonitorIssuePhasePROpened, Branch: branch, PRNumber: 31, TaskName: implementation.Name}))
+	target := publisher.Repository{ID: repositoryID, Provider: "github", URL: monitor.Spec.RepoURL}
+	implementationClaim, created, err := env.dispatcher.ensureBranchClaim(ctx, env.fence, target, publication.TargetRef, store.BranchClaimOwnerSession, publication.SessionUID, store.RemoteRefState{SHA: head}, publication.ID)
+	require.NoError(t, err)
+	require.True(t, created)
+	env.setAvailability(t, ctx, monitor.Namespace, publication.SessionUID, store.SessionReconciliationBlocked)
+
+	reconciler := &RepositoryMonitorReconciler{Client: env.kubeClient, Scheme: env.kubeClient.Scheme(), Store: env.state, ResultStore: env.state, GitHubAPIBaseURL: server.URL,
+		DurableControlStore: &issuePublicationCleanupControls{DurableControlStore: env.controls, publication: publication},
+		SessionDeleter:      env.manager, SessionCleanupCompletions: env.state}
+	processedAt := time.Now()
+	command := &store.CommandEvent{ID: "cmd-handoff-31", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Repo: "orka-agents/orka", Kind: repositoryMonitorPullRequestKind, Number: 31, Intent: "fix", Status: "accepted", CreatedAt: processedAt, ProcessedAt: &processedAt}
+	require.NoError(t, env.state.CreateCommandEvent(ctx, command))
+	run := &store.MonitorRun{ID: "run-handoff-31", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "github_label_command", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31", CommandEventID: command.ID, Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute)}
+	require.NoError(t, env.state.CreateMonitorRun(ctx, run))
+	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(monitor)}
+
+	_, _ = reconciler.Reconcile(ctx, request)
+	repairJobs, _, err := env.state.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 31, Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, repairJobs)
+	retained, err := env.controls.GetBranchClaim(ctx, implementationClaim.ID)
+	require.NoError(t, err)
+	require.Equal(t, publication.SessionUID, retained.OwnerUID)
+	waiting, err := env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
+	require.NoError(t, err)
+	require.Contains(t, waiting.Error, repositoryMonitorRunRetryScheduled)
+	require.Contains(t, waiting.Error, errRepositoryMonitorBranchClaimHandoffPending.Error())
+
+	env.setAvailability(t, ctx, monitor.Namespace, publication.SessionUID, store.SessionAvailable)
+	for range 3 {
+		current, err := env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
+		require.NoError(t, err)
+		current.Phase, current.Error, current.CompletedAt, current.StartedAt = repositoryMonitorRunPhaseQueued, "", nil, time.Now().Add(-time.Minute)
+		require.NoError(t, env.state.UpdateMonitorRun(ctx, current))
+		_, _ = reconciler.Reconcile(ctx, request)
+		repairJobs, _, err = env.state.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 31, Limit: 10})
+		require.NoError(t, err)
+		if len(repairJobs) > 0 {
+			break
+		}
+	}
+	require.Len(t, repairJobs, 1)
+	_, err = env.controls.GetBranchClaim(ctx, implementationClaim.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	repair := &corev1alpha1.Task{}
+	require.NoError(t, env.kubeClient.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: repairJobs[0].TaskName}, repair))
+	require.Equal(t, repositoryMonitorPublicationSessionName(monitor, branch), repair.Spec.SessionRef.Name)
+	require.NotEqual(t, implementation.Spec.SessionRef.Name, repair.Spec.SessionRef.Name)
+
+	const repairUID = "handoff-repair-session-uid"
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, monitor.Namespace, repair.Spec.SessionRef.Name, repairUID)
+	repair.Status.Execution = &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "handoff-repair-prompt"}
+	observed := store.RemoteRefState{SHA: strings.Repeat("b", 40)}
+	repairClaim, created, err := env.dispatcher.ensureBranchClaim(ctx, env.fence, target, publication.TargetRef, store.BranchClaimOwnerSession, repairUID, observed, publicationID(repair))
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, implementationClaim.ID, repairClaim.ID)
+	require.Equal(t, repairUID, repairClaim.OwnerUID)
+	assertIssueRepairRejectsMovedHead(t, ctx, env.dispatcher, env.fence, repair, monitor.Spec.Agents.Repairer, repair.Spec.SessionRef.Name, repairUID, observed)
 }

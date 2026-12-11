@@ -90,6 +90,7 @@ type RepositoryMonitorReconciler struct {
 	DurableControlStore       store.DurableControlStore
 	SessionDeleter            repositoryMonitorSessionDeleter
 	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
+	issuePublicationCleanup   issuePublicationCleanupProgress
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
@@ -1013,7 +1014,8 @@ func repositoryMonitorRunFailureState(err error) string {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
-		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) ||
+		errors.Is(err, errRepositoryMonitorBranchClaimHandoffPending) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {

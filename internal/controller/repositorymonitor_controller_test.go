@@ -5815,7 +5815,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	branch := repositoryMonitorIssueTaskPushBranch(&implementationTask)
-	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
+	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
 		t.Fatalf("implementation task session = %#v, want stable branch owner", implementationTask.Spec.SessionRef)
 	}
 	markRepositoryMonitorTestTaskDelivered(t, ctx, cl, implTaskName, branch, "head77")
