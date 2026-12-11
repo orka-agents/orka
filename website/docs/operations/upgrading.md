@@ -159,6 +159,9 @@ resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, t
 - The controller reads and watches both Services, so it needs `get`, `list` and `watch` on
   Services in their namespaces, and it caches Services there. The Helm chart and the raw
   installer already grant it. A ClusterIP change or deletion is picked up from the watch.
+  If the controller can't list and watch Services in one of those namespaces, it logs that
+  at startup and doesn't watch there; changes to that Service then reach pools on their
+  next reconcile.
 - A replacement runtime Pod starts, or a workspace runtime is published, only after the
   `dns-egress` policy is gone. While it is still being deleted the pool reports admission
   closed with "waiting for the earlier DNS egress policy to be removed before starting

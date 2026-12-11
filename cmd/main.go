@@ -29,9 +29,11 @@ import (
 	uberzap "go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
@@ -1387,9 +1389,14 @@ func main() {
 	if agentHostsEnabled {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
-	if !acpRuntimePoolClusterDNS {
-		mgrOptions.Cache = runtimeEndpointServiceCacheOptions(mgrOptions.Cache,
-			runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace))
+	if !acpRuntimePoolClusterDNS && len(mgrOptions.Cache.DefaultNamespaces) > 0 {
+		namespaces := runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace)
+		if clientset, err := kubernetes.NewForConfig(restConfig); err != nil {
+			setupLog.Error(err, "runtime endpoint Services will not be watched; Service changes reach RuntimePools on their next reconcile")
+		} else {
+			namespaces = watchableServiceNamespaces(processCtx, clientset.AuthorizationV1().SelfSubjectAccessReviews(), namespaces)
+			mgrOptions.Cache = runtimeEndpointServiceCacheOptions(mgrOptions.Cache, namespaces)
+		}
 	}
 
 	startupRetries := newStartupRetry(setupLog, time.Now())
@@ -3117,6 +3124,32 @@ func runtimeEndpointServiceNamespaces(controllerURL, providerProxyBaseURL, contr
 		}
 	}
 	return namespaces
+}
+
+type selfSubjectAccessReviewer interface {
+	Create(context.Context, *authorizationv1.SelfSubjectAccessReview, metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error)
+}
+
+func watchableServiceNamespaces(ctx context.Context, reviewer selfSubjectAccessReviewer, namespaces []string) []string {
+	watchable := make([]string, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		allowed := true
+		for _, verb := range []string{"list", "watch"} {
+			review, err := reviewer.Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: namespace, Verb: verb, Resource: "services"},
+			}}, metav1.CreateOptions{})
+			if err != nil || !review.Status.Allowed {
+				allowed = false
+				setupLog.Info("runtime endpoint Services in this namespace will not be watched; their changes reach RuntimePools on the next reconcile",
+					"namespace", namespace, "verb", verb, "error", err)
+				break
+			}
+		}
+		if allowed {
+			watchable = append(watchable, namespace)
+		}
+	}
+	return watchable
 }
 
 func runtimeEndpointServiceCacheOptions(options cache.Options, namespaces []string) cache.Options {
