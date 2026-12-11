@@ -546,6 +546,7 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 		"approximatetokens",
 		"tokenbudget",
 		"tokenlimit",
+		"tokenusage",
 		"tooloutputtokenlimit":
 		return true
 	}

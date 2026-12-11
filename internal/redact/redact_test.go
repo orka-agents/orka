@@ -898,4 +898,14 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	if got := SensitiveText(nestedUnquoted); got != "PASSWORD=[REDACTED]" {
 		t.Fatalf("SensitiveText(nestedUnquoted) = %q, want %q", got, "PASSWORD=[REDACTED]")
 	}
+	manyProseTokens := strings.Repeat("token is x. ", 6000)
+	wantProseTokens := strings.Repeat("token is [REDACTED] ", 6000)
+	if got := SensitiveText(manyProseTokens); got != wantProseTokens {
+		t.Fatalf("SensitiveText(manyProseTokens) failed to redact repeated natural-language tokens linearly")
+	}
+	scalarTokenUsage := `{"tokenUsage":1234,"token_usage":5678,"tokenStats":42}`
+	gotScalarUsage, okScalarUsage := JSONDocument(scalarTokenUsage, SensitiveText)
+	if !okScalarUsage || gotScalarUsage != `{"tokenUsage":1234,"token_usage":5678,"tokenStats":"[REDACTED]"}` {
+		t.Fatalf("JSONDocument(scalarTokenUsage) = %s, %t, want scalar tokenUsage preserved", gotScalarUsage, okScalarUsage)
+	}
 }

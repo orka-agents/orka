@@ -129,7 +129,7 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 	case '"', '\'':
 		return valStart + scanQuotedAssignmentValue(s, valStart, false, parity)
 	}
-	openQuote, openIdx := proseOuterQuoteBefore(s, matchStart)
+	openQuote, openIdx := parity.proseOuterQuoteBefore(s, matchStart)
 	openOuterDouble := openQuote == '"'
 	openOuterSingle := openQuote == '\''
 	allowProseClose := openOuterDouble || openOuterSingle
@@ -1723,6 +1723,21 @@ type lineCloseQuoteCache struct {
 	parity    []uint8
 }
 
+type proseQuoteLineCache struct {
+	ready           bool
+	lineStart       int
+	lineEnd         int
+	cursor          int
+	inQuote         byte
+	openIdx         int
+	inBlockComment  bool
+	inBacktick      bool
+	hasShellExpand  bool
+	slashSemiSeen   bool
+	slashSemiBefore bool
+	shellMetaInOpen bool
+}
+
 type lineQuoteParity struct {
 	ready           bool
 	cursor          int
@@ -1740,6 +1755,7 @@ type lineQuoteParity struct {
 	lastBacktick    int
 	closeDouble     lineCloseQuoteCache
 	closeSingle     lineCloseQuoteCache
+	prose           proseQuoteLineCache
 }
 
 func (p *lineQuoteParity) backtickCountBefore(s string, pos int) (int, int) {
@@ -1970,50 +1986,6 @@ func (p *lineQuoteParity) advanceTo(s string, pos int) {
 	p.seenSingle = seenSingle
 }
 
-func openOuterQuoteAt(s string, pos int) (byte, int) {
-	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
-	var inQuote byte
-	openIdx := -1
-	for i := lineStart; i < pos; i++ {
-		c := s[i]
-		if inQuote != 0 {
-			if c == '\\' && i+1 < pos && (inQuote == '"' || s[i+1] == '\\' || s[i+1] == '\'') {
-				i++
-				continue
-			}
-			if c == inQuote {
-				inQuote = 0
-				openIdx = -1
-			}
-			continue
-		}
-		if c == '\\' && i+1 < pos {
-			i++
-			continue
-		}
-		if c == '/' && i+1 < pos && s[i+1] == '*' {
-			if end := strings.Index(s[i+2:pos], "*/"); end >= 0 {
-				i += end + 3
-				continue
-			}
-			return 0, -1
-		}
-		if c == '`' {
-			end, closed := scanBacktickTemplate(s[i:pos], false)
-			if end > 0 && closed {
-				i += end - 1
-				continue
-			}
-			return '`', i
-		}
-		if (c == '"' || c == '\'') && (i == lineStart || isOuterQuoteLeadChar(s[i-1])) {
-			inQuote = c
-			openIdx = i
-		}
-	}
-	return inQuote, openIdx
-}
-
 func isOuterQuoteLeadChar(c byte) bool {
 	switch c {
 	case ' ', '\t', '(', '[', '{', ',', ':', '=', '-':
@@ -2021,10 +1993,6 @@ func isOuterQuoteLeadChar(c byte) bool {
 	default:
 		return false
 	}
-}
-
-func hasShellMetachar(s string) bool {
-	return strings.ContainsAny(s, "$`;|&()\"'\\")
 }
 
 func isProseQuoteLeadChar(c byte) bool {
@@ -2043,7 +2011,7 @@ func (p *lineQuoteParity) canStartAdjacentQuote(s string, matchStart, pos int, q
 	p.advanceTo(s, pos)
 	if quote == '"' {
 		if p.seenDouble%2 == 1 {
-			if looksLikeOuterClosingDelimiter(s[pos+1:]) || (isProseOuterQuoteBefore(s, matchStart, '"') && looksLikeProseClosingQuote(s[pos+1:])) {
+			if looksLikeOuterClosingDelimiter(s[pos+1:]) || (p.isProseOuterQuoteBefore(s, matchStart, '"') && looksLikeProseClosingQuote(s[pos+1:])) {
 				return false
 			}
 			return hasMatchingQuoteOnLine(p.doublePos, pos)
@@ -2051,7 +2019,7 @@ func (p *lineQuoteParity) canStartAdjacentQuote(s string, matchStart, pos int, q
 		return true
 	}
 	if p.seenSingle%2 == 1 {
-		if looksLikeOuterClosingDelimiter(s[pos+1:]) || (isProseOuterQuoteBefore(s, matchStart, '\'') && looksLikeProseClosingQuote(s[pos+1:])) {
+		if looksLikeOuterClosingDelimiter(s[pos+1:]) || (p.isProseOuterQuoteBefore(s, matchStart, '\'') && looksLikeProseClosingQuote(s[pos+1:])) {
 			return false
 		}
 		return hasMatchingQuoteOnLine(p.singlePos, pos)
@@ -2059,36 +2027,160 @@ func (p *lineQuoteParity) canStartAdjacentQuote(s string, matchStart, pos int, q
 	return true
 }
 
-func isProseOuterQuoteBefore(s string, matchStart int, quote byte) bool {
-	openQuote, _ := proseOuterQuoteBefore(s, matchStart)
+func (p *lineQuoteParity) isProseOuterQuoteBefore(s string, matchStart int, quote byte) bool {
+	openQuote, _ := p.proseOuterQuoteBefore(s, matchStart)
 	return openQuote == quote
 }
 
-func proseOuterQuoteBefore(s string, matchStart int) (byte, int) {
-	if hasShellExpansionBeforeOnLine(s, matchStart) {
+func (p *lineQuoteParity) proseOuterQuoteBefore(s string, matchStart int) (byte, int) {
+	if p == nil {
+		var local lineQuoteParity
+		return local.proseOuterQuoteBefore(s, matchStart)
+	}
+	c := &p.prose
+	if !c.ready || matchStart < c.cursor || matchStart > c.lineEnd {
+		lineStart := strings.LastIndexAny(s[:matchStart], "\r\n") + 1
+		lineEnd := len(s)
+		if idx := strings.IndexAny(s[matchStart:], "\r\n"); idx >= 0 {
+			lineEnd = matchStart + idx
+		}
+		*c = proseQuoteLineCache{
+			ready:     true,
+			lineStart: lineStart,
+			lineEnd:   lineEnd,
+			cursor:    lineStart,
+			openIdx:   -1,
+		}
+	}
+	c.advanceTo(s, matchStart)
+	if c.hasShellExpand || c.inBlockComment || c.inBacktick {
 		return 0, -1
 	}
-	openQuote, openIdx := openOuterQuoteAt(s, matchStart)
-	if (openQuote != '"' && openQuote != '\'') || openIdx < 0 {
+	if (c.inQuote != '"' && c.inQuote != '\'') || c.openIdx < 0 {
 		return 0, -1
 	}
-	lineStart := strings.LastIndexAny(s[:matchStart], "\r\n") + 1
-	if openIdx > lineStart && !isProseQuoteLeadChar(s[openIdx-1]) {
+	if c.openIdx > c.lineStart && !isProseQuoteLeadChar(s[c.openIdx-1]) {
 		return 0, -1
 	}
-	if strings.ContainsAny(s[lineStart:openIdx], "/;") {
+	if c.slashSemiBefore || c.shellMetaInOpen {
 		return 0, -1
 	}
-	if hasShellMetachar(s[min(openIdx+1, matchStart):matchStart]) {
-		return 0, -1
-	}
-	return openQuote, openIdx
+	return c.inQuote, c.openIdx
 }
 
-func hasShellExpansionBeforeOnLine(s string, pos int) bool {
-	lineStart := strings.LastIndexAny(s[:pos], "\r\n") + 1
-	prefix := s[lineStart:pos]
-	return strings.Contains(prefix, "$(") || strings.Contains(prefix, "${") || strings.Contains(prefix, "`")
+func (c *proseQuoteLineCache) advanceTo(s string, limit int) {
+	for c.cursor < limit {
+		i := c.cursor
+		ch := s[i]
+		if ch == '`' || (ch == '$' && i+1 < c.lineEnd && (s[i+1] == '(' || s[i+1] == '{')) {
+			c.hasShellExpand = true
+		}
+		if c.inBacktick {
+			c.cursor++
+			continue
+		}
+		if c.inBlockComment {
+			c.stepBlockComment(s, limit)
+			continue
+		}
+		if c.inQuote != 0 {
+			c.stepInQuote(s, limit)
+			continue
+		}
+		c.stepOutsideQuote(s, limit)
+	}
+}
+
+func (c *proseQuoteLineCache) stepBlockComment(s string, limit int) {
+	i := c.cursor
+	if s[i] == '*' && i+1 < limit && s[i+1] == '/' {
+		c.inBlockComment = false
+		c.slashSemiSeen = true
+		c.cursor += 2
+		return
+	}
+	c.cursor++
+}
+
+func (c *proseQuoteLineCache) stepInQuote(s string, limit int) {
+	i := c.cursor
+	ch := s[i]
+	if ch == '\\' && i+1 < limit && (c.inQuote == '"' || s[i+1] == '\\' || s[i+1] == '\'') {
+		c.shellMetaInOpen = true
+		c.cursor += 2
+		return
+	}
+	if ch == c.inQuote {
+		c.inQuote = 0
+		c.openIdx = -1
+		c.shellMetaInOpen = false
+		c.slashSemiBefore = false
+		c.cursor++
+		return
+	}
+	if isShellMetacharByte(ch) {
+		c.shellMetaInOpen = true
+	}
+	if ch == '/' || ch == ';' {
+		c.slashSemiSeen = true
+	}
+	c.cursor++
+}
+
+func (c *proseQuoteLineCache) stepOutsideQuote(s string, limit int) {
+	i := c.cursor
+	ch := s[i]
+	if ch == '\\' && i+1 < limit {
+		if s[i+1] == '/' || s[i+1] == ';' {
+			c.slashSemiSeen = true
+		}
+		c.cursor += 2
+		return
+	}
+	if ch == '/' && i+1 < limit && s[i+1] == '*' {
+		c.slashSemiSeen = true
+		if end := strings.Index(s[i+2:limit], "*/"); end >= 0 {
+			c.cursor = i + end + 4
+			return
+		}
+		c.inBlockComment = true
+		c.cursor = i + 2
+		return
+	}
+	if ch == '`' {
+		end, closed := scanBacktickTemplate(s[i:c.lineEnd], false)
+		if end > 0 && closed && i+end <= limit {
+			if strings.ContainsAny(s[i:i+end], "/;") {
+				c.slashSemiSeen = true
+			}
+			c.cursor = i + end
+			return
+		}
+		c.inBacktick = true
+		c.cursor++
+		return
+	}
+	if (ch == '"' || ch == '\'') && (i == c.lineStart || isOuterQuoteLeadChar(s[i-1])) {
+		c.inQuote = ch
+		c.openIdx = i
+		c.slashSemiBefore = c.slashSemiSeen
+		c.shellMetaInOpen = false
+		c.cursor++
+		return
+	}
+	if ch == '/' || ch == ';' {
+		c.slashSemiSeen = true
+	}
+	c.cursor++
+}
+
+func isShellMetacharByte(c byte) bool {
+	switch c {
+	case '$', '`', ';', '|', '&', '(', ')', '"', '\'', '\\':
+		return true
+	default:
+		return false
+	}
 }
 
 func looksLikeProseClosingQuote(after string) bool {
