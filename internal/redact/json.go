@@ -1476,7 +1476,16 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 		}
 	}
 	redactedPrefix := redactText(prefix)
-	if redactedPrefix == prefix || redactedPrefix == strings.Join(redactedLeaves[runStart:idx+1], "") {
+	if redactedPrefix == prefix {
+		return idx, idx + 1
+	}
+	if redactedPrefix == strings.Join(redactedLeaves[runStart:idx+1], "") {
+		if spanEnd, ok := extendOpenNonShellQuoteSpan(leaves, runStart, idx, end, pemMask); ok && spanEnd > idx+1 {
+			return runStart, spanEnd
+		}
+		if spanStart, spanEnd := extendConcatenatedQuotedSpanAfterLeaf(leaves, runStart, idx, end, pemMask); spanEnd > idx+1 {
+			return spanStart, spanEnd
+		}
 		return idx, idx + 1
 	}
 	openHeader := hasSplitTailHeader(prefix, redactedPrefix)
@@ -1488,6 +1497,9 @@ func extendPrefixContinuationSpan(leaves, redactedLeaves []string, runStart, idx
 			if quote != 0 || hasAdjacentQuotedShellFollowLeaf(leaves, idx, end, pemMask) {
 				return runStart, extendContinuationTail(leaves, idx, end, false, false, true, state, pemMask, nil)
 			}
+		}
+		if spanStart, spanEnd := extendConcatenatedQuotedSpanAfterLeaf(leaves, runStart, idx, end, pemMask); spanEnd > idx+1 {
+			return spanStart, spanEnd
 		}
 		return runStart, idx + 1
 	}
