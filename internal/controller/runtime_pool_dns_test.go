@@ -151,6 +151,23 @@ func TestRuntimePoolNetworkPoliciesGrantNoDNSEgress(t *testing.T) {
 	}
 }
 
+func TestRuntimePoolNetworkPoliciesGrantClusterDNSEgressWhenEnabled(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	r.ClusterDNS = true
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := runtimePoolClusterDNSEgressPolicy(cfg)
+	if !slices.ContainsFunc(r.runtimePoolNetworkPolicies(cfg), func(policy networkingv1.NetworkPolicy) bool {
+		return policy.Name == want.Name && reflect.DeepEqual(policy.Spec, want.Spec)
+	}) {
+		t.Fatal("cluster DNS option did not render the DNS egress policy")
+	}
+}
+
 func TestRuntimePoolPodsResolveOnlyControllerAndProviderProxyServices(t *testing.T) {
 	t.Parallel()
 	pool := runtimePoolTestObject(1)
@@ -582,4 +599,104 @@ func runtimePoolTestGetPoolPointer(t *testing.T, r *RuntimePoolReconciler, pool 
 	t.Helper()
 	current := runtimePoolTestGetPool(t, r, pool)
 	return &current
+}
+
+func assertRuntimePoolUsesClusterDNS(t *testing.T, spec corev1.PodSpec) {
+	t.Helper()
+	if spec.DNSPolicy == corev1.DNSNone || spec.DNSConfig != nil || len(spec.HostAliases) != 0 {
+		t.Fatalf("Pod DNS = %q %#v %#v, want the cluster resolver without host aliases", spec.DNSPolicy, spec.DNSConfig, spec.HostAliases)
+	}
+}
+
+func TestRuntimePoolClusterDNSOptionRestoresClusterResolution(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	r.ClusterDNS = true
+	runtimePoolTestDeleteService(t, r, runtimePoolTestControllerServiceKey)
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, runtimePoolResourceName(pool.Namespace, pool.Name))
+	assertRuntimePoolUsesClusterDNS(t, deployment.Spec.Template.Spec)
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := runtimePoolClusterDNSEgressPolicy(cfg)
+	policy := &networkingv1.NetworkPolicy{}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&want), policy); err != nil {
+		t.Fatalf("cluster DNS egress policy: %v", err)
+	}
+	if !reflect.DeepEqual(policy.Spec, want.Spec) {
+		t.Fatalf("cluster DNS egress policy = %#v, want %#v", policy.Spec, want.Spec)
+	}
+	if status := runtimePoolTestGetPool(t, r, pool).Status; strings.Contains(status.Message, "Service addresses") {
+		t.Fatalf("status = %q, want no Service address lookup with cluster DNS", status.Message)
+	}
+}
+
+func TestRuntimePoolClusterDNSOptionChangeRollsThroughDrain(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-option-pod", "dns-option-uid", "10.0.0.85", "dns-option-boot")
+	oldRevision := oldDeployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation]
+	assertRuntimePoolDNSIsolated(t, oldDeployment.Spec.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+
+	r.ClusterDNS = true
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-option-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] != oldRevision {
+		t.Fatal("live template changed before the authenticated drain")
+	}
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want 1", supervisor.drainCalls)
+	}
+
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-option-boot", true)
+	runtimePoolReconcile(t, r, pool)
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Delete(context.Background(), &oldPod); err != nil {
+		t.Fatalf("delete old Pod: %v", err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	deployment = runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Annotations[runtimePoolTemplateRevisionAnnotation] == oldRevision {
+		t.Fatal("cluster DNS option change did not produce a new Pod template revision")
+	}
+	assertRuntimePoolUsesClusterDNS(t, deployment.Spec.Template.Spec)
+}
+
+func TestExternalRuntimePoolClusterDNSOptionPublishesClusterResolvedWorkload(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.r.ClusterDNS = true
+	runtime := f.publish(t).Spec.Workload.Runtime
+	assertRuntimePoolUsesClusterDNS(t, runtime.Template.Spec)
+	cfg, err := f.r.runtimePoolConfig(runtimePoolTestGetPoolPointer(t, f.r, f.pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns := runtimePoolClusterDNSEgressPolicy(cfg).Spec.Egress[0]
+	if runtime.NetworkPolicy == nil || len(runtime.NetworkPolicy.Egress) != 3 || !slices.ContainsFunc(runtime.NetworkPolicy.Egress, func(rule networkingv1.NetworkPolicyEgressRule) bool {
+		return reflect.DeepEqual(rule, dns)
+	}) {
+		t.Fatalf("Pod-backed workload network = %#v, want controller, provider proxy and cluster DNS egress", runtime.NetworkPolicy)
+	}
+}
+
+func TestExternalRuntimePoolRetiresIsolatedWorkloadWhenClusterDNSIsEnabled(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.serve(t)
+	f.r.ClusterDNS = true
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "true" {
+		t.Fatalf("pool annotations = %#v, want retirement requested", pool.Annotations)
+	}
+	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining || !strings.Contains(pool.Status.Message, "name resolution settings changed") {
+		t.Fatalf("status = %s %q, want Draining for changed name resolution", pool.Status.Lifecycle, pool.Status.Message)
+	}
 }

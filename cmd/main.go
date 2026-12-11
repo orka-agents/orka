@@ -369,6 +369,7 @@ func main() {
 	var acpProviderProxyBaseURL string
 	var acpProviderProxyEntraIdentity string
 	var acpRuntimePoolMaxRunningPrompts, acpRuntimePoolMaxResidentSessions, acpDispatchMaxConcurrentTasks int
+	var acpRuntimePoolClusterDNS bool
 	var acpProviderProxyPodLabels string
 	var acpProviderProxyTokenFile string
 	var acpE2EPromptWriteAmbiguityMarker string
@@ -725,6 +726,12 @@ func main() {
 		"Cluster-local base URL of the authenticated provider proxy boundary.")
 	flag.IntVar(&acpRuntimePoolMaxRunningPrompts, "acp-runtime-pool-max-running-prompts", int(corev1alpha1.DefaultRuntimePoolMaxRunningPrompts),
 		"Concurrent prompts each new built-in runtime RuntimePool runs (1-1000, at most --acp-runtime-pool-max-resident-sessions).")
+	flag.BoolVar(&acpRuntimePoolClusterDNS, "acp-runtime-pool-cluster-dns", false,
+		"Give ACP runtime Pods the cluster DNS resolver and allow their DNS egress to kube-dns. Off by default: runtime Pods "+
+			"have no resolver and reach the controller API and provider proxy through host aliases. Turning this on re-opens "+
+			"recursive DNS from runtime Pods, so any process in them can send data to an outside nameserver through lookups. "+
+			"Enable it only when --controller-url uses a short Service name or an operator-added egress route is reached by "+
+			"host name. Changing it rolls every RuntimePool through drain and replacement.")
 	flag.IntVar(&acpRuntimePoolMaxResidentSessions, "acp-runtime-pool-max-resident-sessions", int(corev1alpha1.DefaultRuntimePoolMaxResidentSessions),
 		"Resident RuntimeSessions each new built-in runtime RuntimePool keeps (1-1000).")
 	flag.IntVar(&acpDispatchMaxConcurrentTasks, "acp-dispatch-max-concurrent-tasks", controller.DefaultACPDispatchWorkers,
@@ -2064,6 +2071,7 @@ func main() {
 		runtimePoolReconciler.PermissionTimeout = acpPermissionTimeout
 	}
 	runtimePoolReconciler.AllowProviderTokenInSandbox = acpWorkspaceAllowProviderTokenInSandbox
+	runtimePoolReconciler.ClusterDNS = acpRuntimePoolClusterDNS
 	runtimePoolReconciler.ProviderProxy = controller.RuntimePoolProviderProxyConfig{
 		BaseURL:         acpProviderProxyBaseURL,
 		Namespace:       acpProviderProxyNamespace,

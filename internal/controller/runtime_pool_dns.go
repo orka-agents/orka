@@ -60,6 +60,10 @@ func runtimePoolDNSIsolated(spec corev1.PodSpec, aliases []corev1.HostAlias) boo
 		apiequality.Semantic.DeepEqual(spec.HostAliases, aliases)
 }
 
+func runtimePoolUsesClusterDNS(spec corev1.PodSpec) bool {
+	return spec.DNSPolicy != corev1.DNSNone && spec.DNSConfig == nil && len(spec.HostAliases) == 0
+}
+
 func runtimePoolServiceForHost(host string) (types.NamespacedName, bool) {
 	if len(validation.IsDNS1123Subdomain(host)) != 0 {
 		return types.NamespacedName{}, false

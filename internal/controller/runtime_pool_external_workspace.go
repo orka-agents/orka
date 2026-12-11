@@ -156,7 +156,11 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 		}
 		retireMessage := "retiring the old runtime fence before credential rotation"
 		retire := frozen.controllerEpoch != cfg.controllerEpoch || frozen.providerProxy.tokenGeneration != cfg.providerProxy.tokenGeneration || frozenPool.Generation != pool.Generation || frozenPool.Spec.Runtime.Profile.Digest != pool.Spec.Runtime.Profile.Digest
-		if !retire && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
+		if !retire && r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) &&
+			!runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec) {
+			retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
+		}
+		if !retire && !r.ClusterDNS && !slices.Contains(w.Spec.Workload.Runtime.RequiredFeatures, workspacev1alpha1.WorkspaceFeatureNativeProcess) {
 			aliases, err := r.runtimePoolHostAliases(ctx, cfg)
 			if err != nil && !runtimePoolServiceAddressUnavailable(err) {
 				return ctrl.Result{}, err
@@ -386,7 +390,7 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if !nativeProcess {
+	if !nativeProcess && !r.ClusterDNS {
 		aliases, err := r.runtimePoolHostAliases(ctx, cfg)
 		if err != nil && !runtimePoolServiceAddressUnavailable(err) {
 			return ctrl.Result{}, err
@@ -396,8 +400,10 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 		}
 		cfg.hostAliases = aliases
 	}
-	if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
-		return ctrl.Result{}, err
+	if !r.ClusterDNS {
+		if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	template := r.runtimePoolPodTemplate(pool, cfg, cfg.labels, auth.Name, provider.Name)
 	if nativeProcess {
@@ -450,7 +456,7 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 			network.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 		}
 		policies := r.runtimePoolNetworkPolicies(cfg)
-		if nativeProcess {
+		if nativeProcess && !r.ClusterDNS {
 			policies = append(policies, runtimePoolClusterDNSEgressPolicy(cfg))
 		}
 		slices.SortFunc(policies, func(a, b networkingv1.NetworkPolicy) int { return strings.Compare(a.Name, b.Name) })

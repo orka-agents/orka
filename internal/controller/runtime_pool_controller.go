@@ -328,6 +328,7 @@ type RuntimePoolReconciler struct {
 	PermissionTimeout             time.Duration
 	ProviderProxy                 RuntimePoolProviderProxyConfig
 	AllowProviderTokenInSandbox   bool
+	ClusterDNS                    bool
 	ControllerEpoch               int64
 	Epochs                        *ControllerEpochManager
 	EnablePDB                     bool
@@ -445,14 +446,16 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.runtimePoolToolboxAdmission(pool, cfg); err != nil {
 		return r.finishRuntimePoolToolboxFailure(ctx, pool, cfg, err)
 	}
-	hostAliases, err := r.runtimePoolHostAliases(ctx, cfg)
-	if err != nil {
-		if !runtimePoolServiceAddressUnavailable(err) {
-			return ctrl.Result{}, err
+	if !r.ClusterDNS {
+		hostAliases, err := r.runtimePoolHostAliases(ctx, cfg)
+		if err != nil {
+			if !runtimePoolServiceAddressUnavailable(err) {
+				return ctrl.Result{}, err
+			}
+			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
 		}
-		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, fmt.Errorf("runtime Service addresses are unavailable: %w", err))
+		cfg.hostAliases = hostAliases
 	}
-	cfg.hostAliases = hostAliases
 
 	selector := map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}
 	desiredTemplate := r.runtimePoolPodTemplate(pool, cfg, selector, authSecret.Name, providerSecret.Name)
@@ -484,7 +487,7 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err := r.pruneStaleRuntimePoolSecrets(ctx, pool, cfg, deployment, authSecret.Name, providerSecret.Name); err != nil {
 		return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 	}
-	if runtimePoolPodsAtTemplateRevision(pods, desiredTemplate) {
+	if !r.ClusterDNS && runtimePoolPodsAtTemplateRevision(pods, desiredTemplate) {
 		if err := r.pruneRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
 			return r.finishRuntimePoolResourceFailure(ctx, pool, cfg, err)
 		}
@@ -2492,7 +2495,9 @@ func (r *RuntimePoolReconciler) runtimePoolPodTemplate(
 	}
 	_ = applyRuntimePoolToolboxTemplate(&template, cfg.profile.Toolboxes, r.ToolboxPolicy)
 	_ = applyRuntimePoolSkillTemplate(&template, cfg.profile.Skills, cfg.maxResidentSessions, len(cfg.profile.Toolboxes) > 0, r.ToolboxPolicy)
-	applyRuntimePoolDNSIsolation(&template.Spec, cfg.hostAliases)
+	if !r.ClusterDNS {
+		applyRuntimePoolDNSIsolation(&template.Spec, cfg.hostAliases)
+	}
 	template.Annotations[runtimePoolTemplateRevisionAnnotation] = runtimePoolPodTemplateRevision(template)
 	return template
 }
@@ -2672,7 +2677,7 @@ func controllerNamespaceForRuntimePool(namespace string) string {
 func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig) []networkingv1.NetworkPolicy {
 	selector := metav1.LabelSelector{MatchLabels: map[string]string{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}}
 	controllerNamespace := controllerNamespaceForRuntimePool(r.ControllerNamespace)
-	policies := make([]networkingv1.NetworkPolicy, 0, 4)
+	policies := make([]networkingv1.NetworkPolicy, 0, 5)
 	policies = append(policies, []networkingv1.NetworkPolicy{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: runtimePoolChildName(cfg.baseName, "deny-all"), Namespace: cfg.namespace},
@@ -2721,6 +2726,9 @@ func (r *RuntimePoolReconciler) runtimePoolNetworkPolicies(cfg runtimePoolConfig
 			},
 		},
 	)
+	if r.ClusterDNS {
+		policies = append(policies, runtimePoolClusterDNSEgressPolicy(cfg))
+	}
 	return policies
 }
 

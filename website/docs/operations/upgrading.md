@@ -161,6 +161,18 @@ resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, t
 - A supervisor OTLP collector endpoint given as a host name no longer resolves; see
   [Observability](../guides/observability.md).
 
+If you can't move to a fully qualified `--controller-url` or an IP-addressed route yet,
+set `--acp-runtime-pool-cluster-dns=true` (chart value
+`controller.acpRuntime.pool.clusterDNS: true`). Runtime Pods then use cluster DNS and the
+`dns-egress` NetworkPolicy again, without host aliases. **This re-opens recursive DNS from
+runtime Pods:** cluster DNS forwards names outside the cluster to upstream resolvers, so any
+process in a runtime Pod, including an agent acting on untrusted content, can send data to
+an outside nameserver through lookups, even though all other egress is denied. Turn it on
+only for a short `--controller-url` or an operator-added egress route reached by host name,
+and prefer FQDN-aware DNS filtering for the runtime namespace while it is on. Changing the
+setting in either direction rolls every RuntimePool through drain and replacement and
+retires running Pod-backed workspace runtimes; running sessions aren't stopped in place.
+
 ## The class admin role no longer grants every verb {#class-admin-role}
 
 This affects installs from the raw installer (`deploy/orka.yaml`); the Helm chart does

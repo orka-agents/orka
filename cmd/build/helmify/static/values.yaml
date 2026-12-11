@@ -126,6 +126,13 @@ controller:
     pool:
       maxRunningPrompts: 4
       maxResidentSessions: 10
+      # Off by default: runtime Pods have no DNS resolver and reach only the
+      # controller API and provider proxy, through host aliases. true gives
+      # them cluster DNS again, which re-opens recursive DNS lookups to
+      # outside nameservers from every process in a runtime Pod. Needed only
+      # for a short --controller-url or a host-name egress route you added.
+      # Changing it rolls every RuntimePool through drain and replacement.
+      clusterDNS: false
     # Agent Tasks the controller runs through ACP runtimes at once, across
     # all RuntimePools. Each running prompt holds one place, so raise this
     # with pool.maxRunningPrompts to run more prompts concurrently (1-1000).
