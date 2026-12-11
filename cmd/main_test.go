@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -934,6 +936,61 @@ func TestValidateAgentIdentityProvenance(t *testing.T) {
 	}
 	if err := validateAgentIdentityProvenance(agentidentity.Config{AgentUseAuthorization: true}, false); err != nil {
 		t.Fatalf("no issuer needs no provenance admission: %v", err)
+	}
+}
+
+func TestRuntimeEndpointServiceCacheCoversEndpointNamespaces(t *testing.T) {
+	namespaces := runtimeEndpointServiceNamespaces(
+		"http://orka-api.orka-control.svc.cluster.local:8080",
+		"http://provider-auth-proxy.orka-proxy.svc:8080",
+		"orka-system")
+	if !reflect.DeepEqual(namespaces, []string{"orka-control", "orka-proxy"}) {
+		t.Fatalf("endpoint namespaces = %v", namespaces)
+	}
+	got := runtimeEndpointServiceNamespaces("", "http://10.0.0.1:8080", "orka-system")
+	if !reflect.DeepEqual(got, []string{"orka-system"}) {
+		t.Fatalf("defaulted controller URL namespaces = %v, want the controller namespace", got)
+	}
+	base := managerCacheOptions("tenant-a", "orka-runtimes", "orka-system")
+	options := runtimeEndpointServiceCacheOptions(base, namespaces)
+	assertCacheNamespaces(t, effectiveCacheNamespaces(options, &corev1.Service{}),
+		[]string{"orka-control", "orka-proxy", "orka-runtimes", "tenant-a"})
+	assertCacheNamespaces(t, effectiveCacheNamespaces(options, &corev1.Pod{}), []string{"orka-runtimes", "tenant-a"})
+	unrestricted := runtimeEndpointServiceCacheOptions(managerCacheOptions("", "orka-runtimes", ""), namespaces)
+	if len(unrestricted.ByObject) != 0 {
+		t.Fatalf("cluster-wide cache gained overrides: %v", unrestricted.ByObject)
+	}
+}
+
+type fakeServiceAccessReviewer struct {
+	denied map[string]string
+	failed map[string]bool
+}
+
+func (f fakeServiceAccessReviewer) Create(
+	_ context.Context, review *authorizationv1.SelfSubjectAccessReview, _ metav1.CreateOptions,
+) (*authorizationv1.SelfSubjectAccessReview, error) {
+	attributes := review.Spec.ResourceAttributes
+	if attributes == nil || attributes.Resource != "services" {
+		return nil, errors.New("unexpected access review")
+	}
+	if f.failed[attributes.Namespace] {
+		return nil, errors.New("review unavailable")
+	}
+	result := review.DeepCopy()
+	result.Status.Allowed = f.denied[attributes.Namespace] != attributes.Verb
+	return result, nil
+}
+
+func TestRuntimeEndpointServiceCacheSkipsNamespacesWithoutServiceWatch(t *testing.T) {
+	reviewer := fakeServiceAccessReviewer{
+		denied: map[string]string{"no-watch": "watch", "no-list": "list"},
+		failed: map[string]bool{"unreviewable": true},
+	}
+	namespaces := []string{"orka-system", "no-watch", "no-list", "unreviewable"}
+	got := watchableServiceNamespaces(context.Background(), reviewer, namespaces)
+	if !reflect.DeepEqual(got, []string{"orka-system"}) {
+		t.Fatalf("watchable namespaces = %v, want only orka-system", got)
 	}
 }
 

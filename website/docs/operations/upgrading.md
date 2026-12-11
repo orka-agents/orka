@@ -143,6 +143,48 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## ACP runtime Pods have no DNS {#runtime-pod-dns}
+
+Managed RuntimePool Pods and Pod-backed workspace runtimes no longer get DNS. They
+resolve only the `--controller-url` and `--acp-provider-proxy-base-url` hosts, through
+`hostAliases` the controller writes from those Services' ClusterIPs, and their
+`dns-egress` NetworkPolicy is removed once no Pod uses the earlier template.
+
+- Every running pool rolls once through its drained replacement, and every running
+  Pod-backed workspace runtime is retired and published again.
+- `--controller-url` must name a Service as `<service>.<namespace>.svc[.<cluster domain>]`
+  or use an IP address. The controller refuses to start when it or
+  `--acp-provider-proxy-base-url` names a host with a trailing dot. A short name such as `http://orka-api:8080`, which resolved through
+  the DNS search path, leaves pools `Degraded` with the message "runtime Service addresses
+  are unavailable". The Helm chart already passes fully qualified names.
+- The controller reads and watches both Services, so it needs `get`, `list` and `watch` on
+  Services in their namespaces, and it caches Services there. The Helm chart and the raw
+  installer already grant it. A ClusterIP change or deletion is picked up from the watch.
+  If the controller can't list and watch Services in one of those namespaces, it logs that
+  at startup and doesn't watch there; changes to that Service then reach pools on their
+  next reconcile.
+- A replacement runtime Pod starts, or a workspace runtime is published, only after the
+  `dns-egress` policy is gone. While it is still being deleted the pool reports admission
+  closed with "waiting for the earlier DNS egress policy to be removed before starting
+  runtime Pods".
+- A supervisor OTLP collector endpoint given as a host name no longer resolves; see
+  [Observability](../guides/observability.md).
+
+If you can't move to a fully qualified `--controller-url` or an IP-addressed route yet,
+set `--acp-runtime-pool-cluster-dns=true` (chart value
+`controller.acpRuntime.pool.clusterDNS: true`). Runtime Pods then use cluster DNS and the
+`dns-egress` NetworkPolicy again, without host aliases. **This re-opens recursive DNS from
+runtime Pods:** cluster DNS forwards names outside the cluster to upstream resolvers, so any
+process in a runtime Pod, including an agent acting on untrusted content, can send data to
+an outside nameserver through lookups, even though all other egress is denied. Turn it on
+only for a short `--controller-url` or an operator-added egress route reached by host name,
+and prefer FQDN-aware DNS filtering for the runtime namespace while it is on. Changing the
+setting in either direction rolls every RuntimePool through drain and replacement and
+retires running Pod-backed workspace runtimes; running sessions aren't stopped in place.
+Turning it on grants DNS egress only once no Pod from the earlier template is left.
+Turning it off still drains and stops a cluster-DNS runtime while an endpoint Service is
+unavailable; the pool then stays `Degraded` at zero replicas until the Service returns.
+
 ## The class admin role no longer grants every verb {#class-admin-role}
 
 This affects installs from the raw installer (`deploy/orka.yaml`); the Helm chart does
