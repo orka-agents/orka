@@ -488,7 +488,36 @@ func isShellAssignmentContext(s string, matchStart int, head string) bool {
 		return true
 	}
 	prev := s[matchStart-1]
-	return prev == ' ' || prev == '\t' || prev == '\r' || prev == '\n' || prev == '\f' || prev == ';' || prev == '&' || prev == '|'
+	if prev != ' ' && prev != '\t' && prev != '\r' && prev != '\n' && prev != '\f' && prev != ';' && prev != '&' && prev != '|' {
+		return false
+	}
+	return !precededByNonShellDeclKeyword(s, matchStart)
+}
+
+func precededByNonShellDeclKeyword(s string, matchStart int) bool {
+	i := matchStart
+	for i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+		i--
+	}
+	if i == 0 {
+		return false
+	}
+	end := i
+	for i > 0 && isJSIdentChar(s[i-1]) {
+		i--
+	}
+	if i == end {
+		return false
+	}
+	if i > 0 && s[i-1] == '.' {
+		return false
+	}
+	switch s[i:end] {
+	case "const", "let", "var", "val", "final", "static", "public", "private", "protected", "mut":
+		return true
+	default:
+		return false
+	}
 }
 
 func isShellAssignmentHead(head string) bool {

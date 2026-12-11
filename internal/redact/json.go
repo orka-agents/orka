@@ -1417,12 +1417,17 @@ func openWordStateForTail(prefix, lastLeaf string) openWordScanState {
 }
 
 func openSensitiveAssignmentTail(prefix string) (string, string, bool) {
+	_, head, rest, ok := openSensitiveAssignmentTailPos(prefix)
+	return head, rest, ok
+}
+
+func openSensitiveAssignmentTailPos(prefix string) (int, string, string, bool) {
 	pos := 0
 	var parity lineQuoteParity
 	for pos < len(prefix) {
 		loc := sensitiveAssignmentHeadRe.FindStringIndex(prefix[pos:])
 		if loc == nil {
-			return "", "", false
+			return 0, "", "", false
 		}
 		matchStart := pos + loc[0]
 		valStart, skip := normalizeArrowAssignment(prefix, matchStart, pos+loc[1])
@@ -1438,11 +1443,11 @@ func openSensitiveAssignmentTail(prefix string) (string, string, bool) {
 		}
 		valEnd := valStart + valLen
 		if valEnd == len(prefix) {
-			return head, prefix[valStart:], true
+			return matchStart, head, prefix[valStart:], true
 		}
 		pos = valEnd
 	}
-	return "", "", false
+	return 0, "", "", false
 }
 
 func hasOpenEnclosingValueInPrefix(prefix string) bool {
@@ -1458,7 +1463,7 @@ func hasOpenEnclosingValueInPrefix(prefix string) bool {
 }
 
 func openQuoteInSensitiveAssignmentTail(prefix string) (byte, bool) {
-	head, rest, ok := openSensitiveAssignmentTail(prefix)
+	headStart, head, rest, ok := openSensitiveAssignmentTailPos(prefix)
 	if !ok || rest == "" {
 		return 0, false
 	}
@@ -1466,7 +1471,7 @@ func openQuoteInSensitiveAssignmentTail(prefix string) (byte, bool) {
 	if quote != '"' && quote != '\'' && quote != '`' {
 		return 0, false
 	}
-	shellCtx := isShellAssignmentHead(head)
+	shellCtx := isShellAssignmentContext(prefix, headStart, head)
 	if quote == '`' {
 		if _, closed := scanBacktickTemplate(rest, isGoRawBacktickHead(head)); closed {
 			return 0, shellCtx
@@ -1501,7 +1506,7 @@ func extendOpenBacktickTemplateSpanFromLeaf(leaves []string, prefix string, valI
 	last := locs[len(locs)-1]
 	head := prefix[last[0]:last[1]]
 	goRaw := isGoRawBacktickHead(head)
-	shellCtx := isShellAssignmentHead(head)
+	shellCtx := isShellAssignmentContext(prefix, last[0], head)
 	var scanner backtickTemplateScanner
 	scanner.init(goRaw)
 	spanEnd := valIdx
@@ -1537,13 +1542,14 @@ func extendOpenBacktickTemplateSpanFromLeaf(leaves []string, prefix string, valI
 }
 
 func extendOpenBacktickTemplateSpanFromPrefix(leaves []string, prefix string, idx, end int, stopMask map[int]bool) (int, bool) {
+	var headStart int
 	var head, rest string
-	if h, r, ok := openSensitiveAssignmentTail(prefix); ok && r != "" && r[0] == '`' {
-		head, rest = h, r
+	if hs, h, r, ok := openSensitiveAssignmentTailPos(prefix); ok && r != "" && r[0] == '`' {
+		headStart, head, rest = hs, h, r
 	} else if hasSensitiveAssignmentHeadAtEnd(prefix) {
 		locs := sensitiveAssignmentHeadRe.FindAllStringIndex(prefix, -1)
 		last := locs[len(locs)-1]
-		head = prefix[last[0]:last[1]]
+		headStart, head = last[0], prefix[last[0]:last[1]]
 	} else {
 		return 0, false
 	}
@@ -1553,7 +1559,7 @@ func extendOpenBacktickTemplateSpanFromPrefix(leaves []string, prefix string, id
 			return 0, false
 		}
 	}
-	shellCtx := isShellAssignmentHead(head)
+	shellCtx := isShellAssignmentContext(prefix, headStart, head)
 	var scanner backtickTemplateScanner
 	scanner.init(goRaw)
 	if rest != "" {
@@ -1806,8 +1812,8 @@ func extendOpenEscapedQuoteSpan(leaves []string, runStart, idx, end int, stopMas
 }
 
 func openAdjacentShellStateAtEnd(leaf string) (byte, int, bool) {
-	head, rest, ok := openSensitiveAssignmentTail(leaf)
-	if ok && rest != "" && isShellAssignmentHead(head) {
+	headStart, head, rest, ok := openSensitiveAssignmentTailPos(leaf)
+	if ok && rest != "" && isShellAssignmentContext(leaf, headStart, head) {
 		first := rest[0]
 		if first == '"' || first == '\'' || first == '`' {
 			return 0, openWordEscapeNone, true
@@ -1821,7 +1827,7 @@ func openAdjacentShellStateAtEnd(leaf string) (byte, int, bool) {
 	last := locs[len(locs)-1]
 	headStart, valStart := last[0], last[1]
 	head = leaf[headStart:valStart]
-	if !isShellAssignmentHead(head) || valStart >= len(leaf) {
+	if !isShellAssignmentContext(leaf, headStart, head) || valStart >= len(leaf) {
 		return 0, openWordEscapeNone, false
 	}
 	rest = leaf[valStart:]
@@ -2054,7 +2060,7 @@ func isShellAssignmentHeadAtEnd(text string) bool {
 	if last[1] != len(text) || isArrowFunctionHead(text, last[0], last[1]) {
 		return false
 	}
-	return isShellAssignmentHead(text[last[0]:last[1]])
+	return isShellAssignmentContext(text, last[0], text[last[0]:last[1]])
 }
 
 func hasHeaderDelimiter(leaf string) bool {
