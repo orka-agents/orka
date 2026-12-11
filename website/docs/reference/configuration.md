@@ -1014,7 +1014,9 @@ namespace) and per provider. The first non-empty value wins, in this order:
 
 `<T>` and `<P>` are upper-cased, with each run of other characters replaced by
 `_`. These variants apply only to the controller's own `code_exec` calls; they
-are not passed to AI workers.
+are not passed to AI workers. `ORKA_CODE_EXEC_K8S_HOST_USERS` and
+`ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT` have no scoped variants and are
+read only under their plain names.
 
 ### The in-process backend
 
