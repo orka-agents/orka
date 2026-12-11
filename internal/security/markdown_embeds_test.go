@@ -80,7 +80,7 @@ func TestMarkdownCodeSpanContainsBackticks(t *testing.T) {
 func TestRemediationPullRequestBodyRendersEmbedsAsText(t *testing.T) {
 	t.Parallel()
 	finding := &store.Finding{ID: "finding-1", FilePath: "a`b![x](https://x.example/f.png).go", Line: 3}
-	summary := &PatchSummaryArtifact{ChangedFiles: []string{"`x`![y](https://x.example/c.png)"}}
+	summary := &PatchSummaryArtifact{ChangedFiles: []string{"`x`![y](https://x.example/c.png)", "docs/www.orka.ai.md"}}
 	parts := make([]string, 0, len(markdownEmbedInputs))
 	for _, tc := range markdownEmbedInputs {
 		parts = append(parts, tc.input)
@@ -93,13 +93,22 @@ func TestRemediationPullRequestBodyRendersEmbedsAsText(t *testing.T) {
 	summary.Summary = joined
 	summary.Risk = joined
 	body := RemediationPullRequestBody(finding, summary)
-	if match := activeMarkdownEmbedPattern.FindString(body); match != "" {
-		t.Fatalf("remediation body still contains %q:\n%s", match, body)
+	locationSpan := MarkdownCodeSpan(finding.FilePath + ":3")
+	fileSpan := MarkdownCodeSpan(summary.ChangedFiles[0])
+	plainSpan := MarkdownCodeSpan(summary.ChangedFiles[1])
+	for _, span := range []string{locationSpan, fileSpan, plainSpan} {
+		if !strings.Contains(body, span) {
+			t.Fatalf("remediation body does not carry the exact path span %q:\n%s", span, body)
+		}
+	}
+	outside := strings.NewReplacer(locationSpan, "", fileSpan, "", plainSpan, "").Replace(body)
+	if match := activeMarkdownEmbedPattern.FindString(outside); match != "" {
+		t.Fatalf("remediation body still contains %q outside code spans:\n%s", match, body)
 	}
 	if title := RemediationPullRequestTitle(finding); activeMarkdownEmbedPattern.MatchString(title) {
 		t.Fatalf("remediation title %q still contains an active embed", title)
 	}
-	for _, want := range []string{"Looks fine.", "x.example/p.png?d=abc", "**Location:**\n``a`b!", "- `` `x`!"} {
+	for _, want := range []string{"Looks fine.", "x.example/p.png?d=abc", "**Location:**\n``a`b!", "- `` `x`!", "docs/www.orka.ai.md"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("remediation body missing %q:\n%s", want, body)
 		}

@@ -823,7 +823,7 @@ func renderRepositoryMonitorReviewBody(monitor *corev1alpha1.RepositoryMonitor, 
 	if image := sanitizeRepositoryMonitorPublishedText(record.ValidationImage, 2048); image != "" {
 		fmt.Fprintf(&b, "**Image:** %s  \n", image)
 	}
-	evidence := sanitizeRepositoryMonitorReviewText(record.ValidationEvidence, repositoryMonitorReviewTextMaxRunes)
+	evidence := sanitizeRepositoryMonitorPublishedText(record.ValidationEvidence, repositoryMonitorReviewTextMaxRunes)
 	if evidence == "" {
 		evidence = "No validation evidence was recorded."
 	}
@@ -846,7 +846,7 @@ func repositoryMonitorNewInlineFindings(record *store.ReviewRecord, findings []r
 func renderRepositoryMonitorAlreadyRaisedFindingLine(finding repositoryMonitorReviewFinding) string {
 	title := renderRepositoryMonitorFindingTitle(finding)
 	location := renderRepositoryMonitorFindingLocation(finding)
-	threadID := security.MarkdownCodeSpan(sanitizeRepositoryMonitorPublishedText(finding.AlreadyRaised, 128))
+	threadID := security.MarkdownCodeSpan(sanitizeRepositoryMonitorReviewText(finding.AlreadyRaised, 128))
 	if threadURL := repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL); threadURL != "" {
 		return fmt.Sprintf("%s%s — already raised in [existing thread](%s)", title, location, threadURL)
 	}
@@ -891,7 +891,7 @@ func renderRepositoryMonitorFindingLocation(finding repositoryMonitorReviewFindi
 	if strings.TrimSpace(finding.File) == "" {
 		return ""
 	}
-	location := sanitizeRepositoryMonitorPublishedText(finding.File, 300)
+	location := sanitizeRepositoryMonitorReviewText(finding.File, 300)
 	if finding.Line > 0 {
 		location = fmt.Sprintf("%s:%d", location, finding.Line)
 	}

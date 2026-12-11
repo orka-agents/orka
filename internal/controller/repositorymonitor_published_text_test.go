@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -107,12 +108,16 @@ func TestRepositoryMonitorFindingFileStaysInOneCodeSpan(t *testing.T) {
 	t.Parallel()
 	finding := repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "a`` ![x](https://x.example/f.png) ``b.go", Line: 9}
 	summary := renderRepositoryMonitorFindingSummary(finding)
-	if match := repositoryMonitorActiveEmbedPattern.FindString(summary); match != "" {
-		t.Fatalf("finding summary still contains %q: %s", match, summary)
-	}
-	want := " (```a`` !\u200b[x]\u200b(https:\u200b//x.example/f.png) ``b.go:9```)"
+	want := " (```a`` ![x](https://x.example/f.png) ``b.go:9```)"
 	if !strings.HasSuffix(summary, want) {
 		t.Fatalf("finding summary = %q, want suffix %q", summary, want)
+	}
+	if match := repositoryMonitorActiveEmbedPattern.FindString(strings.TrimSuffix(summary, want)); match != "" {
+		t.Fatalf("finding summary contains %q outside its code span: %s", match, summary)
+	}
+	exact := renderRepositoryMonitorFindingSummary(repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "docs/www.orka.ai.md", Line: 2})
+	if !strings.HasSuffix(exact, " (`docs/www.orka.ai.md:2`)") {
+		t.Fatalf("finding summary = %q, want the path unchanged inside its code span", exact)
 	}
 	edge := renderRepositoryMonitorFindingSummary(repositoryMonitorReviewFinding{Priority: "P1", Title: "t", File: "`a.go"})
 	if !strings.HasSuffix(edge, " (`` `a.go ``)") {
@@ -128,12 +133,19 @@ func TestRenderRepositoryMonitorReviewBodyFencesValidationEvidence(t *testing.T)
 	evidence := "ok\n```\n![](https://x.example)\n````"
 	record := &store.ReviewRecord{ID: "review-1", HeadSHA: repositoryMonitorTestHeadSHA, FindingsJSON: "[]", ValidationEvidence: evidence}
 	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
-	fenced := "\n`````text\n" + evidence + "\n`````\n"
+	fenced := "\n`````text\n" + security.NeutralizeMarkdownEmbeds(evidence) + "\n`````\n"
 	if !strings.Contains(body, fenced) {
 		t.Fatalf("review body does not fence the evidence as %q:\n%s", fenced, body)
 	}
-	if strings.Count(body, "![") != 1 {
-		t.Fatalf("an image outside the evidence fence stayed active:\n%s", body)
+	if match := repositoryMonitorActiveEmbedPattern.FindString(fenced); match != "" {
+		t.Fatalf("fenced evidence still contains %q:\n%s", match, fenced)
+	}
+
+	record.Summary = "~~~"
+	record.ValidationEvidence = "~~~\n![](https://x.example/p.png)"
+	unclosed := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
+	if strings.Contains(unclosed, "![](") {
+		t.Fatalf("evidence image stayed active after an unclosed fence in the summary:\n%s", unclosed)
 	}
 }
 
