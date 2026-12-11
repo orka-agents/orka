@@ -58,7 +58,7 @@ type repositoryValidationReviewReservation struct {
 
 type repositoryValidationReservedReviewTask struct {
 	Spec        corev1alpha1.TaskSpec `json:"spec"`
-	Annotations map[string]string   `json:"annotations"`
+	Annotations map[string]string     `json:"annotations"`
 }
 
 type repositoryValidationWorkspaceIdentity struct {
@@ -178,6 +178,10 @@ func FreezeRepositoryValidationReviewBinding(ctx context.Context, bindingStore R
 			!strings.EqualFold(reserved.Annotations[labels.AnnotationGitHubRepository], retry.Annotations[labels.AnnotationGitHubRepository]) ||
 			reserved.Annotations[labels.AnnotationRepositoryValidationImage] != retry.Annotations[labels.AnnotationRepositoryValidationImage] {
 			return errRepositoryValidationBindingConflict
+		}
+		if !apiequality.Semantic.DeepEqual(reserved.Spec.AgentRef, retry.Spec.AgentRef) ||
+			!apiequality.Semantic.DeepEqual(reserved.Spec.Workspace, retry.Spec.Workspace) {
+			return fmt.Errorf("reserved review task reviewer or checkout configuration changed: %w", errRepositoryValidationBindingConflict)
 		}
 		retry.Spec = reserved.Spec
 		retry.Annotations = reserved.Annotations

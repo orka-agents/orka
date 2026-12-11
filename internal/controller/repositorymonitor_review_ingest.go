@@ -406,15 +406,28 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			}
 			return result, false, fmt.Errorf("load repository validation command binding: %w", bindingErr)
 		}
-		if binding != nil {
-			if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
-				if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
-					return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
-				}
-				result.Status = repositoryMonitorValidationStatusFailed
-				result.Evidence = "The review task no longer matches its stored binding."
+		var refusal *tools.RepositoryValidationRefusal
+		if binding == nil {
+			var refusalErr error
+			refusal, refusalErr = tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
+			if refusalErr != nil {
+				return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
+			}
+			result.TaskName = ""
+			if refusal == nil {
+				result.Evidence = "The reviewer did not run required validation."
 				return result, false, nil
 			}
+		}
+		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
+			if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+				return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
+			}
+			result.Status = repositoryMonitorValidationStatusFailed
+			result.Evidence = "The review task no longer matches its stored binding."
+			return result, false, nil
+		}
+		if binding != nil {
 			if !binding.MatchesReview(reviewTask, monitor, result.Image, strings.TrimSpace(reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])) {
 				result.Status = repositoryMonitorValidationStatusFailed
 				result.Evidence = "The stored validation command binding does not match this review."
@@ -425,17 +438,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Evidence = "The validation task could not be created after its command was durably bound."
 			return result, false, nil
 		}
-		refusal, refusalErr := tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
-		if refusalErr != nil {
-			return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
-		}
-		result.TaskName = ""
-		if refusal != nil {
-			result.Status = repositoryMonitorValidationStatusRefused
-			result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
-			return result, false, nil
-		}
-		result.Evidence = "The reviewer did not run required validation."
+		result.Status = repositoryMonitorValidationStatusRefused
+		result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
 		return result, false, nil
 	} else if err != nil {
 		return result, false, err

@@ -514,6 +514,45 @@ func TestRepositoryValidationReviewBindingRejectsAlternativeSettings(t *testing.
 	}
 }
 
+func TestRepositoryValidationReviewReservationRejectsChangedAuthorizationOnRetry(t *testing.T) {
+	for name, change := range map[string]func(*corev1alpha1.Task){
+		"reviewer": func(task *corev1alpha1.Task) {
+			task.Spec.AgentRef.Name = "replacement-reviewer"
+		},
+		"checkout URL": func(task *corev1alpha1.Task) {
+			task.Spec.Workspace.GitRepo = "https://github.com/example/fork"
+		},
+		"checkout source identity": func(task *corev1alpha1.Task) {
+			task.Spec.Workspace.SourceRepository = &corev1alpha1.RepositoryIdentity{Provider: "github", ID: "github.com/example/repo"}
+		},
+		"checkout credential name": func(task *corev1alpha1.Task) {
+			task.Spec.Workspace.ReadCredentialRef.Name = "replacement-reader"
+		},
+		"checkout credential key": func(task *corev1alpha1.Task) {
+			task.Spec.Workspace.ReadCredentialRef.Key = "replacement-key"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			monitor, parent := runValidationFixtures()
+			parent.Annotations[labels.AnnotationMonitorReviewLabelRequest] = "label-request"
+			parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+			parent.Spec.AgentRef = &corev1alpha1.AgentReference{Name: "original-reviewer"}
+			parent.Spec.Workspace.ReadCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: "original-reader", Key: "token"}
+			bindingStore := newRunValidationBindingStore()
+			if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); err != nil {
+				t.Fatal(err)
+			}
+
+			retry := parent.DeepCopy()
+			retry.Annotations[labels.AnnotationMonitorRunID] = "next-run"
+			change(retry)
+			if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("retry binding = %v, want conflict without replaying the reserved spec", err)
+			}
+		})
+	}
+}
+
 func TestRepositoryValidationReviewReservationIsNotPublicEventMetadata(t *testing.T) {
 	monitor, parent := runValidationFixtures()
 	parent.Annotations[labels.AnnotationMonitorReviewLabelRequest] = "label-request"
