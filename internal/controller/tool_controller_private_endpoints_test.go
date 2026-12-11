@@ -222,3 +222,30 @@ func TestToolReconcileMarksRejectedDestinationInvalid(t *testing.T) {
 		t.Fatal("a Tool with a rejected destination must not be ready")
 	}
 }
+
+func TestSubstrateMCPToolValidationFailureWithoutActorIsInvalid(t *testing.T) {
+	scheme := newToolScheme()
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: "actor-tool", Namespace: "tenant", Generation: 2},
+		Spec: corev1alpha1.ToolSpec{Description: "actor", MCP: &corev1alpha1.MCPToolServer{
+			SubstrateActor: &corev1alpha1.SubstrateMCPActor{TemplateRef: corev1alpha1.WorkspaceTemplateReference{Name: "mcp"}},
+		}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tool).WithStatusSubresource(&corev1alpha1.Tool{}).Build()
+	r := &ToolReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "actor-tool", Namespace: "tenant"}}); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	got := &corev1alpha1.Tool{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "actor-tool", Namespace: "tenant"}, got); err != nil {
+		t.Fatal(err)
+	}
+	condition := meta.FindStatusCondition(got.Status.Conditions, corev1alpha1.ToolConditionAvailable)
+	if condition == nil || condition.Reason != corev1alpha1.ToolReasonInvalidConfiguration || condition.ObservedGeneration != got.Generation {
+		t.Fatalf("Available condition = %+v, want %s at the current generation", condition, corev1alpha1.ToolReasonInvalidConfiguration)
+	}
+	if !errors.Is(workerexecutor.CheckToolReady(got), workerexecutor.ErrToolNotReady) {
+		t.Fatal("an invalid Substrate MCP Tool must not be ready")
+	}
+}

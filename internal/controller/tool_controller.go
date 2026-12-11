@@ -735,11 +735,24 @@ func substrateMCPEgressVerified(tool *corev1alpha1.Tool) bool {
 }
 
 func (r *ToolReconciler) failSubstrateMCPTool(ctx context.Context, tool *corev1alpha1.Tool, message string) (ctrl.Result, error) {
+	return r.failSubstrateMCPToolStatus(ctx, tool, message, r.updateStatusUnavailable)
+}
+
+func (r *ToolReconciler) updateStatusUnavailable(ctx context.Context, tool *corev1alpha1.Tool, message string) (ctrl.Result, error) {
+	return r.updateStatus(ctx, tool, false, message)
+}
+
+func (r *ToolReconciler) failSubstrateMCPToolStatus(
+	ctx context.Context,
+	tool *corev1alpha1.Tool,
+	message string,
+	update func(context.Context, *corev1alpha1.Tool, string) (ctrl.Result, error),
+) (ctrl.Result, error) {
 	actor := tool.Status.Actor
 	hasActor := actor != nil && actor.Provider == corev1alpha1.WorkspaceProviderSubstrate && strings.TrimSpace(actor.ActorID) != ""
 	recorded := meta.FindStatusCondition(tool.Status.Conditions, toolConditionEgressPolicyReady) != nil
 	if substrateMCPEgressVerified(tool) || (!hasActor && !recorded) {
-		return r.updateStatus(ctx, tool, false, message)
+		return update(ctx, tool, message)
 	}
 	var stopErr error
 	if hasActor {
@@ -752,7 +765,7 @@ func (r *ToolReconciler) failSubstrateMCPTool(ctx context.Context, tool *corev1a
 		Message:            "actor egress policy is not verified for this specification: " + message,
 		ObservedGeneration: tool.Generation,
 	})
-	result, updateErr := r.updateStatus(ctx, tool, false, message)
+	result, updateErr := update(ctx, tool, message)
 	if updateErr == nil && stopErr != nil {
 		return ctrl.Result{}, stopErr
 	}
@@ -2056,7 +2069,7 @@ func (r *ToolReconciler) failSubstrateMCPToolValidation(ctx context.Context, too
 	message := validationErr.Error()
 	held, revokeErr := r.revokeSubstrateMCPToolActorEgress(ctx, tool)
 	if revokeErr == nil && len(held) == 0 {
-		return r.failSubstrateMCPTool(ctx, tool, message)
+		return r.failSubstrateMCPToolStatus(ctx, tool, message, r.updateInvalidStatus)
 	}
 	if revokeErr != nil {
 		message += "; actor egress was not revoked: " + revokeErr.Error()

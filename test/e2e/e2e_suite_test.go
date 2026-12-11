@@ -331,7 +331,9 @@ var _ = BeforeSuite(func() {
 			`{"name":"ORKA_ACP_WORKSPACE_DISPATCH_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_TOOLBOXES_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_TOOLBOX_ALLOWED_REGISTRIES","value":"`+e2eRegistryAddress+"/"+repositoryConfigSkillRegistryPath+`"},`+
-			`{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"}],`+
+			`{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"},`+
+			`{"name":"ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS","value":"i-understand-tokens-may-leave-the-cluster"},`+
+			`{"name":"ORKA_CONNECTOR_CALLBACK_BASE_URL","value":"http://localhost:18080"}],`+
 			`"volumeMounts":[{"name":"e2e-workspace-webhook-tls",`+
 			`"mountPath":"/tmp/k8s-webhook-server/serving-certs","readOnly":true}]}],`+
 			`"volumes":[{"name":"e2e-workspace-webhook-tls","secret":{"secretName":"orka-admission-tls"}}]}}}}`,

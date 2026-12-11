@@ -200,6 +200,9 @@ unused="example.invalid/unused@sha256:$(printf '0%.0s' {1..64})"
 make deploy IMG="$controller" WORKSPACE_PUBLISHER_IMG="$publisher" \
   ACP_CODEX_RUNTIME_IMG="$unused" ACP_CLAUDE_RUNTIME_IMG="$unused" \
   ACP_COPILOT_RUNTIME_IMG="$unused" ACP_OPENCODE_RUNTIME_IMG="$unused"
+kubectl --context "$context" -n orka-system set env deployment/orka-controller-manager \
+  ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS=i-understand-tokens-may-leave-the-cluster \
+  ORKA_CONNECTOR_CALLBACK_BASE_URL=http://localhost:18080
 rollout_timeout="$(deployment_rollout_timeout kubectl --context "$context" -n orka-system orka-controller-manager)"
 kubectl --context "$context" -n orka-system rollout status deployment/orka-controller-manager --timeout="$rollout_timeout"
 jq -n --arg head "$(git rev-parse HEAD)" --arg agentkit "$agentkit_revision" \

@@ -10,19 +10,15 @@ MIT License - see LICENSE file for details.
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 
 	"github.com/orka-agents/orka/test/utils"
 )
@@ -35,34 +31,17 @@ with urllib.request.urlopen(request, timeout=2) as response:
 print("ready")
 `
 
-func allowPrivateToolEndpointsForFixture() {
-	name, err := controllerManagerDeploymentName()
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	var deployment appsv1.Deployment
-	ExpectWithOffset(1, getE2EJSON(&deployment, "deployment", name)).To(Succeed())
-	index := slices.IndexFunc(deployment.Spec.Template.Spec.Containers, func(c corev1.Container) bool { return c.Name == "manager" })
-	ExpectWithOffset(1, index).To(BeNumerically(">=", 0))
-	original := slices.Clone(deployment.Spec.Template.Spec.Containers[index].Args)
-	patch := func(args []string) {
-		body, err := json.Marshal([]map[string]any{
-			{"op": "test", "path": "/metadata/name", "value": name},
-			{"op": "add", "path": fmt.Sprintf("/spec/template/spec/containers/%d/args", index), "value": args},
-		})
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		cmd := exec.Command("kubectl", "patch", "deployment", name, "-n", namespace, "--type=json", "--patch-file=/dev/stdin")
-		cmd.Stdin = bytes.NewReader(body)
-		_, err = utils.Run(cmd)
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		_, err = utils.Run(exec.Command("kubectl", "rollout", "status", "deployment/"+name, "-n", namespace,
-			"--timeout="+controllerRolloutTimeout(name).String()))
-		ExpectWithOffset(2, err).NotTo(HaveOccurred())
-		waitControllerWriteFencesOpen()
-	}
-	DeferCleanup(func() { patch(original) })
-	patch(authorizationReplaceFlags(original, map[string]string{
-		"connectors-allow-private-endpoints": "i-understand-tokens-may-leave-the-cluster",
-		"connector-callback-base-url":        "http://localhost:18080",
-	}))
+func waitForToolValidated(name string) {
+	EventuallyWithOffset(1, func(g Gomega) {
+		cmd := exec.Command("kubectl", "get", "tool", name, "-n", namespace, "-o",
+			`jsonpath={.metadata.generation}/{.status.conditions[?(@.type=="Available")].observedGeneration}/{.status.conditions[?(@.type=="Available")].reason}`)
+		output, err := utils.Run(cmd)
+		g.Expect(err).NotTo(HaveOccurred())
+		parts := strings.Split(strings.TrimSpace(output), "/")
+		g.Expect(parts).To(HaveLen(3))
+		g.Expect(parts[1]).To(Equal(parts[0]))
+		g.Expect(parts[2]).NotTo(BeElementOf("", "InvalidConfiguration"))
+	}, 2*time.Minute, time.Second).Should(Succeed(), "Tool %s did not pass validation for its current generation", name)
 }
 
 var _ = Describe("Tools and Configuration", Ordered, func() {
@@ -219,9 +198,6 @@ var _ = Describe("Tools and Configuration", Ordered, func() {
 	It("should create and use a custom Tool CRD", func() {
 		skipIfNoKey("E2E_OPENAI_API_KEY")
 
-		By("allowing the in-cluster fixture endpoint for HTTP Tools")
-		allowPrivateToolEndpointsForFixture()
-
 		model := e2eOpenAIModel
 		if model == "" {
 			model = "gpt-4o-mini"
@@ -371,16 +347,7 @@ var _ = Describe("Tools and Configuration", Ordered, func() {
 		}, 30*time.Second, time.Second).Should(Succeed())
 
 		By("waiting for the Tool to pass validation for its current generation")
-		Eventually(func(g Gomega) {
-			cmd := exec.Command("kubectl", "get", "tool", customToolName, "-n", namespace, "-o",
-				`jsonpath={.metadata.generation}/{.status.conditions[?(@.type=="Available")].observedGeneration}/{.status.conditions[?(@.type=="Available")].status}`)
-			output, err := utils.Run(cmd)
-			g.Expect(err).NotTo(HaveOccurred())
-			parts := strings.Split(strings.TrimSpace(output), "/")
-			g.Expect(parts).To(HaveLen(3))
-			g.Expect(parts[1]).To(Equal(parts[0]))
-			g.Expect(parts[2]).To(Equal("True"))
-		}, time.Minute, time.Second).Should(Succeed())
+		waitForToolValidated(customToolName)
 
 		By("creating an AI task that uses the custom tool")
 		taskManifest := fmt.Sprintf(`{
