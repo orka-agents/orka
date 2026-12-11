@@ -7356,6 +7356,121 @@ func TestEnqueueAutoValidationTasksHonorsRunCapAcrossExistingTasks(t *testing.T)
 	}
 }
 
+func TestEnqueueAutoValidationTasksSkipsTerminalValidationStatuses(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper", Namespace: defaultNS, UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/open-policy-agent/gatekeeper",
+			Branch:           "master",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
+			ValidationMode:   "full",
+		},
+	}
+	existing := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      security.AutoValidationTaskName(scan.Name, "fnd_err", "scan_run"),
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+				labels.LabelSecurityStage:     security.StageValidation,
+				labels.LabelSecurityScanID:    "scan_run",
+				labels.LabelSecurityFindingID: "fnd_err",
+			},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:   corev1alpha1.TaskTypeAgent,
+			Prompt: "older-prompt-before-controller-upgrade",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, existing)...).Build()
+	reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme}
+	findings := []*storepkg.Finding{
+		{ID: "fnd_err", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusError},
+		{ID: "fnd_fail", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusFailed},
+		{ID: "fnd_skip", Namespace: defaultNS, RepositoryScan: scan.Name, ScanRunID: "scan_run", Severity: "high", Confidence: "high", ValidationStatus: findingValidationStatusSkipped},
+	}
+	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, findings); err != nil {
+		t.Fatalf("enqueueAutoValidationTasks() error = %v, want nil when findings already reached terminal validation status", err)
+	}
+}
+
+func TestEnqueueAutoValidationTasksRetriesPriorRunValidationError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper", Namespace: defaultNS, UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/open-policy-agent/gatekeeper",
+			Branch:           "master",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
+			ValidationMode:   validationModeFull,
+		},
+	}
+	analysisAgent := repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, analysisAgent)...).Build()
+	securityStore := setupControllerSQLiteStore(t)
+	priorFinding := &storepkg.Finding{
+		ID:               "fnd_errored",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_prior",
+		Fingerprint:      "errored-finding",
+		Title:            "Errored finding",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: findingValidationStatusError,
+		ValidationJSON:   `{"status":"error","summary":"upstream 502"}`,
+		State:            findingStateOpen,
+	}
+	if err := securityStore.UpsertFinding(ctx, priorFinding); err != nil {
+		t.Fatalf("UpsertFinding() error = %v", err)
+	}
+	reconciler := &RepositoryScanReconciler{Client: cl, Scheme: scheme, SecurityStore: securityStore}
+	current := *priorFinding
+	current.ScanRunID = "scan_current"
+	current.ValidationStatus = "unvalidated"
+	current.ValidationJSON = ""
+	if err := reconciler.mergeExistingFinding(ctx, scan, &current); err != nil {
+		t.Fatalf("mergeExistingFinding() error = %v", err)
+	}
+	if err := securityStore.UpsertObservedFinding(ctx, &current); err != nil {
+		t.Fatalf("UpsertObservedFinding() error = %v", err)
+	}
+	if current.ValidationStatus != "unvalidated" || current.ValidationJSON != "" {
+		t.Fatalf("current validation = %q/%q, want prior error reset for new scan run", current.ValidationStatus, current.ValidationJSON)
+	}
+	observed, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
+	if err != nil || observed.ScanRunID != current.ScanRunID || observed.ValidationStatus != "unvalidated" || observed.ValidationJSON != "" {
+		t.Fatalf("observed finding = %#v, err %v, want current occurrence unvalidated", observed, err)
+	}
+	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{&current}); err != nil {
+		t.Fatalf("enqueueAutoValidationTasks() error = %v", err)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := cl.List(ctx, &tasks, client.InNamespace(defaultNS)); err != nil {
+		t.Fatalf("List(Task) error = %v", err)
+	}
+	if len(tasks.Items) != 1 || tasks.Items[0].Labels[labels.LabelSecurityScanID] != current.ScanRunID {
+		t.Fatalf("validation tasks = %#v, want one task for %s", tasks.Items, current.ScanRunID)
+	}
+	stored, err := securityStore.GetFinding(ctx, defaultNS, current.ID)
+	if err != nil || stored.ValidationStatus != findingValidationStatusPending {
+		t.Fatalf("finding = %#v, err %v, want validation pending after re-enqueue", stored, err)
+	}
+}
+
 func TestRepositoryScanPolicyDigestDriftFailsReviewTaskCreation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

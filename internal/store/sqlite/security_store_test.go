@@ -1328,3 +1328,49 @@ func TestUpsertFindingKeepsVerdictsOverValidationErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestUpsertObservedFindingResetsCrossRunValidationErrors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := setupTestStore(t)
+	initial := &store.Finding{
+		ID:               "fnd_err_retry",
+		Namespace:        "ns",
+		RepositoryScan:   "repo",
+		ScanRunID:        "run_1",
+		Fingerprint:      "fp_err_retry",
+		ValidationStatus: "error",
+		ValidationJSON:   `{"status":"error","summary":"upstream 502"}`,
+		State:            "open",
+	}
+	if err := s.UpsertFinding(ctx, initial); err != nil {
+		t.Fatalf("UpsertFinding(initial) error = %v", err)
+	}
+	sameRun := *initial
+	sameRun.ValidationStatus = "unvalidated"
+	sameRun.ValidationJSON = ""
+	if err := s.UpsertObservedFinding(ctx, &sameRun); err != nil {
+		t.Fatalf("UpsertObservedFinding(sameRun) error = %v", err)
+	}
+	gotSame, err := s.GetFinding(ctx, "ns", initial.ID)
+	if err != nil {
+		t.Fatalf("GetFinding(sameRun) error = %v", err)
+	}
+	if gotSame.ValidationStatus != "error" || gotSame.ValidationJSON != initial.ValidationJSON {
+		t.Fatalf("same-run reobservation = %q %s, want error preserved", gotSame.ValidationStatus, gotSame.ValidationJSON)
+	}
+	nextRun := *initial
+	nextRun.ScanRunID = "run_2"
+	nextRun.ValidationStatus = "unvalidated"
+	nextRun.ValidationJSON = ""
+	if err := s.UpsertObservedFinding(ctx, &nextRun); err != nil {
+		t.Fatalf("UpsertObservedFinding(nextRun) error = %v", err)
+	}
+	gotNext, err := s.GetFinding(ctx, "ns", initial.ID)
+	if err != nil {
+		t.Fatalf("GetFinding(nextRun) error = %v", err)
+	}
+	if gotNext.ScanRunID != "run_2" || gotNext.ValidationStatus != "unvalidated" || gotNext.ValidationJSON != "" {
+		t.Fatalf("cross-run reobservation = run %q status %q json %q, want run_2 unvalidated empty", gotNext.ScanRunID, gotNext.ValidationStatus, gotNext.ValidationJSON)
+	}
+}
