@@ -1,0 +1,32 @@
+name: Bug report
+description: Something in Orka behaves incorrectly.
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, including errors, Task names or status conditions.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Manifests, commands or steps. Remove secrets and tokens first.
+  - type: input
+    id: version
+    attributes:
+      label: Orka version or commit
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Kubernetes version and distribution, agent runtime (codex, claude, copilot, opencode) and any relevant controller flags.

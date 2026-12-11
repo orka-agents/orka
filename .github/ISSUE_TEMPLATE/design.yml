@@ -1,0 +1,32 @@
+name: Design proposal
+description: A decision to discuss before implementing it. It may lead to an ADR.
+title: "design: "
+labels: ["design"]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: What exists today and why a decision is needed now.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: The realistic options, with the trade-offs of each.
+    validations:
+      required: true
+  - type: textarea
+    id: recommendation
+    attributes:
+      label: Recommendation
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: What changes for users and operators, including any migration.
+  - type: textarea
+    id: questions
+    attributes:
+      label: Open questions
