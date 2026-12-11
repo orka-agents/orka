@@ -566,3 +566,17 @@ func TestRepositoryMonitorIssueStatusKeepsEmbedLikeCommandsInsideTheFence(t *tes
 		t.Fatalf("commands = %q, want %q", got, want)
 	}
 }
+
+func TestRepositoryMonitorIssueStatusCountsWithheldCommandsPastTheDisplayLimit(t *testing.T) {
+	t.Parallel()
+	entries := make([]any, 0, repositoryMonitorIssueCommandLimit+5)
+	entries = append(entries, "echo ghp_"+strings.Repeat("a", 36))
+	for range repositoryMonitorIssueCommandLimit + 3 {
+		entries = append(entries, "go test ./...")
+	}
+	entries = append(entries, "echo ghp_"+strings.Repeat("b", 36))
+	got := repositoryMonitorIssuePayloadCommands(map[string]any{"validationCommands": entries})
+	if strings.Count(got, "go test ./...") != repositoryMonitorIssueCommandLimit || !strings.HasSuffix(got, "2 commands were withheld because they were too long or contained a credential or an Orka marker.") {
+		t.Fatalf("commands = %q", got)
+	}
+}

@@ -337,13 +337,11 @@ func repositoryMonitorIssuePayloadCommands(payload map[string]any) string {
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
-		if repositoryMonitorIssueCommandPublishable(text) {
-			commands = append(commands, text)
-		} else {
+		switch {
+		case !repositoryMonitorIssueCommandPublishable(text):
 			withheld++
-		}
-		if len(commands) == repositoryMonitorIssueCommandLimit {
-			break
+		case len(commands) < repositoryMonitorIssueCommandLimit:
+			commands = append(commands, text)
 		}
 	}
 	var parts []string
