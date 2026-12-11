@@ -9636,7 +9636,7 @@ func TestIngestValidationTaskRetriesInitialAutoValidationOnce(t *testing.T) {
 		Spec: corev1alpha1.TaskSpec{
 			Type:      corev1alpha1.TaskTypeAgent,
 			AgentRef:  &corev1alpha1.AgentReference{Name: agent.Name},
-			Workspace: &corev1alpha1.WorkspaceConfig{Ref: finding.CommitSHA},
+			Workspace: &corev1alpha1.WorkspaceConfig{GitRepo: scan.Spec.RepoURL, Branch: scan.Spec.Branch, Ref: finding.CommitSHA},
 		},
 		Status: corev1alpha1.TaskStatus{
 			Phase:   corev1alpha1.TaskPhaseFailed,
@@ -9700,5 +9700,132 @@ func TestIngestValidationTaskRetriesInitialAutoValidationOnce(t *testing.T) {
 	}
 	if afterReingest.ValidationStatus != findingValidationStatusError || !strings.Contains(afterReingest.ValidationJSON, "prompt failed again") {
 		t.Fatalf("re-ingesting initial task overwrote retry error: %q / %s", afterReingest.ValidationStatus, afterReingest.ValidationJSON)
+	}
+
+	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{afterReingest}); err != nil {
+		t.Fatalf("enqueueAutoValidationTasks(existing attempt-1 retry task) error = %v, want nil", err)
+	}
+}
+
+func TestRetryValidationTaskFreezesSubPathAndValidatesExistingRetryOwnership(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "gatekeeper-qwen", Namespace: defaultNS, UID: types.UID("scan-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL:          "https://github.com/open-policy-agent/gatekeeper",
+			Branch:           "master",
+			SubPath:          "services/new",
+			AnalysisAgentRef: corev1alpha1.AgentReference{Name: "scan-reviewer"},
+			ValidationMode:   validationModeFull,
+		},
+	}
+	agent := repositoryScanTestAgent(scan.Spec.AnalysisAgentRef.Name)
+	finding := &storepkg.Finding{
+		ID:               "fnd_retry_subpath",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_retry_subpath",
+		CommitSHA:        "134f98cab3e6adc4bb6fc4fa7bacde51e281cda0",
+		Fingerprint:      "fp_retry_subpath",
+		Title:            "Policy bypass",
+		Summary:          "Candidate bypass",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: findingValidationStatusPending,
+		State:            findingStateOpen,
+	}
+	initialTask := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      security.AutoValidationTaskName(scan.Name, finding.ID, finding.ScanRunID),
+			Namespace: defaultNS,
+			Labels: map[string]string{
+				labels.LabelSecurityTarget:    labels.SelectorValue(scan.Name),
+				labels.LabelSecurityScanID:    finding.ScanRunID,
+				labels.LabelSecurityStage:     security.StageValidation,
+				labels.LabelSecurityMode:      security.StageValidation,
+				labels.LabelSecurityFindingID: finding.ID,
+			},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:     corev1alpha1.TaskTypeAgent,
+			AgentRef: &corev1alpha1.AgentReference{Name: agent.Name},
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				GitRepo: scan.Spec.RepoURL,
+				Branch:  scan.Spec.Branch,
+				Ref:     finding.CommitSHA,
+				SubPath: "services/original",
+			},
+		},
+		Status: corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "transient error",
+		},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, agent, initialTask)...).Build()
+	securityStore := setupControllerSQLiteStore(t)
+	if err := securityStore.UpsertFinding(ctx, finding); err != nil {
+		t.Fatalf("UpsertFinding() error = %v", err)
+	}
+	reconciler := &RepositoryScanReconciler{Client: cl, APIReader: cl, Scheme: scheme, SecurityStore: securityStore, ResultStore: securityStore}
+	if err := reconciler.ingestValidationTask(ctx, scan, initialTask); err != nil {
+		t.Fatalf("ingestValidationTask(subpath changed) error = %v", err)
+	}
+	retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
+	retryTask := &corev1alpha1.Task{}
+	if err := cl.Get(ctx, types.NamespacedName{Namespace: defaultNS, Name: retryName}, retryTask); err != nil {
+		t.Fatalf("Get(retry task) error = %v", err)
+	}
+	if retryTask.Spec.Workspace == nil || retryTask.Spec.Workspace.SubPath != "services/original" {
+		t.Fatalf("retry workspace = %#v, want frozen subPath services/original", retryTask.Spec.Workspace)
+	}
+
+	squattedFinding := &storepkg.Finding{
+		ID:               "fnd_retry_squatted",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_retry_squatted",
+		CommitSHA:        "134f98cab3e6adc4bb6fc4fa7bacde51e281cda0",
+		Fingerprint:      "fp_retry_squatted",
+		Title:            "Squatted retry name",
+		Summary:          "Collision test",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: findingValidationStatusPending,
+		State:            findingStateOpen,
+	}
+	squattedInitial := initialTask.DeepCopy()
+	squattedInitial.Name = security.AutoValidationTaskName(scan.Name, squattedFinding.ID, squattedFinding.ScanRunID)
+	squattedInitial.Labels[labels.LabelSecurityScanID] = squattedFinding.ScanRunID
+	squattedInitial.Labels[labels.LabelSecurityFindingID] = squattedFinding.ID
+	squattedRetry := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      security.AutoValidationRetryTaskName(scan.Name, squattedFinding.ID, squattedFinding.ScanRunID, securityValidationRetryAttempt),
+			Namespace: defaultNS,
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:   corev1alpha1.TaskTypeAgent,
+			Prompt: "unrelated task",
+		},
+	}
+	cl2 := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, agent, squattedInitial, squattedRetry)...).Build()
+	if err := securityStore.UpsertFinding(ctx, squattedFinding); err != nil {
+		t.Fatalf("UpsertFinding(squatted) error = %v", err)
+	}
+	reconciler2 := &RepositoryScanReconciler{Client: cl2, APIReader: cl2, Scheme: scheme, SecurityStore: securityStore, ResultStore: securityStore}
+	if err := reconciler2.ingestValidationTask(ctx, scan, squattedInitial); err != nil {
+		t.Fatalf("ingestValidationTask(squatted retry) error = %v", err)
+	}
+	gotSquatted, err := securityStore.GetFinding(ctx, defaultNS, squattedFinding.ID)
+	if err != nil {
+		t.Fatalf("GetFinding(squatted) error = %v", err)
+	}
+	if gotSquatted.ValidationStatus != findingValidationStatusError {
+		t.Fatalf("ValidationStatus with squatted retry task = %q, want error instead of stuck pending", gotSquatted.ValidationStatus)
 	}
 }

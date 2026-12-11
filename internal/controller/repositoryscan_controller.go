@@ -3077,7 +3077,13 @@ func (r *RepositoryScanReconciler) validationTaskForFinding(ctx context.Context,
 }
 
 func (r *RepositoryScanReconciler) ensureValidationTask(ctx context.Context, scan *corev1alpha1.RepositoryScan, finding *store.Finding, existing *corev1alpha1.Task) error {
-	return r.ensureValidationTaskAttempt(ctx, scan, finding, existing, securityValidationInitialAttempt)
+	attempt := securityValidationInitialAttempt
+	if existing != nil {
+		if existingAttempt, ok := securityValidationAttempt(existing); ok {
+			attempt = existingAttempt
+		}
+	}
+	return r.ensureValidationTaskAttempt(ctx, scan, finding, existing, attempt)
 }
 
 func (r *RepositoryScanReconciler) ensureValidationTaskAttempt(ctx context.Context, scan *corev1alpha1.RepositoryScan, finding *store.Finding, existing *corev1alpha1.Task, attempt int) error {
@@ -5272,6 +5278,9 @@ func matchingRepositoryScanTask(existing, desired *corev1alpha1.Task) bool {
 	if existing.Annotations[labels.AnnotationSecurityReviewAttempt] != desired.Annotations[labels.AnnotationSecurityReviewAttempt] {
 		return false
 	}
+	if existing.Annotations[labels.AnnotationSecurityValidationAttempt] != desired.Annotations[labels.AnnotationSecurityValidationAttempt] {
+		return false
+	}
 	existingOwner := metav1.GetControllerOf(existing)
 	desiredOwner := metav1.GetControllerOf(desired)
 	if existingOwner == nil || desiredOwner == nil ||
@@ -5967,7 +5976,10 @@ func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Con
 		retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
 		var existing corev1alpha1.Task
 		if err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing); err == nil {
-			return true, nil
+			if isOwnedValidationRetryTask(scan, &existing, finding) {
+				return true, nil
+			}
+			return false, nil
 		} else if !apierrors.IsNotFound(err) {
 			return false, err
 		}
@@ -5979,20 +5991,31 @@ func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Con
 	if hasTerminalValidationOutcome(finding) {
 		return false, nil
 	}
-	retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
-	var existing corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing); err == nil {
-		return true, nil
-	} else if !apierrors.IsNotFound(err) {
-		return false, err
+	targetScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, effectiveWorkspace(task))
+	if err != nil {
+		return false, nil
 	}
-	if err := r.ensureValidationTaskAttempt(ctx, scan, finding, nil, securityValidationRetryAttempt); err != nil {
+	if err := r.ensureValidationTaskAttempt(ctx, targetScan, finding, nil, securityValidationRetryAttempt); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return false, nil
 		}
 		return false, err
 	}
 	return true, nil
+}
+
+func isOwnedValidationRetryTask(scan *corev1alpha1.RepositoryScan, task *corev1alpha1.Task, finding *store.Finding) bool {
+	if scan == nil || task == nil || finding == nil || !metav1.IsControlledBy(task, scan) {
+		return false
+	}
+	attempt, validAttempt := securityValidationAttempt(task)
+	if !validAttempt || attempt != securityValidationRetryAttempt {
+		return false
+	}
+	return task.Labels[labels.LabelSecurityTarget] == labels.SelectorValue(scan.Name) &&
+		task.Labels[labels.LabelSecurityScanID] == finding.ScanRunID &&
+		task.Labels[labels.LabelSecurityStage] == security.StageValidation &&
+		task.Labels[labels.LabelSecurityFindingID] == finding.ID
 }
 
 func hasTerminalValidationOutcome(finding *store.Finding) bool {

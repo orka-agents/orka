@@ -385,7 +385,7 @@ func effectivePatchVerificationPlansWithCatalog(
 		}
 		plans = append(plans, step)
 	}
-	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommand(scan, finding); pocProblem != "" {
+	if pocHarness, pocCmd, controlCmd, expectedExitCode, pocProblem, ok := validatedFindingPoCCommandWithCatalog(scan, finding, catalog); pocProblem != "" {
 		return nil, pocProblem
 	} else if ok {
 		img := effectivePoCVerificationImage(scan)
