@@ -5982,7 +5982,7 @@ func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Con
 	if !validAttempt || attempt != securityValidationInitialAttempt {
 		return false, nil
 	}
-	if finding.ValidationStatus == findingValidationStatusError {
+	if finding.ValidationStatus == findingValidationStatusError || hasTerminalValidationOutcome(finding) {
 		retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
 		var existing corev1alpha1.Task
 		if err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing); err == nil {
@@ -5996,9 +5996,6 @@ func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Con
 		return false, nil
 	}
 	if finding.ValidationStatus != findingValidationStatusPending && finding.ValidationStatus != "" {
-		return false, nil
-	}
-	if hasTerminalValidationOutcome(finding) {
 		return false, nil
 	}
 	targetScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, effectiveWorkspace(task))

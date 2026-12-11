@@ -563,7 +563,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         runtimePoolTempVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask, repositoryValidationTmpSizeLimit)},
+		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask || isRepositoryScanDependencyResolverTask(task), repositoryValidationTmpSizeLimit)},
 	})
 
 	transactionTokenTask := task

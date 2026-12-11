@@ -208,10 +208,15 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			fmt.Sprintf("MIRROR_URL='%s'", mirror),
 			"printf '[source.crates-io]\\nreplace-with = \"orka-mirror\"\\n[source.orka-mirror]\\nregistry = \"%s\"\\n' \"$MIRROR_URL\" > \"$LOCAL_TMP/cargo/config.toml\"",
 			"cargo fetch --locked",
+			"cargo vendor --locked --respect-source-config \"$LOCAL_TMP/vendor\" >/dev/null",
+			"mkdir -p \"$LOCAL_TMP/publish\"",
+			fmt.Sprintf("printf '[source.crates-io]\\nreplace-with = \"orka-vendored\"\\n[source.orka-vendored]\\ndirectory = \"%s/cargo/vendor\"\\n' > \"$LOCAL_TMP/publish/config.toml\"", DependencyBundleMountPath),
 			"umask 022",
-			"chmod -R a+rX \"$LOCAL_TMP\"",
+			"chmod -R a+rX \"$LOCAL_TMP/vendor\" \"$LOCAL_TMP/publish\" 2>/dev/null || true",
 			"chmod a+rX \"$TMP_DIR\" 2>/dev/null || true",
-			"cp -RP \"$LOCAL_TMP/cargo\" \"$TMP_DIR/cargo\"",
+			"mkdir -p \"$TMP_DIR/cargo\"",
+			"cp -RP \"$LOCAL_TMP/vendor\" \"$TMP_DIR/cargo/vendor\"",
+			"cp \"$LOCAL_TMP/publish/config.toml\" \"$TMP_DIR/cargo/config.toml\"",
 			"touch \"$TMP_DIR/.orka-bundle-ready\"",
 			"chmod a+r \"$TMP_DIR/.orka-bundle-ready\" 2>/dev/null || true",
 			"if mv -T \"$TMP_DIR\" \"$BUNDLE_DIR\" 2>/dev/null; then trap 'chmod -R u+w \"$LOCAL_TMP\" 2>/dev/null || true; rm -rf \"$LOCAL_TMP\"' EXIT; elif [ -f \"$BUNDLE_DIR/.orka-bundle-ready\" ]; then :; else echo 'failed to publish dependency bundle' >&2; exit 1; fi",
@@ -235,6 +240,7 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 		return []DependencyBundleEnvVar{
 			{Name: "CARGO_HOME", Value: DependencyBundleMountPath + "/cargo"},
 			{Name: "CARGO_NET_OFFLINE", Value: "true"},
+			{Name: "CARGO_TARGET_DIR", Value: "/tmp/orka-cargo-target"},
 		}
 	default:
 		return nil

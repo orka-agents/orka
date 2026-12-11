@@ -9705,6 +9705,32 @@ func TestIngestValidationTaskRetriesInitialAutoValidationOnce(t *testing.T) {
 	if err := reconciler.enqueueAutoValidationTasks(ctx, scan, []*storepkg.Finding{afterReingest}); err != nil {
 		t.Fatalf("enqueueAutoValidationTasks(existing attempt-1 retry task) error = %v, want nil", err)
 	}
+
+	retryValidatedJSON, err := json.Marshal(security.ValidationArtifact{
+		Version:   1,
+		FindingID: finding.ID,
+		Status:    findingValidationStatusValidated,
+		Summary:   "Confirmed on retry",
+	})
+	if err != nil {
+		t.Fatalf("Marshal(retry validated artifact) error = %v", err)
+	}
+	afterRetry.ValidationStatus = findingValidationStatusValidated
+	afterRetry.ValidationJSON = string(retryValidatedJSON)
+	if err := securityStore.UpsertFinding(ctx, afterRetry); err != nil {
+		t.Fatalf("UpsertFinding(retry validated) error = %v", err)
+	}
+	if err := reconciler.ingestValidationTask(ctx, scan, initialTask); err != nil {
+		t.Fatalf("re-ingesting initial task after retry validated error = %v", err)
+	}
+	afterTerminalReingest, err := securityStore.GetFinding(ctx, defaultNS, finding.ID)
+	if err != nil {
+		t.Fatalf("GetFinding(after terminal reingest) error = %v", err)
+	}
+	if afterTerminalReingest.ValidationStatus != findingValidationStatusValidated ||
+		!strings.Contains(afterTerminalReingest.ValidationJSON, "Confirmed on retry") {
+		t.Fatalf("re-ingesting initial failed task overwrote retry validated outcome: %q / %s", afterTerminalReingest.ValidationStatus, afterTerminalReingest.ValidationJSON)
+	}
 }
 
 func TestRetryValidationTaskFreezesSubPathAndValidatesExistingRetryOwnership(t *testing.T) {

@@ -127,6 +127,15 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 
 func assertDependencyResolverJobMount(t *testing.T, resolverJob *batchv1.Job) {
 	t.Helper()
+	foundBoundedTmp := false
+	for _, v := range resolverJob.Spec.Template.Spec.Volumes {
+		if v.Name == runtimePoolTempVolume && v.EmptyDir != nil && v.EmptyDir.SizeLimit != nil && v.EmptyDir.SizeLimit.Cmp(repositoryValidationTmpSizeLimit) == 0 {
+			foundBoundedTmp = true
+		}
+	}
+	if !foundBoundedTmp {
+		t.Fatalf("expected bounded /tmp EmptyDir (%s) on dependency resolver Job, got %+v", repositoryValidationTmpSizeLimit.String(), resolverJob.Spec.Template.Spec.Volumes)
+	}
 	for _, m := range resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts {
 		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && !m.ReadOnly {
 			return
