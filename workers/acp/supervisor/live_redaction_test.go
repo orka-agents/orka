@@ -860,4 +860,32 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 	if strings.Contains(out, "SYNTHETIC_CASE_CANARY") {
 		t.Fatalf("stream leaked switch-case suffix: %q", out)
 	}
+
+	for name, tc := range map[string]struct {
+		chunks []string
+		canary string
+	}{
+		"htmlOpenComment": {
+			chunks: []string{"const password = `${(() => {\n<!", "-- } }`\nreturn 1; })()}", "PRIVATE_HTML_STREAM`;"},
+			canary: "PRIVATE_HTML_STREAM",
+		},
+		"htmlCloseComment": {
+			chunks: []string{"const password = `${(() => {\n-", "-> } }`\nreturn 1; })()}", "PRIVATE_HTML_CLOSE_STREAM`;"},
+			canary: "PRIVATE_HTML_CLOSE_STREAM",
+		},
+		"classExtendsFunc": {
+			chunks: []string{"const password = `${class extends function() {} {} / /[}`", "]/.source}", "PRIVATE_CLASS_STREAM`;"},
+			canary: "PRIVATE_CLASS_STREAM",
+		},
+	} {
+		s := newCredentialRedactor().stream()
+		var streamed strings.Builder
+		for _, chunk := range tc.chunks {
+			streamed.WriteString(executionevents.RedactExecutionEventText(s.write(chunk)))
+		}
+		streamed.WriteString(executionevents.RedactExecutionEventText(s.flush()))
+		if strings.Contains(streamed.String(), tc.canary) {
+			t.Fatalf("stream(%s) leaked %q: %q", name, tc.canary, streamed.String())
+		}
+	}
 }
