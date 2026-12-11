@@ -57,10 +57,6 @@ func repositoryScanValidationExecution(scan *corev1alpha1.RepositoryScan) *corev
 	}
 }
 
-func validatedFindingPoCCommand(scan *corev1alpha1.RepositoryScan, finding *store.Finding) (harness, command, controlCommand string, expectedExitCode int, problem string, ok bool) {
-	return validatedFindingPoCCommandWithCatalog(scan, finding, nil)
-}
-
 func validatedFindingPoCCommandWithCatalog(scan *corev1alpha1.RepositoryScan, finding *store.Finding, catalog *security.VerificationProfileCatalog) (harness, command, controlCommand string, expectedExitCode int, problem string, ok bool) {
 	if finding == nil || strings.TrimSpace(finding.ValidationJSON) == "" {
 		return "", "", "", 0, "", false
@@ -119,10 +115,6 @@ func pocExecutionPolicyDigestWithCatalog(scan *corev1alpha1.RepositoryScan, cata
 		return ""
 	}
 	return pocExecutionPolicyDigestForSubPathWithCatalog(scan, scan.Spec.SubPath, catalog)
-}
-
-func pocExecutionPolicyDigestForSubPath(scan *corev1alpha1.RepositoryScan, subPath string) string {
-	return pocExecutionPolicyDigestForSubPathWithCatalog(scan, subPath, nil)
 }
 
 func pocExecutionPolicyDigestForSubPathWithCatalog(scan *corev1alpha1.RepositoryScan, subPath string, catalog *security.VerificationProfileCatalog) string {

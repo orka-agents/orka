@@ -5864,66 +5864,7 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	previousValidationJSON := finding.ValidationJSON
 
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
-		validationProblem := validationTaskBindingProblem(task, finding)
-		policy, policyErr := security.LoadScannerPolicy(ctx, r.Client, scan.Namespace, scan.Spec)
-		if policyErr != nil {
-			return policyErr
-		}
-		var artifact *security.ValidationArtifact
-		if validationProblem == "" {
-			result, resultProblem, err := r.loadAgentTaskResult(ctx, task)
-			if err != nil {
-				return err
-			}
-			validationProblem = resultProblem
-			if validationProblem == "" {
-				artifact, err = security.ParseValidationResult(result, security.ValidationResultExpectation{
-					Binding: security.AgentResultBinding{
-						RepositoryScan: scan.Name,
-						ScanID:         finding.ScanRunID,
-						PolicyDigest:   policy.Digest,
-					},
-					Finding: finding,
-				})
-				if err != nil {
-					validationProblem = err.Error()
-				}
-			}
-		}
-		var validationMetricStatus string
-		if validationProblem != "" {
-			if retried, retryErr := r.retryValidationTaskIfEligible(ctx, scan, task, finding); retryErr != nil {
-				return retryErr
-			} else if retried {
-				return nil
-			}
-			recordValidationError(finding, validationProblem)
-			validationMetricStatus = findingValidationStatusError
-		} else if artifact != nil {
-			pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
-			if pocErr != nil {
-				return pocErr
-			}
-			if pendingPoC {
-				return nil
-			}
-			if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
-				return err
-			}
-			validationMetricStatus = finding.ValidationStatus
-		}
-		if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
-			return err
-		}
-		persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
-		if err != nil {
-			return err
-		}
-		if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
-			metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
-			return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
-		}
-		return nil
+		return r.ingestSucceededValidationTask(ctx, scan, task, finding, canonical, previousValidationStatus, previousValidationJSON)
 	}
 	if retried, retryErr := r.retryValidationTaskIfEligible(ctx, scan, task, finding); retryErr != nil {
 		return retryErr
@@ -5940,6 +5881,75 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	}
 	if validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
 		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+	}
+	return nil
+}
+
+func (r *RepositoryScanReconciler) ingestSucceededValidationTask(
+	ctx context.Context,
+	scan *corev1alpha1.RepositoryScan,
+	task *corev1alpha1.Task,
+	finding, canonical *store.Finding,
+	previousValidationStatus, previousValidationJSON string,
+) error {
+	validationProblem := validationTaskBindingProblem(task, finding)
+	policy, policyErr := security.LoadScannerPolicy(ctx, r.Client, scan.Namespace, scan.Spec)
+	if policyErr != nil {
+		return policyErr
+	}
+	var artifact *security.ValidationArtifact
+	if validationProblem == "" {
+		result, resultProblem, err := r.loadAgentTaskResult(ctx, task)
+		if err != nil {
+			return err
+		}
+		validationProblem = resultProblem
+		if validationProblem == "" {
+			artifact, err = security.ParseValidationResult(result, security.ValidationResultExpectation{
+				Binding: security.AgentResultBinding{
+					RepositoryScan: scan.Name,
+					ScanID:         finding.ScanRunID,
+					PolicyDigest:   policy.Digest,
+				},
+				Finding: finding,
+			})
+			if err != nil {
+				validationProblem = err.Error()
+			}
+		}
+	}
+	var validationMetricStatus string
+	if validationProblem != "" {
+		if retried, retryErr := r.retryValidationTaskIfEligible(ctx, scan, task, finding); retryErr != nil {
+			return retryErr
+		} else if retried {
+			return nil
+		}
+		recordValidationError(finding, validationProblem)
+		validationMetricStatus = findingValidationStatusError
+	} else if artifact != nil {
+		pendingPoC, pocErr := r.reconcileValidationPoC(ctx, scan, task, finding, canonical, artifact)
+		if pocErr != nil {
+			return pocErr
+		}
+		if pendingPoC {
+			return nil
+		}
+		if err := applyValidationArtifactOutcome(finding, task.Name, artifact); err != nil {
+			return err
+		}
+		validationMetricStatus = finding.ValidationStatus
+	}
+	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
+		return err
+	}
+	persisted, err := r.SecurityStore.GetFinding(ctx, finding.Namespace, finding.ID)
+	if err != nil {
+		return err
+	}
+	if validationMetricStatus != "" && validationStatusChanged(previousValidationStatus, previousValidationJSON, persisted) {
+		metrics.RecordSecurityValidationOutcome(persisted.ValidationStatus)
+		return r.reflectOperationalNotesAfterValidation(ctx, scan, finding.ScanRunID)
 	}
 	return nil
 }
