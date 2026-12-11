@@ -20,6 +20,7 @@ import (
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskterminal"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -176,7 +177,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	preflightIdentity := store.ExternalEffectIdentity{
 		Kind: "publisher.preflight", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: preflightOperation,
 	}
-	preflight, err := runACPExternalEffect(ctx, d, fence, preflightIdentity, preflightRequest, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
+	preflight, err := runACPExternalEffectWithRetry(ctx, d, fence, preflightIdentity, preflightRequest, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, preflightRequest)
 	})
 	if err != nil {
@@ -427,6 +428,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			return acpPublicationResult{}, err
 		}
 	}
+	if code := publishCredentialRefusalCode(publishErr); code != "" && terminalReason != "" {
+		terminalReason = "publication write credential was refused with " + code + "; " + terminalReason
+	}
 	if publishErr != nil {
 		publishIdentity := store.ExternalEffectIdentity{Kind: publisherPublishOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: publishOperation}
 		if verification.Outcome == store.PublicationVerifiedExact || verification.Outcome == store.PublicationDeliveredSuperseded {
@@ -625,11 +629,29 @@ func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID 
 	return d.transitionDelivery(ctx, attemptID, fence, attempt.DeliveryState, target, "publication-terminal-error", status.Message)
 }
 
+func publishCredentialRefusalCode(err error) string {
+	var clientErr *publisherservice.ClientError
+	if errors.As(err, &clientErr) && workspacecredential.IsTerminalCode(clientErr.Response.Code) {
+		return clientErr.Response.Code
+	}
+	return ""
+}
+
+func credentialBlockedPublisherCode(code string) bool {
+	switch code {
+	case "credential_unavailable", "credential_broker_rejected":
+		return true
+	default:
+		return workspacecredential.IsTerminalCode(code)
+	}
+}
+
 func classifyPublisherDeliveryError(reason string, err error) error {
 	state := corev1alpha1.TaskDeliveryStateDeliveryConflict
 	outcome := corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
 	var clientErr *publisherservice.ClientError
-	if errors.As(err, &clientErr) && (clientErr.StatusCode == 401 || clientErr.StatusCode == 403 || strings.Contains(clientErr.Response.Code, "credential")) {
+	if errors.As(err, &clientErr) && !clientErr.Response.Retryable &&
+		(clientErr.StatusCode == 401 || clientErr.StatusCode == 403 || credentialBlockedPublisherCode(clientErr.Response.Code)) {
 		state = corev1alpha1.TaskDeliveryStateCredentialBlocked
 		outcome = corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	}
@@ -657,7 +679,7 @@ func (d *ACPDispatcher) refreshBranchClaimBaseline(
 		Request:       publisher.PreflightRequest{Target: target, Claim: publisherBranchClaim(probe)},
 	}
 	identity := store.ExternalEffectIdentity{Kind: "publisher.claim-refresh", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
-	response, err := runACPExternalEffect(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
+	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, request)
 	})
 	if err != nil {

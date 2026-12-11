@@ -19,6 +19,7 @@ import (
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -228,6 +229,28 @@ func TestQueueACPRuntimeTaskRejectsUnsafeRepositoryBeforePoolDemand(t *testing.T
 
 func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExist(t *testing.T) {
 	t.Parallel()
+	testQueueACPRuntimeTaskReportsInvalidWorkspaceCredential(t, "missing-read-credential", "99999999-9999-9999-9999-999999999999",
+		&corev1alpha1.WorkspaceCredentialReference{Name: "does-not-exist"}, nil, "does-not-exist")
+}
+
+func TestQueueACPRuntimeTaskReportsInvalidWorkspaceForTheReservedBindingKey(t *testing.T) {
+	t.Parallel()
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "bound-credential", UID: types.UID("bound-credential-uid")},
+		Data:       map[string][]byte{"token": []byte("token-value"), workspacecredential.AuthorityBindingKey: []byte(strings.Repeat("a", 64))},
+	}
+	testQueueACPRuntimeTaskReportsInvalidWorkspaceCredential(t, "reserved-credential-key", "98989898-1111-2222-3333-444444444444",
+		&corev1alpha1.WorkspaceCredentialReference{Name: "bound-credential", Key: workspacecredential.AuthorityBindingKey}, secret, "reserved")
+}
+
+func testQueueACPRuntimeTaskReportsInvalidWorkspaceCredential(
+	t *testing.T,
+	name, uid string,
+	reference *corev1alpha1.WorkspaceCredentialReference,
+	secret *corev1.Secret,
+	wantMessage string,
+) {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -236,12 +259,12 @@ func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExis
 		t.Fatal(err)
 	}
 	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "missing-read-credential", UID: types.UID("99999999-9999-9999-9999-999999999999"), Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: types.UID(uid), Generation: 1},
 		Spec: corev1alpha1.TaskSpec{
 			Type: corev1alpha1.TaskTypeAgent, Prompt: "inspect",
 			Workspace: &corev1alpha1.WorkspaceConfig{
 				Intent: corev1alpha1.WorkspaceIntentRead, GitRepo: "https://github.com/orka-agents/orka.git",
-				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "does-not-exist"},
+				ReadCredentialRef: reference,
 			},
 		},
 	}
@@ -252,7 +275,11 @@ func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExis
 			ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 		}},
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task).Build()
+	builder := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task)
+	if secret != nil {
+		builder = builder.WithObjects(secret)
+	}
+	kubeClient := builder.Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +317,7 @@ func TestQueueACPRuntimeTaskReportsInvalidWorkspaceWhenReadCredentialDoesNotExis
 		failed.Status.Delivery.Outcome != corev1alpha1.TaskDeliveryOutcomeNotRequested {
 		t.Fatalf("missing credential status: %#v", failed.Status)
 	}
-	if !strings.Contains(failed.Status.Message, "freeze ACP credential bindings") || !strings.Contains(failed.Status.Message, "does-not-exist") {
+	if !strings.Contains(failed.Status.Message, "freeze ACP credential bindings") || !strings.Contains(failed.Status.Message, wantMessage) {
 		t.Fatalf("missing credential message = %q", failed.Status.Message)
 	}
 	if reason, _ := repairbudget.ClassifyPreStartFailure(failed.Status); failed.Status.AgentExecutionBinding == nil || reason != repairbudget.PreStartFailureReason {

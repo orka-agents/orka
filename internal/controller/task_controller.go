@@ -131,6 +131,7 @@ type TaskReconciler struct {
 	DurableControlStore                   store.DurableControlStore
 	AgentExecutionSnapshots               store.AgentExecutionSnapshotStore
 	RepositoryValidationBindings          tools.RepositoryValidationBindingStore
+	WorkspaceCredentialFingerprintKey     []byte
 	MCPRegistry                           *tools.Registry
 	ACPArtifactRetirer                    artifactcap.IdentityRetirer
 	ACPPublicationReclaimer               ACPPublicationReclaimer

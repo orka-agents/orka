@@ -141,9 +141,58 @@ The four credential references are distinct roles: `readCredentialRef` is source
 `publicationReadCredentialRef` is target preflight and verification only,
 `publicationCredentialRef` is target-write only, and `forgeCredentialRef` is
 pull-request reconciliation only. All four are same-namespace Secret references. The
-controller freezes each selected Secret version for the attempt, and the credential broker
+controller freezes each selected Secret's identity for the attempt, as described in
+[Rotating workspace credentials](#rotating-workspace-credentials), and the credential broker
 releases it only to the Workspace/Publisher for the exact operation. None enters the coding
 agent's process tree or Task status.
+
+#### Rotating workspace credentials
+
+When an attempt is queued, the controller records each credential Secret's UID and a keyed,
+non-reversible fingerprint of its value. Before the prompt starts, and again at every
+credential release, it reads the Secret and accepts it only if the UID is unchanged and:
+
+- the value is unchanged and so is any authority recorded when the attempt was queued, so
+  re-applying a Secret with the same value and the same `orka.ai/credential-authority`
+  annotation passes whatever its `resourceVersion`; or
+- for a bearer token (any role except `commitSigningCredentialRef`), the Secret carried a
+  verified authority when the attempt was queued, the authority is unchanged, and the new value
+  is bound to it.
+
+A writer that rotates tokens within one authority, such as a GitHub App installation-token
+minter, marks the Secret in the same update that writes the token:
+
+- annotation `orka.ai/credential-authority`: `sha256:` followed by the hex SHA-256 of the
+  writer's own non-secret description of the authority, such as the issuer, App ID,
+  installation ID, repositories and permissions;
+- data key `orka-credential-binding`: the lowercase hex HMAC-SHA256, keyed by the token with
+  surrounding whitespace removed, of `<Secret UID>\n<token data key>\n<annotation value>`.
+
+A Secret holds one `orka-credential-binding`, so it can rotate under an authority for one data
+key only. The annotation is the writer's own claim: Orka cannot check it against what the token
+can actually do, so write access to the Secret is the trust boundary. The fingerprint key is
+derived from the controller's snapshot key; replacing that key fails attempts queued before the
+change unless the authority binding applies.
+
+A credential reference to the reserved `orka-credential-binding` key is rejected when the Task
+is queued, with reason `InvalidWorkspace`. Any other change fails closed. Before the prompt
+starts the Task fails with reason `CredentialBlocked`. During
+publication preflight, preparation or branch-claim refresh the delivery outcome is
+`CredentialBlocked`. If the write credential is refused for the push itself, Orka still verifies
+the remote branch, because a retried push may already have landed: a published commit is
+reported as delivered, and otherwise the outcome is the one verification establishes, usually
+`DeliveryConflict` or `PublicationOutcomeUnknown`, with the refusal code in the delivery
+message. The message names the cause:
+
+| Code | Cause |
+| --- | --- |
+| `credential_secret_missing` | The Secret or its key was deleted or emptied. |
+| `credential_secret_replaced` | The Secret was deleted and re-created. |
+| `credential_authority_changed` | The `orka.ai/credential-authority` annotation changed or was removed. |
+| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority. |
+
+A failed Secret read returns the retryable `credential_broker_unavailable`. Attempts queued
+before this check keep requiring the exact `resourceVersion`.
 
 `prTitle` and `prBody` apply only when `createPR: true`; supplying them alone does not
 request a pull request. Orka rejects secret-like titles and bodies before publication,
