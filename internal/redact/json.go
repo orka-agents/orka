@@ -492,14 +492,17 @@ func isUnchangedObjectKey(raw []byte, value string, redactText func(string) stri
 }
 
 func jsonKeyRedactsValue(decodedKey string, keyChanged bool, value []byte, redactText func(string) string) bool {
+	if isJSONEmptyOrNull(value) {
+		return false
+	}
 	if isJSONNonSecretKey(decodedKey, value) {
 		return false
 	}
 	if isJSONSensitiveHeaderKey(decodedKey) {
-		return !isJSONEmptyOrNull(value)
+		return true
 	}
 	if isJSONIncompleteHeaderPrefixKey(decodedKey, value) {
-		return !isJSONEmptyOrNull(value) && isJSONScalarValue(value)
+		return isJSONScalarValue(value)
 	}
 	if isJSONURLOrHeaderKey(decodedKey) {
 		return false

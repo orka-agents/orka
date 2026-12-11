@@ -1214,6 +1214,7 @@ func TestSensitiveTextNestedJSONAndAzureKeys(t *testing.T) {
 		`{"SharedAccessSignature":"sas-secret","azure_account_key":"ak-secret"}`:                      `{"SharedAccessSignature":"[REDACTED]","azure_account_key":"[REDACTED]"}`,
 		`{"embedded":"{\"AccountKey\":\"nested-account-secret\"}"}`:                                   `{"embedded":"{\"AccountKey\":\"[REDACTED]\"}"}`,
 		`{"AccountKey":"","SharedAccessKey":null}`:                                                    `{"AccountKey":"","SharedAccessKey":null}`,
+		`{"password":null,"api_key":"","token":null,"secret":"opaque-secret"}`:                        `{"password":null,"api_key":"","token":null,"secret":"[REDACTED]"}`,
 		`{"tokenUsage":null,"tokenStats":null,"maxTokens":null,"passphrase":"violet-meadow"}`:         `{"tokenUsage":null,"tokenStats":null,"maxTokens":null,"passphrase":"[REDACTED]"}`,
 		`passphrase=violet-meadow`:                                                                    `passphrase=[REDACTED]`,
 		`passphrase is correct horse battery`:                                                         `passphrase is [REDACTED]`,
