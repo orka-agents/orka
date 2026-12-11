@@ -579,6 +579,31 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 			nonExactMask[idx] = true
 		}
 	}
+	exactLeafMask, exactKeyMask, exactNumMask := markExactSplitTokens(tokens, exactValues)
+	if len(exactLeafMask) > 0 {
+		if mask == nil {
+			mask = make(map[int]bool, len(exactLeafMask))
+		}
+		for idx := range exactLeafMask {
+			mask[idx] = true
+		}
+	}
+	if len(exactKeyMask) > 0 {
+		if splitKeyMask == nil {
+			splitKeyMask = make(map[int]bool, len(exactKeyMask))
+		}
+		for idx := range exactKeyMask {
+			splitKeyMask[idx] = true
+		}
+	}
+	if len(exactNumMask) > 0 {
+		if splitNumMask == nil {
+			splitNumMask = make(map[int]bool, len(exactNumMask))
+		}
+		for idx := range exactNumMask {
+			splitNumMask[idx] = true
+		}
+	}
 	keyClean := areObjectKeysClean(tokens, redactText)
 	if len(leaves) < 2 {
 		return leaves, nil, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
@@ -2251,6 +2276,69 @@ func markArrayGroupSplitMatches(leaves, redactedLeaves []string, start, end int,
 		mask[start+i] = true
 	}
 	return mask
+}
+
+func markExactSplitTokens(tokens []jsonStringToken, exactValues []string) (map[int]bool, map[int]bool, map[int]bool) {
+	if len(exactValues) == 0 || len(tokens) < 2 {
+		return nil, nil, nil
+	}
+	var b strings.Builder
+	for _, tok := range tokens {
+		b.WriteString(tok.text)
+	}
+	concat := b.String()
+	var offsets [][2]int
+	var leafMask, keyMask, numMask map[int]bool
+	for _, secret := range exactValues {
+		if secret == "" {
+			continue
+		}
+		searchFrom := 0
+		for searchFrom < len(concat) {
+			idx := strings.Index(concat[searchFrom:], secret)
+			if idx < 0 {
+				break
+			}
+			if offsets == nil {
+				offsets = make([][2]int, len(tokens))
+				cursor := 0
+				for i, tok := range tokens {
+					offsets[i] = [2]int{cursor, cursor + len(tok.text)}
+					cursor += len(tok.text)
+				}
+			}
+			start := searchFrom + idx
+			end := start + len(secret)
+			firstTok := sort.Search(len(offsets), func(i int) bool {
+				return offsets[i][1] > start
+			})
+			if firstTok+1 < len(offsets) && offsets[firstTok+1][0] < end {
+				for i := firstTok; i < len(offsets) && offsets[i][0] < end; i++ {
+					if tokens[i].text == "" {
+						continue
+					}
+					if tokens[i].leafIdx >= 0 {
+						if leafMask == nil {
+							leafMask = make(map[int]bool)
+						}
+						leafMask[tokens[i].leafIdx] = true
+					} else if tokens[i].keyIdx >= 0 {
+						if keyMask == nil {
+							keyMask = make(map[int]bool)
+						}
+						keyMask[tokens[i].keyIdx] = true
+					} else if tokens[i].numIdx >= 0 {
+						if numMask == nil {
+							numMask = make(map[int]bool)
+						}
+						numMask[tokens[i].numIdx] = true
+					}
+				}
+			}
+			searchFrom = start + 1
+		}
+	}
+	return leafMask, keyMask, numMask
 }
 
 func markExactSplitLeaves(leaves, exactValues []string) map[int]bool {

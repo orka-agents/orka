@@ -1155,4 +1155,22 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 	if redactCalls > 2 {
 		t.Fatalf("JSONDocumentWithExactValues(manyNums) invoked redactText %d times, want <= 2", redactCalls)
 	}
+	splitNums := `[1234567890,1234567890,99]`
+	gotSplitNums, okSplitNums := JSONDocumentWithExactValues(splitNums, countingRedactor, []string{numericSecret})
+	wantSplitNums := `["[REDACTED]","[REDACTED]",99]`
+	if !okSplitNums || !json.Valid([]byte(gotSplitNums)) || gotSplitNums != wantSplitNums {
+		t.Fatalf("JSONDocumentWithExactValues(splitNums) = %s, %t, want %s", gotSplitNums, okSplitNums, wantSplitNums)
+	}
+	splitMixed := `["1234567890",1234567890,"ok"]`
+	gotSplitMixed, okSplitMixed := JSONDocumentWithExactValues(splitMixed, countingRedactor, []string{numericSecret})
+	wantSplitMixed := `["[REDACTED]","[REDACTED]","ok"]`
+	if !okSplitMixed || !json.Valid([]byte(gotSplitMixed)) || gotSplitMixed != wantSplitMixed {
+		t.Fatalf("JSONDocumentWithExactValues(splitMixed) = %s, %t, want %s", gotSplitMixed, okSplitMixed, wantSplitMixed)
+	}
+	splitKeyNum := `{"1234567890":1234567890,"keep":1}`
+	gotSplitKeyNum, okSplitKeyNum := JSONDocumentWithExactValues(splitKeyNum, countingRedactor, []string{numericSecret})
+	wantSplitKeyNum := `{"[REDACTED]":"[REDACTED]","keep":1}`
+	if !okSplitKeyNum || !json.Valid([]byte(gotSplitKeyNum)) || gotSplitKeyNum != wantSplitKeyNum {
+		t.Fatalf("JSONDocumentWithExactValues(splitKeyNum) = %s, %t, want %s", gotSplitKeyNum, okSplitKeyNum, wantSplitKeyNum)
+	}
 }
