@@ -102,31 +102,35 @@ const (
 )
 
 type ACPDispatcher struct {
-	Identity                 agentidentity.Config
-	Client                   client.Client
-	APIReader                client.Reader
-	Store                    store.DurableControlStore
-	ResultStore              store.ResultStore
-	EventStore               store.ExecutionEventStore
-	Snapshots                store.AgentExecutionSnapshotStore
-	Epochs                   *ControllerEpochManager
-	Sessions                 *ACPSessionContinuity
-	Publisher                *publisherservice.Client
-	ArtifactCapabilitySecret []byte
-	ArtifactReservations     artifactcap.CapabilityReservationRecorder
-	MCPRegistry              *tools.Registry
-	PromptLeases             *ACPMCPPromptLeaseRegistry
-	Interval                 time.Duration
-	MaxConcurrent            int
-	IdlePoolTTL              time.Duration
-	ReservationTTL           time.Duration
-	RateLimitRetryInterval   time.Duration
-	AdmissionGate            *ACPAdmissionGate
-	ACPRuntimeImages         ACPRuntimeImages
-	LiveEvents               *liveevents.Broker
-	SubstrateRouter          *RuntimePoolSubstrateRouter
-	Informers                cache.Informers
-	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
+	Identity                          agentidentity.Config
+	Client                            client.Client
+	APIReader                         client.Reader
+	Store                             store.DurableControlStore
+	ResultStore                       store.ResultStore
+	EventStore                        store.ExecutionEventStore
+	Snapshots                         store.AgentExecutionSnapshotStore
+	Epochs                            *ControllerEpochManager
+	Sessions                          *ACPSessionContinuity
+	Publisher                         *publisherservice.Client
+	ArtifactCapabilitySecret          []byte
+	ArtifactReservations              artifactcap.CapabilityReservationRecorder
+	RepositoryValidationBindings      tools.RepositoryValidationBindingStore
+	RepairValidationPollInterval      time.Duration
+	RepairValidationWaitTimeout       time.Duration
+	RepairValidationCapabilityRefresh time.Duration
+	MCPRegistry                       *tools.Registry
+	PromptLeases                      *ACPMCPPromptLeaseRegistry
+	Interval                          time.Duration
+	MaxConcurrent                     int
+	IdlePoolTTL                       time.Duration
+	ReservationTTL                    time.Duration
+	RateLimitRetryInterval            time.Duration
+	AdmissionGate                     *ACPAdmissionGate
+	ACPRuntimeImages                  ACPRuntimeImages
+	LiveEvents                        *liveevents.Broker
+	SubstrateRouter                   *RuntimePoolSubstrateRouter
+	Informers                         cache.Informers
+	runtimeContextFactory             func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
 	ACPProviderProxyEntraIdentity string
 
@@ -2378,7 +2382,13 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		}
 		return d.failTaskForDelivery(ctx, task, deliveryStatus, deliveryStatus.Message)
 	case harnessv2.WorkspaceDeltaPrepared:
-		publicationResult, publicationErr := d.publishWorkspaceDelta(runtimeCtx, task, attemptID, fence, baseline, delta.Delta, sessionExecution)
+		var publicationResult acpPublicationResult
+		gateStatus, publicationErr := d.gateRepositoryMonitorRepairPublication(runtimeCtx, task, attemptID, fence, delta.Delta)
+		if publicationErr != nil {
+			publicationResult.Status = gateStatus
+		} else {
+			publicationResult, publicationErr = d.publishWorkspaceDelta(runtimeCtx, task, attemptID, fence, baseline, delta.Delta, sessionExecution)
+		}
 		turnTimings.mark(acpTurnStepPublication)
 		publicationID = publicationResult.PublicationID
 		deliveryStatus = publicationResult.Status

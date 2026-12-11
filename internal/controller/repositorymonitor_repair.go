@@ -104,10 +104,7 @@ func (r *RepositoryMonitorReconciler) syncRepositoryMonitorRepairValidationAttem
 	if err != nil {
 		return repositoryMonitorRepairValidationRetryState{}, err
 	}
-	maxValidationRetries := 2
-	if monitor.Spec.Repair.MaxValidationRetries != nil {
-		maxValidationRetries = int(*monitor.Spec.Repair.MaxValidationRetries)
-	}
+	maxValidationRetries := repositoryMonitorMaxValidationRetries(monitor)
 	exhausted := repositoryMonitorValidationRetryableAfterRepair(record.ValidationStatus) && attempts > maxValidationRetries
 	desiredError := ""
 	if exhausted {
@@ -173,7 +170,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationAttemptCo
 			attempts++
 		}
 		if next == "" {
-			return attempts, nil
+			prePush, err := r.repositoryMonitorRepairJobPrePushValidationFailures(ctx, monitor, job)
+			if err != nil {
+				return 0, err
+			}
+			return attempts + prePush, nil
 		}
 		cursor = next
 	}
@@ -187,10 +188,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationRetryStat
 	if err != nil || job == nil {
 		return repositoryMonitorRepairValidationRetryState{}, err
 	}
-	maxValidationRetries := 2
-	if monitor.Spec.Repair.MaxValidationRetries != nil {
-		maxValidationRetries = int(*monitor.Spec.Repair.MaxValidationRetries)
-	}
+	maxValidationRetries := repositoryMonitorMaxValidationRetries(monitor)
 	exhausted := job.LastError == repositoryMonitorValidationRetryExhaustedReason && job.ValidationAttempts > maxValidationRetries
 	return repositoryMonitorRepairValidationRetryState{associated: true, exhausted: exhausted}, nil
 }
@@ -1783,6 +1781,20 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if err != nil {
 			return ingested, err
 		}
+		if pushMutation != nil && (!found || (task.Status.Phase.IsTerminal() && !repositoryMonitorRepairTaskIsOriginal(pushMutation, &task))) {
+			var previous *corev1alpha1.Task
+			if found {
+				previous = &task
+			}
+			resumed, err := r.resumeRepositoryMonitorRepairValidationRetry(ctx, monitor, &job, previous, pushMutation)
+			if err != nil {
+				return ingested, err
+			}
+			if resumed {
+				ingested = true
+				continue
+			}
+		}
 		lost := false
 		switch {
 		case !found:
@@ -1858,6 +1870,21 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		} else {
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
+			switch repositoryMonitorRepairValidationDeliveryReason(&task) {
+			case repositoryMonitorRepairValidationFailedDeliveryReason:
+				retried, retryErr := r.retryRepositoryMonitorRepairAfterValidation(ctx, monitor, &job, &task)
+				if retryErr != nil {
+					return ingested, retryErr
+				}
+				if retried {
+					ingested = true
+					continue
+				}
+				job.LastError = repositoryMonitorRepairValidationFailedError
+			case repositoryMonitorRepairValidationUnavailableDeliveryReason:
+				job.ValidationAttempts = repositoryMonitorRepairTaskPriorValidationFailures(&task)
+				job.LastError = repositoryMonitorRepairValidationUnavailableError
+			}
 		}
 		if reason := repositoryMonitorWorkspacePathRejectionReason(&task); reason != "" {
 			job.Phase = repositoryMonitorRepairPhaseFailed

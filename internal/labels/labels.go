@@ -118,6 +118,13 @@ const (
 const AnnotationRepositoryValidationCommandDigest = "orka.ai/repository-validation-command-digest"
 
 const (
+	AnnotationRepositoryValidationKind        = "orka.ai/repository-validation-kind"
+	AnnotationRepositoryValidationPatchDigest = "orka.ai/repository-validation-patch-digest"
+	AnnotationRepairValidationAttempt         = "orka.ai/repair-validation-attempt"
+	AnnotationRepairValidationOriginalTask    = "orka.ai/repair-validation-original-task"
+)
+
+const (
 	LabelContinuationOf                 = "orka.ai/continuation-of"
 	AnnotationContinuationOfName        = "orka.ai/continuation-of-name"
 	AnnotationContinuationOfUID         = "orka.ai/continuation-of-uid"

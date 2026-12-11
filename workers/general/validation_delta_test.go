@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/orka-agents/orka/internal/artifactcap"
+	"github.com/orka-agents/orka/internal/workerenv"
 	"github.com/orka-agents/orka/internal/workspacedelta"
 )
 
@@ -164,5 +166,65 @@ func TestRefreshWorkspaceGitIndexUsesLiteralPathspecs(t *testing.T) {
 	found := slices.Contains(strings.Split(listed, "\x00"), quotedName)
 	if !found {
 		t.Fatalf("expected literal quoted path %q in git index, got %q", quotedName, listed)
+	}
+}
+
+func TestApplyWorkspaceDeltaInitRejectsSymlinkChainEscape(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "x", "y", "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "x", "y", "secret.txt"), []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := workspacedelta.CaptureContext(ctx, src, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("x/y/a/../secret.txt", filepath.Join(src, "b")); err != nil {
+		t.Fatal(err)
+	}
+	built, err := workspacedelta.BuildWithLimitsContext(
+		ctx, before, src, workspacedelta.IntentWrite, workspacedelta.BuildLimits{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(built.Artifact)))
+		w.Header().Set(artifactcap.ObjectDigestHeader, built.ArtifactDigest)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(built.Artifact)
+	}))
+	defer server.Close()
+	capFile := filepath.Join(t.TempDir(), "cap")
+	if err := os.WriteFile(capFile, []byte("cap-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(applyDeltaArtifactAPIURLEnv, server.URL)
+	t.Setenv(applyDeltaObjectDigestEnv, built.ArtifactDigest)
+	t.Setenv(applyDeltaRequestDigestEnv, "sha256:"+strings.Repeat("a", 64))
+	t.Setenv(applyDeltaContentLengthEnv, strconv.Itoa(len(built.Artifact)))
+	t.Setenv(applyDeltaCapabilityFileEnv, capFile)
+	t.Setenv(applyDeltaRelativeRootEnv, "")
+
+	parent := t.TempDir()
+	if err := os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(parent, "checkout")
+	if err := os.MkdirAll(filepath.Join(dst, "x", "y"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../..", filepath.Join(dst, "x", "y", "a")); err != nil {
+		t.Fatal(err)
+	}
+	err = applyWorkspaceDeltaInit(ctx, []string{dst})
+	if !errors.Is(err, errValidationDeltaUnavailable) || !errors.Is(err, workspacedelta.ErrUnsafeSymlink) {
+		t.Fatalf("applyWorkspaceDeltaInit(symlink chain) error = %v, want an unavailable unsafe-symlink rejection", err)
+	}
+	if generalWorkerExitCode(err) != workerenv.RepositoryValidationUnavailableExitCode {
+		t.Fatalf("exit code = %d, want the validation-unavailable exit code", generalWorkerExitCode(err))
 	}
 }

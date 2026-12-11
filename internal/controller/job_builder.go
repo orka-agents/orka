@@ -610,6 +610,9 @@ func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, tas
 			return err
 		}
 	}
+	if isRepositoryMonitorRepairValidationTask(task) && strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaDigest]) == "" {
+		return fmt.Errorf("repair validation requires its workspace delta annotations")
+	}
 	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
 		return err
 	}

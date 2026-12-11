@@ -807,6 +807,9 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 		if waitingForJob {
 			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 		}
+		if err := r.retireRepositoryMonitorRepairValidationIdentity(ctx, task); err != nil {
+			return ctrl.Result{}, err
+		}
 
 		if task.Spec.SessionRef != nil {
 			if err := r.SessionManager.ReleaseLock(ctx, task); err != nil {
@@ -1815,6 +1818,17 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		return ctrl.Result{}, err
 	}
 	if !gateReady {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	deltaReady, err := repairValidationDeltaReadyForJob(latest, time.Now())
+	if err != nil {
+		log.Error(err, "failed to verify repair validation delta binding")
+		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			return r.failTask(ctx, task, err.Error())
+		}
+		return ctrl.Result{}, err
+	}
+	if !deltaReady {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	jobTask := task
