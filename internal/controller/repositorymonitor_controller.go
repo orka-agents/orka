@@ -162,8 +162,8 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
 	}
-	if err == nil && !state.suspended {
-		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+	if err == nil {
+		next, wakeErr := r.repositoryMonitorWakeupRequeue(ctx, monitor, state.suspended)
 		if wakeErr != nil {
 			return result, wakeErr
 		}
@@ -560,6 +560,13 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	if processedRun != nil {
 		if err := r.updateStatusAfterMonitorRun(ctx, monitor, processedRun); err != nil {
 			return ctrl.Result{}, err
+		}
+		dormant, err := store.MonitorRunIsDormantWakeup(ctx, r.Store, *processedRun, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if dormant {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
