@@ -183,10 +183,15 @@ func TestBuildReviewResultPromptExplainsCrossComponentScope(t *testing.T) {
 	investigation := store.ReviewSlice{ID: "slice_inv", Title: "Investigation: flow", Kind: SliceKindInvestigation, Summary: "Does input reach the sink?"}
 	manifest.ReferenceFiles = []ReviewContextReferenceFile{{Path: "a.go", Lines: 1, Relation: ReferenceRelationRepository}}
 	got = BuildReviewResultPrompt(scan, "initial", "", "", "", investigation, testResultBinding(), manifest, FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
-	for _, want := range []string{"INVESTIGATION SLICE", "Does input reach the sink?", "any of the 1 indexed repository"} {
+	for _, want := range []string{"INVESTIGATION SLICE", "Does input reach the sink?", "any of the 1 indexed repository", "tracing the full path through the repository"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("investigation prompt missing %q:\n%s", want, got)
 		}
+	}
+	manifest.ReferenceFiles = nil
+	got = BuildReviewResultPrompt(scan, "initial", "", "", "", investigation, testResultBinding(), manifest, FindingsV2Repository{RepoURL: scan.Spec.RepoURL, Branch: "main"})
+	if !strings.Contains(got, "Answer it directly from the included excerpts") || strings.Contains(got, "tracing the full path through the repository") {
+		t.Fatalf("excerpt-only investigation prompt should stay scoped to excerpts:\n%s", got)
 	}
 }
 

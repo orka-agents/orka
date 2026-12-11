@@ -44,14 +44,22 @@ Orka-specific exception: prompt/tool injection is security-relevant when untrust
 ` + finalInstruction)
 }
 
-func appendSliceScopePrompt(prompt *strings.Builder, slice store.ReviewSlice) {
+func appendSliceScopePrompt(prompt *strings.Builder, slice store.ReviewSlice, hasReferences bool) {
 	switch slice.Kind {
 	case SliceKindInvestigation:
 		prompt.WriteString("\nINVESTIGATION SLICE:\nThis slice answers one cross-component security question from the threat model instead of reviewing one component:\n")
 		prompt.WriteString(strings.TrimSpace(slice.Summary))
-		prompt.WriteString("\nAnswer it by tracing the full path through the repository, including code outside the listed files. Report a finding only when the trace supports one; otherwise record the answer in scan.resolvedQuestions.\n")
+		if hasReferences {
+			prompt.WriteString("\nAnswer it by tracing the full path through the repository, including code outside the listed files. Report a finding only when the trace supports one; otherwise record the answer in scan.resolvedQuestions.\n")
+		} else {
+			prompt.WriteString("\nAnswer it directly from the included excerpts. Report a finding only when the excerpts support one; otherwise record the answer in scan.resolvedQuestions.\n")
+		}
 	case SliceKindBaseline:
-		prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nOther slices review the repository one component at a time. Audit it independently: map its trust boundaries, then look for both self-contained vulnerabilities in the owned files and cross-component vulnerabilities whose attacker-controlled source, failing control, and sensitive operation sit in different components, where a component-by-component review is least likely to see them. The listed files are starting points only.\n")
+		if hasReferences {
+			prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nOther slices review the repository one component at a time. Audit it independently: map its trust boundaries, then look for both self-contained vulnerabilities in the owned files and cross-component vulnerabilities whose attacker-controlled source, failing control, and sensitive operation sit in different components, where a component-by-component review is least likely to see them. The listed files are starting points only.\n")
+		} else {
+			prompt.WriteString("\nINDEPENDENT AUDIT SLICE:\nAudit the included excerpts independently: map their trust boundaries and look for concrete vulnerabilities and missing security controls directly in the owned files.\n")
+		}
 		prompt.WriteString("Apply two complementary lenses across components:\n")
 		prompt.WriteString("1. Semantic guard / invariant consistency: identify security checks enforced consistently across sibling handlers or reconcilers (authentication, tenant/namespace scoping, ownership, path containment, credential isolation) and flag any sibling path that omits or weakens that check.\n")
 		prompt.WriteString("2. Coupled state-desync: trace every mutation path where CRD status, database rows, and external/Kubernetes resources must stay consistent, and flag desynchronization windows that bypass authorization, fencing, or cleanup.\n")

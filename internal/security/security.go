@@ -815,7 +815,7 @@ func BuildReviewResultPrompt(
 	prompt.WriteString("Give each evidence entry a role when it applies: entrypoint, source, propagation, root_control, sink, or context.\n")
 	prompt.WriteString("Quote fields are optional; use them only when you can copy the cited file text exactly.\n")
 	prompt.WriteString("Record coverage in the result under findings.scan (never at the top level or directly under findings): set findings.scan.reviewedFiles to the repository files you actually read, and optionally set findings.scan.resolvedQuestions to security questions you checked and ruled out (each as {\"question\":\"...\",\"resolution\":\"...\"}) or findings.scan.limitations to what you could not check.\n")
-	appendSliceScopePrompt(&prompt, slice)
+	appendSliceScopePrompt(&prompt, slice, len(manifest.ReferenceFiles) > 0)
 	prompt.WriteString("\n")
 	prompt.WriteString(ScannerFindingQualityPolicy())
 	prompt.WriteString("\n")

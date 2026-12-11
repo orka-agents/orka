@@ -1659,17 +1659,18 @@ var (
 		`(?i)\bwait\s+(?:for|until)\b|` +
 			`\b(?:do\s+not|don't|dont|never)\s+(?:return|reply|respond|stop|finish|exit)\s+(?:until|before)\b|` +
 			`\breport\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)\b|` +
-			`\btell\s+me\s+(?:the\s+results?|the\s+output|whether|if)\b`,
+			`\b(?:tell\s+me|let\s+me\s+know|notify\s+me)\s+(?:the\s+results?|the\s+output|whether|if|when)\b|` +
+			`\b(?:and|then)\s+summarize\s+(?:the\s+)?(?:results?|output|findings?)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
-			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?)))?(?:\s+to\s+(?:finish|complete|succeed|pass|end))?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
 	noWaitAnyNegatedWaitPattern = regexp.MustCompile(
 		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|never)\s+wait\s+(?:for|until)\b|\bwithout\s+waiting\s+(?:for|until)\b`,
 	)
 	noWaitNegatedReportPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)|tell(?:ing)?\s+me\s+(?:the\s+results?|the\s+output|whether|if))\b`,
+		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+results?|the\s+output|whether|if|when)|summariz(?:e|ing)\s+(?:the\s+)?(?:results?|output|findings?))\b`,
 	)
 	noWaitLaunchVerbPattern = regexp.MustCompile(
 		`(?i)\b(?:start|launch|kick\s+off|run|create)\b`,
@@ -1685,6 +1686,12 @@ var (
 	)
 	noWaitMarkerNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:not|never|no|without|avoid)\s+(?:(?:as|like)\s+)?(?:a\s+|an\s+|the\s+)?$`,
+	)
+	noWaitCoordinatedOrTailPattern = regexp.MustCompile(
+		`(?i)\bor\s+$`,
+	)
+	noWaitClauseResetPattern = regexp.MustCompile(
+		`(?i)\b(?:but|however|instead|rather)\b`,
 	)
 )
 
@@ -1720,15 +1727,16 @@ func scanNoWaitQuotedText(text string) (forNoWait, forWait string) {
 			waitBuf.WriteByte(' ')
 			return
 		}
-		waitBuf.WriteByte(' ')
-		waitBuf.WriteString(inner)
-		waitBuf.WriteByte(' ')
 		if noWaitSingleTaskNounPattern.MatchString(strings.TrimSpace(inner)) {
 			noWaitBuf.WriteByte(' ')
 			noWaitBuf.WriteString(inner)
 			noWaitBuf.WriteByte(' ')
+			waitBuf.WriteByte(' ')
+			waitBuf.WriteString(inner)
+			waitBuf.WriteByte(' ')
 		} else {
 			noWaitBuf.WriteByte(' ')
+			waitBuf.WriteByte(' ')
 		}
 	}
 
@@ -1812,17 +1820,37 @@ func isNoWaitWordByte(c byte) bool {
 }
 
 func hasAffirmativeBackgroundLaunch(text string) bool {
-	for start := 0; start < len(text); {
-		end := len(text)
-		if rel := strings.IndexAny(text[start:], ".!?;"); rel >= 0 {
+	normalized := collapseNoWaitWhitespace(text)
+	for start := 0; start < len(normalized); {
+		end := len(normalized)
+		if rel := strings.IndexAny(normalized[start:], ".!?;"); rel >= 0 {
 			end = start + rel
 		}
-		if sentenceHasAffirmativeBackgroundLaunch(text[start:end]) {
+		if sentenceHasAffirmativeBackgroundLaunch(normalized[start:end]) {
 			return true
 		}
 		start = end + 1
 	}
 	return false
+}
+
+func collapseNoWaitWhitespace(text string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	prevSpace := false
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			if !prevSpace {
+				out.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		out.WriteByte(ch)
+		prevSpace = false
+	}
+	return out.String()
 }
 
 func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
@@ -1834,17 +1862,24 @@ func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
 	if len(verbs) == 0 {
 		return false
 	}
+	verbNegated := make([]bool, len(verbs))
+	for i, verb := range verbs {
+		verbPrefix := sentence[max(0, verb[0]-24):verb[0]]
+		if noWaitNegationTailPattern.MatchString(verbPrefix) {
+			verbNegated[i] = true
+			continue
+		}
+		if i > 0 && verbNegated[i-1] && noWaitCoordinatedOrTailPattern.MatchString(verbPrefix) &&
+			!noWaitClauseResetPattern.MatchString(sentence[verbs[i-1][1]:verb[0]]) {
+			verbNegated[i] = true
+		}
+	}
 	verbIdx := -1
 	for _, marker := range markers {
 		for verbIdx+1 < len(verbs) && verbs[verbIdx+1][1] <= marker[0] {
 			verbIdx++
 		}
-		if verbIdx < 0 {
-			continue
-		}
-		verbStart := verbs[verbIdx][0]
-		verbPrefix := sentence[max(0, verbStart-24):verbStart]
-		if noWaitNegationTailPattern.MatchString(verbPrefix) {
+		if verbIdx < 0 || verbNegated[verbIdx] {
 			continue
 		}
 		markerPrefix := sentence[max(0, marker[0]-32):marker[0]]
