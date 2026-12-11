@@ -69,7 +69,7 @@ A consolidation proposal names each memory it changes in `targets`, with the `ge
 }
 ```
 
-Applying a consolidation proposal changes its targets in one transaction, and only while every target is still at the generation the proposal names and is not deleted. If any target changed, the apply returns `409 Conflict` and changes nothing: the proposal was written against content nobody reviewed since. It stays `accepted`, so archive it. Applying one also requires `update` permission on every target memory, besides the usual permission to apply proposals and create memories; see [API authorization](../reference/api-authorization.md). Consolidation proposals are reviewed and applied only through `/api/v1`: the worker-facing internal routes check only the namespace, so they refuse to review or apply one with `403 Forbidden`.
+Applying a consolidation proposal changes its targets in one transaction, and only while every target is still at the generation the proposal names and is not deleted. If any target changed, the apply returns `409 Conflict` and changes nothing: the proposal was written against content nobody reviewed since. It stays `accepted`, so archive it. Applying one also requires `update` permission on every target memory, besides the usual permission to apply proposals and create memories; see [API authorization](../reference/api-authorization.md). Proposals are reviewed and applied only through `/api/v1`.
 
 A merge or supersede marks each target deleted and disabled, and sets its `supersededBy` to the new memory, so the replaced record and its provenance stay readable: list with `includeDeleted=true&includeDisabled=true`, since deleted memories are disabled too. A retire only disables its targets, which you can enable again. The apply response is the memory created, or for a retire the first target.
 
@@ -171,6 +171,8 @@ and [tool parameters](../reference/built-in-tools.md#memory-tools).
 | `search_transcript` | Search prior session transcripts and return compact snippets |
 
 `remember` and `propose_memory` intentionally submit proposals instead of mutating durable memory directly. This keeps shared memory reviewable and prevents live model output from silently changing future task context.
+
+A worker reads memories and submits proposals only as the verified worker of its own active Task. Each proposal records that Task and its Agent, whatever the request or the model names. A proposal from a worker cannot target existing memories or cite Sessions, and a worker cannot change, review or apply memories or proposals: that happens only through `/api/v1`.
 
 ### Memory context bounds
 

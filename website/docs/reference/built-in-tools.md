@@ -82,8 +82,8 @@ durable memory directly. See [Memory](../concepts/memory.md).
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `recall_memory` | Recall durable namespace-scoped memories | `query`, `tags`, `task_name`, `agent_name`, `source`, `limit`, `include_disabled` |
-| `remember` | Submit a durable memory proposal for review | `content` (required); `title`, `description`, `tags`, `agent_name` |
-| `propose_memory` | Submit a memory-adjacent governance proposal | `title` (required); `type`, `skill_name`, `description`, `content`, `patch`, `agent_name` |
+| `remember` | Submit a durable memory proposal for review | `content` (required); `title`, `description`, `tags` |
+| `propose_memory` | Submit a memory-adjacent governance proposal | `title` (required); `type`, `skill_name`, `description`, `content`, `patch` |
 | `search_transcript` | Search prior session transcripts | `query` (required); `session_name`, `exclude_session_name`, `roles`, `limit`, `max_snippet_length` |
 
 ## Coordination tools
