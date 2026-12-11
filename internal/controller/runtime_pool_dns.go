@@ -173,7 +173,10 @@ func runtimePoolClusterDNSEgressPolicy(cfg runtimePoolConfig) networkingv1.Netwo
 	}
 }
 
-const runtimePoolClusterDNSRemovalMessage = "waiting for the earlier DNS egress policy to be removed before starting runtime Pods"
+const (
+	runtimePoolClusterDNSRemovalMessage = "waiting for the earlier DNS egress policy to be removed before starting runtime Pods"
+	runtimePoolClusterDNSGrantMessage   = "waiting for DNS-isolated runtime Pods to stop before granting DNS egress"
+)
 
 func (r *RuntimePoolReconciler) clearRuntimePoolClusterDNSEgressPolicy(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig, removable bool) (bool, error) {
 	legacy := runtimePoolClusterDNSEgressPolicy(cfg)
@@ -197,12 +200,12 @@ func (r *RuntimePoolReconciler) clearRuntimePoolClusterDNSEgressPolicy(ctx conte
 	return !pending, nil
 }
 
-func (r *RuntimePoolReconciler) finishRuntimePoolClusterDNSRemovalWait(ctx context.Context, pool *corev1alpha1.RuntimePool, pods []corev1.Pod) (ctrl.Result, error) {
+func (r *RuntimePoolReconciler) finishRuntimePoolDNSWait(ctx context.Context, pool *corev1alpha1.RuntimePool, pods []corev1.Pod, message string) (ctrl.Result, error) {
 	status := r.baseRuntimePoolStatus(pool, countRuntimePoolPods(pods))
 	status.ActiveInstance = nil
 	status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting
 	status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
-	status.Message = runtimePoolClusterDNSRemovalMessage
+	status.Message = message
 	r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
 	return r.finishRuntimePoolStatus(ctx, pool, status, time.Second)
 }
@@ -224,6 +227,18 @@ func (r *RuntimePoolReconciler) deployedRuntimePoolHostAliases(ctx context.Conte
 		aliases = append(aliases, *alias.DeepCopy())
 	}
 	return aliases, true, nil
+}
+
+func (r *RuntimePoolReconciler) runtimePoolDeploymentUsesClusterDNS(ctx context.Context, cfg runtimePoolConfig) (bool, error) {
+	deployment := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: cfg.namespace, Name: cfg.baseName}, deployment); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return runtimePoolUsesClusterDNS(deployment.Spec.Template.Spec), nil
+}
+
+func (r *RuntimePoolReconciler) ensureRuntimePoolClusterDNSEgressPolicy(ctx context.Context, pool *corev1alpha1.RuntimePool, cfg runtimePoolConfig) error {
+	return r.applyRuntimePoolNetworkPolicy(ctx, pool, cfg, runtimePoolClusterDNSEgressPolicy(cfg))
 }
 
 func ValidateRuntimePoolEndpointURL(raw string) error {
@@ -269,6 +284,26 @@ func (r *RuntimePoolReconciler) runtimePoolRequestsForService(ctx context.Contex
 		}
 	}
 	return requests
+}
+
+func (r *RuntimePoolReconciler) runtimePoolHasLiveDNSIsolatedPods(ctx context.Context, cfg runtimePoolConfig) (bool, error) {
+	list := &corev1.PodList{}
+	if err := uncachedReader(r.APIReader, r.Client).List(ctx, list, client.InNamespace(cfg.namespace), client.MatchingLabels{runtimePoolKeyLabel: cfg.labels[runtimePoolKeyLabel]}); err != nil {
+		return false, err
+	}
+	return runtimePoolHasDNSIsolatedPods(list.Items), nil
+}
+
+func runtimePoolHasDNSIsolatedPods(pods []corev1.Pod) bool {
+	for i := range pods {
+		if pods[i].Status.Phase == corev1.PodSucceeded || pods[i].Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if pods[i].Spec.DNSPolicy == corev1.DNSNone {
+			return true
+		}
+	}
+	return false
 }
 
 func runtimePoolPodsAtTemplateRevision(pods []corev1.Pod, template corev1.PodTemplateSpec) bool {

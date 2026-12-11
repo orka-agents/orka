@@ -181,6 +181,9 @@ only for a short `--controller-url` or an operator-added egress route reached by
 and prefer FQDN-aware DNS filtering for the runtime namespace while it is on. Changing the
 setting in either direction rolls every RuntimePool through drain and replacement and
 retires running Pod-backed workspace runtimes; running sessions aren't stopped in place.
+Turning it on grants DNS egress only once no Pod from the earlier template is left.
+Turning it off still drains and stops a cluster-DNS runtime while an endpoint Service is
+unavailable; the pool then stays `Degraded` at zero replicas until the Service returns.
 
 ## The class admin role no longer grants every verb {#class-admin-role}
 

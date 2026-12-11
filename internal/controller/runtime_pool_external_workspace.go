@@ -165,10 +165,12 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			if err != nil && !runtimePoolServiceAddressUnavailable(err) {
 				return ctrl.Result{}, err
 			}
-			if err != nil {
+			switch {
+			case err != nil && runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec):
+				retire, retireMessage = true, "retiring the runtime whose name resolution settings changed"
+			case err != nil:
 				return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime Service addresses are unavailable: "+err.Error())
-			}
-			if !runtimePoolDNSIsolated(w.Spec.Workload.Runtime.Template.Spec, aliases) {
+			case !runtimePoolDNSIsolated(w.Spec.Workload.Runtime.Template.Spec, aliases):
 				retire, retireMessage = true, "retiring the runtime whose controller or provider proxy Service addresses changed"
 			}
 		}
@@ -192,8 +194,14 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	if err != nil {
 		return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "private runtime credentials are unavailable")
 	}
+	cfg.deferClusterDNSEgress = true
 	if err := r.ensureRuntimePoolAncillaryResources(ctx, pool, cfg); err != nil {
 		return ctrl.Result{}, err
+	}
+	if r.ClusterDNS && w.Spec.Workload != nil && w.Spec.Workload.Runtime != nil && runtimePoolUsesClusterDNS(w.Spec.Workload.Runtime.Template.Spec) {
+		if err := r.ensureRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if w.Spec.Workload == nil || (w.Status.Allocation != nil && w.Status.Allocation.State == workspacev1alpha1.AllocationStopped) {
 		if externalPublishedSuccessorAwaitsProvider(w) {
@@ -390,6 +398,20 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if !r.ClusterDNS {
+		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, true)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !cleared {
+			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting, runtimePoolClusterDNSRemovalMessage)
+		}
+	}
+	if r.ClusterDNS {
+		if err := r.ensureRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	if !nativeProcess && !r.ClusterDNS {
 		aliases, err := r.runtimePoolHostAliases(ctx, cfg)
 		if err != nil && !runtimePoolServiceAddressUnavailable(err) {
@@ -399,15 +421,6 @@ func (r *RuntimePoolReconciler) publishExternalWorkspaceWorkload(ctx context.Con
 			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleDegraded, "runtime Service addresses are unavailable: "+err.Error())
 		}
 		cfg.hostAliases = aliases
-	}
-	if !r.ClusterDNS {
-		cleared, err := r.clearRuntimePoolClusterDNSEgressPolicy(ctx, pool, cfg, true)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !cleared {
-			return r.externalPoolWorkspaceProgress(ctx, pool, w, corev1alpha1.RuntimePoolLifecycleStarting, runtimePoolClusterDNSRemovalMessage)
-		}
 	}
 	template := r.runtimePoolPodTemplate(pool, cfg, cfg.labels, auth.Name, provider.Name)
 	if nativeProcess {

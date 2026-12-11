@@ -18,6 +18,7 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -1012,5 +1013,260 @@ func TestRuntimePoolEndpointURLRefusesTrailingDot(t *testing.T) {
 		if err := ValidateRuntimePoolEndpointURL(raw); err != nil {
 			t.Fatalf("ValidateRuntimePoolEndpointURL(%q) = %v", raw, err)
 		}
+	}
+}
+
+func runtimePoolTestClusterDNSPolicyExists(t *testing.T, r *RuntimePoolReconciler, pool *corev1alpha1.RuntimePool) bool {
+	t.Helper()
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := runtimePoolClusterDNSEgressPolicy(cfg)
+	err = r.Get(context.Background(), client.ObjectKeyFromObject(&policy), &networkingv1.NetworkPolicy{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+func TestRuntimePoolDisablingClusterDNSWithoutServiceAddressStopsTheClusterDNSRuntime(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	r.ClusterDNS = true
+	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-gone-pod", "dns-gone-uid", "10.0.0.90", "dns-gone-boot")
+	runtimePoolTestDeleteService(t, r, runtimePoolTestProxyServiceKey)
+
+	r.ClusterDNS = false
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-gone-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want 1", supervisor.drainCalls)
+	}
+	if !runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was removed while the cluster DNS Pod drained")
+	}
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-gone-boot", true)
+	runtimePoolReconcile(t, r, pool)
+	runtimePoolReconcile(t, r, pool)
+	if err := r.Delete(context.Background(), &oldPod); err != nil {
+		t.Fatalf("delete old Pod: %v", err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	deployment := runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	if deployment.Spec.Template.Spec.DNSPolicy != corev1.DNSNone || ptr.Deref(deployment.Spec.Replicas, -1) != 0 {
+		t.Fatalf("Deployment = %q with %d replicas, want the isolated template staged at zero", deployment.Spec.Template.Spec.DNSPolicy, ptr.Deref(deployment.Spec.Replicas, -1))
+	}
+	if runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy remained after the cluster DNS runtime stopped")
+	}
+	if status := runtimePoolTestGetPool(t, r, pool).Status; status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDegraded ||
+		!strings.Contains(status.Message, "runtime Service addresses are unavailable") {
+		t.Fatalf("status = %s %q, want Degraded until the Service returns", status.Lifecycle, status.Message)
+	}
+
+	runtimePoolTestReplaceService(t, r, runtimePoolTestAddressService(runtimePoolTestProxyServiceKey, runtimePoolTestProxyServiceIP))
+	runtimePoolReconcile(t, r, pool)
+	deployment = runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name)
+	assertRuntimePoolDNSIsolated(t, deployment.Spec.Template.Spec, runtimePoolTestWantAliases(runtimePoolTestProxyServiceIP))
+	if got := ptr.Deref(deployment.Spec.Replicas, -1); got != 1 {
+		t.Fatalf("replicas after the Service returned = %d, want 1", got)
+	}
+}
+
+func TestRuntimePoolEnablingClusterDNSWaitsForOldPodsBeforeGrantingDNSEgress(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	oldDeployment, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-grant-pod", "dns-grant-uid", "10.0.0.91", "dns-grant-boot")
+
+	r.ClusterDNS = true
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-grant-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-grant-boot", true)
+	runtimePoolReconcile(t, r, pool)
+	runtimePoolReconcile(t, r, pool)
+	if runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was created while the isolated Pod still ran")
+	}
+	if err := r.Delete(context.Background(), &oldPod); err != nil {
+		t.Fatalf("delete old Pod: %v", err)
+	}
+	runtimePoolReconcile(t, r, pool)
+	if !runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was not created before the replacement template")
+	}
+	assertRuntimePoolUsesClusterDNS(t, runtimePoolTestDeployment(t, r, pool.Namespace, oldDeployment.Name).Spec.Template.Spec)
+}
+
+func TestExternalRuntimePoolDisablingClusterDNSWithoutServiceAddressRetiresTheWorkload(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	f.r.ClusterDNS = true
+	workspace, pod := f.serve(t)
+	if !runtimePoolTestClusterDNSPolicyExists(t, f.r, f.pool) {
+		t.Fatal("fixture did not create the cluster DNS egress policy")
+	}
+	runtimePoolTestDeleteService(t, f.r, runtimePoolTestControllerServiceKey)
+	f.r.ClusterDNS = false
+	runtimePoolReconcile(t, f.r, f.pool)
+	pool := runtimePoolTestGetPool(t, f.r, f.pool)
+	if pool.Annotations["orka.ai/external-runtime-retirement-requested"] != "true" || pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleDraining {
+		t.Fatalf("pool = %#v %s %q, want the cluster DNS workload retired", pool.Annotations, pool.Status.Lifecycle, pool.Status.Message)
+	}
+
+	oldSequence := workspace.Spec.Workload.Sequence
+	f.retireExternalPoolInstance(t, &pod)
+	workspace = f.currentWorkspace(t)
+	workspace.Status.Allocation.State = workspacev1alpha1.AllocationStopped
+	workspace.Status.Allocation.Startup = nil
+	workspace.Status.ObservedGeneration = workspace.Generation
+	if err := f.r.Status().Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Delete(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		runtimePoolReconcile(t, f.r, f.pool)
+	}
+	if runtimePoolTestClusterDNSPolicyExists(t, f.r, f.pool) {
+		t.Fatal("cluster DNS egress policy remained after the cluster DNS workload stopped")
+	}
+	if workspace = f.currentWorkspace(t); workspace.Spec.Workload.Sequence != oldSequence {
+		t.Fatalf("workload sequence = %d, want no replacement without Service addresses", workspace.Spec.Workload.Sequence)
+	}
+	if status := runtimePoolTestGetPool(t, f.r, f.pool).Status; !strings.Contains(status.Message, "runtime Service addresses are unavailable") {
+		t.Fatalf("status = %s %q, want the Service address failure", status.Lifecycle, status.Message)
+	}
+}
+
+func TestRuntimePoolClusterDNSPolicyIsRestoredDuringAnUnrelatedRollout(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	r.ClusterDNS = true
+	_, oldPod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-heal-pod", "dns-heal-uid", "10.0.0.92", "dns-heal-boot")
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := runtimePoolClusterDNSEgressPolicy(cfg)
+	if err := r.Delete(context.Background(), &policy); err != nil {
+		t.Fatal(err)
+	}
+	current := runtimePoolTestGetPool(t, r, pool)
+	current.Spec.Runtime.Profile.Model = runtimePoolTestNextModel
+	current.Spec.Runtime.Profile.ProxyCredentialScope = "model:" + runtimePoolTestNextModel
+	current.Generation++
+	runtimePoolTestRefreshProfileDigest(t, &current)
+	if err := r.Update(context.Background(), &current); err != nil {
+		t.Fatalf("update RuntimePool profile: %v", err)
+	}
+	supervisor.probe = runtimePoolValidProbe(pool, &oldPod, "dns-heal-boot", false)
+	runtimePoolReconcile(t, r, pool)
+	if supervisor.drainCalls != 1 {
+		t.Fatalf("drain calls = %d, want the profile rollout to be draining", supervisor.drainCalls)
+	}
+	if !runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was not restored while the cluster DNS Pod drained")
+	}
+}
+
+func TestRuntimePoolEnablingClusterDNSDoesNotGrantEgressToAnIsolatedDeployment(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	supervisor := &fakeRuntimePoolSupervisorClient{}
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
+	deployment, pod := runtimePoolTestStartServing(t, r, pool, supervisor, "dns-noview-pod", "dns-noview-uid", "10.0.0.93", "dns-noview-boot")
+	evicted := &corev1.Pod{}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(&pod), evicted); err != nil {
+		t.Fatal(err)
+	}
+	evicted.Status.Phase = corev1.PodFailed
+	if err := r.Status().Update(context.Background(), evicted); err != nil {
+		t.Fatalf("mark Pod failed: %v", err)
+	}
+	r.ClusterDNS = true
+	runtimePoolReconcile(t, r, pool)
+	if runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was granted while the Deployment still used the isolated template")
+	}
+	if got := runtimePoolTestDeployment(t, r, pool.Namespace, deployment.Name).Spec.Template.Spec.DNSPolicy; got != corev1.DNSNone {
+		t.Fatalf("Deployment DNS policy = %q, want the isolated template until the rollout stops it", got)
+	}
+}
+
+func TestRuntimePoolEnablingClusterDNSDoesNotGrantEgressWhileAnIsolatedPodLives(t *testing.T) {
+	t.Parallel()
+	pool := runtimePoolTestObject(1)
+	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), &fakeRuntimePoolSupervisorClient{}, pool)
+	r.ClusterDNS = true
+	cfg, err := r.runtimePoolConfig(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolated := runtimePoolPendingPod(pool, cfg.namespace, "dns-live-isolated-pod", "dns-live-isolated-uid")
+	isolated.Spec.DNSPolicy = corev1.DNSNone
+	runtimePoolTestCreatePod(t, r, &isolated)
+	runtimePoolReconcile(t, r, pool)
+	if runtimePoolTestClusterDNSPolicyExists(t, r, pool) {
+		t.Fatal("cluster DNS egress policy was granted while a DNS-isolated Pod lived")
+	}
+}
+
+func TestExternalRuntimePoolEnablingClusterDNSWaitsForTheIsolatedWorkloadToStop(t *testing.T) {
+	t.Parallel()
+	f := newExternalRuntimePoolFixture(t)
+	workspace, pod := f.serve(t)
+	f.r.ClusterDNS = true
+	runtimePoolReconcile(t, f.r, f.pool)
+	if runtimePoolTestGetPool(t, f.r, f.pool).Annotations["orka.ai/external-runtime-retirement-requested"] != "true" {
+		t.Fatal("isolated workload was not retired after cluster DNS was enabled")
+	}
+	oldSequence := workspace.Spec.Workload.Sequence
+	f.retireExternalPoolInstance(t, &pod)
+	workspace = f.currentWorkspace(t)
+	workspace.Spec.Retirement = nil
+	if err := f.r.Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	workspace = f.currentWorkspace(t)
+	workspace.Status.Allocation.State = workspacev1alpha1.AllocationStopped
+	workspace.Status.Allocation.Startup = nil
+	workspace.Status.ObservedGeneration = workspace.Generation
+	if err := f.r.Status().Update(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	stopped := runtimePoolTestGetPool(t, f.r, f.pool)
+	delete(stopped.Annotations, "orka.ai/external-runtime-retirement-requested")
+	if err := f.r.Update(context.Background(), &stopped); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		runtimePoolReconcile(t, f.r, f.pool)
+	}
+	if runtimePoolTestClusterDNSPolicyExists(t, f.r, f.pool) {
+		t.Fatal("cluster DNS egress policy was granted while the isolated Pod still existed")
+	}
+	if err := f.r.Delete(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		runtimePoolReconcile(t, f.r, f.pool)
+		if workspace = f.currentWorkspace(t); workspace.Spec.Workload.Sequence > oldSequence {
+			break
+		}
+	}
+	if workspace.Spec.Workload.Sequence != oldSequence+1 {
+		t.Fatalf("workload sequence = %d, want a republished successor of %d", workspace.Spec.Workload.Sequence, oldSequence)
+	}
+	assertRuntimePoolUsesClusterDNS(t, workspace.Spec.Workload.Runtime.Template.Spec)
+	if !runtimePoolTestClusterDNSPolicyExists(t, f.r, f.pool) {
+		t.Fatal("cluster DNS egress policy was not granted for the cluster DNS workload")
 	}
 }
