@@ -1780,9 +1780,9 @@ func scanNoWaitQuotedText(text string) (forNoWait, forWait string) {
 			}
 		case '"':
 			if !noMoreDoubleQuote {
-				if end := strings.IndexByte(text[i+1:], '"'); end >= 0 {
-					writeQuote(text[i+1:i+1+end], isDelegatedIntro())
-					i += end + 2
+				if end := findClosingDoubleQuote(text, i+1); end >= 0 {
+					writeQuote(text[i+1:end], isDelegatedIntro())
+					i = end + 1
 					lastNonSpaceEnd = i
 					continue
 				}
@@ -1811,10 +1811,27 @@ func scanNoWaitQuotedText(text string) (forNoWait, forWait string) {
 	return noWaitBuf.String(), waitBuf.String()
 }
 
+func findClosingDoubleQuote(text string, start int) int {
+	for i := start; i < len(text); i++ {
+		if text[i] == '\\' && i+1 < len(text) {
+			i++
+			continue
+		}
+		if text[i] == '"' {
+			return i
+		}
+	}
+	return -1
+}
+
 func findClosingSingleQuote(text string, start int) (endIdx, stopIdx int) {
 	for i := start; i < len(text); i++ {
 		if text[i] == '\n' {
 			return -1, i
+		}
+		if text[i] == '\\' && i+1 < len(text) && text[i+1] != '\n' {
+			i++
+			continue
 		}
 		if text[i] == '\'' && (i+1 == len(text) || !isNoWaitWordByte(text[i+1])) {
 			return i, i

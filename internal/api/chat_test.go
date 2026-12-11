@@ -1805,6 +1805,8 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "without waiting for output without article", msg: "Run the job without waiting for output.", want: true},
 		{name: "fire and forget", msg: "Start a fire-and-forget container task.", want: true},
 		{name: "delegated prompt report results with no wait", msg: `Start a background task with prompt "Run the tests and report the results". Do not wait for it to finish.`, want: true},
+		{name: "delegated prompt with escaped double quotes", msg: `Start a background task with prompt "Print \"wait for tests\" to stdout"`, want: true},
+		{name: "delegated prompt with escaped backslash before closing quote", msg: `Start a background task with prompt "path\\"; wait for it to finish.`, want: false},
 		{name: "single-quoted delegated prompt report results", msg: `Start a background task with prompt 'Run the tests and report the results'.`, want: true},
 		{name: "single-quoted delegated prompt with contraction outside", msg: `Start a task with prompt 'Run the tests and report the results'. Don't wait for it to finish.`, want: true},
 		{name: "quoted heading does not force wait", msg: `Run the build. Do not wait for it to finish. Use the heading "Wait for the build".`, want: true},
