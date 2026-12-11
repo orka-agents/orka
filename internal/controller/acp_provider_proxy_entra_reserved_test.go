@@ -29,7 +29,7 @@ import (
 type entraReservedFixture struct {
 	ctx        context.Context
 	kubeClient client.Client
-	store      *sqlite.Store
+	store      *controlTestStore
 	epochs     *ControllerEpochManager
 	fence      store.ControllerEpochFence
 	task       *corev1alpha1.Task
@@ -47,15 +47,15 @@ func newEntraReservedFixture(t *testing.T, task *corev1alpha1.Task, objects ...c
 	binding.RuntimeType = corev1alpha1.AgentRuntimeClaude
 	task.Status.AgentExecutionBinding = binding
 	task.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(append([]client.Object{task.DeepCopy()}, objects...)...).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "entra-reserved.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "entra-reserved-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "entra-reserved-test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(append([]client.Object{task.DeepCopy()}, objects...)...).Build()
 	epochs := NewControllerEpochManager(controlStore, "entra-reserved-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -176,7 +176,7 @@ func TestACPDispatcherFinalizesTheSessionTurnOfAClaudeAttemptRefusedInEntraMode(
 		fixture.ctx, task, fixture.fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-entra-session")),
 		testControlDigestForDispatcher("mcp-entra-session"),
 		harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-		acpSessionLineageIdentity{},
+		testACPSessionLineageForDispatcher(""),
 		false,
 	)
 	if err != nil {
@@ -248,7 +248,7 @@ func TestACPDispatcherFinishesAnEntraRefusalInterruptedAfterTheAttemptFailed(t *
 					fixture.ctx, task, fixture.fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-"+name)),
 					testControlDigestForDispatcher("mcp-"+name),
 					harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-					acpSessionLineageIdentity{},
+					testACPSessionLineageForDispatcher(""),
 					false,
 				)
 				if err != nil {

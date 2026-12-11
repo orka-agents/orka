@@ -472,14 +472,14 @@ func TestLoadPersistedPublicationRecoveryRejectsMissingOutcomeUnknownClaim(t *te
 	}
 }
 
-func newBranchClaimReclamationStore(t *testing.T) (*sqlite.Store, store.ControllerEpochFence) {
+func newBranchClaimReclamationStore(t *testing.T) (*controlTestStore, store.ControllerEpochFence) {
 	t.Helper()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epoch, err := controlStore.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-test",
 		RequestDigest: testControlDigestForDispatcher("branch-reclaim-epoch"), UpdatedAt: time.Now().UTC(),
@@ -501,7 +501,7 @@ func branchClaimReclamationTask(uid, promptID string) *corev1alpha1.Task {
 
 func createTerminalBranchClaimReclamationAttempt(
 	t *testing.T,
-	controlStore *sqlite.Store,
+	controlStore acpPromptAttemptTestStore,
 	fence store.ControllerEpochFence,
 	task *corev1alpha1.Task,
 	terminalDelivery store.PromptDeliveryState,
@@ -514,6 +514,7 @@ func createTerminalBranchClaimReclamationAttempt(
 	if err != nil {
 		t.Fatal(err)
 	}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(context.Background(), boundPromptAttemptForTest(&store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: task.Status.Execution.RequestDigest,
 	}), fence)

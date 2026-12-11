@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -79,6 +80,12 @@ func newTestScheme() *runtime.Scheme {
 }
 
 func newUnitReconciler(scheme *runtime.Scheme, objs ...client.Object) *TaskReconciler {
+	return newUnitReconcilerOnCluster(scheme, nil, objs...)
+}
+
+func newUnitReconcilerOnCluster(
+	scheme *runtime.Scheme, cluster k8stesting.ObjectTracker, objs ...client.Object,
+) *TaskReconciler {
 	fb := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(
@@ -88,6 +95,9 @@ func newUnitReconciler(scheme *runtime.Scheme, objs ...client.Object) *TaskRecon
 		).
 		WithIndex(&corev1.Event{}, eventInvolvedObjectNameField, eventInvolvedObjectNameIndex).
 		WithIndex(&corev1.Event{}, eventReasonField, eventReasonIndex)
+	if cluster != nil {
+		fb = fb.WithObjectTracker(cluster)
+	}
 	if len(objs) > 0 {
 		fb = fb.WithObjects(objs...)
 	}
@@ -6864,13 +6874,13 @@ func TestHandlePending_ExpiredAgentSettlesDurableAttemptBeforeStatusBinding(t *t
 		Spec:   corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "expired after attempt create", Timeout: &timeout},
 		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending},
 	}
-	r := newUnitReconciler(scheme, task)
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "expired-attempt-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "expired-attempt-test"))
+	r := newUnitReconcilerOnCluster(scheme, controlStore.objects, task)
 	epochs := NewControllerEpochManager(controlStore, "expired-attempt-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

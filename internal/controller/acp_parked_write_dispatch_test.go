@@ -126,14 +126,15 @@ func TestParkedPublishedWriteTurnContinuationDispatchesFromTheSessionBaseline(t 
 		execution.ForgeCredentialResourceVersion = workspaceCredential.ResourceVersion
 	}
 	setCredentialVersions(task.Status.Execution)
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, pool, secret, workspaceCredential, agent).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "parked-write.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool, secret, workspaceCredential, agent).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-parked-write")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -176,6 +177,7 @@ func TestParkedPublishedWriteTurnContinuationDispatchesFromTheSessionBaseline(t 
 	}
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
 		SessionControls: controlStore, Transcripts: controlStore, Publications: controlStore, BranchClaims: controlStore,
+		Lineages: controlStore,
 	})
 	if err != nil {
 		t.Fatal(err)

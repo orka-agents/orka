@@ -17,7 +17,12 @@ import (
 
 type nativeStore struct {
 	*Store
-	client *storageclient.Client
+	client  *storageclient.Client
+	control *testControlStore
+}
+
+func (s nativeStore) FinalizeSessionTurn(ctx context.Context, request store.FinalizeSessionTurnRequest) (*store.SessionTurn, error) {
+	return s.control.FinalizeSessionTurn(ctx, request)
 }
 
 func (s nativeStore) GetNativeSession(ctx context.Context, namespace, name, uid string) (*store.NativeSessionRecord, error) {
@@ -46,7 +51,8 @@ func nativeTestStore(t *testing.T, path string) nativeStore {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := NewStore(db, path)
-	return nativeStore{Store: s, client: activateTestKey(t, s)}
+	client := activateTestKey(t, s)
+	return nativeStore{Store: s, client: client, control: newTestControlStore(t, client)}
 }
 
 func appendCanonicalNativeTestMessages(t *testing.T, s *Store, namespace, name string, messages []store.SessionMessage) {
@@ -325,10 +331,10 @@ func TestNativeSessionDeletedNameSurvivesRestart(t *testing.T) {
 func TestNativeSessionAtomicCanonicalFinalization(t *testing.T) {
 	t.Parallel()
 	for _, persistenceOnly := range []bool{true, false} {
-		t.Run(map[bool]string{true: "hybrid-persistence", false: "sqlite-control"}[persistenceOnly], func(t *testing.T) {
+		t.Run(map[bool]string{true: "hybrid-persistence", false: "kubernetes-control"}[persistenceOnly], func(t *testing.T) {
 			s := nativeTestStore(t, ":memory:")
 			ctx := t.Context()
-			request := sessionTurnFinalizationOwnershipFixture(t, s.Store, persistenceOnly, "native-task-uid")
+			request := sessionTurnFinalizationOwnershipFixture(t, s.Store, s.control, persistenceOnly, "native-task-uid")
 			require.NoError(t, s.BindSessionCleanupIdentity(ctx, "ns", "session", request.Key.SessionUID))
 			native := &store.NativeSessionRecord{Namespace: "ns", SessionName: "session", SessionUID: request.Key.SessionUID, Snapshot: storetest.NativeSessionSnapshot(t, "completed native task"), RuntimeSessionGeneration: 1, SourceOperationID: "native-capture-operation", MessageCount: 999, ThroughMessageID: "untrusted-guessed-boundary"}
 			request.NativeSession = native
@@ -392,7 +398,7 @@ func TestNativeSessionFinalizationAfterMessageWithoutID(t *testing.T) {
 	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
-	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, true, "legacy-message-task")
+	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, nil, true, "legacy-message-task")
 	require.NoError(t, s.BindSessionCleanupIdentity(ctx, "ns", "session", request.Key.SessionUID))
 	_, err := s.db.ExecContext(ctx, `INSERT INTO session_messages(namespace, session_name, message_id, sort_order, role, content) VALUES ('ns','session','',1,'user','an older message')`)
 	require.NoError(t, err)
@@ -418,7 +424,7 @@ func TestNativeSessionCarriedAcrossOutcomeMarker(t *testing.T) {
 	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	ctx := t.Context()
-	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, false, "carried-task-uid")
+	request := sessionTurnFinalizationOwnershipFixture(t, s.Store, s.control, false, "carried-task-uid")
 	uid := request.Key.SessionUID
 	require.NoError(t, s.BindSessionCleanupIdentity(ctx, "ns", "session", uid))
 	prior := store.NativeSessionRecord{Namespace: "ns", SessionName: "session", SessionUID: uid, Snapshot: storetest.NativeSessionSnapshot(t, "checkpoint before a failed prompt"), RuntimeSessionGeneration: 1, SourceOperationID: "prior-capture"}

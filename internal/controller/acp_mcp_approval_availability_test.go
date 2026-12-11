@@ -278,7 +278,7 @@ func requireApprovalUnclaimed(t *testing.T, f *mcpApprovalFixture, id, status st
 		AggregateID: string(f.request.Authorization.RuntimeSessionUID), OperationID: string(f.request.Metadata.OperationID)}
 	effectID, err := identity.CanonicalID()
 	require.NoError(t, err)
-	effect, err := f.events.GetExternalEffect(t.Context(), effectID)
+	effect, err := f.effects.GetExternalEffect(t.Context(), effectID)
 	require.NoError(t, err)
 	require.Equal(t, store.ExternalEffectPending, effect.State)
 	require.Zero(t, f.count.Load())

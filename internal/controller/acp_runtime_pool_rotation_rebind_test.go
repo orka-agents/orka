@@ -72,17 +72,18 @@ func TestQueueACPRuntimeTaskRebindsPreSubmissionAttemptAfterRuntimeImageRotation
 	newPoolFixture := runtimePoolForImageRotationTest(
 		task.Namespace, types.UID("d6906fa9-f0d6-4633-b8c8-33d392aef7e9"), newPlan,
 	)
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, oldPoolFixture, newPoolFixture).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, oldPoolFixture, newPoolFixture).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

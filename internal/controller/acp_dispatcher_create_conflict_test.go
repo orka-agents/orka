@@ -172,11 +172,12 @@ func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 type taskScopedCreateConflictFixture struct {
-	kubeClient client.Client
-	task       *corev1alpha1.Task
-	attemptID  string
-	dispatcher *ACPDispatcher
-	stop       func()
+	kubeClient   client.Client
+	task         *corev1alpha1.Task
+	attemptID    string
+	dispatcher   *ACPDispatcher
+	controlStore *sealedControlTestStore
+	stop         func()
 }
 
 func newTaskScopedCreateConflictFixture(
@@ -284,15 +285,15 @@ func newTaskScopedCreateConflictFixtureForAgent(
 		}},
 		Data: map[string][]byte{runtimePoolControllerTokenKey: []byte(strings.Repeat("t", 32)), runtimePoolCapabilitySecretKey: []byte(strings.Repeat("s", 32))},
 	}
-	kubeClient = fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), name+".db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-"+name)
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -318,11 +319,11 @@ func newTaskScopedCreateConflictFixtureForAgent(
 		t.Fatal(err)
 	}
 	dispatcher := &ACPDispatcher{
-		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs,
+		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore.sealedTestStore, Epochs: epochs,
 		Snapshots: controlStore,
 	}
 	return &taskScopedCreateConflictFixture{
-		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher,
+		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher, controlStore: controlStore,
 		stop: func() {
 			cancelEpoch()
 			if err := <-epochDone; err != nil {

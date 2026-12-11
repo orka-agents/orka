@@ -437,11 +437,9 @@ func TestEpochLostBetweenTheCheckAndTheAdvanceHolds(t *testing.T) {
 	records.record.Acknowledgements = []store.StorageAcknowledgement{{
 		Contract: storagev1.StateContract, DatasetID: "dataset-a", Epoch: 5, AcknowledgedAt: time.Now().UTC(),
 	}}
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	authority := installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}
 	dataset := &shrinkingEpochDataset{recordingEpochDataset: newRecordingEpochDataset("dataset-a")}
@@ -601,14 +599,10 @@ func (s *failingWatermarkRecords) RecordStorageWatermark(
 }
 
 func TestSwitchCheckCountsAWatermarkWhoseRecordFailed(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	authority := &failingWatermarkRecords{installationEpochStore: installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}}
 	dataset := &switchingEpochDataset{
@@ -728,14 +722,10 @@ func (s *holdRecordingStore) HoldStorage(
 }
 
 func TestStorageHoldClosesFencesBeforeItIsRecorded(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	authority := &holdRecordingStore{
 		installationEpochStore: installationEpochStore{
-			ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: newMemoryStorageRecords(),
+			ControllerEpochStore: epochs, memoryStorageRecords: newMemoryStorageRecords(),
 			installationID: "installation-a",
 		},
 		entered: make(chan struct{}), release: make(chan struct{}),
@@ -783,14 +773,10 @@ func (d *describeGatedDataset) Describe(ctx context.Context) (storagev1.Provider
 }
 
 func TestHoldRemovedFromTheRecordDoesNotReopenFencesBeforeTheCheck(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	authority := installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}
 	dataset := &describeGatedDataset{recordingEpochDataset: newRecordingEpochDataset("dataset-a")}
@@ -851,14 +837,10 @@ func TestHoldRemovedFromTheRecordDoesNotReopenFencesBeforeTheCheck(t *testing.T)
 }
 
 func TestHoldRemovedFromTheRecordWithoutAcknowledgementIsRecordedAgain(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	authority := installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}
 	dataset := &switchingEpochDataset{
@@ -937,11 +919,7 @@ func (s annotationDroppingRecords) ReleaseStorageHold(
 }
 
 func TestHoldReleasedByTheManagerIsNotRecordedAgain(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	records.record.Hold = &store.StorageRecoveryHold{
 		ID: "hold-a", Reason: store.StorageRecoveryUnsafeSwitch, Contract: storagev1.StateContract,
@@ -949,7 +927,7 @@ func TestHoldReleasedByTheManagerIsNotRecordedAgain(t *testing.T) {
 	}
 	records.record.AcknowledgedHoldID = "hold-a"
 	authority := annotationDroppingRecords{installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}}
 	dataset := newRecordingEpochDataset("dataset-a")
@@ -1173,14 +1151,10 @@ func TestSwitchCheckDoesNotOpenAFenceWhoseAcknowledgementIsUnrecorded(t *testing
 		"a contract sharing an acknowledged dataset": {contract: storagev1.ArtifactsContract, shared: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = authorityDB.Close() })
+			epochs, _ := newKubernetesControllerEpochAuthority(t)
 			authority := &unrecordedAckStore{
 				installationEpochStore: installationEpochStore{
-					ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: newMemoryStorageRecords(),
+					ControllerEpochStore: epochs, memoryStorageRecords: newMemoryStorageRecords(),
 					installationID: "installation-a",
 				},
 				contract: test.contract, entered: make(chan struct{}), reachable: make(chan struct{}),
@@ -1292,14 +1266,10 @@ func (d *checkGatedDataset) GetControllerEpochMirror(ctx context.Context, name s
 }
 
 func TestAcknowledgementRecordedDuringASwitchCheckWaitsForIt(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	authority := &unrecordedAckStore{
 		installationEpochStore: installationEpochStore{
-			ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: newMemoryStorageRecords(),
+			ControllerEpochStore: epochs, memoryStorageRecords: newMemoryStorageRecords(),
 			installationID: "installation-a",
 		},
 		contract: storagev1.StateContract, entered: make(chan struct{}), reachable: make(chan struct{}),
@@ -1372,14 +1342,10 @@ func TestSwitchRolledBackBeforeItsCheckIsStillChecked(t *testing.T) {
 		"async-replicated holds":         {durability: storagev1.DurabilityAsyncReplicated, reason: store.StorageRecoveryUnsafeSwitch},
 	} {
 		t.Run(name, func(t *testing.T) {
-			authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = authorityDB.Close() })
+			epochs, _ := newKubernetesControllerEpochAuthority(t)
 			records := newMemoryStorageRecords()
 			authority := installationEpochStore{
-				ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+				ControllerEpochStore: epochs, memoryStorageRecords: records,
 				installationID: "installation-a",
 			}
 			dataset := &rolledBackSwitchDataset{recordingEpochDataset: newRecordingEpochDataset("dataset-a"), durability: test.durability}
@@ -1450,18 +1416,14 @@ func TestSharedDatasetIsWatchedFromTheIncarnationItsAdvanceSaw(t *testing.T) {
 }
 
 func TestHeldDatasetIsFencedOnlyAfterTheHoldIsRecorded(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	records.record.Acknowledgements = []store.StorageAcknowledgement{{
 		Contract: storagev1.StateContract, DatasetID: "dataset-a", Epoch: 5, AcknowledgedAt: time.Now().UTC(),
 	}}
 	authority := &holdRecordingStore{
 		installationEpochStore: installationEpochStore{
-			ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+			ControllerEpochStore: epochs, memoryStorageRecords: records,
 			installationID: "installation-a",
 		},
 		entered: make(chan struct{}), release: make(chan struct{}),
@@ -1495,11 +1457,7 @@ func TestHeldDatasetIsFencedOnlyAfterTheHoldIsRecorded(t *testing.T) {
 }
 
 func TestHeldDatasetIsFencedOnceItAnswers(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	records.record.Acknowledgements = []store.StorageAcknowledgement{{
 		Contract: storagev1.StateContract, DatasetID: "dataset-a", Epoch: 5, AcknowledgedAt: time.Now().UTC(),
@@ -1509,7 +1467,7 @@ func TestHeldDatasetIsFencedOnceItAnswers(t *testing.T) {
 		DatasetID: "dataset-a", RaisedAt: time.Now().UTC(),
 	}
 	authority := installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}
 	dataset := newRecordingEpochDataset("dataset-a")
@@ -1564,11 +1522,7 @@ func (d *unreachableEpochDataset) Describe(ctx context.Context) (storagev1.Provi
 }
 
 func TestHeldDatasetIsFencedWhileTheHoldIsRecordedAgain(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	records.record.Acknowledgements = []store.StorageAcknowledgement{{
 		Contract: storagev1.StateContract, DatasetID: "dataset-a", Epoch: 5, AcknowledgedAt: time.Now().UTC(),
@@ -1578,7 +1532,7 @@ func TestHeldDatasetIsFencedWhileTheHoldIsRecordedAgain(t *testing.T) {
 		DatasetID: "dataset-a", RaisedAt: time.Now().UTC(),
 	}
 	authority := &failingHoldRecords{installationEpochStore: installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}}
 	dataset := &unreachableEpochDataset{recordingEpochDataset: newRecordingEpochDataset("dataset-a")}
@@ -1633,17 +1587,13 @@ func (s *holdDroppingRecords) HoldStorage(
 }
 
 func TestHeldDatasetIsFencedWhenTheHoldLeavesBeforeItIsReadBack(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	records := newMemoryStorageRecords()
 	records.record.Acknowledgements = []store.StorageAcknowledgement{{
 		Contract: storagev1.StateContract, DatasetID: "dataset-a", Epoch: 5, AcknowledgedAt: time.Now().UTC(),
 	}}
 	authority := &holdDroppingRecords{installationEpochStore: installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+		ControllerEpochStore: epochs, memoryStorageRecords: records,
 		installationID: "installation-a",
 	}}
 	dataset := newRecordingEpochDataset("dataset-a")
@@ -1735,15 +1685,11 @@ func (d *advanceGatedDataset) AdvanceControllerEpoch(
 func TestWorkerOfAnEndedTakeoverAttemptOpensNoFence(t *testing.T) {
 	for name, waitInAdvance := range map[string]bool{"advance": true, "acknowledgement": false} {
 		t.Run("next attempt in its "+name, func(t *testing.T) {
-			authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = authorityDB.Close() })
+			epochs, _ := newKubernetesControllerEpochAuthority(t)
 			records := newMemoryStorageRecords()
 			authority := &stragglingAckStore{
 				installationEpochStore: installationEpochStore{
-					ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: records,
+					ControllerEpochStore: epochs, memoryStorageRecords: records,
 					installationID: "installation-a",
 				},
 				contract: storagev1.ArtifactsContract, recorded: make(chan struct{}), resume: make(chan struct{}),

@@ -262,7 +262,7 @@ func TestMCPApprovalForwardedWriteAnswerIsNotKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	effect, err := f.events.GetExternalEffect(t.Context(), id)
+	effect, err := f.effects.GetExternalEffect(t.Context(), id)
 	if err != nil || strings.Contains(string(effect.Response), "private-storage-key") || !strings.Contains(string(effect.Response), "OrkaResultNotKept") {
 		t.Fatalf("effect record = %s, %v; want the note and no secret", effect.Response, err)
 	}

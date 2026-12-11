@@ -27,10 +27,11 @@ func TestACPDispatcherFailsCreateFalseTaskForMissingSession(t *testing.T) {
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "never-created", Create: false, Append: true}
 		})
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	fixture.dispatcher.EventStore = persistence
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
 		SessionControls: persistence, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+		Lineages: persistence,
 	})
 	require.NoError(t, err)
 	fixture.dispatcher.Sessions = continuity

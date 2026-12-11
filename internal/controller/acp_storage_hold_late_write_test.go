@@ -163,7 +163,7 @@ func TestTerminalEpochWriteReleasesALateHoldOnlyWhileStorageIsNotHeld(t *testing
 	requireAttemptState(t, fixture, store.PromptExecutionOutcomeUnknown)
 	requireTaskStorageCondition(t, fixture, task, metav1.ConditionTrue, hold.reason)
 
-	fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore, epochs: fixture.dispatcher.Epochs}
+	fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore.Store, epochs: fixture.dispatcher.Epochs}
 	err := fixture.dispatcher.patchRecoveredTerminalEpoch(fixture.ctx, task, fixture.fence.Epoch)
 	if _, ok := errors.AsType[*store.StorageHoldError](err); !ok {
 		t.Fatalf("terminal epoch write after the installation hold was raised = %v, want the installation hold", err)

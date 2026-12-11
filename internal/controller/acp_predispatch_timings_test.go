@@ -201,7 +201,7 @@ func TestReapIdlePoolsWithoutRetirementRefreshesCapacityOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	epochs := NewControllerEpochManager(sqlite.NewStore(db, "test"), "retirement-controller")
+	epochs := NewControllerEpochManager(newControlTestStore(t, sqlite.NewStore(db, "test")), "retirement-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
 	go func() { epochDone <- epochs.Start(epochCtx) }()
@@ -335,7 +335,14 @@ func TestQueueACPRuntimeTaskRecordsQueuedBeforeTheStatusWriteIsVisible(t *testin
 	}
 	var reported *acpPreDispatchRecord
 	interleaved := false
-	base := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task).Build()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() //nolint:errcheck
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task).Build()
 	kubeClient := interceptor.NewClient(base, interceptor.Funcs{
 		SubResourcePatch: func(ctx context.Context, delegate client.Client, subResource string, object client.Object, patch client.Patch, options ...client.SubResourcePatchOption) error {
 			if err := delegate.SubResource(subResource).Patch(ctx, object, patch, options...); err != nil {
@@ -354,12 +361,6 @@ func TestQueueACPRuntimeTaskRecordsQueuedBeforeTheStatusWriteIsVisible(t *testin
 			return nil
 		},
 	})
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

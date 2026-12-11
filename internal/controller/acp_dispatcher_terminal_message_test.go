@@ -17,7 +17,6 @@ import (
 	"github.com/orka-agents/orka/internal/events"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/store"
-	"github.com/orka-agents/orka/internal/store/sqlite"
 )
 
 func TestACPDispatcherSessionTerminalMessagePrecedesLifecycleEvent(t *testing.T) {
@@ -153,7 +152,7 @@ func TestACPDispatcherSessionTerminalMessagePrecedesLifecycleEvent(t *testing.T)
 	}
 }
 
-func deliverTerminalMessageProjectionForTest(t *testing.T, kube client.Client, controlStore *sqlite.Store, turnID, wantMsg string) (*store.SessionTurn, taskTerminalProjection) {
+func deliverTerminalMessageProjectionForTest(t *testing.T, kube client.Client, controlStore store.DurableControlStore, turnID, wantMsg string) (*store.SessionTurn, taskTerminalProjection) {
 	t.Helper()
 	ctx := context.Background()
 	finalizedTurn, err := controlStore.GetSessionTurn(ctx, turnID)

@@ -59,9 +59,9 @@ type nativeRecoveryRuntimeObservations struct {
 
 func newNativeRecoveryDispatcher(t *testing.T, fixture *taskScopedCreateConflictFixture, controls store.DurableControlStore) *ACPDispatcher {
 	t.Helper()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: controls, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+		SessionControls: controls, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
 		NewSessionUID: func() (string, error) { return "native-recovery-owner", nil },
 	})
 	require.NoError(t, err)
@@ -82,7 +82,7 @@ func newNativeRecoveryFixture(
 ) (*taskScopedCreateConflictFixture, *nativeRecoveryRuntimeObservations) {
 	t.Helper()
 	observed := &nativeRecoveryRuntimeObservations{}
-	var persistence *sealedTestStore
+	var persistence *sealedControlTestStore
 	fixture := newTaskScopedCreateConflictFixture(t, ctx, name, "77777777-7777-7777-7777-777777777777",
 		func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, _ *client.Client) *httptest.Server {
 			server := newDispatcherRuntimeServerWithOptions(t, profile, digest, dispatcherRuntimeServerOptions{
@@ -133,12 +133,12 @@ func newNativeRecoveryFixture(
 		}, func(task *corev1alpha1.Task) {
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: name, Create: true, Append: true}
 		})
-	persistence = fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence = fixture.controlStore
 	fixture.dispatcher = newNativeRecoveryDispatcher(t, fixture, persistence)
 	return fixture, observed
 }
 
-func nativeRecoveryTurn(t *testing.T, ctx context.Context, persistence *sealedTestStore, attemptID string) *store.SessionTurn {
+func nativeRecoveryTurn(t *testing.T, ctx context.Context, persistence store.DurableControlStore, attemptID string) *store.SessionTurn {
 	t.Helper()
 	attempt, err := persistence.GetPromptAttempt(ctx, attemptID)
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ func nativeRecoveryTurn(t *testing.T, ctx context.Context, persistence *sealedTe
 	return turn
 }
 
-func nativeRecoveryCheckpoint(t *testing.T, ctx context.Context, persistence *sealedTestStore, name string, count int) *store.NativeSessionRecord {
+func nativeRecoveryCheckpoint(t *testing.T, ctx context.Context, persistence *sealedControlTestStore, name string, count int) *store.NativeSessionRecord {
 	t.Helper()
 	control, err := persistence.GetSessionControl(ctx, "default", name)
 	require.NoError(t, err)
@@ -178,7 +178,7 @@ func nativeRecoveryRuntimeStatus(t *testing.T, ctx context.Context, dispatcher *
 	return status
 }
 
-func requireNativeRecoveryNoFallback(t *testing.T, ctx context.Context, persistence *sealedTestStore, task *corev1alpha1.Task) {
+func requireNativeRecoveryNoFallback(t *testing.T, ctx context.Context, persistence store.ExecutionEventStore, task *corev1alpha1.Task) {
 	t.Helper()
 	journal, err := persistence.ListExecutionEvents(ctx, store.ExecutionEventFilter{
 		Namespace: task.Namespace, StreamType: events.ExecutionEventStreamTypeTask, StreamID: task.Name, Limit: 100,
@@ -201,7 +201,7 @@ func newNativeRecoveryContinuation(t *testing.T, ctx context.Context, fixture *t
 		RequestDigest: testControlDigestForDispatcher(name),
 	}}
 	require.NoError(t, fixture.kubeClient.Create(ctx, continued))
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	agent := &corev1alpha1.Agent{}
 	require.NoError(t, fixture.kubeClient.Get(ctx, client.ObjectKey{Namespace: "default", Name: "agent"}, agent))
 	continued = prepareBoundACPDispatcherTaskForTest(t, ctx, fixture.kubeClient, fixture.kubeClient.Scheme(), persistence, continued, agent,
@@ -278,7 +278,7 @@ func TestACPDispatcherNativeRecoveryLostCaptureResponse(t *testing.T) {
 			})
 		})
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	reserved, target, err := fixture.dispatcher.reserveTask(ctx, fixture.task)
 	require.NoError(t, err)
 	require.NotNil(t, reserved)
@@ -355,7 +355,7 @@ func TestACPDispatcherNativeRecoveryCommittedCheckpointBeforeDelete(t *testing.T
 	snapshot := storetest.NativeSessionSnapshot(t, "checkpoint committed before dispatcher receives its receipt")
 	fixture, observed := newNativeRecoveryFixture(t, ctx, "native-committed-before-delete", snapshot, nil, nil)
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	lost := &nativeRecoveryCommitResponseLossStore{DurableControlStore: persistence}
 	lost.loseResponse.Store(true)
 	fixture.dispatcher = newNativeRecoveryDispatcher(t, fixture, lost)
@@ -419,7 +419,7 @@ func TestACPDispatcherNativeRecoveryCancellationResumesOriginalCheckpoint(t *tes
 	fixture, observed := newNativeRecoveryFixture(t, ctx, "native-cancel-then-resume", snapshot,
 		map[harnessv2.PromptID]harnessv2.EventType{"prompt-native-cancelled": harnessv2.EventCancelled}, nil)
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	dispatchQueuedTask(ctx, t, fixture.dispatcher, fixture.task)
 	original := nativeRecoveryCheckpoint(t, ctx, persistence, fixture.task.Spec.SessionRef.Name, 2)
 	require.Equal(t, snapshot.Data, original.Snapshot.Data)

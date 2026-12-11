@@ -1121,13 +1121,14 @@ func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
 		task.Status.Execution.AgentRuntimeName = "external"
 		task.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-lost.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-lost-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-lost-test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	epochs := NewControllerEpochManager(controlStore, "identity-lost-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1414,13 +1415,14 @@ func TestACPDispatcherRechecksIdentityBeforeSubmittingAPrompt(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-resubmit-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-resubmit-test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	epochs := NewControllerEpochManager(controlStore, "identity-resubmit-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1683,7 +1685,14 @@ func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	base := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-planned.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-planned-test"))
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	unreadable := interceptor.NewClient(base, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, isAgent := obj.(*corev1alpha1.Agent); isAgent {
@@ -1692,12 +1701,6 @@ func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-planned.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-planned-test")
 	epochs := NewControllerEpochManager(controlStore, "identity-planned-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1765,7 +1768,14 @@ func TestUnreadableIdentityRequeuesARejectedResubmission(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	base := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmission.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-resubmission-test"))
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	unreadable := interceptor.NewClient(base, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, isAgent := obj.(*corev1alpha1.Agent); isAgent {
@@ -1774,12 +1784,6 @@ func TestUnreadableIdentityRequeuesARejectedResubmission(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmission.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-resubmission-test")
 	epochs := NewControllerEpochManager(controlStore, "identity-resubmission-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
