@@ -1830,16 +1830,27 @@ func isNoWaitWordByte(c byte) bool {
 func hasAffirmativeBackgroundLaunch(text string) bool {
 	normalized := collapseNoWaitWhitespace(text)
 	for start := 0; start < len(normalized); {
-		end := len(normalized)
-		if rel := strings.IndexAny(normalized[start:], ".!?;"); rel >= 0 {
-			end = start + rel
-		}
+		end := nextNoWaitSentenceEnd(normalized, start)
 		if sentenceHasAffirmativeBackgroundLaunch(normalized[start:end]) {
 			return true
 		}
 		start = end + 1
 	}
 	return false
+}
+
+func nextNoWaitSentenceEnd(text string, start int) int {
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '!', ';':
+			return i
+		case '.', '?':
+			if i+1 == len(text) || text[i+1] == ' ' {
+				return i
+			}
+		}
+	}
+	return len(text)
 }
 
 func collapseNoWaitWhitespace(text string) string {

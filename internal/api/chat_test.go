@@ -1818,6 +1818,8 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "tests for background tasks subject", msg: "Run the tests for background tasks", want: false},
 		{name: "tests on code using background tasks", msg: "Run the tests on code that uses background tasks", want: false},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
+		{name: "background request with filename period", msg: "Run the tests for foo_test.go in the background.", want: true},
+		{name: "background request with url query", msg: "Run a check on https://example.com/path?foo=1 in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
 		{name: "modified background task request", msg: "Start a read-only background task to index the docs.", want: true},
 		{name: "count-qualified background task request", msg: "Start two background tasks to index the docs.", want: true},
