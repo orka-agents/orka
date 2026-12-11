@@ -2708,11 +2708,14 @@ func (d *ACPDispatcher) finalizeRuntimeSessionPublicationForTaskUID(
 	}
 	finalizeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if err := scheduledRecoveryErr(finalizeCtx); err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	request := harnessv2.FinalizeRuntimeSessionPublicationRequest{
 		Protocol: harnessv2.ProtocolVersion,
 		Metadata: mutationMetadataForTaskUID(
-			runtimeFence, task, taskUID, "fp-"+strconv.FormatInt(now.UnixNano(), 36), true, now.Add(30*time.Second),
+			runtimeFence, task, taskUID, "fp-"+strconv.FormatInt(now.UnixNano(), 36), true, runtimeCleanupExpiry(ctx, now.Add(30*time.Second)),
 		),
 		WorkspaceDeltaID: finalization.WorkspaceDeltaID, PublicationID: finalization.PublicationID,
 		PublicationGeneration: finalization.PublicationGeneration, PublicationVersion: finalization.PublicationVersion,
@@ -2752,7 +2755,7 @@ func (d *ACPDispatcher) deleteRuntimeSessionForTaskUID(
 	reason string,
 ) error {
 	now := time.Now().UTC()
-	request, err := newDeleteRuntimeSessionRequestForTaskUID(task, taskUID, runtimeFence, reason, now.Add(30*time.Second))
+	request, err := newDeleteRuntimeSessionRequestForTaskUID(task, taskUID, runtimeFence, reason, runtimeCleanupExpiry(ctx, now.Add(30*time.Second)))
 	if err != nil {
 		return err
 	}
@@ -2794,6 +2797,9 @@ func (d *ACPDispatcher) deleteRuntimeSessionRequest(
 	}
 	deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if err := scheduledRecoveryErr(deleteCtx); err != nil {
+		return err
+	}
 	if _, err := runtimeClient.DeleteRuntimeSession(deleteCtx, sessionID, request); err != nil {
 		var clientErr *harnessv2.ClientError
 		if errors.As(err, &clientErr) && (clientErr.StatusCode == http.StatusNotFound || clientErr.StatusCode == http.StatusGone) {
@@ -2814,6 +2820,9 @@ func runtimeSessionStatusForUID(
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if err := scheduledRecoveryErr(statusCtx); err != nil {
+		return nil, nil, err
+	}
 	status, err := runtimeClient.Status(statusCtx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read RuntimeSession status: %w", err)
@@ -3215,7 +3224,7 @@ func (d *ACPDispatcher) deleteRuntimeSessionReconciled(
 			return nil
 		} else {
 			deleteErr := err
-			settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			settleCtx, cancel := context.WithTimeout(recoveryCleanupContext(ctx), 10*time.Second)
 			defer cancel()
 			ticker := time.NewTicker(250 * time.Millisecond)
 			defer ticker.Stop()
@@ -3233,7 +3242,7 @@ func (d *ACPDispatcher) deleteRuntimeSessionReconciled(
 		}
 	}
 
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	settleCtx, cancel := context.WithTimeout(recoveryCleanupContext(ctx), 10*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -3949,7 +3958,7 @@ func (d *ACPDispatcher) finalizeRecoveredTaskSessionAfterTerminal(
 	if session == nil {
 		return nil
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpPreSubmissionCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(recoveryCleanupContext(ctx), acpPreSubmissionCleanupTimeout)
 	defer cancel()
 	return d.reconcileUnfinalizedTaskSession(cleanupCtx, task, fence, session, cause)
 }
@@ -4489,6 +4498,9 @@ func (d *ACPDispatcher) transitionAttempt(ctx context.Context, id string, fence 
 		transition.SessionUID = binding.SessionUID
 		transition.SessionLeaseGeneration = binding.SessionGeneration
 	}
+	if err := scheduledRecoveryErr(ctx); err != nil {
+		return err
+	}
 	_, err = d.Store.TransitionPromptAttemptExecution(ctx, transition)
 	return err
 }
@@ -4566,6 +4578,9 @@ func (d *ACPDispatcher) transitionDelivery(ctx context.Context, id string, fence
 	}
 	digest, err := acpDomainDigest("delivery-transition", map[string]any{"id": id, transitionFromField: from, "to": to, operationField: operation, versionField: attempt.Version})
 	if err != nil {
+		return err
+	}
+	if err := scheduledRecoveryErr(ctx); err != nil {
 		return err
 	}
 	_, err = d.Store.TransitionPromptAttemptDelivery(ctx, store.PromptAttemptDeliveryTransition{
@@ -5727,7 +5742,7 @@ func promptAttemptIDFromTaskUID(task *corev1alpha1.Task, taskUID types.UID) (str
 
 func (d *ACPDispatcher) patchExecution(ctx context.Context, task *corev1alpha1.Task, mutate func(*corev1alpha1.TaskExecutionStatus)) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := uncachedReader(d.APIReader, d.Client).Get(ctx, key, latest); err != nil {
 			return err
@@ -5748,6 +5763,9 @@ func (d *ACPDispatcher) patchExecution(ctx context.Context, task *corev1alpha1.T
 			}
 		}
 		if err := admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
+			if err := scheduledRecoveryErr(ctx); err != nil {
+				return err
+			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 		}); err != nil {
 			return err
@@ -5763,13 +5781,16 @@ func (d *ACPDispatcher) persistTaskResult(ctx context.Context, task *corev1alpha
 
 func (d *ACPDispatcher) publishTaskResultReference(ctx context.Context, task *corev1alpha1.Task) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			return err
 		}
 		base := latest.DeepCopy()
 		latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+		if err := scheduledRecoveryErr(ctx); err != nil {
+			return err
+		}
 		if err := d.Client.Status().Patch(ctx, latest, client.MergeFrom(base)); err != nil {
 			return err
 		}
@@ -6916,6 +6937,9 @@ func (d *ACPDispatcher) persistOutcomeUnknown(ctx context.Context, attemptID str
 		if digestErr != nil {
 			return digestErr
 		}
+		if err := scheduledRecoveryErr(ctx); err != nil {
+			return err
+		}
 		if _, err := d.Store.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
 			ID: attemptID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: from, NewState: store.PromptExecutionOutcomeUnknown,
 			OperationID: "outcome-unknown-" + strconv.FormatInt(attempt.Version, 10), OperationDigest: digest,
@@ -7274,7 +7298,7 @@ func (d *ACPDispatcher) failTaskWithProjection(
 		return projectionErr
 	}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			return client.IgnoreNotFound(err)
@@ -7292,6 +7316,9 @@ func (d *ACPDispatcher) failTaskWithProjection(
 		latest.Status.Phase = phase
 		latest.Status.Message = message
 		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
+			if err := scheduledRecoveryErr(ctx); err != nil {
+				return err
+			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 		})
 	})
