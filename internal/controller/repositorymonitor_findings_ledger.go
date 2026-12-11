@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -256,7 +257,7 @@ func repositoryMonitorPlanLedgerFromRecord(base *store.ReviewRecord) ([]reposito
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(base.Verdict) == repositoryMonitorReviewVerdictSecuritySensitive && !repositoryMonitorLedgerSecuritySensitive(ledger) {
+	if repositoryMonitorReviewRecordSecuritySensitive(base) && !slices.ContainsFunc(ledger, func(finding repositoryMonitorReviewFinding) bool { return finding.SecuritySensitive }) {
 		ledger = append(ledger, repositoryMonitorUnresolvedSensitiveReviewFinding(base))
 	}
 	return ledger, nil

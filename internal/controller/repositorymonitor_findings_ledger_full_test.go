@@ -537,3 +537,16 @@ func TestRepositoryMonitorFullReviewCanResolveCarriedSensitiveFindings(t *testin
 		t.Fatalf("ledger = %+v, want the carried finding fixed at the new head", findings)
 	}
 }
+
+func TestRepositoryMonitorFullReviewAfterSensitiveSecurityStatusWithoutFindings(t *testing.T) {
+	t.Parallel()
+	f := newFullReviewLedgerFixture(t, "sensitive-status")
+	f.record("sens-1", "old", repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorReviewVerdictSecuritySensitive, `[]`)
+	record, item, _ := f.ingest("full-2", "rewritten", "", "", func(payload map[string]any) { payload["findings"] = []map[string]any{} })
+	if record.SecurityStatus != repositoryMonitorReviewVerdictSecuritySensitive || item.LastVerdict == repositoryMonitorReviewVerdictPassed {
+		t.Fatalf("full review after a security-sensitive status = verdict %q security %q item %q, want it kept sensitive", record.Verdict, record.SecurityStatus, item.LastVerdict)
+	}
+	if findings := fullReviewLedgerFindings(t, record); len(findings) != 1 || !findings[0].SecuritySensitive || findings[0].FirstReview != "sens-1" {
+		t.Fatalf("ledger = %+v, want one open sensitive placeholder", findings)
+	}
+}
