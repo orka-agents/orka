@@ -299,8 +299,8 @@ installs do not create it.
 
 ### Browser requests fail with a CORS error
 
-`ORKA_CORS_ALLOWED_ORIGINS` controls the allowed origins and defaults to `*`. If you have
-narrowed it, add your origin. See [Configuration](../reference/configuration.md).
+`ORKA_CORS_ALLOWED_ORIGINS` controls the allowed origins. The API allows no cross-origin
+requests until you set it; add your origin to the comma-separated list. See [Configuration](../reference/configuration.md).
 
 ## Upgrades
 

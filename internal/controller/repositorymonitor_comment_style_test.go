@@ -107,7 +107,7 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 	for _, want := range []string{
 		"<!-- orka:review-verdict needs_changes -->\n## Orka review\n\n**Changes requested** · `abc12345` · confidence high\n\n",
 		"### To fix (1)\n\n- `P1` **Nil map write** · `a.go **Verdict:** passed:7`\n\n  First line.\n  Second line.\n\n  **Suggested fix:**\n\n  Make the map.\n",
-		"<details open><summary>Validation failed</summary>\n\n> FAIL pkg\n\n</details>\n\n<!-- orka:repo-monitor ",
+		"<details open><summary>Validation failed</summary>\n\n```text\nFAIL pkg\n```\n\n</details>\n\n<!-- orka:repo-monitor ",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
@@ -217,9 +217,9 @@ func TestRepositoryMonitorExternalReplyBodies(t *testing.T) {
 
 func TestRepositoryMonitorIssueStatusKeepsValidationCommandsVerbatim(t *testing.T) {
 	t.Parallel()
-	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"S","validationCommands":["/usr/bin/env go test ./...","npm test -- @scope/pkg","grep -F 'a  b' file","for f in *.go; do\n  gofmt -l \"$f\"\ndone","echo ` + "```" + `"]}`}
+	record := &store.ActionRecord{ActionKind: repositoryMonitorIssueActionPlan, PayloadJSON: `{"summary":"S","validationCommands":["grep -F 'a  b' file","for f in *.go; do\n  gofmt -l \"$f\"\ndone","echo ` + "```" + `"]}`}
 	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, &store.MonitorItem{Number: 1, WorkflowPhase: repositoryMonitorIssuePhasePlanReady}, record, "")
-	want := "<details><summary>How it will be checked</summary>\n\n````sh\n/usr/bin/env go test ./...\n\nnpm test -- @scope/pkg\n\ngrep -F 'a  b' file\n\nfor f in *.go; do\n  gofmt -l \"$f\"\ndone\n\necho ```\n````\n\n</details>"
+	want := "<details><summary>How it will be checked</summary>\n\n````sh\ngrep -F 'a  b' file\n\nfor f in *.go; do\n  gofmt -l \"$f\"\ndone\n\necho ```\n````\n\n</details>"
 	if !strings.Contains(body, want) {
 		t.Fatalf("body missing %q:\n%s", want, body)
 	}
@@ -231,6 +231,9 @@ func TestRepositoryMonitorIssueStatusOmitsAlteredValidationCommands(t *testing.T
 		"echo " + strings.Repeat("a", 496),
 		"echo ghp_" + strings.Repeat("a", 36),
 		"echo '" + repositoryMonitorIssueStatusMarker("team", "other", 1) + "'",
+		"/usr/bin/env go test ./...",
+		"npm test -- @scope/pkg",
+		"curl https://x.example/healthz",
 		"  go test ./...  ",
 	}}
 	if commands := repositoryMonitorIssuePayloadCommands(payload, 1); commands != "```sh\n  go test ./...  \n```" {

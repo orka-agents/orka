@@ -75,7 +75,8 @@ func TestRememberMemoryToolExecute_PostsMemoryProposal(t *testing.T) {
 		"title": "  Use batched APIs  ",
 		"description": "  Useful convention  ",
 		"content": "  Batch API calls when possible.  ",
-		"tags": [" convention ", "", "test"]
+		"tags": [" convention ", "", "test"],
+		"agent_name": "another-agent"
 	}`))
 	if err != nil {
 		t.Fatalf("Execute returned error: %v", err)

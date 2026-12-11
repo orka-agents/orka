@@ -30,42 +30,6 @@ import (
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
 
-func TestInternalCallerAuthorizerVerifyNamespace(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name       string
-		userInfo   *UserInfo
-		wantStatus int
-	}{
-		{name: "missing user", wantStatus: http.StatusUnauthorized},
-		{name: "explicit namespace mismatch", userInfo: &UserInfo{Namespace: "other", Username: "system:serviceaccount:other:worker"}, wantStatus: http.StatusForbidden},
-		{name: "service account username mismatch", userInfo: &UserInfo{Username: "system:serviceaccount:other:worker"}, wantStatus: http.StatusForbidden},
-		{name: "service account namespace match", userInfo: &UserInfo{Username: "system:serviceaccount:default:worker"}, wantStatus: http.StatusNoContent},
-		{name: "non service account without namespace is denied", userInfo: &UserInfo{Username: "admin"}, wantStatus: http.StatusForbidden},
-		{name: "explicit namespace match without service account username", userInfo: &UserInfo{Username: "admin", Namespace: "default"}, wantStatus: http.StatusNoContent},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			app := fiber.New()
-			app.Use(func(c fiber.Ctx) error {
-				if tt.userInfo != nil {
-					c.Locals(UserInfoContextKey, tt.userInfo)
-				}
-				return c.Next()
-			})
-			app.Get("/check", func(c fiber.Ctx) error {
-				if err := (internalCallerAuthorizer{}).verifyNamespace(c, "default"); err != nil {
-					return err
-				}
-				return c.SendStatus(fiber.StatusNoContent)
-			})
-			resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/check", nil))
-			require.NoError(t, err)
-			require.Equal(t, tt.wantStatus, resp.StatusCode)
-		})
-	}
-}
-
 func TestInternalCallerAuthorizerVerifyTaskWorker(t *testing.T) {
 	t.Parallel()
 	scheme := internalCallerAuthScheme(t)

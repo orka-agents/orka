@@ -2938,7 +2938,7 @@ func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, 
 }
 
 func sanitizeRepositoryMonitorPublicCommentText(text string) string {
-	return sanitizeRepositoryMonitorReviewText(text, repositoryMonitorReviewTextMaxRunes)
+	return sanitizeRepositoryMonitorPublishedText(text, repositoryMonitorReviewTextMaxRunes)
 }
 
 func (r *RepositoryMonitorReconciler) latestCurrentIssuePlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) (*store.ActionRecord, error) {

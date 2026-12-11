@@ -248,6 +248,8 @@ func TestBuildRulesSection(t *testing.T) {
 		"at most 8 review repair tasks",
 		"at most 3 repair tasks",
 		"30 minutes of pending-check waiting",
+		"Reuse existing agents listed in the available_agents section",
+		"unless the user\n   explicitly asks to run it in the background or not wait for it to finish",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)

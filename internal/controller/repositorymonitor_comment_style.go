@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -140,7 +141,7 @@ func (a repositoryMonitorCommentArt) priority(priority string) string {
 	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
 		return a.image(strings.ToLower(priority), priority)
 	}
-	return "`" + strings.ReplaceAll(sanitizeRepositoryMonitorReviewText(firstNonEmptyString(priority, "P?"), 16), "`", "") + "`"
+	return security.MarkdownCodeSpan(firstNonEmptyString(sanitizeRepositoryMonitorReviewText(priority, 16), "P?"))
 }
 
 func (a repositoryMonitorCommentArt) inlineTitle(priority, title string) string {
@@ -148,14 +149,14 @@ func (a repositoryMonitorCommentArt) inlineTitle(priority, title string) string 
 	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
 		return a.priority(priority) + " **" + title + "**"
 	}
-	return "**" + sanitizeRepositoryMonitorReviewText(firstNonEmptyString(priority, "P?"), 16) + ": " + title + "**"
+	return "**" + firstNonEmptyString(sanitizeRepositoryMonitorPublishedText(priority, 16), "P?") + ": " + title + "**"
 }
 
 func (a repositoryMonitorCommentArt) verdict(verdict string) string {
 	if name, ok := repositoryMonitorVerdictBadges[strings.TrimSpace(verdict)]; ok {
 		return a.badge(name)
 	}
-	return "**" + firstNonEmptyString(repositoryMonitorHumanize(sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(verdict), 80)), "No verdict") + "**"
+	return "**" + firstNonEmptyString(repositoryMonitorHumanize(sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(verdict), 80)), "No verdict") + "**"
 }
 
 func repositoryMonitorOneLine(value string) string {
@@ -172,15 +173,14 @@ func repositoryMonitorHumanize(value string) string {
 }
 
 func repositoryMonitorFindingLocation(finding repositoryMonitorReviewFinding) string {
-	file := strings.ReplaceAll(sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(finding.File), 300), "`", "")
-	switch {
-	case file == "":
+	location := sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(finding.File), 300)
+	if location == "" {
 		return ""
-	case finding.Line > 0:
-		return fmt.Sprintf("`%s:%d`", file, finding.Line)
-	default:
-		return fmt.Sprintf("`%s`", file)
 	}
+	if finding.Line > 0 {
+		location = fmt.Sprintf("%s:%d", location, finding.Line)
+	}
+	return security.MarkdownCodeSpan(location)
 }
 
 func repositoryMonitorValidationHeadline(status string) string {
@@ -310,7 +310,8 @@ func repositoryMonitorIssuePayloadCommands(payload map[string]any, limit int) st
 	for _, entry := range raw {
 		text, _ := entry.(string)
 		if strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 500 &&
-			!strings.Contains(text, "<!-- orka") && redactRepositoryMonitorReviewText(text) == text {
+			!strings.Contains(text, "<!-- orka") && redactRepositoryMonitorReviewText(text) == text &&
+			sanitizeRepositoryMonitorPublishedText(text, 500) == strings.TrimSpace(text) {
 			commands = append(commands, text)
 		}
 		if len(commands) == limit {
@@ -334,7 +335,7 @@ func repositoryMonitorIssuePayloadList(payload map[string]any, key string, limit
 	items := make([]string, 0, min(len(raw), limit))
 	for _, entry := range raw {
 		text, _ := entry.(string)
-		if text = sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(text), 500); text != "" {
+		if text = sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(text), 500); text != "" {
 			items = append(items, text)
 		}
 		if len(items) == limit {
