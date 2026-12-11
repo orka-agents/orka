@@ -744,7 +744,7 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 		fmt.Fprintf(&b, " · confidence %s", confidence)
 	}
 	b.WriteString("\n\n")
-	summary := sanitizeRepositoryMonitorReviewText(record.Summary, repositoryMonitorReviewTextMaxRunes)
+	summary := renderRepositoryMonitorMarkdownField(record.Summary, repositoryMonitorReviewTextMaxRunes)
 	if summary == "" {
 		summary = "Orka completed a structured pull request review."
 	}
@@ -830,7 +830,7 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 	if image := sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(record.ValidationImage), 2048); image != "" {
 		fmt.Fprintf(&b, "Image: %s\n\n", image)
 	}
-	evidence := sanitizeRepositoryMonitorReviewText(record.ValidationEvidence, repositoryMonitorReviewTextMaxRunes)
+	evidence := renderRepositoryMonitorMarkdownField(record.ValidationEvidence, repositoryMonitorReviewTextMaxRunes)
 	if evidence == "" {
 		evidence = "No validation evidence was recorded."
 	}
@@ -891,10 +891,10 @@ func renderRepositoryMonitorFindingSummary(art repositoryMonitorCommentArt, find
 		head += " · " + where
 	}
 	parts := []string{head + note}
-	if body := sanitizeRepositoryMonitorReviewText(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
+	if body := renderRepositoryMonitorMarkdownField(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
 		parts = append(parts, indent.Replace(body))
 	}
-	if recommendation := sanitizeRepositoryMonitorReviewText(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
+	if recommendation := renderRepositoryMonitorMarkdownField(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
 		parts = append(parts, "**Suggested fix:**", indent.Replace(recommendation))
 	}
 	return strings.Join(parts, "\n\n  ")
@@ -949,11 +949,11 @@ func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, recor
 	var b strings.Builder
 	b.WriteString(art.inlineTitle(finding.Priority, sanitizeRepositoryMonitorReviewText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Orka finding")), 240)))
 	b.WriteString("\n\n")
-	if body := sanitizeRepositoryMonitorReviewText(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
+	if body := renderRepositoryMonitorMarkdownField(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
 		b.WriteString(body)
 		b.WriteString("\n\n")
 	}
-	if recommendation := sanitizeRepositoryMonitorReviewText(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
+	if recommendation := renderRepositoryMonitorMarkdownField(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
 		b.WriteString("**Suggested fix:**\n\n")
 		b.WriteString(recommendation)
 		b.WriteString("\n\n")
@@ -1056,6 +1056,32 @@ func repositoryMonitorPriorityRank(priority string) (int, bool) {
 func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
 	value = redactRepositoryMonitorReviewText(strings.TrimSpace(value))
 	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
+}
+
+func renderRepositoryMonitorMarkdownField(value string, maxRunes int) string {
+	text := sanitizeRepositoryMonitorReviewText(value, maxRunes)
+	var fence, closing string
+	for line := range strings.SplitSeq(text, "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		indent := len(line) - len(trimmed)
+		if indent > 3 || trimmed == "" || (trimmed[0] != '`' && trimmed[0] != '~') {
+			continue
+		}
+		tail := strings.TrimLeft(trimmed, trimmed[:1])
+		length := len(trimmed) - len(tail)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) && strings.Trim(tail, " \t") == "" {
+				fence = ""
+			}
+		} else if length >= 3 && (trimmed[0] != '`' || !strings.ContainsRune(tail, '`')) {
+			fence = trimmed[:length]
+			closing = line[:indent+length]
+		}
+	}
+	if fence != "" {
+		return text + "\n" + closing
+	}
+	return text
 }
 
 func redactRepositoryMonitorReviewText(value string) string {

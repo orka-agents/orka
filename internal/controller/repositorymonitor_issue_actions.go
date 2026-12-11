@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -446,6 +447,18 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	}
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_task_created", fmt.Sprintf("Issue #%d implementation task queued", item.Number), map[string]any{eventTaskNameField: taskName, acpSessionOutcomeCreated: created, repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation}); err != nil {
 		return 0, err
+	}
+	if queueable && item.StatusCommentID != "" {
+		statusRecord := &store.ActionRecord{
+			ID:             "implementing-" + taskName,
+			CommandEventID: command.ID,
+			ActionKind:     repositoryMonitorIssueActionImplementation,
+			SnapshotDigest: item.SnapshotDigest,
+			Summary:        "Orka has scheduled an implementation task.",
+		}
+		if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, statusRecord); err != nil {
+			log.FromContext(ctx).Info("Could not refresh implementation status comment", "issue", item.Number)
+		}
 	}
 	if created {
 		return 1, nil
@@ -2675,7 +2688,16 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record, r.repositoryMonitorLinkedPullRequestURL(ctx, monitor, item, owner, repository))
+	stage := repositoryMonitorIssueStageFor(item, record.ActionKind)
+	hasPlan := item.WorkflowPhase == repositoryMonitorIssuePhasePlanned || item.WorkflowPhase == repositoryMonitorIssuePhasePlanReady
+	if !hasPlan && len(stage.track) > 0 && stage.track[0] == repositoryMonitorBadgeDone {
+		plan, err := r.latestCurrentIssuePlan(ctx, monitor, item)
+		if err != nil {
+			return err
+		}
+		hasPlan = plan != nil
+	}
+	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record, r.repositoryMonitorLinkedPullRequestURL(ctx, monitor, item, owner, repository), hasPlan)
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
@@ -2899,10 +2921,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLinkedPullRequestURL(ctx 
 	return ""
 }
 
-func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord, pullRequestURL string) string {
+func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord, pullRequestURL string, hasPlan bool) string {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(record.PayloadJSON), &payload)
-	summary := sanitizeRepositoryMonitorPublicCommentText(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary))
+	summary := renderRepositoryMonitorMarkdownField(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary), repositoryMonitorReviewTextMaxRunes)
 	if summary == "" {
 		summary = "No summary provided."
 	}
@@ -2915,6 +2937,9 @@ func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, 
 	if len(stage.track) > 0 {
 		cells := make([]string, len(stage.track))
 		for i, name := range stage.track {
+			if i == 0 && name == repositoryMonitorBadgeDone && !hasPlan {
+				name = repositoryMonitorBadgeSkipped
+			}
 			if i == 2 {
 				cells[i] = art.linkedBadge(name, pullRequestURL)
 			} else {
