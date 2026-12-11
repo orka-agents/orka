@@ -219,9 +219,43 @@ func TestServer_CORS(t *testing.T) {
 		t.Fatalf("Test request failed: %v", err)
 	}
 
-	corsHeader := resp.Header.Get("Access-Control-Allow-Origin")
-	if corsHeader == "" {
-		t.Error("Missing Access-Control-Allow-Origin header")
+	if corsHeader := resp.Header.Get("Access-Control-Allow-Origin"); corsHeader != "" {
+		t.Errorf("Access-Control-Allow-Origin = %q without configured origins, want none", corsHeader)
+	}
+}
+
+func TestServerCORSAllowsOnlyConfiguredOrigins(t *testing.T) {
+	t.Setenv("ORKA_CORS_ALLOWED_ORIGINS", " https://dashboard.example.test , ")
+	scheme := runtime.NewScheme()
+	_ = corev1alpha1.AddToScheme(scheme)
+	server := NewServer(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, ServerConfig{Port: 8080})
+	for origin, want := range map[string]string{
+		"https://dashboard.example.test": "https://dashboard.example.test",
+		"https://other.example.test":     "",
+	} {
+		req := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		resp, err := server.app.Test(req)
+		if err != nil {
+			t.Fatalf("Test request failed: %v", err)
+		}
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != want {
+			t.Errorf("origin %q: Access-Control-Allow-Origin = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+func TestAPICORSAllowedOriginsIgnoresBlankEntries(t *testing.T) {
+	t.Parallel()
+	if got := apiCORSAllowedOrigins(""); len(got) != 0 {
+		t.Fatalf("apiCORSAllowedOrigins(empty) = %v, want none", got)
+	}
+	if got := apiCORSAllowedOrigins(" , "); len(got) != 0 {
+		t.Fatalf("apiCORSAllowedOrigins(blank) = %v, want none", got)
+	}
+	if got := apiCORSAllowedOrigins("https://a.example, https://b.example"); len(got) != 2 || got[1] != "https://b.example" {
+		t.Fatalf("apiCORSAllowedOrigins(list) = %v", got)
 	}
 }
 
@@ -593,5 +627,20 @@ func TestServer_SetupRoutes_InternalAPI(t *testing.T) {
 				t.Errorf("StatusCode = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 			}
 		})
+	}
+}
+
+func TestMCPAllowedOriginsMatchTheAPIDefault(t *testing.T) {
+	t.Parallel()
+	server := &mcpServer{allowedOrigins: mcpAllowedOrigins("")}
+	if !server.originAllowed("") {
+		t.Fatal("request without an Origin header was refused")
+	}
+	if server.originAllowed("https://other.example") {
+		t.Fatal("cross-origin request allowed without configured origins")
+	}
+	configured := &mcpServer{allowedOrigins: mcpAllowedOrigins(" https://ide.example ")}
+	if !configured.originAllowed("https://ide.example") || configured.originAllowed("https://other.example") {
+		t.Fatal("configured origins were not applied exactly")
 	}
 }

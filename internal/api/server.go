@@ -343,33 +343,37 @@ func (s *Server) setupMiddleware() {
 
 	s.app.Use(NewTracingMiddleware())
 
-	allowedOrigins := os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")
-	if allowedOrigins == "" {
-		allowedOrigins = "*"
+	if origins := apiCORSAllowedOrigins(os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")); len(origins) > 0 {
+		allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
+		if s.config.MCP.Enabled {
+			allowHeaders = append(allowHeaders, mcpCORSHeaders...)
+		}
+		var exposeHeaders []string
+		if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
+			exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
+		}
+		s.app.Use(cors.New(cors.Config{
+			AllowOrigins:  origins,
+			AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+			AllowHeaders:  allowHeaders,
+			ExposeHeaders: exposeHeaders,
+		}))
 	}
-	origins := strings.Split(allowedOrigins, ",")
-	for i, o := range origins {
-		origins[i] = strings.TrimSpace(o)
-	}
-	allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
-	if s.config.MCP.Enabled {
-		allowHeaders = append(allowHeaders, mcpCORSHeaders...)
-	}
-	var exposeHeaders []string
-	if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
-		exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
-	}
-	s.app.Use(cors.New(cors.Config{
-		AllowOrigins:  origins,
-		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:  allowHeaders,
-		ExposeHeaders: exposeHeaders,
-	}))
 
 	s.app.Use(NewLoggingMiddleware())
 
 	s.app.Use(NewMetricsMiddleware())
 
+}
+
+func apiCORSAllowedOrigins(raw string) []string {
+	var origins []string
+	for origin := range strings.SplitSeq(raw, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 func allowedCORSHeaders(contextTokens ContextTokenConfig) []string {
