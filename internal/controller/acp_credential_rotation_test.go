@@ -562,6 +562,42 @@ func TestQueueAdoptsCredentialBindingsOfAPersistedAttempt(t *testing.T) {
 	notAdopted("no persisted attempt", fixture.task, "missing-attempt")
 }
 
+func TestAdoptedCredentialBindingsFailClosedAtStart(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	workspace := &corev1alpha1.WorkspaceConfig{
+		GitRepo:           "https://github.com/orka-agents/orka.git",
+		ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: rotationSecretName},
+	}
+	fixture := newFrozenCredentialFixture(t, ctx, "adopted-fail-closed", rotationFingerprintKey, workspace,
+		rotationSecret(rotationSecretUID, rotationTokenOne, rotationAuthority))
+	if len(fixture.bindings) != 1 || fixture.bindings[0].Authority != rotationAuthority {
+		t.Fatalf("frozen bindings = %#v", fixture.bindings)
+	}
+	adoptThenStart := func(name, wantCode string) {
+		t.Helper()
+		adopted, _, ok, err := persistedPromptCredentialBindings(ctx, fixture.controlStore, fixture.attemptID, fixture.task)
+		if err != nil || !ok || len(adopted) != 1 || adopted[0] != fixture.bindings[0] {
+			t.Fatalf("%s: adopted = %#v ok %v err %v, want the frozen binding", name, adopted, ok, err)
+		}
+		err = fixture.dispatcher.freezeWorkspaceCredentialVersions(ctx, fixture.task, fixture.attemptID)
+		var blocked *acpWorkspaceCredentialBlockedError
+		if !errors.As(err, &blocked) || blocked.code != wantCode {
+			t.Fatalf("%s: start = %v, want a credential block with %s", name, err, wantCode)
+		}
+	}
+	if err := fixture.kubeClient.Delete(ctx, rotationSecret(rotationSecretUID, rotationTokenOne, rotationAuthority)); err != nil {
+		t.Fatal(err)
+	}
+	adoptThenStart("deleted Secret", workspacecredential.CodeSecretMissing)
+	recreatedUID := types.UID("workspace-credential-recreated-uid")
+	if err := fixture.kubeClient.Create(ctx, rotationSecret(recreatedUID, rotationTokenOne, rotationAuthority)); err != nil {
+		t.Fatal(err)
+	}
+	adoptThenStart("Secret re-created with the same token and authority", workspacecredential.CodeSecretReplaced)
+}
+
 func TestQueueKeepsThePersistedAttemptWhenItsSecretIsGone(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
