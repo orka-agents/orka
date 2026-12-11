@@ -61,6 +61,43 @@ func TestRunACPExternalEffectWithRetryRetainsLeaseAcrossTransientFailure(t *test
 	}
 }
 
+type retryAfterExternalEffectError struct{ delay time.Duration }
+
+func (e *retryAfterExternalEffectError) Error() string { return "retry later" }
+
+func (e *retryAfterExternalEffectError) RetryAfter() time.Duration { return e.delay }
+
+func TestRunACPExternalEffectWithRetryHonorsRetryAfter(t *testing.T) {
+	controlStore, fence, closeStore := newACPSessionTestStore(
+		t, filepath.Join(t.TempDir(), "external-effect-retry-after.db"),
+	)
+	defer closeStore()
+	dispatcher := &ACPDispatcher{Store: controlStore}
+	identity := store.ExternalEffectIdentity{
+		Kind: "workspace.prepare", Namespace: "default", AggregateID: "task-retry-after", OperationID: "workspace-prepare-retry-after",
+	}
+	attempts := 0
+	started := time.Now()
+
+	result, err := runACPExternalEffectWithRetryPolicy(
+		context.Background(), dispatcher, fence, identity, map[string]string{"source": "immutable"},
+		5*time.Millisecond, time.Second,
+		func(context.Context) (string, error) {
+			attempts++
+			if attempts == 1 {
+				return "", &retryAfterExternalEffectError{delay: 40 * time.Millisecond}
+			}
+			return "prepared", nil
+		},
+	)
+	if err != nil || result != "prepared" {
+		t.Fatalf("retry result = %q, error = %v", result, err)
+	}
+	if elapsed := time.Since(started); elapsed < 40*time.Millisecond {
+		t.Fatalf("retry elapsed = %s, want at least 40ms", elapsed)
+	}
+}
+
 func TestRunACPExternalEffectWithRetryStopsWithinLeaseBudget(t *testing.T) {
 	controlStore, fence, closeStore := newACPSessionTestStore(
 		t, filepath.Join(t.TempDir(), "external-effect-budget.db"),

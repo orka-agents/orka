@@ -118,7 +118,14 @@ func setupJobBuilder() *JobBuilder {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)
 	_ = corev1.AddToScheme(scheme)
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+	names := []string{"my-git-creds", "git-credentials", "source-read", "publication-write", "target-write"}
+	objects := make([]client.Object, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: name}, Data: map[string][]byte{
+			defaultACPWorkspaceCredentialKey: []byte("token"), "source-token": []byte("token"), "target-token": []byte("token"),
+		}})
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	b := NewJobBuilder(fakeClient)
 	b.ControllerURL = testControllerURL
 	b.ControllerMode = executionmode.HarnessV2
@@ -1742,6 +1749,68 @@ func hasAgentEnvFromSecret(envFrom []corev1.EnvFromSource) bool {
 		}
 	}
 	return false
+}
+
+func TestJobBuilderRejectsGitHubAppSecretsForDirectWorkspaceCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		set  func(*corev1alpha1.WorkspaceConfig, *corev1alpha1.WorkspaceCredentialReference)
+	}{
+		{"source read", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.ReadCredentialRef = ref
+		}},
+		{"publication read", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.PublicationReadCredentialRef = ref
+		}},
+		{"publication write", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.PublicationCredentialRef = ref
+		}},
+		{"forge", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.ForgeCredentialRef = ref
+		}},
+		{"commit signing", func(workspace *corev1alpha1.WorkspaceConfig, ref *corev1alpha1.WorkspaceCredentialReference) {
+			workspace.CommitSigningCredentialRef = ref
+		}},
+	}
+	for _, taskType := range []corev1alpha1.TaskType{corev1alpha1.TaskTypeContainer, corev1alpha1.TaskTypeAI} {
+		for _, tc := range tests {
+			t.Run(string(taskType)+" "+tc.name, func(t *testing.T) {
+				scheme := runtime.NewScheme()
+				_ = corev1alpha1.AddToScheme(scheme)
+				_ = corev1.AddToScheme(scheme)
+				secret := &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Namespace: defaultNS, Name: "app-secret"},
+					Type:       corev1.SecretType(corev1alpha1.GitHubAppSecretType),
+				}
+				builder := NewJobBuilder(fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build())
+				workspace := &corev1alpha1.WorkspaceConfig{GitRepo: "https://github.com/example/repo"}
+				tc.set(workspace, &corev1alpha1.WorkspaceCredentialReference{Name: secret.Name, Key: "privateKey"})
+				task := &corev1alpha1.Task{
+					ObjectMeta: metav1.ObjectMeta{Name: "direct-task", Namespace: defaultNS},
+					Spec:       corev1alpha1.TaskSpec{Type: taskType, Image: testBusyboxImage, Workspace: workspace},
+				}
+
+				_, err := builder.Build(context.Background(), task, nil, nil)
+				if err == nil || !strings.Contains(err.Error(), corev1alpha1.GitHubAppSecretType) {
+					t.Fatalf("Build() error = %v, want GitHub App Secret rejection", err)
+				}
+			})
+		}
+	}
+}
+
+func TestJobBuilderRejectsUnresolvedDirectWorkspaceCredential(t *testing.T) {
+	builder := setupJobBuilder()
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "missing-credential", Namespace: defaultNS},
+		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Workspace: &corev1alpha1.WorkspaceConfig{
+			GitRepo:           "https://github.com/example/repo",
+			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "missing"},
+		}},
+	}
+	if _, err := builder.Build(context.Background(), task, nil, nil); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("Build() error = %v, want unresolved credential rejection", err)
+	}
 }
 
 func TestJobBuilder_Build_ContainerTask_GitSecretVolume_DirectMountOptIn(t *testing.T) {
