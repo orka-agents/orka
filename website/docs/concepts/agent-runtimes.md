@@ -474,8 +474,9 @@ The ACP child may edit the materialized checkout, but its Git configuration, ref
 6. independently verifies the remote ref with the target-read credential;
 7. reconciles a pull request with the forge-only credential when `createPR: true`.
 
-At reservation, Orka freezes the selected Secret UID/resourceVersion and key for
-each role. The credential broker releases a value only to the
+When an attempt is queued, Orka freezes the selected Secret UID, key, and
+authority for each role; [Rotating workspace credentials](../reference/resources.md#rotating-workspace-credentials)
+lists which later rewrites it accepts. The credential broker releases a value only to the
 Workspace/Publisher for the exact active operation. No Git or forge credential
 enters the runtime Pod. Branch push is the minimum durable delivery;
 pull-request reconciliation is opt-in.

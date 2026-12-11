@@ -81,11 +81,30 @@ spec:
                     PromptCredentialBinding freezes one role-specific Secret identity without
                     storing credential material.
                   properties:
+                    authority:
+                      description: |-
+                        Authority is the verified orka.ai/credential-authority annotation of the
+                        Secret when the attempt was queued. A bearer credential may later carry
+                        different material only if the annotation is unchanged and the Secret's
+                        orka-credential-binding key binds the new material to it.
+                      pattern: ^sha256:[a-f0-9]{64}$
+                      type: string
+                    materialFingerprint:
+                      description: |-
+                        MaterialFingerprint is a keyed, non-reversible fingerprint of the
+                        credential value under a controller-held key. A rewrite of the Secret
+                        with the same value keeps the same fingerprint.
+                      pattern: ^hmac-sha256:[a-f0-9]{64}$
+                      type: string
                     namespace:
                       maxLength: 253
                       minLength: 1
                       type: string
                     resourceVersion:
+                      description: |-
+                        ResourceVersion is the Secret version read when the attempt was queued.
+                        A binding without a materialFingerprint requires this exact version on
+                        every use.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -96,6 +115,13 @@ spec:
                       - TargetWrite
                       - Forge
                       - CommitSign
+                      type: string
+                    scheme:
+                      description: |-
+                        Scheme versions how the binding is verified. Bindings without a scheme
+                        require the exact resourceVersion.
+                      enum:
+                      - v1
                       type: string
                     secretKey:
                       maxLength: 253
@@ -117,6 +143,9 @@ spec:
                   - secretName
                   - secretUid
                   type: object
+                  x-kubernetes-validations:
+                  - message: materialFingerprint and authority require a binding scheme
+                    rule: has(self.scheme) || (!has(self.materialFingerprint) && !has(self.authority))
                 maxItems: 5
                 type: array
                 x-kubernetes-list-map-keys:

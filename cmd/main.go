@@ -101,6 +101,7 @@ import (
 	"github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workerenv"
 	"github.com/orka-agents/orka/internal/workspace"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	// +kubebuilder:scaffold:imports
 )
@@ -1680,6 +1681,11 @@ func main() {
 		os.Exit(1)
 	}
 	outboundAccessResolver.AuditPseudonymKey = auditKey
+	workspaceCredentialFingerprintKey, keyErr := hkdf.Key(sha256.New, snapshotKey, nil, workspacecredential.FingerprintKeyInfo, 32)
+	if keyErr != nil {
+		setupLog.Error(keyErr, "unable to derive the workspace credential fingerprint key")
+		os.Exit(1)
+	}
 	if agentIdentitySource != nil {
 		outboundAccessResolver.DelegationLive = controller.DelegationLiveness{
 			Reader: mgr.GetAPIReader(), Sessions: appStorage,
@@ -2152,6 +2158,7 @@ func main() {
 		ACPWorkspaceDispatchEnabled:   acpWorkspaceDispatchEnabled,
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
+		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
@@ -2187,7 +2194,8 @@ func main() {
 		os.Exit(1)
 	}
 	acpDispatcher := &controller.ACPDispatcher{
-		ACPProviderProxyEntraIdentity: strings.TrimSpace(acpProviderProxyEntraIdentity),
+		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 
 		Identity:        agentIdentityConfig,
 		SubstrateRouter: runtimePoolSubstrateRouter,
@@ -2658,6 +2666,7 @@ func main() {
 			RuntimeAvailability:    runtimeAvailability,
 			ProviderIdentities:     providerIdentityTokens,
 		},
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 	})
 	mcpBroker, err := controller.NewProductionACPMCPBroker(controller.ACPMCPBrokerDependencies{
 		TaskProvenanceProtected: taskProvenanceProtected,

@@ -18,6 +18,7 @@ type PromptAttemptDeliveryState string
 
 // PromptCredentialBinding freezes one role-specific Secret identity without
 // storing credential material.
+// +kubebuilder:validation:XValidation:rule="has(self.scheme) || (!has(self.materialFingerprint) && !has(self.authority))",message="materialFingerprint and authority require a binding scheme"
 type PromptCredentialBinding struct {
 	// +kubebuilder:validation:Enum=SourceRead;TargetRead;TargetWrite;Forge;CommitSign
 	Role string `json:"role"`
@@ -38,9 +39,33 @@ type PromptCredentialBinding struct {
 	// +kubebuilder:validation:MaxLength=253
 	SecretUID string `json:"secretUid"`
 
+	// ResourceVersion is the Secret version read when the attempt was queued.
+	// A binding without a materialFingerprint requires this exact version on
+	// every use.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	ResourceVersion string `json:"resourceVersion"`
+
+	// Scheme versions how the binding is verified. Bindings without a scheme
+	// require the exact resourceVersion.
+	// +optional
+	// +kubebuilder:validation:Enum=v1
+	Scheme string `json:"scheme,omitempty"`
+
+	// MaterialFingerprint is a keyed, non-reversible fingerprint of the
+	// credential value under a controller-held key. A rewrite of the Secret
+	// with the same value keeps the same fingerprint.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^hmac-sha256:[a-f0-9]{64}$`
+	MaterialFingerprint string `json:"materialFingerprint,omitempty"`
+
+	// Authority is the verified orka.ai/credential-authority annotation of the
+	// Secret when the attempt was queued. A bearer credential may later carry
+	// different material only if the annotation is unchanged and the Secret's
+	// orka-credential-binding key binds the new material to it.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	Authority string `json:"authority,omitempty"`
 }
 
 // PromptAttemptSpec is the immutable identity and request binding for one

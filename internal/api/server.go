@@ -116,6 +116,8 @@ type ServerConfig struct {
 	ProviderUseAuthorization  bool
 	TaskWebhookKeys           taskwebhook.KeySource
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
+
+	WorkspaceCredentialFingerprintKey []byte
 }
 
 type Server struct {

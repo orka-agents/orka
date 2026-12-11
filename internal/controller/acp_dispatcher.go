@@ -128,7 +128,8 @@ type ACPDispatcher struct {
 	Informers                cache.Informers
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
-	ACPProviderProxyEntraIdentity string
+	ACPProviderProxyEntraIdentity     string
+	WorkspaceCredentialFingerprintKey []byte
 
 	wake          chan struct{}
 	wakeOnce      sync.Once
@@ -4048,7 +4049,7 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 		defer cancel()
 		_ = d.releaseRuntimePoolReservation(releaseCtx, *target.reservation)
 	}
-	if err := d.freezeWorkspaceCredentialVersions(ctx, task); err != nil {
+	if err := d.freezeWorkspaceCredentialVersions(ctx, task, attemptID); err != nil {
 		releaseClaim()
 		if blocked, ok := asACPWorkspaceCredentialBlockedError(err); ok {
 			if settleErr := d.settleFrozenWorkspaceCredentialBlocked(ctx, task, attemptID, fence, blocked); settleErr != nil {
@@ -4230,7 +4231,7 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 	}
 	return d.failTaskBeforeSessionBinding(
 		ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed,
-		acpCredentialBlockedExecutionReason, acpCredentialBlockedMessage,
+		acpCredentialBlockedExecutionReason, acpCredentialBlockedTaskMessage(blocked),
 	)
 }
 

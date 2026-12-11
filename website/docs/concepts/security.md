@@ -365,8 +365,10 @@ lists them.
 - `Task.spec.workspace.readCredentialRef`,
   `publicationReadCredentialRef`, `publicationCredentialRef`, and
   `forgeCredentialRef` store only same-namespace Secret references; the
-  selected UID/resourceVersion is frozen at reservation and values never appear
-  in Task status.
+  selected UID, key, and authority are frozen when the attempt is queued
+  ([rotation rules](../reference/resources.md#rotating-workspace-credentials))
+  and values never appear in Task status. A rotation authority is the Secret
+  writer's own claim, so restrict write access to these Secrets.
 - Git credentials are resolved by the clean-room boundary and are never mounted into ACP runtime Pods.
 - Known Orka-supplied secret values are redacted before logs, events, results, transcripts, and traces; raw prompt/repository content still requires RBAC, encryption, retention, and content-capture policy.
 

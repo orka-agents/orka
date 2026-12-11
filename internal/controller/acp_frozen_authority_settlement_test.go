@@ -21,6 +21,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	kubestore "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 //nolint:gocyclo // The regression keeps rotation/deletion settlement invariants in one lifecycle.
@@ -31,38 +32,44 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 		mutate       func(*corev1.Secret)
 		deleteSecret bool
 		added        bool
+		code         string
 	}{
 		{
 			name: "rotated",
 			mutate: func(secret *corev1.Secret) {
 				secret.Data[defaultACPWorkspaceCredentialKey] = []byte("rotated-secret-value")
 			},
+			code: workspacecredential.CodeAuthorityUnverified,
 		},
-		{name: "deleted", deleteSecret: true},
-		{name: "added after queue", added: true},
+		{name: "deleted", deleteSecret: true, code: workspacecredential.CodeSecretMissing},
+		{name: "added after queue", added: true, code: workspacecredential.CodeAuthorityUnverified},
 		{
 			name: "missing key",
 			mutate: func(secret *corev1.Secret) {
 				delete(secret.Data, defaultACPWorkspaceCredentialKey)
 			},
+			code: workspacecredential.CodeSecretMissing,
 		},
 		{
 			name: "empty key",
 			mutate: func(secret *corev1.Secret) {
 				secret.Data[defaultACPWorkspaceCredentialKey] = []byte(" \n\t")
 			},
+			code: workspacecredential.CodeSecretMissing,
 		},
 		{
 			name: "oversized key",
 			mutate: func(secret *corev1.Secret) {
 				secret.Data[defaultACPWorkspaceCredentialKey] = []byte(strings.Repeat("x", maxACPWorkspaceCredentialBytes+1))
 			},
+			code: workspacecredential.CodeSecretMissing,
 		},
 		{
 			name: "invalid key",
 			mutate: func(secret *corev1.Secret) {
 				secret.Data[defaultACPWorkspaceCredentialKey] = []byte("invalid\x00secret-value")
 			},
+			code: workspacecredential.CodeSecretMissing,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -108,8 +115,8 @@ func TestReserveTaskSettlesFrozenWorkspaceCredentialBlocked(t *testing.T) {
 				originalSecretValue = "original-secret-value"
 				wantOperation       = "credential-blocked"
 				wantExecutionReason = corev1alpha1.TaskExecutionReason("CredentialBlocked")
-				wantMessage         = "workspace credential changed or became unavailable after queue; refusing to change frozen authority"
 			)
+			wantMessage := "workspace credential changed or became unavailable after queue; refusing to change frozen authority: " + test.code
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
 					Namespace: "default", Name: "workspace-credential", UID: types.UID("workspace-credential-uid"),
