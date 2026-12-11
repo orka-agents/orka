@@ -920,4 +920,10 @@ func TestSensitiveTextHandlesDeepUnfinishedNestedTemplatesLinearly(t *testing.T)
 	if !okScalarUsage || gotScalarUsage != `{"tokenUsage":1234,"token_usage":5678,"tokenStats":"[REDACTED]"}` {
 		t.Fatalf("JSONDocument(scalarTokenUsage) = %s, %t, want scalar tokenUsage preserved", gotScalarUsage, okScalarUsage)
 	}
+	decoratedKeys := `{"cookieJar":"session=abc123","authorization_header":"opaque-auth","proxyAuthorizationHeader":"Basic xyz","set_cookie_values":["a=1"],"authorizationPolicy":"allow-admin"}`
+	gotDecorated, okDecorated := JSONDocument(decoratedKeys, SensitiveText)
+	wantDecorated := `{"cookieJar":"[REDACTED]","authorization_header":"[REDACTED]","proxyAuthorizationHeader":"[REDACTED]","set_cookie_values":"[REDACTED]","authorizationPolicy":"allow-admin"}`
+	if !okDecorated || gotDecorated != wantDecorated {
+		t.Fatalf("JSONDocument(decoratedKeys) = %s, %t, want %s", gotDecorated, okDecorated, wantDecorated)
+	}
 }
