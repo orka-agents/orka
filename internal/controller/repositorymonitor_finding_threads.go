@@ -21,7 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-const repositoryMonitorAddressedPrefix = "✅ Addressed in `"
+var repositoryMonitorAddressedNote = regexp.MustCompile("^(?:✅ Addressed in `|<img alt=\"Fixed\"[^>]*> in `|\\*\\*Fixed\\*\\* in `)")
 
 const repositoryMonitorGraphQLNumberVariable = "number"
 
@@ -60,7 +60,7 @@ func (r *RepositoryMonitorReconciler) markRepositoryMonitorFixedFindingThreads(c
 	if err != nil {
 		return err
 	}
-	note := repositoryMonitorAddressedPrefix + shortRepositoryMonitorHead(record.HeadSHA) + "`.\n\n"
+	note := r.commentArt().badge(repositoryMonitorBadgeFixed) + " in `" + shortRepositoryMonitorHead(record.HeadSHA) + "`.\n\n"
 	for _, target := range targets {
 		if err := r.markRepositoryMonitorFindingAddressed(ctx, monitor, item.Number, record, target, threads, owner, repository, token, note); err != nil {
 			return err
@@ -167,7 +167,7 @@ func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx 
 		return nil
 	}
 	markErr := func() error {
-		if !strings.HasPrefix(target.comment.Body, repositoryMonitorAddressedPrefix) {
+		if !repositoryMonitorAddressedNote.MatchString(target.comment.Body) {
 			if err := r.updateRepositoryMonitorReviewComment(ctx, owner, repository, token, target.comment.ID, note+target.comment.Body); err != nil {
 				return err
 			}
@@ -425,7 +425,10 @@ const (
 	repositoryMonitorGraphQLIDsVariable          = "ids"
 )
 
-var repositoryMonitorReviewVerdictLineRegex = regexp.MustCompile(`(?m)^\*\*Verdict:\*\*\s*([a-z_]+)\b`)
+var (
+	repositoryMonitorReviewVerdictMarkerRegex = regexp.MustCompile(`\A<!-- orka:review-verdict ([a-z_]+) -->\n`)
+	repositoryMonitorReviewVerdictLineRegex   = regexp.MustCompile(`\A## Orka review\n\n\*\*Verdict:\*\*[ \t]*([a-z_]+)\b`)
+)
 
 func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestReviewResponse) bool {
 	if review.User == nil {
@@ -496,7 +499,11 @@ func (r *RepositoryMonitorReconciler) newestRepositoryMonitorOwnReview(ctx conte
 }
 
 func repositoryMonitorExtractVerdictFromReviewBody(body string) string {
-	match := repositoryMonitorReviewVerdictLineRegex.FindStringSubmatch(body)
+	body = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")), repositoryMonitorUpdatedReviewNote)
+	match := repositoryMonitorReviewVerdictMarkerRegex.FindStringSubmatch(body)
+	if match == nil {
+		match = repositoryMonitorReviewVerdictLineRegex.FindStringSubmatch(body)
+	}
 	if len(match) < 2 {
 		return ""
 	}
@@ -671,7 +678,7 @@ type repositoryMonitorThreadIndexEntry struct {
 	titleNorm string
 }
 
-var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*(.+)\*\*`)
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^(?:<img alt="P[0-3]"[^>]*>\s*\*\*|\*\*P[0-3?]:\s*)(.+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
 	path = strings.TrimSpace(path)
@@ -696,7 +703,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 			continue
 		}
 		cleanBody := strings.TrimSpace(repositoryMonitorInlineFindingMarker.ReplaceAllString(body, ""))
-		if strings.HasPrefix(cleanBody, repositoryMonitorAddressedPrefix) {
+		if repositoryMonitorAddressedNote.MatchString(cleanBody) {
 			if _, after, ok := strings.Cut(cleanBody, "\n\n"); ok {
 				cleanBody = strings.TrimSpace(after)
 			}
@@ -718,7 +725,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 }
 
 func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
-	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
+	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(repositoryMonitorOneLine(finding.Title), repositoryMonitorFindingDedupeMaxTitleRunes))
 	for _, cand := range candidates {
 		if finding.ID != "" && finding.ID == cand.findingID && finding.Line == cand.line {
 			return cand, repositoryMonitorFindingDedupeReasonID, true

@@ -5725,8 +5725,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode issue status comment body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Orka Issue Status") {
-				t.Fatalf("status comment body = %#v, want Orka Issue Status", body)
+			if !strings.Contains(fmt.Sprint(body["body"]), "## Pull request opened") {
+				t.Fatalf("status comment body = %#v, want the pull request headline", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/7701":
@@ -5734,7 +5734,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode status comment update body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Linked PR: #177") {
+			if !strings.Contains(fmt.Sprint(body["body"]), "Pull request: #177") {
 				t.Fatalf("updated status comment body = %#v, want linked PR", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
@@ -7017,7 +7017,7 @@ func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
 	}
 	record := &store.ActionRecord{PayloadJSON: `{"schemaVersion":"orka.issueResearch.v1","problemStatement":"CI lacks performance regression coverage for the proxy hot path.","needsHuman":true}`}
 	item := &store.MonitorItem{MonitorName: "m", Number: 354, WorkflowPhase: "blocked", SkipReason: "needs_human"}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
+	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, "", false)
 	if !strings.Contains(body, "CI lacks performance regression coverage") {
 		t.Fatalf("research problem statement missing from status comment: %q", body)
 	}
