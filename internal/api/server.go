@@ -750,9 +750,9 @@ func customErrorHandler(c fiber.Ctx, err error) error {
 	if e, ok := err.(*fiber.Error); ok {
 		code = e.Code
 		message = e.Message
-	} else if temporary := temporaryStorageHTTPError(err); temporary != nil {
-		code = temporary.Code
-		message = temporary.Message
+	} else if mapped := storageHTTPError(err); mapped != nil {
+		code = mapped.Code
+		message = mapped.Message
 	}
 	if code == fiber.StatusServiceUnavailable && len(c.Response().Header.Peek(fiber.HeaderRetryAfter)) == 0 {
 		c.Set(fiber.HeaderRetryAfter, serviceUnavailableRetryAfterSeconds)

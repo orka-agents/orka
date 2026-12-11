@@ -567,6 +567,9 @@ func TestRepositoryMonitorFindingRepeats(t *testing.T) {
 		{name: "more severe same title is new", finding: repositoryMonitorReviewFinding{Priority: "P0", File: "a.go", Line: 10, Title: "Error ignored"}},
 		{name: "less severe nearby finding at another priority is new", finding: repositoryMonitorReviewFinding{Priority: "P3", File: "a.go", Line: 11, Title: "Naming"}},
 		{name: "other file", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "b.go", Line: 10, Title: "Error ignored"}},
+		{name: "same title with a leading ./ path", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "./a.go", Line: 12, Title: "Error ignored"}, want: true},
+		{name: "rephrased nearby finding is new", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 12, Title: "Missing nil check on response", Body: "converting to int64"}},
+		{name: "distinct bug on same line", finding: repositoryMonitorReviewFinding{Priority: "P2", File: "a.go", Line: 10, Title: "Race condition on shared map"}},
 	} {
 		if got := repositoryMonitorFindingRepeats(tc.finding, open); got != tc.want {
 			t.Errorf("%s: repeats = %t, want %t", tc.name, got, tc.want)
@@ -1017,5 +1020,25 @@ func TestRepositoryMonitorLedgerFromUnmarkedSensitiveRecordStaysRestricted(t *te
 	loaded, err := repositoryMonitorLedgerFromRecord(record)
 	if err != nil || len(loaded) != 1 || !loaded[0].SecuritySensitive || !repositoryMonitorLedgerSecuritySensitive(loaded) {
 		t.Fatalf("loaded = %+v err=%v, want the unmarked finding of a security-sensitive record restricted", loaded, err)
+	}
+}
+
+func TestRepositoryMonitorMergeFindingLedgerKeepsAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", AlreadyRaised: "T-human", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].ID != "f-open" || ledger[0].AlreadyRaised != "T-human" || ledger[0].AlreadyRaisedURL == "" {
+		t.Fatalf("ledger = %+v, want the repeated finding to carry alreadyRaised", ledger)
+	}
+}
+
+func TestRepositoryMonitorMergeFindingLedgerClearsStaleAlreadyRaisedOnRepeat(t *testing.T) {
+	t.Parallel()
+	previous := []repositoryMonitorReviewFinding{{ID: "f-open", Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored", Status: repositoryMonitorFindingStatusOpen, FirstHead: "old", FirstReview: "review-old", AlreadyRaised: "T-gone", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/1#discussion_r1"}}
+	review := &repositoryMonitorReviewResult{Findings: []repositoryMonitorReviewFinding{{Priority: "P1", File: "a.go", Line: 10, Title: "Error ignored"}}}
+	ledger := repositoryMonitorMergeFindingLedger(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Ledger: previous}, review, "new", "review-new", nil)
+	if len(ledger) != 1 || ledger[0].AlreadyRaised != "" || ledger[0].AlreadyRaisedURL != "" {
+		t.Fatalf("ledger = %+v, want stale alreadyRaised cleared", ledger)
 	}
 }

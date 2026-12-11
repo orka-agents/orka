@@ -449,6 +449,21 @@ func runSessionTurnRecords(t *testing.T, newProvider StateFactory) {
 		require.NoError(t, err, "a repeated finalization only compares the recorded native digest")
 	})
 
+	t.Run("sealed native state at the size bound round-trips", func(t *testing.T) {
+		fixture := newTurnFixture(t, newProvider(t), "largest")
+		ctx := t.Context()
+		finalization := fixture.finalization("largest")
+		finalization.NativeSessionDigest = controlDigest("largest native input")
+		finalization.NativeSession = fixture.nativeFinalization(t, finalization)
+		finalization.NativeSession.Record.Ciphertext = bytes.Repeat([]byte{'n'}, storagev1.MaxSealedNativeSessionBytes)
+		_, err := fixture.provider.CommitSealedSessionTurnFinalization(ctx, finalization)
+		require.NoError(t, err)
+		native, err := fixture.provider.GetSealedNativeSession(ctx, "tenant", "largest", fixture.turn.Key.SessionUID)
+		require.NoError(t, err)
+		requireSameSealedNativeSession(t, finalization.NativeSession.Record, native)
+		requireSameSealedNativeSession(t, finalization.NativeSession.Record, fixture.basis(t).NativeSession)
+	})
+
 	t.Run("a changed transcript rejects sealed native state", func(t *testing.T) {
 		fixture := newTurnFixture(t, newProvider(t), "moved")
 		ctx := t.Context()

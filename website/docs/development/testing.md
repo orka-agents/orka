@@ -105,6 +105,55 @@ The `Repository Monitor Smoke` GitHub Actions workflow runs the same fake-GitHub
 relevant pull requests. Live model execution, publication, and GitHub rule enforcement need
 separate validation against an explicitly selected repository.
 
+### Storage adapter E2E
+
+`scripts/storage-adapter-e2e.sh` runs Orka against a separately deployed storage adapter in
+a Kind cluster it creates with `kindctl` and deletes afterwards. It builds the controller,
+the test-only SQLite adapter in `test/fixtures/storageadapter` and the deterministic external
+runtime, installs the staging Helm chart with `storage.bindings` on the
+adapter, ServiceAccount-token client authentication and
+`storage.experimental.allowPartialWire`, and then:
+
+- runs a Task and two Session turns through the deterministic runtime and reads them
+  through the API;
+- restarts the controller and reads them again;
+- scales the adapter to zero, expects the API to answer `503` with `Retry-After` and a new
+  Task to wait, then restores the adapter and expects the Task to complete;
+- checks that the adapter refuses a token issued for another audience;
+- swaps the fixture's dataset and expects a `DatasetChanged` storage recovery hold.
+
+```bash
+bash scripts/storage-adapter-e2e.sh
+STORAGE_E2E_KEEP_CLUSTER=1 bash scripts/storage-adapter-e2e.sh   # keep the cluster to debug
+```
+
+It is model-free and secret-free and needs Docker, Kind, `kubectl`, Helm, `jq`, OpenSSL
+and Go, and Bash 4 or newer. The `Storage Adapter E2E` workflow runs it on changes to the storage packages,
+the controller, the chart, the fixtures and the script. These variables change what it
+runs:
+
+| Variable | Effect |
+| --- | --- |
+| `ORKA_IMAGE` | Controller image to install instead of building one. |
+| `ADAPTER_IMAGE` | Adapter image to deploy instead of building the fixture. |
+| `ADAPTER_MANIFEST` | Adapter manifest to apply instead of the fixture's. |
+| `STORAGE_E2E_KIND_TAG` | `kindctl` tag. The default is scoped to the run. |
+| `STORAGE_E2E_KINDCTL_BIN` | `kindctl` binary. The default is the repository's copy. |
+| `STORAGE_E2E_KEEP_CLUSTER` | `1` keeps the cluster for debugging. |
+| `STORAGE_E2E_CLEANUP_REPORT_DIR` | Directory for `kind-cleanup.json`. |
+
+An out-of-tree adapter can reuse the script against a pinned controller image with
+`ORKA_IMAGE`, `ADAPTER_IMAGE` and `ADAPTER_MANIFEST`. The script replaces `@NAME@`,
+`@NAMESPACE@`, `@IMAGE@`, `@AUDIENCE@`, `@CONTROLLER_SERVICE_ACCOUNT@` and `@DATABASE@`
+in the manifest, which must:
+
+- run a Deployment and a Service named `@NAME@`;
+- serve the storage wire on the Service's port 8443 with the certificate in Secret
+  `@NAME@-tls` (`tls.crt`, `tls.key`, `ca.crt`), issued for `@NAME@.@NAMESPACE@.svc`;
+- accept ServiceAccount tokens for `@AUDIENCE@` from `@CONTROLLER_SERVICE_ACCOUNT@` only.
+
+The dataset swap runs only against the in-tree fixture.
+
 ## Test structure
 
 ### Go tests
@@ -163,6 +212,7 @@ End-to-end tests run against a dedicated Kind cluster:
 | `.github/workflows/gateway-e2e.yml` | Focused, model-free, secret-free Gateway live E2E in Kind using generated bearer tokens, an ephemeral CA, the TLS reference adapter, and the deterministic echo runtime |
 | `.github/workflows/repository-monitor-smoke.yml` | Focused RepositoryMonitor smoke coverage for store CRUD, API handlers, pull request event handling, targeted single-PR inventory runs, controller queue/review flow, blocked status counts, read-only review task job building, result stdout forwarding, `create_pr_monitor` repository URL and credential validation, GitHub tool `repo_url` scope enforcement, and PR review marker tooling |
 | `.github/workflows/security-scan-e2e.yml` / `scripts/security-scan-e2e.sh` | Secret-free repository security scan Kind validation against pinned `sozercan/nodejs-goof` using the real mapper, deterministic fake Codex analyzer, v2 finding ingestion/drop diagnostics, threat-model rejection, idempotent rescan, and HITL no-auto-patch gating |
+| `.github/workflows/storage-adapter-e2e.yml` / `scripts/storage-adapter-e2e.sh` | Model-free, secret-free Kind run of Orka on a separately deployed storage adapter: Tasks and Session turns through the API, controller restart, adapter outage and recovery, wrong-audience refusal and a dataset swap. See [Storage adapter E2E](#storage-adapter-e2e) |
 | `test/e2e/tools_test.go` | Built-in tools (including `web_fetch`, `file_write`) and custom Tool CRD |
 | `test/e2e/scheduled_task_test.go` | Cron scheduling, suspend, `concurrencyPolicy: Forbid`, history-limit cleanup |
 | `test/e2e/task_lifecycle_test.go` | Timeout/retry/cancel plus session serialization and lock release |
@@ -181,6 +231,22 @@ Markdown, `.agents/`, `.claude/`, `LICENSE`, `.gitignore`, and `.github/` (a cha
 workflow. A UI change is covered by `UI Lint`, `UI Tests`, and the `Website` workflow, whose dashboard build runs `tsc -b`;
 example and docs changes are covered by `Docs Check` and `Go Tests`. `Go Tests` and `Lint` still run on UI changes
 because they are also the release gates, and one Go test reads `ui/src/routes`.
+
+`E2E Tests` builds each image once and runs the specs in parallel shards. Six `Build images` jobs each build a group
+of the 13 suite images (`scripts/e2e-build-images.sh`, whose plan a unit test compares with the suite's own build list),
+save them with `docker save`, and upload them as run artifacts. Seven spec jobs start at the same time, each on its own
+Kind cluster. They create the cluster and warm the Go and tool builds while the images build, then
+`scripts/e2e-fetch-images.sh` waits for the build jobs, downloads the archives, and `docker load`s them. The suite runs with
+`E2E_PREBUILT_IMAGES=1`, which skips the image build and expects the suite's images, built from the same checkout, in
+the local Docker daemon. A final `E2E Tests` job passes only when every build and spec job did, so the check name stays
+stable when shards change.
+
+`scripts/e2e-shard.sh` is the single place that assigns spec files to shards. Each shard except the two `remaining`
+ones lists its spec files; a `remaining` shard runs everything in its lane that no other shard lists, so a new spec file
+runs without an edit. Move a file between shards by editing the table in the script, and keep the shards near equal
+using the per-file times in a recent run's log. `bash scripts/tests/e2e-shard-test.sh` rejects a file claimed by two
+shards or a shard that matches no file, and the spec jobs set `E2E_GINKGO_FAIL_ON_EMPTY=1` so a shard that selects no spec fails at run time. `scripts/e2e-shard.sh env <shard>` prints the `E2E_GINKGO_LABEL_FILTER`,
+`E2E_GINKGO_FOCUS_FILE`, and `E2E_GINKGO_SKIP_FILE` values to pass to `make test-e2e` to reproduce one shard locally.
 
 A new push to a pull request cancels that pull request's in-progress `Tests`, `Lint`, and `E2E Tests` runs. Pushes to
 `main` and release runs are never cancelled.
@@ -337,10 +403,10 @@ go test -tags=e2e ./test/e2e -run 'Test(AimockEval|RuntimeEval|AuthorizationEval
 - The suite enables Task provenance trust after verifying the `orka-admission`
   provenance webhook that `make deploy` installs, so coordination messaging and
   `cancel_task` run in the default lane.
-- The `Agent runtime lifecycle` job in `test-e2e.yml` runs the `agent-runtime`
-  label on its own Kind cluster, and the default job excludes it. Those specs
+- The `Agent runtime` jobs in `test-e2e.yml` run the `agent-runtime` label on
+  their own Kind clusters, and the `General` jobs exclude it. Those specs
   restart the controller and park, replace, and scale RuntimePools, and they
-  need the production idle pool TTL, so the job sets `E2E_ACP_IDLE_POOL_TTL=15m`
+  need the production idle pool TTL, so the jobs set `E2E_ACP_IDLE_POOL_TTL=15m`
   (the default lane uses `5s`). Run them locally with
   `make test-e2e E2E_GINKGO_LABEL_FILTER=agent-runtime E2E_ACP_IDLE_POOL_TTL=15m`.
 - The default lane also runs one clean-room publication end to end without

@@ -77,17 +77,21 @@ type secretReader struct {
 }
 
 func (r *secretReader) credentials(ctx context.Context, adapter *AdapterSource) (*Credentials, error) {
-	if adapter.ClientAuth == nil || adapter.ClientAuth.BearerTokenSecretRef == nil {
-		return nil, invalidf("clientAuth.bearerTokenSecretRef is required")
+	if adapter.ClientAuth == nil ||
+		(adapter.ClientAuth.BearerTokenSecretRef == nil) == (adapter.ClientAuth.ServiceAccountToken == nil) {
+		return nil, invalidf("clientAuth must set exactly one of bearerTokenSecretRef or serviceAccountToken")
 	}
-	token, err := r.value(ctx, *adapter.ClientAuth.BearerTokenSecretRef)
-	if err != nil {
-		return nil, err
+	credentials := &Credentials{}
+	if ref := adapter.ClientAuth.BearerTokenSecretRef; ref != nil {
+		token, err := r.value(ctx, *ref)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateBearerToken(token); err != nil {
+			return nil, secretError(ReasonInvalidSecret, r.namespace, *ref, err)
+		}
+		credentials.bearerToken = token
 	}
-	if err := validateBearerToken(token); err != nil {
-		return nil, secretError(ReasonInvalidSecret, r.namespace, *adapter.ClientAuth.BearerTokenSecretRef, err)
-	}
-	credentials := &Credentials{bearerToken: token}
 	if adapter.TLS != nil && adapter.TLS.CASecretRef != nil {
 		ca, err := r.value(ctx, *adapter.TLS.CASecretRef)
 		if err != nil {

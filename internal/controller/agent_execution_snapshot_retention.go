@@ -112,6 +112,9 @@ func (m *AgentExecutionSnapshotRetentionManager) collectOnce(ctx context.Context
 		if err != nil {
 			return fmt.Errorf("count durable execution snapshot references for %s: %w", id, err)
 		}
+		if counts.PromptAttempts < 0 || counts.SessionTurns < 0 {
+			return fmt.Errorf("execution snapshot %s has negative reference counts", id)
+		}
 		if counts.Total() != 0 {
 			delete(m.unreferencedSince, id)
 			continue
@@ -136,6 +139,9 @@ func (m *AgentExecutionSnapshotRetentionManager) collectOnce(ctx context.Context
 		counts, err = m.Store.CountAgentExecutionSnapshotReferences(ctx, item.Key)
 		if err != nil {
 			return fmt.Errorf("recount durable execution snapshot references for %s: %w", id, err)
+		}
+		if counts.PromptAttempts < 0 || counts.SessionTurns < 0 {
+			return fmt.Errorf("execution snapshot %s has negative reference counts", id)
 		}
 		if counts.Total() != 0 {
 			delete(m.unreferencedSince, id)
