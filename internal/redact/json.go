@@ -66,7 +66,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		return document, false
 	}
 	rawBytes := []byte(trimmed)
-	leaves, redactedLeaves, splitMask, splitKeyMask, splitNumMask, keyClean, numbersClean, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
+	leaves, redactedLeaves, splitMask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, err := collectSplitStringRedactions(rawBytes, redactText, exactValues)
 	if err != nil {
 		return document, false
 	}
@@ -79,7 +79,7 @@ func JSONDocumentWithExactValues(document string, redactText func(string) string
 		splitKeyMask:   splitKeyMask,
 		splitNumMask:   splitNumMask,
 		keyClean:       keyClean,
-		numbersClean:   numbersClean,
+		dirtyNumbers:   dirtyNumbers,
 	}
 	redacted, err := state.redactValue(rawBytes, 0)
 	if err != nil {
@@ -101,7 +101,7 @@ type jsonRedactionState struct {
 	splitKeyMask   map[int]bool
 	splitNumMask   map[int]bool
 	keyClean       bool
-	numbersClean   bool
+	dirtyNumbers   map[int]string
 	leafIndex      int
 	keyIndex       int
 	numIndex       int
@@ -172,11 +172,8 @@ func (s *jsonRedactionState) redactValue(raw []byte, depth int) ([]byte, error) 
 			if s.splitNumMask[idx] || containsAnyExactValue(raw, s.exactValues) {
 				return []byte(`"` + redactedValue + `"`), nil
 			}
-			if !s.numbersClean {
-				value := string(raw)
-				if redacted := s.redactText(value); redacted != value {
-					return encodeJSONString(redacted)
-				}
+			if redacted, ok := s.dirtyNumbers[idx]; ok {
+				return encodeJSONString(redacted)
 			}
 		}
 		return raw, nil
@@ -556,17 +553,17 @@ func isJSONNonSecretKey(key string, value []byte) bool {
 	return false
 }
 
-func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, map[int]bool, bool, bool, error) {
+func collectSplitStringRedactions(raw []byte, redactText func(string) string, exactValues []string) ([]string, []string, map[int]bool, map[int]bool, map[int]bool, bool, map[int]string, error) {
 	var leaves []string
 	var arrayGroups [][2]int
 	var tokens []jsonStringToken
 	var numbers []string
 	if err := collectJSONStringLeaves(raw, 0, &leaves, &arrayGroups, &tokens, &numbers); err != nil {
-		return nil, nil, nil, nil, nil, false, false, err
+		return nil, nil, nil, nil, nil, false, nil, err
 	}
-	numbersClean := areJoinedValuesClean(numbers, redactText)
+	dirtyNumbers := collectDirtyNumbers(numbers, redactText)
 	if len(leaves) == 0 && len(tokens) == 0 {
-		return leaves, nil, nil, nil, nil, true, numbersClean, nil
+		return leaves, nil, nil, nil, nil, true, dirtyNumbers, nil
 	}
 	var mask map[int]bool
 	var pemMask map[int]bool
@@ -584,7 +581,7 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	}
 	keyClean := areObjectKeysClean(tokens, redactText)
 	if len(leaves) < 2 {
-		return leaves, nil, mask, splitKeyMask, splitNumMask, keyClean, numbersClean, nil
+		return leaves, nil, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
 	}
 	exactMask := markExactSplitLeaves(leaves, exactValues)
 	if len(exactMask) > 0 {
@@ -636,15 +633,41 @@ func collectSplitStringRedactions(raw []byte, redactText func(string) string, ex
 	if len(mask) == 0 {
 		mask = nil
 	}
-	return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, numbersClean, nil
+	return leaves, redactedLeaves, mask, splitKeyMask, splitNumMask, keyClean, dirtyNumbers, nil
 }
 
-func areJoinedValuesClean(values []string, redactText func(string) string) bool {
-	if len(values) == 0 {
-		return true
+func collectDirtyNumbers(numbers []string, redactText func(string) string) map[int]string {
+	if len(numbers) == 0 {
+		return nil
 	}
-	joined := strings.Join(values, "\n")
-	return redactText(joined) == joined
+	joined := strings.Join(numbers, "\n")
+	joinedRedacted := redactText(joined)
+	if joinedRedacted == joined {
+		return nil
+	}
+	lines := strings.Split(joinedRedacted, "\n")
+	if len(lines) == len(numbers) {
+		var dirty map[int]string
+		for i, num := range numbers {
+			if lines[i] != num {
+				if dirty == nil {
+					dirty = make(map[int]string)
+				}
+				dirty[i] = lines[i]
+			}
+		}
+		return dirty
+	}
+	var dirty map[int]string
+	for i, num := range numbers {
+		if redacted := redactText(num); redacted != num {
+			if dirty == nil {
+				dirty = make(map[int]string)
+			}
+			dirty[i] = redacted
+		}
+	}
+	return dirty
 }
 
 func areObjectKeysClean(tokens []jsonStringToken, redactText func(string) string) bool {

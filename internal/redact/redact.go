@@ -410,6 +410,11 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 			if end < len(rest) && (shellCtx && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) || (!shellCtx && isUnquotedBacktickSuffixStart(rest[end]))) {
 				return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
 			}
+			if !shellCtx && end < len(rest) {
+				if concatEnd := extendConcatenatedQuotedLiterals(s, valStart, end, head, parity); concatEnd > end {
+					return concatEnd
+				}
+			}
 			return end
 		}
 		return scanUnterminatedBacktickValue(s, valStart)
@@ -417,6 +422,11 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 		end := scanQuotedAssignmentValue(s, valStart, shellCtx, parity)
 		if shellCtx && end > 0 && end < len(rest) && (hasAdjacentShellWordSuffix(s, matchStart, valStart+end, parity) || startsAdjacentShellQuotedSegment(s, valStart, valStart+end, parity)) {
 			return end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
+		}
+		if !shellCtx && end > 0 && end < len(rest) {
+			if concatEnd := extendConcatenatedQuotedLiterals(s, valStart, end, head, parity); concatEnd > end {
+				return concatEnd
+			}
 		}
 		return end
 	default:
@@ -426,6 +436,50 @@ func scanSensitiveAssignmentValue(s string, matchStart, valStart int, head strin
 
 func isGoRawBacktickHead(head string) bool {
 	return strings.Contains(head, ":=")
+}
+
+func extendConcatenatedQuotedLiterals(s string, valStart, end int, head string, parity *lineQuoteParity) int {
+	rest := s[valStart:]
+	goRaw := isGoRawBacktickHead(head)
+	cur := end
+	for cur < len(rest) {
+		i := cur
+		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+			i++
+		}
+		if i >= len(rest) || rest[i] != '+' || (i+1 < len(rest) && (rest[i+1] == '+' || rest[i+1] == '=')) {
+			break
+		}
+		i++
+		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\r' || rest[i] == '\n') {
+			i++
+		}
+		if i >= len(rest) {
+			break
+		}
+		switch rest[i] {
+		case '"', '\'':
+			nextLen := scanQuotedAssignmentValue(s, valStart+i, false, parity)
+			if nextLen == 0 {
+				return cur
+			}
+			cur = i + nextLen
+		case '`':
+			nextLen, closed := scanBacktickTemplate(rest[i:], goRaw)
+			if nextLen == 0 && strings.Contains(rest[i:], "${") && !strings.Contains(rest[i:], "${`") && !strings.Contains(rest[i:], "\\u") {
+				nextLen = scanRawBacktickValue(rest[i:])
+				closed = nextLen > 0
+			}
+			if nextLen > 0 && closed {
+				cur = i + nextLen
+			} else {
+				return len(rest)
+			}
+		default:
+			return cur
+		}
+	}
+	return cur
 }
 
 func isShellAssignmentContext(s string, matchStart int, head string) bool {
@@ -1089,6 +1143,10 @@ func (s *backtickTemplateScanner) stepExprRune(r rune, top *templateScanFrame) {
 			s.unsupportedExpr = true
 			return
 		}
+		if (top.prevIdent == jsKeywordAwait || top.prevIdent == jsKeywordYield) && !isLineTerm {
+			s.unsupportedExpr = true
+			return
+		}
 		top.atStmtStart = false
 		if top.canRegex && !isLineTerm {
 			s.inRegex = true
@@ -1266,6 +1324,10 @@ func (s *backtickTemplateScanner) stepPendingSlash(c byte, top *templateScanFram
 		return true
 	}
 	if top.atStmtStart && !top.canRegex && c != '\r' && c != '\n' {
+		s.unsupportedExpr = true
+		return true
+	}
+	if (top.prevIdent == jsKeywordAwait || top.prevIdent == jsKeywordYield) && c != '\r' && c != '\n' {
 		s.unsupportedExpr = true
 		return true
 	}

@@ -242,6 +242,15 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 		"const password = `${(() => { let [a] = [1], y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                       "const password = [REDACTED]",
 		"const password = `${(() => { let {a} = {a: 1}, y\n/[}}`]/.test(\"x\"); return 0; })()}SYNTHETIC_ASI_CANARY`;":                                    "const password = [REDACTED]",
 		`{"js":"const password = ` + "`${(() => { let x\\n/[}}`]/.test(\\\"x\\\"); return 0; })()}SYNTHETIC_ASI_CANARY`;" + `"}`:                          `{"js":"const password = [REDACTED]"}`,
+		"const await=1;const password=`${await/(/[}`]/.source.length)}PRIVATE_SUFFIX_CANARY`;":                                                            "const await=1;const password=[REDACTED]",
+		"const yield=1;const password=`${yield/(/[}`]/.source.length)}PRIVATE_SUFFIX_CANARY`;":                                                            "const yield=1;const password=[REDACTED]",
+		`{"js":"const await=1;const password=` + "`${await/(/[}`]/.source.length)}PRIVATE_SUFFIX_CANARY`;" + `"}`:                                         `{"js":"const await=1;const password=[REDACTED]"}`,
+		`password := "" + "correct-horse-battery"`:                                                                                                        `password := "[REDACTED]"`,
+		`password := "first" + "correct-horse-battery"; note := "public"`:                                                                                 `password := "[REDACTED]"; note := "public"`,
+		"password := \"first\" +\n\"correct-horse-battery\"; note := \"public\"":                                                                          "password := \"[REDACTED]\"; note := \"public\"",
+		`const password = "" + 'correct-horse-battery' + "tail";`:                                                                                         `const password = "[REDACTED]";`,
+		"const password = `` + `correct-horse-battery`;":                                                                                                  "const password = `[REDACTED]`;",
+		`{"go":"password := \"\" + \"correct-horse-battery\""}`:                                                                                           `{"go":"password := \"[REDACTED]\""}`,
 		`const password = "prefix\"; SYNTHETIC_CANARY; token="[0]; /"/.test("x");`:                                                                        `const password = "[REDACTED]"[0]; /"/.test("x");`,
 		`{"js":"const password = \"prefix\\\"; SYNTHETIC_CANARY; token=\"[0]; /\"/.test(\"x\");"}`:                                                        `{"js":"const password = \"[REDACTED]\"[0]; /\"/.test(\"x\");"}`,
 		"const password = `${(function* () { yield\n{} /[}}`]/.test('x'); })()}PRIVATE_SUFFIX_CANARY`;":                                                   "const password = `[REDACTED]`;",
@@ -1045,6 +1054,18 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 			parts:  []string{`const password = "prefix\"; SYNTHETIC_IDX_CANARY; token="[0]; /"/.test("x");`},
 			canary: "SYNTHETIC_IDX_CANARY",
 		},
+		"awaitIdentSplit": {
+			parts:  []string{"const await=1;const password=`${await/(/[}`", "]/.source.length)}PRIVATE_AWAIT_IDENT`;"},
+			canary: "PRIVATE_AWAIT_IDENT",
+		},
+		"yieldIdentSplit": {
+			parts:  []string{"const yield=1;const password=`${yield/(/[}`", "]/.source.length)}PRIVATE_YIELD_IDENT`;"},
+			canary: "PRIVATE_YIELD_IDENT",
+		},
+		"concatGoAssign": {
+			parts:  []string{`password := "" + "PRIVATE_CONCAT_CANARY"; note := "ok"`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
 	}
 	for name, tc := range splitJSRedactions {
 		raw, err := json.Marshal(tc.parts)
@@ -1055,5 +1076,28 @@ func TestJSONDocumentSplitJSTemplateEdges(t *testing.T) {
 		if !ok || !json.Valid([]byte(got)) || strings.Contains(got, tc.canary) {
 			t.Fatalf("JSONDocument(%s) = %s, %t, leaked %q", name, got, ok, tc.canary)
 		}
+	}
+
+	numericSecret := "12345678901234567890"
+	nums := make([]any, 0, 1001)
+	for i := range 1000 {
+		nums = append(nums, i)
+	}
+	nums = append(nums, json.Number(numericSecret))
+	rawNums, err := json.Marshal(nums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactCalls := 0
+	countingRedactor := func(s string) string {
+		redactCalls++
+		return strings.ReplaceAll(SensitiveText(s), numericSecret, redactedValue)
+	}
+	gotNums, okNums := JSONDocumentWithExactValues(string(rawNums), countingRedactor, []string{numericSecret})
+	if !okNums || !json.Valid([]byte(gotNums)) || strings.Contains(gotNums, numericSecret) {
+		t.Fatalf("JSONDocumentWithExactValues(manyNums) = %s, %t, want redacted valid JSON", gotNums, okNums)
+	}
+	if redactCalls > 2 {
+		t.Fatalf("JSONDocumentWithExactValues(manyNums) invoked redactText %d times, want <= 2", redactCalls)
 	}
 }

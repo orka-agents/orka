@@ -889,6 +889,10 @@ func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
 			chunks: []string{"const password = `${(() => { let x\n/[}`", "`]/.test(\"x\"); return 0; })()}", "SYNTHETIC_ASI_STREAM`;"},
 			canary: "SYNTHETIC_ASI_STREAM",
 		},
+		"awaitIdent": {
+			chunks: []string{"const await=1;const password=`${await/(/[}`", "]/.source.length)}", "PRIVATE_AWAIT_STREAM`;"},
+			canary: "PRIVATE_AWAIT_STREAM",
+		},
 	} {
 		s := newCredentialRedactor().stream()
 		var streamed strings.Builder
