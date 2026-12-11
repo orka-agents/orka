@@ -122,8 +122,11 @@ func scanNaturalLanguageSecretValue(s string, matchStart, valStart, firstTokenEn
 		return valStart
 	}
 	if strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `\'`) {
-		end, _ := scanEscapedQuotedValue(rest)
+		end, closed := scanEscapedQuotedValue(rest)
 		if end > 0 {
+			if closed && end < len(rest) && isAdjacentNaturalLanguageContinuation(s, matchStart, valStart, valStart+end, parity) {
+				return valStart + end + scanUnquotedAssignmentValue(s, matchStart, valStart, valStart+end, parity)
+			}
 			return valStart + end
 		}
 	}

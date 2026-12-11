@@ -165,6 +165,10 @@ func TestSensitiveTextRedactsEscapedAndOperatorAssignments(t *testing.T) {
 	value := "correct-horse-battery-staple"
 	for input, want := range map[string]string{
 		`const token = \"ab\\\"` + value + `\"`:                                                        `const token = \"[REDACTED]\"`,
+		`the password is \"prefix\"` + value:                                                           `the password is [REDACTED]`,
+		`the password is \'prefix\'` + value + ` done`:                                                 `the password is [REDACTED] done`,
+		`the password is \"prefix\" done`:                                                              `the password is \"[REDACTED]\" done`,
+		`the password is \"prefix\", next`:                                                             `the password is \"[REDACTED]\", next`,
 		`const token = "ab\"` + value + `"`:                                                            `const token = "[REDACTED]"`,
 		`token = "foo\" ` + value + `"`:                                                                `token = "[REDACTED]"`,
 		`password = "foo\" token=x ` + value + `"`:                                                     `password = "[REDACTED]"`,
