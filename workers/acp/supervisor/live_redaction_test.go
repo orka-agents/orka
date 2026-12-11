@@ -95,13 +95,25 @@ func TestRedactionStreamKeepsCredentialPatternsWholeAcrossChunks(t *testing.T) {
 		chunks []string
 		secret string
 	}{
-		"well-known token":     {[]string{"use ghp_", token[4:] + " now"}, token[4:]},
-		"token is":             {[]string{"the token is ", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
-		"token is on its line": {[]string{"the token is\n", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
-		"quoted assignment":    {[]string{`password: "my `, `hidden value" done`}, "hidden value"},
-		"bearer header":        {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
-		"cookie line":          {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
-		"assignment":           {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},
+		"well-known token":               {[]string{"use ghp_", token[4:] + " now"}, token[4:]},
+		"token is":                       {[]string{"the token is ", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
+		"token is on its line":           {[]string{"the token is\n", "s3cr3tvalue123 ok"}, "s3cr3tvalue123"},
+		"quoted assignment":              {[]string{`password: "my `, `hidden value" done`}, "hidden value"},
+		"multiline quoted assignment":    {[]string{"export PASSWORD=\"first\n", "private-tail\n", "\" done"}, "private-tail"},
+		"multiline backtick value":       {[]string{"password = `first\n", "private-tail\n", "` done"}, "private-tail"},
+		"nested multiline template":      {[]string{"const password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
+		"nested password template":       {[]string{"password = `prefix${`first\n", "private-tail\n", "`}` done"}, "private-tail"},
+		"quoted interpolation delimiter": {[]string{"const password = `prefix${fn(\"}`first ", "private-tail\")}suffix` done"}, "private-tail"},
+		"unicode escape identifier":      {[]string{"const password = `${\\u{61}", "return/(/[}`]/.source.length)}PRIVATE_CANARY`;"}, "PRIVATE_CANARY"},
+		"escaped assignment":             {[]string{`const token = \"my `, `hidden value\" done`}, "hidden value"},
+		"escaped concat before plus":     {[]string{`const token = \"prefix\" `, `+ \"PRIVATE_CONCAT_CANARY\"; done`}, "PRIVATE_CONCAT_CANARY"},
+		"escaped concat after plus":      {[]string{`const token = \"prefix\" + `, `\"PRIVATE_CONCAT_CANARY\"; done`}, "PRIVATE_CONCAT_CANARY"},
+		"operator assignment":            {[]string{`secret := `, `"s3cr3tvalue123" ok`}, "s3cr3tvalue123"},
+		"split operator assignment":      {[]string{`secret :`, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
+		"split operator after space":     {[]string{`secret `, `= "violet-meadow-copper-kettle" done`}, "violet-meadow-copper-kettle"},
+		"bearer header":                  {[]string{"Authorization: Bearer ", "abcdef0123456789xyz\nnext"}, "abcdef0123456789xyz"},
+		"cookie line":                    {[]string{"Cookie: a=1; ", "session=s3cr3tcookie\nnext line"}, "s3cr3tcookie"},
+		"assignment":                     {[]string{"export GITHUB_TOKEN=", "s3cr3tvalue123 && run"}, "s3cr3tvalue123"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -709,5 +721,228 @@ func TestLivePermissionRequestsCarryTheRedactedCallInput(t *testing.T) {
 				t.Fatalf("raw input = %s, want the call's input with the credential redacted", raw)
 			}
 		})
+	}
+}
+
+func TestTerminalResultRedactionKeepsJSONDocumentsValid(t *testing.T) {
+	redactor := newCredentialRedactor(testLiveCredential)
+	secret := "correct-horse-battery-staple"
+	source := "pocSecretRaw = `{\"apiVersion\":\"v1\",\"kind\":\"Secret\"}`\nconst token = \"" + secret + "\"\nsession := \"" + testLiveCredential + "\""
+	cases := map[string]map[string]any{
+		"embedded code":      {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": source}}},
+		"multiline backtick": {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": "password = `first\n" + secret + "\n`"}}},
+		"embedded assign":    {"schemaVersion": 1, "validation": map[string]any{"poc": map[string]string{"command": `password = "foo\" token=x ` + secret + `"`}}},
+		"numeric value":      {"schemaVersion": 1, "maxTokens": 4096, "summary": "the token is " + secret},
+		"escaped quote":      {"schemaVersion": 1, "password": "ab\"" + secret},
+		"header pair":        {"schemaVersion": 1, "Authorization": "Bearer " + secret},
+		"spaced key":         {"schemaVersion": 1, "my password": secret},
+		"split key":          {"schemaVersion": 1, "lines": []string{"-----BEGIN RSA PRIVATE KEY-----", secret, "-----END RSA PRIVATE KEY-----"}},
+		"split exact":        {"schemaVersion": 1, "parts": []string{testLiveCredential[:16], testLiveCredential[16:]}},
+		"cookie line":        {"schemaVersion": 1, "summary": "Set-Cookie: sessionid=" + secret, "next": "kept"},
+	}
+	for name, document := range cases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := redactor.redactTerminalResult(string(raw))
+			if strings.Contains(got, secret) || strings.Contains(got, testLiveCredential) ||
+				strings.Contains(got, testLiveCredential[:16]) || strings.Contains(got, testLiveCredential[16:]) {
+				t.Fatalf("terminal result = %s, want every credential redacted", got)
+			}
+			var decoded struct {
+				SchemaVersion int `json:"schemaVersion"`
+			}
+			if err := json.Unmarshal([]byte(got), &decoded); err != nil || decoded.SchemaVersion != 1 {
+				t.Fatalf("terminal result = %s, want valid JSON with its schema version: %v", got, err)
+			}
+		})
+	}
+	markdown := "# Threat Model\n\n## 1. System overview\n\nSee docs/security.md#scope and `pkg/webhook/policy.go:12`.\n\n## 2. Trust boundaries\n\nRuntime authorization is the embedder's job.\n"
+	document, err := json.Marshal(map[string]any{"schemaVersion": 1, "threatModel": markdown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		ThreatModel string `json:"threatModel"`
+	}
+	if err := json.Unmarshal([]byte(redactor.redactTerminalResult(string(document))), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, heading := range []string{"# Threat Model\n\n## 1. System overview\n", "\n\n## 2. Trust boundaries\n"} {
+		if !strings.Contains(decoded.ThreatModel, heading) {
+			t.Fatalf("terminal result threat model = %q, want heading %q kept", decoded.ThreatModel, heading)
+		}
+	}
+	if strings.Contains(decoded.ThreatModel, "%5C") {
+		t.Fatalf("terminal result threat model = %q, want JSON escapes left alone", decoded.ThreatModel)
+	}
+	prose := "Result follows.\n{\"maxTokens\":4096,\"password\":\"" + secret + "\"}"
+	if got := redactor.redactTerminalResult(prose); got != redactor.redactText(prose) {
+		t.Fatalf("terminal prose = %s, want the text redaction", got)
+	}
+	if got := redactor.redactTerminalResult(`{"kind":"result","count":3}`); got != `{"kind":"result","count":3}` {
+		t.Fatalf("clean terminal result = %s, want it unchanged", got)
+	}
+	numericSecret := "12345678901234567890"
+	numericRedactor := newCredentialRedactor(numericSecret)
+	numericGot := numericRedactor.redactTerminalResult(`{"schemaVersion":1,"maxTokens":4096,"n":` + numericSecret + `}`)
+	if strings.Contains(numericGot, numericSecret) {
+		t.Fatalf("numeric credential survived redaction: %s", numericGot)
+	}
+	var numericDecoded struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		MaxTokens     int    `json:"maxTokens"`
+		N             string `json:"n"`
+	}
+	if err := json.Unmarshal([]byte(numericGot), &numericDecoded); err != nil ||
+		numericDecoded.SchemaVersion != 1 || numericDecoded.MaxTokens != 4096 || numericDecoded.N != executionevents.ExecutionEventRedactedValue {
+		t.Fatalf("numeric terminal result = %s, decoded=%#v err=%v", numericGot, numericDecoded, err)
+	}
+	numericScalarGot := numericRedactor.redactTerminalResult(numericSecret)
+	if strings.Contains(numericScalarGot, numericSecret) || !json.Valid([]byte(numericScalarGot)) || numericScalarGot != `"[REDACTED]"` {
+		t.Fatalf("numeric scalar terminal result = %s, want valid JSON redacted scalar", numericScalarGot)
+	}
+	quotedSecret := `quoted"secret-0123456789`
+	quotedScalar, err := json.Marshal("value: " + quotedSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scalarGot := newCredentialRedactor(quotedSecret).redactTerminalResult(string(quotedScalar))
+	if strings.Contains(scalarGot, "secret-0123456789") || !json.Valid([]byte(scalarGot)) {
+		t.Fatalf("scalar terminal result = %s, want valid redacted JSON string", scalarGot)
+	}
+	var scalarDecoded string
+	if err := json.Unmarshal([]byte(scalarGot), &scalarDecoded); err != nil || scalarDecoded != "value: [REDACTED]" {
+		t.Fatalf("scalar terminal result decoded = %q, err=%v", scalarDecoded, err)
+	}
+}
+
+func TestTerminalResultRedactionChecksSerializedExactCredentials(t *testing.T) {
+	escapedSecret := `alpha\nomega`
+	redactor := newCredentialRedactor(escapedSecret)
+
+	escapedScalarGot := redactor.redactTerminalResult(`"alpha\nomega"`)
+	if strings.Contains(escapedScalarGot, escapedSecret) || !json.Valid([]byte(escapedScalarGot)) {
+		t.Fatalf("escaped scalar terminal result = %s, want valid redacted JSON string", escapedScalarGot)
+	}
+	var escapedScalarDecoded string
+	if err := json.Unmarshal([]byte(escapedScalarGot), &escapedScalarDecoded); err != nil || escapedScalarDecoded != executionevents.ExecutionEventRedactedValue {
+		t.Fatalf("escaped scalar terminal result decoded = %q, err=%v", escapedScalarDecoded, err)
+	}
+
+	escapedObjGot := redactor.redactTerminalResult(`{"text":"alpha\nomega","kept":"ok"}`)
+	if strings.Contains(escapedObjGot, escapedSecret) || !json.Valid([]byte(escapedObjGot)) {
+		t.Fatalf("escaped object terminal result = %s, want valid redacted JSON", escapedObjGot)
+	}
+	var escapedObjDecoded struct {
+		Text string `json:"text"`
+		Kept string `json:"kept"`
+	}
+	if err := json.Unmarshal([]byte(escapedObjGot), &escapedObjDecoded); err != nil ||
+		escapedObjDecoded.Text != executionevents.ExecutionEventRedactedValue || escapedObjDecoded.Kept != "ok" {
+		t.Fatalf("escaped object terminal result decoded = %#v, err=%v", escapedObjDecoded, err)
+	}
+
+	escapedKeyGot := redactor.redactTerminalResult(`{"alpha\nomega":"ok"}`)
+	if strings.Contains(escapedKeyGot, escapedSecret) || !json.Valid([]byte(escapedKeyGot)) {
+		t.Fatalf("escaped key terminal result = %s, want valid redacted JSON", escapedKeyGot)
+	}
+
+	dupKeyGot := redactor.redactTerminalResult(`{"alpha\u000aomega":"first","alpha\nomega":"second"}`)
+	if strings.Contains(dupKeyGot, escapedSecret) || !json.Valid([]byte(dupKeyGot)) {
+		t.Fatalf("duplicate escaped key terminal result = %s, want valid redacted JSON", dupKeyGot)
+	}
+
+	nestedCred := "opaque-session-0123456789abcdef"
+	nestedRedactor := newCredentialRedactor(nestedCred)
+	nestedGot := nestedRedactor.redactTerminalResult(`{"payload":"[\"opaque-session-\",\"0123456789abcdef\"]","status":"ok"}`)
+	if !json.Valid([]byte(nestedGot)) || strings.Contains(nestedGot, "opaque-session-") || strings.Contains(nestedGot, "0123456789abcdef") {
+		t.Fatalf("nested split exact credential terminal result = %s, want both fragments redacted", nestedGot)
+	}
+	nestedScalarGot := nestedRedactor.redactTerminalResult(`{"payload":"\"[\\\"opaque-session-\\\",\\\"0123456789abcdef\\\"]\"","status":"ok"}`)
+	if !json.Valid([]byte(nestedScalarGot)) || strings.Contains(nestedScalarGot, "opaque-session-") || strings.Contains(nestedScalarGot, "0123456789abcdef") {
+		t.Fatalf("double-nested split exact credential terminal result = %s, want both fragments redacted", nestedScalarGot)
+	}
+
+	stream := newCredentialRedactor().stream()
+	out := executionevents.RedactExecutionEventText(stream.write("const password = `${(() => { switch (1) { case 1: {} /[}}}`]"))
+	out += executionevents.RedactExecutionEventText(stream.write("/.test('x'); } })()}SYNTHETIC_CASE_CANARY`;"))
+	out += executionevents.RedactExecutionEventText(stream.flush())
+	if strings.Contains(out, "SYNTHETIC_CASE_CANARY") {
+		t.Fatalf("stream leaked switch-case suffix: %q", out)
+	}
+
+	for name, tc := range map[string]struct {
+		chunks []string
+		canary string
+	}{
+		"htmlOpenComment": {
+			chunks: []string{"const password = `${(() => {\n<!", "-- } }`\nreturn 1; })()}", "PRIVATE_HTML_STREAM`;"},
+			canary: "PRIVATE_HTML_STREAM",
+		},
+		"htmlCloseComment": {
+			chunks: []string{"const password = `${(() => {\n-", "-> } }`\nreturn 1; })()}", "PRIVATE_HTML_CLOSE_STREAM`;"},
+			canary: "PRIVATE_HTML_CLOSE_STREAM",
+		},
+		"classExtendsFunc": {
+			chunks: []string{"const password = `${class extends function() {} {} / /[}`", "]/.source}", "PRIVATE_CLASS_STREAM`;"},
+			canary: "PRIVATE_CLASS_STREAM",
+		},
+		"forUsingOf": {
+			chunks: []string{"const password = `${(() => {for (using x of /[}`", "`]/.source) {} })()}", "PRIVATE_USING_STREAM`;"},
+			canary: "PRIVATE_USING_STREAM",
+		},
+		"returnNewlineBlock": {
+			chunks: []string{"const password = `${(() => { return\n{} /[}`", "`]/.test('x'); })()}", "PRIVATE_RET_ASI_STREAM`;"},
+			canary: "PRIVATE_RET_ASI_STREAM",
+		},
+		"letUninitASI": {
+			chunks: []string{"const password = `${(() => { let x\n/[}`", "`]/.test(\"x\"); return 0; })()}", "SYNTHETIC_ASI_STREAM`;"},
+			canary: "SYNTHETIC_ASI_STREAM",
+		},
+		"awaitIdent": {
+			chunks: []string{"const await=1;const password=`${await/(/[}`", "]/.source.length)}", "PRIVATE_AWAIT_STREAM`;"},
+			canary: "PRIVATE_AWAIT_STREAM",
+		},
+		"concatBeforePlus": {
+			chunks: []string{`password := "first" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatAfterPlus": {
+			chunks: []string{`password := "first" + `, `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatAfterPlusNewline": {
+			chunks: []string{"password := \"first\" +\n", `"PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatNewlineBeforePlus": {
+			chunks: []string{"const password = \"head\"\n", `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatBlockComment": {
+			chunks: []string{`password := "" + /* annotation */ `, `"PRIVATE_CONCAT_CANARY"`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatSplitBlockComment": {
+			chunks: []string{`password := "" + /* ann`, `otation */ "PRIVATE_CONCAT_CANARY"`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+		"concatMulti": {
+			chunks: []string{`password := "a" `, `+ "b" `, `+ "PRIVATE_CONCAT_CANARY";`},
+			canary: "PRIVATE_CONCAT_CANARY",
+		},
+	} {
+		s := newCredentialRedactor().stream()
+		var streamed strings.Builder
+		for _, chunk := range tc.chunks {
+			streamed.WriteString(executionevents.RedactExecutionEventText(s.write(chunk)))
+		}
+		streamed.WriteString(executionevents.RedactExecutionEventText(s.flush()))
+		if strings.Contains(streamed.String(), tc.canary) {
+			t.Fatalf("stream(%s) leaked %q: %q", name, tc.canary, streamed.String())
+		}
 	}
 }

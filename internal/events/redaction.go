@@ -42,12 +42,29 @@ type SanitizedExecutionEventPayload struct {
 }
 
 func RedactExecutionEventText(value string) string {
-	redacted := redact.SensitiveText(value)
-	redacted = executionEventAuthorizationHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
+	return redactExecutionEventTextPlain(redact.SensitiveText(value))
+}
+
+func redactExecutionEventTextPlain(value string) string {
+	redacted := executionEventAuthorizationHeaderRe.ReplaceAllString(value, `${1}`+ExecutionEventRedactedValue)
 	redacted = executionEventTransactionHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
 	redacted = executionEventCookieHeaderRe.ReplaceAllString(redacted, `${1}`+ExecutionEventRedactedValue)
 	redacted = stripExecutionEventURLQueries(redacted)
 	return redacted
+}
+
+func RedactExecutionEventPlainText(value string) string {
+	return redactExecutionEventTextPlain(redact.SensitiveTextPlain(value))
+}
+
+func RedactExecutionEventResultText(value string) string {
+	if document, ok := redact.JSONDocument(value, RedactExecutionEventPlainText); ok {
+		return document
+	}
+	if scalar, ok := redact.JSONScalar(value, RedactExecutionEventPlainText); ok {
+		return scalar
+	}
+	return RedactExecutionEventText(value)
 }
 
 func stripExecutionEventURLQueries(value string) string {

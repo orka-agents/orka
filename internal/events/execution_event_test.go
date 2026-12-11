@@ -550,6 +550,26 @@ func TestSanitizeExecutionEventJSONKeepsKeysThatCollideWithARedactedKey(t *testi
 	}
 }
 
+func TestRedactExecutionEventResultTextPreservesFieldsBetweenURLRewriteAndSplitSecret(t *testing.T) {
+	for input, want := range map[string]string{
+		`{"url":"https://example.test/a?x=1","severity":"critical","parts":["the token is ","synthetic-private-value"],"tail":"kept"}`: `{"url":"https://example.test/a?[REDACTED]","severity":"critical","parts":["the token is ","[REDACTED]"],"tail":"kept"}`,
+		`{"steps":["https://example.test/a?x=1","critical"]}`:                                                                          `{"steps":["[REDACTED]","[REDACTED]"]}`,
+		`{"steps":["https://example.test/a?x=1"," critical"]}`:                                                                         `{"steps":["https://example.test/a?[REDACTED]"," critical"]}`,
+		`{"steps":["https://example.test/a?opaque=first-half","private-tail"]}`:                                                        `{"steps":["[REDACTED]","[REDACTED]"]}`,
+		`{"steps":["https://example.test/a?opaque=","synthetic-private-value"]}`:                                                       `{"steps":["[REDACTED]","[REDACTED]"]}`,
+		`{"steps":["https://example.test/a?opaque=","first","synthetic-private-value"]}`:                                               `{"steps":["[REDACTED]","[REDACTED]","[REDACTED]"]}`,
+		`{"headers":["Authorization: Bear","er synthetic-private-tail"]}`:                                                              `{"headers":["[REDACTED]","[REDACTED]"]}`,
+		`"Cookie: [REDACTED]"`:                               `"Cookie: [REDACTED]"`,
+		`"Cookie: sessionid=synthetic-private-value"`:        `"Cookie: [REDACTED]"`,
+		`{"severity?x=1":"reference","severity":"critical"}`: `{"severity?[REDACTED]":"reference","severity":"critical"}`,
+		`{"severity":"critical","severity?x=1":"reference"}`: `{"severity":"critical","severity?[REDACTED]":"reference"}`,
+	} {
+		if got := RedactExecutionEventResultText(input); got != want {
+			t.Fatalf("RedactExecutionEventResultText(%s) = %s, want %s", input, got, want)
+		}
+	}
+}
+
 func TestRedactExecutionEventTextRedactsValuesAfterALiteralMarker(t *testing.T) {
 	marker := ExecutionEventRedactedValue
 	for _, tc := range []struct{ input, want string }{

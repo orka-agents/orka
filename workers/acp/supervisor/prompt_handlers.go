@@ -2272,7 +2272,7 @@ func (s *Server) buildTerminalEventLocked(
 	switch result.Outcome {
 	case acp.PromptOutcomeCompleted:
 		text, _ := prompt.terminalResultText()
-		text = prompt.redactor.redactText(text)
+		text = prompt.redactor.redactTerminalResult(text)
 		if strings.TrimSpace(text) == "" {
 			text = "Prompt completed without textual output."
 		}
