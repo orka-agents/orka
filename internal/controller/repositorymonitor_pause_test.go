@@ -39,6 +39,10 @@ func repositoryMonitorPauseTestReconciler(t *testing.T, paused bool) (*Repositor
 			_, _ = fmt.Fprintf(w, `{"number":42,"title":"Fix issue","body":"Keep scope small","state":"open","labels":%s}`, responseLabels)
 		case req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/issues/42/comments":
 			_, _ = w.Write([]byte(`{"id":4201,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4201"}`))
+		case req.Method == http.MethodGet && req.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))
+		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
+			_, _ = w.Write([]byte(`[]`))
 		default:
 			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

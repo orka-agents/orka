@@ -208,6 +208,10 @@ func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"number":44,"title":"Add tray app","body":"Build Windows tray app.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/44","user":{"login":"alice"},"labels":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/44/comments":
 			_, _ = w.Write([]byte(`{"id":4401,"html_url":"https://github.com/orka-agents/orka/issues/44#issuecomment-4401"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls":
+			_, _ = w.Write([]byte(`[]`))
 		default:
 			t.Fatalf("unexpected GitHub request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 		}

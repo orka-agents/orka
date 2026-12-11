@@ -310,7 +310,7 @@ func TestRepositoryMonitorIssueCommandWithoutAgentIsBlocked(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "missing-issue-agent", nil, func(m *corev1alpha1.RepositoryMonitor) {
+			monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "missing-issue-agent", &adoptGitHubServer{}, func(m *corev1alpha1.RepositoryMonitor) {
 				m.Spec.Repair.Enabled = false
 				m.Spec.Agents.Repairer = nil
 				m.Spec.IssueWorkflow.Implementation.RequirePlan = new(tt.requirePlan)
