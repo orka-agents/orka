@@ -1648,6 +1648,7 @@ func writeSSE(w *bufio.Writer, event, data string) error {
 
 const (
 	noWaitTaskNouns             = `tasks?|jobs?|builds?|runs?|tests?|checks?|scans?|lint(?:er)?|deploy(?:ment)?s?|reviews?|audits?`
+	noWaitNegationLead          = `(?:(?:do\s+not|don't|dont)(?:\s+(?:need|have)\s+to)?|no\s+need\s+to|need\s+not)`
 	noWaitDirectObjectModifiers = `(?:(?:a|an|the|this|that|these|those|some|another|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|separate|quick|short|small|long[\s-]+running|isolated|read[\s-]+only|parallel|concurrent|dedicated|fresh|single|multiple|several)\s+)*`
 )
 
@@ -1658,6 +1659,28 @@ var noWaitDirectObjectModifierWords = map[string]struct{}{
 	"quick": {}, "short": {}, "small": {}, "long-running": {}, "isolated": {}, "read-only": {},
 	"parallel": {}, "concurrent": {}, "dedicated": {}, "fresh": {}, "single": {}, "multiple": {},
 	"several": {},
+}
+
+var noWaitDemonstrativeThatPrepositions = map[string]struct{}{
+	"on": {}, "in": {}, "for": {}, "of": {}, "with": {}, "from": {}, "to": {},
+	"against": {}, "about": {}, "using": {}, "via": {}, "into": {}, "over": {}, "under": {},
+	"by": {}, "at": {}, "after": {}, "before": {}, "during": {}, "through": {}, "across": {},
+	"as": {}, "like": {}, "and": {}, "or": {}, "but": {},
+}
+
+var noWaitDemonstrativeThatVerbs = map[string]struct{}{
+	"start": {}, "launch": {}, "off": {}, "run": {}, "create": {},
+	"rerun": {}, "re-run": {}, "restart": {}, "retry": {}, "execute": {}, "trigger": {},
+	"check": {}, "test": {}, "build": {}, "deploy": {}, "lint": {}, "scan": {},
+	"review": {}, "audit": {}, "inspect": {}, "verify": {}, "index": {}, "fix": {}, "update": {},
+}
+
+var noWaitNounLeadWords = map[string]struct{}{
+	"a": {}, "an": {}, "the": {}, "this": {}, "that": {}, "these": {}, "those": {},
+	"my": {}, "our": {}, "your": {}, "its": {}, "their": {}, "some": {}, "any": {},
+	"another": {}, "each": {}, "every": {}, "one": {}, "new": {}, "quick": {}, "full": {},
+	"start": {}, "launch": {}, "run": {}, "create": {}, "execute": {}, "trigger": {},
+	"on": {}, "in": {}, "for": {}, "of": {}, "with": {}, "from": {}, "about": {}, "as": {},
 }
 
 var (
@@ -1675,14 +1698,14 @@ var (
 			`(?:^|[.!?;,]\s*|\b(?:and|then|but|please)\s+)(?:summarize|show(?:\s+me)?|give\s+me|return|share|print)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary)\b`,
 	)
 	noWaitNegationPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
+		`(?i)\b` + noWaitNegationLead + `\s+wait(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)|` +
 			`\bwithout\s+waiting(?:\s+for\s+(?:it|them|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `|results?|output|findings?))(?:\s+to\s+(?:finish|complete|succeed|pass|end))?|\s+until\s+(?:it|them|they|completion|(?:the\s+|this\s+|that\s+|all\s+)?(?:` + noWaitTaskNouns + `))(?:\s+(?:finish(?:es)?|complete(?:s)?|succeed(?:s)?|pass(?:es)?|end(?:s)?|is\s+(?:done|complete|finished)|are\s+(?:done|complete|finished)))?)?(?:\s*[.,;!?]|\s*$|\s+(?:and|or|just)\b)`,
 	)
 	noWaitAnyNegatedWaitPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|never)\s+wait\s+(?:for|until)\b|\bwithout\s+waiting\s+(?:for|until)\b`,
+		`(?i)\b(?:` + noWaitNegationLead + `|never)\s+wait\s+(?:for|until)\b|\bwithout\s+waiting\s+(?:for|until)\b`,
 	)
 	noWaitNegatedReportPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|no\s+need\s+to|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)|(?:summariz(?:e|ing)|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me|return(?:ing)?|shar(?:e|ing)|print(?:ing)?)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary))\b`,
+		`(?i)\b(?:` + noWaitNegationLead + `|without)\s+(?:report(?:ing)?\s+(?:back\s+)?(?:the\s+)?(?:result|results|output|findings?|summary|exit\s+code|status)|(?:tell(?:ing)?\s+me|let(?:ting)?\s+me\s+know|notify(?:ing)?\s+me)\s+(?:the\s+(?:results?|output|exit\s+code|status)|whether|if|when)|(?:summariz(?:e|ing)|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me|return(?:ing)?|shar(?:e|ing)|print(?:ing)?)\s+(?:the\s+|its\s+)?(?:results?|output|findings?|exit\s+code|logs?|summary))\b`,
 	)
 	noWaitLaunchVerbPattern = regexp.MustCompile(
 		`(?i)\b(?:start|launch|kick\s+off|run|create)\b`,
@@ -1705,7 +1728,7 @@ var (
 			`:\s+`,
 	)
 	noWaitNegationTailPattern = regexp.MustCompile(
-		`(?i)\b(?:do\s+not|don't|dont|never|avoid)\s+$`,
+		`(?i)\b(?:` + noWaitNegationLead + `|never|avoid)\s+$`,
 	)
 	noWaitMarkerNegationTailPattern = regexp.MustCompile(
 		`(?i)\b(?:not|never|no|without|avoid)\s+(?:(?:as|like)\s+)?` + noWaitDirectObjectModifiers + `$`,
@@ -1936,7 +1959,7 @@ func sentenceHasAffirmativeBackgroundLaunch(sentence string) bool {
 	blockerIdx := 0
 	hasAdverbialBlocker := func(start, end int) bool {
 		if !adverbialBlockersLoaded {
-			adverbialBlockers = noWaitAdverbialGapBlockerPattern.FindAllStringIndex(sentence, -1)
+			adverbialBlockers = filterNonDemonstrativeMatches(sentence, noWaitAdverbialGapBlockerPattern.FindAllStringIndex(sentence, -1))
 			adverbialBlockersLoaded = true
 		}
 		for blockerIdx < len(adverbialBlockers) && adverbialBlockers[blockerIdx][0] < start {
@@ -2038,7 +2061,7 @@ func isNoWaitDigits(s string) bool {
 }
 
 func computeVerbsInRelativeClause(sentence string, verbs [][]int) []bool {
-	relMatches := noWaitRelativeClauseIntroPattern.FindAllStringIndex(sentence, -1)
+	relMatches := filterNonDemonstrativeMatches(sentence, noWaitRelativeClauseIntroPattern.FindAllStringIndex(sentence, -1))
 	if len(relMatches) == 0 {
 		return make([]bool, len(verbs))
 	}
@@ -2057,6 +2080,56 @@ func computeVerbsInRelativeClause(sentence string, verbs [][]int) []bool {
 		}
 	}
 	return result
+}
+
+func filterNonDemonstrativeMatches(sentence string, matches [][]int) [][]int {
+	if len(matches) == 0 {
+		return nil
+	}
+	filtered := matches[:0]
+	for _, match := range matches {
+		if isDemonstrativeThatMatch(sentence, match) {
+			continue
+		}
+		filtered = append(filtered, match)
+	}
+	return filtered
+}
+
+func isDemonstrativeThatMatch(sentence string, match []int) bool {
+	if !strings.EqualFold(sentence[match[0]:match[1]], "that") {
+		return false
+	}
+	word, prevEnd := prevNoWaitWord(sentence, match[0])
+	if word == "" {
+		return true
+	}
+	if _, ok := noWaitDemonstrativeThatPrepositions[word]; ok {
+		return true
+	}
+	if _, ok := noWaitDemonstrativeThatVerbs[word]; !ok {
+		return false
+	}
+	prevWord, _ := prevNoWaitWord(sentence, prevEnd)
+	if _, isNounLead := noWaitNounLeadWords[prevWord]; isNounLead {
+		return false
+	}
+	return true
+}
+
+func prevNoWaitWord(text string, before int) (word string, start int) {
+	end := before
+	for end > 0 && text[end-1] == ' ' {
+		end--
+	}
+	if end == 0 {
+		return "", 0
+	}
+	start = end
+	for start > 0 && text[start-1] != ' ' {
+		start--
+	}
+	return strings.ToLower(strings.Trim(text[start:end], ",:;()")), start
 }
 
 func hasRunningTasks(ctx context.Context, c client.Client, namespace, sessionID string) bool {

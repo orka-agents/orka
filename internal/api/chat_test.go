@@ -1799,6 +1799,11 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "curly apostrophe don't wait", msg: "Run the tests and don\u2019t wait.", want: true},
 		{name: "curly double quotes delegated prompt", msg: "Start a background task with prompt \u201cRun the tests and report the results\u201d.", want: true},
 		{name: "don't wait until it finishes", msg: "Run the build. Don't wait until it finishes.", want: true},
+		{name: "don't need to wait after background", msg: "Start the build in the background; you don't need to wait for it to finish.", want: true},
+		{name: "do not need to wait standalone", msg: "Start the build. You do not need to wait for it to finish.", want: true},
+		{name: "don't have to wait standalone", msg: "Run the build; you don't have to wait for completion.", want: true},
+		{name: "don't need to report results", msg: "Start the build in the background; you don't need to report the results.", want: true},
+		{name: "don't need to run in background", msg: "You don't need to run the build in the background.", want: false},
 		{name: "without waiting until completion", msg: "Run the build without waiting until completion.", want: true},
 		{name: "don't wait for results without article", msg: "Start the job; don't wait for results.", want: true},
 		{name: "without waiting", msg: "Kick off the build without waiting.", want: true},
@@ -1820,6 +1825,9 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "tests for background tasks subject", msg: "Run the tests for background tasks", want: false},
 		{name: "tests on code using background tasks", msg: "Run the tests on code that uses background tasks", want: false},
 		{name: "review jobs that run in the background", msg: "Run a review and identify jobs that run in the background.", want: false},
+		{name: "review that runs in the background", msg: "Run a review that checks jobs running in the background.", want: false},
+		{name: "check that runs in the background", msg: "Start a check that runs in the background.", want: false},
+		{name: "lint that runs in the background", msg: "Run lint that executes in the background.", want: false},
 		{name: "review jobs that start and run in the background", msg: "Run a review of jobs that start and run in the background.", want: false},
 		{name: "check services running in the background", msg: "Run a check on services that execute in the background.", want: false},
 		{name: "inspect workers that run asynchronously", msg: "Run a review of workers that run asynchronously.", want: false},
@@ -1829,6 +1837,10 @@ func TestUserRequestedNoWait(t *testing.T) {
 		{name: "background launch after relative clause in earlier clause", msg: "Check the PR that touches auth, and run the build in the background.", want: true},
 		{name: "background launch with coordinated nouns", msg: "Run the build, tests, and lint in the background.", want: true},
 		{name: "background only request", msg: "Start the build in the background.", want: true},
+		{name: "demonstrative that build in background", msg: "Run that build in the background.", want: true},
+		{name: "demonstrative that build asynchronously", msg: "Run that build asynchronously.", want: true},
+		{name: "demonstrative that branch in background", msg: "Run the tests on that branch in the background.", want: true},
+		{name: "demonstrative that PR then run in background", msg: "Check that PR and run the build in the background.", want: true},
 		{name: "background request with filename period", msg: "Run the tests for foo_test.go in the background.", want: true},
 		{name: "background request with url query", msg: "Run a check on https://example.com/path?foo=1 in the background.", want: true},
 		{name: "background task request", msg: "Start a background task to index the docs.", want: true},
@@ -1880,7 +1892,7 @@ func TestScanNoWaitQuotedTextLinearPerformance(t *testing.T) {
 	manyQuotes := strings.Repeat(`"a" `, 10000)
 	unmatchedSingles := strings.Repeat(`'a `, 50000)
 	manyBackgroundMarkers := strings.Repeat("in the background ", 20000)
-	manyRejectedAdverbialMarkers := "Run that " + strings.Repeat("in the background ", 20000)
+	manyRejectedAdverbialMarkers := "Run a check on jobs that execute " + strings.Repeat("in the background ", 20000)
 	manyRejectedDirectObjectMarkers := "Run " + strings.Repeat("foo background task ", 20000)
 	manyModifierDirectObjectMarkers := "Run foo " + strings.Repeat("a background task ", 20000)
 	start := time.Now()
