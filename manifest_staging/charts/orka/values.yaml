@@ -63,6 +63,12 @@ controller:
   # Max active tasks per namespace (0 = unlimited)
   maxTasksPerNamespace: 0
 
+  # Public https base URL of the badge and status-panel images in repository
+  # monitor comments. GitHub fetches comment images anonymously through its
+  # image proxy, so the host must be reachable from the internet. Set to ""
+  # to show text labels instead of images.
+  repositoryMonitorCommentAssetBaseURL: https://orka-agents.github.io/orka/bot/v1
+
   # Ed25519 keys that sign Task webhook deliveries (spec.webhookURL). The
   # controller reads Secret <fullname>-task-webhook-signing (or
   # signingSecretName) in signingNamespace, creating it and minting the

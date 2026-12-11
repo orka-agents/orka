@@ -286,7 +286,7 @@ func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t
 			if current.StatusCommentID != "5005" {
 				t.Fatalf("status comment ID = %q, want the adopted comment 5005", current.StatusCommentID)
 			}
-			if len(f.github.patchBodies) != 1 || !strings.Contains(f.github.patchBodies[0], "Orka Issue Status") || strings.Contains(f.github.patchBodies[0], "old body") {
+			if len(f.github.patchBodies) != 1 || !strings.Contains(f.github.patchBodies[0], "Orka keeps this comment up to date") || strings.Contains(f.github.patchBodies[0], "old body") {
 				t.Fatalf("patch bodies = %v, want one carrying the current status update", f.github.patchBodies)
 			}
 		})

@@ -209,7 +209,7 @@ func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhaus
 			if tt.wantPosts == 0 && publishRecords[0].SkipReason != repositoryMonitorPublishSkipValidationUnavailable {
 				t.Fatalf("skip reason = %q, want %q", publishRecords[0].SkipReason, repositoryMonitorPublishSkipValidationUnavailable)
 			}
-			if tt.wantPosts == 1 && !strings.Contains(publishServer.PostedReview.Body, "**Status:** unavailable") {
+			if tt.wantPosts == 1 && !strings.Contains(publishServer.PostedReview.Body, "<details open><summary>Validation unavailable</summary>") {
 				t.Fatalf("posted review body does not report unavailable validation: %s", publishServer.PostedReview.Body)
 			}
 		})
@@ -1207,9 +1207,9 @@ func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.
 		ValidationImage: repositoryMonitorValidationTestImage, ValidationCommandDigest: repositoryMonitorValidationTestCommandDigest,
 		ValidationEvidence: "ok\nall packages passed",
 	}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", nil)
 	renderedImage := strings.Replace(repositoryMonitorValidationTestImage, "@", "@\u200b", 1)
-	for _, want := range []string{"**Status:** passed", renderedImage, "```text\nok\nall packages passed\n```\n"} {
+	for _, want := range []string{"<details><summary>Validation passed</summary>", renderedImage, "```text\nok\nall packages passed\n```\n"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered body missing %q:\n%s", want, body)
 		}

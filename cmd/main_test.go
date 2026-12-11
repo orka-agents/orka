@@ -993,3 +993,14 @@ func TestRuntimeEndpointServiceCacheSkipsNamespacesWithoutServiceWatch(t *testin
 		t.Fatalf("watchable namespaces = %v, want only orka-system", got)
 	}
 }
+
+func TestEnvLookupDefaultKeepsAnExplicitEmptyValue(t *testing.T) {
+	const name = "ORKA_TEST_ENV_LOOKUP_DEFAULT"
+	if got := envLookupDefault(name, "fallback"); got != "fallback" {
+		t.Fatalf("unset = %q, want the fallback", got)
+	}
+	t.Setenv(name, "")
+	if got := envLookupDefault(name, "fallback"); got != "" {
+		t.Fatalf("explicitly empty = %q, want empty", got)
+	}
+}
