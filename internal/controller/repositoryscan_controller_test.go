@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-logr/logr/funcr"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -9586,5 +9588,173 @@ func TestFindingWithSharedAnchorDoesNotFalseMergeDistinctCategoriesAtSharedSink(
 	}
 	if got := findingWithSharedAnchor(argInj, cmdKept); got != nil {
 		t.Fatalf("findingWithSharedAnchor(command injection vs command argument injection) = %s, want nil", got.ID)
+	}
+}
+
+func TestIngestRejectedValidationLogsOncePerTaskAndPrunesDeleted(t *testing.T) {
+	t.Parallel()
+	var lines []string
+	logger := funcr.New(func(_, args string) {
+		lines = append(lines, args)
+	}, funcr.Options{})
+	ctx := logf.IntoContext(context.Background(), logger)
+	store := setupControllerSQLiteStore(t)
+
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryScan"},
+		ObjectMeta: metav1.ObjectMeta{Name: "kaset", Namespace: defaultNS, UID: types.UID("scan-uid-1")},
+	}
+	finding := &storepkg.Finding{
+		ID:               "fnd_validate_log",
+		Namespace:        defaultNS,
+		RepositoryScan:   scan.Name,
+		ScanRunID:        "scan_validate_log",
+		Fingerprint:      "sha256:test-log",
+		Title:            "Validation log target",
+		Summary:          "candidate finding",
+		Severity:         "high",
+		Confidence:       "high",
+		ValidationStatus: "unvalidated",
+		State:            findingStateOpen,
+	}
+	if err := store.UpsertFinding(ctx, finding); err != nil {
+		t.Fatalf("UpsertFinding() error = %v", err)
+	}
+	makeTask := func(name string, uid types.UID) *corev1alpha1.Task {
+		t := &corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: defaultNS,
+				UID:       uid,
+				Labels: map[string]string{
+					labels.LabelSecurityTarget:    scan.Name,
+					labels.LabelSecurityScanID:    finding.ScanRunID,
+					labels.LabelSecurityFindingID: finding.ID,
+					labels.LabelSecurityStage:     security.StageValidation,
+					labels.LabelSecurityMode:      security.StageValidation,
+				},
+			},
+			Status: corev1alpha1.TaskStatus{
+				Phase:     corev1alpha1.TaskPhaseSucceeded,
+				ResultRef: &corev1alpha1.ResultReference{Available: true},
+			},
+		}
+		_ = controllerutil.SetControllerReference(scan, t, scheme)
+		return t
+	}
+	task1 := makeTask("kaset-validation-1", types.UID("val-uid-1"))
+	task2 := makeTask("kaset-validation-2", types.UID("val-uid-2"))
+	policy, err := security.LoadScannerPolicy(ctx, nil, scan.Namespace, scan.Spec)
+	if err != nil {
+		t.Fatalf("LoadScannerPolicy() error = %v", err)
+	}
+	const opaqueSecret = "opaque-secret-value-without-known-prefix"
+	badResult := []byte(`{"schemaVersion":1,"kind":"orka.security.validation.v1","repositoryScan":"kaset","scanId":"scan_validate_log","findingId":"fnd_validate_log","policyDigest":"` +
+		policy.Digest + `","validation":{"version":1,"finding_id":"fnd_validate_log","status":"` + opaqueSecret + `"}}`)
+	if err := store.SaveResult(ctx, defaultNS, task1.Name, badResult); err != nil {
+		t.Fatalf("SaveResult(task1) error = %v", err)
+	}
+	if err := store.SaveResult(ctx, defaultNS, task2.Name, badResult); err != nil {
+		t.Fatalf("SaveResult(task2) error = %v", err)
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, task1, task2).Build()
+	reconciler := &RepositoryScanReconciler{
+		Client: cl, APIReader: cl, Scheme: scheme,
+		SecurityStore: store, ArtifactStore: store, ResultStore: store,
+	}
+
+	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
+		t.Fatalf("first ingestOwnedTasks() error = %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("first reconcile logged %d lines, want 2 (one per distinct Task UID): %v", len(lines), lines)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, opaqueSecret) {
+			t.Fatalf("rejected validation log echoed opaque value: %q", line)
+		}
+		if !strings.Contains(line, "unsupported_status") {
+			t.Fatalf("rejected validation log missing fixed reason category: %q", line)
+		}
+	}
+	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
+		t.Fatalf("second ingestOwnedTasks() error = %v", err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("second reconcile logged %d lines total, want deduplicated at 2: %v", len(lines), lines)
+	}
+
+	if err := cl.Delete(ctx, task1); err != nil {
+		t.Fatalf("Delete(task1) error = %v", err)
+	}
+	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
+		t.Fatalf("third ingestOwnedTasks() error = %v", err)
+	}
+	scanKey := client.ObjectKeyFromObject(scan)
+	seen := reconciler.validationRejectionLog().byScan[scanKey]
+	if _, stillTracked := seen[task1.UID]; stillTracked {
+		t.Fatalf("deleted task1 UID remained tracked after ingestOwnedTasks")
+	}
+	if _, tracked := seen[task2.UID]; !tracked {
+		t.Fatalf("live task2 UID was unexpectedly evicted")
+	}
+
+	if err := cl.Delete(ctx, scan); err != nil {
+		t.Fatalf("Delete(scan) error = %v", err)
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: scanKey}); err != nil {
+		t.Fatalf("Reconcile(deleted scan) error = %v", err)
+	}
+	if _, exists := reconciler.validationRejectionLog().byScan[scanKey]; exists {
+		t.Fatalf("deleted scan entry remained in validationRejectionLog")
+	}
+}
+
+func TestRejectedValidationLogRetainsManyLiveEntriesAndClassifiesReasons(t *testing.T) {
+	t.Parallel()
+	logState := &reportedValidationRejectionLog{}
+	scanKey := types.NamespacedName{Namespace: defaultNS, Name: "kaset"}
+	const manyTasks = 260
+	for i := range manyTasks {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if !logState.markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) first call = false, want true", i)
+		}
+	}
+	for i := range manyTasks {
+		uid := types.UID(fmt.Sprintf("val-live-%d", i))
+		if logState.markReported(scanKey, uid) {
+			t.Fatalf("markReported(live %d) second call = true, want deduplicated", i)
+		}
+	}
+	const manyScans = 260
+	for i := range manyScans {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if !logState.markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) first call = false, want true", i)
+		}
+	}
+	for i := range manyScans {
+		otherScan := types.NamespacedName{Namespace: defaultNS, Name: fmt.Sprintf("scan-%d", i)}
+		uid := types.UID(fmt.Sprintf("scan-%d-val", i))
+		if logState.markReported(otherScan, uid) {
+			t.Fatalf("markReported(scan %d) second call = true, want deduplicated", i)
+		}
+	}
+	for input, want := range map[string]string{
+		`unsupported validation.git_history_check.verdict "secret-verdict"`: "invalid_git_history_check",
+		`unsupported validation status "does not match"`:                    "unsupported_status",
+		`unsupported validation status "trailing JSON"`:                     "unsupported_status",
+		`security task result contains trailing JSON`:                       "invalid_json_result",
+		`security result scanId does not match task run`:                    "binding_mismatch",
+	} {
+		if got := rejectedValidationLogReason(input); got != want {
+			t.Fatalf("rejectedValidationLogReason(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
