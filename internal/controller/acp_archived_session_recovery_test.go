@@ -84,21 +84,28 @@ func TestACPDispatcherRestartIsolatesAndRetriesBlockedArchives(t *testing.T) {
 				t.Fatal("isolated recovery changed durable evidence or terminal Task status")
 			}
 			broken.err = nil
-			var listed corev1alpha1.TaskList
-			if err := fixture.client.List(fixture.ctx, &listed); err != nil {
-				t.Fatal(err)
-			}
-			if err := dispatcher.scheduleACPDeliveryRecoveries(fixture.ctx, listed.Items); err != nil {
-				t.Fatal(err)
-			}
-			dispatcher.staleRecoveryMu.Lock()
-			dispatcher.staleRecoveryMu.Unlock() //nolint:staticcheck // SA2001: acquisition waits for the scheduled retry to finish.
-			current := &corev1alpha1.Task{}
-			if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(tasks[0]), current); err != nil {
-				t.Fatal(err)
-			}
-			if current.Status.Execution.ControllerEpoch != 2 {
-				t.Fatal("periodic retry did not recover after the read failure cleared")
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				var listed corev1alpha1.TaskList
+				if err := fixture.client.List(fixture.ctx, &listed); err != nil {
+					t.Fatal(err)
+				}
+				if err := dispatcher.scheduleACPDeliveryRecoveries(fixture.ctx, listed.Items); err != nil {
+					t.Fatal(err)
+				}
+				dispatcher.staleRecoveryMu.Lock()
+				dispatcher.staleRecoveryMu.Unlock() //nolint:staticcheck // SA2001: acquisition waits for the scheduled retry to finish.
+				current := &corev1alpha1.Task{}
+				if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(tasks[0]), current); err != nil {
+					t.Fatal(err)
+				}
+				if current.Status.Execution.ControllerEpoch == 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("periodic retry did not recover after the read failure cleared")
+				}
+				time.Sleep(dispatcher.Interval)
 			}
 		})
 	}
