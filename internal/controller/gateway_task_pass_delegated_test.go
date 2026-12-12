@@ -31,7 +31,7 @@ func TestGatewayTaskPassDelegatedTools(t *testing.T) {
 	require.NoError(t, err)
 	r.GatewayService.TaskPassCredentials = map[string]gatewayruntime.TaskPassCredential{rootGrant.GatewayUID: {Endpoint: server.URL, Token: "fixture-controller"}}
 	for _, name := range []string{"lookup", "forbidden"} {
-		require.NoError(t, r.Create(t.Context(), &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: parent.Namespace}, Spec: corev1alpha1.ToolSpec{Description: name, BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead, HTTP: &corev1alpha1.HTTPExecution{URL: server.URL + "/v1/task-tools/" + name, GatewayTaskPass: true}}}))
+		require.NoError(t, createValidatedTool(t, r.Client, &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: parent.Namespace}, Spec: corev1alpha1.ToolSpec{Description: name, BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead, HTTP: &corev1alpha1.HTTPExecution{URL: server.URL + "/v1/task-tools/" + name, GatewayTaskPass: true}}}))
 	}
 	require.NoError(t, r.Create(t.Context(), &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: parent.Namespace}, Spec: corev1alpha1.ToolSpec{Description: "plain", HTTP: &corev1alpha1.HTTPExecution{URL: "https://example.com/plain"}}}))
 

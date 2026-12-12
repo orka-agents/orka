@@ -112,6 +112,7 @@ func run(transcriptPath string) (err error) {
 	defer cancel()
 
 	workerEnv := workerenv.ParseAIWorkerEnv(os.Getenv)
+	worker.SetAllowPrivateToolEndpoints(workerenv.IsTrue(os.Getenv(workerenv.AllowPrivateToolEndpoints)))
 	taskName := workerEnv.TaskName
 	taskNamespace := workerEnv.TaskNamespace
 	eventRecorder := common.NewHTTPEventRecorderFromEnv()
@@ -470,6 +471,13 @@ func loadCustomTools(
 				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
 			}
 			fmt.Printf("Warning: tool %q not found as built-in or CRD: %v\n", name, err)
+			continue
+		}
+		if err := worker.CheckToolReady(tool); err != nil {
+			if frozen {
+				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
+			}
+			fmt.Printf("Warning: tool %q is not offered: %v\n", name, err)
 			continue
 		}
 		if aitools.IsRemoteMCP(tool) {
@@ -857,7 +865,7 @@ func fetchDurableMemories(ctx context.Context, endpoint string) ([]store.Memory,
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := workerenv.ControllerHTTPClient(10 * time.Second).Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to fetch durable memory: %w", err)
 	}
@@ -1254,7 +1262,7 @@ func loadPlanContext(ctx context.Context) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	httpClient := workerenv.ControllerHTTPClient(30 * time.Second)
 	var resp *http.Response
 	for {
 		resp, err = httpClient.Do(req)

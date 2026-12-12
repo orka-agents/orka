@@ -700,7 +700,7 @@ func doInternalControllerRequest(ctx context.Context, cfg internalControllerConf
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := workerenv.ControllerHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("HTTP request failed: %w", err)

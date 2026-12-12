@@ -44,7 +44,7 @@ func TestExternalWorkspaceCleanupOnlyNeverPublishesRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(items) != 0 {
+		if len(runtimePoolTestWithoutAddressServices(items)) != 0 {
 			t.Fatalf("cleanup-only admission created %T", objects)
 		}
 	}

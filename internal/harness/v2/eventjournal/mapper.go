@@ -1259,6 +1259,14 @@ func mapToolUpdateWithHistory(
 	projection, publishedFields := projectToolUpdate(
 		*event.Update.ToolCall, history, historySaturated, contentText, contentTruncated,
 	)
+	if historySaturated && isTerminalToolUpdate(event) && journalKind != mappedToolStreamClosureKind {
+		for _, kind := range [...]string{"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"} {
+			if event.Update.ToolCall.Kind == kind {
+				projection.kind = kind
+				break
+			}
+		}
+	}
 	mapped, err := mapUpdate(event, mapCtx, mapUpdateOptions{
 		toolContentText:                  contentText,
 		toolContentTruncated:             contentTruncated,

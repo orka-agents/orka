@@ -63,6 +63,7 @@ func controllerOwnedWorkerEnvNamesUnderTest() []string {
 		workerenv.TransactionCredentialSecret,
 		workerenv.TransactionCredentialReadScopes,
 		workerenv.TransactionCredentialAuthorizationEnforced,
+		workerenv.AllowPrivateToolEndpoints,
 	}
 }
 

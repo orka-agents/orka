@@ -24,6 +24,14 @@ import recovery_checks as recovery
 NAMESPACE = "orka-system"
 
 
+def tool_validated(tool):
+    generation = tool.get("metadata", {}).get("generation")
+    for condition in tool.get("status", {}).get("conditions", []):
+        if condition.get("type") == "Available":
+            return condition.get("observedGeneration") == generation and condition.get("reason") != "InvalidConfiguration"
+    return False
+
+
 def wait(description, check, seconds=240):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -553,6 +561,8 @@ def run_acceptance(cluster, args):
     for name in ("model", "tools", "hosted", "agentkit", "foundry"):
         subprocess.run([*cluster.command, "rollout", "status", "deployment/human-approval-" + name,
                         "--timeout=300s"], check=True, timeout=320)
+    for name in ("read-inventory", "create-work-order"):
+        wait("Tool " + name + " validated", lambda n=name: tool_validated(cluster.json("get", "tool", n, "-o", "json")))
     forwards, runs = [], []
     try:
         def forward(name, port):

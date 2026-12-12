@@ -406,12 +406,29 @@ func connectorObjectUnchanged(ctx context.Context, reader client.Reader, checked
 	return nil
 }
 
+func connectorToolStillReady(ctx context.Context, reader client.Reader, checked *corev1alpha1.Tool) error {
+	live := &corev1alpha1.Tool{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(checked), live); err != nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "the tool could not be re-read before sending; retry")
+	}
+	if live.UID != checked.UID || live.Generation != checked.Generation || live.DeletionTimestamp != nil {
+		return fiber.NewError(fiber.StatusConflict, "tool configuration changed since dispatch; re-dispatch the task")
+	}
+	if workerexecutor.CheckToolReady(live) != nil {
+		return fiber.NewError(fiber.StatusConflict, "tool has not passed validation for its current generation")
+	}
+	return nil
+}
+
 func connectorSendGate(c fiber.Ctx, reader client.Reader, run connectorToolRun) func(context.Context) error {
 	return func(gateCtx context.Context) error {
 		if _, err := run.authorizer.verifyTaskCaller(c, run.task.Namespace, run.task.Name); err != nil {
 			return connectorSendRefusedError{err: err}
 		}
 		if err := connectorObjectUnchanged(gateCtx, reader, run.tool, "tool"); err != nil {
+			return connectorSendRefusedError{err: err}
+		}
+		if err := connectorToolStillReady(gateCtx, reader, run.tool); err != nil {
 			return connectorSendRefusedError{err: err}
 		}
 		if err := connectorObjectUnchanged(gateCtx, reader, run.policy, "outbound access policy"); err != nil {
@@ -490,6 +507,9 @@ func loadConnectorBackedTool(ctx context.Context, reader client.Reader, namespac
 	}
 	if policy.Spec.Connection == nil {
 		return nil, nil, fiber.NewError(fiber.StatusForbidden, errConnectorToolOnly)
+	}
+	if workerexecutor.CheckToolReady(tool) != nil {
+		return nil, nil, fiber.NewError(fiber.StatusConflict, "tool has not passed validation for its current generation")
 	}
 	return tool, policy, nil
 }

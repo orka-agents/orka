@@ -54,6 +54,7 @@ const (
 	ContextTokenToolTokenTTL                   = "ORKA_CONTEXT_TOKEN_TOOL_TOKEN_TTL"
 	OutboundAccessTrustedGatewayServices       = "ORKA_OUTBOUND_ACCESS_TRUSTED_GATEWAY_SERVICES"
 	OutboundAccessTrustedTokenEndpointServices = "ORKA_OUTBOUND_ACCESS_TRUSTED_TOKEN_ENDPOINT_SERVICES"
+	AllowPrivateToolEndpoints                  = "ORKA_ALLOW_PRIVATE_TOOL_ENDPOINTS"
 
 	AIProvider              = "ORKA_AI_PROVIDER"
 	AIModel                 = "ORKA_AI_MODEL"

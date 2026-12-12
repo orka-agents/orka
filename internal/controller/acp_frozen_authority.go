@@ -8,19 +8,31 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 type acpWorkspaceCredentialBlockedError struct {
 	role                    store.PromptCredentialRole
 	label                   string
 	expectedResourceVersion string
+	code                    string
 }
 
 func (e *acpWorkspaceCredentialBlockedError) Error() string {
 	if e == nil {
 		return "frozen workspace credential changed or became unavailable after queue"
 	}
-	return fmt.Sprintf("frozen %s changed or became unavailable after queue", e.label)
+	if e.code == "" {
+		return fmt.Sprintf("frozen %s changed or became unavailable after queue", e.label)
+	}
+	return fmt.Sprintf("frozen %s changed or became unavailable after queue: %s", e.label, e.code)
+}
+
+func acpCredentialBlockedTaskMessage(blocked *acpWorkspaceCredentialBlockedError) string {
+	if blocked == nil || blocked.code == "" {
+		return acpCredentialBlockedMessage
+	}
+	return acpCredentialBlockedMessage + ": " + blocked.code
 }
 
 func asACPWorkspaceCredentialBlockedError(err error) (*acpWorkspaceCredentialBlockedError, bool) {
@@ -39,6 +51,7 @@ func classifyACPWorkspaceCredentialFreezeError(
 	if frozenWorkspaceCredentialUnavailable(err) {
 		return &acpWorkspaceCredentialBlockedError{
 			role: role, label: label, expectedResourceVersion: expectedResourceVersion,
+			code: workspacecredential.CodeSecretMissing,
 		}
 	}
 	return err

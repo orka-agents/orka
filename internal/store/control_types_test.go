@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -120,5 +121,46 @@ func TestCanonicalDigestAndRemoteRefValidation(t *testing.T) {
 	}
 	if err := (RemoteRefState{Absent: true, SHA: "0123456789012345678901234567890123456789"}).Validate("remote"); !errors.Is(err, ErrValidation) {
 		t.Fatalf("ambiguous remote accepted: %v", err)
+	}
+}
+
+func TestPromptCredentialBindingValidatesVersionedFields(t *testing.T) {
+	t.Parallel()
+	base := PromptCredentialBinding{
+		Role: PromptCredentialTargetWrite, Namespace: "default", SecretName: "publish", SecretKey: "token",
+		SecretUID: "secret-uid", ResourceVersion: "17",
+	}
+	fingerprint := "hmac-sha256:" + strings.Repeat("a", 64)
+	authority := "sha256:" + strings.Repeat("b", 64)
+	for _, test := range []struct {
+		name  string
+		edit  func(*PromptCredentialBinding)
+		valid bool
+	}{
+		{name: "legacy", edit: func(*PromptCredentialBinding) {}, valid: true},
+		{name: "versioned", edit: func(b *PromptCredentialBinding) {
+			b.Scheme, b.MaterialFingerprint, b.Authority = PromptCredentialBindingSchemeV1, fingerprint, authority
+		}, valid: true},
+		{name: "versioned without a key", edit: func(b *PromptCredentialBinding) { b.Scheme = PromptCredentialBindingSchemeV1 }, valid: true},
+		{name: "fingerprint without a scheme", edit: func(b *PromptCredentialBinding) { b.MaterialFingerprint = fingerprint }},
+		{name: "authority without a scheme", edit: func(b *PromptCredentialBinding) { b.Authority = authority }},
+		{name: "unknown scheme", edit: func(b *PromptCredentialBinding) { b.Scheme = "v2" }},
+		{name: "uppercase fingerprint", edit: func(b *PromptCredentialBinding) {
+			b.Scheme, b.MaterialFingerprint = PromptCredentialBindingSchemeV1, "hmac-sha256:"+strings.Repeat("A", 64)
+		}},
+		{name: "short fingerprint", edit: func(b *PromptCredentialBinding) {
+			b.Scheme, b.MaterialFingerprint = PromptCredentialBindingSchemeV1, "hmac-sha256:"+strings.Repeat("a", 63)
+		}},
+		{name: "unprefixed authority", edit: func(b *PromptCredentialBinding) {
+			b.Scheme, b.Authority = PromptCredentialBindingSchemeV1, strings.Repeat("b", 64)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binding := base
+			test.edit(&binding)
+			if err := binding.Validate(); (err == nil) != test.valid {
+				t.Fatalf("Validate() = %v, want valid %v", err, test.valid)
+			}
+		})
 	}
 }

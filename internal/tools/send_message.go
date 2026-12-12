@@ -22,6 +22,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workerenv"
 )
 
 type SendMessageTool struct{}
@@ -150,7 +151,7 @@ func sendMessageViaController(ctx context.Context, targetTask, content string) (
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := workerenv.ControllerHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to send message: %w", err)

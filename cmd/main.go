@@ -29,9 +29,11 @@ import (
 	uberzap "go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
@@ -101,6 +103,7 @@ import (
 	"github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workerenv"
 	"github.com/orka-agents/orka/internal/workspace"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	// +kubebuilder:scaffold:imports
 )
@@ -370,6 +373,7 @@ func main() {
 	var acpProviderProxyBaseURL string
 	var acpProviderProxyEntraIdentity string
 	var acpRuntimePoolMaxRunningPrompts, acpRuntimePoolMaxResidentSessions, acpDispatchMaxConcurrentTasks int
+	var acpRuntimePoolClusterDNS bool
 	var acpProviderProxyPodLabels string
 	var acpProviderProxyTokenFile string
 	var acpE2EPromptWriteAmbiguityMarker string
@@ -633,8 +637,8 @@ func main() {
 		"External URL of the MCP endpoint, such as https://orka.example.com/mcp. With --mcp-server-enabled and OIDC, "+
 			"serves OAuth protected-resource metadata naming --oidc-issuer, so MCP clients can sign in there. Requires https, or http only for localhost.")
 	flag.StringVar(&connectorsAllowPrivateEndpointsAck, "connectors-allow-private-endpoints", os.Getenv("ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS"),
-		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and tool endpoints, "+
-			"and let linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
+		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and Tool endpoints, including plain HTTP Tools, "+
+			"and let Tool calls, linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
 			ConnectorPrivateEndpointsAcknowledgement+" and only with a plain-http localhost --connector-callback-base-url; never enable this in production.")
 	flag.StringVar(&connectorCallbackBaseURL, "connector-callback-base-url", os.Getenv("ORKA_CONNECTOR_CALLBACK_BASE_URL"),
 		"Absolute origin the OAuth provider redirects back to for connector consent, for example https://orka.example.com. "+
@@ -732,6 +736,12 @@ func main() {
 		"Cluster-local base URL of the authenticated provider proxy boundary.")
 	flag.IntVar(&acpRuntimePoolMaxRunningPrompts, "acp-runtime-pool-max-running-prompts", int(corev1alpha1.DefaultRuntimePoolMaxRunningPrompts),
 		"Concurrent prompts each new built-in runtime RuntimePool runs (1-1000, at most --acp-runtime-pool-max-resident-sessions).")
+	flag.BoolVar(&acpRuntimePoolClusterDNS, "acp-runtime-pool-cluster-dns", false,
+		"Give ACP runtime Pods the cluster DNS resolver and allow their DNS egress to kube-dns. Off by default: runtime Pods "+
+			"have no resolver and reach the controller API and provider proxy through host aliases. Turning this on re-opens "+
+			"recursive DNS from runtime Pods, so any process in them can send data to an outside nameserver through lookups. "+
+			"Enable it only when --controller-url uses a short Service name or an operator-added egress route is reached by "+
+			"host name. Changing it rolls every RuntimePool through drain and replacement.")
 	flag.IntVar(&acpRuntimePoolMaxResidentSessions, "acp-runtime-pool-max-resident-sessions", int(corev1alpha1.DefaultRuntimePoolMaxResidentSessions),
 		"Resident RuntimeSessions each new built-in runtime RuntimePool keeps (1-1000).")
 	flag.IntVar(&acpDispatchMaxConcurrentTasks, "acp-dispatch-max-concurrent-tasks", controller.DefaultACPDispatchWorkers,
@@ -1391,6 +1401,23 @@ func main() {
 	if agentHostsEnabled {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
+	if !acpRuntimePoolClusterDNS {
+		for name, raw := range map[string]string{"--controller-url": controllerURL, "--acp-provider-proxy-base-url": acpProviderProxyBaseURL} {
+			if err := controller.ValidateRuntimePoolEndpointURL(raw); err != nil {
+				setupLog.Error(err, "invalid runtime endpoint URL", "flag", name)
+				os.Exit(1)
+			}
+		}
+	}
+	if !acpRuntimePoolClusterDNS && len(mgrOptions.Cache.DefaultNamespaces) > 0 {
+		namespaces := runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace)
+		if clientset, err := kubernetes.NewForConfig(restConfig); err != nil {
+			setupLog.Error(err, "runtime endpoint Services will not be watched; Service changes reach RuntimePools on their next reconcile")
+		} else {
+			namespaces = watchableServiceNamespaces(processCtx, clientset.AuthorizationV1().SelfSubjectAccessReviews(), namespaces)
+			mgrOptions.Cache = runtimeEndpointServiceCacheOptions(mgrOptions.Cache, namespaces)
+		}
+	}
 
 	startupRetries := newStartupRetry(setupLog, time.Now())
 	mgr, err := retryStartupStep(processCtx, startupRetries, "Kubernetes API server", isTransientConnectError,
@@ -1691,6 +1718,11 @@ func main() {
 		os.Exit(1)
 	}
 	outboundAccessResolver.AuditPseudonymKey = auditKey
+	workspaceCredentialFingerprintKey, keyErr := hkdf.Key(sha256.New, snapshotKey, nil, workspacecredential.FingerprintKeyInfo, 32)
+	if keyErr != nil {
+		setupLog.Error(keyErr, "unable to derive the workspace credential fingerprint key")
+		os.Exit(1)
+	}
 	if agentIdentitySource != nil {
 		outboundAccessResolver.DelegationLive = controller.DelegationLiveness{
 			Reader: mgr.GetAPIReader(), Sessions: appStorage,
@@ -1716,9 +1748,9 @@ func main() {
 		os.Exit(1)
 	}
 	if connectorsAllowPrivateEndpoints {
-		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; connector and Agent identity Tool endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
+		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; HTTP Tool, connector and Agent identity endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
 		connectors.SetAllowPrivateEndpoints(true)
-		worker.SetAllowPrivateConnectionEndpoints(true)
+		worker.SetAllowPrivateToolEndpoints(true)
 	}
 	connectorOAuthClient := connectors.NewOAuthClient(connectors.OAuthClientOptions{AllowPrivateEndpoints: connectorsAllowPrivateEndpoints})
 	if connectorsEnabled {
@@ -2037,6 +2069,7 @@ func main() {
 	)
 	jobBuilder.OutboundAccessTrustedGatewayServices = outboundAccessTrustedGatewayServices
 	jobBuilder.OutboundAccessTrustedTokenEndpointServices = outboundAccessTrustedTokenEndpointServices
+	jobBuilder.AllowPrivateToolEndpoints = connectorsAllowPrivateEndpoints
 	if jobBuilder.ControllerURL == "" {
 		ns := os.Getenv(workerenv.PodNamespace)
 		if ns == "" {
@@ -2078,6 +2111,7 @@ func main() {
 		runtimePoolReconciler.PermissionTimeout = acpPermissionTimeout
 	}
 	runtimePoolReconciler.AllowProviderTokenInSandbox = acpWorkspaceAllowProviderTokenInSandbox
+	runtimePoolReconciler.ClusterDNS = acpRuntimePoolClusterDNS
 	runtimePoolReconciler.ProviderProxy = controller.RuntimePoolProviderProxyConfig{
 		BaseURL:         acpProviderProxyBaseURL,
 		Namespace:       acpProviderProxyNamespace,
@@ -2166,6 +2200,7 @@ func main() {
 		ACPWorkspaceDispatchEnabled:   acpWorkspaceDispatchEnabled,
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
+		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
@@ -2201,7 +2236,8 @@ func main() {
 		os.Exit(1)
 	}
 	acpDispatcher := &controller.ACPDispatcher{
-		ACPProviderProxyEntraIdentity: strings.TrimSpace(acpProviderProxyEntraIdentity),
+		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 
 		Identity:        agentIdentityConfig,
 		SubstrateRouter: runtimePoolSubstrateRouter,
@@ -2517,6 +2553,8 @@ func main() {
 		ResultStore:               appStorage,
 		ArtifactStore:             appStorage,
 		DurableControlStore:       kubeControlStore,
+		SessionDeleter:            sessionManager,
+		SessionCleanupCompletions: appStorage,
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
@@ -2673,6 +2711,7 @@ func main() {
 			RuntimeAvailability:    runtimeAvailability,
 			ProviderIdentities:     providerIdentityTokens,
 		},
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 	})
 	mcpBroker, err := controller.NewProductionACPMCPBroker(controller.ACPMCPBrokerDependencies{
 		TaskProvenanceProtected: taskProvenanceProtected,
@@ -3111,6 +3150,70 @@ func agentHostCacheOptions(options cache.Options, hostNamespace string) cache.Op
 		namespaces[hostNamespace] = cache.Config{}
 		options.ByObject[key] = cache.ByObject{Namespaces: namespaces}
 	}
+	return options
+}
+
+func runtimeEndpointServiceNamespaces(controllerURL, providerProxyBaseURL, controllerNamespace string) []string {
+	var namespaces []string
+	if strings.TrimSpace(controllerURL) == "" {
+		if namespace := strings.TrimSpace(controllerNamespace); namespace != "" {
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	for _, key := range controller.RuntimePoolEndpointServices(controllerURL, providerProxyBaseURL) {
+		if !slices.Contains(namespaces, key.Namespace) {
+			namespaces = append(namespaces, key.Namespace)
+		}
+	}
+	return namespaces
+}
+
+type selfSubjectAccessReviewer interface {
+	Create(context.Context, *authorizationv1.SelfSubjectAccessReview, metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error)
+}
+
+func watchableServiceNamespaces(ctx context.Context, reviewer selfSubjectAccessReviewer, namespaces []string) []string {
+	watchable := make([]string, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		allowed := true
+		for _, verb := range []string{"list", "watch"} {
+			review, err := reviewer.Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: namespace, Verb: verb, Resource: "services"},
+			}}, metav1.CreateOptions{})
+			if err != nil || !review.Status.Allowed {
+				allowed = false
+				setupLog.Info("runtime endpoint Services in this namespace will not be watched; their changes reach RuntimePools on the next reconcile",
+					"namespace", namespace, "verb", verb, "error", err)
+				break
+			}
+		}
+		if allowed {
+			watchable = append(watchable, namespace)
+		}
+	}
+	return watchable
+}
+
+func runtimeEndpointServiceCacheOptions(options cache.Options, namespaces []string) cache.Options {
+	if len(namespaces) == 0 || len(options.DefaultNamespaces) == 0 {
+		return options
+	}
+	if options.ByObject == nil {
+		options.ByObject = make(map[crclient.Object]cache.ByObject)
+	}
+	var key crclient.Object = &corev1.Service{}
+	cached := maps.Clone(options.DefaultNamespaces)
+	for candidate, byObject := range options.ByObject {
+		if reflect.TypeOf(candidate) == reflect.TypeOf(key) {
+			key = candidate
+			cached = maps.Clone(byObject.Namespaces)
+			break
+		}
+	}
+	for _, namespace := range namespaces {
+		cached[namespace] = cache.Config{}
+	}
+	options.ByObject[key] = cache.ByObject{Namespaces: cached}
 	return options
 }
 

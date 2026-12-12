@@ -250,7 +250,7 @@ func runACPExternalEffectWithRetryPolicy[T any](
 		for {
 			value, err := call(retryCtx)
 			if retryErr := externalEffectContextExpired(retryCtx); retryErr != nil {
-				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", retryErr)
+				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(retryErr, err))
 			}
 			if err == nil {
 				return value, nil
@@ -262,7 +262,7 @@ func runACPExternalEffectWithRetryPolicy[T any](
 			select {
 			case <-retryCtx.Done():
 				timer.Stop()
-				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", retryCtx.Err())
+				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(retryCtx.Err(), err))
 			case <-timer.C:
 			}
 		}
@@ -284,6 +284,9 @@ func retryableACPExternalEffectError(err error) bool {
 		return false
 	}
 	if clientErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {
+		if !clientErr.Response.Retryable && credentialBlockedPublisherCode(clientErr.Response.Code) {
+			return false
+		}
 		return clientErr.Response.Retryable || clientErr.StatusCode == http.StatusTooManyRequests || clientErr.StatusCode >= 500
 	}
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

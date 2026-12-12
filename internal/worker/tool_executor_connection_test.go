@@ -192,7 +192,7 @@ func TestToolExecutorPrivateConnectionEndpointsKeepTransportHardening(t *testing
 		return executor
 	}
 
-	SetAllowPrivateConnectionEndpoints(false)
+	SetAllowPrivateToolEndpoints(false)
 	if _, err := newExecutor().Execute(context.Background(), tool, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("a private endpoint must be refused without the allowance")
 	}
@@ -200,8 +200,8 @@ func TestToolExecutorPrivateConnectionEndpointsKeepTransportHardening(t *testing
 		t.Fatalf("the bearer reached the endpoint without the allowance: %q", authorization)
 	}
 
-	SetAllowPrivateConnectionEndpoints(true)
-	t.Cleanup(func() { SetAllowPrivateConnectionEndpoints(false) })
+	SetAllowPrivateToolEndpoints(true)
+	t.Cleanup(func() { SetAllowPrivateToolEndpoints(true) })
 	if _, err := newExecutor().Execute(context.Background(), tool, json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("under the allowance the private endpoint is dialed directly, never through the proxy: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestToolExecutorPrivateEndpointAllowanceCoversAgentIdentityButNotDirect(t *
 		return err
 	}
 
-	SetAllowPrivateConnectionEndpoints(false)
+	SetAllowPrivateToolEndpoints(false)
 	if err := execute(outboundaccess.AdapterAgentIdentity); err == nil {
 		t.Fatal("a private endpoint must be refused to an Agent identity call without the allowance")
 	}
@@ -248,8 +248,8 @@ func TestToolExecutorPrivateEndpointAllowanceCoversAgentIdentityButNotDirect(t *
 		t.Fatalf("the Agent identity bearer reached the endpoint without the allowance: %q", authorization)
 	}
 
-	SetAllowPrivateConnectionEndpoints(true)
-	t.Cleanup(func() { SetAllowPrivateConnectionEndpoints(false) })
+	SetAllowPrivateToolEndpoints(true)
+	t.Cleanup(func() { SetAllowPrivateToolEndpoints(true) })
 	if err := execute(outboundaccess.AdapterDirect); err == nil {
 		t.Fatal("the allowance must not let a direct-mode credential reach a private endpoint")
 	}

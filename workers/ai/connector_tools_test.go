@@ -40,7 +40,9 @@ func connectorTestTool(name, policy string) *corev1alpha1.Tool {
 	if policy != "" {
 		spec.HTTP.OutboundAccessPolicyRef = &corev1alpha1.LocalObjectReference{Name: policy}
 	}
-	return &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec}
+	return &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec, Status: validatedToolStatus(0),
+	}
 }
 
 func TestConnectorBackedTools(t *testing.T) {

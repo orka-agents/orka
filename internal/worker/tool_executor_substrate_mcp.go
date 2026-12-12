@@ -230,12 +230,69 @@ func (e *ToolExecutor) validateSubstrateMCPEgressCredentialAuthority(tool *corev
 	)
 }
 
+func controllerBoundHTTPClient(base *http.Client) (*http.Client, error) {
+	client := http.Client{}
+	if base != nil {
+		client = *base
+	}
+	switch transport := client.Transport.(type) {
+	case nil:
+		client.Transport = workerenv.ControllerTransport()
+	case *http.Transport:
+		clone := transport.Clone()
+		clone.Proxy = nil
+		client.Transport = clone
+	default:
+		return nil, errors.New("the Orka MCP proxy requires an *http.Transport")
+	}
+	return &client, nil
+}
+
 func substrateMCPRouterClient(shared *http.Client) *http.Client {
 	client := *shared
 	if client.Timeout <= 0 {
 		client.Timeout = defaultToolHTTPTimeout
 	}
 	return &client
+}
+
+func (e *ToolExecutor) newSubstrateMCPProxyRequest(
+	ctx context.Context,
+	tool *corev1alpha1.Tool,
+	httpConfig corev1alpha1.HTTPExecution,
+	body []byte,
+) (*http.Request, *http.Client, string, error) {
+	if httpConfig.AuthSecretRef != nil {
+		if err := outboundaccess.ValidateCredentialAuthority(
+			e.credentialAuthorityEnforced, e.credentialScopeAllowed, e.credentialSecret,
+			[]string{httpConfig.AuthSecretRef.Name}, false,
+		); err != nil {
+			return nil, nil, "", err
+		}
+	}
+	namespace := strings.TrimSpace(tool.Namespace)
+	if namespace == "" {
+		namespace = e.namespace
+	}
+	endpoint, err := neturl.Parse(e.substrateMCPProxy.baseURL.String() + SubstrateMCPProxyPath(namespace, tool.Name))
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("failed to build MCP proxy URL: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(string(body)))
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("failed to create MCP proxy request: %w", err)
+	}
+	client, err := controllerBoundHTTPClient(e.client)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	token, err := e.substrateMCPProxy.tokenSource()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	SetSubstrateMCPToolBinding(req.Header, tool)
+	return req, client, token, nil
 }
 
 func (e *ToolExecutor) prepareSubstrateMCPRequest(
@@ -304,34 +361,13 @@ func (e *ToolExecutor) prepareSubstrateMCPRequest(
 			secrets = append(secrets, token)
 		}
 	case e.substrateMCPProxy != nil:
-		if httpConfig.AuthSecretRef != nil {
-			if err := outboundaccess.ValidateCredentialAuthority(
-				e.credentialAuthorityEnforced, e.credentialScopeAllowed, e.credentialSecret,
-				[]string{httpConfig.AuthSecretRef.Name}, false,
-			); err != nil {
-				return preparedToolRequest{}, err
-			}
-		}
-		namespace := strings.TrimSpace(tool.Namespace)
-		if namespace == "" {
-			namespace = e.namespace
-		}
-		endpoint, parseErr := neturl.Parse(e.substrateMCPProxy.baseURL.String() + SubstrateMCPProxyPath(namespace, tool.Name))
-		if parseErr != nil {
-			return preparedToolRequest{}, fmt.Errorf("failed to build MCP proxy URL: %w", parseErr)
-		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(string(body)))
+		var token string
+		req, baseClient, token, err = e.newSubstrateMCPProxyRequest(ctx, tool, httpConfig, body)
 		if err != nil {
-			return preparedToolRequest{}, fmt.Errorf("failed to create MCP proxy request: %w", err)
+			return preparedToolRequest{}, err
 		}
-		token, tokenErr := e.substrateMCPProxy.tokenSource()
-		if tokenErr != nil {
-			return preparedToolRequest{}, tokenErr
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
 		secrets = append(secrets, token)
 		txnHeader = SubstrateMCPToolTxnTokenHeader
-		SetSubstrateMCPToolBinding(req.Header, tool)
 	default:
 		return preparedToolRequest{}, errors.New("substrate MCP actor tools require the Orka API MCP proxy; set " + workerenv.ControllerURL)
 	}

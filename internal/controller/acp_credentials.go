@@ -3,14 +3,17 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -18,89 +21,118 @@ const (
 	maxACPWorkspaceCredentialBytes   = 32 << 10
 )
 
-func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, task *corev1alpha1.Task) error {
+var errReservedACPWorkspaceCredentialKey = errors.New("secret key is reserved for the credential authority binding")
+
+func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, task *corev1alpha1.Task, attemptID string) error {
 	if task == nil || task.Status.Execution == nil || task.Spec.Workspace == nil {
 		return nil
 	}
+	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		return fmt.Errorf("load frozen workspace credential bindings: %w", err)
+	}
 	workspace := task.Spec.Workspace
 	execution := task.Status.Execution
-	readVersion, err := d.workspaceCredentialResourceVersion(ctx, task, workspace.ReadCredentialRef)
-	if err != nil {
-		err = classifyACPWorkspaceCredentialFreezeError(
-			err, store.PromptCredentialSourceRead, "read workspace credential", execution.ReadCredentialResourceVersion,
-		)
-		return fmt.Errorf("freeze read workspace credential: %w", err)
+	credentials := []struct {
+		role      store.PromptCredentialRole
+		label     string
+		reference *corev1alpha1.WorkspaceCredentialReference
+		expected  string
+	}{
+		{store.PromptCredentialSourceRead, "read workspace credential", workspace.ReadCredentialRef, execution.ReadCredentialResourceVersion},
+		{store.PromptCredentialTargetRead, "publication read credential", workspace.PublicationReadCredentialRef, execution.PublicationReadCredentialResourceVersion},
+		{store.PromptCredentialTargetWrite, "publication write credential", workspace.PublicationCredentialRef, execution.PublicationCredentialResourceVersion},
+		{store.PromptCredentialForge, "forge credential", workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion},
+		{store.PromptCredentialCommitSign, "commit signing credential", workspace.CommitSigningCredentialRef, execution.CommitSigningCredentialResourceVersion},
 	}
-	publicationReadVersion, err := d.workspaceCredentialResourceVersion(ctx, task, workspace.PublicationReadCredentialRef)
-	if err != nil {
-		err = classifyACPWorkspaceCredentialFreezeError(
-			err, store.PromptCredentialTargetRead, "publication read credential", execution.PublicationReadCredentialResourceVersion,
-		)
-		return fmt.Errorf("freeze publication read credential: %w", err)
-	}
-	publicationVersion, err := d.workspaceCredentialResourceVersion(ctx, task, workspace.PublicationCredentialRef)
-	if err != nil {
-		err = classifyACPWorkspaceCredentialFreezeError(
-			err, store.PromptCredentialTargetWrite, "publication write credential", execution.PublicationCredentialResourceVersion,
-		)
-		return fmt.Errorf("freeze publication write credential: %w", err)
-	}
-	forgeVersion, err := d.workspaceCredentialResourceVersion(ctx, task, workspace.ForgeCredentialRef)
-	if err != nil {
-		err = classifyACPWorkspaceCredentialFreezeError(
-			err, store.PromptCredentialForge, "forge credential", execution.ForgeCredentialResourceVersion,
-		)
-		return fmt.Errorf("freeze forge credential: %w", err)
-	}
-	commitSigningVersion, err := d.workspaceCredentialResourceVersion(ctx, task, workspace.CommitSigningCredentialRef)
-	if err != nil {
-		err = classifyACPWorkspaceCredentialFreezeError(
-			err, store.PromptCredentialCommitSign, "commit signing credential", execution.CommitSigningCredentialResourceVersion,
-		)
-		return fmt.Errorf("freeze commit signing credential: %w", err)
-	}
-	type frozenCredentialVersion struct {
-		role     store.PromptCredentialRole
-		expected string
-		current  string
-	}
-	for label, version := range map[string]frozenCredentialVersion{
-		"read credential":              {store.PromptCredentialSourceRead, execution.ReadCredentialResourceVersion, readVersion},
-		"publication read credential":  {store.PromptCredentialTargetRead, execution.PublicationReadCredentialResourceVersion, publicationReadVersion},
-		"publication write credential": {store.PromptCredentialTargetWrite, execution.PublicationCredentialResourceVersion, publicationVersion},
-		"forge credential":             {store.PromptCredentialForge, execution.ForgeCredentialResourceVersion, forgeVersion},
-		"commit signing credential":    {store.PromptCredentialCommitSign, execution.CommitSigningCredentialResourceVersion, commitSigningVersion},
-	} {
-		if version.expected != version.current {
+	for _, credential := range credentials {
+		if binding := promptAttemptCredentialBinding(attempt, credential.role); binding != nil && binding.Scheme != "" {
+			if err := d.verifyFrozenWorkspaceCredential(ctx, task, credential.reference, *binding, credential.label); err != nil {
+				return err
+			}
+			continue
+		}
+		current, err := d.workspaceCredentialResourceVersion(ctx, task, credential.reference)
+		if err != nil {
+			err = classifyACPWorkspaceCredentialFreezeError(err, credential.role, credential.label, credential.expected)
+			return fmt.Errorf("freeze %s: %w", credential.label, err)
+		}
+		if current != credential.expected {
 			return &acpWorkspaceCredentialBlockedError{
-				role: version.role, label: label, expectedResourceVersion: version.expected,
+				role: credential.role, label: credential.label, expectedResourceVersion: credential.expected,
+				code: workspacecredential.CodeAuthorityUnverified,
 			}
 		}
 	}
-	if execution.ReadCredentialResourceVersion == readVersion &&
-		execution.PublicationReadCredentialResourceVersion == publicationReadVersion &&
-		execution.PublicationCredentialResourceVersion == publicationVersion &&
-		execution.ForgeCredentialResourceVersion == forgeVersion &&
-		execution.CommitSigningCredentialResourceVersion == commitSigningVersion {
+	return nil
+}
+
+func promptAttemptCredentialBinding(attempt *store.PromptAttempt, role store.PromptCredentialRole) *store.PromptCredentialBinding {
+	if attempt == nil {
 		return nil
 	}
-	return d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
-		if status.ReadCredentialResourceVersion == "" {
-			status.ReadCredentialResourceVersion = readVersion
+	for i := range attempt.CredentialBindings {
+		if attempt.CredentialBindings[i].Role == role {
+			return &attempt.CredentialBindings[i]
 		}
-		if status.PublicationReadCredentialResourceVersion == "" {
-			status.PublicationReadCredentialResourceVersion = publicationReadVersion
+	}
+	return nil
+}
+
+func (d *ACPDispatcher) verifyFrozenWorkspaceCredential(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	reference *corev1alpha1.WorkspaceCredentialReference,
+	binding store.PromptCredentialBinding,
+	label string,
+) error {
+	blocked := func(code string) error {
+		return &acpWorkspaceCredentialBlockedError{
+			role: binding.Role, label: label, expectedResourceVersion: binding.ResourceVersion, code: code,
 		}
-		if status.PublicationCredentialResourceVersion == "" {
-			status.PublicationCredentialResourceVersion = publicationVersion
+	}
+	if reference == nil || strings.TrimSpace(reference.Name) != binding.SecretName ||
+		effectiveACPWorkspaceCredentialKey(reference) != binding.SecretKey || binding.Namespace != task.Namespace {
+		return blocked(workspacecredential.CodeSecretReplaced)
+	}
+	secret := &corev1.Secret{}
+	if err := uncachedReader(d.APIReader, d.Client).Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: binding.SecretName}, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return blocked(workspacecredential.CodeSecretMissing)
 		}
-		if status.ForgeCredentialResourceVersion == "" {
-			status.ForgeCredentialResourceVersion = forgeVersion
-		}
-		if status.CommitSigningCredentialResourceVersion == "" {
-			status.CommitSigningCredentialResourceVersion = commitSigningVersion
-		}
-	})
+		return fmt.Errorf("read frozen %s: %w", label, err)
+	}
+	if !validACPWorkspaceCredentialValue(secret.Data, binding.SecretKey) {
+		return blocked(workspacecredential.CodeSecretMissing)
+	}
+	code := workspacecredential.Verify(
+		frozenWorkspaceCredential(binding), secret, d.WorkspaceCredentialFingerprintKey,
+		binding.Role != store.PromptCredentialCommitSign,
+	)
+	if code != "" {
+		return blocked(code)
+	}
+	return nil
+}
+
+func frozenWorkspaceCredential(binding store.PromptCredentialBinding) workspacecredential.Frozen {
+	return workspacecredential.Frozen{
+		Scheme: string(binding.Scheme), Namespace: binding.Namespace, SecretUID: binding.SecretUID,
+		SecretKey: binding.SecretKey, ResourceVersion: binding.ResourceVersion,
+		Fingerprint: binding.MaterialFingerprint, Authority: binding.Authority,
+	}
+}
+
+func effectiveACPWorkspaceCredentialKey(reference *corev1alpha1.WorkspaceCredentialReference) string {
+	if reference == nil || strings.TrimSpace(reference.Key) == "" {
+		return defaultACPWorkspaceCredentialKey
+	}
+	return strings.TrimSpace(reference.Key)
+}
+
+func validACPWorkspaceCredentialValue(data map[string][]byte, key string) bool {
+	value, ok := data[key]
+	return ok && len(bytes.TrimSpace(value)) > 0 && len(value) <= maxACPWorkspaceCredentialBytes && !bytes.ContainsAny(value, "\x00")
 }
 
 func (d *ACPDispatcher) workspaceCredentialResourceVersion(
@@ -119,12 +151,8 @@ func (d *ACPDispatcher) workspaceCredentialResourceVersion(
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(reference.Name)}, secret); err != nil {
 		return "", err
 	}
-	key := strings.TrimSpace(reference.Key)
-	if key == "" {
-		key = defaultACPWorkspaceCredentialKey
-	}
-	value, ok := secret.Data[key]
-	if !ok || len(bytes.TrimSpace(value)) == 0 || len(value) > maxACPWorkspaceCredentialBytes || bytes.ContainsAny(value, "\x00") {
+	key := effectiveACPWorkspaceCredentialKey(reference)
+	if !validACPWorkspaceCredentialValue(secret.Data, key) {
 		return "", fmt.Errorf("secret key %q is missing or invalid", key)
 	}
 	if strings.TrimSpace(secret.ResourceVersion) == "" {
@@ -141,49 +169,63 @@ type acpCredentialVersions struct {
 	CommitSign  string
 }
 
+type promptCredentialRequest struct {
+	role      store.PromptCredentialRole
+	reference *corev1alpha1.WorkspaceCredentialReference
+	set       func(*acpCredentialVersions, string)
+}
+
+func promptCredentialRequests(task *corev1alpha1.Task) []promptCredentialRequest {
+	if task == nil || task.Spec.Workspace == nil {
+		return nil
+	}
+	workspace := task.Spec.Workspace
+	candidates := []promptCredentialRequest{
+		{store.PromptCredentialSourceRead, workspace.ReadCredentialRef, func(v *acpCredentialVersions, value string) { v.SourceRead = value }},
+		{store.PromptCredentialTargetRead, workspace.PublicationReadCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetRead = value }},
+		{store.PromptCredentialTargetWrite, workspace.PublicationCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
+		{store.PromptCredentialForge, workspace.ForgeCredentialRef, func(v *acpCredentialVersions, value string) { v.Forge = value }},
+		{store.PromptCredentialCommitSign, workspace.CommitSigningCredentialRef, func(v *acpCredentialVersions, value string) { v.CommitSign = value }},
+	}
+	requests := make([]promptCredentialRequest, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.reference != nil && strings.TrimSpace(candidate.reference.Name) != "" {
+			requests = append(requests, candidate)
+		}
+	}
+	return requests
+}
+
 func resolvePromptCredentialBindings(
 	ctx context.Context,
 	reader client.Reader,
 	task *corev1alpha1.Task,
+	fingerprintKey []byte,
 ) ([]store.PromptCredentialBinding, acpCredentialVersions, error) {
 	if reader == nil || task == nil || task.Spec.Workspace == nil {
 		return nil, acpCredentialVersions{}, nil
 	}
-	type requestedBinding struct {
-		role       store.PromptCredentialRole
-		reference  *corev1alpha1.WorkspaceCredentialReference
-		defaultKey string
-		set        func(*acpCredentialVersions, string)
-	}
-	workspace := task.Spec.Workspace
-	requests := []requestedBinding{
-		{store.PromptCredentialSourceRead, workspace.ReadCredentialRef, defaultACPWorkspaceCredentialKey, func(v *acpCredentialVersions, value string) { v.SourceRead = value }},
-		{store.PromptCredentialTargetRead, workspace.PublicationReadCredentialRef, defaultACPWorkspaceCredentialKey, func(v *acpCredentialVersions, value string) { v.TargetRead = value }},
-		{store.PromptCredentialTargetWrite, workspace.PublicationCredentialRef, defaultACPWorkspaceCredentialKey, func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
-		{store.PromptCredentialForge, workspace.ForgeCredentialRef, defaultACPWorkspaceCredentialKey, func(v *acpCredentialVersions, value string) { v.Forge = value }},
-		{store.PromptCredentialCommitSign, workspace.CommitSigningCredentialRef, defaultACPWorkspaceCredentialKey, func(v *acpCredentialVersions, value string) { v.CommitSign = value }},
-	}
+	requests := promptCredentialRequests(task)
 	bindings := make([]store.PromptCredentialBinding, 0, len(requests))
 	versions := acpCredentialVersions{}
 	for _, requested := range requests {
-		if requested.reference == nil || strings.TrimSpace(requested.reference.Name) == "" {
-			continue
+		key := effectiveACPWorkspaceCredentialKey(requested.reference)
+		if key == workspacecredential.AuthorityBindingKey {
+			return nil, acpCredentialVersions{}, fmt.Errorf("%w: %q", errReservedACPWorkspaceCredentialKey, key)
 		}
 		secret := &corev1.Secret{}
 		if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: strings.TrimSpace(requested.reference.Name)}, secret); err != nil {
 			return nil, acpCredentialVersions{}, err
 		}
-		key := strings.TrimSpace(requested.reference.Key)
-		if key == "" {
-			key = requested.defaultKey
-		}
-		value, ok := secret.Data[key]
-		if !ok || len(bytes.TrimSpace(value)) == 0 || len(value) > maxACPWorkspaceCredentialBytes || bytes.ContainsAny(value, "\x00") {
+		if !validACPWorkspaceCredentialValue(secret.Data, key) {
 			return nil, acpCredentialVersions{}, fmt.Errorf("secret key %q is missing or invalid", key)
 		}
+		frozen := workspacecredential.Freeze(fingerprintKey, secret, task.Namespace, key)
 		binding := store.PromptCredentialBinding{
 			Role: requested.role, Namespace: task.Namespace, SecretName: secret.Name, SecretKey: key,
 			SecretUID: string(secret.UID), ResourceVersion: secret.ResourceVersion,
+			Scheme:              store.PromptCredentialBindingSchemeV1,
+			MaterialFingerprint: frozen.Fingerprint, Authority: frozen.Authority,
 		}
 		if err := binding.Validate(); err != nil {
 			return nil, acpCredentialVersions{}, err
@@ -192,4 +234,37 @@ func resolvePromptCredentialBindings(
 		requested.set(&versions, secret.ResourceVersion)
 	}
 	return bindings, versions, nil
+}
+
+func persistedPromptCredentialBindings(
+	ctx context.Context,
+	attempts store.PromptAttemptStore,
+	attemptID string,
+	task *corev1alpha1.Task,
+) ([]store.PromptCredentialBinding, acpCredentialVersions, bool, error) {
+	requests := promptCredentialRequests(task)
+	if len(requests) == 0 {
+		return nil, acpCredentialVersions{}, false, nil
+	}
+	existing, err := attempts.GetPromptAttempt(ctx, attemptID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, acpCredentialVersions{}, false, nil
+	}
+	if err != nil {
+		return nil, acpCredentialVersions{}, false, fmt.Errorf("read persisted ACP prompt attempt credential bindings: %w", err)
+	}
+	if len(existing.CredentialBindings) != len(requests) {
+		return nil, acpCredentialVersions{}, false, nil
+	}
+	versions := acpCredentialVersions{}
+	for _, requested := range requests {
+		binding := promptAttemptCredentialBinding(existing, requested.role)
+		if binding == nil || binding.Validate() != nil || binding.Namespace != task.Namespace ||
+			binding.SecretName != strings.TrimSpace(requested.reference.Name) ||
+			binding.SecretKey != effectiveACPWorkspaceCredentialKey(requested.reference) {
+			return nil, acpCredentialVersions{}, false, nil
+		}
+		requested.set(&versions, binding.ResourceVersion)
+	}
+	return existing.CredentialBindings, versions, true, nil
 }
