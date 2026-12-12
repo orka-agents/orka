@@ -1,6 +1,7 @@
 package storagetest
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -310,6 +311,39 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.Equal(t, []string{"fp-later-run"}, workflowFindingIDs(second))
 	})
 
+	t.Run("finding alias upsert validation", func(t *testing.T) {
+		for _, observed := range []bool{false, true} {
+			name := "UpsertFinding"
+			if observed {
+				name = "UpsertObservedFinding"
+			}
+			t.Run(name, func(t *testing.T) {
+				runFindingAliasUpserts(t, newProvider(t), observed)
+			})
+		}
+	})
+
+	t.Run("finding alias state transitions", func(t *testing.T) {
+		provider, ctx := newProvider(t), t.Context()
+		require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("canonical", "high")))
+		require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("alias", "high")))
+		require.NoError(t, provider.MarkFindingDuplicate(ctx, workflowNamespace, "alias", "canonical"))
+		alias := requireWorkflowFinding(t, provider, "alias")
+		require.Zero(t, requireWorkflowFinding(t, provider, "canonical").DecisionAt)
+
+		for _, state := range []string{"dismissed", "open"} {
+			require.NoError(t, provider.UpdateFindingState(ctx, workflowNamespace, alias.ID, state))
+			canonical := requireWorkflowFinding(t, provider, "canonical")
+			require.Equal(t, state, canonical.State)
+			if state == "dismissed" {
+				require.NotZero(t, canonical.DecisionAt)
+			} else {
+				require.Zero(t, canonical.DecisionAt)
+			}
+			require.Equal(t, alias, requireWorkflowFinding(t, provider, alias.ID))
+		}
+	})
+
 	t.Run("duplicates and patch proposals", func(t *testing.T) {
 		p, ctx := newProvider(t), t.Context()
 		require.NoError(t, p.UpsertFinding(ctx, workflowFinding("canonical", "high")))
@@ -345,11 +379,6 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 			require.Len(t, proposals, 2)
 			require.Equal(t, "patch-2", proposals[0].ID, "proposals are newest first")
 		}
-		require.NoError(t, p.UpdateFindingState(ctx, workflowNamespace, "alias", "dismissed"))
-		got, err := p.GetFinding(ctx, workflowNamespace, "canonical")
-		require.NoError(t, err)
-		require.Equal(t, "dismissed", got.State, "state changes through an alias apply to the canonical finding")
-
 		older.Status, older.Reason = "failed", "patch did not build"
 		require.NoError(t, p.UpdatePatchProposal(ctx, older))
 		proposals, err := p.ListPatchProposals(ctx, workflowNamespace, "canonical")
@@ -447,6 +476,113 @@ func runSecurity(t *testing.T, newProvider StateFactory) {
 		require.ErrorIs(t, err, storagev1.ErrNotFound)
 		require.ErrorIs(t, p.CompleteScanTaskIngestion(ctx, identity), storagev1.ErrNotFound)
 	})
+}
+
+func requireWorkflowFinding(t *testing.T, provider storagev1.StateProvider, id string) *storagev1.Finding {
+	t.Helper()
+	finding, err := provider.GetFinding(t.Context(), workflowNamespace, id)
+	require.NoError(t, err)
+	return finding
+}
+
+func runFindingAliasUpserts(t *testing.T, provider storagev1.StateProvider, observed bool) {
+	t.Helper()
+	ctx := t.Context()
+	upsert := provider.UpsertFinding
+	if observed {
+		upsert = provider.UpsertObservedFinding
+	}
+	require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("canonical", "high")))
+	require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("alias", "high")))
+	require.NoError(t, provider.MarkFindingDuplicate(ctx, workflowNamespace, "alias", "canonical"))
+	otherScan := workflowFinding("other-scan", "high")
+	otherScan.RepositoryScan = "another-scan"
+	require.NoError(t, provider.UpsertFinding(ctx, otherScan))
+	otherNamespace := workflowFinding("other-namespace", "high")
+	otherNamespace.Namespace = workflowOtherNamespace
+	require.NoError(t, provider.UpsertFinding(ctx, otherNamespace))
+
+	for _, test := range []struct {
+		name   string
+		target string
+		want   error
+	}{
+		{"self", "", storagev1.ErrValidation},
+		{"missing", "absent", storagev1.ErrNotFound},
+		{"cross-namespace", otherNamespace.ID, storagev1.ErrNotFound},
+		{"cross-scan", otherScan.ID, storagev1.ErrValidation},
+		{"alias-target", "alias", storagev1.ErrValidation},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			finding := workflowFinding(test.name, "high")
+			finding.DuplicateOf = test.target
+			if test.name == "self" {
+				finding.DuplicateOf = finding.Fingerprint
+			}
+			require.ErrorIs(t, upsert(t.Context(), finding), test.want)
+			_, err := provider.GetFinding(t.Context(), workflowNamespace, finding.Fingerprint)
+			require.ErrorIs(t, err, storagev1.ErrNotFound)
+
+			finding.ID, finding.DuplicateOf = "stored-"+test.name, ""
+			require.NoError(t, provider.UpsertFinding(t.Context(), finding))
+			before := requireWorkflowFinding(t, provider, finding.ID)
+			update := *before
+			update.ID, update.Title, update.DuplicateOf = "submitted-"+test.name, "updated title", test.target
+			if test.name == "self" {
+				update.DuplicateOf = before.ID
+			}
+			require.ErrorIs(t, upsert(t.Context(), &update), test.want)
+			require.Equal(t, before, requireWorkflowFinding(t, provider, before.ID))
+			_, err = provider.GetFinding(t.Context(), workflowNamespace, "submitted-"+test.name)
+			require.ErrorIs(t, err, storagev1.ErrNotFound)
+		})
+	}
+
+	finding := workflowFinding("valid-link", "high")
+	for _, link := range []struct{ target, title string }{
+		{"canonical", "new link"}, {"canonical", "same link"}, {"", "omitted link"},
+	} {
+		finding.DuplicateOf, finding.Title = link.target, link.title
+		require.NoError(t, upsert(ctx, finding))
+		stored := requireWorkflowFinding(t, provider, finding.ID)
+		require.Equal(t, "canonical", stored.DuplicateOf)
+		require.Equal(t, link.title, stored.Title)
+	}
+}
+
+func RunFindingAliasCorruption(t *testing.T, seed func(t *testing.T, namespace, repositoryScan string, links map[string]string) storagev1.StateProvider) {
+	t.Helper()
+	for _, test := range []struct {
+		name  string
+		links map[string]string
+	}{
+		{"self", map[string]string{"start": "start"}},
+		{"cycle", map[string]string{"start": "second", "second": "start"}},
+		{"dangling", map[string]string{"start": "absent"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			provider := wrapState(seed(t, workflowNamespace, workflowScan, test.links))
+			before := make(map[string]*storagev1.Finding, len(test.links))
+			for id, target := range test.links {
+				before[id] = requireWorkflowFinding(t, provider, id)
+				require.Equal(t, target, before[id].DuplicateOf)
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			require.ErrorIs(t, provider.UpdateFindingState(ctx, workflowNamespace, "start", "dismissed"), storagev1.ErrConflict)
+			require.NoError(t, ctx.Err())
+			for id, finding := range before {
+				require.Equal(t, finding, requireWorkflowFinding(t, provider, id))
+			}
+			require.ErrorIs(t, provider.UpdateFindingState(t.Context(), workflowNamespace, "absent", "dismissed"), storagev1.ErrNotFound)
+			for _, upsert := range []func(context.Context, *storagev1.Finding) error{provider.UpsertFinding, provider.UpsertObservedFinding} {
+				unchanged := *before["start"]
+				require.NoError(t, upsert(t.Context(), &unchanged))
+				require.Equal(t, before["start"].DuplicateOf, requireWorkflowFinding(t, provider, unchanged.ID).DuplicateOf)
+			}
+		})
+	}
 }
 
 func runRepositoryMonitors(t *testing.T, newProvider StateFactory) {
