@@ -684,7 +684,7 @@ func TestRepositoryMonitorRepairDefersWhenCleanupFencesNameDuringClaimLookup(t *
 			reconciler := &RepositoryMonitorReconciler{Client: kubeClient, Store: setupControllerSQLiteStore(t), DurableControlStore: controls, SessionCleanupCompletions: fences}
 			pr := repositoryMonitorPullRequest{Number: 31, HeadRepo: "orka-agents/orka", HeadBranch: branch, HeadSHA: "head31"}
 			command := &store.CommandEvent{ID: "fix-31", Intent: repositoryMonitorCommandIntentFix}
-			created, err := reconciler.createRepositoryMonitorRepairTask(ctx, monitor, &store.MonitorRun{ID: "repair-31"}, command, "orka-agents", "orka", pr, &store.MonitorItem{}, 0, 0)
+			created, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, &store.MonitorRun{ID: "repair-31"}, command, "orka-agents", "orka", pr, &store.MonitorItem{}, 0, 0)
 			require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
 			require.Zero(t, created)
 			tasks := &corev1alpha1.TaskList{}

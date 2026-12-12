@@ -21,7 +21,7 @@ func TestRepositoryMonitorRunDormantWakeup(t *testing.T) {
 	for _, test := range []struct {
 		name, trigger, phase string
 		now, eventWakeup     time.Time
-		wantLookup, dormant bool
+		wantLookup, dormant  bool
 	}{
 		{name: "matching", trigger: "command", phase: "queued", now: wakeup.Add(-time.Second), eventWakeup: wakeup, wantLookup: true, dormant: true},
 		{name: "stale", trigger: "command", phase: "queued", now: wakeup.Add(-time.Second), eventWakeup: wakeup.Add(-time.Minute), wantLookup: true},

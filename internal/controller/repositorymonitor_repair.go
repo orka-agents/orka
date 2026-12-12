@@ -1171,11 +1171,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobTask(ctx context
 	return task, nil
 }
 
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, owner, repository string, pr repositoryMonitorPullRequest, item *store.MonitorItem, repairCountPR, repairCountHead int) (int, error) {
-	created, _, err := r.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, owner, repository, pr, item, repairCountPR, repairCountHead)
-	return created, err
-}
-
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvidence(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, owner, repository string, pr repositoryMonitorPullRequest, item *store.MonitorItem, repairCountPR, repairCountHead int) (int, *repositoryMonitorRepairCIInput, error) {
 	credentialRefs, err := repositoryMonitorCredentialRefsForWrite(monitor)
 	if err != nil {
