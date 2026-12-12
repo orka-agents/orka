@@ -5297,7 +5297,7 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 	t.Parallel()
 	const headBranch = "orka/issue-77-test"
 	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	transport := issuePRHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
 		if r.Method != http.MethodGet || r.URL.Path != "/repos/orka-agents/orka/pulls" {
 			t.Fatalf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -5308,10 +5308,8 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 		if got := r.URL.Query().Get("head"); got != "orka-agents:"+headBranch {
 			t.Fatalf("head query = %q, want %q", got, "orka-agents:"+headBranch)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"number":177,"html_url":"https://github.com/orka-agents/orka/pull/177"}]`))
-	}))
-	t.Cleanup(server.Close)
+		return issuePRHTTPResponse(http.StatusOK, `[{"number":177,"html_url":"https://github.com/orka-agents/orka/pull/177"}]`), nil
+	})
 
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -5320,12 +5318,12 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 	monitor, secret := repositoryMonitorInventoryTestObjects("issue-pr-reuse")
 	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: "github-token"}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	reconciler := &RepositoryMonitorReconciler{Client: cl, GitHubAPIBaseURL: server.URL}
+	reconciler := &RepositoryMonitorReconciler{Client: cl, HTTPClient: &http.Client{Transport: transport}}
 	prURL, prNumber, origin, err := reconciler.createIssueImplementationPullRequest(
 		context.Background(),
 		monitor,
 		&store.MonitorItem{Number: 77, Title: "Add health endpoint"},
-		&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task"}},
+		"implementation-record",
 		headBranch,
 		"",
 	)
@@ -5947,7 +5945,7 @@ func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t 
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "vekil-ui", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-impl"}}}
-	agentJSON := `{"schemaVersion":"orka.issueImplementation.v1","status":"patch_ready","summary":"Implemented Windows tray support."}`
+	agentJSON := `{"schemaVersion":"orka.issueImplementation.v1","status":"patch_ready","summary":"Implemented Windows tray support.","prDetails":{"changes":"Add tray menu","rollback":"Revert menu changes"},"validation":[{"command":"go test","result":"passed"}],"headSHA":"ignored"}`
 	raw, err := common.FormatStructuredResult(&common.StructuredResult{
 		Summary: agentJSON,
 		BaseSHA: "base",
@@ -5981,6 +5979,20 @@ func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t 
 	}
 	if got := stringField(body, "diff"); got == "" {
 		t.Fatal("finalized diff was not preserved")
+	}
+	if got := stringField(body, "headSHA"); got != "base" {
+		t.Fatalf("headSHA = %q, want finalized head", got)
+	}
+	var description struct {
+		Details    map[string]string   `json:"prDetails"`
+		Validation []map[string]string `json:"validation"`
+	}
+	if err := json.Unmarshal([]byte(record.PayloadJSON), &description); err != nil {
+		t.Fatal(err)
+	}
+	if description.Details["changes"] != "Add tray menu" || description.Details["rollback"] != "Revert menu changes" ||
+		len(description.Validation) != 1 || description.Validation[0]["command"] != "go test" || description.Validation[0]["result"] != "passed" {
+		t.Fatalf("PR description not preserved: %+v", description)
 	}
 }
 

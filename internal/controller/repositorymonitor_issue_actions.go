@@ -30,6 +30,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/issueprbody"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
@@ -764,7 +765,8 @@ func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMon
 		schema = `{"schemaVersion":"orka.issuePlan.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"ready|blocked|needs_human","summary":"...","acceptanceCriteria":[],"steps":[],"validationCommands":[],"allowedFiles":["text source/docs and generated text files; no binary artifacts"],"risk":"low|medium|high","categories":["security|database-migration|other"]}`
 	case repositoryMonitorIssueActionImplementation:
 		instruction = "Implement the ready plan for this issue as a tracer-bullet vertical slice. Keep scope tight and prefer the smallest reviewable source/docs patch that proves the intended route. Make the planned code/documentation changes first; do not run tests before making changes. If the ready plan is too broad for one bounded agent turn, do not keep iterating indefinitely: return a blocked or needs_human JSON result that says the issue should be decomposed using the monitor decompose API/CLI operation. Run repository generators for required generated text; never hand-edit generated files. Current Orka patch artifacts are text-only: do not create or modify binary artifacts (for example .ico, screenshots, archives, compiled outputs, or vendored blobs), even if they appear in the plan; use text/source/docs changes and mention any omitted binary asset as a follow-up. After edits, run focused validation only for the files/packages you changed; avoid long full-repository test suites inside this task because CI/Orka repair will run broad validation after the PR is opened. Set proposedPullRequestTitle to a concise title describing the implemented change without an issue number. Leave final changes for Orka to commit and push through the configured push branch. Do not open a pull request yourself. Never write realistic secret values (API keys, tokens, passwords) into any file, including docs, examples, and tests; use placeholders such as ${env:VAR} or <your-api-key>, because a workspace delta containing secret-like content is rejected before publication."
-		schema = `{"schemaVersion":"orka.issueImplementation.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"patch_ready|blocked|needs_human","summary":"...","proposedPullRequestTitle":"feat(scope): describe the implemented change","validation":[]}`
+		instruction += " For the PR body, provide optional prDetails as plain text. Describe how to roll back and include migration steps for any breaking changes. Do not include internal Task identifiers. In validation, report only commands you actually ran and their observed results; use an empty array if none were run."
+		schema = `{"schemaVersion":"orka.issueImplementation.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"patch_ready|blocked|needs_human","summary":"...","proposedPullRequestTitle":"feat(scope): describe the implemented change","prDetails":{"changes":"...","why":"...","impact":"...","rollback":"...","breakingChanges":"...","migration":"..."},"validation":[{"command":"...","result":"..."}]}`
 	case repositoryMonitorIssueActionDecompose:
 		instruction = "Decompose this issue into small, independently implementable child issue drafts. Do not create issues or mutate GitHub; return drafts only."
 		schema = `{"schemaVersion":"orka.issueDecomposition.v1","repo":"owner/repo","issueNumber":123,"snapshotDigest":"sha256:...","status":"ready|blocked","summary":"...","childIssues":[{"title":"...","body":"...","labels":[]}]}`
@@ -1299,7 +1301,7 @@ func repositoryMonitorImplementationResultBody(envelope map[string]any, sr *comm
 			maps.Copy(agentBody, parsed)
 		}
 	}
-	for _, key := range []string{schemaVersionField, "status", eventVerdictField, summaryField, repositoryMonitorIssueProposedPRTitleField, "validation", "needsHuman", "confidence"} {
+	for _, key := range []string{schemaVersionField, "status", eventVerdictField, summaryField, repositoryMonitorIssueProposedPRTitleField, "prDetails", "validation", "needsHuman", "confidence"} {
 		if value, ok := agentBody[key]; ok {
 			body[key] = value
 		}
@@ -1952,7 +1954,8 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 	}
 	if createMutation.Status != repositoryMonitorRunPhaseSucceeded {
 		var err error
-		prURL, prNumber, prOrigin, err = r.createIssueImplementationPullRequest(ctx, monitor, item, task, configuredBranch, proposedPullRequestTitle)
+		implementationID := repositoryMonitorPRImplementationRecordID(record, task)
+		prURL, prNumber, prOrigin, err = r.createIssueImplementationPullRequest(ctx, monitor, item, implementationID, configuredBranch, proposedPullRequestTitle)
 		if err != nil {
 			createMutation.Status = repositoryMonitorRunPhaseFailed
 			createMutation.Error = err.Error()
@@ -2557,7 +2560,30 @@ func repositoryMonitorIssueTaskPullRequestTitle(task *corev1alpha1.Task) string 
 	return task.Annotations[repositoryMonitorIssueAnnotationPullRequestTitle]
 }
 
-func (r *RepositoryMonitorReconciler) createIssueImplementationPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, headBranch, proposedPullRequestTitle string) (string, int, string, error) {
+func repositoryMonitorPRImplementationRecordID(record *store.ActionRecord, task *corev1alpha1.Task) string {
+	if record.ActionKind == repositoryMonitorIssueActionImplementation {
+		return record.ID
+	}
+	if prior := task.Spec.PriorTaskRef; prior != nil && prior.Namespace == task.Namespace && prior.Name != "" {
+		return "act-" + repositoryMonitorShortHash(prior.Namespace+"/"+prior.Name)
+	}
+	return ""
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorPRDescription(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, implementationID string) issueprbody.Description {
+	if implementationID == "" || r.Store == nil {
+		return issueprbody.Description{}
+	}
+	record, err := r.Store.GetActionRecord(ctx, monitor.Namespace, implementationID)
+	if err != nil || record == nil || record.ActionKind != repositoryMonitorIssueActionImplementation ||
+		record.MonitorName != monitor.Name || record.Number != item.Number || record.SnapshotDigest != item.SnapshotDigest ||
+		!repositoryMonitorImplementationReadyVerdict(record.Verdict) {
+		return issueprbody.Description{}
+	}
+	return issueprbody.ParseDescription(record.PayloadJSON)
+}
+
+func (r *RepositoryMonitorReconciler) createIssueImplementationPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, implementationID, headBranch, proposedPullRequestTitle string) (string, int, string, error) {
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
 	if err != nil {
 		return "", 0, "", err
@@ -2575,14 +2601,22 @@ func (r *RepositoryMonitorReconciler) createIssueImplementationPullRequest(ctx c
 	} else if prNumber > 0 {
 		return prURL, prNumber, store.UsagePRAssisted, nil
 	}
+	httpClient := r.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	repoURL := fmt.Sprintf("%s/repos/%s/%s", baseURL, url.PathEscape(owner), url.PathEscape(repository))
+	baseBranch := effectiveRepositoryMonitorBranch(monitor)
+	description := r.repositoryMonitorPRDescription(ctx, monitor, item, implementationID)
+	headings := issueprbody.FindTemplate(ctx, httpClient, repoURL, token, baseBranch)
 	body := map[string]any{
 		repositoryScanPullRequestTitleField: repositoryMonitorImplementationPullRequestTitle(proposedPullRequestTitle, item.Title, item.Number),
 		"head":                              headBranch,
-		"base":                              effectiveRepositoryMonitorBranch(monitor),
-		repositoryScanPullRequestBodyField:  renderRepositoryMonitorIssuePRBody(item, task),
+		"base":                              baseBranch,
+		repositoryScanPullRequestBodyField:  issueprbody.Render(item.Number, description, headings),
 	}
 	data, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/repos/%s/%s/pulls", baseURL, url.PathEscape(owner), url.PathEscape(repository)), bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, repoURL+"/pulls", bytes.NewReader(data))
 	if err != nil {
 		return "", 0, "", err
 	}
@@ -2590,10 +2624,6 @@ func (r *RepositoryMonitorReconciler) createIssueImplementationPullRequest(ctx c
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	httpClient := r.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
-	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", 0, "", err
@@ -2658,10 +2688,6 @@ func (r *RepositoryMonitorReconciler) findIssueImplementationPullRequest(ctx con
 		return "", 0, nil
 	}
 	return parsed[0].HTMLURL, parsed[0].Number, nil
-}
-
-func renderRepositoryMonitorIssuePRBody(item *store.MonitorItem, task *corev1alpha1.Task) string {
-	return fmt.Sprintf("## Summary\n\nAutomated implementation for issue #%d.\n\n## Source\n\nIssue title: %s\n\nCloses #%d.\n\n## Validation\n\nSee Orka task `%s` for execution details.\n", item.Number, item.Title, item.Number, task.Name)
 }
 
 func repositoryMonitorIssueActionUpdatesStatusComment(actionKind, workflowPhase string) bool {
