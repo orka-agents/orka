@@ -241,6 +241,22 @@ func TestReportAgentCodeExecSettingsSetsConditionAndWarning(t *testing.T) {
 	default:
 	}
 
+	bumped := current()
+	bumped.Generation = 4
+	if err := kubeClient.Update(context.Background(), bumped); err != nil {
+		t.Fatalf("update Agent generation: %v", err)
+	}
+	reconciler.reportAgentCodeExecSettings(context.Background(), current(), ignored)
+	condition = meta.FindStatusCondition(current().Status.Conditions, ConditionCodeExecSettingsIgnored)
+	if condition == nil || condition.ObservedGeneration != current().Generation {
+		t.Fatalf("condition = %#v, want the evaluated generation %d", condition, current().Generation)
+	}
+	select {
+	case event := <-recorder.Events:
+		t.Fatalf("unexpected event %q for a generation-only update", event)
+	default:
+	}
+
 	reconciler.reportAgentCodeExecSettings(context.Background(), current(), nil)
 	condition = meta.FindStatusCondition(current().Status.Conditions, ConditionCodeExecSettingsIgnored)
 	if condition == nil || condition.Status != metav1.ConditionFalse {
@@ -290,5 +306,53 @@ func TestCodeExecSettingsConditionMessageIsBounded(t *testing.T) {
 	}
 	if len(condition.Message) > 4096 || !strings.Contains(condition.Message, "and 480 more") {
 		t.Fatalf("condition message length = %d, want a bounded message ending with the remaining count", len(condition.Message))
+	}
+}
+
+func TestJobBuilderReadsAgentCodeExecSecretFromTaskNamespace(t *testing.T) {
+	builder := setupJobBuilder()
+	taskSecret := agentSecretWithCodeExecSettings(map[string]string{workerenv.CodeExecKubernetesRuntimeClass: "gvisor"})
+	taskSecret.Namespace = "tenant-ns"
+	agentSecret := agentSecretWithCodeExecSettings(map[string]string{})
+	builder.Client = fake.NewClientBuilder().WithScheme(builder.Scheme()).WithObjects(taskSecret, agentSecret).Build()
+	builder.AIWorkerCodeExecAllowedRuntimeClasses = []string{"gvisor"}
+	task, agent := aiTaskWithAgentSecret(nil)
+	task.Namespace = "tenant-ns"
+	job, err := builder.Build(context.Background(), task, agent, nil)
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if got, ok := findEnvVar(job.Spec.Template.Spec.Containers[0].Env, workerenv.CodeExecKubernetesRuntimeClass); !ok || got.Value != "gvisor" {
+		t.Fatalf("worker %s = %#v, want the value from the Secret in the Task namespace", workerenv.CodeExecKubernetesRuntimeClass, got)
+	}
+}
+
+func TestJobBuilderReportsNothingIgnoredWithoutAgentSecret(t *testing.T) {
+	for _, withSecretRef := range []bool{false, true} {
+		builder := setupJobBuilder()
+		reports := 0
+		var last []string
+		builder.ReportCodeExecSettings = func(_ context.Context, _ *corev1alpha1.Agent, ignored []string) {
+			reports++
+			last = ignored
+		}
+		task, agent := aiTaskWithAgentSecret(nil)
+		if !withSecretRef {
+			agent.Spec.SecretRef = nil
+		}
+		if _, err := builder.Build(context.Background(), task, agent, nil); err != nil {
+			t.Fatalf("Build() error = %v", err)
+		}
+		if reports == 0 || len(last) != 0 {
+			t.Fatalf("secretRef=%t: reports = %d, last ignored = %v; want an empty report", withSecretRef, reports, last)
+		}
+	}
+}
+
+func TestReserveEnvFromKeysKeepsExplicitValuesAndDeduplicates(t *testing.T) {
+	env := []corev1.EnvVar{{Name: "A", Value: "explicit"}}
+	env = reserveEnvFromKeys(env, []string{"A", "B", "B", "C"})
+	if len(env) != 3 || env[0].Value != "explicit" || env[1].Name != "B" || env[2].Name != "C" {
+		t.Fatalf("reserveEnvFromKeys() = %#v", env)
 	}
 }

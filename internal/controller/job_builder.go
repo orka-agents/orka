@@ -935,6 +935,9 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
 		}
+		if agent != nil && (agent.Spec.SecretRef == nil || !b.directSecretMountsAllowed(task) || taskRequestsRuntimeAuthOnly(task)) {
+			b.reportCodeExecSettings(ctx, agent, nil)
+		}
 		for _, name := range reservedAIWorkerCodeExecEnvNames() {
 			if name == workerenv.CodeExecBackend {
 				continue
@@ -1656,7 +1659,7 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 		job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, controllerOwnedWorkerEnvNames())
 		if task.Spec.Type == corev1alpha1.TaskTypeAI {
 			job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, reservedAIWorkerTelemetryEnvNames())
-			env, err := b.applyAgentCodeExecSettings(ctx, job.Spec.Template.Spec.Containers[0].Env, agent)
+			env, err := b.applyAgentCodeExecSettings(ctx, job.Spec.Template.Spec.Containers[0].Env, task.Namespace, agent)
 			if err != nil {
 				return err
 			}
@@ -1683,10 +1686,16 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 }
 
 func reserveEnvFromKeys(envVars []corev1.EnvVar, names []string) []corev1.EnvVar {
+	present := make(map[string]struct{}, len(envVars)+len(names))
+	for _, envVar := range envVars {
+		present[envVar.Name] = struct{}{}
+	}
 	for _, name := range names {
-		if !envVarExists(envVars, name) {
-			envVars = append(envVars, corev1.EnvVar{Name: name})
+		if _, ok := present[name]; ok {
+			continue
 		}
+		present[name] = struct{}{}
+		envVars = append(envVars, corev1.EnvVar{Name: name})
 	}
 	return envVars
 }
@@ -1706,8 +1715,8 @@ func controllerOwnedWorkerEnvNames() []string {
 	return append(names, transactionEnvNames()...)
 }
 
-func (b *JobBuilder) applyAgentCodeExecSettings(ctx context.Context, envVars []corev1.EnvVar, agent *corev1alpha1.Agent) ([]corev1.EnvVar, error) {
-	settings, err := b.agentCodeExecSettings(ctx, agent)
+func (b *JobBuilder) applyAgentCodeExecSettings(ctx context.Context, envVars []corev1.EnvVar, namespace string, agent *corev1alpha1.Agent) ([]corev1.EnvVar, error) {
+	settings, err := b.agentCodeExecSettings(ctx, namespace, agent)
 	if err != nil {
 		return nil, err
 	}

@@ -55,16 +55,24 @@ type codeExecAllowlists struct {
 	appArmorProfiles []string
 }
 
-func (b *JobBuilder) agentCodeExecSettings(ctx context.Context, agent *corev1alpha1.Agent) (agentCodeExecSettings, error) {
+func (b *JobBuilder) reportCodeExecSettings(ctx context.Context, agent *corev1alpha1.Agent, ignored []string) {
+	if b.ReportCodeExecSettings != nil && agent != nil {
+		b.ReportCodeExecSettings(ctx, agent, ignored)
+	}
+}
+
+func (b *JobBuilder) agentCodeExecSettings(ctx context.Context, namespace string, agent *corev1alpha1.Agent) (agentCodeExecSettings, error) {
 	if b.Client == nil || agent == nil || agent.Spec.SecretRef == nil {
+		b.reportCodeExecSettings(ctx, agent, nil)
 		return agentCodeExecSettings{}, nil
 	}
 	secret := &corev1.Secret{}
-	key := client.ObjectKey{Namespace: agent.Namespace, Name: agent.Spec.SecretRef.Name}
+	key := client.ObjectKey{Namespace: namespace, Name: agent.Spec.SecretRef.Name}
 	if err := b.Get(ctx, key, secret); err != nil {
 		if apierrors.IsNotFound(err) {
 			log.FromContext(ctx).Info("Agent Secret not found; using operator code_exec settings only",
 				"agent", agent.Name, "secret", agent.Spec.SecretRef.Name)
+			b.reportCodeExecSettings(ctx, agent, nil)
 			return agentCodeExecSettings{}, nil
 		}
 		return agentCodeExecSettings{}, fmt.Errorf("%w: read Agent Secret %q: %w", ErrAgentCodeExecSettingsUnavailable, agent.Spec.SecretRef.Name, err)
@@ -73,9 +81,7 @@ func (b *JobBuilder) agentCodeExecSettings(ctx context.Context, agent *corev1alp
 		runtimeClasses:   b.AIWorkerCodeExecAllowedRuntimeClasses,
 		appArmorProfiles: b.AIWorkerCodeExecAllowedAppArmorProfiles,
 	}, secret.Data)
-	if b.ReportCodeExecSettings != nil {
-		b.ReportCodeExecSettings(ctx, agent, settings.ignored)
-	}
+	b.reportCodeExecSettings(ctx, agent, settings.ignored)
 	return settings, nil
 }
 
@@ -248,7 +254,8 @@ func (r *TaskReconciler) reportAgentCodeExecSettings(ctx context.Context, agent 
 	if existing == nil && len(ignored) == 0 {
 		return
 	}
-	if existing != nil && existing.Status == condition.Status && existing.Message == condition.Message {
+	if existing != nil && existing.Status == condition.Status && existing.Message == condition.Message &&
+		existing.ObservedGeneration == agent.Generation {
 		return
 	}
 	key := client.ObjectKeyFromObject(agent)
@@ -259,8 +266,12 @@ func (r *TaskReconciler) reportAgentCodeExecSettings(ctx context.Context, agent 
 			return err
 		}
 		latest := meta.FindStatusCondition(current.Status.Conditions, ConditionCodeExecSettingsIgnored)
-		if (latest == nil && len(ignored) == 0) ||
-			(latest != nil && latest.Status == condition.Status && latest.Message == condition.Message) {
+		if latest == nil && len(ignored) == 0 {
+			changed = false
+			return nil
+		}
+		sameDecision := latest != nil && latest.Status == condition.Status && latest.Message == condition.Message
+		if sameDecision && latest.ObservedGeneration == current.Generation {
 			changed = false
 			return nil
 		}
@@ -269,7 +280,7 @@ func (r *TaskReconciler) reportAgentCodeExecSettings(ctx context.Context, agent 
 		if err := r.Status().Update(ctx, current); err != nil {
 			return err
 		}
-		changed = true
+		changed = !sameDecision
 		return nil
 	})
 	if err == nil && changed && len(ignored) > 0 && r.Recorder != nil {

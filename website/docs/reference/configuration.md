@@ -1022,10 +1022,12 @@ including the backend, images, requests, `HOST_USERS`,
 value outside the table. Ignoring a key never fails the Task. The controller
 records a Warning event on the Agent and sets its `CodeExecSettingsIgnored`
 condition to `True`, naming the ignored keys but not their values; the
-condition returns to `False` once a later AI Task that mounts the Secret finds
-nothing to ignore. If the Secret does not exist, the Task uses the operator's
-settings; if the controller cannot read it for another reason, it retries the
-Task later rather than start it without the Agent's stricter settings.
+condition returns to `False` once a later AI Task for the Agent finds nothing
+to ignore, or finds no Secret to read. The controller reads the Secret from the
+Task's namespace, where the worker Job mounts it. If it cannot read the Secret
+for any reason other than its absence, it retries the Task later rather than
+start it without the Agent's stricter settings. A missing Secret still keeps the
+worker Pod from starting, as before.
 
 ### Per-tenant and per-provider variants
 
