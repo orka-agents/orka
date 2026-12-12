@@ -1696,8 +1696,8 @@ func TestStaticChartRepositoryMonitorCommentAssetBaseURL(t *testing.T) {
 func TestStaticChartAIWorkerCodeExecEnv(t *testing.T) {
 	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
-	if strings.Contains(rendered, "ORKA_CODE_EXEC_") {
-		t.Fatalf("no code_exec env must render by default:\n%s", rendered)
+	if strings.Contains(rendered, "ORKA_CODE_EXEC_") || strings.Contains(rendered, "code-exec-allowed-runtime-classes") {
+		t.Fatalf("no code_exec settings must render by default:\n%s", rendered)
 	}
 	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
 		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME=gvisor")
@@ -1712,6 +1712,13 @@ func TestStaticChartAIWorkerCodeExecEnv(t *testing.T) {
 	output, err = helmTemplateStaticChart(t, "--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_LOCAL_MEMORY_KB=1048576")
 	if err == nil || !strings.Contains(output, "must be a string") {
 		t.Fatalf("a non-string code_exec value must be rejected, err=%v:\n%s", err, output)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecAllowedRuntimeClasses={gvisor,kata}",
+		"--set", "workers.ai.codeExecAllowedAppArmorProfiles={strict}")
+	if !strings.Contains(rendered, "- \"--ai-worker-code-exec-allowed-runtime-classes=gvisor,kata\"\n") ||
+		!strings.Contains(rendered, "- \"--ai-worker-code-exec-allowed-apparmor-profiles=strict\"\n") {
+		t.Fatalf("the code_exec allowlists must render as controller flags:\n%s", rendered)
 	}
 	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
 		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_IMAGE=null")

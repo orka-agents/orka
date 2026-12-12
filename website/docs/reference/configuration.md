@@ -992,14 +992,38 @@ Values must be strings; quote numbers and booleans. The controller writes its
 own value of each plain name into every AI worker Job.
 Where the cluster supports them, the capability-derived `HOST_USERS` and
 `SUPPLEMENTAL_GROUPS_STRICT` values take precedence. `Task.spec.env` cannot set
-any `ORKA_CODE_EXEC_*` name, and when the Agent's `secretRef` Secret is mounted,
-the controller writes every name explicitly (empty when unset), so keys in that
-Secret cannot set them either.
+any `ORKA_CODE_EXEC_*` name.
 
 AI workers always use the `kubernetes` backend. The controller never passes
-`ORKA_CODE_EXEC_BACKEND` to them, and the AI worker refuses the `in-process`
-backend. The AI worker also ignores the per-tenant and per-provider variants
-described below.
+`ORKA_CODE_EXEC_BACKEND` to them; an AI worker asked for `in-process` runs the
+call with the `kubernetes` backend instead. The AI worker also ignores the
+per-tenant and per-provider variants described below.
+
+### Agent Secret settings (tighten only) {#agent-secret-code-exec}
+
+An Agent's `secretRef` Secret may make its own `code_exec` sandbox stricter than
+the operator's settings, never looser. When the Secret is mounted, the
+controller reads its `ORKA_CODE_EXEC_*` keys, decides the effective value of
+each, and writes every name explicitly into the worker Job, so no Secret value
+reaches the worker unchecked. It accepts:
+
+| Key | Accepted values |
+|-----|-----------------|
+| `ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME` | A RuntimeClass the operator lists in Helm `workers.ai.codeExecAllowedRuntimeClasses` (controller flag `--ai-worker-code-exec-allowed-runtime-classes`), and only while the operator sets no RuntimeClass of its own. The list is empty by default; list only classes that isolate at least as well as the default runtime. |
+| `ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE` | `runtime/default` (or its aliases) while the operator sets no profile or `runtime/default`; or `localhost/<profile>` for a profile the operator lists in Helm `workers.ai.codeExecAllowedAppArmorProfiles` (controller flag `--ai-worker-code-exec-allowed-apparmor-profiles`), unless the operator already sets a different localhost profile. The list is empty by default; list only profiles at least as strict as `runtime/default`. |
+| `ORKA_CODE_EXEC_K8S_CPU_LIMIT` / `_MEMORY_LIMIT` | A quantity no higher than the operator's limit and no lower than the operator's request. |
+| `ORKA_CODE_EXEC_K8S_NETWORK_POLICY` | `true` (or `1`, `yes`, `on`, `enabled`). |
+
+The controller ignores every other `ORKA_CODE_EXEC_*` key in the Secret,
+including the backend, images, requests, `HOST_USERS`,
+`SUPPLEMENTAL_GROUPS_STRICT`, the in-process limits, scoped variants and any
+value outside the table. Ignoring a key never fails the Task. The controller
+records a Warning event on the Agent and sets its `CodeExecSettingsIgnored`
+condition to `True`, naming the ignored keys but not their values; the
+condition returns to `False` once a later AI Task that mounts the Secret finds
+nothing to ignore. If the Secret does not exist, the Task uses the operator's
+settings; if the controller cannot read it for another reason, it retries the
+Task later rather than start it without the Agent's stricter settings.
 
 ### Per-tenant and per-provider variants
 
@@ -1020,11 +1044,13 @@ read only under their plain names.
 
 ### The in-process backend
 
-The `in-process` backend refuses to run, and returns an error, whenever a
-Kubernetes ServiceAccount token is available to the process: the token file at
+In an AI worker, and in any process where a Kubernetes ServiceAccount token is
+available, a `code_exec` call that selects the `in-process` backend runs with
+the `kubernetes` backend instead. A token is available when the token file at
 `/var/run/secrets/kubernetes.io/serviceaccount/token` or at
-`ORKA_SA_TOKEN_PATH` exists, or `ORKA_SA_TOKEN` is set. Code it ran would
-otherwise be able to read that token. The check covers only ServiceAccount
+`ORKA_SA_TOKEN_PATH` exists, or when `ORKA_SA_TOKEN` is set. Code run in-process
+would otherwise be able to read that token. The process logs the fallback, and
+the tool result carries a `notice` saying which backend ran and why. The check covers only ServiceAccount
 tokens: in-process code runs as the same user as the calling process and can
 read every file and credential that process can, such as a kubeconfig or a
 workload identity token file. Use it only for local development without cluster

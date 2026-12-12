@@ -734,11 +734,20 @@ workers:
     # code_exec settings as string values keyed by ORKA_CODE_EXEC_* name (for
     # example ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME: "gvisor"). They are set on
     # the controller container. The controller writes the plain names into
-    # every AI worker Job, where Agent Secrets and Task env cannot override
-    # them. ORKA_CODE_EXEC_BACKEND and per-tenant or per-provider variants
+    # every AI worker Job. Task env cannot override them, and an Agent Secret
+    # may only make them stricter. ORKA_CODE_EXEC_BACKEND and per-tenant or per-provider variants
     # apply only to the controller's own code_exec calls; AI workers always use
     # the kubernetes backend.
     codeExecEnv: {}
+    # RuntimeClass names an Agent Secret may choose for its code_exec Jobs
+    # through ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME, only when no RuntimeClass
+    # is set in codeExecEnv. List only classes that isolate at least as well as
+    # the default runtime. Empty means none.
+    codeExecAllowedRuntimeClasses: []
+    # localhost AppArmor profile names an Agent Secret may choose through
+    # ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE=localhost/<name>. List only profiles
+    # at least as strict as runtime/default. Empty means none.
+    codeExecAllowedAppArmorProfiles: []
     image:
       repository: ghcr.io/orka-agents/orka/ai-worker
       tag: "0.0.0-dev"

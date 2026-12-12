@@ -431,6 +431,8 @@ func main() {
 	var contextTokenChildTokenTTL string
 	var contextTokenToolTokenTTL string
 	var outboundAccessTrustedGatewayServices string
+	var aiWorkerCodeExecAllowedRuntimeClasses string
+	var aiWorkerCodeExecAllowedAppArmorProfiles string
 	var outboundAccessTrustedTokenEndpointServices string
 	var enableTracing bool
 	var runtimeTelemetryCollectorEgress bool
@@ -943,6 +945,10 @@ func main() {
 	flag.StringVar(&contextTokenToolTokenTTL, "context-token-tool-token-ttl",
 		os.Getenv("ORKA_CONTEXT_TOKEN_TOOL_TOKEN_TTL"),
 		"Requested TTL for outbound tool TxTokens. Defaults to 2m when TTS is enabled.")
+	flag.StringVar(&aiWorkerCodeExecAllowedAppArmorProfiles, "ai-worker-code-exec-allowed-apparmor-profiles", "",
+		"Comma-separated localhost AppArmor profile names an Agent Secret may select for AI worker code_exec Jobs through ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE.")
+	flag.StringVar(&aiWorkerCodeExecAllowedRuntimeClasses, "ai-worker-code-exec-allowed-runtime-classes", "",
+		"Comma-separated RuntimeClass names an Agent Secret may select for AI worker code_exec Jobs through ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME.")
 	flag.StringVar(&outboundAccessTrustedGatewayServices, "outbound-access-trusted-gateway-services",
 		os.Getenv("ORKA_OUTBOUND_ACCESS_TRUSTED_GATEWAY_SERVICES"),
 		"Comma-separated exact namespace/name:port Service references allowed for cross-namespace outbound gateways.")
@@ -2021,6 +2027,8 @@ func main() {
 	jobBuilder.EnableTelemetry = enableTracing
 	jobBuilder.ClusterCapabilities = clusterCaps
 	jobBuilder.AIWorkerCodeExecEnv = controller.AIWorkerCodeExecEnvFromProcess(os.Getenv)
+	jobBuilder.AIWorkerCodeExecAllowedRuntimeClasses = splitCodeExecAllowlist(aiWorkerCodeExecAllowedRuntimeClasses)
+	jobBuilder.AIWorkerCodeExecAllowedAppArmorProfiles = splitCodeExecAllowlist(aiWorkerCodeExecAllowedAppArmorProfiles)
 	jobBuilder.EnforceTransactionCredentialAuth =
 		contextTokenAuthzConfig.Mode == api.ContextTokenAuthorizationModeEnforce
 	jobBuilder.TransactionCredentialReadScopes = append(
@@ -3369,4 +3377,14 @@ func agentHostMembership(signIn api.GitHubSignInConfig) controller.GitHubMembers
 	return func(ctx context.Context, token, login string) error {
 		return signIn.GitHub.RequireMember(ctx, token, login, signIn.Allowed)
 	}
+}
+
+func splitCodeExecAllowlist(value string) []string {
+	var names []string
+	for name := range strings.SplitSeq(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }

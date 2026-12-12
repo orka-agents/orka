@@ -126,7 +126,12 @@ const (
 	CodeExecKubernetesAppArmor      = "ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE"
 	CodeExecKubernetesHostUsers     = "ORKA_CODE_EXEC_K8S_HOST_USERS"
 	CodeExecKubernetesSuppStrict    = "ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT"
-	OrkaNamespace                   = "ORKA_NAMESPACE"
+
+	CodeExecKubernetesDefaultCPURequest    = "50m"
+	CodeExecKubernetesDefaultCPULimit      = "500m"
+	CodeExecKubernetesDefaultMemoryRequest = "64Mi"
+	CodeExecKubernetesDefaultMemoryLimit   = "256Mi"
+	OrkaNamespace                          = "ORKA_NAMESPACE"
 
 	GitRepo              = "ORKA_GIT_REPO"
 	GitBranch            = "ORKA_GIT_BRANCH"

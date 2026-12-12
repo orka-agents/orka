@@ -143,27 +143,30 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
-## `code_exec` settings come only from the controller {#code-exec-settings}
+## The controller decides `code_exec` settings for AI workers {#code-exec-settings}
 
-Two changes can affect existing installations:
+No action is needed. Two behaviours change, and both are reported where you can
+see them:
 
-- **`ORKA_CODE_EXEC_*` keys in an Agent's `secretRef` Secret no longer reach AI
-  workers.** The controller now writes every `ORKA_CODE_EXEC_*` name into AI
-  worker Jobs from its own environment, as `Task.spec.env` values already could
-  not set them. If you set a sandbox image, RuntimeClass, AppArmor profile or
-  resource limits in an Agent Secret, move the setting to the controller: with
-  Helm, under `workers.ai.codeExecEnv`; with kustomize, as `env` on the
-  controller container. It then applies to all AI Tasks. See
-  [Setting them for AI workers](../reference/configuration.md#setting-them-for-ai-workers).
-- **The `in-process` backend refuses to run while a ServiceAccount token is
-  mounted.** AI workers always use the `kubernetes` backend. If you set
-  `ORKA_CODE_EXEC_BACKEND=in-process` on the controller Deployment, `code_exec`
-  calls through the chat and compatibility APIs now return an error; remove the
-  setting to use the `kubernetes` backend.
+- **Agent Secret `ORKA_CODE_EXEC_*` keys are tighten-only.** A key that makes the
+  `code_exec` sandbox stricter still applies: an allowlisted RuntimeClass, an
+  AppArmor profile of `runtime/default` or `localhost/<profile>`, lower CPU or
+  memory limits, or the network policy turned on. RuntimeClasses and localhost
+  AppArmor profiles must first be listed by the operator. A key that would loosen it is
+  ignored and the Task runs with the operator's settings; the Agent gets a
+  Warning event and a `CodeExecSettingsIgnored` condition naming the keys. The
+  RuntimeClass and AppArmor allowlists (`workers.ai.codeExecAllowedRuntimeClasses`,
+  `workers.ai.codeExecAllowedAppArmorProfiles`) start empty. See
+  [Agent Secret settings](../reference/configuration.md#agent-secret-code-exec).
+- **`in-process` runs on the `kubernetes` backend while a ServiceAccount token is
+  mounted.** Calls that select `in-process`, including those from the
+  controller's chat and compatibility APIs, run in a `code_exec` Job instead.
+  The process logs the fallback and the tool result carries a `notice`.
 
-Everything else is unchanged: the controller's own `ORKA_CODE_EXEC_*` settings,
-including the per-tenant and per-provider variants, still apply to its own
-`code_exec` calls, and the defaults are the same.
+Operator settings are unchanged: the controller's own `ORKA_CODE_EXEC_*`
+values, including the per-tenant and per-provider variants, still apply to its
+own `code_exec` calls. They can now also be set for AI workers through
+`workers.ai.codeExecEnv`.
 
 ## The class admin role no longer grants every verb {#class-admin-role}
 

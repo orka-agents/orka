@@ -107,6 +107,7 @@ type CodeExecResult struct {
 	TimedOut        bool   `json:"timed_out,omitempty"`
 	OutputTruncated bool   `json:"output_truncated,omitempty"`
 	ErrorTruncated  bool   `json:"error_truncated,omitempty"`
+	Notice          string `json:"notice,omitempty"`
 }
 
 type InProcessCodeExecutor struct{}
@@ -405,6 +406,14 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 
 	tenant, provider, providerType := codeExecScopeFromContext(ctx)
 	backend := t.resolveCodeExecBackend(provider, providerType, tenant)
+	notice := ""
+	if backend == codeExecBackendInProcess {
+		if reason := inProcessCodeExecUnavailableReason(); reason != "" {
+			log.FromContext(ctx).Info("in-process code_exec unavailable; using the kubernetes backend", "reason", reason)
+			notice = "ran with the kubernetes backend because in-process code_exec is unavailable: " + reason
+			backend = codeExecBackendKubernetes
+		}
+	}
 	executor := t.executor
 	if executor == nil || normalizeCodeExecBackend(t.backend) != backend {
 		executor, backend = newCodeExecutorFromBackend(backend)
@@ -436,6 +445,7 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	}
 
 	result := executor.Execute(ctx, execReq)
+	result.Notice = notice
 
 	output, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -491,12 +501,8 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 		auditCodeExec(ctx, req, result, time.Since(start))
 	}()
 
-	if CodeExecWorkerModeEnabled() {
-		result.Error = "in-process code_exec refused: AI workers run code_exec only with the kubernetes backend"
-		return result
-	}
-	if source := inProcessCodeExecServiceAccountTokenSource(); source != "" {
-		result.Error = fmt.Sprintf("in-process code_exec refused: a Kubernetes ServiceAccount token is available to this process (%s); use the kubernetes code_exec backend", source)
+	if reason := inProcessCodeExecUnavailableReason(); reason != "" {
+		result.Error = "in-process code_exec refused: " + reason
 		return result
 	}
 
@@ -512,6 +518,16 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 	}
 
 	return result
+}
+
+func inProcessCodeExecUnavailableReason() string {
+	if CodeExecWorkerModeEnabled() {
+		return "AI workers run code_exec only with the kubernetes backend"
+	}
+	if source := inProcessCodeExecServiceAccountTokenSource(); source != "" {
+		return fmt.Sprintf("a Kubernetes ServiceAccount token is available to this process (%s)", source)
+	}
+	return ""
 }
 
 func inProcessCodeExecServiceAccountTokenSource() string {

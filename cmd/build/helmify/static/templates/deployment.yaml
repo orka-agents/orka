@@ -434,6 +434,12 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedRuntimeClasses }}
+            - {{ printf "--ai-worker-code-exec-allowed-runtime-classes=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedAppArmorProfiles }}
+            - {{ printf "--ai-worker-code-exec-allowed-apparmor-profiles=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with .Values.controller.outboundAccess }}
             {{- if .trustedGatewayServices }}
             - {{ printf "--outbound-access-trusted-gateway-services=%s" (join "," .trustedGatewayServices) | quote }}

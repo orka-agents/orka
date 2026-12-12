@@ -1934,6 +1934,10 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 			log.Error(err, "failed to confirm the container Task Secret use policy; retrying dispatch")
 			return ctrl.Result{}, err
 		}
+		if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
+			log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
+			return ctrl.Result{}, err
+		}
 		log.Error(err, "failed to build Job")
 		return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
 	}
@@ -4357,6 +4361,9 @@ func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 	r.Recorder = mgr.GetEventRecorderFor("task-controller") //nolint:staticcheck
+	if r.JobBuilder != nil && r.JobBuilder.ReportCodeExecSettings == nil {
+		r.JobBuilder.ReportCodeExecSettings = r.reportAgentCodeExecSettings
+	}
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}

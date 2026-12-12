@@ -197,10 +197,19 @@ func TestInProcessCodeExecInWorkerModeIgnoresScopedLocalLimitVariants(t *testing
 	}
 }
 
-func assertInProcessRefused(t *testing.T, reason string) {
+func assertInProcessFallsBackToKubernetes(t *testing.T, reason string) {
 	t.Helper()
+	t.Setenv(codeExecBackendEnv, "in-process")
 	marker := filepath.Join(t.TempDir(), "ran")
-	tool := newInProcessCodeExecTestTool(t.TempDir(), 5*time.Second, nil)
+	recorder := &recordingCodeExecutor{result: CodeExecResult{Output: "from kubernetes"}}
+	tool := &CodeExecTool{
+		workDir:      t.TempDir(),
+		timeout:      5 * time.Second,
+		allowedLangs: defaultCodeExecAllowedLangs(),
+		denyPatterns: defaultDenyPatterns,
+		executor:     recorder,
+		backend:      codeExecBackendKubernetes,
+	}
 	args, err := json.Marshal(CodeExecArgs{Language: codeLanguageBash, Code: "touch " + marker})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
@@ -213,38 +222,62 @@ func assertInProcessRefused(t *testing.T, reason string) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		t.Fatalf("unmarshal result: %v", err)
 	}
-	if result.ExitCode != -1 || !strings.Contains(result.Error, reason) {
-		t.Fatalf("result = %+v, want an in-process refusal mentioning %q", result, reason)
+	if recorder.calls != 1 || recorder.req.Backend != codeExecBackendKubernetes {
+		t.Fatalf("kubernetes executor calls = %d backend = %q, want one kubernetes call", recorder.calls, recorder.req.Backend)
+	}
+	if result.Error != "" || result.Output != "from kubernetes" || !strings.Contains(result.Notice, reason) {
+		t.Fatalf("result = %+v, want the kubernetes result with a notice mentioning %q", result, reason)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("in-process code ran although a ServiceAccount token is available")
+		t.Fatal("in-process code ran although in-process is unavailable")
 	}
 }
 
-func TestInProcessCodeExecRefusedWhenServiceAccountTokenMounted(t *testing.T) {
+func TestInProcessExecutorRefusesWhenServiceAccountTokenMounted(t *testing.T) {
 	clearInProcessTokenSources(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenFile, []byte("token"), 0o600); err != nil {
 		t.Fatalf("write token file: %v", err)
 	}
 	codeExecServiceAccountTokenFile = tokenFile
-	assertInProcessRefused(t, "ServiceAccount token")
+	marker := filepath.Join(t.TempDir(), "ran")
+	result := (&InProcessCodeExecutor{}).Execute(context.Background(), CodeExecutionRequest{
+		Language: codeLanguageBash,
+		Code:     "touch " + marker,
+		WorkDir:  t.TempDir(),
+	})
+	if result.ExitCode != -1 || !strings.Contains(result.Error, "ServiceAccount token") {
+		t.Fatalf("result = %+v, want a refusal naming the ServiceAccount token", result)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("in-process code ran although a ServiceAccount token is available")
+	}
 }
 
-func TestInProcessCodeExecRefusedWhenServiceAccountTokenPathReadable(t *testing.T) {
+func TestInProcessCodeExecFallsBackWhenServiceAccountTokenMounted(t *testing.T) {
+	clearInProcessTokenSources(t)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("token"), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+	codeExecServiceAccountTokenFile = tokenFile
+	assertInProcessFallsBackToKubernetes(t, "ServiceAccount token")
+}
+
+func TestInProcessCodeExecFallsBackWhenServiceAccountTokenPathReadable(t *testing.T) {
 	clearInProcessTokenSources(t)
 	tokenFile := filepath.Join(t.TempDir(), "projected-token")
 	if err := os.WriteFile(tokenFile, []byte("token"), 0o600); err != nil {
 		t.Fatalf("write token file: %v", err)
 	}
 	t.Setenv(workerenv.ServiceAccountTokenPath, tokenFile)
-	assertInProcessRefused(t, "ServiceAccount token")
+	assertInProcessFallsBackToKubernetes(t, "ServiceAccount token")
 }
 
-func TestInProcessCodeExecRefusedWhenServiceAccountTokenInEnv(t *testing.T) {
+func TestInProcessCodeExecFallsBackWhenServiceAccountTokenInEnv(t *testing.T) {
 	clearInProcessTokenSources(t)
 	t.Setenv(workerenv.ServiceAccountToken, "token")
-	assertInProcessRefused(t, "ServiceAccount token")
+	assertInProcessFallsBackToKubernetes(t, "ServiceAccount token")
 }
 
 func TestInProcessCodeExecRunsWithoutServiceAccountToken(t *testing.T) {
@@ -263,8 +296,8 @@ func TestInProcessCodeExecRunsWithoutServiceAccountToken(t *testing.T) {
 	}
 }
 
-func TestInProcessCodeExecRefusedInWorkerMode(t *testing.T) {
+func TestInProcessCodeExecFallsBackInWorkerMode(t *testing.T) {
 	clearInProcessTokenSources(t)
 	useCodeExecWorkerMode(t)
-	assertInProcessRefused(t, "kubernetes backend")
+	assertInProcessFallsBackToKubernetes(t, "AI workers run code_exec only with the kubernetes backend")
 }
