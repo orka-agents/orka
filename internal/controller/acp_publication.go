@@ -248,7 +248,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			return acpPublicationResult{PublicationID: publication.ID}, fmt.Errorf("settle failed publication prepare effect: %w", settleErr)
 		}
 		if retryableACPExternalEffectError(err) {
-			reason := "publication preparation outcome could not be established within the reconciliation bound"
+			reason := publicationSCMTerminalReason("publication preparation outcome could not be established within the reconciliation bound", "", err)
 			publicationID := publication.ID
 			if transitionErr := d.transitionPublicationTerminal(ctx, publication, fence, store.PublicationOutcomeUnknown, reason); transitionErr != nil {
 				return acpPublicationResult{PublicationID: publicationID}, transitionErr
@@ -262,6 +262,12 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			}
 			if reclaimErr := d.reclaimStandaloneTaskBranchClaim(ctx, task, attemptID, fence, publication); reclaimErr != nil {
 				return acpPublicationResult{PublicationID: publication.ID}, reclaimErr
+			}
+			if failure := publisher.SCMFailure(reason); failure.Message() != "" {
+				status := publicationTaskDeliveryStatus(workspace, baseline, delta, publication, branch)
+				return acpPublicationResult{PublicationID: publication.ID, Status: status}, &acpDeliveryError{
+					state: status.State, outcome: status.Outcome, reason: status.Reason, message: status.Message,
+				}
 			}
 			return acpPublicationResult{PublicationID: publication.ID}, &acpDeliveryError{
 				state:   corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown,
@@ -278,7 +284,8 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			deliveryState = store.PromptDeliveryCredentialBlocked
 		}
 		publicationID := publication.ID
-		if transitionErr := d.transitionPublicationTerminal(ctx, publication, fence, terminalState, "publication preparation failed"); transitionErr != nil {
+		terminalReason := publicationSCMTerminalReason("publication preparation failed", "", err)
+		if transitionErr := d.transitionPublicationTerminal(ctx, publication, fence, terminalState, terminalReason); transitionErr != nil {
 			return acpPublicationResult{PublicationID: publicationID}, transitionErr
 		}
 		publication, err = d.Store.GetPublication(ctx, publicationID)
@@ -382,8 +389,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		publishReceipt.RequestDigest = publishResponse.Receipt.RequestDigest
 		publishReceipt.AcknowledgementUnknown = publishResponse.Receipt.Outcome == publisher.PublishOutcomeUnknown
 	}
+	pushFailure := publicationPushFailure(publishResponse.Receipt, publishErr)
 	publication, err = d.transitionPublication(settlementCtx, publication, fence, store.PublicationVerifying,
-		publishReceipt.OperationID, publishReceipt.RequestDigest, nil, publishReceipt, nil, "")
+		publishReceipt.OperationID, publishReceipt.RequestDigest, nil, publishReceipt, nil, string(pushFailure))
 	if err != nil {
 		return acpPublicationResult{}, err
 	}
@@ -431,6 +439,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if code := publishCredentialRefusalCode(publishErr); code != "" && terminalReason != "" {
 		terminalReason = "publication write credential was refused with " + code + "; " + terminalReason
 	}
+	terminalReason = publicationSCMTerminalReason(terminalReason, pushFailure, verifyErr)
 	if publishErr != nil {
 		publishIdentity := store.ExternalEffectIdentity{Kind: publisherPublishOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: publishOperation}
 		if verification.Outcome == store.PublicationVerifiedExact || verification.Outcome == store.PublicationDeliveredSuperseded {
@@ -508,7 +517,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				Outcome: store.PublicationOutcomeUnknown, ExpectedCommitSHA: prepared.CommitSHA,
 				ObservedRemote: store.RemoteRefState{}, VerifiedAt: time.Now().UTC(),
 			}
-			terminalReason = "pull request reconciliation outcome could not be established"
+			terminalReason = publicationSCMTerminalReason("pull request reconciliation outcome could not be established", "", prErr)
 		} else {
 			storedReceipt := store.PullRequestOperationReceipt{
 				OperationID: prResponse.OperationID, RequestDigest: prResponse.RequestDigest,
@@ -555,6 +564,11 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	switch publication.State {
 	case store.PublicationVerifiedExact, store.PublicationDeliveredSuperseded:
 		return result, nil
+	}
+	if failure := publisher.SCMFailure(publication.TerminalReason); failure.Message() != "" {
+		return result, &acpDeliveryError{state: status.State, outcome: status.Outcome, reason: status.Reason, message: status.Message}
+	}
+	switch publication.State {
 	case store.PublicationDeliveryConflict:
 		return result, &acpDeliveryError{state: status.State, outcome: status.Outcome, reason: "DeliveryConflict", message: "publication remote verification found a conflicting branch state"}
 	default:
@@ -646,6 +660,26 @@ func credentialBlockedPublisherCode(code string) bool {
 	}
 }
 
+func publicationPushFailure(receipt publisher.PublishReceipt, err error) publisher.SCMFailure {
+	if (receipt.Outcome == publisher.PublishCASRejected || receipt.Outcome == publisher.PublishOutcomeUnknown) && receipt.Failure.Message() != "" {
+		return receipt.Failure
+	}
+	return publisherservice.SCMFailureFromError(err)
+}
+
+func publicationSCMTerminalReason(fallback string, failure publisher.SCMFailure, err error) string {
+	if fallback == "" {
+		return ""
+	}
+	if failure.Message() != "" {
+		return string(failure)
+	}
+	if failure = publisherservice.SCMFailureFromError(err); failure != "" {
+		return string(failure)
+	}
+	return fallback
+}
+
 func classifyPublisherDeliveryError(reason string, err error) error {
 	state := corev1alpha1.TaskDeliveryStateDeliveryConflict
 	outcome := corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
@@ -654,6 +688,9 @@ func classifyPublisherDeliveryError(reason string, err error) error {
 		(clientErr.StatusCode == 401 || clientErr.StatusCode == 403 || credentialBlockedPublisherCode(clientErr.Response.Code)) {
 		state = corev1alpha1.TaskDeliveryStateCredentialBlocked
 		outcome = corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
+	}
+	if failure := publisherservice.SCMFailureFromError(err); failure != "" {
+		return &acpDeliveryError{state: state, outcome: outcome, reason: corev1alpha1.TaskDeliveryReason(failure), message: failure.Message()}
 	}
 	return &acpDeliveryError{state: state, outcome: outcome, reason: corev1alpha1.TaskDeliveryReason(reason), message: err.Error()}
 }
@@ -1248,6 +1285,10 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown, corev1alpha1.TaskDeliveryOutcomePublicationOutcomeUnknown
 	}
 	status.Message = publication.TerminalReason
+	if failure := publisher.SCMFailure(publication.TerminalReason); failure.Message() != "" {
+		status.Reason = corev1alpha1.TaskDeliveryReason(failure)
+		status.Message = failure.Message()
+	}
 	if publication.State == store.PublicationCancelledBeforePublish && publication.TerminalReason == operatorTaintedPublicationMessage {
 		status.Reason = corev1alpha1.TaskDeliveryReasonOperatorTainted
 	}
@@ -1498,6 +1539,10 @@ func (d *ACPDispatcher) completeSuccessWithDelivery(ctx context.Context, task *c
 }
 
 func (d *ACPDispatcher) failTaskForDelivery(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
+	if failureMessage := publisher.SCMFailure(status.Reason).Message(); failureMessage != "" {
+		message = failureMessage
+		status.Message = failureMessage
+	}
 	execution := terminalProjectionExecution(task,
 		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
 	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
@@ -1528,6 +1573,7 @@ func (d *ACPDispatcher) failTaskForDelivery(ctx context.Context, task *corev1alp
 		latest.Status.Execution.LastTransitionTime = &now
 		status.LastTransitionTime = &now
 		latest.Status.Delivery = &status
+		setSCMFailureCondition(latest, string(status.Reason))
 		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 		})

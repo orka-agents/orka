@@ -118,6 +118,12 @@ func (p *Publisher) runGit(ctx context.Context, box *sandbox, directory string, 
 		if result.truncated {
 			return result, fmt.Errorf("git output exceeded %d bytes: %w", p.maxCommandOutput, err)
 		}
+		if name := commandName(args); IsRemoteGitCommand(name) {
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			return result, ClassifyGitFailure(name, result.stdout, result.stderr)
+		}
 		message := strings.TrimSpace(result.stderr)
 		if message == "" {
 			message = strings.TrimSpace(result.stdout)

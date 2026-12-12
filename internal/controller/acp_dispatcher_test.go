@@ -22,6 +22,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	types "k8s.io/apimachinery/pkg/types"
@@ -63,6 +64,115 @@ const (
 	acpDispatcherToolKind            = "file_read"
 	acpDispatcherToolResultPath      = "README.md"
 )
+
+func TestACPWorkspaceSCMFailureProjection(t *testing.T) {
+	for _, failure := range []publisher.SCMFailure{
+		publisher.AuthenticationRefused, publisher.PermissionDenied, publisher.RepositoryNotFound,
+		publisher.RateLimited, publisher.Unreachable, publisher.UnknownSCMFailure,
+	} {
+		t.Run(string(failure), func(t *testing.T) {
+			dispatcher, task := newSCMFailureProjectionTask(t)
+			publisherErr := &publisherservice.ClientError{
+				StatusCode: http.StatusBadGateway,
+				Response:   publisherservice.ErrorResponse{Code: string(failure), Message: scmFailurePrivateDiagnostic},
+			}
+			reason, message := workspacePreparationFailure(fmt.Errorf("resolve source workspace: %w", publisherErr))
+			if err := dispatcher.failTask(t.Context(), task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message); err != nil {
+				t.Fatal(err)
+			}
+			got := assertSCMFailureCondition(t, dispatcher, task, failure)
+			if got.Status.Execution == nil || got.Status.Execution.Reason != corev1alpha1.TaskExecutionReason(failure) ||
+				got.Status.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed || got.Status.Execution.Message != failure.Message() {
+				t.Fatal("workspace failure was not projected into execution status")
+			}
+		})
+	}
+}
+
+func TestACPPublicationSCMFailureProjection(t *testing.T) {
+	for _, failure := range []publisher.SCMFailure{publisher.ProtectedBranch, publisher.NonFastForward} {
+		t.Run(string(failure), func(t *testing.T) {
+			dispatcher, task := newSCMFailureProjectionTask(t)
+			pushFailure := publicationPushFailure(publisher.PublishReceipt{Outcome: publisher.PublishCASRejected, Failure: failure}, nil)
+			if got := publicationSCMTerminalReason("", pushFailure, nil); got != "" {
+				t.Fatalf("verified success must override the push failure, got %q", got)
+			}
+			publication := &store.Publication{
+				State:          store.PublicationDeliveryConflict,
+				TerminalReason: publicationSCMTerminalReason("verification conflicted", pushFailure, nil),
+			}
+			status := publicationTaskDeliveryStatus(&corev1alpha1.WorkspaceConfig{}, harnessv2.WorkspaceBaseline{},
+				harnessv2.WorkspaceDeltaDescriptor{Artifact: &harnessv2.ArtifactReference{}}, publication, "main")
+			if err := dispatcher.failTaskForDelivery(t.Context(), task, status, scmFailurePrivateDiagnostic); err != nil {
+				t.Fatal(err)
+			}
+			got := assertSCMFailureCondition(t, dispatcher, task, failure)
+			if got.Status.Delivery == nil || got.Status.Delivery.Reason != corev1alpha1.TaskDeliveryReason(failure) ||
+				got.Status.Delivery.Outcome != corev1alpha1.TaskDeliveryOutcomeDeliveryConflict || got.Status.Delivery.Message != failure.Message() {
+				t.Fatal("publication failure was not projected into delivery status")
+			}
+		})
+	}
+}
+
+const scmFailurePrivateDiagnostic = "private forge diagnostic <test-credential> https://user@forge.example/private/repo"
+
+func newSCMFailureProjectionTask(t *testing.T) (*ACPDispatcher, *corev1alpha1.Task) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: acpDispatcherTestNamespace, Name: acpDispatcherTestTaskName},
+		Spec:       corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: "test-session"}},
+		Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
+			State: corev1alpha1.TaskExecutionStateSucceeded, Outcome: corev1alpha1.TaskExecutionOutcomeSucceeded,
+		}},
+	}
+	return &ACPDispatcher{Client: fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(task).WithObjects(task).Build()}, task
+}
+
+func assertSCMFailureCondition(t *testing.T, dispatcher *ACPDispatcher, task *corev1alpha1.Task, failure publisher.SCMFailure) *corev1alpha1.Task {
+	t.Helper()
+	got := &corev1alpha1.Task{}
+	if err := dispatcher.Client.Get(t.Context(), client.ObjectKeyFromObject(task), got); err != nil {
+		t.Fatal(err)
+	}
+	condition := meta.FindStatusCondition(got.Status.Conditions, ConditionTypeComplete)
+	if condition == nil || condition.Reason != string(failure) || condition.Status != metav1.ConditionFalse || condition.Message != failure.Message() {
+		t.Fatalf("Task Complete condition did not project %s", failure)
+	}
+	events := &scmFailureEventRecorder{}
+	reconciler := &TaskReconciler{ExecutionEventStore: events}
+	if err := reconciler.recordTaskLifecycleEvent(t.Context(), got, executionEventTypeForTaskPhase(got.Status.Phase),
+		executionEventSeverityForTaskPhase(got.Status.Phase), got.Status.Message); err != nil {
+		t.Fatal(err)
+	}
+	if events.event == nil || events.event.Summary != failure.Message() {
+		t.Fatal("the failure event did not use the fixed Task message")
+	}
+	statusAndEvent, err := json.Marshal([]any{got.Status, events.event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range strings.Fields(scmFailurePrivateDiagnostic) {
+		if strings.Contains(string(statusAndEvent), forbidden) {
+			t.Fatal("Task status or event contains an upstream diagnostic")
+		}
+	}
+	return got
+}
+
+type scmFailureEventRecorder struct {
+	store.ExecutionEventStore
+	event *store.ExecutionEvent
+}
+
+func (recorder *scmFailureEventRecorder) AppendExecutionEvent(_ context.Context, event *store.ExecutionEvent) (*store.ExecutionEvent, error) {
+	recorder.event = event
+	return event, nil
+}
 
 func dispatchQueuedTask(ctx context.Context, t *testing.T, dispatcher *ACPDispatcher, queued *corev1alpha1.Task) {
 	t.Helper()

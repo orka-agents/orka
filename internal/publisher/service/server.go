@@ -371,6 +371,12 @@ func classifyPublisherError(err error) error {
 	if _, ok := errors.AsType[*operationError](err); ok {
 		return err
 	}
+	if failure, ok := errors.AsType[publisher.SCMFailure](err); ok {
+		if errors.Is(err, publisher.ErrSourceMoved) {
+			return apiError(ErrSCMTransport, string(failure), failure.Message(), http.StatusConflict, false, nil)
+		}
+		return scmOperationError(failure, true)
+	}
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return apiError(nil, "operation_interrupted", "operation was interrupted before settlement", 503, true, err)

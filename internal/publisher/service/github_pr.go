@@ -599,6 +599,7 @@ func githubPullRequestBody(intent publisher.PullRequestIntent, intentKey, sessio
 }
 
 type githubAPIRequestError struct {
+	failure          publisher.SCMFailure
 	retryable        bool
 	mayHaveSucceeded bool
 }
@@ -621,8 +622,11 @@ func translateGitHubAPIError(err error) error {
 	}
 	var apiErr *githubAPIRequestError
 	_ = errors.As(err, &apiErr)
+	if apiErr.failure != "" && apiErr.failure != publisher.UnknownSCMFailure {
+		return scmOperationError(apiErr.failure, apiErr.retryable)
+	}
 	return apiError(
-		ErrSCMTransport, "github_api_error", "GitHub REST API request failed", http.StatusBadGateway, apiErr.retryable, nil,
+		ErrSCMTransport, "github_api_error", publisher.UnknownSCMFailure.Message(), http.StatusBadGateway, apiErr.retryable, nil,
 	)
 }
 
@@ -675,21 +679,24 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, &githubAPIRequestError{retryable: !errors.Is(err, errGitHubRedirect), mayHaveSucceeded: method == http.MethodPost && !errors.Is(err, errGitHubRedirect)}
+		return nil, &githubAPIRequestError{
+			failure: publisher.ClassifySCMResponse(0, nil, err), retryable: !errors.Is(err, errGitHubRedirect),
+			mayHaveSucceeded: method == http.MethodPost && !errors.Is(err, errGitHubRedirect),
+		}
 	}
 	defer response.Body.Close() //nolint:errcheck
+	failure := publisher.ClassifySCMResponse(response.StatusCode, response.Header, nil)
 	limited := io.LimitReader(response.Body, r.maxResponseBytes+1)
 	data, readErr := io.ReadAll(limited)
 	if readErr != nil || int64(len(data)) > r.maxResponseBytes {
-		return nil, &githubAPIRequestError{retryable: readErr != nil || method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{failure: failure, retryable: readErr != nil || method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
 	}
 	if response.StatusCode != expectedStatus {
 		mayHaveSucceeded := method == http.MethodPost && (response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity ||
 			response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError)
-		rateLimited := response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden &&
-			(response.Header.Get("Retry-After") != "" || response.Header.Get("X-RateLimit-Remaining") == "0"))
 		return nil, &githubAPIRequestError{
-			retryable:        rateLimited || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
+			failure:          failure,
+			retryable:        failure == publisher.RateLimited || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
 			mayHaveSucceeded: mayHaveSucceeded,
 		}
 	}

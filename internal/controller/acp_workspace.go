@@ -28,6 +28,18 @@ const (
 	relativeRootField = "relativeRoot"
 )
 
+var errUnsupportedACPWorkspace = errors.New("unsupported workspace source configuration")
+
+func workspacePreparationFailure(err error) (corev1alpha1.TaskExecutionReason, string) {
+	if failure := publisherservice.SCMFailureFromError(err); failure != "" {
+		return corev1alpha1.TaskExecutionReason(failure), failure.Message()
+	}
+	if errors.Is(err, errUnsupportedACPWorkspace) {
+		return "WorkspaceUnsupported", "The workspace source configuration is unsupported."
+	}
+	return "WorkspacePreparationFailed", "The execution workspace could not be prepared."
+}
+
 const defaultACPSourceBranch = "main"
 
 const workspaceRepositoryProviderGitHub = "github"
@@ -189,14 +201,14 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	}
 	repository, err := workspaceRepository(workspace)
 	if err != nil {
-		return preparedACPRuntimeWorkspace{}, err
+		return preparedACPRuntimeWorkspace{}, errUnsupportedACPWorkspace
 	}
 	if session != nil && session.VerifiedBaseline != nil && !sameWorkspaceRepositoryIdentity(repository.ID, session.VerifiedBaseline.RepositoryID) {
 		return preparedACPRuntimeWorkspace{}, fmt.Errorf("session workspace repository does not match the verified publication baseline")
 	}
 	sourceRef, err := runtimeWorkspaceSourceRef(workspace)
 	if err != nil {
-		return preparedACPRuntimeWorkspace{}, err
+		return preparedACPRuntimeWorkspace{}, errUnsupportedACPWorkspace
 	}
 	credentialRole := publisherservice.CredentialRoleSourceRead
 	if session != nil && session.VerifiedBaseline != nil {

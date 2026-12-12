@@ -159,6 +159,15 @@ func (r *gitRunner) run(ctx context.Context, box *gitSandbox, directory string, 
 	}
 	if err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "-") {
+					continue
+				}
+				if publisher.IsRemoteGitCommand(arg) && ctx.Err() == nil {
+					return result, scmOperationError(publisher.ClassifyGitFailure(arg, string(result.stdout), string(result.stderr)), true)
+				}
+				break
+			}
 			return result, apiError(ErrSCMTransport, "scm_failure", "Git operation failed", 502, true, err)
 		}
 		return result, apiError(ErrSCMTransport, "scm_unavailable", "Git operation could not be started", 503, true, err)

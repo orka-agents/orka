@@ -102,6 +102,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 	}
 	if !observed.Equal(request.RemoteBefore) {
 		receipt := p.newPublishReceipt(request, requestDigest, PublishCASRejected, observed)
+		receipt.Failure = NonFastForward
 		persisted, persistErr := p.persistPublishReceipt(journalPath, journal, receipt)
 		if persistErr != nil {
 			return persisted, persistErr
@@ -149,6 +150,11 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 		classification = ErrCASRejected
 	}
 	receipt := p.newPublishReceipt(request, requestDigest, outcome, observedAfter)
+	if failure, ok := errors.AsType[SCMFailure](pushErr); ok {
+		receipt.Failure = failure
+	} else {
+		receipt.Failure = UnknownSCMFailure
+	}
 	persisted, persistErr := p.persistPublishReceipt(journalPath, journal, receipt)
 	if persistErr != nil {
 		return persisted, operationError(ErrPublicationUnknown, "persist failed publish receipt", "remote outcome requires verification", errors.Join(pushErr, observeErr, persistErr))

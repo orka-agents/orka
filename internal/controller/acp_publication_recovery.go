@@ -215,6 +215,7 @@ func (d *ACPDispatcher) recoverPublicationPreparing(
 				deliveryState = store.PromptDeliveryPublicationOutcomeUnknown
 				reason = "publication preparation outcome remained unknown after bounded recovery"
 			}
+			reason = publicationSCMTerminalReason(reason, "", err)
 			updated, transitionErr := d.transitionPublication(ctx, publication, recovery.fence, publicationState,
 				publicationOperationID("prepare-terminal", recovery.task), mustACPDomainDigest("publication-prepare-terminal", publication.ID), nil, nil, nil, reason)
 			if transitionErr != nil {
@@ -304,7 +305,7 @@ func (d *ACPDispatcher) recoverPublicationPublishing(
 		receipt.AcknowledgementUnknown = response.Receipt.Outcome == publisher.PublishOutcomeUnknown
 	}
 	return d.transitionPublication(ctx, publication, recovery.fence, store.PublicationVerifying,
-		receipt.OperationID, receipt.RequestDigest, nil, receipt, nil, "")
+		receipt.OperationID, receipt.RequestDigest, nil, receipt, nil, string(publicationPushFailure(response.Receipt, callErr)))
 }
 
 func (d *ACPDispatcher) recoverPublicationVerifying(
@@ -350,6 +351,7 @@ func (d *ACPDispatcher) recoverPublicationVerifying(
 	}, store.ExternalEffectOutcomeUnknown, nil); err != nil {
 		return nil, err
 	}
+	reason = publicationSCMTerminalReason(reason, publisher.SCMFailure(publication.TerminalReason), callErr)
 	if publication.PublishReceipt != nil && publication.PublishReceipt.AcknowledgementUnknown {
 		publishOperation := publicationOperationID("publish", recovery.task)
 		publishIdentity := store.ExternalEffectIdentity{Kind: publisherPublishOperation, Namespace: recovery.task.Namespace, AggregateID: publication.ID, OperationID: publishOperation}
@@ -454,7 +456,7 @@ func (d *ACPDispatcher) recoverPublicationPullRequest(
 			OperationID: verificationOperation, RequestDigest: mustACPDomainDigest("publisher-pr-unknown", publication.ID),
 			Outcome: store.PublicationOutcomeUnknown, ExpectedCommitSHA: publication.PreparedReceipt.CommitSHA,
 			ObservedRemote: store.RemoteRefState{}, VerifiedAt: time.Now().UTC(),
-		}, "pull request reconciliation outcome could not be established after restart", nil
+		}, publicationSCMTerminalReason("pull request reconciliation outcome could not be established after restart", "", err), nil
 	}
 	receipt := store.PullRequestOperationReceipt{
 		OperationID: prResponse.OperationID, RequestDigest: prResponse.RequestDigest,

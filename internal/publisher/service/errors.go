@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/orka-agents/orka/internal/publisher"
 )
 
 var (
@@ -56,6 +58,23 @@ func apiError(kind error, code, message string, status int, retryable bool, caus
 
 func invalidRequest(message string, cause error) error {
 	return apiError(ErrInvalidRequest, "invalid_request", message, http.StatusBadRequest, false, cause)
+}
+
+func scmOperationError(failure publisher.SCMFailure, retryable bool) error {
+	return apiError(ErrSCMTransport, string(failure), failure.Message(), http.StatusBadGateway, retryable, nil)
+}
+
+func SCMFailureFromError(err error) publisher.SCMFailure {
+	var clientErr *ClientError
+	if errors.As(err, &clientErr) {
+		if clientErr.Response.Code == "github_api_error" {
+			return publisher.UnknownSCMFailure
+		}
+		if failure := publisher.SCMFailure(clientErr.Response.Code); failure.Message() != "" {
+			return failure
+		}
+	}
+	return ""
 }
 
 func errorResponse(err error, metadata OperationMetadata, requestDigest string) (int, ErrorResponse, bool) {

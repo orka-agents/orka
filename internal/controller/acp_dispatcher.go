@@ -42,6 +42,7 @@ import (
 	v2eventjournal "github.com/orka-agents/orka/internal/harness/v2/eventjournal"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/liveevents"
+	"github.com/orka-agents/orka/internal/publisher"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
@@ -1351,10 +1352,11 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 			return deadlineErr
 		}
-		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
+		reason, message := workspacePreparationFailure(err)
+		if transitionErr := d.transitionAttemptToClassifiedTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-prepare-failed", reason, message); transitionErr != nil {
 			return transitionErr
 		}
-		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, "WorkspaceUnsupported", err.Error())
+		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
 	}
 	turnTimings.mark(acpTurnStepWorkspacePrepare)
 	baseline := preparedWorkspace.baseline
@@ -7206,6 +7208,18 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 	reason corev1alpha1.TaskExecutionReason,
 	message string,
 ) error {
+	return d.transitionAttemptToClassifiedTerminal(ctx, id, fence, store.PromptExecutionCancelled, operation, reason, message)
+}
+
+func (d *ACPDispatcher) transitionAttemptToClassifiedTerminal(
+	ctx context.Context,
+	id string,
+	fence store.ControllerEpochFence,
+	target store.PromptExecutionState,
+	operation string,
+	reason corev1alpha1.TaskExecutionReason,
+	message string,
+) error {
 	if strings.TrimSpace(string(reason)) == "" || strings.TrimSpace(message) == "" {
 		return errors.New("terminal attempt classification requires a reason and message")
 	}
@@ -7213,7 +7227,6 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 	if err != nil {
 		return err
 	}
-	target := store.PromptExecutionCancelled
 	if attempt.ExecutionState == target {
 		if attempt.TerminalReason != string(reason) || attempt.OutcomeMarker != message {
 			return fmt.Errorf("%w: prompt attempt %s terminal classification does not match", store.ErrConflict, id)
@@ -7240,6 +7253,15 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 
 func (d *ACPDispatcher) failTask(ctx context.Context, task *corev1alpha1.Task, state corev1alpha1.TaskExecutionState, outcome corev1alpha1.TaskExecutionOutcome, reason corev1alpha1.TaskExecutionReason, message string) error {
 	return d.failTaskWithProjection(ctx, task, state, outcome, reason, message, false)
+}
+
+func setSCMFailureCondition(task *corev1alpha1.Task, reason string) {
+	if message := publisher.SCMFailure(reason).Message(); message != "" {
+		meta.SetStatusCondition(&task.Status.Conditions, metav1.Condition{
+			Type: ConditionTypeComplete, Status: metav1.ConditionFalse, Reason: reason, Message: message,
+			ObservedGeneration: task.Generation,
+		})
+	}
 }
 
 func (d *ACPDispatcher) failTaskBeforeSessionBinding(ctx context.Context, task *corev1alpha1.Task, state corev1alpha1.TaskExecutionState, outcome corev1alpha1.TaskExecutionOutcome, reason corev1alpha1.TaskExecutionReason, message string) error {
@@ -7291,6 +7313,7 @@ func (d *ACPDispatcher) failTaskWithProjection(
 		latest.Status.Execution.LastTransitionTime = &now
 		latest.Status.Phase = phase
 		latest.Status.Message = message
+		setSCMFailureCondition(latest, string(reason))
 		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
 			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 		})

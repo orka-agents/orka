@@ -136,6 +136,7 @@ type PublishReceipt struct {
 	RemoteBefore          RemoteRef      `json:"remoteBefore"`
 	ExpectedCommitOID     string         `json:"expectedCommitOid"`
 	ObservedRemote        RemoteRef      `json:"observedRemote"`
+	Failure               SCMFailure     `json:"failure,omitempty"`
 }
 
 type VerificationOutcome string

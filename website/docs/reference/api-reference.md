@@ -129,6 +129,21 @@ Retrieve the autonomous plan state for a task.
 - `404` — No plan found for this task
 - `501` — Plan store not configured
 
+### ACP source control failures
+
+If a remote source resolve or fetch fails, ACP can report a source control reason in `status.execution.reason`. A refusal during publication or pull request reconciliation can appear in `status.delivery.reason`. These reasons can also appear on the Task's `Complete` condition with a fixed message rather than upstream response text. They do not change execution or delivery states, and a verified publication takes precedence over a failed or unconfirmed push.
+
+| Reason | Meaning |
+|--------|---------|
+| `AuthenticationRefused` | The remote refused authentication. |
+| `PermissionDenied` | The remote denied permission for the operation. |
+| `RepositoryNotFound` | The repository was not found or is not accessible with the supplied credentials. A 404 does not establish whether a private repository exists. |
+| `ProtectedBranch` | The remote explicitly rejected the push under a branch protection policy. |
+| `NonFastForward` | The update was not a fast-forward or its lease was stale. |
+| `RateLimited` | The remote rate limited the operation. |
+| `Unreachable` | The remote could not be reached. |
+| `Unknown` | The remote operation failed without a recognized diagnostic. |
+
 ## Sessions
 
 | Endpoint | Method | Description |
