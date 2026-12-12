@@ -20,6 +20,24 @@ const repositoryMonitorOperationUpdateReview = "update_review"
 
 const repositoryMonitorUpdatedReviewNote = "_Updated after a later review of this commit. Inline comments are from the earlier review._\n\n"
 
+func (r *RepositoryMonitorReconciler) compactRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, publishID string, reviewID int64, hasInline bool, findings []repositoryMonitorReviewFinding, fallback, owner, repository, token string) string {
+	if reviewID <= 0 {
+		return fallback
+	}
+	links, err := r.repositoryMonitorReviewThreadLinks(ctx, monitor, item, record, reviewID, hasInline, findings, owner, repository, token)
+	if err != nil || len(links.threads) == 0 {
+		return fallback
+	}
+	body := renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, publishID, findings, links)
+	if body == fallback || len(body) > repositoryMonitorReviewBodyMaxBytes {
+		return fallback
+	}
+	if _, err := r.updateRepositoryMonitorPullRequestReview(ctx, owner, repository, token, item.Number, reviewID, body); err != nil {
+		return fallback
+	}
+	return body
+}
+
 func (r *RepositoryMonitorReconciler) updatePublishedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, published *store.ReviewPublishRecord, token, owner, repository string) (bool, error) {
 	shownID, shownAt, err := r.repositoryMonitorShownReviewRecordID(ctx, monitor, item, published)
 	if err != nil {
@@ -49,7 +67,11 @@ func (r *RepositoryMonitorReconciler) updatePublishedRepositoryMonitorReview(ctx
 	if err != nil {
 		return false, err
 	}
-	body := repositoryMonitorUpdatedReviewNote + renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, published.ID, findings)
+	links, err := r.repositoryMonitorReviewThreadLinks(ctx, monitor, item, record, reviewID, published.InlineCommentCount > 0, findings, owner, repository, token)
+	if err != nil {
+		return false, nil
+	}
+	body := repositoryMonitorUpdatedReviewNote + renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, published.ID, findings, links)
 	if len([]byte(body)) > repositoryMonitorReviewBodyMaxBytes {
 		return false, nil
 	}

@@ -2012,11 +2012,14 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 			t.Fatalf("posted body missing %q: %s", want, posted.Body)
 		}
 	}
+	if publishServer.PutCount != 1 || !strings.Contains(publishServer.PutBody, "#discussion_r1") || strings.Contains(publishServer.PutBody, "Handle safely.") || !strings.Contains(publishServer.PutBody, "Summarize only.") {
+		t.Fatalf("want one compact update retaining out-of-diff details, got %d updates:\n%s", publishServer.PutCount, publishServer.PutBody)
+	}
 	publishRecords, _, err := monitorStore.ListReviewPublishRecords(ctx, store.ReviewPublishRecordFilter{Namespace: "default", MonitorName: "publish-inline", Limit: 10})
 	if err != nil {
 		t.Fatalf("ListReviewPublishRecords() error = %v", err)
 	}
-	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || !strings.HasPrefix(publishRecords[0].BodyDigest, "sha256:") {
+	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || publishRecords[0].BodyDigest != repositoryMonitorBodyDigest(publishServer.PutBody) {
 		t.Fatalf("publishRecords = %#v, want succeeded GitHub review record", publishRecords)
 	}
 	item, err := monitorStore.GetMonitorItem(ctx, "default", "publish-inline", repositoryMonitorPullRequestKind, "1")
@@ -4218,6 +4221,14 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 			_, _ = w.Write([]byte(repositoryMonitorPublishPullBody(cfg)))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
 			_, _ = w.Write([]byte(cfg.ReviewsBody))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews/123/comments":
+			comments := make([]repositoryMonitorReviewComment, 0, len(testServer.PostedReview.Comments))
+			for index, comment := range testServer.PostedReview.Comments {
+				comments = append(comments, repositoryMonitorReviewComment{ID: int64(index + 1), Body: comment.Body})
+			}
+			if err := json.NewEncoder(w).Encode(comments); err != nil {
+				t.Fatalf("encode review comments: %v", err)
+			}
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/files":
 			_, _ = w.Write([]byte(cfg.FilesBody))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/"):
