@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Task webhooks | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/guides/task-webhooks"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Task webhooks | Orka"><meta data-rh="true" name="description" content="Signed, durable completion and approval webhooks for Orka Tasks, and how a receiver verifies them."><meta data-rh="true" property="og:description" content="Signed, durable completion and approval webhooks for Orka Tasks, and how a receiver verifies them."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/guides/task-webhooks"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/task-webhooks" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/task-webhooks" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Task webhooks","item":"https://orka-agents.github.io/orka/docs/guides/task-webhooks"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.84a3497b.css">
-<script src="/orka/assets/js/runtime~main.e9cda8ce.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.245d553d.js" defer="defer"></script>
 <script src="/orka/assets/js/main.7cc9251c.js" defer="defer"></script>
 </head>
 <body>
@@ -263,7 +263,13 @@ create <code>code_exec</code> Jobs: each runs as its own per-run
 ServiceAccount with no token mounted, carries only <code>code_exec</code> labels, uses
 only emptyDir and Secret volumes, gets no host namespaces, privilege or
 capabilities, and runs under a <code>RuntimeDefault</code> or <code>Localhost</code> seccomp
-profile. Keep that policy installed (Helm <code>workers.ai.identityProtection</code>
+profile. Model-chosen code never runs inside the AI worker Pod itself: the
+controller sets every <code>code_exec</code> setting in AI worker Jobs, so neither Task env
+nor the Agent&#x27;s Secret can switch it to the <code>in-process</code> backend. The AI worker
+runs <code>code_exec</code> only with the <code>kubernetes</code> backend, and elsewhere a request
+for <code>in-process</code> runs with the <code>kubernetes</code> backend when a ServiceAccount token
+is at the standard path, at <code>ORKA_SA_TOKEN_PATH</code>, or in <code>ORKA_SA_TOKEN</code> (see
+<a class="" href="/orka/docs/configuration#code-exec"><code>code_exec</code> settings</a>). Keep that policy installed (Helm <code>workers.ai.identityProtection</code>
 defaults to <code>true</code>; turning it off reopens the path to the controller&#x27;s
 identity under the default worker profile), and:</p>
 <ul>
