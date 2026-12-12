@@ -6283,7 +6283,7 @@ func TestRepositoryMonitorRepairTaskCreationRetryRestoresQueuedJob(t *testing.T)
 	pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head31", BaseSHA: "base31", HeadBranch: "feature-fix", HeadRepo: "orka-agents/orka", BaseBranch: "main"}
 	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "31", Number: 31, HeadSHA: pr.HeadSHA, AutomergeState: repositoryMonitorAutomergeStateMergeReady}
 
-	if created, err := reconciler.createRepositoryMonitorRepairTask(ctx, monitor, run, command, "orka-agents", "orka", pr, item, 1, 1); err == nil || created != 0 {
+	if created, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, "orka-agents", "orka", pr, item, 1, 1); err == nil || created != 0 {
 		t.Fatalf("first create result = (%d, %v), want transient failure", created, err)
 	}
 	jobID := "repair-" + repositoryMonitorShortHash(command.ID)
@@ -6295,7 +6295,7 @@ func TestRepositoryMonitorRepairTaskCreationRetryRestoresQueuedJob(t *testing.T)
 		t.Fatalf("job after transient failure = %#v, want retryable queued state", job)
 	}
 
-	if created, err := reconciler.createRepositoryMonitorRepairTask(ctx, monitor, run, command, "orka-agents", "orka", pr, item, 1, 1); err != nil || created != 1 {
+	if created, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, "orka-agents", "orka", pr, item, 1, 1); err != nil || created != 1 {
 		t.Fatalf("retry create result = (%d, %v), want created", created, err)
 	}
 	job, err = monitorStore.GetRepairJob(ctx, monitor.Namespace, jobID)

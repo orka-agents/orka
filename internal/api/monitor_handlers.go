@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +66,6 @@ const (
 	repositoryMonitorTargetKindPullRequest = "pull_request"
 	repositoryMonitorTargetKindIssue       = "issue"
 	repositoryMonitorRunPhaseQueued        = "queued"
-	repositoryMonitorRunTriggerSettle      = "settle"
 	repositoryMonitorRunPhaseRunning       = "running"
 	repositoryMonitorRunPhaseFailed        = "failed"
 	repositoryMonitorIntentAutomerge       = "automerge"
@@ -971,10 +969,6 @@ func (h *Handlers) annotateRepositoryMonitorRunRequest(c fiber.Ctx, monitor *cor
 	return nil
 }
 
-func repositoryMonitorRunIsDormantWakeup(run *store.MonitorRun, now time.Time) bool {
-	return run.Trigger == repositoryMonitorRunTriggerSettle && run.StartedAt.After(now)
-}
-
 func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, monitorName string) error {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
 		cursor := ""
@@ -990,8 +984,14 @@ func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, mo
 			if err != nil {
 				return storageFailure(err, fmt.Sprintf("failed to list active monitor runs: %v", err))
 			}
-			if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
-				return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+			for _, run := range runs {
+				dormant, err := store.MonitorRunIsDormantWakeup(c.Context(), h.repositoryMonitorStore, run, time.Now())
+				if err != nil {
+					return storageFailure(err, fmt.Sprintf("failed to check monitor run wakeup: %v", err))
+				}
+				if !dormant {
+					return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+				}
 			}
 			if next == "" {
 				break

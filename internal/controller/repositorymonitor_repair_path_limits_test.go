@@ -56,8 +56,8 @@ func TestRepositoryMonitorRepairAppliesImplementationPathLimits(t *testing.T) {
 			command := &store.CommandEvent{ID: "cmd-repair-path-limits", Intent: repositoryMonitorCommandIntentFix, Source: "api"}
 			pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head31", BaseSHA: "base31", HeadBranch: "feature-fix", HeadRepo: "orka-agents/orka", BaseBranch: "main"}
 			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "31", Number: 31, HeadSHA: pr.HeadSHA}
-			if created, err := reconciler.createRepositoryMonitorRepairTask(ctx, monitor, &store.MonitorRun{ID: "run-repair-path-limits"}, command, "orka-agents", "orka", pr, item, 1, 1); err != nil || created != 1 {
-				t.Fatalf("createRepositoryMonitorRepairTask() = (%d, %v), want created", created, err)
+			if created, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, &store.MonitorRun{ID: "run-repair-path-limits"}, command, "orka-agents", "orka", pr, item, 1, 1); err != nil || created != 1 {
+				t.Fatalf("createRepositoryMonitorRepairTaskWithEvidence() = (%d, %v), want created", created, err)
 			}
 
 			jobID := "repair-" + repositoryMonitorShortHash(command.ID)

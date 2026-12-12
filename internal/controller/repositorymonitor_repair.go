@@ -1171,11 +1171,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobTask(ctx context
 	return task, nil
 }
 
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, owner, repository string, pr repositoryMonitorPullRequest, item *store.MonitorItem, repairCountPR, repairCountHead int) (int, error) {
-	created, _, err := r.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, run, command, owner, repository, pr, item, repairCountPR, repairCountHead)
-	return created, err
-}
-
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvidence(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, owner, repository string, pr repositoryMonitorPullRequest, item *store.MonitorItem, repairCountPR, repairCountHead int) (int, *repositoryMonitorRepairCIInput, error) {
 	credentialRefs, err := repositoryMonitorCredentialRefsForWrite(monitor)
 	if err != nil {
@@ -1359,9 +1354,21 @@ func (r *RepositoryMonitorReconciler) awaitRepositoryMonitorRepairBranchClaim(ct
 		return "", err
 	}
 	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
-	return sessionName, r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
+	if err := r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
 		GitRepo: repositoryURL, PublicationGitRepo: repositoryURL, PushBranch: branch,
-	}, sessionName)
+	}, sessionName); err != nil {
+		return "", err
+	}
+	if r.SessionCleanupCompletions != nil {
+		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, sessionName)
+		if err != nil {
+			return "", err
+		}
+		if retired {
+			return "", fmt.Errorf("%w: Session %s/%s cleanup completed", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
+		}
+	}
+	return sessionName, nil
 }
 
 func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) (int, error) {

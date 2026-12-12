@@ -246,9 +246,13 @@ type issuePublicationCleanupControls struct {
 	lookups      int
 	claimLookups error
 	claim        *store.BranchClaim
+	beforeClaim  func()
 }
 
 func (s *issuePublicationCleanupControls) GetBranchClaim(ctx context.Context, id string) (*store.BranchClaim, error) {
+	if s.beforeClaim != nil {
+		s.beforeClaim()
+	}
 	if s.claimLookups != nil {
 		return nil, s.claimLookups
 	}
@@ -657,6 +661,96 @@ func TestRepositoryMonitorRepairWaitsForInProgressSessionCleanup(t *testing.T) {
 	fences.completions[fallback] = &store.SessionCleanupCompletion{Namespace: monitor.Namespace, SessionName: fallback, SessionUID: "repair-session-uid"}
 	_, err = await()
 	require.ErrorIs(t, err, store.ErrConflict)
+}
+
+func TestRepositoryMonitorRepairDefersWhenCleanupFencesNameDuringClaimLookup(t *testing.T) {
+	for _, completed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("completed=%t", completed), func(t *testing.T) {
+			ctx := t.Context()
+			monitor, _ := repositoryMonitorInventoryTestObjects("handoff-race")
+			monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
+			configureRepositoryMonitorTestWriteCredentials(monitor)
+			const branch = "feature"
+			name := repositoryMonitorPublicationSessionName(monitor, branch)
+			fences := &issuePublicationCleanupFences{intents: map[string]bool{}, completions: map[string]*store.SessionCleanupCompletion{}}
+			controls := &issuePublicationCleanupControls{claimLookups: store.ErrNotFound, beforeClaim: func() {
+				if completed {
+					fences.completions[name] = &store.SessionCleanupCompletion{Namespace: monitor.Namespace, SessionName: name, SessionUID: "implementation-session"}
+				} else {
+					fences.intents[name] = true
+				}
+			}}
+			kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: kubeClient, Store: setupControllerSQLiteStore(t), DurableControlStore: controls, SessionCleanupCompletions: fences}
+			pr := repositoryMonitorPullRequest{Number: 31, HeadRepo: "orka-agents/orka", HeadBranch: branch, HeadSHA: "head31"}
+			command := &store.CommandEvent{ID: "fix-31", Intent: repositoryMonitorCommandIntentFix}
+			created, _, err := reconciler.createRepositoryMonitorRepairTaskWithEvidence(ctx, monitor, &store.MonitorRun{ID: "repair-31"}, command, "orka-agents", "orka", pr, &store.MonitorItem{}, 0, 0)
+			require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+			require.Zero(t, created)
+			tasks := &corev1alpha1.TaskList{}
+			require.NoError(t, kubeClient.List(ctx, tasks))
+			require.Empty(t, tasks.Items)
+		})
+	}
+}
+
+func TestRepositoryMonitorClaimHandoffWaitDoesNotBlockScheduledReview(t *testing.T) {
+	ctx := t.Context()
+	monitor, secret := repositoryMonitorInventoryTestObjects("handoff-scheduled-review")
+	monitor.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
+	monitor.Spec.Schedule = "* * * * *"
+	schedule, err := ParseRepositoryMonitorSchedule(monitor)
+	require.NoError(t, err)
+	state := setupControllerSQLiteStore(t)
+	kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(monitor, secret).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: kubeClient, Store: state}
+	repair := &store.MonitorRun{
+		ID: "repair-wait", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Phase: repositoryMonitorRunPhaseRunning, StartedAt: time.Now(),
+		Trigger: repositoryMonitorTriggerLabelCommand, CommandEventID: "fix-31",
+		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31",
+	}
+	require.NoError(t, state.CreateMonitorRun(ctx, repair))
+	delay, deferred, err := reconciler.deferRepositoryMonitorClaimHandoff(ctx, monitor, repair, errRepositoryMonitorBranchClaimHandoffPending)
+	require.NoError(t, err)
+	require.True(t, deferred)
+	require.Equal(t, repositoryMonitorClaimHandoffRetryDelay, delay)
+
+	listedPullRequests := false
+	restarted := &RepositoryMonitorReconciler{Client: kubeClient, Store: state, HTTPClient: &http.Client{
+		Transport: controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+			require.Equal(t, http.MethodGet, req.Method)
+			require.Equal(t, "/repos/orka-agents/orka/pulls", req.URL.Path)
+			listedPullRequests = true
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`[]`))}, nil
+		}),
+	}}
+	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule)
+	require.NoError(t, err)
+	require.NotNil(t, scheduled)
+	remaining, err := restarted.repositoryMonitorWakeupRequeue(ctx, monitor, false)
+	require.NoError(t, err)
+	require.Positive(t, remaining)
+	require.LessOrEqual(t, remaining, delay)
+	processed, _, err := restarted.processNextQueuedMonitorRun(ctx, monitor, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.NotNil(t, processed)
+	require.Equal(t, scheduled.ID, processed.ID)
+	require.Equal(t, repositoryMonitorRunPhaseSucceeded, processed.Phase, processed.Error)
+	require.True(t, listedPullRequests)
+
+	waiting, err := state.GetMonitorRun(ctx, monitor.Namespace, repair.ID)
+	require.NoError(t, err)
+	require.Equal(t, repair.Trigger, waiting.Trigger)
+	require.Equal(t, repair.CommandEventID, waiting.CommandEventID)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, waiting.Phase)
+	require.True(t, repair.StartedAt.Equal(waiting.StartedAt))
+	waiting.StartedAt = time.Now().Add(-time.Second)
+	require.NoError(t, state.UpdateMonitorRun(ctx, waiting))
+	next, found, err := restarted.firstLiveRepositoryMonitorRun(ctx, monitor, repositoryMonitorRunPhaseQueued, true)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, repair.ID, next.ID)
 }
 
 func TestRepositoryMonitorClaimHandoffWaitIsBounded(t *testing.T) {
