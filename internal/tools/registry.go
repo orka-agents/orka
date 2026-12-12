@@ -108,7 +108,7 @@ type ToolContext struct {
 	AuthorizeTaskCreate            func(context.Context, *corev1alpha1.Task) *ChatToolError
 	AuthorizeAgentReference        func(context.Context, *corev1alpha1.Agent) *ChatToolError
 	SealTaskCreate                 func(context.Context, client.Client, *corev1alpha1.Task) error
-	AuthorizeTaskDelete            func(context.Context, *corev1alpha1.Task) *ChatToolError
+	CancelTask                     TaskCanceller
 	AuthorizeAgentCreate           func(context.Context, *corev1alpha1.Agent) *ChatToolError
 	AuthorizeAgentInitialTask      func(context.Context, *corev1alpha1.Agent) *ChatToolError
 	AuthorizeAgentUpdate           func(context.Context, *corev1alpha1.Agent) *ChatToolError
@@ -582,7 +582,7 @@ func failedToolResult(result string) (bool, string) {
 
 func toolErrorClass(errorType string) string {
 	switch errorType {
-	case "invalid_arguments", "internal_error", "not_found", "already_exists",
+	case "invalid_arguments", "internal_error", "not_found", "already_exists", "conflict",
 		"permission_denied", "authorization_failed", "limit_reached", "api_error",
 		"cleanup_failed", "missing_publication_credential", "missing_workspace",
 		"no_identity", "pause_label_rejected", "permission_error", "unauthorized_tool",
