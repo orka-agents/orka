@@ -850,7 +850,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		if deferred {
 			return &run, delay, nil
 		}
-		processErr = repositoryMonitorClaimHandoffExpired(processErr)
+		processErr = r.repositoryMonitorClaimHandoffExpired(ctx, monitor, processErr)
 	}
 	if processErr != nil {
 		failureState := repositoryMonitorRunFailureState(processErr)
@@ -879,15 +879,8 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 			failureState = repositoryMonitorRunFailurePermanent
 			processErr = fmt.Errorf("retry_attempts_exhausted: %w", processErr)
 		}
-		run.Phase = repositoryMonitorRunPhaseFailed
-		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
-		logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, processErr)
-		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
+		if err := r.persistRepositoryMonitorRunFailure(ctx, monitor, &run, failureState, processErr); err != nil {
 			return nil, 0, err
-		}
-		metrics.RecordRepositoryMonitorBlock(failureState)
-		if eventErr := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(processErr.Error(), "repository monitor run failed"), map[string]any{stateField: failureState}); eventErr != nil {
-			return nil, 0, eventErr
 		}
 		return &run, 0, nil
 	}
@@ -905,6 +898,17 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		return nil, 0, err
 	}
 	return &run, 0, nil
+}
+
+func (r *RepositoryMonitorReconciler) persistRepositoryMonitorRunFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, failureState string, cause error) error {
+	run.Phase = repositoryMonitorRunPhaseFailed
+	run.Error = fmt.Sprintf("[%s] %s", failureState, cause.Error())
+	logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, cause)
+	if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
+		return err
+	}
+	metrics.RecordRepositoryMonitorBlock(failureState)
+	return r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(cause.Error(), "repository monitor run failed"), map[string]any{stateField: failureState})
 }
 
 func (r *RepositoryMonitorReconciler) failStaleRunningMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (*store.MonitorRun, time.Duration, error) {

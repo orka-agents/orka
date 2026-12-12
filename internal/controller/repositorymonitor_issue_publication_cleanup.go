@@ -31,6 +31,19 @@ var (
 
 const repositoryMonitorReasonRepairClaimHandoffPending = "RepairClaimHandoffPending"
 
+type repositoryMonitorClaimHandoff struct {
+	claim  store.BranchClaim
+	branch string
+}
+
+func (handoff *repositoryMonitorClaimHandoff) Error() string {
+	return fmt.Sprintf("%s: branch %s", errRepositoryMonitorBranchClaimHandoffPending, handoff.branch)
+}
+
+func (handoff *repositoryMonitorClaimHandoff) Unwrap() error {
+	return errRepositoryMonitorBranchClaimHandoffPending
+}
+
 type repositoryMonitorSessionDeleter interface {
 	DeleteSession(ctx context.Context, namespace, name string) error
 }
@@ -148,7 +161,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairBranchClaimReleased
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: branch %s", errRepositoryMonitorBranchClaimHandoffPending, workspace.PushBranch)
+	return &repositoryMonitorClaimHandoff{claim: *claim, branch: workspace.PushBranch}
 }
 
 func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) error {
@@ -184,13 +197,16 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.
 
 func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, progress *issuePublicationCleanupCursor, repo, repositoryID, cursor string) (string, error) {
 	jobs, next, err := r.Store.ListImplementationJobs(ctx, store.ImplementationJobFilter{
-		Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorIssuePhasePROpened,
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, Phases: []string{repositoryMonitorIssuePhasePROpened, repositoryMonitorIssuePhaseBlocked},
 		Limit: repositoryMonitorIssuePublicationCleanupPageSize, Cursor: cursor,
 	})
 	if err != nil {
 		return "", err
 	}
 	for _, job := range jobs {
+		if job.Phase != repositoryMonitorIssuePhasePROpened && (job.Phase != repositoryMonitorIssuePhaseBlocked || job.CompletedAt == nil) {
+			continue
+		}
 		if _, ok := progress.completed[job.ID]; ok {
 			continue
 		}
@@ -221,56 +237,202 @@ func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context
 	if err != nil {
 		return issuePublicationCleanupSkipped, nil
 	}
-	taskName := firstNonEmptyString(job.MutationTaskName, job.TaskName)
-	if taskName == "" {
-		return issuePublicationCleanupSkipped, nil
-	}
-	reader := r.APIReader
-	if reader == nil {
-		reader = r.Client
-	}
-	task := &corev1alpha1.Task{}
-	if err := reader.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: taskName}, task); err != nil {
-		if apierrors.IsNotFound(err) {
-			return issuePublicationCleanupSkipped, nil
-		}
+	task, err := r.issuePublicationJobTask(ctx, job, repositoryID, ref)
+	if err != nil || task == nil {
 		return issuePublicationCleanupPending, err
 	}
 	if !issuePublicationTaskOwnedByMonitor(task, monitor) {
 		return issuePublicationCleanupSkipped, nil
 	}
-	branch, _, ok := repositoryMonitorACPDeliveryReceipt(task)
-	if !ok || branch != job.Branch || task.Spec.SessionRef == nil {
-		return issuePublicationCleanupSkipped, nil
-	}
-	sessionName := task.Spec.SessionRef.Name
+	sessionName := taskSessionName(task)
 	switch sessionName {
-	case repositoryMonitorImplementationSessionName(monitor, branch):
-	case repositoryMonitorPublicationSessionName(monitor, branch):
+	case repositoryMonitorImplementationSessionName(monitor, job.Branch):
+	case repositoryMonitorPublicationSessionName(monitor, job.Branch):
 		if monitor.Spec.Agents.Repairer != nil {
 			return issuePublicationCleanupSkipped, nil
 		}
 	default:
 		return issuePublicationCleanupSkipped, nil
 	}
-	publication, err := r.DurableControlStore.GetPublication(ctx, task.Status.Delivery.PublicationID)
-	if errors.Is(err, store.ErrNotFound) {
-		return issuePublicationCleanupSkipped, nil
+	if !task.Status.Phase.IsTerminal() {
+		return issuePublicationCleanupPending, nil
 	}
+	uid, err := r.issuePublicationExactSessionUID(ctx, task, repositoryID, ref)
 	if err != nil {
 		return issuePublicationCleanupPending, err
 	}
-	if publication.ID != task.Status.Delivery.PublicationID || publication.Namespace != monitor.Namespace ||
-		publication.TaskUID != string(task.UID) || publication.SessionUID == "" ||
-		publication.State != store.PublicationVerifiedExact || publication.TargetRepositoryID != repositoryID || publication.TargetRef != ref {
-		return issuePublicationCleanupSkipped, nil
+	if uid == "" {
+		uid, err = r.issuePublicationClaimSessionUID(ctx, task, repositoryID, ref)
+		if errors.Is(err, store.ErrNotFound) {
+			uid := issuePublicationTaskSessionUID(task)
+			if uid != "" && r.verifyIssuePublicationSessionCleanup(ctx, monitor.Namespace, sessionName, uid) == nil {
+				return issuePublicationCleanupCompleted, nil
+			}
+			return issuePublicationCleanupPending, nil
+		}
+		if err != nil || uid == "" {
+			return issuePublicationCleanupPending, err
+		}
 	}
-	return r.cleanupBoundIssuePublicationSession(ctx, monitor.Namespace, sessionName, publication.SessionUID)
+	busy, err := r.issuePublicationSessionBusy(ctx, monitor, job, sessionName, uid, ref)
+	if err != nil || busy {
+		return issuePublicationCleanupPending, err
+	}
+	return r.cleanupBoundIssuePublicationSession(ctx, monitor.Namespace, sessionName, uid)
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationJobTask(ctx context.Context, job store.ImplementationJob, repositoryID, ref string) (*corev1alpha1.Task, error) {
+	reader := r.issuePublicationReader()
+	for _, name := range []string{job.MutationTaskName, job.TaskName} {
+		if name == "" {
+			continue
+		}
+		task := &corev1alpha1.Task{}
+		err := reader.Get(ctx, client.ObjectKey{Namespace: job.MonitorNamespace, Name: name}, task)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if issuePublicationTaskMatchesBranch(task, repositoryID, ref) {
+			return task, nil
+		}
+	}
+	return nil, nil
+}
+
+func issuePublicationTaskMatchesBranch(task *corev1alpha1.Task, repositoryID, ref string) bool {
+	if task.Spec.Workspace == nil || task.Spec.Workspace.Intent != corev1alpha1.WorkspaceIntentWrite || taskSessionName(task) == "" {
+		return false
+	}
+	target, err := workspacePublicationRepository(task.Spec.Workspace)
+	if err != nil || target.ID != repositoryID {
+		return false
+	}
+	taskRef, err := canonicalWorkspaceBranchRef(task.Spec.Workspace.PushBranch)
+	return err == nil && taskRef == ref
+}
+
+func issuePublicationTaskSessionUID(task *corev1alpha1.Task) string {
+	if task.Status.Execution == nil {
+		return ""
+	}
+	return task.Status.Execution.RuntimeSessionUID
+}
+
+func issuePublicationMatchesTask(publication *store.Publication, task *corev1alpha1.Task, id, repositoryID, ref string) bool {
+	return publication.ID == id && publication.Namespace == task.Namespace && publication.TaskUID == string(task.UID) &&
+		publication.SessionUID != "" && publication.TargetRepositoryID == repositoryID && publication.TargetRef == ref
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationExactSessionUID(ctx context.Context, task *corev1alpha1.Task, repositoryID, ref string) (string, error) {
+	branch, _, ok := repositoryMonitorACPDeliveryReceipt(task)
+	if !ok || "refs/heads/"+branch != ref {
+		return "", nil
+	}
+	id := task.Status.Delivery.PublicationID
+	publication, err := r.DurableControlStore.GetPublication(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if publication.State == store.PublicationVerifiedExact && issuePublicationMatchesTask(publication, task, id, repositoryID, ref) {
+		return publication.SessionUID, nil
+	}
+	return "", nil
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationTaskMatchesClaim(ctx context.Context, task *corev1alpha1.Task, claim *store.BranchClaim) (bool, error) {
+	if issuePublicationTaskSessionUID(task) == claim.OwnerUID {
+		return true, nil
+	}
+	if task.Status.Execution == nil || task.Status.Execution.Attempt == 0 || task.Status.Execution.PromptID == "" {
+		return false, nil
+	}
+	id := publicationID(task)
+	publication, err := r.DurableControlStore.GetPublication(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return issuePublicationMatchesTask(publication, task, id, claim.RepositoryID, claim.Ref) && publication.SessionUID == claim.OwnerUID &&
+		publication.BranchClaimID == claim.ID && publication.BranchClaimGeneration == claim.Generation, nil
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationClaimSessionUID(ctx context.Context, task *corev1alpha1.Task, repositoryID, ref string) (string, error) {
+	claimID, err := store.CanonicalBranchClaimID(repositoryID, ref)
+	if err != nil {
+		return "", err
+	}
+	claim, err := r.DurableControlStore.GetBranchClaim(ctx, claimID)
+	if err != nil {
+		return "", err
+	}
+	if claim.ID != claimID || claim.RepositoryID != repositoryID || claim.Ref != ref ||
+		claim.OwnerKind != store.BranchClaimOwnerSession || claim.OwnerUID == "" {
+		return "", nil
+	}
+	matches, err := r.issuePublicationTaskMatchesClaim(ctx, task, claim)
+	if err != nil || !matches {
+		return "", err
+	}
+	return claim.OwnerUID, nil
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationSessionBusy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, sessionName, uid, ref string) (bool, error) {
+	filter := store.ImplementationJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: repositoryMonitorIssuePublicationCleanupPageSize}
+	for {
+		jobs, next, err := r.Store.ListImplementationJobs(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		for _, candidate := range jobs {
+			if !repositoryMonitorImplementationJobActive(candidate.Phase) || !strings.EqualFold(candidate.Repo, job.Repo) {
+				continue
+			}
+			if candidateRef, err := canonicalWorkspaceBranchRef(candidate.Branch); err == nil && candidateRef == ref {
+				return true, nil
+			}
+		}
+		if next == "" {
+			break
+		}
+		filter.Cursor = next
+	}
+	reader := r.issuePublicationReader()
+	for cursor := ""; ; {
+		var tasks corev1alpha1.TaskList
+		if err := reader.List(ctx, &tasks, client.InNamespace(monitor.Namespace), client.Limit(repositoryMonitorIssuePublicationCleanupPageSize), client.Continue(cursor)); err != nil {
+			return false, err
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if !task.Status.Phase.IsTerminal() && (taskSessionName(task) == sessionName || issuePublicationTaskSessionUID(task) == uid) {
+				return true, nil
+			}
+		}
+		cursor = tasks.Continue
+		if cursor == "" {
+			return false, nil
+		}
+	}
 }
 
 func issuePublicationTaskOwnedByMonitor(task *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) bool {
 	owner := metav1.GetControllerOf(task)
-	return task.Namespace == monitor.Namespace && task.UID != "" && owner != nil && owner.UID == monitor.UID &&
+	return task.Namespace == monitor.Namespace && task.UID != "" && monitor.UID != "" && owner != nil && owner.UID == monitor.UID &&
 		owner.Name == monitor.Name && owner.Kind == "RepositoryMonitor" && owner.APIVersion == corev1alpha1.GroupVersion.String()
 }
 
@@ -342,6 +504,68 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 	return delay, true, nil
 }
 
-func repositoryMonitorClaimHandoffExpired(cause error) error {
-	return fmt.Errorf("%w: %w", errRepositoryMonitorClaimHandoffExpired, cause)
+func (r *RepositoryMonitorReconciler) repositoryMonitorClaimHandoffExpired(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, cause error) error {
+	expired := fmt.Errorf("%w: %w", errRepositoryMonitorClaimHandoffExpired, cause)
+	handoff, ok := errors.AsType[*repositoryMonitorClaimHandoff](cause)
+	if !ok {
+		return fmt.Errorf("%w; claim holder unresolved", expired)
+	}
+	claim := &handoff.claim
+	if claim.OwnerKind == store.BranchClaimOwnerSession && claim.OwnerUID != "" {
+		if session, phase := r.issuePublicationClaimHolder(ctx, monitor, claim); session != "" {
+			return fmt.Errorf("%w; holding Session %s/%s (implementation job phase %s)", expired, monitor.Namespace, session, phase)
+		}
+	}
+	return fmt.Errorf("%w; claim holder unresolved (owner kind %q, UID %q)", expired, claim.OwnerKind, claim.OwnerUID)
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationClaimHolder(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, claim *store.BranchClaim) (string, string) {
+	filter := store.ImplementationJobFilter{Namespace: monitor.Namespace, Limit: repositoryMonitorIssuePublicationCleanupPageSize}
+	for {
+		jobs, next, err := r.Store.ListImplementationJobs(ctx, filter)
+		if err != nil {
+			return "", ""
+		}
+		for _, job := range jobs {
+			if name := r.issuePublicationJobClaimSession(ctx, monitor, job, claim); name != "" {
+				return name, job.Phase
+			}
+		}
+		if next == "" {
+			return "", ""
+		}
+		filter.Cursor = next
+	}
+}
+
+func (r *RepositoryMonitorReconciler) issuePublicationJobClaimSession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, claim *store.BranchClaim) string {
+	ref, err := canonicalWorkspaceBranchRef(job.Branch)
+	if err != nil || job.MonitorNamespace != monitor.Namespace || ref != claim.Ref || !strings.EqualFold("github.com/"+job.Repo, claim.RepositoryID) || job.Phase == "" {
+		return ""
+	}
+	task, err := r.issuePublicationJobTask(ctx, job, claim.RepositoryID, ref)
+	if err != nil || task == nil {
+		return ""
+	}
+	if job.MonitorName != monitor.Name {
+		monitor = &corev1alpha1.RepositoryMonitor{}
+		if err := r.issuePublicationReader().Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: job.MonitorName}, monitor); err != nil {
+			return ""
+		}
+	}
+	if !issuePublicationTaskOwnedByMonitor(task, monitor) {
+		return ""
+	}
+	name := taskSessionName(task)
+	control, err := r.DurableControlStore.GetSessionControl(ctx, task.Namespace, name)
+	if err != nil || control.Namespace != task.Namespace || control.SessionName != name || control.SessionUID != claim.OwnerUID {
+		return ""
+	}
+	if uid, err := r.issuePublicationExactSessionUID(ctx, task, claim.RepositoryID, ref); err == nil && uid == claim.OwnerUID {
+		return name
+	}
+	if matches, err := r.issuePublicationTaskMatchesClaim(ctx, task, claim); err == nil && matches {
+		return name
+	}
+	return ""
 }
