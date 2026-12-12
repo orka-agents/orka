@@ -950,21 +950,19 @@ func permutedLogicalFieldSubsetsSensitive(fields []logicalFieldBoundaries) bool 
 				candidate.used[previous/64]&(uint64(1)<<uint(previous%64)) == 0 {
 				continue
 			}
-			joined := candidate.suffix + boundary.prefix
-			if executionevents.RedactExecutionEventText(joined) != joined {
+			join := logicalFieldJoins.lookup(candidate.suffix + boundary.prefix)
+			if join.sensitive {
 				return true
 			}
 			next := candidate
 			next.used[word] |= bit
 			if boundary.whole {
-				joined = compactLogicalFieldWhitespace(joined)
-				next.suffix = logicalFieldSuffix(joined)
-				if logicalFieldTruncatesAssignment(joined, next.suffix) {
+				next.suffix = join.wholeSuffix
+				if join.wholeTruncates {
 					return true
 				}
 			} else {
-				assignment := logicalFieldOpenAssignmentRe.FindStringSubmatchIndex(joined)
-				if assignment != nil && (boundary.assignmentContinuation || assignment[2] >= 0) {
+				if join.openAssignment && (boundary.assignmentContinuation || join.openAssignmentValue) {
 					return true
 				}
 				next.suffix = boundary.suffix
