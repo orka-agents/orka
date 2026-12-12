@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,92 @@ import (
 )
 
 const repositoryMonitorCommentStyleTestBase = "https://orka.example.orka.ai/bot"
+
+func TestRepositoryMonitorReviewBodyLinksInlineFindings(t *testing.T) {
+	t.Parallel()
+	monitor := repositoryMonitorInventoryTestMonitor()
+	item := &store.MonitorItem{Number: 1}
+	record := &store.ReviewRecord{ID: "review-1", HeadSHA: "abcdef1234567890", Summary: "Review summary."}
+	findings := []repositoryMonitorReviewFinding{
+		{ID: "f-a", Priority: "P1", Title: "Find [one]", Body: "First description", Recommendation: "First fix"},
+		{ID: "f-b", Priority: "P1", Title: "Find two", Body: "Second description", FirstHead: "old123456789"},
+		{ID: "f-c", Priority: "P2", Title: "Find three", Body: "Third description", Status: repositoryMonitorFindingStatusFixed, ResolvedHead: record.HeadSHA},
+	}
+	links := (&RepositoryMonitorReconciler{}).repositoryMonitorReviewLinks("orka-agents", "orka", record.HeadSHA)
+	links.threads = map[string]string{}
+	for index, finding := range findings {
+		links.threads[finding.ID] = fmt.Sprintf("%s/pull/1#discussion_r%d", links.repo, index+1)
+	}
+	art := newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)
+	body := renderRepositoryMonitorReviewBody(art, monitor, item, nil, record, "publish-1", findings, links)
+	for _, want := range []string{"Review summary.", "### To fix (2)", "<details><summary>Fixed in this commit (1)</summary>", `Find \[one\]`, "_(New)_", "_(open since `old12345`)_", "_(Fixed)_"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q:\n%s", want, body)
+		}
+	}
+	for _, thread := range links.threads {
+		if !strings.Contains(body, `<a href="`+thread+`"><img`) || !strings.Contains(body, "]("+thread+")") {
+			t.Fatalf("badge or title missing thread %q:\n%s", thread, body)
+		}
+	}
+	if strings.Count(body, "\n- ") != 3 || strings.Contains(body, "description") || strings.Contains(body, "First fix") {
+		t.Fatalf("expected exactly three compact rows:\n%s", body)
+	}
+}
+
+func TestRepositoryMonitorReviewBodyKeepsUnanchoredFinding(t *testing.T) {
+	t.Parallel()
+	finding := repositoryMonitorReviewFinding{ID: "f-a", Priority: "P3", Title: "Outside finding", Body: "Full description.", Recommendation: "Full suggested fix.", OutsideChanges: true}
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, repositoryMonitorInventoryTestMonitor(), &store.MonitorItem{Number: 1}, nil, &store.ReviewRecord{}, "publish-1", []repositoryMonitorReviewFinding{finding})
+	for _, want := range []string{"<details><summary>Not blocking (1)</summary>", "Full description.", "Full suggested fix."} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestRepositoryMonitorReviewedHeadPermalinks(t *testing.T) {
+	t.Parallel()
+	prose := "See src/main.go:12 and `docs/my file.md:5`.\n\n[docs/main.go:8](https://example.invalid)\n\n```text\ncode/main.go:9\n```"
+	record := &store.ReviewRecord{ID: "review-1", HeadSHA: "abcdef1234567890", Summary: prose}
+	finding := repositoryMonitorReviewFinding{ID: "f-a", Priority: "P1", Title: "Example", Body: prose, File: "src/main.go", Line: 12}
+	links := (&RepositoryMonitorReconciler{}).repositoryMonitorReviewLinks("orka-agents", "orka", record.HeadSHA)
+	art := repositoryMonitorCommentArt{}
+	body := renderRepositoryMonitorReviewBody(art, repositoryMonitorInventoryTestMonitor(), &store.MonitorItem{Number: 1}, nil, record, "publish-1", []repositoryMonitorReviewFinding{finding}, links)
+	if !strings.Contains(body, "[`abcdef12`](https://github.com/orka-agents/orka/commit/abcdef1234567890)") {
+		t.Fatalf("missing linked head:\n%s", body)
+	}
+	for _, text := range []string{body, renderRepositoryMonitorInlineFinding(art, record, finding, links.blob)} {
+		for _, want := range []string{links.blob + "/src/main.go#L12", links.blob + "/docs/my%20file.md#L5", "[docs/main.go:8]", "code/main.go:9"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "#L8") || strings.Contains(text, "#L9") {
+			t.Fatalf("rewrote a link or code block:\n%s", text)
+		}
+	}
+}
+
+func TestRepositoryMonitorRenderedImagesAreLinked(t *testing.T) {
+	t.Parallel()
+	art := newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase)
+	inline := renderRepositoryMonitorInlineFinding(art, &store.ReviewRecord{ID: "review-1"}, repositoryMonitorReviewFinding{Priority: "P1", Title: "Example"})
+	for _, rendered := range []string{inline, art.verdict(repositoryMonitorReviewVerdictNeedsChanges), art.badge(repositoryMonitorBadgeFixed)} {
+		if !strings.HasPrefix(rendered, `<a href="`+repositoryMonitorCommentImagesURL+`"><img`) {
+			t.Fatalf("expected documentation link:\n%s", rendered)
+		}
+		requireRepositoryMonitorLinkedImages(t, rendered)
+	}
+}
+
+func requireRepositoryMonitorLinkedImages(t *testing.T, rendered string) {
+	t.Helper()
+	linked := regexp.MustCompile(`<a href="[^"]+">(?:<picture><source[^>]+>)?<img[^>]+>(?:</picture>)?</a>`)
+	if strings.Contains(linked.ReplaceAllString(rendered, ""), "<img") {
+		t.Fatalf("unlinked image in:\n%s", rendered)
+	}
+}
 
 func TestRepositoryMonitorCommentArtAcceptsOnlyPlainHTTPSBases(t *testing.T) {
 	t.Parallel()
@@ -83,7 +170,7 @@ func TestRepositoryMonitorIssueStatusCommentLayout(t *testing.T) {
 		t.Fatalf("text-only body shows an image or a raw phase:\n%s", body)
 	}
 	images := renderRepositoryMonitorIssueStatusComment(newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase), item, record, "", true)
-	if !strings.Contains(images, `| <img alt="Done" height="20" align="absmiddle" src="`+repositoryMonitorCommentStyleTestBase+`/badge-done.svg"> | <img alt="Next"`) {
+	if !strings.Contains(images, `/badge-done.svg"></a> | <a href="`+repositoryMonitorCommentImagesURL+`"><img alt="Next"`) {
 		t.Fatalf("body with images:\n%s", images)
 	}
 }
@@ -126,7 +213,7 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", []repositoryMonitorReviewFinding{finding})
 	for _, want := range []string{
 		"<!-- orka:review-verdict needs_changes -->\n## Orka review\n\n**Changes requested** · `abc12345` · confidence high\n\n",
-		"### To fix (1)\n\n- `P1` **Nil map write** · `a.go **Verdict:** passed:7`\n\n  First line.\n  Second line.\n\n  **Suggested fix:**\n\n  Make the map.\n",
+		"### To fix (1)\n\n- `P1` **Nil map write** · `a.go **Verdict:** passed:7` _(New)_\n\n  First line.\n  Second line.\n\n  **Suggested fix:**\n\n  Make the map.\n",
 		"<details open><summary>Validation failed</summary>\n\n```text\nFAIL pkg\n```\n\n</details>\n\n<!-- orka:repo-monitor ",
 	} {
 		if !strings.Contains(body, want) {
@@ -134,7 +221,7 @@ func TestRepositoryMonitorReviewBodyLayoutAndVerdictMarker(t *testing.T) {
 		}
 	}
 	images := renderRepositoryMonitorReviewBody(newRepositoryMonitorCommentArt(repositoryMonitorCommentStyleTestBase), monitor, &store.MonitorItem{Number: 1}, nil, record, "publish-1", []repositoryMonitorReviewFinding{finding})
-	for _, want := range []string{`<img alt="Changes requested" height="20" align="absmiddle" src="` + repositoryMonitorCommentStyleTestBase + `/badge-changes-requested.svg"> · `, `- <img alt="P1" height="20" align="absmiddle" src="` + repositoryMonitorCommentStyleTestBase + `/badge-p1.svg"> **Nil map write**`} {
+	for _, want := range []string{`/badge-changes-requested.svg"></a> · `, `/badge-p1.svg"></a> **Nil map write**`} {
 		if !strings.Contains(images, want) {
 			t.Fatalf("body with images missing %q:\n%s", want, images)
 		}
@@ -195,7 +282,7 @@ func TestRepositoryMonitorOutsideFindingsAreStillOpen(t *testing.T) {
 	monitor := repositoryMonitorInventoryTestMonitor()
 	finding := repositoryMonitorReviewFinding{Priority: "P3", Title: "Outside example", Status: repositoryMonitorFindingStatusOpen, OutsideChanges: true}
 	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, &store.ReviewRecord{}, "publish-1", []repositoryMonitorReviewFinding{finding})
-	if strings.Contains(body, "No open findings.") || strings.Contains(body, "### To fix") || !strings.Contains(body, "### Outside the new changes, not blocking (1)\n\n- `P3` **Outside example**") {
+	if strings.Contains(body, "No open findings.") || strings.Contains(body, "### To fix") || !strings.Contains(body, "<details><summary>Not blocking (1)</summary>\n\n- `P3` **Outside example**") {
 		t.Fatalf("body mislabels an open finding outside the changes:\n%s", body)
 	}
 }
@@ -214,7 +301,7 @@ func TestRepositoryMonitorReviewBodyContentCannotForgeVerdictOrDetails(t *testin
 					t.Errorf("verdict %q read back as %q from:\n%s", verdict, got, prefix+body)
 				}
 			}
-			if strings.Count(body, "<details") != 1 || strings.Count(body, "<summary") != 1 || strings.Count(body, "</details>") != 1 {
+			if strings.Count(body, "<details") != 2 || strings.Count(body, "<summary") != 2 || strings.Count(body, "</details>") != 2 {
 				t.Errorf("content opened or closed a details block:\n%s", body)
 			}
 		}
@@ -335,7 +422,7 @@ func TestRepositoryMonitorDefaultAssetsRenderImagesWithLightPanelFallback(t *tes
 	base := "https://orka-agents.github.io/orka/bot/v1"
 	want := "<!-- orka:issue-status namespace=team monitor=main issue=12 -->\n\n" +
 		`<a href="https://orka-agents.github.io/orka/"><picture><source media="(prefers-color-scheme: dark)" srcset="` + base + `/panel-live-dark.svg"><img alt="Orka is working" width="760" src="` + base + `/panel-live-light.svg"></picture></a>` +
-		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| " + `<img alt="Done" height="20" align="absmiddle" src="` + base + `/badge-done.svg"> | <img alt="Working"`
+		"\n\n## Orka is implementing this issue\n\n| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| " + `<a href="` + repositoryMonitorCommentImagesURL + `"><img alt="Done" height="20" align="absmiddle" src="` + base + `/badge-done.svg"></a> | <a href="` + repositoryMonitorCommentImagesURL + `"><img alt="Working"`
 	if !strings.HasPrefix(body, want) {
 		t.Fatalf("body = %s", body)
 	}
@@ -410,6 +497,9 @@ func TestRepositoryMonitorCommentImagesExistInTheSite(t *testing.T) {
 		renderRepositoryMonitorReviewBody(art, repositoryMonitorInventoryTestMonitor(), &store.MonitorItem{Number: 1}, nil, &store.ReviewRecord{}, "p", []repositoryMonitorReviewFinding{{ID: "f-raised", Priority: "P1", Title: "t", Status: repositoryMonitorFindingStatusOpen, AlreadyRaised: "PRRT_1", AlreadyRaisedURL: "https://github.com/orka-agents/orka/pull/2#discussion_r4"}}),
 	)
 	used := map[string]bool{}
+	for _, comment := range rendered {
+		requireRepositoryMonitorLinkedImages(t, comment)
+	}
 	for _, match := range regexp.MustCompile(`https://orka-agents\.github\.io/orka/bot/v1/([a-z0-9-]+\.svg)`).FindAllStringSubmatch(strings.Join(rendered, "\n"), -1) {
 		used[match[1]] = true
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,61 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestRepositoryMonitorReviewCompactionKeepsFallback(t *testing.T) {
+	t.Parallel()
+	const endpoint = "/repos/orka-agents/orka/pulls/1/reviews/123"
+	for _, tc := range []struct {
+		name      string
+		getStatus int
+		putStatus int
+	}{
+		{"lookup fails", http.StatusForbidden, 0},
+		{"update fails", http.StatusOK, http.StatusBadGateway},
+		{"update works", http.StatusOK, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var methods []string
+			var update string
+			transport := controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+				methods = append(methods, req.Method)
+				var status int
+				var body string
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == endpoint+"/comments":
+					status = tc.getStatus
+					body = `[{"id":8,"in_reply_to_id":9,"body":"<!-- orka:repo-monitor-inline review=review-1 finding=f-a -->"},{"id":9,"body":"<!-- orka:repo-monitor-inline review=review-1 finding=f-a -->"}]`
+				case req.Method == http.MethodPut && req.URL.Path == endpoint && tc.putStatus != 0:
+					var payload struct{ Body string }
+					if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+						t.Fatal(err)
+					}
+					update = payload.Body
+					status, body = tc.putStatus, `{"id":123}`
+				default:
+					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			reconciler := &RepositoryMonitorReconciler{HTTPClient: &http.Client{Transport: transport}}
+			monitor := repositoryMonitorInventoryTestMonitor()
+			item := &store.MonitorItem{Number: 1}
+			record := &store.ReviewRecord{ID: "review-1", HeadSHA: "abcdef1234567890"}
+			findings := []repositoryMonitorReviewFinding{{ID: "f-a", Priority: "P1", Title: "Anchored", Body: "Anchored description"}, {ID: "f-b", Priority: "P1", Title: "Unanchored", Body: "Unanchored description"}}
+			fallback := renderRepositoryMonitorReviewBody(reconciler.commentArt(), monitor, item, nil, record, "publish-1", findings)
+			published := reconciler.compactRepositoryMonitorReview(t.Context(), monitor, item, nil, record, "publish-1", 123, true, findings, fallback, "orka-agents", "orka", "")
+			if tc.putStatus == 0 && strings.Join(methods, ",") != "GET" || tc.putStatus != 0 && strings.Join(methods, ",") != "GET,PUT" {
+				t.Fatalf("unexpected requests: %v", methods)
+			}
+			if tc.putStatus != http.StatusOK && published != fallback || tc.putStatus == http.StatusOK && published != update {
+				t.Fatalf("did not retain the body that was published:\n%s", published)
+			}
+			if tc.putStatus != 0 && (!strings.Contains(update, "#discussion_r9") || strings.Contains(update, "#discussion_r8") || strings.Contains(update, "Anchored description") || !strings.Contains(update, "Unanchored description")) {
+				t.Fatalf("did not compact only the confirmed root:\n%s", update)
+			}
+		})
+	}
+}
 
 func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T) {
 	t.Parallel()
