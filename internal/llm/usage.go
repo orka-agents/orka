@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -226,7 +227,9 @@ func (p *usageProvider) Stream(ctx context.Context, req *CompletionRequest) (<-c
 			}
 			observation.ID, observation.Status = observation.CounterID+"/finish", usageStatus(ctx, errors.New("stream ended without final usage"))
 			observation.ObservedAt, observation.Complete = time.Now().UTC(), false
-			_ = finishUsage(ctx, call.record, observation)
+			if err := finishUsage(ctx, call.record, observation); err != nil {
+				slog.ErrorContext(ctx, "persist deferred model stream usage finish", "counter_id", observation.CounterID, "status", observation.Status)
+			}
 		}()
 		for {
 			var chunk StreamChunk
