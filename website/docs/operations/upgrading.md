@@ -143,6 +143,31 @@ the worker's account can be bound to any Pod that runs as it, including another 
 worker Pod. Create a dedicated ServiceAccount for the outbound identity and point the
 policy at it; the controller grants the AI worker TokenRequest for exactly that account.
 
+## The controller decides `code_exec` settings for AI workers {#code-exec-settings}
+
+No action is needed. Two behaviours change, and both are reported where you can
+see them:
+
+- **Agent Secret `ORKA_CODE_EXEC_*` keys are tighten-only.** A key that makes the
+  `code_exec` sandbox stricter still applies: an allowlisted RuntimeClass, an
+  AppArmor profile of `runtime/default` or `localhost/<profile>`, lower CPU or
+  memory limits, or the network policy turned on. RuntimeClasses and localhost
+  AppArmor profiles must first be listed by the operator. A key that would loosen it is
+  ignored and the Task runs with the operator's settings; the Agent gets a
+  Warning event and a `CodeExecSettingsIgnored` condition naming the keys. The
+  RuntimeClass and AppArmor allowlists (`workers.ai.codeExecAllowedRuntimeClasses`,
+  `workers.ai.codeExecAllowedAppArmorProfiles`) start empty. See
+  [Agent Secret settings](../reference/configuration.md#agent-secret-code-exec).
+- **`in-process` runs on the `kubernetes` backend while a ServiceAccount token is
+  mounted.** Calls that select `in-process`, including those from the
+  controller's chat and compatibility APIs, run in a `code_exec` Job instead.
+  The process logs the fallback and the tool result carries a `notice`.
+
+Operator settings are unchanged: the controller's own `ORKA_CODE_EXEC_*`
+values, including the per-tenant and per-provider variants, still apply to its
+own `code_exec` calls. They can now also be set for AI workers through
+`workers.ai.codeExecEnv`.
+
 ## ACP runtime Pods have no DNS {#runtime-pod-dns}
 
 Managed RuntimePool Pods and Pod-backed workspace runtimes no longer get DNS. They

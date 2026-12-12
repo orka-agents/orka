@@ -953,6 +953,113 @@ Before upgrading from a controller that does not record `Task.status.jobUID`, pa
 The new authorization checks require the controller-recorded Job UID. They reject workers whose Tasks have only `status.jobName`, including otherwise valid Pods from the previous controller. Orka does not backfill UIDs by looking up Job names: namespace Job creators can replace those Jobs. Do not patch missing UIDs from a name lookup; finish the attempt before upgrading or explicitly submit a new Task after the upgrade.
 
 
+## `code_exec` settings {#code-exec}
+
+The `code_exec` tool reads its backend and sandbox settings from these
+environment variables.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ORKA_CODE_EXEC_BACKEND` | `kubernetes` | `kubernetes` runs each call in its own Job. `in-process` runs it as a child of the calling process. |
+| `ORKA_CODE_EXEC_K8S_IMAGE` | unset | Image for every language; overrides the per-language images. |
+| `ORKA_CODE_EXEC_K8S_PYTHON_IMAGE` | `python:3.12-alpine` | Python image. |
+| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:22-alpine` | JavaScript image. |
+| `ORKA_CODE_EXEC_K8S_BASH_IMAGE` | `bash:5.2` | Bash image. |
+| `ORKA_CODE_EXEC_K8S_CPU_REQUEST` / `_CPU_LIMIT` | `50m` / `500m` | Job container CPU. |
+| `ORKA_CODE_EXEC_K8S_MEMORY_REQUEST` / `_MEMORY_LIMIT` | `64Mi` / `256Mi` | Job container memory. |
+| `ORKA_CODE_EXEC_K8S_NETWORK_POLICY` | `true` | Creates a deny-all NetworkPolicy for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME` | unset | RuntimeClass for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE` | unset | AppArmor profile for the Job's Pod. |
+| `ORKA_CODE_EXEC_K8S_HOST_USERS` | unset | Set to `false` by the controller when the cluster supports user namespaces. |
+| `ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT` | unset | Set by the controller when the cluster supports the `Strict` supplemental groups policy. |
+| `ORKA_CODE_EXEC_LOCAL_CPU_SECONDS` | `60` | CPU-time limit for the in-process backend. |
+| `ORKA_CODE_EXEC_LOCAL_MEMORY_KB` | `4194304` | Virtual memory limit for the in-process backend. |
+| `ORKA_CODE_EXEC_LOCAL_MAX_PROCESSES` | `1024` | Process limit for the in-process backend. |
+
+### Setting them for AI workers
+
+The operator owns these settings. Set them on the controller: with Helm, under
+`workers.ai.codeExecEnv` (keyed by variable name); with kustomize, as `env` on
+the controller container. For example:
+
+```yaml
+workers:
+  ai:
+    codeExecEnv:
+      ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME: gvisor
+      ORKA_CODE_EXEC_K8S_MEMORY_LIMIT: 512Mi
+```
+
+Values must be strings; quote numbers and booleans. The controller writes its
+own value of each plain name into every AI worker Job.
+Where the cluster supports them, the capability-derived `HOST_USERS` and
+`SUPPLEMENTAL_GROUPS_STRICT` values take precedence. `Task.spec.env` cannot set
+any `ORKA_CODE_EXEC_*` name.
+
+AI workers always use the `kubernetes` backend. The controller never passes
+`ORKA_CODE_EXEC_BACKEND` to them; an AI worker asked for `in-process` runs the
+call with the `kubernetes` backend instead. The AI worker also ignores the
+per-tenant and per-provider variants described below.
+
+### Agent Secret settings (tighten only) {#agent-secret-code-exec}
+
+An Agent's `secretRef` Secret may make its own `code_exec` sandbox stricter than
+the operator's settings, never looser. When the Secret is mounted, the
+controller reads its `ORKA_CODE_EXEC_*` keys, decides the effective value of
+each, and writes every name explicitly into the worker Job, so no Secret value
+reaches the worker unchecked. It accepts:
+
+| Key | Accepted values |
+|-----|-----------------|
+| `ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME` | A RuntimeClass the operator lists in Helm `workers.ai.codeExecAllowedRuntimeClasses` (controller flag `--ai-worker-code-exec-allowed-runtime-classes`), and only while the operator sets no RuntimeClass of its own. The list is empty by default; list only classes that isolate at least as well as the default runtime. |
+| `ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE` | `runtime/default` (or its aliases) while the operator sets no profile or `runtime/default`; or `localhost/<profile>` for a profile the operator lists in Helm `workers.ai.codeExecAllowedAppArmorProfiles` (controller flag `--ai-worker-code-exec-allowed-apparmor-profiles`), unless the operator already sets a different localhost profile. The list is empty by default; list only profiles at least as strict as `runtime/default`. |
+| `ORKA_CODE_EXEC_K8S_CPU_LIMIT` / `_MEMORY_LIMIT` | A quantity no higher than the operator's limit and no lower than the operator's request. |
+| `ORKA_CODE_EXEC_K8S_NETWORK_POLICY` | `true` (or `1`, `yes`, `on`, `enabled`). |
+
+The controller ignores every other `ORKA_CODE_EXEC_*` key in the Secret,
+including the backend, images, requests, `HOST_USERS`,
+`SUPPLEMENTAL_GROUPS_STRICT`, the in-process limits, scoped variants and any
+value outside the table. Ignoring a key never fails the Task. The controller
+records a Warning event on the Agent and sets its `CodeExecSettingsIgnored`
+condition to `True`, naming the ignored keys but not their values; the
+condition returns to `False` once a later AI Task for the Agent finds nothing
+to ignore, or finds no Secret to read. The controller reads the Secret from the
+Task's namespace, where the worker Job mounts it. If it cannot read the Secret
+for any reason other than its absence, it retries the Task later rather than
+start it without the Agent's stricter settings. A missing Secret still keeps the
+worker Pod from starting, as before.
+
+### Per-tenant and per-provider variants
+
+In the controller process, which runs `code_exec` for the chat and
+compatibility APIs, each name can also be set per tenant (the request
+namespace) and per provider. The first non-empty value wins, in this order:
+
+1. `<NAME>_PROVIDER_<P>_TENANT_<T>`
+2. `<NAME>_TENANT_<T>`
+3. `<NAME>_PROVIDER_<P>`
+4. `<NAME>`
+
+`<T>` and `<P>` are upper-cased, with each run of other characters replaced by
+`_`. These variants apply only to the controller's own `code_exec` calls; they
+are not passed to AI workers. `ORKA_CODE_EXEC_K8S_HOST_USERS` and
+`ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT` have no scoped variants and are
+read only under their plain names.
+
+### The in-process backend
+
+In an AI worker, and in any process where a Kubernetes ServiceAccount token is
+available, a `code_exec` call that selects the `in-process` backend runs with
+the `kubernetes` backend instead. A token is available when the token file at
+`/var/run/secrets/kubernetes.io/serviceaccount/token` or at
+`ORKA_SA_TOKEN_PATH` exists, or when `ORKA_SA_TOKEN` is set. Code run in-process
+would otherwise be able to read that token. The process logs the fallback, and
+the tool result carries a `notice` saying which backend ran and why. The check covers only ServiceAccount
+tokens: in-process code runs as the same user as the calling process and can
+read every file and credential that process can, such as a kubeconfig or a
+workload identity token file. Use it only for local development without cluster
+or cloud credentials.
+
 ## Prometheus metrics
 
 Orka registers the following Prometheus metrics on the controller-runtime registry. The metrics endpoint is disabled by default (`--metrics-bind-address=0`); enable it by setting an explicit bind address, for example:

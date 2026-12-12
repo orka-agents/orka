@@ -126,6 +126,10 @@ type JobBuilder struct {
 	AllowPrivateToolEndpoints                  bool
 	EnableTelemetry                            bool
 	ClusterCapabilities                        k8scaps.Capabilities
+	AIWorkerCodeExecEnv                        map[string]string
+	AIWorkerCodeExecAllowedRuntimeClasses      []string
+	AIWorkerCodeExecAllowedAppArmorProfiles    []string
+	ReportCodeExecSettings                     CodeExecSettingsReporter
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -574,8 +578,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		return nil, fmt.Errorf("failed to add skill volumes: %w", err)
 	}
 
-	if b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
-		b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+	if err := b.addSecretVolumesIfNeeded(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+		return nil, err
 	}
 
 	if task.Spec.SessionRef != nil {
@@ -930,6 +934,17 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 		if opts.AISoul != nil {
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
+		}
+		if agent != nil && (agent.Spec.SecretRef == nil || !b.directSecretMountsAllowed(task) || taskRequestsRuntimeAuthOnly(task)) {
+			b.reportCodeExecSettings(ctx, agent, nil)
+		}
+		for _, name := range reservedAIWorkerCodeExecEnvNames() {
+			if name == workerenv.CodeExecBackend {
+				continue
+			}
+			if value := strings.TrimSpace(b.AIWorkerCodeExecEnv[name]); value != "" {
+				envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(value))
+			}
 		}
 		if b.ClusterCapabilities.SupplementalGroupsStrict {
 			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
@@ -1524,7 +1539,14 @@ func contextTokenTTSEnvNames() []string {
 	}
 }
 
-func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) {
+func (b *JobBuilder) addSecretVolumesIfNeeded(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
+	if !b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
+		return nil
+	}
+	return b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+}
+
+func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
 	allowDirectProviderSecrets := b.directProviderSecretsAllowed(task)
 	allowDirectSecretMounts := b.directSecretMountsAllowed(task)
 	allowTaskSecretMount := b.taskSecretMountsAllowed(task, secretUseGranted)
@@ -1637,6 +1659,11 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 		job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, controllerOwnedWorkerEnvNames())
 		if task.Spec.Type == corev1alpha1.TaskTypeAI {
 			job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, reservedAIWorkerTelemetryEnvNames())
+			env, err := b.applyAgentCodeExecSettings(ctx, job.Spec.Template.Spec.Containers[0].Env, task.Namespace, agent)
+			if err != nil {
+				return err
+			}
+			job.Spec.Template.Spec.Containers[0].Env = env
 		}
 		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: "agent-secrets",
@@ -1655,13 +1682,20 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 			},
 		)
 	}
+	return nil
 }
 
 func reserveEnvFromKeys(envVars []corev1.EnvVar, names []string) []corev1.EnvVar {
+	present := make(map[string]struct{}, len(envVars)+len(names))
+	for _, envVar := range envVars {
+		present[envVar.Name] = struct{}{}
+	}
 	for _, name := range names {
-		if !envVarExists(envVars, name) {
-			envVars = append(envVars, corev1.EnvVar{Name: name})
+		if _, ok := present[name]; ok {
+			continue
 		}
+		present[name] = struct{}{}
+		envVars = append(envVars, corev1.EnvVar{Name: name})
 	}
 	return envVars
 }
@@ -1679,6 +1713,58 @@ func controllerOwnedWorkerEnvNames() []string {
 	}
 	names = append(names, contextTokenTTSEnvNames()...)
 	return append(names, transactionEnvNames()...)
+}
+
+func (b *JobBuilder) applyAgentCodeExecSettings(ctx context.Context, envVars []corev1.EnvVar, namespace string, agent *corev1alpha1.Agent) ([]corev1.EnvVar, error) {
+	settings, err := b.agentCodeExecSettings(ctx, namespace, agent)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(settings.accepted))
+	for name := range settings.accepted {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(settings.accepted[name]))
+	}
+	envVars = reserveEnvFromKeys(envVars, reservedAIWorkerCodeExecEnvNames())
+	return reserveEnvFromKeys(envVars, settings.keys), nil
+}
+
+func AIWorkerCodeExecEnvFromProcess(getenv func(string) string) map[string]string {
+	values := map[string]string{}
+	for _, name := range reservedAIWorkerCodeExecEnvNames() {
+		if name == workerenv.CodeExecBackend {
+			continue
+		}
+		if value := strings.TrimSpace(getenv(name)); value != "" {
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func reservedAIWorkerCodeExecEnvNames() []string {
+	return []string{
+		workerenv.CodeExecBackend,
+		workerenv.CodeExecLocalCPUSeconds,
+		workerenv.CodeExecLocalMemoryKB,
+		workerenv.CodeExecLocalMaxProcesses,
+		workerenv.CodeExecKubernetesImage,
+		workerenv.CodeExecKubernetesPythonImage,
+		workerenv.CodeExecKubernetesNodeImage,
+		workerenv.CodeExecKubernetesBashImage,
+		workerenv.CodeExecKubernetesCPURequest,
+		workerenv.CodeExecKubernetesCPULimit,
+		workerenv.CodeExecKubernetesMemoryRequest,
+		workerenv.CodeExecKubernetesMemoryLimit,
+		workerenv.CodeExecKubernetesNetworkPolicy,
+		workerenv.CodeExecKubernetesRuntimeClass,
+		workerenv.CodeExecKubernetesAppArmor,
+		workerenv.CodeExecKubernetesHostUsers,
+		workerenv.CodeExecKubernetesSuppStrict,
+	}
 }
 
 func transactionEnvNames() []string {

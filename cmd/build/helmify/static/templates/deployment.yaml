@@ -437,6 +437,12 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedRuntimeClasses }}
+            - {{ printf "--ai-worker-code-exec-allowed-runtime-classes=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedAppArmorProfiles }}
+            - {{ printf "--ai-worker-code-exec-allowed-apparmor-profiles=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with .Values.controller.outboundAccess }}
             {{- if .trustedGatewayServices }}
             - {{ printf "--outbound-access-trusted-gateway-services=%s" (join "," .trustedGatewayServices) | quote }}
@@ -555,6 +561,18 @@ spec:
               value: /data/acp-artifacts
             - name: ORKA_ACP_ARTIFACT_MAX_BYTES
               value: {{ .Values.controller.acpArtifact.maxBytes | int64 | quote }}
+            {{- range $name, $value := (.Values.workers.ai.codeExecEnv | default dict) }}
+            {{- if not (hasPrefix "ORKA_CODE_EXEC_" $name) }}
+            {{- fail (printf "workers.ai.codeExecEnv key %q must start with ORKA_CODE_EXEC_" $name) }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $value) }}
+            {{- if not (kindIs "string" $value) }}
+            {{- fail (printf "workers.ai.codeExecEnv.%s must be a string; quote numbers and booleans" $name) }}
+            {{- end }}
+            - name: {{ $name | quote }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
 
             {{- if .Values.publisher.enabled }}
             - name: ORKA_WORKSPACE_PUBLISHER_URL
