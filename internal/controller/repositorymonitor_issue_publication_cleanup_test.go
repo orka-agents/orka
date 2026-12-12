@@ -370,9 +370,10 @@ func TestRepositoryMonitorImplementationSweepKeepsLiveSession(t *testing.T) {
 			live := task.DeepCopy()
 			live.Name, live.UID, live.Status.Phase = "unrelated-task", "unrelated-task-uid", corev1alpha1.TaskPhaseRunning
 			live.OwnerReferences = nil
-			if blocker == "in-flight job" {
+			switch blocker {
+			case "in-flight job":
 				job.Phase = repositoryMonitorIssuePhaseImplementing
-			} else if blocker == "blocked without completion" {
+			case "blocked without completion":
 				job.Phase = repositoryMonitorIssuePhaseBlocked
 			}
 			newer := job
