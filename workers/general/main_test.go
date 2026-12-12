@@ -427,17 +427,56 @@ func TestConfigurePublicationRemotePushesToPublicationRepository(t *testing.T) {
 }
 
 func TestRun_CommandNotFound(t *testing.T) {
-	origArgs := os.Args
-	defer func() { os.Args = origArgs }()
-
-	os.Args = []string{"worker", "nonexistent_command_12345"}
+	setGeneralWorkerCommand(t, "nonexistent_command_12345")
 	err := run()
-	if err == nil {
-		t.Error("run() should return error for nonexistent command")
-	}
 	if _, ok := err.(*exec.Error); !ok {
 		t.Errorf("expected *exec.Error, got %T", err)
 	}
+	if got := generalWorkerExitCode(err); got != 1 {
+		t.Errorf("generalWorkerExitCode() = %d, want 1", got)
+	}
+}
+
+func TestRun_CommandNonZeroExit(t *testing.T) {
+	setGeneralWorkerCommand(t, "sh", "-c", "exit 7")
+	recorder := common.NewFakeEventRecorder()
+	origRecorder := newGeneralEventRecorder
+	t.Cleanup(func() { newGeneralEventRecorder = origRecorder })
+	newGeneralEventRecorder = func() common.EventRecorder { return recorder }
+
+	err := run()
+	var commandErr *commandExitError
+	if !errors.As(err, &commandErr) {
+		t.Fatalf("run() error = %v (%T), want *commandExitError", err, err)
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+		t.Fatalf("run() error = %v, want wrapped *exec.ExitError with status 7", err)
+	}
+	if got := generalWorkerExitCode(err); got != 7 {
+		t.Errorf("generalWorkerExitCode() = %d, want 7", got)
+	}
+
+	var terminalEvents []string
+	for _, event := range recorder.Events() {
+		if event.Type == "WorkerFailed" || event.Type == "WorkerCompleted" {
+			terminalEvents = append(terminalEvents, event.Type)
+		}
+	}
+	if !slices.Equal(terminalEvents, []string{"WorkerFailed"}) {
+		t.Errorf("terminal events = %v, want only WorkerFailed", terminalEvents)
+	}
+}
+
+func setGeneralWorkerCommand(t *testing.T, command ...string) {
+	t.Helper()
+	t.Setenv(workerenv.GitRepo, "")
+	t.Setenv(workerenv.WorkspaceSubpath, "")
+	t.Setenv(workerenv.ResultEndpoint, "")
+	t.Setenv(workerenv.ControllerURL, "")
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	os.Args = append([]string{"worker"}, command...)
 }
 
 func TestChangedFilesForSecurityScanFetchesMissingBaseInShallowClone(t *testing.T) {
