@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -775,6 +777,85 @@ func TestMonitorWorkflowStoresActionsJobsAndMutations(t *testing.T) {
 	if len(mutations) != 1 || mutations[0].GitHubURL == "" {
 		t.Fatalf("mutations = %#v, want create_pr mutation", mutations)
 	}
+}
+
+func TestMarkWorkActionRetryPendingActiveStatuses(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	ctx := context.Background()
+	completedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, status := range storagev1.WorkActionActiveStatuses() {
+		t.Run(status, func(t *testing.T) {
+			action := &store.WorkAction{
+				ID:               "action-" + status,
+				MonitorNamespace: "demo",
+				MonitorName:      "orka",
+				Status:           status,
+				Phase:            "implementation_queued",
+				CompletedAt:      &completedAt,
+			}
+			require.NoError(t, s.CreateWorkAction(ctx, action))
+			request := store.MarkWorkActionRetryPendingRequest{
+				Namespace:     action.MonitorNamespace,
+				ID:            action.ID,
+				RunID:         "retry-run",
+				BlockedReason: "retry_scheduled",
+				Error:         "temporary failure",
+			}
+			parked, err := s.MarkWorkActionRetryPending(ctx, request)
+			require.NoError(t, err)
+			require.True(t, parked)
+
+			got, err := s.GetWorkAction(ctx, request.Namespace, request.ID)
+			require.NoError(t, err)
+			require.Equal(t, storagev1.WorkActionStatusRetryPending, got.Status)
+			require.Equal(t, "retry_pending", got.Phase)
+			require.Equal(t, request.RunID, got.RunID)
+			require.Equal(t, request.BlockedReason, got.BlockedReason)
+			require.Equal(t, request.Error, got.Error)
+			require.Nil(t, got.CompletedAt)
+		})
+	}
+}
+
+func TestMarkWorkActionRetryPendingInactiveOrMissing(t *testing.T) {
+	t.Parallel()
+	s := setupTestStore(t)
+	ctx := context.Background()
+
+	t.Run("terminal", func(t *testing.T) {
+		completedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		action := &store.WorkAction{
+			ID:               "finished-action",
+			MonitorNamespace: "demo",
+			MonitorName:      "orka",
+			Status:           storagev1.WorkActionStatusSucceeded,
+			Phase:            "completed",
+			CompletedAt:      &completedAt,
+		}
+		require.NoError(t, s.CreateWorkAction(ctx, action))
+		before, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
+		require.NoError(t, err)
+
+		parked, err := s.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
+			Namespace: action.MonitorNamespace,
+			ID:        action.ID,
+		})
+		require.NoError(t, err)
+		require.False(t, parked)
+		after, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
+
+	t.Run("missing", func(t *testing.T) {
+		parked, err := s.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
+			Namespace: "demo",
+			ID:        "missing-action",
+		})
+		require.ErrorIs(t, err, store.ErrNotFound)
+		require.False(t, parked)
+	})
 }
 
 func TestGitHubMutationCrossNamespaceLookupRequiresExplicitOptIn(t *testing.T) {
