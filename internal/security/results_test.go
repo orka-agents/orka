@@ -43,6 +43,39 @@ func TestParseThreatModelResultRequiresExactEnvelopeAndBinding(t *testing.T) {
 	}
 }
 
+func TestParseThreatModelResultAcceptsOneFencedDocument(t *testing.T) {
+	expected := AgentResultBinding{RepositoryScan: "vekil", ScanID: "scan_123", PolicyDigest: "sha256:policy"}
+	result := ThreatModelResultEnvelope{
+		SchemaVersion: AgentResultSchemaVersion, Kind: AgentResultKindThreatModel,
+		RepositoryScan: expected.RepositoryScan, ScanID: expected.ScanID, PolicyDigest: expected.PolicyDigest,
+		ThreatModel: "# Threat Model\n\nRun it:\n\n```sh\nmake test\n```\n\nTrusted boundaries.",
+	}
+	data := string(mustMarshalSecurityResult(t, result))
+	for name, fenced := range map[string]string{
+		"json label": "```json\n" + data + "\n```",
+		"no label":   "```\n" + data + "\n```",
+		"upper case": "\n```JSON \n" + data + "\n```\n",
+	} {
+		got, err := ParseThreatModelResult([]byte(fenced), expected)
+		if err != nil || got != result.ThreatModel {
+			t.Fatalf("%s: ParseThreatModelResult() = %q, %v, want the fenced document accepted", name, got, err)
+		}
+	}
+	for name, rejected := range map[string]string{
+		"prose before fence": "Here is the result:\n```json\n" + data + "\n```",
+		"prose after fence":  "```json\n" + data + "\n```\nDone.",
+		"other label":        "```yaml\n" + data + "\n```",
+		"two documents":      "```json\n" + data + "\n" + data + "\n```",
+		"unclosed fence":     "```json\n" + data,
+		"empty fence":        "```json\n```",
+		"prose in fence":     "```json\nResult: " + data + "\n```",
+	} {
+		if got, err := ParseThreatModelResult([]byte(rejected), expected); err == nil {
+			t.Fatalf("%s: ParseThreatModelResult() = %q, want it rejected", name, got)
+		}
+	}
+}
+
 func TestParseThreatModelResultRedactsCredentials(t *testing.T) {
 	expected := AgentResultBinding{RepositoryScan: "repo", ScanID: "scan_123", PolicyDigest: "sha256:policy"}
 	token := "ghp_" + strings.Repeat("a", 36)
