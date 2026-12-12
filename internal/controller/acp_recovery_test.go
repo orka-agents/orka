@@ -3728,10 +3728,7 @@ func newACPRecoveryFixtureWithBinding(t *testing.T, target store.PromptExecution
 				ControllerEpoch: oldFence.Epoch, RequestDigest: attempt.RequestDigest,
 			}},
 	}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	scheme := newTestScheme()
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	return &recoveryFixture{
 		ctx: ctx, cancel: cancel, db: db, epochCancel: epochCancel, epochDone: epochDone, fence: fence,
@@ -3775,6 +3772,127 @@ func TestRecoveredTerminalDeliveryStatusUsesTaskReceiptWithoutPublication(t *tes
 	}
 	if status.Outcome != corev1alpha1.TaskDeliveryOutcomeDeliveryConflict || status.Reason != task.Status.Delivery.Reason {
 		t.Fatalf("status = %#v", status)
+	}
+}
+
+func TestRecoveredTerminalDeliveryStatusFollowsTheAttemptWhenTheTaskReceiptIsStale(t *testing.T) {
+	t.Parallel()
+	storeValue, _, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "recovery-stale-receipt.db"))
+	defer closeStore()
+	dispatcher := &ACPDispatcher{Store: storeValue}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "stale-receipt", UID: types.UID("stale-receipt-uid")},
+		Status: corev1alpha1.TaskStatus{
+			Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt-stale-receipt"},
+			Delivery: &corev1alpha1.TaskDeliveryStatus{
+				State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
+			},
+		},
+	}
+	lost := &store.PromptAttempt{DeliveryState: store.PromptDeliveryConflict, TerminalReason: acpRecoveredWorkspaceLostMessage}
+	status, err := dispatcher.recoveredTerminalDeliveryStatus(context.Background(), task, lost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.PromptDeliveryState(status.State) != lost.DeliveryState || string(status.Outcome) != string(lost.DeliveryState) ||
+		status.Reason != acpRecoveredWorkspaceLostReason || status.Message != acpRecoveredWorkspaceLostMessage {
+		t.Fatalf("status = %#v, want the attempt's workspace-lost delivery conflict", status)
+	}
+	unexplained := &store.PromptAttempt{
+		ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryVerifiedExact,
+	}
+	err = dispatcher.patchRecoveredTerminalExecution(context.Background(), task, unexplained, 1)
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "recovered delivery does not match the authoritative terminal attempt") {
+		t.Fatalf("err = %v, want a stale receipt for an unexplained outcome rejected", err)
+	}
+}
+
+func TestACPDispatcherRecoversWorkspaceLostDeliveryConflictAndAllowsDeletion(t *testing.T) {
+	t.Parallel()
+	fixture := newACPRecoveryFixture(t, store.PromptExecutionSucceeded)
+	defer fixture.close(t)
+
+	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		expected store.PromptDeliveryState
+		next     store.PromptDeliveryState
+		op       string
+		reason   string
+	}{
+		{store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, "validate-workspace", ""},
+		{store.PromptDeliveryValidating, store.PromptDeliveryConflict, "controller-restart-workspace-lost", acpRecoveredWorkspaceLostMessage},
+	} {
+		attempt, err = fixture.controlStore.TransitionPromptAttemptDelivery(fixture.ctx, store.PromptAttemptDeliveryTransition{
+			ID: attempt.ID, Fence: fixture.fence, ExpectedVersion: attempt.Version,
+			ExpectedState: step.expected, NewState: step.next,
+			OperationID: step.op, OperationDigest: testControlDigestForDispatcher(step.op),
+			TerminalReason: step.reason, UpdatedAt: time.Now().UTC(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	key := types.NamespacedName{Namespace: "default", Name: "task"}
+	task := &corev1alpha1.Task{}
+	if err := fixture.kubeClient.Get(fixture.ctx, key, task); err != nil {
+		t.Fatal(err)
+	}
+	task.Finalizers = []string{labels.TaskFinalizer}
+	if err := fixture.kubeClient.Update(fixture.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	task.Status.Delivery = &corev1alpha1.TaskDeliveryStatus{
+		State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
+	}
+	if err := fixture.kubeClient.Status().Update(fixture.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fixture.controlStore.SaveResult(fixture.ctx, "default", "task", []byte("recovered result")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.dispatcher.recoverStaleAttempts(fixture.ctx); err != nil {
+		t.Fatalf("recoverStaleAttempts(): %v", err)
+	}
+	projector := &ACPOutboxProjector{
+		Client: fixture.kubeClient, Store: fixture.controlStore, Epochs: fixture.dispatcher.Epochs, WorkerID: "worker",
+	}
+	if err := projector.projectOnce(fixture.ctx); err != nil {
+		t.Fatalf("projectOnce(): %v", err)
+	}
+	if err := fixture.kubeClient.Get(fixture.ctx, key, task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Status.Phase != corev1alpha1.TaskPhaseFailed || task.Status.Delivery == nil ||
+		task.Status.Delivery.State != corev1alpha1.TaskDeliveryStateDeliveryConflict ||
+		task.Status.Delivery.Outcome != corev1alpha1.TaskDeliveryOutcomeDeliveryConflict ||
+		task.Status.Delivery.Reason != acpRecoveredWorkspaceLostReason {
+		t.Fatalf("recovered Task status = %#v, want Failed with DeliveryConflict", task.Status)
+	}
+
+	if err := fixture.kubeClient.Delete(fixture.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.kubeClient.Get(fixture.ctx, key, task); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := &TaskReconciler{
+		Client: fixture.kubeClient, APIReader: fixture.kubeClient, Scheme: fixture.kubeClient.Scheme(),
+		ResultStore: fixture.controlStore, DurableControlStore: fixture.controlStore,
+		ControllerEpochManager: fixture.dispatcher.Epochs,
+	}
+	if _, err := reconciler.handleDeletion(fixture.ctx, task); err != nil {
+		t.Fatalf("handleDeletion() after workspace-lost recovery: %v", err)
+	}
+	if err := fixture.kubeClient.Get(fixture.ctx, key, &corev1alpha1.Task{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("Task after handleDeletion() = %v, want NotFound", err)
+	}
+	if _, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, attempt.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("PromptAttempt after handleDeletion() = %v, want ErrNotFound", err)
 	}
 }
 
