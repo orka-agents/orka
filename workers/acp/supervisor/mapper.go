@@ -499,6 +499,13 @@ func acpAssistantMessageID(notification *acp.SessionNotification) string {
 	return envelope.MessageID
 }
 
+func terminalAssistantMessageID(provider string, notification *acp.SessionNotification) string {
+	if provider != providerKindCodex && provider != providerKindOpencode {
+		return ""
+	}
+	return acpAssistantMessageID(notification)
+}
+
 const (
 	canonicalACPToolCallIDPrefix = "tool-call-v1-sha256-"
 	canonicalACPToolCallIDDomain = "orka.acp.tool-call-id.v1\x00"

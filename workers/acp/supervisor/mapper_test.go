@@ -131,6 +131,44 @@ func TestACPAssistantMessageIDReadsOnlyAgentMessageChunks(t *testing.T) {
 	}
 }
 
+func TestTerminalResultKeepsOnlyTheLastNamedMessageForNamingProviders(t *testing.T) {
+	chunk := func(messageID, text string) *acp.SessionNotification {
+		raw, err := json.Marshal(map[string]any{
+			"sessionUpdate": "agent_message_chunk", "messageId": messageID,
+			"content": map[string]string{"type": "text", "text": text},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &acp.SessionNotification{Update: raw}
+	}
+	updates := []*acp.SessionNotification{
+		chunk("msg_1", "I'll explore the repository structure.\n\n"),
+		chunk("msg_2", "Let me verify key citations.\n\n"),
+		chunk("msg_3", `{"schemaVersion":1,`),
+		chunk("msg_3", `"kind":"result"}`),
+	}
+	const narrated = "I'll explore the repository structure.\n\nLet me verify key citations.\n\n" + `{"schemaVersion":1,"kind":"result"}`
+	for provider, want := range map[string]string{
+		providerKindCodex:    `{"schemaVersion":1,"kind":"result"}`,
+		providerKindOpencode: `{"schemaVersion":1,"kind":"result"}`,
+		providerKindClaude:   narrated,
+		providerKindCopilot:  narrated,
+	} {
+		var state promptState
+		for _, update := range updates {
+			_, text, _, err := mapACPUpdateWithOptions(update, acpUpdateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			state.appendAssistantText(text, acpAssistantMessagePhase(update), terminalAssistantMessageID(provider, update), 1<<20)
+		}
+		if got, overflow := state.terminalResultText(); got != want || overflow {
+			t.Fatalf("%s terminalResultText() = %q, %t, want %q", provider, got, overflow, want)
+		}
+	}
+}
+
 func TestMapACPUpdateDropsSessionNotices(t *testing.T) {
 	update, text, ok, err := mapACPUpdate(&acp.SessionNotification{Update: json.RawMessage(`{
 		"sessionUpdate":"notice",
