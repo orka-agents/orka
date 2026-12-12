@@ -1,0 +1,911 @@
+package security
+
+import (
+	"testing"
+)
+
+func TestClassifyVerificationExit(t *testing.T) {
+	t.Parallel()
+
+	intPtr := func(v int) *int { return &v }
+
+	cases := []struct {
+		name               string
+		input              VerificationExitInput
+		wantClass          string
+		wantAssertionProof bool
+		wantIdentity       string
+	}{
+		{
+			name: "go test json assertion failure counts as valid fail-before-pass",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./pkg/auth -run TestAuthBypass",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/app/pkg/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/app/pkg/auth\",\"Test\":\"TestAuthBypass\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/app/pkg/auth::TestAuthBypass",
+		},
+		{
+			name: "go test json build failure is not assertion failure",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(2),
+				Stdout:   "{\"Action\":\"build-output\",\"Package\":\"example.com/app/pkg/auth\",\"Output\":\"undefined: foo\\n\"}\n{\"Action\":\"build-fail\",\"Package\":\"example.com/app/pkg/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json missing dependencies classified as missing_dependencies",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"build-output\",\"Package\":\"example.com/app\",\"Output\":\"go: module lookup disabled by GOPROXY=off\\n\"}\n{\"Action\":\"build-fail\",\"Package\":\"example.com/app\"}\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json zero tests on base is not valid fail-before-pass or pass",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./pkg/auth -run TestNewFix",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"output\",\"Package\":\"example.com/app/pkg/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/pkg/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test multi-package with one unmatched package passes when another package executes test",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./... -run TestAuthBypass",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"output\",\"Package\":\"example.com/app/other\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/other\"}\n{\"Action\":\"run\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestAuthBypass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/app/auth::TestAuthBypass",
+		},
+		{
+			name: "go test all-skipped run rejected as zero_tests",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestSkipped\"}\n{\"Action\":\"skip\",\"Package\":\"example.com/app/auth\",\"Test\":\"TestSkipped\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test plain output with no tests to run rejected as zero_tests",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test ./pkg/auth -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "testing: warning: no tests to run\nPASS\nok  \texample.com/app/pkg/auth\t0.002s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json with failed test followed by SIGKILL 137 is oom_killed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(137),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/app\",\"Test\":\"TestFlaky\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/app\",\"Test\":\"TestFlaky\"}\n",
+			},
+			wantClass:          VerificationFailureClassOOMKilled,
+			wantAssertionProof: false,
+		},
+		{
+			name: "passing go test logging missing module text still passes",
+			input: VerificationExitInput{
+				Harness:   PoCHarnessGoTest,
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"output\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\",\"Output\":\"cannot find module foo\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/app\",\"Test\":\"TestErrMsg\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/app::TestErrMsg",
+		},
+		{
+			name: "go test exit code 2 without json is build_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(2),
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 5 is zero_tests",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_new.py",
+				ExitCode: intPtr(5),
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 2 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_broken.py",
+				ExitCode: intPtr(2),
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest exit code 1 is assertion_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_vuln.py",
+				ExitCode: intPtr(1),
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+		},
+		{
+			name: "exit 125 is unavailable",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(125),
+			},
+			wantClass:          VerificationFailureClassUnavailable,
+			wantAssertionProof: false,
+		},
+		{
+			name: "exit 127 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...",
+				ExitCode: intPtr(127),
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "OOMKilled termination reason is oom_killed",
+			input: VerificationExitInput{
+				Command:           "go test ./...",
+				ExitCode:          intPtr(137),
+				TerminationReason: "OOMKilled",
+			},
+			wantClass:          VerificationFailureClassOOMKilled,
+			wantAssertionProof: false,
+		},
+		{
+			name: "timeout message is timeout",
+			input: VerificationExitInput{
+				Command:     "go test ./...",
+				TaskMessage: "job failed: DeadlineExceeded",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest tests/test_vuln.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "collected 1 item\ntests/test_vuln.py s [100%]\n============================== 1 skipped in 0.01s ==============================\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test verbose all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "GOPROXY=off go test -v ./pkg/auth",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "=== RUN   TestOnlySkipped\n--- SKIP: TestOnlySkipped (0.00s)\nPASS\nok\tgithub.com/example/repo/pkg/auth\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "env-prefixed go test json zero tests rejected",
+			input: VerificationExitInput{
+				Command:   "GOPROXY=off CGO_ENABLED=1 go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest quiet all-skipped output rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_vuln.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound shell command emitting go test json zero tests rejected",
+			input: VerificationExitInput{
+				Command:   "cd services/api && go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json with failed test followed by runner timeout panic is timeout",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"panic: test timed out after 1s\\n\"}\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "unrelated json action log does not trigger go test zero_tests",
+			input: VerificationExitInput{
+				Command:   "./verify.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"action\":\"verified\",\"status\":\"ok\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json package failure without tests in second package is build_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/b\"}\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json piped through tee exiting 0 with failed test does not pass",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestFail\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json package failure after passing test piped through tee does not pass",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestPass\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion quoting panic test timed out stays assertion_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json ./pkg/auth -run TestTimeoutMessage",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\",\"Output\":\"    auth_test.go:18: expected panic: test timed out in logs\\n\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestTimeoutMessage\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/p::TestTimeoutMessage",
+		},
+		{
+			name: "go test json test-attributed runner timeout panic is timeout",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestHang\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestHang\",\"Output\":\"panic: test timed out after 1s\\n\"}\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "plain go test compile failure exiting 1 is build_failed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "# example.com/app/pkg/auth [example.com/app/pkg/auth.test]\npkg/auth/auth_test.go:12:2: undefined: missingSymbol\nFAIL\texample.com/app/pkg/auth [build failed]\nFAIL\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "plain go test timeout panic exiting 1 is timeout not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -timeout 1s ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "panic: test timed out after 1s\ngoroutine 1 [running]:\n",
+			},
+			wantClass:          VerificationFailureClassTimeout,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest fixture setup error exiting 1 is setup_failed not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessPytest,
+				Command:  "pytest -q tests/test_fixture.py",
+				ExitCode: intPtr(1),
+				Stdout:   "E\n1 error in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "sh -c wrapped go test json zero tests is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "sh -c 'go test -json ./... -run TestAbsent'",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound passing go test json before failing pytest preserves valid baseline assertion proof",
+			input: VerificationExitInput{
+				Command:  "pytest -q tests/test_smoke.py && go test -json ./... && pytest -q tests/test_poc.py",
+				ExitCode: intPtr(1),
+				Stdout:   "1 passed in 0.01s\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+		},
+		{
+			name: "go test json passing smoke followed by plain go test failure piped through tee is rejected",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke; go test ./auth | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n--- FAIL: TestAuth (0.00s)\nFAIL\nFAIL\texample.com/auth\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "absolute pytest binary path all-skipped is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "/opt/venv/bin/pytest -q tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go -C dir test -json zero tests is rejected as zero_tests",
+			input: VerificationExitInput{
+				Command:   "go -C services/api test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "plain go test verbose failure piped through tee is rejected",
+			input: VerificationExitInput{
+				Command:   "go test -v ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "=== RUN   TestBad\n--- FAIL: TestBad (0.00s)\nFAIL\nFAIL\texample.com/p\t0.002s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest deselected zero tests piped through tee is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q -k Missing | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 deselected in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest no tests ran piped through tee is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/empty.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "no tests ran in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "mixed go test and pytest compound command rejects zero_tests",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... -run TestAbsent && pytest -q tests/test_skipped.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\ns [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "custom script logging json overlapping go action does not trigger go zero_tests",
+			input: VerificationExitInput{
+				Command:   "./verify.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"action\":\"start\",\"package\":\"release\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest wrapped with tee exiting 0 on failed summary is rejected",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "F [100%]\n1 failed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest wrapped with or true exiting 0 on error summary is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py || true",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "E\n1 error in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest xfailed-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "x [100%]\n1 xfailed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest terminal skipped summary overrides earlier stdout log line",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 passed in 0.01s\ns [100%]\n1 skipped in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest chained failing suite before passing suite is rejected",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_bad.py; pytest -q tests/test_good.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "F [100%]\n1 failed in 0.01s\n. [100%]\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound shell command invoking python -m pytest all-skipped is zero_tests",
+			input: VerificationExitInput{
+				Command:   "cd services/api && python -m pytest -q tests/test_checks.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n1 skipped in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json truncated stream behind tee is rejected as setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOne\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestTwo\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion failure followed by plain build failure is build_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./p; go test ./other",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\nFAIL\texample.com/other [build failed]\n",
+			},
+			wantClass:          VerificationFailureClassBuildFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "sh -euc wrapper recognizes go test zero_tests",
+			input: VerificationExitInput{
+				Command:   "sh -euc 'go test -json ./... -run TestAbsent'",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "quoted env assignment before go test preserves harness detection",
+			input: VerificationExitInput{
+				Command:   "GOFLAGS='-mod=vendor -count=1' go test -json ./... -run TestAbsent",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound pytest failure followed by go missing go.mod is missing_dependencies",
+			input: VerificationExitInput{
+				Command:  "pytest -q tests/test_security.py; go test ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "F [100%]\n1 failed in 0.02s\ngo: go.mod file not found in current directory or any parent directory\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json failed test followed by unfinished test or truncated marker is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestBug\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestLater\"}\n[truncated]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest ModuleNotFoundError inside test body is missing_dependencies not assertion proof",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessPytest,
+				Command:  "pytest tests/test_security.py",
+				ExitCode: intPtr(1),
+				Stdout:   "F [100%]\nE       ModuleNotFoundError: No module named 'cryptography'\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "truncated pytest output exiting 0 is rejected as setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_poc.py | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n[truncated]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json package B TestMain failure is not masked by package A failing test",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n{\"Action\":\"start\",\"Package\":\"example.com/b\"}\n{\"Action\":\"run\",\"Package\":\"example.com/b\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/b\",\"Test\":\"TestOK\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/b\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest ANSI colored skipped-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest --color=yes tests/test_poc.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "s [100%]\n\x1b[33m======================== 1 skipped in 0.01s ========================\x1b[0m\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json assertion logging cannot find module keeps assertion_failed proof",
+			input: VerificationExitInput{
+				Command:  "go test -json ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\",\"Output\":\"expected cannot find module, got nil\\n\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\",\"Test\":\"TestErrMsg\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassAssertionFailed,
+			wantAssertionProof: true,
+			wantIdentity:       "example.com/p::TestErrMsg",
+		},
+		{
+			name: "pytest chained zero-tests suite before passing smoke suite is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_regression.py; pytest -q tests/test_smoke.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "no tests ran in 0.01s\n. [100%]\n1 passed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json passing smoke followed by plain no tests to run is zero_tests",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke && go test ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\ntesting: warning: no tests to run\nok  \texample.com/auth\t0.001s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test GOTOOLCHAIN=local version incompatibility exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Harness:  PoCHarnessGoTest,
+				Command:  "go test -json -mod=vendor ./...",
+				ExitCode: intPtr(1),
+				Stdout:   "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test GOTOOLCHAIN=local piped through tee exiting 0 is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound go test GOTOOLCHAIN=local error followed by failing pytest is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./...; pytest -q tests/test_poc.py",
+				ExitCode: intPtr(1),
+				Stdout:   "go: go.mod requires go >= 1.26.0 (running go 1.25.0; GOTOOLCHAIN=local)\nF [100%]\n1 failed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "chained go test json smoke passing then regression zero tests is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./smoke && go test -json ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/auth\"}\n{\"Action\":\"output\",\"Package\":\"example.com/auth\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/auth\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "chained plain go test smoke passing then regression zero tests is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test ./smoke && go test ./auth -run TestRegression",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "ok  \texample.com/smoke\t0.010s\ntesting: warning: no tests to run\nok  \texample.com/auth\t0.001s [no tests to run]\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "single go test json invocation with one unmatched package and one passing package still passes",
+			input: VerificationExitInput{
+				Command:   "go test -json ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"run\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\",\"Test\":\"TestSmoke\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/smoke\"}\n{\"Action\":\"start\",\"Package\":\"example.com/empty\"}\n{\"Action\":\"output\",\"Package\":\"example.com/empty\",\"Output\":\"?   \\texample.com/empty\\t[no test files]\\n\"}\n{\"Action\":\"skip\",\"Package\":\"example.com/empty\"}\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+			wantIdentity:       "example.com/smoke::TestSmoke",
+		},
+		{
+			name: "single plain go test invocation with one unmatched package and one passing package still passes",
+			input: VerificationExitInput{
+				Command:   "go test ./...",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "?   \texample.com/empty\t[no test files]\nok  \texample.com/smoke\t0.010s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "plain go test passing output followed by failing helper exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test ./... && false",
+				ExitCode: intPtr(1),
+				Stdout:   "ok  \texample.com/smoke\t0.010s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test missing go.mod piped through tee exiting 0 is missing_dependencies",
+			input: VerificationExitInput{
+				Command:   "go test ./... | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "go: go.mod file not found in current directory or any parent directory; see 'go help modules'\n",
+			},
+			wantClass:          VerificationFailureClassMissingDeps,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest bad option piped through tee exiting 0 without summary is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest --badoption | tee test.log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "ERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "subshell grouped go test json zero tests exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "(go test -json ./... -run TestAbsent)",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"output\",\"Package\":\"example.com/p\",\"Output\":\"testing: warning: no tests to run\\n\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "compound passing go test json and pytest bad option piped through tee is setup_failed",
+			input: VerificationExitInput{
+				Command:   "go test -json ./... && pytest --badoption | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "{\"Action\":\"start\",\"Package\":\"example.com/p\"}\n{\"Action\":\"run\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/p\"}\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest warning-only summary exiting 0 is zero_tests",
+			input: VerificationExitInput{
+				Command:   "pytest -q | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "1 warning in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassZeroTests,
+			wantAssertionProof: false,
+		},
+		{
+			name: "passing pytest printing expected ModuleNotFoundError in stdout still passes",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_errors.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "expected ModuleNotFoundError: No module named 'optional_dep'\n.\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest passing summary followed by failing trailing command exiting 1 is setup_failed",
+			input: VerificationExitInput{
+				Command:  "pytest tests/test_ok.py && false",
+				ExitCode: intPtr(1),
+				Stdout:   ". [100%]\n1 passed in 0.01s\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "pytest test log line with skipped text does not poison passing summary",
+			input: VerificationExitInput{
+				Command:   "pytest -q -s tests/test_ok.py",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "Loaded 1 skipped in 0.01s\n.\n1 passed in 0.02s\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "chained pytest invocations exiting 0 with second usage error piped through tee is setup_failed",
+			input: VerificationExitInput{
+				Command:   "pytest -q tests/test_smoke.py; pytest --badoption | tee log",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    ". [100%]\n1 passed in 0.01s\nERROR: usage: pytest [options] [file_or_dir]\npytest: error: unrecognized arguments: --badoption\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "go test json repeated package execution where second fails in TestMain is setup_failed",
+			input: VerificationExitInput{
+				Command:  "go test -json ./pkg/a; go test -json ./pkg/a",
+				ExitCode: intPtr(1),
+				Stdout:   "{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\",\"Test\":\"TestBug\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n{\"Action\":\"start\",\"Package\":\"example.com/a\"}\n{\"Action\":\"run\",\"Package\":\"example.com/a\",\"Test\":\"TestOK\"}\n{\"Action\":\"pass\",\"Package\":\"example.com/a\",\"Test\":\"TestOK\"}\n{\"Action\":\"fail\",\"Package\":\"example.com/a\"}\n",
+			},
+			wantClass:          VerificationFailureClassSetupFailed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "non-terminal [truncated] line inside complete test output does not fail passing command",
+			input: VerificationExitInput{
+				Command:   "custom-check.sh",
+				Succeeded: true,
+				ExitCode:  intPtr(0),
+				Stdout:    "banner\n[truncated]\nall assertions passed\n",
+			},
+			wantClass:          VerificationFailureClassPassed,
+			wantAssertionProof: false,
+		},
+		{
+			name: "unknown nonzero exit code 42 does not claim assertion proof",
+			input: VerificationExitInput{
+				Command:  "custom-check.sh",
+				ExitCode: intPtr(42),
+			},
+			wantClass:          VerificationFailureClassUnknownNonZero,
+			wantAssertionProof: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ClassifyVerificationExit(tc.input)
+			if got.Classification != tc.wantClass {
+				t.Fatalf("Classification = %q, want %q (msg=%q)", got.Classification, tc.wantClass, got.Message)
+			}
+			if got.ValidAssertionProof != tc.wantAssertionProof {
+				t.Fatalf("ValidAssertionProof = %v, want %v", got.ValidAssertionProof, tc.wantAssertionProof)
+			}
+			if tc.wantIdentity != "" && got.TestIdentity != tc.wantIdentity {
+				t.Fatalf("TestIdentity = %q, want %q", got.TestIdentity, tc.wantIdentity)
+			}
+		})
+	}
+}

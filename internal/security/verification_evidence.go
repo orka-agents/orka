@@ -1,0 +1,1372 @@
+package security
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+const (
+	VerificationFailureClassPassed          = "passed"
+	VerificationFailureClassAssertionFailed = "assertion_failed"
+	VerificationFailureClassBuildFailed     = "build_failed"
+	VerificationFailureClassMissingDeps     = "missing_dependencies"
+	VerificationFailureClassZeroTests       = "zero_tests"
+	VerificationFailureClassTimeout         = "timeout"
+	VerificationFailureClassOOMKilled       = "oom_killed"
+	VerificationFailureClassUnavailable     = "unavailable"
+	VerificationFailureClassSetupFailed     = "setup_failed"
+	VerificationFailureClassCancelled       = "cancelled"
+	VerificationFailureClassInfraFailed     = "infra_failed"
+	VerificationFailureClassUnknownNonZero  = "unknown_nonzero"
+	VerificationBackendConfinedK8sJob       = "confined_k8s_job"
+	VerificationBackendEnvtestK8sJob        = "envtest_k8s_job"
+	VerificationBackendDisposableRemote     = "disposable_remote_vm"
+	maxVerificationPhaseMessageBytes        = 512
+	maxVerificationTestIdentityBytes        = 256
+	verificationUnavailableExitCode         = 125
+	verificationShellCommandNotExecutable   = 126
+	verificationShellCommandNotFound        = 127
+	verificationExitCodeSignalThreshold     = 128
+	verificationExitCodeSIGKILL             = 137
+	verificationExitCodeSIGTERM             = 143
+	verificationPytestUsageErrorExitCode    = 4
+	verificationPytestNoTestsExitCode       = 5
+	verificationPytestInterruptedExitCode   = 2
+	verificationPytestInternalErrorExitCode = 3
+	verificationGoTestBuildFailureExitCode  = 2
+	verificationGoTestBuildFailAction       = "build-fail"
+	verificationGoTestBuildOutputAction     = "build-output"
+	verificationPytestSkippedLabel          = "skipped"
+	verificationPytestErrorLabel            = "error"
+)
+
+type VerificationPhaseEvidence struct {
+	Phase               string `json:"phase"`
+	TaskName            string `json:"taskName,omitempty"`
+	CommitSHA           string `json:"commitSha,omitempty"`
+	SubPath             string `json:"subPath,omitempty"`
+	Backend             string `json:"backend,omitempty"`
+	Profile             string `json:"profile,omitempty"`
+	Image               string `json:"image,omitempty"`
+	DependencyDigest    string `json:"dependencyDigest,omitempty"`
+	Platform            string `json:"platform,omitempty"`
+	TestIdentity        string `json:"testIdentity,omitempty"`
+	Command             string `json:"command,omitempty"`
+	ExitCode            *int   `json:"exitCode,omitempty"`
+	TerminationReason   string `json:"terminationReason,omitempty"`
+	Classification      string `json:"classification"`
+	TestsExecuted       *int   `json:"testsExecuted,omitempty"`
+	TestsFailed         *int   `json:"testsFailed,omitempty"`
+	ValidAssertionProof bool   `json:"validAssertionProof,omitempty"`
+	Message             string `json:"message,omitempty"`
+}
+
+type VerificationExitInput struct {
+	Harness           string
+	Command           string
+	Succeeded         bool
+	Cancelled         bool
+	ExitCode          *int
+	TerminationReason string
+	TaskMessage       string
+	Stdout            string
+}
+
+type VerificationExitAssessment struct {
+	Classification      string
+	ValidAssertionProof bool
+	TestsExecuted       *int
+	TestsFailed         *int
+	TestIdentity        string
+	Message             string
+}
+
+func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAssessment {
+	if env, matched := classifyVerificationEnvironmentFailure(input); matched {
+		return env
+	}
+	if !input.Succeeded {
+		if input.ExitCode == nil {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassInfraFailed,
+				Message:        "verification task failed without a recorded container exit code",
+			}
+		}
+		if term, matched := classifyTerminalExitCode(*input.ExitCode); matched {
+			return term
+		}
+	}
+	harnesses := resolveVerificationHarnesses(input)
+	if hasTruncatedVerificationLogMarker(input.Stdout) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "verification log output was truncated before classification completed",
+		}
+	}
+	if !input.Succeeded && (looksLikeMissingDependencies(input.TaskMessage) || looksLikeUnattributedMissingDependencies(input.Stdout)) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "verification could not run because dependencies are missing in the offline environment",
+		}
+	}
+	if strings.TrimSpace(input.Stdout) != "" {
+		if len(harnesses) == 1 {
+			if parsed, ok := classifyVerificationHarnessOutput(harnesses[0], input); ok {
+				return parsed
+			}
+		} else if len(harnesses) > 1 {
+			if assessment, ok := classifyCompoundVerificationHarnesses(harnesses, input); ok {
+				return assessment
+			}
+		}
+	}
+	harness := ""
+	if len(harnesses) == 1 {
+		harness = harnesses[0]
+	} else if len(harnesses) > 1 && !input.Succeeded {
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassSetupFailed,
+			ValidAssertionProof: false,
+			Message:             "compound verification command exited non-zero without recording a failing test assertion",
+		}
+	}
+	if len(harnesses) == 1 && input.Succeeded {
+		if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "pytest succeeded without producing a recognized test summary",
+			}
+		}
+		if harness == PoCHarnessGoTest && strings.TrimSpace(input.Stdout) != "" {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassSetupFailed,
+				Message:        "go test succeeded without producing recognized passing test output",
+			}
+		}
+	}
+	if input.Succeeded {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassPassed,
+			Message:        "verification command succeeded",
+		}
+	}
+	return classifyNonZeroVerificationExit(harness, *input.ExitCode)
+}
+
+func classifyCompoundVerificationHarnesses(harnesses []string, input VerificationExitInput) (VerificationExitAssessment, bool) {
+	var passedAssessment *VerificationExitAssessment
+	var assertionAssessment *VerificationExitAssessment
+	var nonPassedAssessment *VerificationExitAssessment
+	unrecognizedHarness := false
+	for _, harness := range harnesses {
+		subInput := input
+		if !input.Succeeded {
+			subInput.Succeeded = true
+		}
+		parsed, ok := classifyVerificationHarnessOutput(harness, subInput)
+		if !ok {
+			unrecognizedHarness = true
+			continue
+		}
+		if parsed.Classification == VerificationFailureClassPassed {
+			copied := parsed
+			passedAssessment = &copied
+			continue
+		}
+		if !input.Succeeded && parsed.Classification == VerificationFailureClassAssertionFailed {
+			copied := parsed
+			copied.ValidAssertionProof = input.ExitCode != nil && *input.ExitCode == 1
+			if assertionAssessment == nil || (copied.ValidAssertionProof && !assertionAssessment.ValidAssertionProof) {
+				assertionAssessment = &copied
+			}
+			continue
+		}
+		if nonPassedAssessment == nil {
+			copied := parsed
+			nonPassedAssessment = &copied
+		}
+	}
+	if !input.Succeeded {
+		if nonPassedAssessment != nil {
+			return *nonPassedAssessment, true
+		}
+		if assertionAssessment != nil {
+			return *assertionAssessment, true
+		}
+		return VerificationExitAssessment{}, false
+	}
+	if nonPassedAssessment != nil {
+		return *nonPassedAssessment, true
+	}
+	if unrecognizedHarness {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "compound verification command succeeded without recognized output from every detected test harness",
+		}, true
+	}
+	if passedAssessment != nil {
+		return *passedAssessment, true
+	}
+	return VerificationExitAssessment{}, false
+}
+
+func classifyTerminalExitCode(code int) (VerificationExitAssessment, bool) {
+	switch {
+	case code == verificationUnavailableExitCode:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassUnavailable,
+			Message:        "verification runtime reported environment unavailable (exit 125)",
+		}, true
+	case code == verificationShellCommandNotExecutable || code == verificationShellCommandNotFound:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "verification command could not be started or found in the container",
+		}, true
+	case code == verificationExitCodeSIGKILL:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassOOMKilled,
+			Message:        "verification container was killed with SIGKILL (exit 137)",
+		}, true
+	case code == verificationExitCodeSIGTERM:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			Message:        "verification container was terminated with SIGTERM (exit 143)",
+		}, true
+	case code >= verificationExitCodeSignalThreshold:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassInfraFailed,
+			Message:        "verification container exited due to a signal",
+		}, true
+	case code == 0:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassInfraFailed,
+			Message:        "verification task failed despite container exit code 0",
+		}, true
+	default:
+		return VerificationExitAssessment{}, false
+	}
+}
+
+func classifyVerificationEnvironmentFailure(input VerificationExitInput) (VerificationExitAssessment, bool) {
+	if input.Cancelled {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassCancelled,
+			Message:        "verification task was cancelled",
+		}, true
+	}
+	if strings.EqualFold(strings.TrimSpace(input.TerminationReason), "OOMKilled") ||
+		strings.Contains(input.TaskMessage, "OOMKilled") {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassOOMKilled,
+			Message:        "verification container was OOMKilled",
+		}, true
+	}
+	msgLower := strings.ToLower(strings.TrimSpace(input.TaskMessage))
+	if strings.Contains(msgLower, "deadlineexceeded") || strings.Contains(msgLower, "timed out") || strings.Contains(msgLower, "timeout") {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			Message:        "verification task timed out",
+		}, true
+	}
+	if strings.Contains(msgLower, "reason=starterror") ||
+		strings.Contains(msgLower, "reason=containercannotrun") ||
+		strings.Contains(msgLower, "evicted") ||
+		strings.Contains(msgLower, "confinement failed") {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassInfraFailed,
+			Message:        truncateUTF8(singleLine(input.TaskMessage), maxVerificationPhaseMessageBytes),
+		}, true
+	}
+	return VerificationExitAssessment{}, false
+}
+
+func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
+	if term, matched := classifyTerminalExitCode(code); matched {
+		return term
+	}
+
+	switch harness {
+	case PoCHarnessPytest:
+		return classifyPytestExitCode(code)
+	case PoCHarnessGoTest:
+		if code == verificationGoTestBuildFailureExitCode {
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassBuildFailed,
+				Message:        "go test exited with code 2 (build, vet, or setup failure)",
+			}
+		}
+		if code == 1 {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassAssertionFailed,
+				ValidAssertionProof: true,
+				Message:             "go test exited with code 1 (test assertion failure)",
+			}
+		}
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "go test exited with non-assertion status",
+		}
+	default:
+		if code == 1 {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassAssertionFailed,
+				ValidAssertionProof: true,
+				Message:             "verification command exited with code 1",
+			}
+		}
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassUnknownNonZero,
+			ValidAssertionProof: false,
+			Message:             "verification command exited with non-zero status outside standard assertion failure",
+		}
+	}
+}
+
+func classifyPytestExitCode(code int) VerificationExitAssessment {
+	switch code {
+	case 1:
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: true,
+			Message:             "pytest exited with code 1 (test assertion failure)",
+		}
+	case verificationPytestNoTestsExitCode:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			Message:        "pytest collected zero matching tests (exit 5)",
+		}
+	case verificationPytestInterruptedExitCode, verificationPytestInternalErrorExitCode, verificationPytestUsageErrorExitCode:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "pytest failed before test assertions ran (collection/usage/internal error)",
+		}
+	default:
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "pytest exited with non-assertion error code",
+		}
+	}
+}
+
+type goTestJSONEvent struct {
+	Action     string `json:"Action"`
+	Package    string `json:"Package"`
+	ImportPath string `json:"ImportPath"`
+	Test       string `json:"Test"`
+	Output     string `json:"Output"`
+}
+
+func isRecognizedGoTestJSONEvent(ev goTestJSONEvent) bool {
+	switch ev.Action {
+	case "start", "run", "pause", "cont", "pass", "bench", "fail", "output", "skip":
+		return ev.Package != "" || ev.Test != ""
+	case verificationGoTestBuildOutputAction, verificationGoTestBuildFailAction:
+		return ev.ImportPath != "" || ev.Package != "" || ev.Output != ""
+	default:
+		return false
+	}
+}
+
+type goTestJSONSummary struct {
+	parsedEvents    int
+	testsRun        int
+	testsPassed     int
+	testsFailed     int
+	pkgTestsRun     map[string]int
+	pkgTestsFailed  map[string]int
+	activePackages  map[string]int
+	activeTests     map[string]int
+	packageFailed   bool
+	pkgFailedNoTest bool
+	buildFailed     bool
+	missingDeps     bool
+	timedOut        bool
+	truncated       bool
+	firstFailedTest string
+	firstPassedTest string
+	firstRunTest    string
+}
+
+func parseGoTestJSONSummary(stdout string) goTestJSONSummary {
+	summary := goTestJSONSummary{
+		pkgTestsRun:    map[string]int{},
+		pkgTestsFailed: map[string]int{},
+		activePackages: map[string]int{},
+		activeTests:    map[string]int{},
+		truncated:      hasTruncatedVerificationLogMarker(stdout),
+	}
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+			if looksLikeMissingDependencies(trimmed) {
+				summary.missingDeps = true
+			}
+			if isGoTestRunnerTimeoutLine(trimmed) {
+				summary.timedOut = true
+			}
+			continue
+		}
+		var ev goTestJSONEvent
+		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || !isRecognizedGoTestJSONEvent(ev) {
+			continue
+		}
+		summary.parsedEvents++
+		if (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") && looksLikeMissingDependencies(ev.Output) {
+			summary.missingDeps = true
+		}
+		if isGoTestRunnerTimeoutLine(ev.Output) {
+			summary.timedOut = true
+		}
+		recordGoTestJSONEvent(&summary, ev)
+	}
+	return summary
+}
+
+func isGoTestRunnerTimeoutLine(line string) bool {
+	return strings.HasPrefix(line, "panic: test timed out")
+}
+
+func recordGoTestJSONEvent(summary *goTestJSONSummary, ev goTestJSONEvent) {
+	switch ev.Action {
+	case verificationGoTestBuildFailAction:
+		summary.buildFailed = true
+	case "start":
+		if ev.Package != "" {
+			summary.activePackages[ev.Package]++
+		}
+	case "run":
+		if ev.Test != "" {
+			summary.testsRun++
+			summary.pkgTestsRun[ev.Package]++
+			summary.activeTests[goTestKey(ev.Package, ev.Test)]++
+			if summary.firstRunTest == "" {
+				summary.firstRunTest = formatGoTestIdentity(ev.Package, ev.Test)
+			}
+		}
+	case "pass":
+		if ev.Test != "" {
+			summary.testsPassed++
+			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
+			if summary.firstPassedTest == "" {
+				summary.firstPassedTest = formatGoTestIdentity(ev.Package, ev.Test)
+			}
+		} else if ev.Package != "" {
+			decrementActiveCount(summary.activePackages, ev.Package)
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
+		}
+	case "skip":
+		if ev.Test != "" {
+			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
+		} else if ev.Package != "" {
+			decrementActiveCount(summary.activePackages, ev.Package)
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
+		}
+	case "fail":
+		if ev.Test != "" {
+			summary.testsFailed++
+			summary.pkgTestsFailed[ev.Package]++
+			decrementActiveCount(summary.activeTests, goTestKey(ev.Package, ev.Test))
+			if summary.firstFailedTest == "" {
+				summary.firstFailedTest = formatGoTestIdentity(ev.Package, ev.Test)
+			}
+		} else {
+			summary.packageFailed = true
+			if ev.Package != "" {
+				decrementActiveCount(summary.activePackages, ev.Package)
+			}
+			if summary.pkgTestsRun[ev.Package] == 0 {
+				summary.buildFailed = true
+			} else if summary.pkgTestsFailed[ev.Package] == 0 {
+				summary.pkgFailedNoTest = true
+			}
+			delete(summary.pkgTestsRun, ev.Package)
+			delete(summary.pkgTestsFailed, ev.Package)
+		}
+	}
+}
+
+func goTestKey(pkg, testName string) string {
+	return pkg + "\x00" + testName
+}
+
+func decrementActiveCount(counts map[string]int, key string) {
+	if counts[key] > 1 {
+		counts[key]--
+		return
+	}
+	delete(counts, key)
+}
+
+func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+	summary := parseGoTestJSONSummary(stdout)
+	if summary.parsedEvents == 0 {
+		return VerificationExitAssessment{}, false
+	}
+
+	runCount := summary.testsRun
+	failCount := summary.testsFailed
+	identity := summary.firstFailedTest
+	if identity == "" {
+		identity = summary.firstPassedTest
+	}
+	if identity == "" {
+		identity = summary.firstRunTest
+	}
+
+	if summary.missingDeps {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test could not resolve dependencies in the offline environment",
+		}, true
+	}
+	if summary.timedOut {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test timed out before completing test execution",
+		}, true
+	}
+	if summary.buildFailed {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test failed during build or setup before test assertions ran",
+		}, true
+	}
+	if summary.truncated || len(summary.activeTests) > 0 || len(summary.activePackages) > 0 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test JSON stream was truncated or ended with incomplete test or package execution",
+		}, true
+	}
+	if summary.pkgFailedNoTest {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test recorded a package-level failure without a failing test assertion in that package",
+		}, true
+	}
+	if summary.testsFailed > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == 1
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: validProof,
+			TestsExecuted:       &runCount,
+			TestsFailed:         &failCount,
+			TestIdentity:        identity,
+			Message:             "go test recorded failing test assertions",
+		}, true
+	}
+	if summary.testsRun == 0 || (succeeded && !summary.packageFailed && summary.testsPassed == 0) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test executed zero passing tests",
+		}, true
+	}
+	if succeeded && !summary.packageFailed && countGoTestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
+		}, true
+	}
+	if summary.packageFailed {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test recorded a package-level failure without a failing test assertion",
+		}, true
+	}
+	if succeeded {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassPassed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test assertions passed",
+		}, true
+	}
+	if exitCode != nil && *exitCode == verificationGoTestBuildFailureExitCode {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			TestsExecuted:  &runCount,
+			TestsFailed:    &failCount,
+			TestIdentity:   identity,
+			Message:        "go test exited with code 2 without failing test assertions",
+		}, true
+	}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassSetupFailed,
+		TestsExecuted:  &runCount,
+		TestsFailed:    &failCount,
+		TestIdentity:   identity,
+		Message:        "go test failed without recording a failing test assertion",
+	}, true
+}
+
+type plainGoTestScanState struct {
+	sawNoTests     bool
+	sawExecutedPkg bool
+	sawVerbosePass bool
+	sawVerboseSkip bool
+	sawFail        bool
+	sawBuildFail   bool
+	sawSetupFail   bool
+	sawMissingDeps bool
+	sawTimeout     bool
+}
+
+func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
+	var s plainGoTestScanState
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "{") {
+			continue
+		}
+		if isGoTestRunnerTimeoutLine(line) {
+			s.sawTimeout = true
+		}
+		if !succeeded && looksLikeMissingDependencies(trimmed) {
+			s.sawMissingDeps = true
+		} else if succeeded && isPlainGoRunnerMissingDepLine(trimmed) {
+			s.sawMissingDeps = true
+		}
+		if isGoToolchainCompatibilityLine(trimmed) {
+			s.sawSetupFail = true
+		}
+		if strings.HasPrefix(trimmed, "FAIL\t") || strings.HasPrefix(trimmed, "FAIL ") {
+			if strings.Contains(trimmed, "[build failed]") || strings.Contains(trimmed, "[setup failed]") {
+				s.sawBuildFail = true
+			} else {
+				s.sawFail = true
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- FAIL:") || trimmed == "FAIL" {
+			s.sawFail = true
+			continue
+		}
+		if strings.Contains(trimmed, "[no tests to run]") || strings.Contains(trimmed, "[no test files]") || strings.Contains(trimmed, "testing: warning: no tests to run") {
+			s.sawNoTests = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- PASS:") {
+			s.sawVerbosePass = true
+			s.sawExecutedPkg = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- SKIP:") {
+			s.sawVerboseSkip = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "ok ") {
+			s.sawExecutedPkg = true
+		}
+	}
+	return s
+}
+
+func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (VerificationExitAssessment, bool) {
+	s := scanPlainGoTestOutput(stdout, succeeded)
+	if s.sawTimeout {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassTimeout,
+			Message:        "go test timed out before completing test execution",
+		}, true
+	}
+	if s.sawMissingDeps {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			Message:        "go test could not resolve dependencies in the offline environment",
+		}, true
+	}
+	if s.sawBuildFail {
+		msg := "go test failed during build or setup before test assertions ran"
+		if succeeded {
+			msg = "go test reported build or setup failure despite a zero exit status"
+		}
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassBuildFailed,
+			Message:        msg,
+		}, true
+	}
+	if s.sawSetupFail {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "go test failed due to incompatible local Go toolchain version",
+		}, true
+	}
+	if !succeeded {
+		if !s.sawFail && (s.sawExecutedPkg || s.sawNoTests || s.sawVerboseSkip) {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassSetupFailed,
+				ValidAssertionProof: false,
+				Message:             "go test exited non-zero without recording a failing test assertion",
+			}, true
+		}
+		return VerificationExitAssessment{}, false
+	}
+	if s.sawFail {
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: false,
+			Message:             "go test reported failing tests despite a zero exit status",
+		}, true
+	}
+	if (s.sawNoTests && !s.sawExecutedPkg) || (s.sawVerboseSkip && !s.sawVerbosePass) {
+		zero := 0
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &zero,
+			TestsFailed:    &zero,
+			Message:        "go test executed zero passing tests",
+		}, true
+	}
+	if countGoTestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
+		}, true
+	}
+	if s.sawExecutedPkg || s.sawVerbosePass {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassPassed,
+			Message:        "go test assertions passed",
+		}, true
+	}
+	return VerificationExitAssessment{}, false
+}
+
+type pytestSummaryCounts struct {
+	passed     int
+	failed     int
+	errors     int
+	skipped    int
+	xfailed    int
+	xpassed    int
+	deselected int
+	noTestsRan bool
+}
+
+func classifyPytestOutput(command, stdout string, succeeded bool, exitCode *int) (VerificationExitAssessment, bool) {
+	var lastSummary pytestSummaryCounts
+	sawSummary := false
+	anyZeroTests := false
+	anyErrors := 0
+	anyFailed := 0
+	totalExecuted := 0
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.Contains(trimmed, " in ") {
+			continue
+		}
+		counts, ok := parsePytestSummaryCounts(trimmed)
+		if !ok {
+			continue
+		}
+		sawSummary = true
+		lastSummary = counts
+		if counts.passed == 0 && counts.failed == 0 && counts.errors == 0 && counts.xpassed == 0 {
+			anyZeroTests = true
+		}
+		anyErrors += counts.errors
+		anyFailed += counts.failed
+		totalExecuted += counts.passed + counts.failed + counts.xfailed + counts.xpassed
+	}
+	if !sawSummary {
+		return VerificationExitAssessment{}, false
+	}
+	executed := totalExecuted
+	failedTotal := anyFailed
+	if !succeeded && looksLikeMissingDependencies(stdout) {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassMissingDeps,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failedTotal,
+			Message:        "pytest failed due to missing offline Python dependencies",
+		}, true
+	}
+	if anyErrors > 0 {
+		msg := "pytest reported setup or collection errors"
+		if succeeded {
+			msg = "pytest reported setup or collection errors despite a zero exit status"
+		}
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failedTotal,
+			Message:        msg,
+		}, true
+	}
+	if anyFailed > 0 {
+		validProof := !succeeded && exitCode != nil && *exitCode == 1
+		msg := "pytest recorded failing test assertions"
+		if succeeded {
+			msg = "pytest reported failing tests despite a zero exit status"
+		}
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassAssertionFailed,
+			ValidAssertionProof: validProof,
+			TestsExecuted:       &executed,
+			TestsFailed:         &failedTotal,
+			Message:             msg,
+		}, true
+	}
+	if !succeeded {
+		if exitCode != nil && *exitCode == verificationPytestNoTestsExitCode {
+			return classifyPytestExitCode(*exitCode), true
+		}
+		if anyZeroTests {
+			zero := 0
+			return VerificationExitAssessment{
+				Classification: VerificationFailureClassZeroTests,
+				TestsExecuted:  &zero,
+				TestsFailed:    &zero,
+				Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
+			}, true
+		}
+		return VerificationExitAssessment{
+			Classification:      VerificationFailureClassSetupFailed,
+			ValidAssertionProof: false,
+			TestsExecuted:       &executed,
+			TestsFailed:         &failedTotal,
+			Message:             "pytest exited non-zero without recording a failing test assertion",
+		}, true
+	}
+	if anyZeroTests || lastSummary.passed == 0 {
+		zero := 0
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassZeroTests,
+			TestsExecuted:  &zero,
+			TestsFailed:    &zero,
+			Message:        "pytest completed without any passing test (no tests ran, or all selected tests skipped/deselected/expected-failed)",
+		}, true
+	}
+	if countPytestInvocations(command) > 1 {
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			TestsExecuted:  &executed,
+			TestsFailed:    &failedTotal,
+			Message:        "multiple chained pytest invocations cannot be independently verified from one combined output stream",
+		}, true
+	}
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassPassed,
+		TestsExecuted:  &executed,
+		TestsFailed:    &failedTotal,
+		Message:        "pytest assertions passed",
+	}, true
+}
+
+func parsePytestSummaryCounts(line string) (pytestSummaryCounts, bool) {
+	cleaned := strings.Trim(stripANSIEscapes(line), "= \t")
+	beforeIn, afterIn, hasIn := strings.Cut(cleaned, " in ")
+	if !hasIn || !isPytestSummaryDuration(afterIn) {
+		return pytestSummaryCounts{}, false
+	}
+	var counts pytestSummaryCounts
+	matched := false
+	for part := range strings.SplitSeq(beforeIn, ",") {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		if strings.EqualFold(item, "no tests ran") {
+			counts.noTestsRan = true
+			matched = true
+			continue
+		}
+		fields := strings.Fields(item)
+		if len(fields) != 2 {
+			return pytestSummaryCounts{}, false
+		}
+		n, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return pytestSummaryCounts{}, false
+		}
+		if !applyPytestSummaryCount(&counts, strings.ToLower(fields[1]), n) {
+			return pytestSummaryCounts{}, false
+		}
+		matched = true
+	}
+	return counts, matched
+}
+
+func isPytestSummaryDuration(afterIn string) bool {
+	fields := strings.Fields(afterIn)
+	if len(fields) == 0 || !strings.HasSuffix(fields[0], "s") {
+		return false
+	}
+	secs := strings.TrimSuffix(fields[0], "s")
+	if _, err := strconv.ParseFloat(secs, 64); err != nil {
+		return false
+	}
+	if len(fields) == 1 {
+		return true
+	}
+	if len(fields) == 2 && strings.HasPrefix(fields[1], "(") && strings.HasSuffix(fields[1], ")") {
+		return true
+	}
+	return false
+}
+
+func applyPytestSummaryCount(counts *pytestSummaryCounts, label string, n int) bool {
+	switch label {
+	case "passed":
+		counts.passed += n
+	case "failed":
+		counts.failed += n
+	case verificationPytestErrorLabel, "errors":
+		counts.errors += n
+	case verificationPytestSkippedLabel:
+		counts.skipped += n
+	case "xfailed":
+		counts.xfailed += n
+	case "xpassed":
+		counts.xpassed += n
+	case "deselected":
+		counts.deselected += n
+	case "warning", "warnings", "rerun", "reruns":
+		return true
+	default:
+		return false
+	}
+	return true
+}
+
+func formatGoTestIdentity(pkg, testName string) string {
+	pkg = strings.TrimSpace(pkg)
+	testName = strings.TrimSpace(testName)
+	var out string
+	switch {
+	case pkg != "" && testName != "":
+		out = pkg + "::" + testName
+	case testName != "":
+		out = testName
+	default:
+		out = pkg
+	}
+	return truncateUTF8(singleLine(out), maxVerificationTestIdentityBytes)
+}
+
+func resolveVerificationHarnesses(input VerificationExitInput) []string {
+	harness := strings.ToLower(strings.TrimSpace(input.Harness))
+	if harness != "" {
+		return []string{harness}
+	}
+	return inferVerificationHarnessesFromCommand(input.Command)
+}
+
+func classifyVerificationHarnessOutput(harness string, input VerificationExitInput) (VerificationExitAssessment, bool) {
+	switch harness {
+	case PoCHarnessGoTest:
+		if parsed, ok := classifyGoTestJSONOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode); ok {
+			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
+				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
+					plain.Classification != VerificationFailureClassPassed {
+					if parsed.Classification == VerificationFailureClassPassed ||
+						plain.Classification == VerificationFailureClassBuildFailed ||
+						plain.Classification == VerificationFailureClassSetupFailed ||
+						plain.Classification == VerificationFailureClassTimeout ||
+						plain.Classification == VerificationFailureClassMissingDeps {
+						return plain, true
+					}
+				}
+			}
+			if parsed.Classification == VerificationFailureClassSetupFailed && input.Succeeded {
+				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
+					plain.Classification != VerificationFailureClassPassed &&
+					plain.Classification != VerificationFailureClassSetupFailed {
+					return plain, true
+				}
+			}
+			return parsed, true
+		}
+		return classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded)
+	case PoCHarnessPytest:
+		return classifyPytestOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode)
+	default:
+		return VerificationExitAssessment{}, false
+	}
+}
+
+func countGoTestInvocations(command string) int {
+	return countHarnessInvocationsDepth(command, PoCHarnessGoTest, 0)
+}
+
+func countPytestInvocations(command string) int {
+	return countHarnessInvocationsDepth(command, PoCHarnessPytest, 0)
+}
+
+func countHarnessInvocationsDepth(command, harness string, depth int) int {
+	if depth > 2 {
+		return 0
+	}
+	count := 0
+	for _, seg := range splitShellCommandSegments(command) {
+		if inner, ok := extractWrappedShellCommand(seg); ok {
+			count += countHarnessInvocationsDepth(inner, harness, depth+1)
+			continue
+		}
+		if inferVerificationHarnessFromSimpleCommand(seg) == harness {
+			count++
+		}
+	}
+	return count
+}
+
+func inferVerificationHarnessesFromCommand(command string) []string {
+	var detected []string
+	seen := map[string]struct{}{}
+	collectVerificationHarnesses(command, 0, seen, &detected)
+	return detected
+}
+
+func collectVerificationHarnesses(command string, depth int, seen map[string]struct{}, detected *[]string) {
+	if depth > 2 {
+		return
+	}
+	for _, seg := range splitShellCommandSegments(command) {
+		if inner, ok := extractWrappedShellCommand(seg); ok {
+			collectVerificationHarnesses(inner, depth+1, seen, detected)
+			continue
+		}
+		harness := inferVerificationHarnessFromSimpleCommand(seg)
+		if harness == "" {
+			continue
+		}
+		if _, ok := seen[harness]; ok {
+			continue
+		}
+		seen[harness] = struct{}{}
+		*detected = append(*detected, harness)
+	}
+}
+
+func extractWrappedShellCommand(segment string) (string, bool) {
+	tokens := splitShellTokens(segment)
+	idx := 0
+	for idx < len(tokens) {
+		tok := tokens[idx]
+		if tok == "env" || tok == "exec" || tok == "time" || isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		break
+	}
+	tokens = tokens[idx:]
+	if len(tokens) < 3 {
+		return "", false
+	}
+	shell := tokens[0]
+	if i := strings.LastIndex(shell, "/"); i >= 0 {
+		shell = shell[i+1:]
+	}
+	if shell != "sh" && shell != "bash" && shell != "dash" && shell != "ash" {
+		return "", false
+	}
+	for i := 1; i+1 < len(tokens); i++ {
+		tok := tokens[i]
+		if tok == "--" || !strings.HasPrefix(tok, "-") || tok == "-" {
+			break
+		}
+		if strings.HasPrefix(tok, "--") {
+			continue
+		}
+		flags := tok[1:]
+		if strings.ContainsRune(flags, 'c') {
+			return tokens[i+1], true
+		}
+		if strings.HasSuffix(flags, "o") {
+			i++
+		}
+	}
+	return "", false
+}
+
+func splitShellTokens(segment string) []string {
+	var tokens []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	inTok := false
+	for i := 0; i < len(segment); i++ {
+		ch := segment[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			inTok = true
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			inTok = true
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(ch)
+			}
+			inTok = true
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			inTok = true
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			if inTok {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+		inTok = true
+	}
+	if inTok {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func splitShellCommandSegments(command string) []string {
+	var segments []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	for i := 0; i < len(command); i++ {
+		ch := command[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			cur.WriteByte(ch)
+			continue
+		}
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ';' || ch == '\n' {
+			segments = append(segments, cur.String())
+			cur.Reset()
+			continue
+		}
+		if ch == '&' || ch == '|' {
+			segments = append(segments, cur.String())
+			cur.Reset()
+			if i+1 < len(command) && command[i+1] == ch {
+				i++
+			}
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if cur.Len() > 0 {
+		segments = append(segments, cur.String())
+	}
+	return segments
+}
+
+func inferVerificationHarnessFromSimpleCommand(segment string) string {
+	fields := splitShellTokens(strings.TrimSpace(segment))
+	idx := 0
+	for idx < len(fields) {
+		tok := strings.TrimLeft(fields[idx], "({")
+		tok = strings.TrimRight(tok, ")}")
+		if tok == "" {
+			idx++
+			continue
+		}
+		fields[idx] = tok
+		if tok == "env" || tok == "exec" || tok == "time" || tok == "!" {
+			idx++
+			continue
+		}
+		if isEnvAssignmentToken(tok) {
+			idx++
+			continue
+		}
+		break
+	}
+	fields = fields[idx:]
+	if len(fields) == 0 {
+		return ""
+	}
+	cmd := commandBaseName(fields[0])
+	if cmd == "go" {
+		subIdx := 1
+		if subIdx < len(fields) {
+			if fields[subIdx] == "-C" {
+				subIdx += 2
+			} else if strings.HasPrefix(fields[subIdx], "-C=") {
+				subIdx++
+			}
+		}
+		if subIdx < len(fields) && fields[subIdx] == "test" {
+			return PoCHarnessGoTest
+		}
+		return ""
+	}
+	if cmd == "pytest" || (len(fields) >= 3 && isPythonCommandName(cmd) && fields[1] == "-m" && fields[2] == "pytest") {
+		return PoCHarnessPytest
+	}
+	return ""
+}
+
+func commandBaseName(cmd string) string {
+	if i := strings.LastIndex(cmd, "/"); i >= 0 {
+		return cmd[i+1:]
+	}
+	return cmd
+}
+
+func isPythonCommandName(cmd string) bool {
+	return cmd == "python" || cmd == "python3" || strings.HasPrefix(cmd, "python3.")
+}
+
+func isEnvAssignmentToken(token string) bool {
+	name, _, ok := strings.Cut(token, "=")
+	if !ok || name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (i > 0 && c >= '0' && c <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func hasTruncatedVerificationLogMarker(stdout string) bool {
+	trimmed := strings.TrimRight(stdout, "\r\n")
+	if trimmed == "[truncated]" {
+		return true
+	}
+	return strings.HasSuffix(trimmed, "\n[truncated]")
+}
+
+func stripANSIEscapes(s string) string {
+	if !strings.ContainsRune(s, '\x1b') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func looksLikeUnattributedMissingDependencies(stdout string) bool {
+	if strings.TrimSpace(stdout) == "" {
+		return false
+	}
+	for line := range strings.SplitSeq(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "{") {
+			var ev goTestJSONEvent
+			if err := json.Unmarshal([]byte(trimmed), &ev); err == nil && isRecognizedGoTestJSONEvent(ev) {
+				if (ev.Action == verificationGoTestBuildOutputAction || ev.Action == verificationGoTestBuildFailAction || ev.Test == "") &&
+					looksLikeMissingDependencies(ev.Output) {
+					return true
+				}
+				continue
+			}
+		}
+		if looksLikeMissingDependencies(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPlainGoRunnerMissingDepLine(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "go:") && !strings.HasPrefix(trimmed, "go ") {
+		return false
+	}
+	return looksLikeMissingDependencies(trimmed)
+}
+
+func isGoToolchainCompatibilityLine(trimmed string) bool {
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(lower, "requires go >=") ||
+		strings.Contains(lower, "gotoolchain=local") ||
+		strings.Contains(lower, "invalid go version")
+}
+
+func looksLikeMissingDependencies(text string) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	lower := strings.ToLower(text)
+	for _, needle := range []string{
+		"module lookup disabled by goproxy=off",
+		"inconsistent vendoring",
+		"cannot find package",
+		"missing go.sum entry",
+		"go.mod file not found",
+		"no required module provides package",
+		"failed to select a version for the requirement",
+		"no matching package named",
+		"failed to get `",
+		"cannot find module",
+		"modulenotfounderror",
+		"importerror:",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}

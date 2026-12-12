@@ -327,6 +327,13 @@ type PatchSummaryArtifact struct {
 
 type PatchControllerVerification struct {
 	Status                string                        `json:"status"`
+	Backend               string                        `json:"backend,omitempty"`
+	Profile               string                        `json:"profile,omitempty"`
+	Image                 string                        `json:"image,omitempty"`
+	SubPath               string                        `json:"subPath,omitempty"`
+	DependencyDigest      string                        `json:"dependencyDigest,omitempty"`
+	Platform              string                        `json:"platform,omitempty"`
+	TestIdentity          string                        `json:"testIdentity,omitempty"`
 	Command               string                        `json:"command,omitempty"`
 	RequireFailBeforePass bool                          `json:"requireFailBeforePass,omitempty"`
 	BaseCommit            string                        `json:"baseCommit,omitempty"`
@@ -335,6 +342,9 @@ type PatchControllerVerification struct {
 	PatchedTaskName       string                        `json:"patchedTaskName,omitempty"`
 	BasePassed            *bool                         `json:"basePassed,omitempty"`
 	PatchedPassed         *bool                         `json:"patchedPassed,omitempty"`
+	BaseEvidence          *VerificationPhaseEvidence    `json:"baseEvidence,omitempty"`
+	PatchedEvidence       *VerificationPhaseEvidence    `json:"patchedEvidence,omitempty"`
+	ControlEvidence       *VerificationPhaseEvidence    `json:"controlEvidence,omitempty"`
 	Steps                 []PatchControllerVerification `json:"steps,omitempty"`
 }
 

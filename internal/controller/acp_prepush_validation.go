@@ -20,6 +20,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
@@ -489,18 +490,67 @@ func (d *ACPDispatcher) waitForPrePushDeltaValidation(
 			}
 		}
 		if current.Status.Phase.IsTerminal() {
+			stdout := ""
+			if d.ResultStore != nil {
+				if current.Status.ResultRef == nil || !current.Status.ResultRef.Available {
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: fmt.Sprintf("pre-push patch validation task %s completed without a readable result", desired.Name),
+					}
+				}
+				raw, err := d.ResultStore.GetResult(waitCtx, current.Namespace, current.Name)
+				if err != nil {
+					if store.IsTemporaryStorageError(err) {
+						select {
+						case <-waitCtx.Done():
+							return &acpDeliveryError{
+								state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+								outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+								reason:  prePushValidationFailedReason,
+								message: fmt.Sprintf("pre-push patch validation task %s did not yield a readable result within %s", desired.Name, prePushDeltaWaitTimeout),
+							}
+						case <-ticker.C:
+							continue
+						}
+					}
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: fmt.Sprintf("failed to read pre-push patch validation result: %v", err),
+					}
+				}
+				stdout = string(raw)
+			}
 			if expectNonZeroExit {
-				if _, ok := pocTaskCommandExitCode(current); ok {
+				if patchVerifyBaseCommandExitedNonZeroWithOutput(current, stdout) {
 					return nil
 				}
 				return &acpDeliveryError{
 					state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
 					outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 					reason:  prePushValidationFailedReason,
-					message: "pre-push baseline verification did not fail with a normal non-zero command exit code",
+					message: "pre-push baseline verification did not fail with a valid test assertion failure",
 				}
 			}
 			if current.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+				exitCode := 0
+				assessment := security.ClassifyVerificationExit(security.VerificationExitInput{
+					Command:   strings.Join(current.Spec.Args, " "),
+					Succeeded: true,
+					ExitCode:  &exitCode,
+					Stdout:    stdout,
+				})
+				if assessment.Classification != security.VerificationFailureClassPassed {
+					return &acpDeliveryError{
+						state:   corev1alpha1.TaskDeliveryStateDeliveryConflict,
+						outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
+						reason:  prePushValidationFailedReason,
+						message: fmt.Sprintf("pre-push patch validation rejected (%s): %s", assessment.Classification, assessment.Message),
+					}
+				}
 				return nil
 			}
 			msg := strings.TrimSpace(current.Status.Message)
