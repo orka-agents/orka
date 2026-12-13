@@ -191,6 +191,22 @@ type RepositoryMonitorPullRequestTarget struct {
 	// +listType=set
 	// +optional
 	IncludeLabels []string `json:"includeLabels,omitempty"`
+
+	// Authors optionally restricts pull request inventory to pull requests
+	// opened by one of these GitHub logins, matched case-insensitively. A
+	// "[bot]" suffix names a GitHub App account, and an underscore allows an
+	// enterprise managed user login. Other pull requests get no
+	// review, repair, or readiness status, and a targeted command or event for
+	// one is refused. When includeLabels or repair labels are also set, a pull
+	// request must satisfy both. MaxPerRun counts only pull requests that
+	// pass this filter. It cannot be combined with issue implementation,
+	// whose pull requests are opened by the implementer.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=44
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9]([A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(\[bot\])?$`
+	// +listType=set
+	// +optional
+	Authors []string `json:"authors,omitempty"`
 }
 
 // RepositoryMonitorIssueTarget configures issue monitoring.

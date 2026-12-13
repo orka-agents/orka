@@ -148,6 +148,25 @@ spec:
 
 Only pull requests with at least one of these labels (case-insensitive) are reviewed, repaired, or given a readiness status. Orka reads the labels on every inventory run, so no webhook is needed. Removing the label retires the pull request from the monitor: its unfinished review and repair Tasks are cancelled, a readiness status it already published turns to failure, and a stop it was under still applies if the label returns. Commands that target an unlabelled pull request are blocked with `target_not_included`, except `stop`, which always applies. Readiness is a commit status, so an unlabelled pull request whose head commit and base branch match a labelled one shows that pull request's readiness. This setting cannot be combined with issue implementation, because the pull requests Orka opens would not carry the label.
 
+### Limit the monitor to pull requests by author
+
+To follow only your own pull requests, for example in a repository where you cannot add labels, set `spec.targets.pullRequests.authors`:
+
+```yaml
+spec:
+  targets:
+    pullRequests:
+      authors:
+        - octocat
+        - dependabot[bot]
+```
+
+Each entry is a GitHub login, with an optional `[bot]` suffix for an app account, and at most 16 are allowed. Logins are compared with the pull request author case-insensitively. Pull requests from forks are matched by the author of the pull request, not by the account that owns the head repository.
+
+When `authors` is set, a pull request is in the monitor's scope only if its author matches and any `includeLabels` rule also admits it. `maxPerRun` counts only pull requests that pass the author filter. Orka reads the author on every inventory run. A pull request whose author does not match is retired exactly as a pull request that lost its include label is: its unfinished Tasks are cancelled, a readiness status it already published turns to failure, and a stop it was under still applies. The retired item carries the `not_included` skip reason. Commands that target such a pull request are blocked with `target_author_not_included`, except `stop`, which always applies, and exact pull request or review comment events for it do not queue a run. Unset, behavior is unchanged. This setting cannot be combined with issue implementation, because the pull requests Orka opens are authored by the implementer.
+
+Orka cannot install a webhook on a repository you do not administer, so rely on scheduled polling there and leave `spec.review.exactEventEnabled` off. On a repository that someone else owns, also keep `spec.review.publish.enabled` off so Orka does not post reviews or readiness statuses on it. Reviews are then recorded in the monitor's state and results, not on the pull request.
+
 ### Repair labelled pull requests
 
 With `spec.repair.enabled`, Orka repairs every pull request it reviews. Repair labels narrow that, so one label asks for a review and another for fixes:
