@@ -36,6 +36,7 @@ func runtimePoolNativeProcessTemplate(template corev1.PodTemplateSpec) corev1.Po
 	result.Spec.NodeSelector = nil
 	result.Spec.TerminationGracePeriodSeconds = nil
 	result.Spec.HostUsers = nil
+	result.Spec.DNSPolicy, result.Spec.DNSConfig, result.Spec.HostAliases = "", nil, nil
 	for i := range result.Spec.InitContainers {
 		result.Spec.InitContainers[i].ResizePolicy = nil
 	}

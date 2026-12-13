@@ -776,3 +776,19 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+func TestConfigurePublicationRemoteRefusesOptionLikeValues(t *testing.T) {
+	work := t.TempDir()
+	runGit(t, work, "init", "-b", "main")
+	runGit(t, work, "remote", "add", "origin", "https://example.invalid/source.git")
+	t.Setenv(workerenv.PushBranch, "orka/publish")
+	for _, value := range []string{"--push", "-v", "https://example.invalid/a.git\n--push"} {
+		t.Setenv(workerenv.ForkRepo, value)
+		if err := configurePublicationRemote(work); err == nil {
+			t.Fatalf("configurePublicationRemote(%q) succeeded, want refusal", value)
+		}
+		if got := runGit(t, work, "remote", "get-url", "origin"); got != "https://example.invalid/source.git" {
+			t.Fatalf("origin URL = %q after %q, want it unchanged", got, value)
+		}
+	}
+}

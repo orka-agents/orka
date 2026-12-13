@@ -298,6 +298,12 @@ orka monitor pr ready readiness orka-main 456
 orka monitor work-actions list orka-main --kind issue --number 123
 ```
 
+Orka keeps one status comment per issue. If writing it fails, or the controller stops before
+recording the result, later reconciles retry it with a growing backoff for up to 24 hours. A
+retry first looks on the issue for a status comment Orka already wrote, so it updates that
+comment instead of posting a second one. A mutation record that a later write of the same
+comment replaced, or that can no longer be retried, is marked `superseded`.
+
 Start debugging with the workflow timeline:
 
 ```bash

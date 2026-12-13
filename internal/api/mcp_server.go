@@ -172,14 +172,7 @@ func newMCPServer(handler fasthttp.RequestHandler, cfg MCPServerConfig) *mcpServ
 }
 
 func mcpAllowedOrigins(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return []string{"*"}
-	}
-	origins := strings.Split(raw, ",")
-	for i := range origins {
-		origins[i] = strings.TrimSpace(origins[i])
-	}
-	return origins
+	return apiCORSAllowedOrigins(raw)
 }
 
 func (m *mcpServer) originAllowed(origin string) bool {

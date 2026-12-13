@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
@@ -26,8 +28,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/metrics"
@@ -64,6 +69,9 @@ const (
 	repositoryMonitorInterruptedRunError         = "[retry_scheduled] repository monitor run was interrupted before it recorded completion"
 	repositoryMonitorInterruptedRunRecordTimeout = 10 * time.Second
 
+	repositoryMonitorRunTimeoutField = "timeout"
+	repositoryMonitorRunErrorTimeout = "timeout"
+
 	repositoryMonitorReasonReviewerCredentialsInvalid = "ReviewerCredentialsInvalid"
 	repositoryMonitorReasonGitSecretInvalid           = "GitSecretInvalid"
 	repositoryMonitorReasonLegacyValidationCommands   = "LegacyValidationCommandsUnsupported"
@@ -81,9 +89,15 @@ type RepositoryMonitorReconciler struct {
 	ResultStore               store.ResultStore
 	ArtifactStore             store.ArtifactStore
 	DurableControlStore       store.DurableControlStore
+	SessionDeleter            repositoryMonitorSessionDeleter
+	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
+	issuePublicationCleanup   issuePublicationCleanupProgress
+	claimHandoffRetryDelay    time.Duration
+	claimHandoffDeferred      sync.Map
 	ControllerEpochManager    *ControllerEpochManager
 	HTTPClient                *http.Client
 	GitHubAPIBaseURL          string
+	CommentAssetBaseURL       string
 	EnforceNamespaceIsolation bool
 	BranchRebaser             RepositoryMonitorBranchRebaser
 
@@ -92,6 +106,13 @@ type RepositoryMonitorReconciler struct {
 
 	settlePushedMu sync.Mutex
 	settlePushed   map[string]repositoryMonitorRememberedPush
+
+	pollStateOnce sync.Once
+	pollState     *repositoryMonitorPollState
+
+	mutationRetryMu      sync.Mutex
+	mutationRetryAt      map[string]time.Time
+	mutationRetryGroupAt map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=core.orka.ai,resources=repositorymonitors,verbs=get;list;watch;create;update;patch;delete
@@ -510,6 +531,10 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to ingest completed repository monitor issue task")
 		return ctrl.Result{}, err
 	}
+	if err := r.sweepIssuePublicationSessions(ctx, monitor); err != nil {
+		logger.Error(err, "failed to list repository monitor publication Sessions for cleanup")
+	}
+	mutationRetryAfter := r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor review task")
@@ -563,6 +588,9 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	requeueAfter := time.Duration(0)
 	if pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = repositoryMonitorValidationRetry
+	}
+	if mutationRetryAfter > 0 && (requeueAfter == 0 || mutationRetryAfter < requeueAfter) {
+		requeueAfter = mutationRetryAfter
 	}
 	if state.suspended {
 		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseSuspended, "Suspended", "Repository monitor scheduled runs are suspended")
@@ -824,6 +852,16 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	run.SelectedCount = selected
 	run.CreatedTaskCount = createdTasks
 	run.SkippedCount = skipped
+	if processErr != nil && errors.Is(processErr, errRepositoryMonitorBranchClaimHandoffPending) {
+		delay, deferred, err := r.deferRepositoryMonitorClaimHandoff(ctx, monitor, &run, processErr)
+		if err != nil {
+			return nil, 0, err
+		}
+		if deferred {
+			return &run, delay, nil
+		}
+		processErr = repositoryMonitorClaimHandoffExpired(processErr)
+	}
 	if processErr != nil {
 		failureState := repositoryMonitorRunFailureState(processErr)
 		if strings.TrimSpace(run.CommandEventID) == "" && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
@@ -832,8 +870,12 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 				return nil, 0, listErr
 			}
 			if len(events) < repositoryMonitorCommandMaxRetries {
+				retryDelay := repositoryMonitorCommandRetryDelay
+				if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok && ghErr.RetryAfter > retryDelay {
+					retryDelay = ghErr.RetryAfter
+				}
 				run.Phase = repositoryMonitorRunPhaseQueued
-				run.StartedAt = time.Now().Add(repositoryMonitorCommandRetryDelay)
+				run.StartedAt = time.Now().Add(retryDelay)
 				run.CompletedAt = nil
 				run.Error = ""
 				if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
@@ -842,13 +884,14 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 				if eventErr := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(processErr.Error(), "repository monitor run failed; retry scheduled"), map[string]any{stateField: failureState}); eventErr != nil {
 					return nil, 0, eventErr
 				}
-				return &run, repositoryMonitorCommandRetryDelay, nil
+				return &run, retryDelay, nil
 			}
 			failureState = repositoryMonitorRunFailurePermanent
 			processErr = fmt.Errorf("retry_attempts_exhausted: %w", processErr)
 		}
 		run.Phase = repositoryMonitorRunPhaseFailed
 		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
+		logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, processErr)
 		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
 			return nil, 0, err
 		}
@@ -911,8 +954,8 @@ func (r *RepositoryMonitorReconciler) failStaleRunningMonitorRun(ctx context.Con
 		return nil, 0, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, run.Error, map[string]any{
-		eventReasonField: "stale_running_run",
-		"timeout":        repositoryMonitorRunningRunTimeout.String(),
+		eventReasonField:                 "stale_running_run",
+		repositoryMonitorRunTimeoutField: repositoryMonitorRunningRunTimeout.String(),
 	}); err != nil {
 		run.Error = fmt.Sprintf("%s; additionally failed to record recovery event: %v", run.Error, err)
 	}
@@ -989,10 +1032,14 @@ func repositoryMonitorRunFailureState(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, errRepositoryMonitorClaimHandoffExpired) {
+		return repositoryMonitorRunFailurePermanent
+	}
 	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
 		return repositoryMonitorRunRetryScheduled
 	}
-	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) {
+	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {
@@ -1006,7 +1053,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	}
 	if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
 		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && (ghErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body))) {
-			return "github_rate_limited"
+			return repositoryMonitorRunFailureGitHubRateLimited
 		}
 		if ghErr.StatusCode == http.StatusRequestTimeout {
 			return repositoryMonitorRunRetryScheduled
@@ -1031,7 +1078,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	if strings.Contains(lower, "llm_rate_limited") || strings.Contains(lower, "llm rate limited") {
 		return "llm_rate_limited"
 	}
-	for _, marker := range []string{"timeout", "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
+	for _, marker := range []string{repositoryMonitorRunErrorTimeout, "connection refused", "connection reset", "temporarily unavailable", "unexpected eof"} {
 		if strings.Contains(lower, marker) {
 			return repositoryMonitorRunRetryScheduled
 		}
@@ -1040,6 +1087,16 @@ func repositoryMonitorRunFailureState(err error) string {
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) error {
+	_, deferred := r.claimHandoffDeferred.LoadAndDelete(run.ID)
+	deferred = deferred && run.Phase == repositoryMonitorRunPhaseQueued && run.CompletedAt == nil
+	err := r.updateStatusAfterMonitorRunWith(ctx, monitor, run, deferred)
+	if err != nil && deferred {
+		r.claimHandoffDeferred.Store(run.ID, struct{}{})
+	}
+	return err
+}
+
+func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRunWith(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, deferred bool) error {
 	counts, err := r.repositoryMonitorStatusCounts(ctx, monitor)
 	if err != nil {
 		return err
@@ -1069,7 +1126,12 @@ func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRun(ctx context.Co
 			LastTransitionTime: metav1.Now(),
 			ObservedGeneration: m.Generation,
 		}
-		if run.Phase == repositoryMonitorRunPhaseFailed {
+		if deferred {
+			m.Status.Phase = repositoryMonitorPhaseReady
+			condition.Status = metav1.ConditionTrue
+			condition.Reason = repositoryMonitorReasonRepairClaimHandoffPending
+			condition.Message = "Repair is waiting for the implementation branch claim to be released"
+		} else if run.Phase == repositoryMonitorRunPhaseFailed {
 			m.Status.Phase = repositoryMonitorPhaseError
 			condition.Status = metav1.ConditionFalse
 			condition.Reason = repositoryMonitorReasonRunFailed
@@ -1096,11 +1158,11 @@ type repositoryMonitorStatusCounts struct {
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorStatusCounts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (repositoryMonitorStatusCounts, error) {
-	prItems, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
+	prItems, err := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorPullRequestKind)
 	if err != nil {
 		return repositoryMonitorStatusCounts{}, err
 	}
-	issueItems, err := r.listRepositoryMonitorIssueItems(ctx, monitor)
+	issueItems, err := r.listRepositoryMonitorOpenItemsByKind(ctx, monitor, repositoryMonitorIssueKind)
 	if err != nil {
 		return repositoryMonitorStatusCounts{}, err
 	}
@@ -1159,7 +1221,36 @@ func repositoryMonitorItemVerdictBlocked(verdict string) bool {
 }
 
 func errorsIsStoreNotFound(err error) bool {
-	return err == store.ErrNotFound
+	return errors.Is(err, store.ErrNotFound)
+}
+
+func logRepositoryMonitorRunFailure(ctx context.Context, monitorName, runID, failureState string, processErr error) {
+	fields := append([]any{"repositoryMonitor", monitorName, "run", runID, "state", failureState}, repositoryMonitorSafeErrorFields(processErr)...)
+	log.FromContext(ctx).WithName("repositorymonitor").Error(nil, "repository monitor run failed", fields...)
+}
+
+func repositoryMonitorSafeErrorFields(err error) []any {
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
+		return []any{"githubOperation", apiErr.Operation, "githubStatus", apiErr.StatusCode}
+	}
+	return []any{"errorCategory", repositoryMonitorRunErrorCategory(err)}
+}
+
+func repositoryMonitorRunErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected_eof"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		return repositoryMonitorRunErrorTimeout
+	}
+	return "other"
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusWithRetry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutate func(*corev1alpha1.RepositoryMonitor)) error {
@@ -1181,9 +1272,30 @@ func (r *RepositoryMonitorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
+	return repositoryMonitorControllerBuilder(mgr).Complete(r)
+}
+
+func repositoryMonitorControllerBuilder(mgr ctrl.Manager) *builder.Builder {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.RepositoryMonitor{}).
-		Owns(&corev1alpha1.Task{}).
-		Named("repositorymonitor").
-		Complete(r)
+		Owns(&corev1alpha1.Task{}, builder.WithPredicates(repositoryMonitorOwnedTaskPredicate())).
+		Named("repositorymonitor")
+}
+
+func repositoryMonitorOwnedTaskPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldTask, okOld := e.ObjectOld.(*corev1alpha1.Task)
+			newTask, okNew := e.ObjectNew.(*corev1alpha1.Task)
+			if !okOld || !okNew {
+				return true
+			}
+			return newTask.Status.Phase.IsTerminal() ||
+				oldTask.Status.Phase != newTask.Status.Phase ||
+				oldTask.Generation != newTask.Generation ||
+				!oldTask.DeletionTimestamp.Equal(newTask.DeletionTimestamp) ||
+				!maps.Equal(oldTask.Labels, newTask.Labels) ||
+				!maps.Equal(oldTask.Annotations, newTask.Annotations)
+		},
+	}
 }

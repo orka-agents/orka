@@ -669,7 +669,7 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil {
 		return false, err
 	}
-	body := renderRepositoryMonitorAskReply(command, owner, repository, action.TargetSHA, answer, truncated)
+	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
 	mutation, err = r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{
 		ID: repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
 		TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: action.TargetSHA, Reason: repositoryMonitorAskReplyReason,
@@ -715,16 +715,21 @@ func repositoryMonitorAskAnswer(raw string) (string, bool) {
 	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
 }
 
-func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
+func renderRepositoryMonitorAskReply(art repositoryMonitorCommentArt, command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
 	b.WriteString(repositoryMonitorAskReplyMarkerPrefix + command.ID + " -->\n")
-	b.WriteString("**Repository monitor answer**")
-	if commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository); commentURL != "" {
+	b.WriteString("**Orka's answer**")
+	commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository)
+	button := art.button(repositoryMonitorButtonQuestion, commentURL)
+	if commentURL != "" && button == "" {
 		b.WriteString(" to " + commentURL)
 	}
 	if isRepositoryMonitorCommitSHA(targetSHA) {
 		b.WriteString(", read at commit `" + targetSHA + "`")
+	}
+	if button != "" {
+		b.WriteString(" " + button)
 	}
 	b.WriteString("\n\n" + fence + "text\n" + answer + "\n" + fence + "\n")
 	if truncated {

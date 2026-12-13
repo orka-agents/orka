@@ -3895,6 +3895,10 @@ func newUnstartedRepositoryMonitorSinglePullRequestServer(t *testing.T, number i
 			_, _ = w.Write([]byte(`{"files":[]}`))
 			return
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
+			return
+		}
 		if r.URL.Path != wantPath {
 			t.Fatalf("request path = %q, want single pull request path %q", r.URL.Path, wantPath)
 		}
@@ -3935,6 +3939,11 @@ func repositoryMonitorInventoryServerRoutesReviewContext(t *testing.T, w http.Re
 	}
 	const prefix = "/repos/orka-agents/orka/pulls/"
 	const comparePrefix = "/repos/orka-agents/orka/compare/"
+	if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
+		return true
+	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, comparePrefix) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1,2 @@\n package main\n+// change"}]}`))
@@ -4218,6 +4227,8 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 				body = `{"files":` + body + `}`
 			}
 			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
 			testServer.PostCount++
 			if err := json.NewDecoder(r.Body).Decode(&testServer.PostedReview); err != nil {
@@ -6012,8 +6023,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode issue status comment body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Orka Issue Status") {
-				t.Fatalf("status comment body = %#v, want Orka Issue Status", body)
+			if !strings.Contains(fmt.Sprint(body["body"]), "## Pull request opened") {
+				t.Fatalf("status comment body = %#v, want the pull request headline", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/7701":
@@ -6021,7 +6032,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode status comment update body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Linked PR: #177") {
+			if !strings.Contains(fmt.Sprint(body["body"]), "Pull request: #177") {
 				t.Fatalf("updated status comment body = %#v, want linked PR", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
@@ -6102,7 +6113,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	branch := repositoryMonitorIssueTaskPushBranch(&implementationTask)
-	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
+	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
 		t.Fatalf("implementation task session = %#v, want stable branch owner", implementationTask.Spec.SessionRef)
 	}
 	markRepositoryMonitorTestTaskDelivered(t, ctx, cl, implTaskName, branch, "head77")
@@ -6165,8 +6176,11 @@ func TestRepositoryMonitorImplementationBudgetIgnoresFailedActionsButCountsMutat
 	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-blocked", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 44, SnapshotDigest: item.SnapshotDigest, Phase: repositoryMonitorIssuePhaseImplementationQueued, WorkActionID: "wa-blocked", CreatedAt: time.Now()}); err != nil {
 		t.Fatalf("CreateImplementationJob(blocked) error = %v", err)
 	}
+	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-opened", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 46, Phase: repositoryMonitorIssuePhasePROpened}); err != nil {
+		t.Fatalf("CreateImplementationJob(pr_opened) error = %v", err)
+	}
 	if reason, err := reconciler.issueImplementationBudgetBlockReason(ctx, monitor, item, ""); err != nil || reason != "" {
-		t.Fatalf("blocked job reason=%q err=%v, want no active budget block", reason, err)
+		t.Fatalf("blocked and pr_opened jobs reason=%q err=%v, want no active budget block", reason, err)
 	}
 
 	if err := monitorStore.CreateWorkAction(ctx, &store.WorkAction{ID: "wa-succeeded", MonitorNamespace: "default", MonitorName: monitor.Name, TargetKind: repositoryMonitorIssueKind, TargetNumber: 45, DesiredAction: "implement", Status: repositoryMonitorWorkActionStatusSucceeded, CreatedAt: time.Now()}); err != nil {
@@ -7304,7 +7318,7 @@ func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
 	}
 	record := &store.ActionRecord{PayloadJSON: `{"schemaVersion":"orka.issueResearch.v1","problemStatement":"CI lacks performance regression coverage for the proxy hot path.","needsHuman":true}`}
 	item := &store.MonitorItem{MonitorName: "m", Number: 354, WorkflowPhase: "blocked", SkipReason: "needs_human"}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
+	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, "", false)
 	if !strings.Contains(body, "CI lacks performance regression coverage") {
 		t.Fatalf("research problem statement missing from status comment: %q", body)
 	}
@@ -8251,6 +8265,10 @@ func TestRepositoryMonitorIssueStatusCommentRecreatesDeletedComment(t *testing.T
 	postCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasPreviousPage":false,"startCursor":""}}}}}}`))
+			return
+		}
 		switch r.Method {
 		case http.MethodPatch:
 			patchCalls++
