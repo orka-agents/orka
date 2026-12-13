@@ -48,7 +48,8 @@ ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
 --acp-toolbox-allowed-registries --acp-toolbox-image-pull-secrets --acp-toolbox-mount-method
 --acp-toolbox-node-selector --acp-toolboxes-enabled --acp-upgrade-drain-bind-address
 --acp-upgrade-drain-marker-namespace --acp-upgrade-drain-poll-interval --acp-upgrade-drain-timeout
---acp-upgrade-drain-trigger-timeout --acp-workspace-allow-provider-token-in-sandbox
+--acp-upgrade-drain-trigger-timeout --acp-upgrade-drain-trigger-url
+--acp-workspace-allow-provider-token-in-sandbox
 --acp-workspace-dispatch-enabled --agent-execution-snapshot-key-file --agent-execution-snapshot-retention
 --agent-execution-snapshot-retention-interval --agent-execution-snapshot-secret
 --agent-execution-snapshot-secret-key --agent-host-agent-image --agent-host-controller-pod-labels

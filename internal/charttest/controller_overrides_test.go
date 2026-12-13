@@ -54,6 +54,7 @@ func TestControllerHelmOverrides(t *testing.T) {
 		{"MCP env", `extraEnv=[{"name":"ORKA_MCP_SERVER_ENABLED"}]`, `name "ORKA_MCP_SERVER_ENABLED" is reserved`},
 		{"reserved flag", `extraArgs=["--api-port=9999"]`, `flag "--api-port" is reserved`},
 		{"disabled MCP flag", `extraArgs=["--mcp-server-enabled"]`, `flag "--mcp-server-enabled" is reserved`},
+		{"preStop drain trigger flag", `extraArgs=["--acp-upgrade-drain-trigger-url=http://127.0.0.1:1/x"]`, `flag "--acp-upgrade-drain-trigger-url" is reserved`},
 		{"duplicate flag", `extraArgs=["--mcp-max-concurrent=8","--mcp-max-concurrent=9"]`, `duplicate flag "--mcp-max-concurrent"`},
 		{"invalid token", `extraArgs=["--mcp-max-concurrent 8"]`, `must be a single --name or --name=value token`},
 	} {
