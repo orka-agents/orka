@@ -456,13 +456,20 @@ func TestRun_CommandNonZeroExit(t *testing.T) {
 	}
 
 	var terminalEvents []string
+	var failedSummary string
 	for _, event := range recorder.Events() {
 		if event.Type == "WorkerFailed" || event.Type == "WorkerCompleted" {
 			terminalEvents = append(terminalEvents, event.Type)
 		}
+		if event.Type == "WorkerFailed" {
+			failedSummary = event.Summary
+		}
 	}
 	if !slices.Equal(terminalEvents, []string{"WorkerFailed"}) {
 		t.Errorf("terminal events = %v, want only WorkerFailed", terminalEvents)
+	}
+	if !strings.Contains(failedSummary, "command exited with code 7") {
+		t.Errorf("WorkerFailed summary = %q, want it to contain %q", failedSummary, "command exited with code 7")
 	}
 }
 
