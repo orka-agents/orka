@@ -1150,7 +1150,8 @@ func (s *Store) MarkWorkActionRetryPending(ctx context.Context, request store.Ma
 func (s *Store) markWorkActionRetryPendingWrite(ctx context.Context, request store.MarkWorkActionRetryPendingRequest) (bool, error) {
 	statuses := storagev1.WorkActionActiveStatuses()
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(statuses)), ",")
-	args := []any{request.RunID, request.BlockedReason, request.Error, time.Now().UTC(), request.Namespace, request.ID}
+	args := make([]any, 0, 6+len(statuses))
+	args = append(args, request.RunID, request.BlockedReason, request.Error, time.Now().UTC(), request.Namespace, request.ID)
 	for _, status := range statuses {
 		args = append(args, status)
 	}
