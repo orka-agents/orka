@@ -719,7 +719,7 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 	}))
 	t.Cleanup(server.Close)
 	fixture.reconciler = &RepositoryMonitorReconciler{
-		Client:           fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).WithObjects(repositoryMonitorControllerObjects(monitor)...).Build(),
+		Client:           withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).WithObjects(repositoryMonitorControllerObjects(monitor)...).Build()),
 		Scheme:           scheme,
 		Store:            setupControllerSQLiteStore(t),
 		GitHubAPIBaseURL: server.URL,

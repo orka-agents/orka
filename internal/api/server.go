@@ -217,6 +217,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		AgentIdentityAudit:        config.AgentIdentityAudit,
 		ClusterCapabilities:       config.ClusterCapabilities,
 	})
+	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
+		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}
+	}
 	if config.AHP != nil && config.AHPBackend != nil {
 		backend := newAHPBackend(server.handlers, config.AHP.Store(), config.LiveEvents, *config.AHPBackend)
 		backend.emitterFor = config.AHP.Emitter
@@ -723,6 +726,12 @@ func (s *Server) hasInternalStores() bool {
 func (s *Server) Start(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	log.Info("starting API server", "address", addr)
+	if source := s.handlers.githubWebhookSecret; source != nil {
+		pollCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		source.reload()
+		go source.poll(pollCtx)
+	}
 
 	if s.ahpBackend != nil {
 		go s.ahpBackend.workspaces.collectIdle(ctx)

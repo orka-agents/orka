@@ -157,6 +157,20 @@ func repositoryMonitorWebhookIssueTargetLabelsAllowed(spec corev1alpha1.Reposito
 	return len(spec.Targets.Issues.IncludeLabels) == 0 || repositoryMonitorWebhookMatchingLabel(spec.Targets.Issues.IncludeLabels, labels) != ""
 }
 
+func repositoryMonitorWebhookAuthorAdmitted(spec corev1alpha1.RepositoryMonitorSpec, target githubLabelTarget) bool {
+	authors := spec.Targets.PullRequests.Authors
+	if len(authors) == 0 || target.IncompletePR {
+		return true
+	}
+	author := strings.TrimSpace(target.Author)
+	for _, candidate := range authors {
+		if strings.EqualFold(strings.TrimSpace(candidate), author) {
+			return true
+		}
+	}
+	return false
+}
+
 func repositoryMonitorWebhookMatchingLabel(policyLabels, itemLabels []string) string {
 	wanted := map[string]struct{}{}
 	for _, label := range policyLabels {
