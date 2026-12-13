@@ -767,8 +767,9 @@ func TestRepositoryMonitorRepairWaitsForInProgressSessionCleanup(t *testing.T) {
 	require.Equal(t, fallback, name)
 
 	fences.completions[fallback] = &store.SessionCleanupCompletion{Namespace: monitor.Namespace, SessionName: fallback, SessionUID: "repair-session-uid"}
-	_, err = await()
-	require.ErrorIs(t, err, store.ErrConflict)
+	next, err := await()
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRepairSessionNames(monitor, job.Branch)[2], next)
 }
 
 func TestRepositoryMonitorClaimHandoffWaitIsBounded(t *testing.T) {
