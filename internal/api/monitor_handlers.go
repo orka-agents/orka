@@ -511,6 +511,9 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 			return fiber.NewError(fiber.StatusBadRequest, scope.field+" cannot be combined with issue implementation, whose pull requests would not carry the label")
 		}
 	}
+	if len(spec.Targets.PullRequests.Authors) > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.targets.pullRequests.authors cannot be combined with issue implementation, whose pull requests are not opened by a selected author")
+	}
 	return nil
 }
 
