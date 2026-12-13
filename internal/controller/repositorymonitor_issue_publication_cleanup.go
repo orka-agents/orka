@@ -29,7 +29,10 @@ var (
 	errRepositoryMonitorClaimHandoffExpired       = errors.New("claim_handoff_expired")
 )
 
-const repositoryMonitorReasonRepairClaimHandoffPending = "RepairClaimHandoffPending"
+const (
+	repositoryMonitorReasonRepairClaimHandoffPending = "RepairClaimHandoffPending"
+	repositoryMonitorRepairSessionGenerations        = 64
+)
 
 type repositoryMonitorSessionDeleter interface {
 	DeleteSession(ctx context.Context, namespace, name string) error
@@ -82,24 +85,33 @@ func repositoryMonitorRetiredRepairSessionName(monitor *corev1alpha1.RepositoryM
 	return repositoryMonitorBoundedDNSName(fmt.Sprintf("monrepair-%s-%s", monitor.Name, repositoryMonitorShortHash(sessionKey)), 63)
 }
 
+func repositoryMonitorRepairSessionNames(monitor *corev1alpha1.RepositoryMonitor, sessionKey string) []string {
+	names := make([]string, 0, repositoryMonitorRepairSessionGenerations)
+	names = append(names, repositoryMonitorPublicationSessionName(monitor, sessionKey), repositoryMonitorRetiredRepairSessionName(monitor, sessionKey))
+	for generation := len(names); generation < repositoryMonitorRepairSessionGenerations; generation++ {
+		names = append(names, repositoryMonitorRetiredRepairSessionName(monitor, fmt.Sprintf("%s#%d", sessionKey, generation)))
+	}
+	return names
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionName(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, sessionKey string) (string, error) {
-	name := repositoryMonitorPublicationSessionName(monitor, sessionKey)
+	names := repositoryMonitorRepairSessionNames(monitor, sessionKey)
 	if r.SessionCleanupCompletions == nil {
-		return name, nil
+		return names[0], nil
 	}
-	retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, name)
-	if err != nil || !retired {
-		return name, err
+	for i, name := range names {
+		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, name)
+		if err != nil {
+			if i == 0 {
+				return name, err
+			}
+			return "", err
+		}
+		if !retired {
+			return name, nil
+		}
 	}
-	fallback := repositoryMonitorRetiredRepairSessionName(monitor, sessionKey)
-	retired, err = r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, fallback)
-	if err != nil {
-		return "", err
-	}
-	if retired {
-		return "", fmt.Errorf("%w: repair Session names for %s are retired", store.ErrConflict, sessionKey)
-	}
-	return fallback, nil
+	return "", fmt.Errorf("%w: repair Session names for %s are retired", store.ErrConflict, sessionKey)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionNameRetired(ctx context.Context, namespace, name string) (bool, error) {
