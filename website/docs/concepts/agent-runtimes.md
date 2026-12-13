@@ -493,12 +493,9 @@ Every `spec.workspace` field, with defaults, is in the
 
 A fine-grained personal access token has to be created per organization and
 rotated by hand before it expires (while a classic token is released with
-whatever scope and lifetime it was created with). Rewriting the Secret doesn't
-help a Task that is already queued: the
-frozen version no longer matches, and the Task ends `CredentialBlocked`.
-Instead, a credential reference can name a Secret holding a GitHub App's ID
-and private key. The credential broker then mints an installation token for
-each operation.
+whatever scope and lifetime it was created with). Instead of storing a token,
+a credential reference can name a Secret holding a GitHub App's ID and private
+key. The credential broker then mints an installation token for each operation.
 
 Before creating `orka.ai/github-app` Secrets, finish upgrading all controller
 and API/broker replicas to a version that enforces the `orka.ai/github-app`
@@ -552,11 +549,12 @@ the forge role needs the base and publication repositories under one
 account.
 
 The tokens last an hour, are minted per operation and aren't stored. All
-existing checks still apply. The controller freezes the App Secret's version
-at reservation, so rotating the private key ends queued Tasks as
-`CredentialBlocked`, as rotating a token does. Drain or let them finish
-before you rotate. If the App isn't installed on the repository or lacks the
-permission, the operation fails with a non-retryable credential error. If
+existing checks still apply. Unlike
+[stored bearer tokens](../reference/resources.md#rotating-workspace-credentials),
+GitHub App credentials are tied to the exact Secret version. Drain queued Tasks
+or let them finish before changing the App Secret. If the App isn't installed
+on the repository or lacks the permission, the operation fails with a
+non-retryable credential error. If
 GitHub is unavailable, the publisher retries. Anyone who may name the Secret in
 a Task can get tokens for every repository across every organization or account
 where the App is installed: each minted token is limited to the Task's

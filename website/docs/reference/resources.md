@@ -150,6 +150,10 @@ agent's process tree or Task status.
 
 #### Rotating workspace credentials
 
+GitHub App credential references require the exact Secret version recorded when the attempt
+was queued: the App ID and private key must stay together. The rules below apply to stored tokens
+and commit-signing keys.
+
 When an attempt is queued, the controller records each credential Secret's UID and a keyed,
 non-reversible fingerprint of its value. Before the prompt starts, and again at every
 credential release, it reads the Secret and accepts it only if the UID is unchanged and:
@@ -191,7 +195,7 @@ message. The message names the cause:
 | `credential_secret_missing` | The Secret or its key was deleted or emptied. |
 | `credential_secret_replaced` | The Secret was deleted and re-created. |
 | `credential_authority_changed` | The `orka.ai/credential-authority` annotation changed or was removed. |
-| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority. |
+| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority, or a GitHub App Secret version changed. |
 
 A failed Secret read returns the retryable `credential_broker_unavailable`. Attempts queued
 before this check keep requiring the exact `resourceVersion`.
