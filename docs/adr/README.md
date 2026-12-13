@@ -150,6 +150,15 @@ How monitors review and repair pull requests.
 | [0071](0071-repository-monitor-review-requesters.md) | Gate repository monitor review requests on code owners or named teams | Accepted |
 | [0082](0082-owned-pull-request-loop.md) | Keep a labelled pull request moving until it merges: one loop, one memory per role | Proposed |
 
+### Teammates
+
+Long-lived agents owned by a person, reachable from several channels, that act only through
+Orka's own primitives.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0091](0091-teammates.md) | Teammates: an owned, long-lived agent that acts only through Orka's own primitives | Proposed |
+
 ### Repository security scans
 
 How security scans decide which findings report the same bug.
