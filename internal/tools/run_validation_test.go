@@ -892,8 +892,8 @@ func TestRunValidationRejectsInvalidFrozenSettings(t *testing.T) {
 				t.Fatalf("Execute() error = %v", err)
 			}
 			parsed := parseRunValidationResult(t, result)
-			if parsed.Success || parsed.ErrorType != "validation_not_authorized" {
-				t.Fatalf("Execute() = %#v, want validation_not_authorized", parsed)
+			if parsed.Success || parsed.ErrorType != "validation_not_authorized" || !strings.Contains(parsed.Error, "validation settings are invalid") {
+				t.Fatalf("Execute() = %#v, want validation_not_authorized for the invalid settings", parsed)
 			}
 			var tasks corev1alpha1.TaskList
 			if err := k8sClient.List(ctx, &tasks); err != nil {
