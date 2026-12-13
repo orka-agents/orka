@@ -1,15 +1,15 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -29,27 +29,33 @@ func TestUsageStreamDeferredFinishWriteLogging(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		cancel       bool
-		rejectFinish bool
+		finishErr    error
 		wantStatus   string
+		wantTimedOut bool
 	}{
 		{name: "upstream close/write succeeds", wantStatus: store.UsageStatusFailed},
-		{name: "upstream close/write fails", rejectFinish: true, wantStatus: store.UsageStatusFailed},
+		{name: "upstream close/write fails", finishErr: errors.New("recorder fixture error"), wantStatus: store.UsageStatusFailed},
+		{name: "upstream close/write times out", finishErr: context.DeadlineExceeded, wantStatus: store.UsageStatusFailed, wantTimedOut: true},
 		{name: "caller cancellation/write succeeds", cancel: true, wantStatus: store.UsageStatusCancelled},
-		{name: "caller cancellation/write fails", cancel: true, rejectFinish: true, wantStatus: store.UsageStatusCancelled},
+		{name: "caller cancellation/write fails", cancel: true, finishErr: errors.New("recorder fixture error"), wantStatus: store.UsageStatusCancelled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
+			var logs []map[string]any
+			ctx := logf.IntoContext(t.Context(), funcr.NewJSON(func(obj string) {
+				event := map[string]any{}
+				if err := json.Unmarshal([]byte(obj), &event); err != nil {
+					t.Error(err)
+				}
+				logs = append(logs, event)
+			}, funcr.Options{}))
 
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			observations := make([]store.UsageObservation, 0, 2)
 			ctx = WithUsageRecorder(ctx, func(_ context.Context, observation store.UsageObservation) error {
 				observations = append(observations, observation)
-				if tc.rejectFinish && observation.Status != store.UsageStatusStarted {
-					return errors.New("recorder fixture error")
+				if observation.Status != store.UsageStatusStarted {
+					return tc.finishErr
 				}
 				return nil
 			})
@@ -77,19 +83,19 @@ func TestUsageStreamDeferredFinishWriteLogging(t *testing.T) {
 			require.Equal(t, start.CounterID+"/finish", finish.ID)
 			require.Equal(t, tc.wantStatus, finish.Status)
 
-			if !tc.rejectFinish {
-				require.Zero(t, logs.Len())
+			if tc.finishErr == nil {
+				require.Empty(t, logs)
 				return
 			}
-			var event map[string]string
-			require.NoError(t, json.Unmarshal(logs.Bytes(), &event), "expected exactly one log event")
-			delete(event, slog.TimeKey)
-			require.Equal(t, map[string]string{
-				slog.LevelKey:   slog.LevelError.String(),
-				slog.MessageKey: "persist deferred model stream usage finish",
-				"counter_id":    finish.CounterID,
-				"status":        tc.wantStatus,
-			}, event)
+			require.Len(t, logs, 1)
+			require.Equal(t, map[string]any{
+				"logger":     "",
+				"msg":        "persist deferred model stream usage finish",
+				"error":      nil,
+				"counter_id": finish.CounterID,
+				"status":     tc.wantStatus,
+				"timedOut":   tc.wantTimedOut,
+			}, logs[0])
 		})
 	}
 }
