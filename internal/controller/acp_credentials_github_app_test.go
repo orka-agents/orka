@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -15,6 +16,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
@@ -56,13 +58,15 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
 		Workspace: &corev1alpha1.WorkspaceConfig{ReadCredentialRef: ref, PublicationCredentialRef: ref},
 	}}
-	bindings, versions, err := resolvePromptCredentialBindings(context.Background(), reader, task)
+	fingerprintKey := []byte("test-fingerprint-key")
+	bindings, versions, err := resolvePromptCredentialBindings(context.Background(), reader, task, fingerprintKey)
 	if err != nil || len(bindings) != 2 || versions.SourceRead == "" || versions.SourceRead != versions.TargetWrite {
 		t.Fatalf("bindings = %#v, versions = %#v, err = %v", bindings, versions, err)
 	}
 	for i, role := range []store.PromptCredentialRole{store.PromptCredentialSourceRead, store.PromptCredentialTargetWrite} {
 		want := store.PromptCredentialBinding{Role: role, Namespace: "default", SecretName: "publisher-app", SecretKey: "privateKey",
-			SecretUID: "app-secret-uid", ResourceVersion: versions.SourceRead}
+			SecretUID: "app-secret-uid", ResourceVersion: versions.SourceRead, Scheme: store.PromptCredentialBindingSchemeV1,
+			MaterialFingerprint: workspacecredential.Fingerprint(fingerprintKey, "default", "app-secret-uid", "privateKey", bytes.TrimSpace(validPEM))}
 		if bindings[i] != want {
 			t.Fatalf("binding %d = %#v, want %#v", i, bindings[i], want)
 		}
@@ -80,7 +84,7 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "untyped-app", Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp},
 		},
 	}}
-	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, untypedTask); err == nil {
+	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, untypedTask, fingerprintKey); err == nil {
 		t.Fatal("untyped Secret for GitHubApp ref: want error")
 	}
 	if _, err := dispatcher.workspaceCredentialResourceVersion(context.Background(), untypedTask, untypedTask.Spec.Workspace.ReadCredentialRef); err == nil {
@@ -91,7 +95,7 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "publisher-app", Key: "privateKey"},
 		},
 	}}
-	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, rawRefTask); err == nil {
+	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, rawRefTask, fingerprintKey); err == nil {
 		t.Fatal("GitHubApp Secret for untyped ref: want error")
 	}
 	clientIDTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default"}, Spec: corev1alpha1.TaskSpec{
@@ -99,7 +103,7 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 			ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "client-id-app", Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp},
 		},
 	}}
-	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, clientIDTask); err != nil {
+	if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, clientIDTask, fingerprintKey); err != nil {
 		t.Fatalf("Client ID credential: %v", err)
 	}
 	for _, secretName := range []string{"bad-key-app", "missing-id-app"} {
@@ -108,7 +112,7 @@ func TestPromptCredentialBindingsFreezeGitHubAppSecret(t *testing.T) {
 				ReadCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: secretName, Key: "privateKey", Type: corev1alpha1.WorkspaceCredentialGitHubApp},
 			},
 		}}
-		if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, badTask); err == nil {
+		if _, _, err := resolvePromptCredentialBindings(context.Background(), reader, badTask, fingerprintKey); err == nil {
 			t.Fatalf("%s: want reservation error", secretName)
 		}
 	}

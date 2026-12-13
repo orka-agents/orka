@@ -19,6 +19,7 @@ import (
 )
 
 func TestUnreadRequestBodyCannotDesyncKeepAliveConnection(t *testing.T) {
+	t.Parallel()
 	server := NewServer(fake.NewClientBuilder().Build(), nil, ServerConfig{
 		WatchNamespace: "orka-system", EnforceNamespaceIsolation: true, Clientset: kubefake.NewClientset(),
 	})
@@ -54,6 +55,7 @@ func TestUnreadRequestBodyCannotDesyncKeepAliveConnection(t *testing.T) {
 }
 
 func TestDrainUnreadRequestBody(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{BodyLimit: defaultAPIRequestBodyLimit, StreamRequestBody: true})
 	app.Use(drainUnreadRequestBody)
 	app.Post("/ignore", func(c fiber.Ctx) error { return c.SendStatus(http.StatusAccepted) })
@@ -108,6 +110,7 @@ func TestDrainUnreadRequestBody(t *testing.T) {
 }
 
 func TestDrainUnreadRequestBodyGivesUpOnAStalledClient(t *testing.T) {
+	t.Parallel()
 	app := fiber.New(fiber.Config{BodyLimit: defaultAPIRequestBodyLimit, StreamRequestBody: true})
 	app.Use(drainUnreadRequestBody)
 	app.Post("/ignore", func(c fiber.Ctx) error { return c.SendStatus(http.StatusForbidden) })
@@ -147,6 +150,7 @@ func requireNextRequestServed(t *testing.T, conn net.Conn, reader *bufio.Reader,
 }
 
 func TestMalformedRequestErrorDoesNotEchoHeaders(t *testing.T) {
+	t.Parallel()
 	server := NewServer(fake.NewClientBuilder().Build(), nil, ServerConfig{
 		WatchNamespace: "orka-system", EnforceNamespaceIsolation: true, Clientset: kubefake.NewClientset(),
 	})

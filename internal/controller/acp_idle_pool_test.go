@@ -22,6 +22,7 @@ import (
 )
 
 func TestWorkspaceResumeTransitionPendingUsesAPIReader(t *testing.T) {
+	t.Parallel()
 	const (
 		testNamespace     = "default"
 		testWorkspaceName = "workspace"
@@ -98,6 +99,7 @@ func TestWorkspaceResumeTransitionPendingUsesAPIReader(t *testing.T) {
 }
 
 func TestReapIdlePoolsStartsTTLWhenActiveDemandSettles(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -177,6 +179,7 @@ func TestReapIdlePoolsStartsTTLWhenActiveDemandSettles(t *testing.T) {
 }
 
 func TestReapIdlePoolsRechecksFreshCapacityBeforeScaleDown(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -236,6 +239,7 @@ func TestReapIdlePoolsRechecksFreshCapacityBeforeScaleDown(t *testing.T) {
 }
 
 func TestReapIdlePoolsRetainsAttachedWorkspaceBeforeTaskDemandMetadata(t *testing.T) {
+	t.Parallel()
 	const (
 		namespace     = "default"
 		poolName      = "pool"
@@ -308,6 +312,7 @@ func TestReapIdlePoolsRetainsAttachedWorkspaceBeforeTaskDemandMetadata(t *testin
 }
 
 func TestReapIdlePoolsUsesOptimisticLockForFinalScaleDown(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -367,6 +372,7 @@ func TestReapIdlePoolsUsesOptimisticLockForFinalScaleDown(t *testing.T) {
 }
 
 func TestACPTaskDemandSettledAtUsesStableLegacyFallback(t *testing.T) {
+	t.Parallel()
 	created := metav1.NewTime(time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC))
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{CreationTimestamp: created},
@@ -378,6 +384,7 @@ func TestACPTaskDemandSettledAtUsesStableLegacyFallback(t *testing.T) {
 }
 
 func TestRecordPoolLastDemandAtPreservesConcurrentNewerTimestamp(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -409,6 +416,7 @@ func TestRecordPoolLastDemandAtPreservesConcurrentNewerTimestamp(t *testing.T) {
 }
 
 func TestReapStoppedSupersededPlainPoolDeletesAfterGrace(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
 	oldImage := "docker.io/sozercan/orka-acp@sha256:" + strings.Repeat("a", 64)
 	newImage := "docker.io/sozercan/orka-acp@sha256:" + strings.Repeat("9", 64)

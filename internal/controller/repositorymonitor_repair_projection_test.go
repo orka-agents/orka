@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryMonitorUpdateBranchRetriesSuccessProjections(t *testing.T) {
+	t.Parallel()
 	for _, projection := range []string{"monitor item", "event", "work action"} {
 		t.Run(projection, func(t *testing.T) {
 			ctx := context.Background()
@@ -98,6 +99,7 @@ func TestRepositoryMonitorUpdateBranchRetriesSuccessProjections(t *testing.T) {
 }
 
 func TestRepositoryMonitorUpdateBranchMergedPullRequestSettlesAutomergeState(t *testing.T) {
+	t.Parallel()
 	for _, merged := range []bool{true, false} {
 		t.Run(fmt.Sprintf("merged=%v", merged), func(t *testing.T) {
 			ctx := context.Background()

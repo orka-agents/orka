@@ -17,6 +17,7 @@ import (
 )
 
 func TestInternalInboxRejectsTaskReuseDuringAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, markRead := range []bool{false, true} {
 		t.Run("markRead="+strconv.FormatBool(markRead), func(t *testing.T) {
 			h, _, _ := setupTestInternalHandlers()

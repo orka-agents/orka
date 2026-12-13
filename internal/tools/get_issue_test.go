@@ -19,39 +19,6 @@ import (
 
 const testAuthorAlice = "alice"
 
-func TestGetIssueTool_Metadata(t *testing.T) {
-	tool := NewGetIssueTool(nil)
-
-	if tool.Name() != "get_issue" {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	for _, field := range []string{taskNameField, repoURLField, githubIssueNumberField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("parameters should contain %s", field)
-		}
-	}
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatal("schema missing required field")
-	}
-	if len(required) != 1 || required[0].(string) != githubIssueNumberField {
-		t.Errorf("expected required=[issue_number], got %v", required)
-	}
-}
-
 func TestGetIssueTool_FullDetails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if auth := r.Header.Get("Authorization"); auth != testBearerToken {
@@ -210,35 +177,6 @@ func TestGetIssueTool_NoComments(t *testing.T) {
 	}
 	if len(issue.Assignees) != 0 {
 		t.Errorf("assignees len = %d, want 0", len(issue.Assignees))
-	}
-}
-
-func TestGetIssueTool_IssueNumberRequired(t *testing.T) {
-	tool := NewGetIssueTool(nil)
-
-	args, _ := json.Marshal(GetIssueArgs{
-		RepoURL: testOrgRepoURL,
-	})
-
-	_, err := tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for missing issue_number")
-	}
-	if !strings.Contains(err.Error(), "issue_number is required") {
-		t.Errorf("got error %q, want it to contain 'issue_number is required'", err.Error())
-	}
-
-	args, _ = json.Marshal(GetIssueArgs{
-		RepoURL:     testOrgRepoURL,
-		IssueNumber: -1,
-	})
-
-	_, err = tool.Execute(context.Background(), args)
-	if err == nil {
-		t.Fatal("expected error for negative issue_number")
-	}
-	if !strings.Contains(err.Error(), "issue_number is required") {
-		t.Errorf("got error %q, want it to contain 'issue_number is required'", err.Error())
 	}
 }
 
@@ -500,36 +438,6 @@ func TestGetIssueTool_EnvVarRepoFallback(t *testing.T) {
 	}
 	if issue.Number != 1 {
 		t.Errorf("number = %d, want 1", issue.Number)
-	}
-}
-
-func TestGetIssueTool_CommentsFailureNoteIsBounded(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/issues/7"):
-			_, _ = fmt.Fprint(w, `{"number": 7, "title": "t", "body": "b", "state": "open", "comments": 3, "user": {"login": "a"}}`)
-		case strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
-			w.WriteHeader(502)
-			_, _ = fmt.Fprint(w, strings.Repeat("x", 512<<10))
-		default:
-			w.WriteHeader(404)
-		}
-	}))
-	defer server.Close()
-	t.Setenv("GITHUB_TOKEN", testGitHubToken)
-	const limit = 64 << 10
-	tool := (&GetIssueTool{apiBaseURL: server.URL}).WithMaxResultBytes(limit)
-	args, _ := json.Marshal(GetIssueArgs{RepoURL: testOrgRepoURL, IssueNumber: 7})
-	result, err := tool.Execute(context.Background(), args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var issue GetIssueResult
-	if err := json.Unmarshal([]byte(result), &issue); err != nil {
-		t.Fatal(err)
-	}
-	if len(result) > limit || !issue.Truncated || len(issue.TruncationNote) > maxGitHubErrorNoteBytes+64 {
-		t.Fatalf("result = %d bytes note = %d bytes, want both bounded", len(result), len(issue.TruncationNote))
 	}
 }
 

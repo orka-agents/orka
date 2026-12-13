@@ -2,7 +2,7 @@
 
 # The tag documents the human-readable version; the manifest-list digest makes
 # every supported platform immutable.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS upstream-artifacts
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS upstream-artifacts
 ARG TARGETARCH
 COPY workers/acp/images/artifact-tool.go /tmp/artifact-tool.go
 COPY NOTICE.md /artifacts/orka-NOTICE.md
@@ -37,7 +37,7 @@ RUN set -eu; \
       "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322" \
       /artifacts/orka-LICENSE 65536
 
-FROM --platform=$BUILDPLATFORM docker.io/library/node:22.22.0-bookworm-slim@sha256:dd9d21971ec4395903fa6143c2b9267d048ae01ca6d3ea96f16cb30df6187d94 AS adapter-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS adapter-builder
 ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_UPDATE_NOTIFIER=false
@@ -53,7 +53,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npm
 RUN npm run build && rm -rf /src/dist/tests
 RUN artifact-tool compare /src/dist /published/package/dist
 
-FROM --platform=$TARGETPLATFORM docker.io/library/node:22.22.0-trixie-slim@sha256:465a8c8f0f4103861bcbcf3e512608394b7155eccb1955425f4ea3f672ddc53e AS claude-layout
+FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS claude-layout
 ARG TARGETARCH
 ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false \
@@ -86,7 +86,7 @@ RUN set -eu; \
     ln -s "/opt/claude-agent-acp/node_modules/@anthropic-ai/$native_package/claude" \
       /opt/claude/bin/claude
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS supervisor-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS supervisor-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -105,7 +105,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       go build -buildvcs=false -trimpath -ldflags='-s -w' \
       -o /out/orka-acp-exec-helper ./cmd/orka-acp-exec-helper
 
-FROM --platform=$TARGETPLATFORM docker.io/library/node:22.22.0-trixie-slim@sha256:465a8c8f0f4103861bcbcf3e512608394b7155eccb1955425f4ea3f672ddc53e
+FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 LABEL org.opencontainers.image.title="Orka ACP Claude runtime" \
       org.opencontainers.image.description="Orka harness v2 ACP supervisor with Claude Agent ACP 0.89.1 and Claude Agent SDK 0.3.293 / Claude Code 2.1.293" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \

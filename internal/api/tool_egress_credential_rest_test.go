@@ -7,6 +7,7 @@ import (
 )
 
 func TestToolRESTRejectsSubstrateEgressCredentials(t *testing.T) {
+	t.Parallel()
 	spec := corev1alpha1.ToolSpec{MCP: &corev1alpha1.MCPToolServer{SubstrateActor: &corev1alpha1.SubstrateMCPActor{
 		Egress: []corev1alpha1.SubstrateActorEgressRule{{Scheme: corev1alpha1.SubstrateActorEgressSchemeHTTPS, Host: "api.github.com",
 			Credential: &corev1alpha1.SubstrateActorEgressCredential{SecretRef: corev1alpha1.SecretKeySelector{Name: "github", Key: "token"}}}},

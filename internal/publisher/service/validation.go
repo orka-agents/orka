@@ -212,6 +212,10 @@ func validateObjectID(value string) error {
 	return nil
 }
 
+func isRootGitmodulesPath(value string) bool {
+	return value == ".gitmodules"
+}
+
 func validateWorkspacePath(value string, maxBytes int) error {
 	if value == "" || len(value) > maxBytes || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") ||
 		strings.TrimSpace(value) != value || !utf8.ValidString(value) || hasControl(value) {

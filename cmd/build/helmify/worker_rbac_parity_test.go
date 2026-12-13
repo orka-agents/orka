@@ -120,6 +120,7 @@ func workerBindingHasOnlySubject(binding workerRBACDocument, name, namespace str
 }
 
 func TestWorkerRoleRejectsAggregatedPermissions(t *testing.T) {
+	t.Parallel()
 	const manifest = `apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -137,6 +138,7 @@ rules: []
 }
 
 func TestWorkerBindingMatchesImplicitSubjectNamespace(t *testing.T) {
+	t.Parallel()
 	binding := workerRBACDocument{Kind: "RoleBinding"}
 	binding.Metadata.Namespace = "orka-test"
 	binding.Subjects = []rbacv1.Subject{{Kind: "ServiceAccount", Name: "test-orka-ai-worker"}}
@@ -160,6 +162,7 @@ func TestWorkerBindingMatchesImplicitSubjectNamespace(t *testing.T) {
 }
 
 func TestWorkerBindingMatchesUserAndGroupSubjects(t *testing.T) {
+	t.Parallel()
 	const (
 		name      = "test-orka-ai-worker"
 		namespace = "orka-test"
@@ -228,6 +231,7 @@ func TestWorkerBindingMatchesUserAndGroupSubjects(t *testing.T) {
 }
 
 func TestStaticChartWorkerRBACMatchesSharedManifest(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "rbac", "worker_role.yaml"))
 	if err != nil {
 		t.Fatal(err)

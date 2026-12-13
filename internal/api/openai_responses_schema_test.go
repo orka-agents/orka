@@ -22,6 +22,7 @@ import (
 )
 
 func TestResponsesPinnedSDKSchema(t *testing.T) {
+	t.Parallel()
 	python := os.Getenv("ORKA_RESPONSES_INTEROP_PYTHON")
 	if python == "" {
 		t.Skip("set ORKA_RESPONSES_INTEROP_PYTHON to validate HTTP output with pinned SDK schemas")

@@ -20,6 +20,7 @@ import (
 
 //nolint:gocyclo // Keep exhausted command recovery and its public readiness outcome in one fixture.
 func TestRepositoryMonitorInventoryPreservesPreTaskRepairFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("terminal-pre-task")
@@ -115,6 +116,7 @@ func TestRepositoryMonitorInventoryPreservesPreTaskRepairFailure(t *testing.T) {
 }
 
 func TestRepositoryMonitorTerminalRepairProjectionUsesCurrentHeadEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		head          string

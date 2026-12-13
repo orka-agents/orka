@@ -64,6 +64,7 @@ func connectorClientSecret(namespace string) *corev1.Secret {
 }
 
 func TestConnectorProviderReconcilerConditions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		provider     *corev1alpha1.ConnectorProvider
@@ -169,6 +170,7 @@ func TestConnectorProviderReconcilerConditions(t *testing.T) {
 }
 
 func TestConnectorProviderReconcilerMissingAndDeleting(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	c := ctrlfake.NewClientBuilder().WithScheme(scheme).Build()
 	reconciler := &ConnectorProviderReconciler{Client: c, Scheme: scheme}
@@ -194,6 +196,7 @@ func TestConnectorProviderReconcilerMissingAndDeleting(t *testing.T) {
 }
 
 func TestConnectorProviderReconcilerReadError(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := testConnectorProvider("tenant", "github")
 	c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(provider).WithStatusSubresource(&corev1alpha1.ConnectorProvider{}).Build()
@@ -218,6 +221,7 @@ func TestConnectorProviderReconcilerReadError(t *testing.T) {
 }
 
 func TestConnectorProviderRequestsForSecret(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	github := testConnectorProvider("tenant", "github")
 	other := testConnectorProvider("tenant", "other")
@@ -232,6 +236,7 @@ func TestConnectorProviderRequestsForSecret(t *testing.T) {
 }
 
 func TestConnectorProviderDeletionWaitsForConnections(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	now := metav1.Now()

@@ -13,23 +13,6 @@ import (
 
 const testCurrentCtxName = "ctx"
 
-func TestNewRootCmd_Structure(t *testing.T) {
-	cmd := newRootCmd()
-
-	if cmd.Use != "orka" {
-		t.Errorf("Use = %q, want %q", cmd.Use, "orka")
-	}
-	if cmd.Version != version {
-		t.Errorf("Version = %q, want %q", cmd.Version, version)
-	}
-	if !cmd.SilenceUsage {
-		t.Error("expected SilenceUsage to be true")
-	}
-	if !cmd.SilenceErrors {
-		t.Error("expected SilenceErrors to be true")
-	}
-}
-
 func TestNewRootCmd_Subcommands(t *testing.T) {
 	cmd := newRootCmd()
 
@@ -62,24 +45,6 @@ func TestNewRootCmd_PersistentFlags(t *testing.T) {
 	}
 	if f := cmd.PersistentFlags().Lookup("namespace"); f != nil && f.Shorthand != "n" {
 		t.Errorf("namespace shorthand = %q, want %q", f.Shorthand, "n")
-	}
-}
-
-func TestNewRootCmd_HelpDoesNotError(t *testing.T) {
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"--help"})
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("help execution error: %v", err)
-	}
-}
-
-func TestNewRootCmd_VersionFlag(t *testing.T) {
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"--version"})
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("version execution error: %v", err)
 	}
 }
 

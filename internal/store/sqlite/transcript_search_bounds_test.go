@@ -10,6 +10,7 @@ import (
 )
 
 func TestSearchTranscriptHistoryBounds(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	require.NoError(t, s.CreateSession(t.Context(), &store.SessionRecord{
 		Namespace: "default", Name: "session", SessionType: "task",

@@ -75,17 +75,17 @@ func deployHarnessV2Fixture(runtimeName, deploymentName, serviceName, authSecret
 }
 
 func currentControllerEpoch() (uint64, error) {
-	cmd := exec.Command("kubectl", "get", "controllerepoch", "-n", namespace,
-		"-o", `jsonpath={.items[?(@.spec.name=="orka-controller")].status.epoch}`)
-	output, err := utils.Run(cmd)
-	if err != nil {
-		return 0, fmt.Errorf("get current controller epoch: %w", err)
+	deadline := time.Now().Add(controllerWriteFenceTimeout)
+	for {
+		epoch, err := liveControllerEpoch()
+		if err == nil {
+			return uint64(epoch.Status.Epoch), nil
+		}
+		if time.Now().After(deadline) {
+			return 0, fmt.Errorf("wait for a running controller to hold the epoch: %w", err)
+		}
+		time.Sleep(time.Second)
 	}
-	epoch, err := strconv.ParseUint(strings.TrimSpace(output), 10, 64)
-	if err != nil || epoch == 0 {
-		return 0, fmt.Errorf("parse current controller epoch %q", strings.TrimSpace(output))
-	}
-	return epoch, nil
 }
 
 func harnessV2FixtureManifest(runtimeName, deploymentName, serviceName, authSecretName string, controllerEpoch uint64) (map[string]any, error) {

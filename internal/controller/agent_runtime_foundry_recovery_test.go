@@ -29,6 +29,7 @@ import (
 )
 
 func TestAgentRuntimeFoundryRecoveryRequiresBrokerWitnessBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	configureFoundryRuntimeRecoveryFixture(t, f)
 	capabilities := newExternalRuntimeCapabilitiesProxy(t, f.server.URL(), func(response *harnessv2.CapabilitiesResponse) {
@@ -50,6 +51,7 @@ func TestAgentRuntimeFoundryRecoveryRequiresBrokerWitnessBeforeAdmission(t *test
 }
 
 func TestAgentRuntimeFoundryRecoveryCombinesLocalAndBrokerProof(t *testing.T) {
+	t.Parallel()
 	f := newFoundryRetirementFixture(t)
 	witness := f.witness(t)
 	originalDigest, err := runtimeWitnessDigest(witness)
@@ -96,6 +98,7 @@ func TestAgentRuntimeFoundryRecoveryCombinesLocalAndBrokerProof(t *testing.T) {
 }
 
 func TestAgentRuntimeFoundryRecoveryAfterImageRollout(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"none", "replacement template", "replacement Pod"} {
 		t.Run(change, func(t *testing.T) {
 			f := newFoundryRetirementFixture(t)
@@ -233,6 +236,7 @@ func rolloutFoundryRecoverySupervisor(t *testing.T, f *runtimeRecoveryFixture) {
 }
 
 func TestAgentRuntimeFoundryRecoveryCleansOnlyExposedTaskAndPreservesUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	f := newFoundryRetirementFixture(t)
 	witness := f.witness(t)
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "foundry-recovery-outbox.db"))
@@ -369,6 +373,7 @@ func foundryRecoveryExposedTask(t *testing.T, f *runtimeRecoveryFixture, d *ACPD
 }
 
 func TestAgentRuntimeFoundryRecoveryDeletingRegistrationRetiresLostBoot(t *testing.T) {
+	t.Parallel()
 	f := newFoundryRetirementFixture(t)
 	witness := f.witness(t)
 	f.restartContainer(t, true, false)
@@ -398,6 +403,7 @@ func TestAgentRuntimeFoundryRecoveryDeletingRegistrationRetiresLostBoot(t *testi
 }
 
 func TestAgentRuntimeFoundryRecoveryAdmissionRejectsBrokerDrift(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	configureFoundryRuntimeRecoveryFixture(t, f)
 	var changed atomic.Bool
@@ -430,6 +436,7 @@ func TestAgentRuntimeFoundryRecoveryAdmissionRejectsBrokerDrift(t *testing.T) {
 }
 
 func TestAgentRuntimeFoundryRecoveryRejectsIncompleteRemoteProof(t *testing.T) {
+	t.Parallel()
 	for _, defect := range []string{"wrong ledger", "wrong configuration", "wrong boot", "session scope", "not sealed", "unsettled", "not retired", "active invocation", "ambiguous invocation", "pending create", "wrong proof digest", "wrong relay", "wrong request digest"} {
 		t.Run(defect, func(t *testing.T) {
 			f := newFoundryRetirementFixture(t)
@@ -481,6 +488,7 @@ func TestAgentRuntimeFoundryRecoveryRejectsIncompleteRemoteProof(t *testing.T) {
 }
 
 func TestAgentRuntimeFoundryRecoveryRejectsChangedRelayAuthority(t *testing.T) {
+	t.Parallel()
 	for _, defect := range []string{"no old termination", "wrong old termination", "same container", "changed ledger", "changed agent", "busy replacement", "changed Service UID", "changed registration endpoint", "unwitnessed historical broker"} {
 		t.Run(defect, func(t *testing.T) {
 			f := newFoundryRetirementFixture(t)
@@ -532,6 +540,7 @@ func TestAgentRuntimeFoundryRecoveryRejectsChangedRelayAuthority(t *testing.T) {
 }
 
 func TestAgentRuntimeFoundryRecoveryRevalidatesAfterAuthenticatedResponse(t *testing.T) {
+	t.Parallel()
 	for _, defect := range []string{"leadership", "broker identity", "registration", "old termination", "current credentials"} {
 		t.Run(defect, func(t *testing.T) {
 			f := newFoundryRetirementFixture(t)
@@ -571,6 +580,7 @@ func TestAgentRuntimeFoundryRecoveryRevalidatesAfterAuthenticatedResponse(t *tes
 }
 
 func TestAgentRuntimeFoundryRecoveryRetriesOnlyMonotonicRetirement(t *testing.T) {
+	t.Parallel()
 	f := newFoundryRetirementFixture(t)
 	witness := f.witness(t)
 	f.restartContainer(t, true, false)
@@ -600,6 +610,7 @@ func TestAgentRuntimeFoundryRecoveryRetriesOnlyMonotonicRetirement(t *testing.T)
 }
 
 func TestAgentRuntimeFoundryRetirementProofOutlivesTransportExpiry(t *testing.T) {
+	t.Parallel()
 	f := newFoundryRetirementFixture(t)
 	witness := f.witness(t)
 	f.restartContainer(t, true, false)

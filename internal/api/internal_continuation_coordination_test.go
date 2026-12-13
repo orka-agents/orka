@@ -51,6 +51,7 @@ func requireFiberStatus(t *testing.T, err error, status int) {
 }
 
 func TestContinuationOfADelegatedChildKeepsItsCoordinationParent(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	coordinator := internalCallerAuthTaskObject("coordinator-a", "coordinator-a-uid", "", "", "")
 	child, continuation := parkedDelegatedChild("worker")
@@ -79,6 +80,7 @@ func TestContinuationOfADelegatedChildKeepsItsCoordinationParent(t *testing.T) {
 }
 
 func TestContinuationCoordinationParentFailsClosed(t *testing.T) {
+	t.Parallel()
 	scheme := internalCallerAuthScheme(t)
 	ctx := context.Background()
 	coordinator := internalCallerAuthTaskObject("coordinator-a", "coordinator-a-uid", "", "", "")
@@ -151,6 +153,7 @@ func transcriptTree() (continuation, sibling *corev1alpha1.Task, objects []clien
 }
 
 func TestResumedDelegatedChildKeepsItsTranscriptTree(t *testing.T) {
+	t.Parallel()
 	continuation, sibling, objects := transcriptTree()
 
 	require.ElementsMatch(t, []string{"coordinator-session", "worker-session", "peer-session"},
@@ -165,6 +168,7 @@ func TestResumedDelegatedChildKeepsItsTranscriptTree(t *testing.T) {
 }
 
 func TestTranscriptTreeIgnoresUnprovenContinuationLineage(t *testing.T) {
+	t.Parallel()
 	find := func(objects []client.Object, name string) *corev1alpha1.Task {
 		for _, object := range objects {
 			if object.GetName() == name {

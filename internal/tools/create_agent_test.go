@@ -23,20 +23,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-func TestCreateAgentTool_Name(t *testing.T) {
-	tool := NewCreateAgentTool(newFakeClient(), executionmode.HarnessV2)
-	if got := tool.Name(); got != createAgentToolName {
-		t.Errorf("Name() = %v, want %v", got, createAgentToolName)
-	}
-}
-
-func TestCreateAgentTool_Description(t *testing.T) {
-	tool := NewCreateAgentTool(newFakeClient(), executionmode.HarnessV2)
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCreateAgentTool_Parameters(t *testing.T) {
 	tool := NewCreateAgentTool(newFakeClient(), executionmode.HarnessV2)
 	params := tool.Parameters()

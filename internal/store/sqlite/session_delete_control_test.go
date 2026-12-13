@@ -10,6 +10,7 @@ import (
 )
 
 func TestDeleteSessionRejectsOpenDurableTurn(t *testing.T) {
+	t.Parallel()
 	s, control, fence := seedSessionForDurableDeleteTest(t, store.SessionTurnOpen, "")
 
 	if err := s.DeleteSession(context.Background(), control.Namespace, control.SessionName, time.Now().UTC()); !errors.Is(err, store.ErrConflict) {
@@ -31,6 +32,7 @@ func TestDeleteSessionRejectsOpenDurableTurn(t *testing.T) {
 }
 
 func TestDeleteSessionRejectsUndeliveredTurnProjection(t *testing.T) {
+	t.Parallel()
 	s, control, _ := seedSessionForDurableDeleteTest(t, store.SessionTurnFinalized, store.OutboxProjectionPending)
 
 	if err := s.DeleteSession(context.Background(), control.Namespace, control.SessionName, time.Now().UTC()); !errors.Is(err, store.ErrConflict) {
@@ -42,6 +44,7 @@ func TestDeleteSessionRejectsUndeliveredTurnProjection(t *testing.T) {
 }
 
 func TestDeleteSessionRejectsActiveMutationLease(t *testing.T) {
+	t.Parallel()
 	s, control, fence := seedSessionForDurableDeleteTest(t, "", "")
 	now := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	leased, err := s.AcquireSessionMutationLease(context.Background(), store.AcquireSessionMutationLeaseRequest{
@@ -70,6 +73,7 @@ func TestDeleteSessionRejectsActiveMutationLease(t *testing.T) {
 }
 
 func TestDeleteSessionRejectsPublicationBackedSessionClaim(t *testing.T) {
+	t.Parallel()
 	s, control, _ := seedSessionForDurableDeleteTest(t, store.SessionTurnFinalized, store.OutboxProjectionDelivered)
 	if _, err := s.db.ExecContext(context.Background(),
 		`UPDATE session_turns SET publication_id = 'publication-session-delete' WHERE namespace = ? AND session_name = ?`,
@@ -87,6 +91,7 @@ func TestDeleteSessionRejectsPublicationBackedSessionClaim(t *testing.T) {
 }
 
 func TestDeleteSessionReclaimsSettledDurableTurnState(t *testing.T) {
+	t.Parallel()
 	s, control, _ := seedSessionForDurableDeleteTest(t, store.SessionTurnFinalized, store.OutboxProjectionDelivered)
 	ctx := context.Background()
 

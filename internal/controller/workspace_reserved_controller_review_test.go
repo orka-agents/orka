@@ -19,6 +19,7 @@ import (
 )
 
 func TestExternalWorkspaceClassRejectsReservedLegacyControllerRoute(t *testing.T) {
+	t.Parallel()
 	for _, controllerName := range []string{acpWorkspaceControllerLabelValue, "adapter." + acpWorkspaceControllerLabelValue} {
 		t.Run(controllerName, func(t *testing.T) {
 			ctx := context.Background()
@@ -67,6 +68,7 @@ func TestExternalWorkspaceClassRejectsReservedLegacyControllerRoute(t *testing.T
 }
 
 func TestGenericWorkspaceProviderRejectsReservedLegacyControllerRoute(t *testing.T) {
+	t.Parallel()
 	for _, controllerName := range []string{acpWorkspaceControllerLabelValue, acpWorkspaceProviderControllerName, "generic." + acpWorkspaceControllerLabelValue} {
 		t.Run(controllerName, func(t *testing.T) {
 			class, provider, w := workspacePolicyReviewFixture(t)

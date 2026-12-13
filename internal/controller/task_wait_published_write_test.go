@@ -23,6 +23,7 @@ import (
 )
 
 func TestPublishedWriteTurnParksAndItsContinuationStartsFromTheSessionBaseline(t *testing.T) {
+	t.Parallel()
 	const repositoryID = "github.com/orka-agents/orka"
 	prePublicationSHA := strings.Repeat("a", 40)
 	publishedSHA := strings.Repeat("1", 40)

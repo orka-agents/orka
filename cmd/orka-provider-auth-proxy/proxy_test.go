@@ -63,13 +63,17 @@ func TestProviderAuthProxyForwards429WithoutRetry(t *testing.T) {
 
 func TestProviderAuthProxyDoesNotReplayAmbiguousPOST(t *testing.T) {
 	for _, tc := range []struct {
-		name, key string
-		qualified bool
+		name, key        string
+		qualified, retry bool
+		empty            bool
 	}{
-		{"ordinary/idempotency", "Idempotency-Key", false},
-		{"ordinary/x-idempotency", "X-Idempotency-Key", false},
-		{"qualified/idempotency", "Idempotency-Key", true},
-		{"qualified/x-idempotency", "X-Idempotency-Key", true},
+		{"ordinary/idempotency", "Idempotency-Key", false, false, false},
+		{"ordinary/x-idempotency", "X-Idempotency-Key", false, false, false},
+		{"qualified/idempotency", "Idempotency-Key", true, false, false},
+		{"qualified/x-idempotency", "X-Idempotency-Key", true, false, false},
+		{"upstream-retry/ordinary", "Idempotency-Key", false, true, false},
+		{"upstream-retry/qualified", "Idempotency-Key", true, true, false},
+		{"upstream-retry/empty", "Idempotency-Key", false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var warmAddr atomic.Value
@@ -93,6 +97,7 @@ func TestProviderAuthProxyDoesNotReplayAmbiguousPOST(t *testing.T) {
 			if tc.qualified {
 				cfg = proxyConfig{UpstreamBaseURL: fixtureEgress, Codex429RetryBaseURL: fixtureEgress, Codex429RetryModel: fixtureModel}
 			}
+			cfg.UpstreamRetry = tc.retry
 			proxy := newQualificationProxy(t, cfg, upstream.Listener.Addr().String())
 			send := func(method, path, body string) int {
 				r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -110,7 +115,11 @@ func TestProviderAuthProxyDoesNotReplayAmbiguousPOST(t *testing.T) {
 			if status := send(http.MethodGet, "/v1/models", ""); status != http.StatusNoContent {
 				t.Fatalf("warm-up HTTP=%d", status)
 			}
-			status := send(http.MethodPost, "/v1/responses", fixturePost)
+			post := fixturePost
+			if tc.empty {
+				post = ""
+			}
+			status := send(http.MethodPost, "/v1/responses", post)
 			if !reused.Load() || posts.Load() != 1 || status != http.StatusBadGateway {
 				t.Fatalf("ambiguous POST: reused connection=%t, upstream sends=%d, HTTP=%d", reused.Load(), posts.Load(), status)
 			}

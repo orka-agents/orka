@@ -21,6 +21,7 @@ import (
 )
 
 func TestMCPApprovalExpiresDuringSecretReload(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.ApprovalWaitTimeout = time.Second
 	reloadDeadline := make(chan time.Time, 1)
@@ -81,6 +82,7 @@ func TestMCPApprovalExpiresDuringSecretReload(t *testing.T) {
 }
 
 func TestBuildAgentRuntimeMCPConfigurationBoundsApprovalReadTimeout(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []string{"agentkit", "foundry"} {
 		for _, test := range []struct {
 			name     string
@@ -140,6 +142,7 @@ func TestBuildAgentRuntimeMCPConfigurationBoundsApprovalReadTimeout(t *testing.T
 }
 
 func TestMCPApprovalReadToolTimeoutDriftNeverExecutes(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	tool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{Name: f.request.Call.ToolName, Namespace: f.request.Namespace, UID: "read-tool-uid", Generation: 1},

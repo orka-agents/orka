@@ -20,6 +20,7 @@ import (
 
 //nolint:gocyclo // Exercise full inventory retirement and each durable settlement retry through Reconcile.
 func TestRepositoryMonitorPauseMissingIssueSettlesAttempt(t *testing.T) {
+	t.Parallel()
 	for _, projection := range []string{"", "job", "action", "command", "item"} {
 		t.Run(projection, func(t *testing.T) {
 			db := setupControllerSQLiteStore(t)

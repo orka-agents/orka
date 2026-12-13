@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkspaceCheckpointCleanupOnlyPreservesRequestsAndRoutes(t *testing.T) {
+	t.Parallel()
 	for _, routed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unrouted", true: "existing route"}[routed], func(t *testing.T) {
 			f := newExternalRuntimePoolFixture(t)
@@ -61,6 +62,7 @@ func TestWorkspaceCheckpointCleanupOnlyPreservesRequestsAndRoutes(t *testing.T) 
 }
 
 func TestWorkspaceCheckpointRoutingRequiresExactSourceAndProvider(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"valid", "replaced source", "replaced provider", "unsupported export", "unreported export"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()

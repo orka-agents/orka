@@ -23,6 +23,7 @@ import (
 )
 
 func TestRuntimePoolRetirementUnexpectedPodDeletionRetainsEvidence(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
@@ -174,6 +175,7 @@ func runtimePoolTestCompleteDeletedBoot(t *testing.T, r *RuntimePoolReconciler, 
 }
 
 func TestRuntimePoolBootReleasedWitnessDoesNotBlockNewBoot(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	base := f.r.Client
 	failPublication := true

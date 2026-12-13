@@ -34,6 +34,7 @@ func (s *cancellationStorageFence) WriteFence(ctx context.Context, contract stri
 }
 
 func TestRequestedCancellationStopsJobWhenSharedStateWritesAreRefused(t *testing.T) {
+	t.Parallel()
 	for _, requested := range []bool{true, false} {
 		name := "cancellation requested"
 		if !requested {
@@ -95,6 +96,7 @@ func TestRequestedCancellationStopsJobWhenSharedStateWritesAreRefused(t *testing
 }
 
 func TestRequestedCancellationStopsJobDuringStorageOutage(t *testing.T) {
+	t.Parallel()
 	for _, storageErr := range []error{store.ErrNotReady, store.ErrUnavailable} {
 		t.Run(storageErr.Error(), func(t *testing.T) {
 			task := &corev1alpha1.Task{
@@ -154,6 +156,7 @@ func TestRequestedCancellationStopsJobDuringStorageOutage(t *testing.T) {
 }
 
 func TestCancellationCollectsResultBeforeJobCleanup(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "cancel-task", Namespace: "default"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
@@ -176,6 +179,7 @@ func TestCancellationCollectsResultBeforeJobCleanup(t *testing.T) {
 }
 
 func TestCancellationStopsTheParentBeforeItsChildren(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "cancel-task", Namespace: "default", UID: "task-uid",
@@ -235,6 +239,7 @@ func TestCancellationStopsTheParentBeforeItsChildren(t *testing.T) {
 }
 
 func TestCancelledParentsJobStopsBeforeItsChildren(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "cancelled-task", Namespace: "default", UID: "cancelled-uid",
@@ -285,6 +290,7 @@ func TestCancelledParentsJobStopsBeforeItsChildren(t *testing.T) {
 }
 
 func TestCancelRequestStopsTheJobBeforeItsChildren(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "running-task", Namespace: "default", UID: "running-uid",

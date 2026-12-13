@@ -61,6 +61,7 @@ func renderToolboxTemplate(t *testing.T, pool *corev1alpha1.RuntimePool, policy 
 }
 
 func TestRuntimePoolPodTemplateUnchangedWithoutToolboxes(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	_, without := renderToolboxTemplate(t, pool, ACPToolboxPolicy{})
 	_, enabled := renderToolboxTemplate(t, pool, acpTestToolboxPolicy())
@@ -83,6 +84,7 @@ func TestRuntimePoolPodTemplateUnchangedWithoutToolboxes(t *testing.T) {
 }
 
 func TestRuntimePoolPodTemplateCopyModeWiresToolboxes(t *testing.T) {
+	t.Parallel()
 	toolboxes := runtimePoolTestToolboxes()
 	pool := runtimePoolToolboxTestObject(toolboxes...)
 	policy := acpTestToolboxPolicy()
@@ -228,6 +230,7 @@ func assertToolboxProjection(t *testing.T, template corev1.PodTemplateSpec) {
 }
 
 func TestRuntimePoolPodTemplateImageVolumeMode(t *testing.T) {
+	t.Parallel()
 	toolboxes := runtimePoolTestToolboxes()
 	pool := runtimePoolToolboxTestObject(toolboxes...)
 	policy := acpTestToolboxPolicy()
@@ -313,6 +316,7 @@ func assertRuntimeContainerProtections(t *testing.T, template corev1.PodTemplate
 }
 
 func TestRuntimePoolToolboxAdmissionFailsClosed(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
 	cfg, err := r.runtimePoolConfig(pool)
@@ -360,6 +364,7 @@ func TestRuntimePoolToolboxAdmissionFailsClosed(t *testing.T) {
 }
 
 func TestRuntimePoolReconcileReportsToolboxUnavailableWhenDisabled(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
 	r.ToolboxPolicy = acpTestToolboxPolicy()
@@ -397,6 +402,7 @@ func TestRuntimePoolReconcileReportsToolboxUnavailableWhenDisabled(t *testing.T)
 }
 
 func TestRuntimePoolToolboxFailureDrainsReadyPodWithoutActiveInstance(t *testing.T) {
+	t.Parallel()
 	scheme := runtimePoolTestScheme(t)
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	pod := runtimePoolReadyPod(pool, pool.Namespace, "codex-pod", "pod-uid-1", "10.0.0.21")
@@ -453,6 +459,7 @@ func TestRuntimePoolToolboxFailureDrainsReadyPodWithoutActiveInstance(t *testing
 }
 
 func TestRuntimePoolToolboxFailureScalesDownOnlyWhenSupervisorIsIdle(t *testing.T) {
+	t.Parallel()
 	scheme := runtimePoolTestScheme(t)
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	pod := runtimePoolReadyPod(pool, pool.Namespace, "codex-pod", "pod-uid-1", "10.0.0.21")
@@ -531,6 +538,7 @@ func TestRuntimePoolToolboxFailureScalesDownOnlyWhenSupervisorIsIdle(t *testing.
 }
 
 func TestRuntimePoolToolboxFailureClassification(t *testing.T) {
+	t.Parallel()
 	toolboxes := runtimePoolTestToolboxes()
 	pod := func(mutate func(*corev1.Pod)) []corev1.Pod {
 		p := corev1.Pod{}
@@ -718,6 +726,7 @@ func TestRuntimePoolToolboxFailureClassification(t *testing.T) {
 }
 
 func TestRuntimePoolToolboxImagePullRecoveryWindow(t *testing.T) {
+	t.Parallel()
 	for _, copyMode := range []bool{true, false} {
 		for _, reason := range []string{podWaitingReasonErrImagePull, podWaitingReasonImagePullBackOff, podWaitingReasonRegistryUnavailable, podWaitingReasonInvalidImageName} {
 			t.Run(fmt.Sprintf("copy=%t/%s", copyMode, reason), func(t *testing.T) {
@@ -773,6 +782,7 @@ func setToolboxPullObservation(t *testing.T, pod *corev1.Pod, first time.Time) {
 }
 
 func TestRuntimePoolToolboxPullObservationsSurviveControllerRestart(t *testing.T) {
+	t.Parallel()
 	for _, copyMode := range []bool{true, false} {
 		t.Run(fmt.Sprintf("copy=%t", copyMode), func(t *testing.T) {
 			ctx := context.Background()
@@ -840,6 +850,7 @@ func TestRuntimePoolToolboxPullObservationsSurviveControllerRestart(t *testing.T
 }
 
 func TestRuntimePoolToolboxesFromEnvironment(t *testing.T) {
+	t.Parallel()
 	if toolboxes, err := runtimePoolToolboxesFromEnvironment(map[string]string{}); err != nil || toolboxes != nil {
 		t.Fatalf("absent env: %v %#v", err, toolboxes)
 	}
@@ -863,6 +874,7 @@ func TestRuntimePoolToolboxesFromEnvironment(t *testing.T) {
 }
 
 func TestRuntimePoolReconcileReportsToolboxUnavailableForRestartedActivePod(t *testing.T) {
+	t.Parallel()
 	scheme := runtimePoolTestScheme(t)
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	pod := runtimePoolReadyPod(pool, pool.Namespace, "codex-pod", "pod-uid-1", "10.0.0.21")
@@ -928,6 +940,7 @@ func (s *toolboxDeployedAuthSupervisor) Probe(ctx context.Context, endpoint, tok
 }
 
 func TestRuntimePoolToolboxPolicyRemovalDrainsAcrossEpochChange(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("disabled=%t", disabled), func(t *testing.T) {
 			pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
@@ -966,6 +979,7 @@ func TestRuntimePoolToolboxPolicyRemovalDrainsAcrossEpochChange(t *testing.T) {
 }
 
 func TestRuntimePoolToolboxRetirementPreservesTaskCleanupReceipt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
@@ -1017,6 +1031,7 @@ func TestRuntimePoolToolboxRetirementPreservesTaskCleanupReceipt(t *testing.T) {
 }
 
 func TestRuntimePoolToolboxDrainRejectsMismatchedProbeFence(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
@@ -1039,6 +1054,7 @@ func TestRuntimePoolToolboxDrainRejectsMismatchedProbeFence(t *testing.T) {
 }
 
 func TestRuntimePoolRecoversFromTransientToolboxImagePull(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	pod := runtimePoolReadyPod(pool, pool.Namespace, "recovering-toolbox-pod", "recovering-toolbox-pod-uid", "10.0.0.85")
 	pod.Status.StartTime = new(metav1.NewTime(runtimePoolTestNow))
@@ -1071,6 +1087,7 @@ func TestRuntimePoolRecoversFromTransientToolboxImagePull(t *testing.T) {
 }
 
 func TestRuntimePoolToolboxPolicyRemovalRecyclesInPlaceSupervisorRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
@@ -1098,6 +1115,7 @@ func TestRuntimePoolToolboxPolicyRemovalRecyclesInPlaceSupervisorRestart(t *test
 }
 
 func TestRuntimePoolToolboxPullDeadlineSurvivesWaitingReasonChanges(t *testing.T) {
+	t.Parallel()
 	for _, copyMode := range []bool{true, false} {
 		t.Run(fmt.Sprintf("copy=%t", copyMode), func(t *testing.T) {
 			ctx := context.Background()
@@ -1144,6 +1162,7 @@ func TestRuntimePoolToolboxPullDeadlineSurvivesWaitingReasonChanges(t *testing.T
 }
 
 func TestRuntimePoolToolboxRestartRecycleRetriesAfterScaleToZero(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := runtimePoolToolboxTestObject(runtimePoolTestToolboxes()...)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
@@ -1182,6 +1201,7 @@ func TestRuntimePoolToolboxRestartRecycleRetriesAfterScaleToZero(t *testing.T) {
 }
 
 func TestValidateACPToolboxNodeSelectorRejectsInvalidLabels(t *testing.T) {
+	t.Parallel()
 	for _, selector := range []map[string]string{
 		{"zone": "bad/value"}, {"bad key": "a"}, {"example.com/": "a"},
 		{"zone": strings.Repeat("a", 64)}, {"BadPrefix.example/key": "a"},

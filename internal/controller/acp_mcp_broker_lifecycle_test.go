@@ -20,6 +20,7 @@ import (
 )
 
 func TestACPMCPBrokerCancelsInFlightToolWhenPromptAuthorityEnds(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		effect harnessv2.MCPToolEffect

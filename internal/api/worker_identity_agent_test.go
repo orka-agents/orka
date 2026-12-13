@@ -14,6 +14,7 @@ import (
 )
 
 func TestCreateTaskKeepsWorkersFromRootTasksForIdentityAgents(t *testing.T) {
+	t.Parallel()
 	identityAgent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "reviewer", Namespace: testDefaultNamespace},
 		Spec: corev1alpha1.AgentSpec{Identity: &corev1alpha1.AgentIdentity{

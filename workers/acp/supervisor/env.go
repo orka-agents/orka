@@ -491,6 +491,9 @@ func codexSessionProjection(
 	if effort := request.AgentConfiguration.ReasoningEffort; effort != "" {
 		config["model_reasoning_effort"] = effort
 	}
+	if limit := request.AgentConfiguration.ToolOutputTokenLimit; limit != 0 {
+		config["tool_output_token_limit"] = limit
+	}
 	if ask {
 		config["features"] = map[string]any{"unified_exec_tty": false}
 	}
@@ -1271,6 +1274,8 @@ analytics.enabled = false
 features.unbounded_connection_retries = false
 features.plugins = false
 features.apps = false
+features.guardian_approval = false
+features.memories = false
 otel.exporter = "none"
 otel.trace_exporter = "none"
 otel.metrics_exporter = "none"

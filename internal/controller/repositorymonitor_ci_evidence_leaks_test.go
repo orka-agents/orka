@@ -108,6 +108,7 @@ func repositoryMonitorEvidenceLeakCases() []repositoryMonitorEvidenceLeakCase {
 }
 
 func TestRepositoryMonitorEvidenceTextWithholdsCICredentials(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorEvidenceLeakCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			got, _ := repositoryMonitorEvidenceText(tc.input, 4096, 50)
@@ -136,6 +137,7 @@ func TestRepositoryMonitorEvidenceTextWithholdsCICredentials(t *testing.T) {
 }
 
 func TestRepositoryMonitorCIRepairPromptWithholdsCICredentials(t *testing.T) {
+	t.Parallel()
 	for _, tc := range repositoryMonitorEvidenceLeakCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			run := repositoryMonitorEvidenceTestRun(701, "deploy", "completed", "failure", 1)
@@ -167,6 +169,7 @@ func TestRepositoryMonitorCIRepairPromptWithholdsCICredentials(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceKeepsOrdinaryCIText(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		"##[error]Process completed with exit code 1.",
 		"--- FAIL: TestLogin (0.02s)",
@@ -198,6 +201,7 @@ func TestRepositoryMonitorEvidenceKeepsOrdinaryCIText(t *testing.T) {
 }
 
 func TestRepositoryMonitorEvidenceURLDropsWebhookPaths(t *testing.T) {
+	t.Parallel()
 	body := repositoryMonitorEvidenceLeakBody
 	for _, raw := range []string{
 		"https://hooks.slack.com/services/" + "T0" + "1ABCDEF/B0" + "1ABCDEF/" + body,

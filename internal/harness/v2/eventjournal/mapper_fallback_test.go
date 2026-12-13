@@ -9,6 +9,7 @@ import (
 )
 
 func TestLogicalFieldFallbackConsumesEachActualCopyOnce(t *testing.T) {
+	t.Parallel()
 	for _, parts := range [][]string{
 		{"ken=X\tto"},
 		{"=fixture token"},
@@ -34,6 +35,7 @@ func TestLogicalFieldFallbackConsumesEachActualCopyOnce(t *testing.T) {
 }
 
 func TestLogicalFieldCopyAccountingPreservesCredentialSplits(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{
 		"pwd=fixture", "token=fixture", "token_name\" :fixture", "pwd'\t=fixture",
 		"token is fixture", "token\tis\tfixture", "api key is fixture", "password is fixture",
@@ -70,6 +72,7 @@ func TestLogicalFieldCopyAccountingPreservesCredentialSplits(t *testing.T) {
 }
 
 func TestLogicalFieldCopyAccountingKeepsClippedAssignmentFinishes(t *testing.T) {
+	t.Parallel()
 	for _, parts := range [][]string{
 		{"to", "ken" + strings.Repeat("a", 800) + ":", "fixture"},
 		{"to", "ken" + strings.Repeat("a", 800) + "'\t:", "fixture"},
@@ -107,6 +110,7 @@ func TestLogicalFieldCopyAccountingKeepsClippedAssignmentFinishes(t *testing.T) 
 }
 
 func TestLogicalFieldFallbackRejectsFixedAssignmentTail(t *testing.T) {
+	t.Parallel()
 	for _, parts := range [][]string{
 		{"p", "wd && ls", "=fixture"},
 		{"to", "ken && ls", "=fixture"},

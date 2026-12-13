@@ -56,6 +56,7 @@ func postUpload(t *testing.T, app *fiber.App, path, body string) (*http.Response
 }
 
 func TestInternalUploadsAnswerUnknownOutcomeWithoutRetryHint(t *testing.T) {
+	t.Parallel()
 	for _, upload := range []struct {
 		name, method, path string
 		stored             func(*testing.T, *storageclient.Client) string

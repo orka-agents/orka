@@ -22,20 +22,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestWaitForTaskTool_Name(t *testing.T) {
-	tool := &WaitForTaskTool{}
-	if got := tool.Name(); got != waitForTaskToolName {
-		t.Errorf("Name() = %q, want %q", got, waitForTaskToolName)
-	}
-}
-
-func TestWaitForTaskTool_Description(t *testing.T) {
-	tool := &WaitForTaskTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestWaitForTaskTool_Parameters(t *testing.T) {
 	tool := &WaitForTaskTool{}
 	params := tool.Parameters()

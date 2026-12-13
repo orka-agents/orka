@@ -13,6 +13,7 @@ import (
 )
 
 func TestSubstrateMCPReadinessTreatsActorAuthenticationAsReachable(t *testing.T) {
+	t.Parallel()
 	for status, reachable := range map[int]bool{
 		http.StatusOK:                  true,
 		http.StatusMethodNotAllowed:    true,

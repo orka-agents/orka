@@ -21,6 +21,7 @@ import (
 )
 
 func TestRepositoryMonitorReconcileRefreshesRepairInventoryWithoutPublication(t *testing.T) {
+	t.Parallel()
 	for _, headChanged := range []bool{false, true} {
 		t.Run(fmt.Sprintf("head_changed_%t", headChanged), func(t *testing.T) {
 			ctx := t.Context()

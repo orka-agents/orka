@@ -17,6 +17,7 @@ import (
 )
 
 func TestACPConfigurationMismatchFailsDurablyInsteadOfCapacityRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "soul.db"))
 	defer closeStore()

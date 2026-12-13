@@ -22,6 +22,51 @@ type PolicyConfigMapKeyRef struct {
 	Key string `json:"key,omitempty"`
 }
 
+// RepositoryScanPatchVerificationSpec configures controller-executed patch verification.
+type RepositoryScanPatchVerificationSpec struct {
+	// Image is the digest-pinned OCI container image used to execute patch verification tests.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
+	Image string `json:"image"`
+
+	// Command is the shell command executed inside the verification container
+	// against the checked-out workspace.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=4096
+	Command string `json:"command"`
+
+	// RequireFailBeforePass requires the verification command to fail on the
+	// unpatched base commit before passing on the patched commit (fail->pass gate).
+	// +optional
+	RequireFailBeforePass bool `json:"requireFailBeforePass,omitempty"`
+}
+
+// RepositoryScanPoCExecutionSpec configures controller-replayed proof-of-concept
+// execution for validated findings in an egress-denied container.
+type RepositoryScanPoCExecutionSpec struct {
+	// Image is the digest-pinned OCI container image used to replay validator PoCs.
+	// When omitted, PatchVerification.Image is reused if configured.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// AllowedHarnesses restricts which PoC harness types the controller will replay.
+	// Defaults to ["go-test", "pytest", "sh"] when omitted.
+	// +optional
+	AllowedHarnesses []string `json:"allowedHarnesses,omitempty"`
+
+	// Timeout bounds each controller-replayed PoC execution. Defaults to 5m when omitted.
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+
+	// SandboxWorkspaceClassRef optionally binds an isolated ExecutionWorkspaceClass
+	// (e.g. gVisor/agent-sandbox) to validation agent Tasks for iterative PoC authoring.
+	// Exported PoCs are still replayed by the controller in a clean confined container.
+	// +optional
+	SandboxWorkspaceClassRef *WorkspaceClassReference `json:"sandboxWorkspaceClassRef,omitempty"`
+}
+
 // RepositoryScanSpec defines the desired state of RepositoryScan.
 // +kubebuilder:validation:XValidation:rule="self.repoURL == oldSelf.repoURL",message="repoURL is immutable; create a new RepositoryScan for a different repository"
 type RepositoryScanSpec struct {
@@ -137,9 +182,33 @@ type RepositoryScanSpec struct {
 	// AnalysisAgentRef is the agent used for scan runs.
 	AnalysisAgentRef AgentReference `json:"analysisAgentRef"`
 
+	// ScoutAgentRef is the optional lightweight agent used for broad component-slice
+	// triage while cross-component investigations and baseline audits stay on AnalysisAgentRef.
+	// Defaults to AnalysisAgentRef when omitted.
+	// +optional
+	ScoutAgentRef *AgentReference `json:"scoutAgentRef,omitempty"`
+
+	// ValidationAgentRef is the optional agent used for finding validation runs.
+	// Defaults to AnalysisAgentRef when omitted.
+	// +optional
+	ValidationAgentRef *AgentReference `json:"validationAgentRef,omitempty"`
+
 	// PatchAgentRef is the agent used for patch proposal runs.
 	// +optional
 	PatchAgentRef *AgentReference `json:"patchAgentRef,omitempty"`
+
+	// PatchVerification configures optional controller-executed test verification
+	// for remediation patches. When configured with a digest-pinned image and
+	// test command, Orka runs the test command against both the base commit
+	// (expecting failure when RequireFailBeforePass is true) and the patched
+	// commit (expecting success) before opening or accepting a verified fix.
+	// +optional
+	PatchVerification *RepositoryScanPatchVerificationSpec `json:"patchVerification,omitempty"`
+
+	// PoCExecution configures optional controller-replayed PoC verification for
+	// validated findings in an egress-denied container.
+	// +optional
+	PoCExecution *RepositoryScanPoCExecutionSpec `json:"pocExecution,omitempty"`
 
 	// MaxFindingsPerRun bounds scan output volume.
 	// +optional

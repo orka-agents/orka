@@ -20,6 +20,7 @@ import (
 const targetReadCredentialName = "target-read"
 
 func TestReclaimStandaloneTaskBranchClaimAdvancesThenDeletes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-old", "prompt-old")
@@ -65,6 +66,7 @@ func TestReclaimStandaloneTaskBranchClaimAdvancesThenDeletes(t *testing.T) {
 }
 
 func TestReclaimStandaloneTaskBranchClaimAcceptsLegacyDigest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-legacy", "prompt-legacy")
@@ -103,6 +105,7 @@ func TestReclaimStandaloneTaskBranchClaimAcceptsLegacyDigest(t *testing.T) {
 }
 
 func TestEnsureBranchClaimAcceptsLegacyDigestOnlyForPersistedPublication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-legacy-admission", "prompt-legacy-admission")
@@ -141,6 +144,7 @@ func TestEnsureBranchClaimAcceptsLegacyDigestOnlyForPersistedPublication(t *test
 }
 
 func TestReclaimStandaloneTaskBranchClaimWaitsForEffectsAndPreservesSessions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-effects", "prompt-effects")
@@ -213,6 +217,7 @@ func TestReclaimStandaloneTaskBranchClaimWaitsForEffectsAndPreservesSessions(t *
 }
 
 func TestReclaimStandaloneTaskBranchClaimPreservesOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-unknown", "prompt-unknown")
@@ -228,6 +233,7 @@ func TestReclaimStandaloneTaskBranchClaimPreservesOutcomeUnknown(t *testing.T) {
 }
 
 func TestUnpublishedBranchClaimCleanupReclaimsOnlyCreationWonByCaller(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	dispatcher := &ACPDispatcher{Store: controlStore}
@@ -289,6 +295,7 @@ func TestUnpublishedBranchClaimCleanupReclaimsOnlyCreationWonByCaller(t *testing
 }
 
 func TestPersistedPublicationRecoveryFinishesAfterStandaloneClaimReclaimed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-recovery", "prompt-recovery")
@@ -323,6 +330,7 @@ func TestPersistedPublicationRecoveryFinishesAfterStandaloneClaimReclaimed(t *te
 }
 
 func TestLoadPersistedPublicationRecoveryUsesContinuationTargetSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-continuation-recovery", "prompt-continuation-recovery")
@@ -387,6 +395,7 @@ func TestLoadPersistedPublicationRecoveryUsesContinuationTargetSource(t *testing
 }
 
 func TestLoadPersistedPublicationRecoveryUsesTargetReadForSameRepositoryContinuation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-same-repo-continuation", "prompt-same-repo-continuation")
@@ -441,6 +450,7 @@ func TestLoadPersistedPublicationRecoveryUsesTargetReadForSameRepositoryContinua
 }
 
 func TestLoadPersistedPublicationRecoveryRejectsMissingOutcomeUnknownClaim(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-missing-unknown", "prompt-missing-unknown")

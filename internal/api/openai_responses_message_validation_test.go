@@ -15,6 +15,7 @@ import (
 )
 
 func TestResponsesProductionIncompleteMessageNeverCompletes(t *testing.T) {
+	t.Parallel()
 	for _, stream := range []bool{false, true} {
 		for _, disabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stream=%t/disabled=%t", stream, disabled), func(t *testing.T) {
@@ -39,6 +40,7 @@ func TestResponsesProductionIncompleteMessageNeverCompletes(t *testing.T) {
 }
 
 func TestResponsesProductionMessageRole(t *testing.T) {
+	t.Parallel()
 	for _, role := range []struct {
 		name        string
 		value       any

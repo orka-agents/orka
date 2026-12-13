@@ -15,6 +15,7 @@ import (
 )
 
 func TestGatewayTaskMessageBudgetConfiguredCapAndReplay(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{2, 12} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			s, db, _, _, task := newGatewayMessageFixture(t)
@@ -54,6 +55,7 @@ func TestGatewayTaskMessageBudgetConfiguredCapAndReplay(t *testing.T) {
 }
 
 func TestGatewayReplyEligibilityIndependentOfAdmissionAvailability(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"not ready", "unobserved generation", "capability withdrawn", "capability unknown", "contract withdrawn"} {
 		t.Run(state, func(t *testing.T) {
 			s, _, _, _, task := newGatewayMessageFixture(t)
@@ -91,6 +93,7 @@ func TestGatewayReplyEligibilityIndependentOfAdmissionAvailability(t *testing.T)
 }
 
 func TestGatewayReplyEligibilityPendingLinkThenBound(t *testing.T) {
+	t.Parallel()
 	s, _, _ := newGatewayServiceFixture(t)
 	setGatewayAgentNativeAI(t, s, true)
 	updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) {

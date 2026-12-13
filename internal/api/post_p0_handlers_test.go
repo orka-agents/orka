@@ -115,6 +115,7 @@ func (s *postP0FailingAppendEventStore) AppendExecutionEvent(
 }
 
 func TestListSessionEventsAggregatesTaskEvents(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
 	appendSessionEvent(t, eventStore, taskTimelineTestTaskName, events.ExecutionEventTypeTaskStarted, now)
@@ -142,6 +143,7 @@ func TestListSessionEventsAggregatesTaskEvents(t *testing.T) {
 }
 
 func TestSessionEventEndpointsHideGatewaySessions(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	h, app := setupPostP0Handlers(t, eventStore, &postP0FakeSessionStore{records: map[string]*store.SessionRecord{
 		"default/gateway-session": {
@@ -166,6 +168,7 @@ func TestSessionEventEndpointsHideGatewaySessions(t *testing.T) {
 }
 
 func TestStreamSessionEventsReconnect(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
 	appendSessionEvent(t, eventStore, taskTimelineTestTaskName, events.ExecutionEventTypeTaskStarted, now)
@@ -181,6 +184,7 @@ func TestStreamSessionEventsReconnect(t *testing.T) {
 }
 
 func TestStreamSessionEventsCompletesWhenSessionDeleted(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	sessionStore := &postP0FakeSessionStore{
 		records: map[string]*store.SessionRecord{
@@ -198,6 +202,7 @@ func TestStreamSessionEventsCompletesWhenSessionDeleted(t *testing.T) {
 }
 
 func TestGetTaskTraceAPI(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "trace-task", events.ExecutionEventTypeTaskStarted)
 	appendToolEvent(t, eventStore, "trace-task", events.ExecutionEventTypeToolCallStarted, "call-1")
@@ -227,6 +232,7 @@ func TestGetTaskTraceAPI(t *testing.T) {
 }
 
 func TestGetTaskTraceAPIReadsFullEventStream(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
 		Namespace:  "default",
@@ -290,6 +296,7 @@ func TestGetTaskTraceAPIReadsFullEventStream(t *testing.T) {
 }
 
 func TestGetTaskTraceAPIRejectsTooManyEvents(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	for i := range maxTaskTraceEvents + 1 {
 		if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
@@ -317,6 +324,7 @@ func TestGetTaskTraceAPIRejectsTooManyEvents(t *testing.T) {
 }
 
 func TestTaskApprovalDecisionAPIAppendsEvent(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{"approvalID": "approval-1", "action": "create_pr", "riskSummary": "opens a PR"})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{Namespace: "default", StreamType: store.ExecutionEventStreamTypeTask, StreamID: "approval-task", TaskName: "approval-task", Type: events.ExecutionEventTypeApprovalRequested, Content: content}); err != nil {
@@ -365,6 +373,7 @@ func TestTaskApprovalDecisionAPIAppendsEvent(t *testing.T) {
 }
 
 func TestTaskApprovalDecisionAPISurvivesContentTruncation(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{"approvalID": "approval-big", "action": "create_pr", "riskSummary": "opens a PR"})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
@@ -424,6 +433,7 @@ func TestTaskApprovalDecisionAPISurvivesContentTruncation(t *testing.T) {
 }
 
 func TestTaskApprovalDecisionAPIOmitsDeletedSession(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{"approvalID": "approval-stale", "action": "create_pr"})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
@@ -463,6 +473,7 @@ func TestTaskApprovalDecisionAPIOmitsDeletedSession(t *testing.T) {
 }
 
 func TestTaskApprovalDecisionAPIRejectsTerminalTaskAndRecordsActor(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{"approvalID": "approval-1", "action": "create_pr"})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
@@ -538,6 +549,7 @@ func TestTaskApprovalDecisionAPIRejectsTerminalTaskAndRecordsActor(t *testing.T)
 }
 
 func TestTaskApprovalDecisionAPIAppendsSessionEvent(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{"approvalID": "approval-1", "action": "create_pr"})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
@@ -580,6 +592,7 @@ func TestTaskApprovalDecisionAPIAppendsSessionEvent(t *testing.T) {
 }
 
 func TestTaskApprovalDecisionAPIPagesApprovalEvents(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	for i := range store.MaxExecutionEventLimit {
 		content, _ := json.Marshal(map[string]string{"approvalID": fmt.Sprintf("approval-%d", i), "action": "noop"})
@@ -631,6 +644,7 @@ func TestTaskApprovalDecisionAPIPagesApprovalEvents(t *testing.T) {
 }
 
 func TestForkTaskAPI(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "source-task", events.ExecutionEventTypeTaskStarted)
 	appendTestTaskEvent(t, eventStore, "source-task", events.ExecutionEventTypeWorkerStarted)
@@ -688,6 +702,7 @@ func TestForkTaskAPI(t *testing.T) {
 }
 
 func TestForkTaskAPIMaterializesSelectedAgentCurrentRuntimePolicy(t *testing.T) {
+	t.Parallel()
 	contract := corev1alpha1.AgentRuntimeContractHarnessV2
 	for _, tt := range []struct {
 		name                     string
@@ -778,6 +793,7 @@ func TestForkTaskAPIMaterializesSelectedAgentCurrentRuntimePolicy(t *testing.T) 
 }
 
 func TestForkTaskAPIDetachesSessionWhenAgentRefChanges(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "source-task", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "source-task")
@@ -824,6 +840,7 @@ func TestForkTaskAPIDetachesSessionWhenAgentRefChanges(t *testing.T) {
 }
 
 func TestForkTaskAPIDetachesGatewaySession(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "gateway-source", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "gateway-source")
@@ -896,6 +913,7 @@ func TestForkTaskAPIDetachesGatewaySession(t *testing.T) {
 }
 
 func TestResolveForkSessionNamesDetachesGatewayOwnershipWhenSessionMissing(t *testing.T) {
+	t.Parallel()
 	source := testTask("default", "gateway-missing-session-source")
 	source.Spec.RequestedBy = &corev1alpha1.RequestedBy{Issuer: "gateway.orka.ai/default/namespace-uid/chat/gateway-uid"}
 	source.Spec.Transaction = &corev1alpha1.TaskTransaction{ID: "gateway-transaction"}
@@ -924,6 +942,7 @@ func TestResolveForkSessionNamesDetachesGatewayOwnershipWhenSessionMissing(t *te
 }
 
 func TestForkTaskAPIDoesNotAppendRequestEventWhenCreateFails(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "source-task", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "source-task")
@@ -951,6 +970,7 @@ func TestForkTaskAPIDoesNotAppendRequestEventWhenCreateFails(t *testing.T) {
 }
 
 func TestForkTaskAPISucceedsWhenRequestEventAppendFails(t *testing.T) {
+	t.Parallel()
 	baseStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, baseStore, "source-task", events.ExecutionEventTypeTaskStarted)
 	eventStore := &postP0FailingAppendEventStore{
@@ -982,6 +1002,7 @@ func TestForkTaskAPISucceedsWhenRequestEventAppendFails(t *testing.T) {
 }
 
 func TestForkTaskAPIAddsContextToLegacyTopLevelAIPrompt(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "legacy-ai-source", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "legacy-ai-source")
@@ -1015,6 +1036,7 @@ func TestForkTaskAPIAddsContextToLegacyTopLevelAIPrompt(t *testing.T) {
 }
 
 func TestForkTaskAPIClearsScheduleForOneShotFork(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "scheduled-source-task", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "scheduled-source-task")
@@ -1049,6 +1071,7 @@ func TestForkTaskAPIClearsScheduleForOneShotFork(t *testing.T) {
 }
 
 func TestForkTaskAPIClearsDeletedSessionRef(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "stale-source-task", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "stale-source-task")
@@ -1086,6 +1109,7 @@ func TestForkTaskAPIClearsDeletedSessionRef(t *testing.T) {
 }
 
 func TestForkTaskAPIBoundsForkContextAndMarksTruncated(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	for range forkcontext.DefaultMaxEvents + 5 {
 		appendTestTaskEvent(t, eventStore, "long-source-task", events.ExecutionEventTypeWorkerStarted)
@@ -1115,6 +1139,7 @@ func TestForkTaskAPIBoundsForkContextAndMarksTruncated(t *testing.T) {
 }
 
 func TestForkTaskAPIMarksCompatibilityScanTruncatedAfterCoalescing(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvent(t, eventStore, store.ExecutionEvent{
 		Type: events.ExecutionEventTypeToolCallCompleted, Summary: taskTimelineToolResultSummary,
@@ -1147,6 +1172,7 @@ func TestForkTaskAPIMarksCompatibilityScanTruncatedAfterCoalescing(t *testing.T)
 }
 
 func TestForkTaskAPIRejectsOversizeForkWith413(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "big-source", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "big-source")
@@ -1175,6 +1201,7 @@ func TestForkTaskAPIRejectsOversizeForkWith413(t *testing.T) {
 }
 
 func TestForkTaskAPIAutoNameForksAreDistinct(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "branch-source", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "branch-source")
@@ -1216,6 +1243,7 @@ func TestForkTaskAPIAutoNameForksAreDistinct(t *testing.T) {
 }
 
 func TestForkTaskAPIIdempotencyKeyRetryIsIdempotent(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "idem-source", events.ExecutionEventTypeTaskStarted)
 	source := testTask("default", "idem-source")
@@ -1257,6 +1285,7 @@ func TestForkTaskAPIIdempotencyKeyRetryIsIdempotent(t *testing.T) {
 }
 
 func TestGetTaskTraceAPIPagesBeyondEventLimit(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendToolEvent(t, eventStore, "long-trace-task", events.ExecutionEventTypeToolCallStarted, "early-call")
 	for range store.MaxExecutionEventLimit {
@@ -1315,6 +1344,7 @@ func appendToolEvent(t *testing.T, eventStore store.ExecutionEventStore, taskNam
 }
 
 func TestTaskApprovalDecisionAPIIgnoresPassiveExpiryWithoutTerminalEvent(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]string{
 		"approvalID": "approval-expiring",
@@ -1350,6 +1380,7 @@ func TestTaskApprovalDecisionAPIIgnoresPassiveExpiryWithoutTerminalEvent(t *test
 }
 
 func TestTaskApprovalDecisionAPIAcceptsAParkedSignOffAfterTheTurnEnded(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]any{"approvalID": "parked-1", "action": "Agent sign-off (parked turn)", "parked": true})
 	for _, id := range []string{"parked-1", "other-1"} {
@@ -1397,6 +1428,7 @@ func TestTaskApprovalDecisionAPIAcceptsAParkedSignOffAfterTheTurnEnded(t *testin
 }
 
 func TestTaskApprovalDecisionAPIRejectsAParkedSignOffAfterAFailedTurn(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	content, _ := json.Marshal(map[string]any{"approvalID": "parked-1", "action": "Agent sign-off (parked turn)", "parked": true})
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{

@@ -12,6 +12,7 @@ import (
 )
 
 func TestTaskImmutabilityRuleOnAPIServer(t *testing.T) {
+	t.Parallel()
 	apiClient := newArchivedSessionAPIClient(t)
 	ctx := t.Context()
 	digest := agentcontext.Digest("bound")

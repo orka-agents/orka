@@ -34,20 +34,6 @@ func createRelativeSymlink(t *testing.T, target, link string) {
 	}
 }
 
-func TestFileWriteTool_Name(t *testing.T) {
-	tool := NewFileWriteTool()
-	if got := tool.Name(); got != fileWriteToolName {
-		t.Errorf("Name() = %v, want %v", got, fileWriteToolName)
-	}
-}
-
-func TestFileWriteTool_Description(t *testing.T) {
-	tool := NewFileWriteTool()
-	if desc := tool.Description(); desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestFileWriteTool_Parameters(t *testing.T) {
 	tool := NewFileWriteTool()
 	params := tool.Parameters()

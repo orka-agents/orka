@@ -20,6 +20,7 @@ import (
 )
 
 func TestReclaimGatewaySessionArchivesTurnsAndPreservesUnrelatedState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-complete")
@@ -75,6 +76,7 @@ func TestReclaimGatewaySessionArchivesTurnsAndPreservesUnrelatedState(t *testing
 }
 
 func TestResumeGatewaySessionCleanupAfterRuntimeFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-runtime-retry")
@@ -121,6 +123,7 @@ func TestResumeGatewaySessionCleanupAfterRuntimeFailure(t *testing.T) {
 }
 
 func TestResumeGatewaySessionCleanupAfterStorageRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	f := seedGatewaySessionCleanupState(t, ctx, s, kubeClient, persistence, db, fence, "gateway-storage-retry")
@@ -153,6 +156,7 @@ func TestResumeGatewaySessionCleanupAfterStorageRollback(t *testing.T) {
 }
 
 func TestReclaimGatewaySessionRejectsChangedCandidateBeforeRuntime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*controlstore.GatewaySessionCleanupCandidate)
@@ -201,6 +205,7 @@ func TestReclaimGatewaySessionRejectsChangedCandidateBeforeRuntime(t *testing.T)
 }
 
 func TestResumeGatewaySessionCleanupPreservesReplacement(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"transcript", "control object"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := context.Background()

@@ -7,6 +7,7 @@ import (
 )
 
 func TestPlannedAgentTaskSoulRuntimeCompatibility(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	for _, provider := range []corev1alpha1.AgentRuntimeType{
 		corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude,

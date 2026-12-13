@@ -37,6 +37,7 @@ func (s *nativeDeliveryFailureStore) TransitionPromptAttemptDelivery(ctx context
 }
 
 func TestACPDispatcherFirstNativeCaptureRecoveryPreservesExactEvidence(t *testing.T) {
+	t.Parallel()
 	for _, takeover := range []bool{false, true} {
 		name := "same-epoch-restart"
 		if takeover {
@@ -144,6 +145,7 @@ func (r nativeRecoveryPoolReadFailure) Get(ctx context.Context, key client.Objec
 }
 
 func TestACPDispatcherFirstNativeCaptureRecoveryAfterPoolRetirement(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		poolChange string
@@ -313,6 +315,7 @@ func TestACPDispatcherFirstNativeCaptureRecoveryAfterPoolRetirement(t *testing.T
 }
 
 func TestACPDispatcherPoisonedWorkspaceFailureDoesNotAttemptNativeCapture(t *testing.T) {
+	t.Parallel()
 	for _, validationError := range []bool{false, true} {
 		name := "read-only-modified"
 		if validationError {
@@ -379,6 +382,7 @@ func TestACPDispatcherPoisonedWorkspaceFailureDoesNotAttemptNativeCapture(t *tes
 }
 
 func TestACPDispatcherNativeContinuityRetainsUnsupportedTerminalState(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name            string
 		terminal        harnessv2.EventType
@@ -482,6 +486,7 @@ func TestACPDispatcherNativeContinuityRetainsUnsupportedTerminalState(t *testing
 }
 
 func TestACPDispatcherNonAppendingNativeRuntimeRetirementSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	for _, beforeDelete := range []bool{false, true} {
 		name := "delete-failed"
 		if beforeDelete {
@@ -588,6 +593,7 @@ func (w *nativeAcceptedStatusFailureWriter) Patch(ctx context.Context, object cl
 }
 
 func TestACPDispatcherNonAppendingNativeRetirementSurvivesAcceptedStatusWriteFailure(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "native retirement survives acceptance status failure")
@@ -639,6 +645,7 @@ func TestACPDispatcherNonAppendingNativeRetirementSurvivesAcceptedStatusWriteFai
 }
 
 func TestNativeCapturePersistsUnderCanonicalSessionOwner(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	raw, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "native-owner.db"))
 	defer closeStore()
@@ -710,6 +717,7 @@ func TestNativeCapturePersistsUnderCanonicalSessionOwner(t *testing.T) {
 }
 
 func TestACPDispatcherRejectsIncompatibleNativeRuntimeBeforeSessionMutation(t *testing.T) {
+	t.Parallel()
 	for _, runtimeType := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude} {
 		t.Run(string(runtimeType), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -774,6 +782,7 @@ func TestACPDispatcherRejectsIncompatibleNativeRuntimeBeforeSessionMutation(t *t
 }
 
 func TestACPDispatcherNativeContinuityCarriesCheckpointAcrossNonSuccess(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		terminal      harnessv2.EventType
@@ -863,6 +872,7 @@ func TestACPDispatcherNativeContinuityCarriesCheckpointAcrossNonSuccess(t *testi
 }
 
 func TestACPDispatcherExpiredNativeCaptureIntentStartsFreshSafeCapture(t *testing.T) {
+	t.Parallel()
 	for _, proof := range []harnessv2.ErrorCode{harnessv2.ErrorCodeNativeCaptureNotStarted, harnessv2.ErrorCodeNativeCaptureRetryReady} {
 		t.Run(string(proof), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -955,6 +965,7 @@ func TestACPDispatcherExpiredNativeCaptureIntentStartsFreshSafeCapture(t *testin
 }
 
 func TestACPDispatcherNativeRestoreHonorsHistoryCutoff(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		uid      types.UID
@@ -1058,6 +1069,7 @@ func TestACPDispatcherNativeRestoreHonorsHistoryCutoff(t *testing.T) {
 }
 
 func TestNativeCaptureDiscardsASnapshotTaintedDuringCapture(t *testing.T) {
+	t.Parallel()
 	for _, nativeContinuity := range []bool{false, true} {
 		name := "first-native-turn"
 		if nativeContinuity {
@@ -1143,6 +1155,7 @@ func TestNativeCaptureDiscardsASnapshotTaintedDuringCapture(t *testing.T) {
 }
 
 func TestOperatorTaintReconcilesAPersistedCaptureIntent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	raw, _, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "native-taint-intent.db"))
 	defer closeStore()

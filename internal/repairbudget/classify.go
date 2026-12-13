@@ -1,0 +1,47 @@
+package repairbudget
+
+import corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+
+const PreStartFailureReason = "repair_task_pre_start_failure"
+
+const codexNativeToolRefusal = "codex ACP runtime cannot exactly enforce provider-native tool restrictions"
+
+func ClassifyPreStartFailure(status corev1alpha1.TaskStatus) (reason, diagnostic string) {
+	if status.Phase != corev1alpha1.TaskPhaseFailed || hasTaskExecutionEvidence(status) ||
+		!unadmittedExecution(status.Execution) || !unrequestedDelivery(status.Delivery) {
+		return "", ""
+	}
+	if status.Execution.Reason == "InvalidRuntimeProfile" && status.Execution.Message == codexNativeToolRefusal {
+		return PreStartFailureReason, codexNativeToolRefusal
+	}
+	return PreStartFailureReason, "repair Task failed ACP planning before admission"
+}
+
+func hasTaskExecutionEvidence(status corev1alpha1.TaskStatus) bool {
+	return status.StartTime != nil || status.Attempts != 0 || status.Iteration != 0 ||
+		status.JobName != "" || status.JobUID != "" ||
+		status.ExecutionOutcome != nil || status.ResultRef != nil || status.ExecutionWorkspace != nil ||
+		len(status.ConnectionBindings) > 0 || len(status.ChildTasks) > 0 || status.Wait != nil
+}
+
+func unadmittedExecution(execution *corev1alpha1.TaskExecutionStatus) bool {
+	if execution == nil {
+		return false
+	}
+	switch execution.Reason {
+	case "InvalidRuntimeProfile", "InvalidWorkspace":
+	default:
+		return false
+	}
+	return *execution == (corev1alpha1.TaskExecutionStatus{
+		State: corev1alpha1.TaskExecutionStateFailed, Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
+		Reason: execution.Reason, Message: execution.Message, LastTransitionTime: execution.LastTransitionTime,
+	})
+}
+
+func unrequestedDelivery(delivery *corev1alpha1.TaskDeliveryStatus) bool {
+	return delivery == nil || *delivery == (corev1alpha1.TaskDeliveryStatus{
+		State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
+		LastTransitionTime: delivery.LastTransitionTime,
+	})
+}

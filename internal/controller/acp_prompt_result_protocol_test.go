@@ -29,6 +29,7 @@ func (s *lostResponseReceiptStore) SavePromptResultReceipt(ctx context.Context, 
 }
 
 func TestSettlingAfterLostResultReceiptResponseIsIdempotent(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := configureRecoveryJournalIdentity(t, fixture)

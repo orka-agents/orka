@@ -15,6 +15,7 @@ import (
 )
 
 func TestACPDispatcherFailsCreateFalseTaskForMissingSession(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	creates, prompts := 0, 0

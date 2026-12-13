@@ -58,6 +58,7 @@ func apiAuthorizationDocRoutes(doc string) []apiAuthorizationDocRow {
 }
 
 func TestExternalAPIRouteInventoryMatchesAuthorizationDoc(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(apiAuthorizationDocPath)
 	require.NoError(t, err)
 	doc := string(raw)
@@ -207,6 +208,7 @@ func apiAuthorizationDocNamesPermission(additional string, permission apiResourc
 }
 
 func TestAPIAuthorizationDocNamesPermissionPairsVerbsWithResources(t *testing.T) {
+	t.Parallel()
 	const group = "core.orka.ai"
 	create := apiResourcePermission{group, "repositorymonitors/runs", "create", "name"}
 	patch := apiResourcePermission{group, "repositorymonitors", "patch", "name"}

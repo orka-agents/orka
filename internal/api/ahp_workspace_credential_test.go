@@ -29,6 +29,7 @@ import (
 )
 
 func TestAHPGitCredentialHelper(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "github-token")
 	helper := strings.Replace(strings.TrimPrefix(ahpGitCredentialHelper, "!"), ahpGitTokenFile, file, 1)
 	run := func(action string) string {
@@ -43,6 +44,7 @@ func TestAHPGitCredentialHelper(t *testing.T) {
 }
 
 func TestAHPWorkspaceAsksGitHubOnlyThroughTheHelper(t *testing.T) {
+	t.Parallel()
 	w := &ahpWorkspaces{namespace: "orka-ahp-workspaces", image: "example.com/git@sha256:" + ahpHash("x")}
 	pod := w.podSpec(ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")})
 	env := map[string]string{}
@@ -56,6 +58,7 @@ func TestAHPWorkspaceAsksGitHubOnlyThroughTheHelper(t *testing.T) {
 }
 
 func TestAHPWorkspaceTokenIsKnownBeforeItIsWritten(t *testing.T) {
+	t.Parallel()
 	token := "first-token-0123456789"
 	b := &ahpBackend{now: time.Now, cfg: AHPBackendConfig{
 		RepositoryCredential: func(context.Context, string, string, string) (string, error) { return token, nil },
@@ -87,6 +90,7 @@ func TestAHPWorkspaceTokenIsKnownBeforeItIsWritten(t *testing.T) {
 }
 
 func TestAHPWorkspaceRecoversTheTokenAnEarlierRunInstalled(t *testing.T) {
+	t.Parallel()
 	b := &ahpBackend{now: time.Now, cfg: AHPBackendConfig{
 		RepositoryCredential: func(context.Context, string, string, string) (string, error) { return "", nil },
 	}}
@@ -123,6 +127,7 @@ func TestAHPWorkspaceRecoversTheTokenAnEarlierRunInstalled(t *testing.T) {
 }
 
 func TestAHPWorkspaceTokenHistoryIsBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	w := &ahpWorkspaces{b: &ahpBackend{now: func() time.Time { return now }}}
 	alice := ahphost.UserKey("https://issuer.example", "alice")
@@ -144,6 +149,7 @@ func TestAHPWorkspaceTokenHistoryIsBounded(t *testing.T) {
 }
 
 func TestAHPWorkspaceRetriesATokenItCouldNotRemove(t *testing.T) {
+	t.Parallel()
 	b := &ahpBackend{now: time.Now, cfg: AHPBackendConfig{
 		RepositoryCredential: func(context.Context, string, string, string) (string, error) {
 			return "", errors.New("the link is gone")
@@ -170,6 +176,7 @@ func TestAHPWorkspaceRetriesATokenItCouldNotRemove(t *testing.T) {
 }
 
 func TestAHPWorkspaceCredentialInstallsOnceWhileRequestsOverlap(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	b := &ahpBackend{now: time.Now, cfg: AHPBackendConfig{
 		RepositoryCredential: func(context.Context, string, string, string) (string, error) {

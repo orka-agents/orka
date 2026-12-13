@@ -28,6 +28,7 @@ func foundryRecoveryPodSpec(local corev1.PodSpec) corev1.PodSpec {
 }
 
 func TestAgentRuntimeRecoveryTopologyAcceptsExactLocalAndFoundryPods(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	local := *f.pod.Spec.DeepCopy()
 	local.Containers[0].SecurityContext = &corev1.SecurityContext{Capabilities: &corev1.Capabilities{
@@ -75,6 +76,7 @@ func TestAgentRuntimeRecoveryTopologyAcceptsExactLocalAndFoundryPods(t *testing.
 }
 
 func TestAgentRuntimeRecoveryRejectsSupervisorServiceAccountToken(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	spec := *f.pod.Spec.DeepCopy()
 	spec.Volumes = []corev1.Volume{{Name: "azure-identity", VolumeSource: corev1.VolumeSource{
@@ -177,6 +179,7 @@ func testFoundryRecoveryBrokerIdentity() *harnessv2.FoundryBrokerIdentity {
 }
 
 func TestAgentRuntimeRecoveryFoundryUsesAuthenticatedDrainWithoutContainerFallback(t *testing.T) {
+	t.Parallel()
 	for _, lostBoot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "authenticated drain", true: "lost supervisor remains blocked"}[lostBoot], func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)

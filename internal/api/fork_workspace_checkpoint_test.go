@@ -25,6 +25,7 @@ import (
 )
 
 func TestForkWorkspaceUsesIndependentSessionAndExplicitData(t *testing.T) {
+	t.Parallel()
 	for _, selected := range []bool{false, true} {
 		spec := corev1alpha1.TaskSpec{
 			SessionRef: &corev1alpha1.SessionReference{Name: "source"},
@@ -49,6 +50,7 @@ func TestForkWorkspaceUsesIndependentSessionAndExplicitData(t *testing.T) {
 }
 
 func TestForkWorkspaceIdempotencyRequiresSameCheckpoint(t *testing.T) {
+	t.Parallel()
 	checkpoint := &corev1alpha1.WorkspaceCheckpointReference{
 		Name: "selected-data", UID: "checkpoint-uid", Digest: "sha256:" + strings.Repeat("a", 64),
 	}
@@ -128,6 +130,7 @@ func TestForkWorkspaceIdempotencyRequiresSameCheckpoint(t *testing.T) {
 }
 
 func TestForkWorkspaceRejectsMalformedCheckpointBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		field string
@@ -172,6 +175,7 @@ func TestForkWorkspaceRejectsMalformedCheckpointBeforeWriting(t *testing.T) {
 }
 
 func TestForkWorkspaceGatewayCheckpointAPI(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		missingSession bool

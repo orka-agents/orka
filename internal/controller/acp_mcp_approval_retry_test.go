@@ -101,6 +101,7 @@ func configureApprovalRetryReadFault(t *testing.T, f *mcpApprovalFixture, source
 }
 
 func TestMCPApprovalReadDeadlineBoundsBlockingReads(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		firstOutage   bool
@@ -148,6 +149,7 @@ func TestMCPApprovalReadDeadlineBoundsBlockingReads(t *testing.T) {
 }
 
 func TestMCPApprovalStorageReadRecoveryContinuesOriginalCall(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"decision", "receipt"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -173,6 +175,7 @@ func TestMCPApprovalStorageReadRecoveryContinuesOriginalCall(t *testing.T) {
 }
 
 func TestMCPApprovalReadRetriesKeepOriginalExpiry(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"decision", "receipt", "secret"} {
 		t.Run(source, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -274,6 +277,7 @@ func TestMCPApprovalReadRetriesKeepOriginalExpiry(t *testing.T) {
 }
 
 func TestMCPApprovalSecretReadRetriesStopOnCancellation(t *testing.T) {
+	t.Parallel()
 	for _, cancellation := range []string{"caller", "prompt"} {
 		t.Run(cancellation, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -315,6 +319,7 @@ func (s *approvalAmbiguousClaimStore) TransitionExternalEffect(ctx context.Conte
 }
 
 func TestMCPApprovalAmbiguousClaimIsNotRetried(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	effects := &approvalAmbiguousClaimStore{ExternalEffectStore: f.broker.Effects}
 	f.broker.Effects = effects

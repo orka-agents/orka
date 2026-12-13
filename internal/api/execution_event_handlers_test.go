@@ -23,6 +23,7 @@ import (
 )
 
 func TestListTaskEvents(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStoreWithClock(func() time.Time {
 		return time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
 	})
@@ -58,6 +59,7 @@ func TestListTaskEvents(t *testing.T) {
 }
 
 func TestTaskEventsMissingTaskAndNamespaceAuthorization(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 
 	t.Run("missing task returns 404", func(t *testing.T) {
@@ -89,6 +91,7 @@ func TestTaskEventsMissingTaskAndNamespaceAuthorization(t *testing.T) {
 }
 
 func TestListTaskEventsUsesStreamIDWhenTaskNameMetadataDiffers(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	if _, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
 		Namespace:  "default",
@@ -121,6 +124,7 @@ func TestListTaskEventsUsesStreamIDWhenTaskNameMetadataDiffers(t *testing.T) {
 }
 
 func TestStreamTaskEventsSSEReplayHeartbeatAndPolling(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStoreWithClock(func() time.Time {
 		return time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
 	})
@@ -186,6 +190,7 @@ func TestStreamTaskEventsSSEReplayHeartbeatAndPolling(t *testing.T) {
 }
 
 func TestStreamTaskEventsFlushesCompletionAfterExactLimitBatch(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	for range store.MaxExecutionEventLimit - 1 {
 		appendTestTaskEvent(t, eventStore, "task-limit", events.ExecutionEventTypeWorkerStarted)
@@ -202,6 +207,7 @@ func TestStreamTaskEventsFlushesCompletionAfterExactLimitBatch(t *testing.T) {
 }
 
 func TestStreamTaskEventsReplaysPostTerminalEventsBeforeComplete(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendTestTaskEvent(t, eventStore, "task-terminal", events.ExecutionEventTypeTaskStarted)
 	appendTestTaskEvent(t, eventStore, "task-terminal", events.ExecutionEventTypeTaskSucceeded)
@@ -222,6 +228,7 @@ func TestStreamTaskEventsReplaysPostTerminalEventsBeforeComplete(t *testing.T) {
 }
 
 func TestSSETaskEventsCancellationExitsCleanly(t *testing.T) {
+	t.Parallel()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	h, app := setupTaskEventHandlers(t, eventStore, testTask("default", "task-cancel"))
 	configureShortTaskEventStream(h)

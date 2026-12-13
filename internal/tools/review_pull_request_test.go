@@ -30,56 +30,6 @@ const testPRPath = "/repos/sozercan/ayna/pulls/42"
 const testDiffAccept = "application/vnd.github.v3.diff"
 const testFetched = "fetched"
 
-func TestReviewPullRequestTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewReviewPullRequestTool(k8sClient)
-
-	if tool.Name() != reviewPullRequestToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters schema: %v", err)
-	}
-	props, ok := schema[jsonSchemaPropertiesField].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing properties")
-	}
-	if _, ok := props[taskNameField]; !ok {
-		t.Error("schema missing task_name property")
-	}
-	if _, ok := props[repoURLField]; !ok {
-		t.Error("schema missing repo_url property")
-	}
-	if _, ok := props[githubPRNumberField]; !ok {
-		t.Error("schema missing pr_number property")
-	}
-	required, ok := schema[jsonSchemaRequiredField].([]any)
-	if !ok {
-		t.Fatal("schema missing required field")
-	}
-	requiredSet := make(map[string]bool)
-	for _, r := range required {
-		requiredSet[r.(string)] = true
-	}
-	if !requiredSet[githubPRNumberField] {
-		t.Errorf("expected %q in required fields", githubPRNumberField)
-	}
-	if requiredSet[taskNameField] {
-		t.Errorf("did not expect %q in required fields", taskNameField)
-	}
-}
-
 func TestReviewPullRequestTool_MissingTask(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestBrokeredCoordinationRegistrationBuildsACPDescriptors(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 
 	scheme := runtime.NewScheme()

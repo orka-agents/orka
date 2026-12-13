@@ -21,6 +21,7 @@ import (
 const unsupportedACPAgentSkillsMessage = "built-in ACP runtimes do not support Agent.spec.skills; refusing to omit declared skills"
 
 func TestPlanACPRuntimeRejectsDeclaredAgentSkills(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	for _, runtimeType := range []corev1alpha1.AgentRuntimeType{
 		corev1alpha1.AgentRuntimeCodex,
@@ -52,6 +53,7 @@ func TestPlanACPRuntimeRejectsDeclaredAgentSkills(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRejectsAgentSkillsBeforePoolDemand(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

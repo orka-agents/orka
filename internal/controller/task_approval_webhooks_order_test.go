@@ -53,6 +53,7 @@ func newBlockingApprovalReceiver(t *testing.T, read func() *corev1alpha1.Task) *
 }
 
 func TestTaskReconcilerAdvancesThePhaseBeforeASlowApprovalReceiver(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhasePending, bothApprovalEvents...)
 	task.Spec.Type = corev1alpha1.TaskTypeContainer
 	task.Finalizers = []string{labels.TaskFinalizer}
@@ -126,6 +127,7 @@ func TestTaskReconcilerAdvancesThePhaseBeforeASlowApprovalReceiver(t *testing.T)
 }
 
 func TestTaskReconcilerDeliversApprovalNoticesWhenThePhaseWorkFails(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded, bothApprovalEvents...)
 	task.Spec.Type = corev1alpha1.TaskTypeContainer
 	task.Finalizers = []string{labels.TaskFinalizer}
@@ -161,6 +163,7 @@ func TestTaskReconcilerDeliversApprovalNoticesWhenThePhaseWorkFails(t *testing.T
 }
 
 func TestTaskReconcilerReconcilesAgainWhenTheLastApprovalNoticeSettles(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskWebhookEventApprovalRequested)
 	task.Spec.Type = corev1alpha1.TaskTypeContainer
 	task.Finalizers = []string{labels.TaskFinalizer}
@@ -200,6 +203,7 @@ func TestTaskReconcilerReconcilesAgainWhenTheLastApprovalNoticeSettles(t *testin
 }
 
 func TestTaskReconcilerDeliversParkedSignOffNoticesAfterThePhaseWork(t *testing.T) {
+	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Spec.WebhookEvents = []corev1alpha1.TaskWebhookEvent{corev1alpha1.TaskWebhookEventApprovalRequested}
 	task.Status.ApprovalWebhooks = &corev1alpha1.TaskApprovalWebhooks{Tracking: true}
@@ -238,6 +242,7 @@ func TestTaskReconcilerDeliversParkedSignOffNoticesAfterThePhaseWork(t *testing.
 }
 
 func TestTaskReconcilerRetiresDeselectedApprovalNoticesBeforeHandoff(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhasePending, bothApprovalEvents...)
 	task.Spec.Type = corev1alpha1.TaskTypeContainer
 	task.Finalizers = []string{labels.TaskFinalizer}

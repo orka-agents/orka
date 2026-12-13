@@ -8,6 +8,7 @@ import (
 )
 
 func TestRepositoryMonitorPullRequestIncludeLabelsAPI(t *testing.T) {
+	t.Parallel()
 	spec := corev1alpha1.RepositoryMonitorSpec{RepoURL: "https://github.com/orka-agents/orka"}
 	spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
 	if err := validateRepositoryMonitorSupportedTargets(spec); err != nil {

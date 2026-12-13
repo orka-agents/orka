@@ -96,6 +96,7 @@ func wakeTestWorkspace() *workspacev1alpha1.ExecutionWorkspace {
 }
 
 func TestACPWorkspaceTaskWakeRequestsTargetGatedTasks(t *testing.T) {
+	t.Parallel()
 	workspace := wakeTestWorkspace()
 	reader := wakeTestReader(t,
 		wakeTestTask("team", "linked", wakeTestLabel(acpExecutionWorkspaceLinkLabel, workspace.Name)),
@@ -118,6 +119,7 @@ func TestACPWorkspaceTaskWakeRequestsTargetGatedTasks(t *testing.T) {
 }
 
 func TestACPWorkspaceTaskWakeRequestsIgnoreForeignWorkspaces(t *testing.T) {
+	t.Parallel()
 	workspace := wakeTestWorkspace()
 	delete(workspace.Annotations, acpExecutionWorkspacePoolAnnotation)
 	reader := wakeTestReader(t, wakeTestTask("team", "linked", wakeTestLabel(acpExecutionWorkspaceLinkLabel, workspace.Name)))
@@ -130,6 +132,7 @@ func TestACPWorkspaceTaskWakeRequestsIgnoreForeignWorkspaces(t *testing.T) {
 }
 
 func TestACPRuntimePoolTaskWakeRequestsTargetQueuedAndLinkedTasks(t *testing.T) {
+	t.Parallel()
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "team", Name: "acp-ws-pool",
 		Labels: map[string]string{acpExecutionWorkspaceLinkLabel: "acp-ws-session"},
@@ -148,6 +151,7 @@ func TestACPRuntimePoolTaskWakeRequestsTargetQueuedAndLinkedTasks(t *testing.T) 
 }
 
 func TestACPWorkspaceTaskWakePredicate(t *testing.T) {
+	t.Parallel()
 	base := wakeTestWorkspace()
 	base.Status = workspacev1alpha1.ExecutionWorkspaceStatus{
 		ObservedGeneration: 3, State: workspacev1alpha1.ExecutionWorkspaceStateReady,
@@ -221,6 +225,7 @@ func TestACPWorkspaceTaskWakePredicate(t *testing.T) {
 }
 
 func TestACPRuntimePoolTaskWakePredicate(t *testing.T) {
+	t.Parallel()
 	observed := metav1.Now()
 	base := &corev1alpha1.RuntimePool{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "pool", Generation: 2},
@@ -273,6 +278,7 @@ func TestACPRuntimePoolTaskWakePredicate(t *testing.T) {
 }
 
 func TestExecutionBindingLeavesTaskReadyForOptimisticWorkspaceLink(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := bindingTestTask()
@@ -309,6 +315,7 @@ func TestExecutionBindingLeavesTaskReadyForOptimisticWorkspaceLink(t *testing.T)
 }
 
 func TestExecutionBindingRefusesToAdoptAnAdvancedTask(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := bindingTestTask()

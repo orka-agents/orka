@@ -97,7 +97,7 @@ func TestWrappersPassCallsThrough(t *testing.T) {
 			client, faults := newClient(t)
 			track(faults)
 			return client
-		}, storagetest.ProviderAttachesEnvelopes())
+		}, storagetest.Parallel(), storagetest.ProviderAttachesEnvelopes())
 	})
 	t.Run("artifact provider", func(t *testing.T) {
 		storagetest.RunArtifacts(t, func(t *testing.T) storagev1.ArtifactProvider {
@@ -106,7 +106,7 @@ func TestWrappersPassCallsThrough(t *testing.T) {
 			backend := openSQLite(t)
 			backend.RequireWriteEnvelopes()
 			return artifactsWithMirror{ArtifactProvider: faults.WrapArtifacts(backend), ControllerEpochMirror: backend}
-		})
+		}, storagetest.Parallel())
 	})
 	calls := 0
 	for _, faults := range injectors {

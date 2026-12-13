@@ -494,14 +494,21 @@ func (s *mcpProxySession) handleToolCall(w http.ResponseWriter, r *http.Request,
 		case errors.Is(err, errMCPCallNotAuthorized):
 			writeMCPRPCError(w, rpc.ID, -32001, "MCP tool call is not authorized")
 		case errors.Is(err, errMCPBrokerInvalidResponse):
-			writeMCPRPCError(w, rpc.ID, -32002, "MCP broker returned an invalid response")
+			writeMCPRPCError(w, rpc.ID, -32002, mcpBrokerOutcomeUnknownMessage(harnessv2.MCPBrokerErrorInvalidResponse))
+		case errors.Is(err, errMCPBrokerRefused):
+			code, _ := harnessv2.MCPBrokerRefusalOf(err)
+			writeMCPRPCResult(w, rpc.ID, mcpBrokerRefusalResult(params.Name, code))
 		default:
-			writeMCPRPCError(w, rpc.ID, -32002, "MCP broker call failed")
+			message := "MCP broker call failed"
+			if code, ok := harnessv2.MCPBrokerErrorCodeOf(err); ok {
+				message = mcpBrokerOutcomeUnknownMessage(code)
+			}
+			writeMCPRPCError(w, rpc.ID, -32002, message)
 		}
 		return
 	}
 	result := map[string]any{
-		"content": []map[string]any{{"type": "text", "text": string(response.Result)}},
+		"content": mcpTextContent(string(response.Result)),
 		"isError": response.IsError,
 	}
 	var structured map[string]any
@@ -519,7 +526,37 @@ var (
 	errMCPCallNotAuthorized     = errors.New("MCP tool call is not authorized")
 	errMCPBrokerCallFailed      = errors.New("MCP broker call failed")
 	errMCPBrokerInvalidResponse = errors.New("MCP broker returned an invalid response")
+	errMCPBrokerRefused         = errors.New("MCP broker refused the tool call")
 )
+
+func mcpBrokerOutcomeUnknownMessage(code harnessv2.MCPBrokerErrorCode) string {
+	return fmt.Sprintf("MCP broker call failed (%s); the tool may have run, so do not repeat it automatically", code)
+}
+
+func mcpTextContent(text string) []map[string]any {
+	return []map[string]any{{"type": acpContentTypeText, acpContentTypeText: text}}
+}
+
+func mcpBrokerRefusalResult(toolName string, code harnessv2.MCPBrokerErrorCode) map[string]any {
+	code = harnessv2.NormalizeMCPBrokerErrorCode(string(code))
+	suggestion := "Do not repeat this call; report that the tool was refused and include the error code."
+	if code.Retryable() {
+		suggestion = "The refusal may be transient; report the error code if a later call is refused again."
+	}
+	refusal := map[string]any{
+		"success": false, "errorType": string(code), "error": fmt.Sprintf("%s was refused by the Orka MCP broker: %s", toolName, code.Reason()),
+		"suggestion": suggestion, "tool": toolName, "brokerRefused": true, "retryable": code.Retryable(),
+	}
+	encoded, err := json.Marshal(refusal)
+	if err != nil {
+		encoded = []byte(`{"success":false,"errorType":"broker_rejected","brokerRefused":true}`)
+	}
+	return map[string]any{
+		"content":           mcpTextContent(string(encoded)),
+		"structuredContent": refusal,
+		"isError":           true,
+	}
+}
 
 func (s *mcpProxySession) callBrokeredTool(
 	requestCtx context.Context, callID, toolName string, arguments json.RawMessage, forward bool,
@@ -573,6 +610,12 @@ func (s *mcpProxySession) callBrokeredTool(
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			waitForPromptGateCancellation(requestCtx, gate)
+		}
+		if _, ok := harnessv2.MCPBrokerRefusalOf(err); ok {
+			return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("%w: %w", errMCPBrokerRefused, err)
+		}
+		if _, ok := harnessv2.MCPBrokerErrorCodeOf(err); ok {
+			return harnessv2.MCPBrokerCallResponse{}, fmt.Errorf("%w: %w", errMCPBrokerCallFailed, err)
 		}
 		return harnessv2.MCPBrokerCallResponse{}, errMCPBrokerCallFailed
 	}

@@ -35,6 +35,7 @@ func snapshotTextEvent(kind, text string, part int, indexed bool) map[string]any
 }
 
 func TestResponsesProductionInitialTextSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"part", "item"} {
 		for _, indexed := range []bool{false, true} {
 			for _, mode := range []string{"prefix", "repeat-prefix", "snapshot-extension", "done", "terminal", "late-prefix", "conflict", "late-extension"} {
@@ -97,6 +98,7 @@ func TestResponsesProductionInitialTextSnapshots(t *testing.T) {
 }
 
 func TestResponsesProductionPartSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, indexed := range []bool{false, true} {
 		for _, kind := range []string{"response.output_text.done", "response.content_part.done"} {
 			for _, mode := range []string{"done-only", "prefix", "duplicates", "two-parts", "reverse-parts", "implicit-part", "conflict", "empty-conflict", "late-delta", "late-snapshot", "same-aggregate-conflict", "content-gap"} {
@@ -175,6 +177,7 @@ func TestResponsesProductionPartSnapshots(t *testing.T) {
 }
 
 func TestResponsesProductionDuplicateItemStatus(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"indexed", "unindexed", "queued"} {
 		for _, mode := range []string{"identical", "omitted", "terminal-omitted", "conflicting", "invalid", "terminal-conflicting", "terminal-invalid"} {
 			t.Run(layout+"/"+mode, func(t *testing.T) {
@@ -251,6 +254,7 @@ func TestResponsesProductionDuplicateItemStatus(t *testing.T) {
 }
 
 func TestResponsesProductionIncompleteRefusal(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"json", "sse", "coordinator-json", "stream-required", "stream-unsupported", "pending-refusal"} {
 		for _, overall := range []string{"completed", "incomplete"} {
 			t.Run(mode+"/"+overall, func(t *testing.T) {
@@ -308,6 +312,7 @@ func TestResponsesProductionIncompleteRefusal(t *testing.T) {
 }
 
 func TestResponsesProductionCachedStreamNotFound(t *testing.T) {
+	t.Parallel()
 	var completions, streams atomic.Int32
 	server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/v1/responses", r.URL.Path)
@@ -338,6 +343,7 @@ func TestResponsesProductionCachedStreamNotFound(t *testing.T) {
 }
 
 func TestResponsesProductionFunctionItemStatus(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"", "completed", "incomplete", "in_progress"} {
 		for _, terminalStatus := range []string{"", "completed"} {
 			t.Run(status+"/terminal="+terminalStatus, func(t *testing.T) {

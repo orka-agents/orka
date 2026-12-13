@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryMonitorStatusCountsUsesReadinessState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		state      string
@@ -49,6 +50,7 @@ func TestRepositoryMonitorStatusCountsUsesReadinessState(t *testing.T) {
 }
 
 func TestRepositoryMonitorStatusCountsIncludesPausedIssues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		state       string

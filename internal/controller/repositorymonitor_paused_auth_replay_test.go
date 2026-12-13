@@ -179,6 +179,7 @@ func (f *repositoryMonitorPausedAuthFixture) assertSnapshot(t *testing.T, presen
 }
 
 func TestRepositoryMonitorPausedImplementationRetainsAuthForReplay(t *testing.T) {
+	t.Parallel()
 	f := newRepositoryMonitorPausedAuthFixture(t)
 	for range 2 {
 		f.reconcile(t)
@@ -216,6 +217,7 @@ func TestRepositoryMonitorPausedImplementationRetainsAuthForReplay(t *testing.T)
 }
 
 func TestRepositoryMonitorPausedImplementationAuthCleanupAfterTerminalization(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"failed", "superseded", "superseded_retry"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newRepositoryMonitorPausedAuthFixture(t)
@@ -257,6 +259,7 @@ func TestRepositoryMonitorPausedImplementationAuthCleanupAfterTerminalization(t 
 }
 
 func TestRepositoryMonitorSupersededAuthCleanupRetriesWithRetainedTask(t *testing.T) {
+	t.Parallel()
 	f := newRepositoryMonitorPausedAuthFixture(t)
 	f.reconcile(t)
 	f.edited.Store(true)

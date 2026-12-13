@@ -191,7 +191,6 @@ func caseEventGroup() []storagev1.ExecutionEventAppend {
 }
 
 func init() {
-	var scanRun storagev1.ScanRun
 	stateWriteCases = append(stateWriteCases,
 		writeCase[storagev1.StateProvider]{
 			method:  "RegisterTaskDataFence",
@@ -417,9 +416,12 @@ func init() {
 			method: "CommitScanTaskIngestion",
 			setup: func(t *testing.T, p storagev1.StateProvider) {
 				require.NoError(t, p.CreateScanRun(t.Context(), workflowScanRun("run-1", "running")))
-				scanRun = caseScanRun(t, p)
 			},
-			args:    func(storagev1.ControllerEpochFence) []any { return []any{caseIngestionCommit(scanRun)} },
+			args: func(storagev1.ControllerEpochFence) []any {
+				run := *workflowScanRun("run-1", "running")
+				run.StartedAt = run.StartedAt.UTC()
+				return []any{caseIngestionCommit(run)}
+			},
 			observe: observeIngestion,
 		},
 		writeCase[storagev1.StateProvider]{

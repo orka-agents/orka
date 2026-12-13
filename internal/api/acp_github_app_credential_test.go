@@ -31,7 +31,10 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
+
+const githubAppTestFingerprintKey = "app-test-fingerprint-key"
 
 var githubAppTestKey = sync.OnceValue(func() *rsa.PrivateKey {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -129,6 +132,7 @@ func (c *githubAppBrokerCase) call(t *testing.T, minter githubAppTokenMinter) (i
 	app := fiber.New()
 	server := &Server{app: app, client: kubeClient, githubAppMinter: minter, config: ServerConfig{
 		ControllerEpochs: publisherEpochSourceForTest(), ExternalEffects: publisherEffectReaderForTest(c.effect),
+		WorkspaceCredentialFingerprintKey: []byte(githubAppTestFingerprintKey),
 	}}
 	server.installACPArtifactAuthorizationBroker()
 	body, _ := json.Marshal(c.request)
@@ -301,7 +305,16 @@ func TestPublisherCredentialBrokerGitHubAppEdgeCases(t *testing.T) {
 		{name: "forge across owners", operation: publisherservice.OperationPullRequestReconcile, mutate: func(c *githubAppBrokerCase) {
 			c.task.Spec.Workspace.PublicationGitRepo = "https://github.com/someone/project"
 		}, status: http.StatusForbidden, want: "github_app_repository_invalid"},
-		{name: "App key rotated after reservation", mutate: func(c *githubAppBrokerCase) { c.secret.ResourceVersion = "22" }, status: http.StatusGone, want: "credential_version_changed"},
+		{name: "App Secret version changed after reservation", mutate: func(c *githubAppBrokerCase) {
+			c.secret.ResourceVersion = "22"
+		}, status: http.StatusGone, want: workspacecredential.CodeAuthorityUnverified},
+		{name: "App ID changed with same private key after reservation", mutate: func(c *githubAppBrokerCase) {
+			binding := &c.objects[0].(*corev1alpha1.PromptAttempt).Spec.CredentialBindings[0]
+			frozen := workspacecredential.Freeze([]byte(githubAppTestFingerprintKey), c.secret, binding.Namespace, binding.SecretKey)
+			binding.Scheme, binding.MaterialFingerprint = frozen.Scheme, frozen.Fingerprint
+			c.secret.Data[corev1alpha1.GitHubAppIDSecretKey] = []byte("654321")
+			c.secret.ResourceVersion = "22"
+		}, status: http.StatusGone, want: workspacecredential.CodeAuthorityUnverified},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			operation := tc.operation

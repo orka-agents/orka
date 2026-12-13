@@ -37,6 +37,7 @@ func newAgentExecutionTestStore(t *testing.T) *Store {
 }
 
 func TestAgentExecutionFreshDatabaseHasNoHarnessV1Tables(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	for _, table := range []string{"harness_v1_attempts", "runtime_sessions"} {
 		var count int
@@ -84,6 +85,7 @@ func persistLifecycleSnapshot(
 }
 
 func TestAgentExecutionSnapshotFailsClosedWithoutCipher(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := orkaClient(t, s)
@@ -103,6 +105,7 @@ func TestAgentExecutionSnapshotFailsClosedWithoutCipher(t *testing.T) {
 }
 
 func TestAgentExecutionSnapshotRoundTripEncryptedAtRest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := activateTestKey(t, s)
@@ -157,6 +160,7 @@ func TestAgentExecutionSnapshotRoundTripEncryptedAtRest(t *testing.T) {
 }
 
 func TestAgentExecutionSnapshotKeyActivationRejectsRotationWithRetainedSnapshots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := activateTestKey(t, s)
@@ -201,6 +205,7 @@ func TestAgentExecutionSnapshotKeyActivationRejectsRotationWithRetainedSnapshots
 }
 
 func TestAgentExecutionSnapshotLifecycleMetadataOrderingAndStrictCutoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := activateTestKey(t, s)
@@ -251,6 +256,7 @@ func TestAgentExecutionSnapshotLifecycleMetadataOrderingAndStrictCutoff(t *testi
 }
 
 func TestAgentExecutionSnapshotLifecycleMetadataRejectsCorruptStoredIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	now := time.Date(2026, 8, 6, 9, 0, 0, 0, time.UTC)
@@ -268,6 +274,7 @@ func TestAgentExecutionSnapshotLifecycleMetadataRejectsCorruptStoredIdentity(t *
 }
 
 func TestAgentExecutionSnapshotLifecycleReferenceCounts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := activateTestKey(t, s)
@@ -353,6 +360,7 @@ func TestAgentExecutionSnapshotLifecycleReferenceCounts(t *testing.T) {
 }
 
 func TestAgentExecutionSnapshotLifecycleDeletesOnlyExactKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 	c := activateTestKey(t, s)
@@ -382,6 +390,7 @@ func TestAgentExecutionSnapshotLifecycleDeletesOnlyExactKey(t *testing.T) {
 }
 
 func TestSessionLineageProjectionIsIdempotentAndRejectsDivergence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newAgentExecutionTestStore(t)
 
@@ -452,6 +461,7 @@ func TestSessionLineageProjectionIsIdempotentAndRejectsDivergence(t *testing.T) 
 }
 
 func TestV2ExecutionSnapshotAndSessionLineageSurviveDatabaseReopen(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "v2-restart.db")
 	db, err := NewDB(dbPath)

@@ -47,6 +47,7 @@ func testEnvelope(t *testing.T, ctx context.Context, dataset, method string, iss
 }
 
 func TestSessionTurnPersistenceCommitsOnlyUnderTheCurrentFence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	request := sessionTurnFinalizationOwnershipFixture(t, s, true, "fenced-task-uid")
@@ -91,6 +92,7 @@ func TestSessionTurnPersistenceCommitsOnlyUnderTheCurrentFence(t *testing.T) {
 }
 
 func TestOperationReceiptsArePrunedAfterTheirRetention(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupDiskStore(t)
 	now := time.Now().UTC()
@@ -124,6 +126,7 @@ func TestOperationReceiptsArePrunedAfterTheirRetention(t *testing.T) {
 }
 
 func TestAPrunedReceiptIsNotReportedAsAbortedAfterTheClockStepsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupDiskStore(t)
 	now := time.Now().UTC()
@@ -152,6 +155,7 @@ func TestAPrunedReceiptIsNotReportedAsAbortedAfterTheClockStepsBack(t *testing.T
 }
 
 func TestWriteChecksRunInTheContractOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -192,6 +196,7 @@ func TestWriteChecksRunInTheContractOrder(t *testing.T) {
 }
 
 func TestWriteOperationInsideTaskDataTransaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -224,6 +229,7 @@ func TestWriteOperationInsideTaskDataTransaction(t *testing.T) {
 }
 
 func TestWriteOperationRequiresACatalogWriteMethod(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -242,6 +248,7 @@ func TestWriteOperationRequiresACatalogWriteMethod(t *testing.T) {
 }
 
 func TestRequireWriteEnvelopesRefusesWritesWithoutOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)

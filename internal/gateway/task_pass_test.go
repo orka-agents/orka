@@ -30,6 +30,7 @@ func delegatedEventBody(t *testing.T, id string) []byte {
 }
 
 func TestGatewayTaskGrantDurableOrigin(t *testing.T) {
+	t.Parallel()
 	s, _, _ := newGatewayServiceFixture(t)
 	class := &gatewayv1alpha1.GatewayClass{}
 	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Name: "generic-chat"}, class))
@@ -75,6 +76,7 @@ func TestGatewayTaskGrantDurableOrigin(t *testing.T) {
 }
 
 func TestTaskPassCredentialFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "credentials.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"gateway-uid":{"endpoint":"https://gateway.example","token":"fixture-credential"}}`), 0600))
 	credentials, err := LoadTaskPassCredentials(path)
@@ -89,6 +91,7 @@ func TestTaskPassCredentialFile(t *testing.T) {
 }
 
 func TestDelegatedTextRefusesNativeAdmission(t *testing.T) {
+	t.Parallel()
 	s, _, _ := newGatewayServiceFixture(t)
 	setGatewayAgentNativeAI(t, s, true)
 	class := &gatewayv1alpha1.GatewayClass{}

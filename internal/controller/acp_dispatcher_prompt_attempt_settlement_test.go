@@ -54,6 +54,7 @@ func (s *postTransitionPromptAttemptReadStore) TransitionPromptAttemptExecution(
 }
 
 func TestPersistOutcomeUnknownHandlesPostTransitionAttemptReadFailure(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		postReadErr   error
@@ -137,6 +138,7 @@ func (s *failingTerminalAttemptTransitionStore) EnqueueOutboxProjection(
 }
 
 func TestFinishNonSuccessStopsStandaloneProjectionWhenAttemptTerminalTransitionFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -247,6 +249,7 @@ func (s *successfulSessionFinalizationStore) GetSessionControl(
 }
 
 func TestFinishNonSuccessStopsCancellationFinalizationWhenAttemptTerminalTransitionFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -454,6 +457,7 @@ func createPromptAttemptInStateForSettlementTest(
 }
 
 func TestTerminalProjectionExecutionRoundTripsReclamationValidation(t *testing.T) {
+	t.Parallel()
 	transition := metav1.NewTime(time.Date(2026, 8, 12, 9, 30, 0, 0, time.UTC))
 	frozen := &corev1alpha1.TaskExecutionStatus{
 		State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-standalone-terminal",

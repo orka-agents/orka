@@ -17,6 +17,7 @@ import (
 )
 
 func TestRequireTaskSessionCutoffSchema(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -70,6 +71,7 @@ func TestRequireTaskSessionCutoffSchema(t *testing.T) {
 }
 
 func TestRequireGatewayPrerequisites(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -153,6 +155,7 @@ func establishedCRDStatus() apiextensionsv1.CustomResourceDefinitionStatus {
 }
 
 func TestWaitForGatewayPrerequisitesRetriesTransientFailure(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := apiextensionsv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -181,6 +184,7 @@ func TestWaitForGatewayPrerequisitesRetriesTransientFailure(t *testing.T) {
 }
 
 func TestGatewayPrerequisiteErrorClassification(t *testing.T) {
+	t.Parallel()
 	if GatewayPrerequisiteErrorIsTransient(fmt.Errorf("%w: missing", ErrGatewayPrerequisitesUnavailable)) {
 		t.Fatal("missing CRD error classified as transient")
 	}

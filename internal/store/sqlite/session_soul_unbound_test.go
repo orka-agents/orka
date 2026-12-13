@@ -43,6 +43,7 @@ func readSoulHistoryFixture(t *testing.T, sessionType string, messages []store.S
 }
 
 func TestGatewaySessionSoulUnboundRequiresCanonicalEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		mutate  func(*store.SessionMessage)
@@ -83,6 +84,7 @@ func TestGatewaySessionSoulUnboundRequiresCanonicalEvidence(t *testing.T) {
 }
 
 func TestGatewaySessionSoulUnboundPreservesAmbiguousHistory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		established bool
@@ -135,6 +137,7 @@ func TestGatewaySessionSoulUnboundPreservesAmbiguousHistory(t *testing.T) {
 }
 
 func TestGatewayRetentionDoesNotPinUnboundSoulFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)

@@ -70,6 +70,7 @@ func requireDeletingTaskCleanupProceeds(t *testing.T, fixture *recoveryFixture, 
 }
 
 func TestACPDispatcherReleasesAcknowledgedHoldOfADeletingTask(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, hold := heldDeletingTask(t, fixture)
@@ -94,6 +95,7 @@ func TestACPDispatcherReleasesAcknowledgedHoldOfADeletingTask(t *testing.T) {
 }
 
 func TestACPDispatcherReleasesRestoredHoldOfADeletingTask(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, receipt, _ := heldDeletingTask(t, fixture)
@@ -161,6 +163,7 @@ func recoverAfterAFailedPass(
 }
 
 func TestACPDispatcherFinishesAcknowledgedDeletingTaskAfterAFailedPass(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, hold := heldDeletingTask(t, fixture)
@@ -172,6 +175,7 @@ func TestACPDispatcherFinishesAcknowledgedDeletingTaskAfterAFailedPass(t *testin
 }
 
 func TestACPDispatcherFinishesRestoredDeletingTaskAfterAFailedPass(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, receipt, _ := heldDeletingTask(t, fixture)
@@ -187,6 +191,7 @@ func TestACPDispatcherFinishesRestoredDeletingTaskAfterAFailedPass(t *testing.T)
 var errInjectedOutcomeUnknown = errors.New("injected outcome-unknown transition failure")
 
 func TestACPDispatcherHandsOffADeletingTaskFromAJournaledRecoveryTerminal(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, hold := heldDeletingTask(t, fixture)

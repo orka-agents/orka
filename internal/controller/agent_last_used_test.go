@@ -63,6 +63,7 @@ func agentLastUsed(t *testing.T, c client.Client, agent *corev1alpha1.Agent) tim
 }
 
 func TestUpdateAgentLastUsedNeverMovesBackward(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 11, 18, 18, 0, 0, 0, time.UTC)
 	earlier, newer := metav1.NewTime(base), metav1.NewTime(base.Add(time.Minute))
 	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent"}}
@@ -85,6 +86,7 @@ func TestUpdateAgentLastUsedNeverMovesBackward(t *testing.T) {
 }
 
 func TestAgentStatusUpdateKeepsNewerLastUsed(t *testing.T) {
+	t.Parallel()
 	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent"}}
 	newer := metav1.NewTime(time.Now().Add(time.Hour).Truncate(time.Second))
 	c := lastUsedRaceClient(t, agent, newer)

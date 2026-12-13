@@ -52,6 +52,7 @@ func compactTaskReceiptForPruning(t *testing.T, db *sqlite.Store, namespace, tas
 }
 
 func TestGatewayTaskReceiptPruningRequiresAuthoritativeAbsence(t *testing.T) {
+	t.Parallel()
 	forbidden := apierrors.NewForbidden(schema.GroupResource{Group: "orka.ai", Resource: "tasks"}, "old-task", errors.New("unavailable"))
 	for _, tt := range []struct {
 		name         string
@@ -156,6 +157,7 @@ func (s *failingReceiptMaintenanceStore) DeleteGatewayTaskCleanupReceipt(ctx con
 }
 
 func TestGatewayTaskReceiptPruningAdvancesAndRetriesBoundedPages(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"live Task", "read error", "delete error"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()

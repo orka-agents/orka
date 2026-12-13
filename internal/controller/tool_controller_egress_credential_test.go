@@ -89,6 +89,7 @@ func githubTokenSecret(value string) *corev1.Secret {
 }
 
 func TestToolReconcilerCompilesEgressCredentialReference(t *testing.T) {
+	t.Parallel()
 	executor, got, applied := reconcileEgressCredentialTool(t, workspace.SubstrateKubernetesSecretsCredentialProvider, githubTokenSecret("ghp_secret_value"))
 	if !executor.waitReadyCalled || !got.Status.Available {
 		t.Fatalf("status = %+v, want an available actor", got.Status)
@@ -103,6 +104,7 @@ func TestToolReconcilerCompilesEgressCredentialReference(t *testing.T) {
 }
 
 func TestToolReconcilerEgressCredentialsFailClosed(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		provider string
 		secret   *corev1.Secret
@@ -128,6 +130,7 @@ func TestToolReconcilerEgressCredentialsFailClosed(t *testing.T) {
 }
 
 func TestToolReconcilerRevokesRunningActorEgressWhenCredentialBecomesInvalid(t *testing.T) {
+	t.Parallel()
 	for name, invalidate := range map[string]func(t *testing.T, r *ToolReconciler){
 		"credential provider cleared": func(_ *testing.T, r *ToolReconciler) { r.SubstrateConfig.EgressCredentialProvider = "" },
 		"credential Secret deleted": func(t *testing.T, r *ToolReconciler) {
@@ -176,6 +179,7 @@ func TestToolReconcilerRevokesRunningActorEgressWhenCredentialBecomesInvalid(t *
 }
 
 func TestToolReconcilerReportsAndRetriesFailedEgressRevocation(t *testing.T) {
+	t.Parallel()
 	r, executor, _ := newEgressCredentialToolReconciler(t, workspace.SubstrateKubernetesSecretsCredentialProvider, githubTokenSecret("ghp_secret_value"))
 	for range 3 {
 		_, _ = r.Reconcile(context.Background(), mcpToolRequest())
@@ -202,6 +206,7 @@ func TestToolReconcilerReportsAndRetriesFailedEgressRevocation(t *testing.T) {
 }
 
 func TestToolReconcilerRevokesCredentialedActorEgressAfterRestartWithMCPToolsDisabled(t *testing.T) {
+	t.Parallel()
 	for name, applyErr := range map[string]error{"revoked": nil, "revocation fails": errors.New("substrate unavailable")} {
 		t.Run(name, func(t *testing.T) {
 			enabled, _, _ := newEgressCredentialToolReconciler(t, workspace.SubstrateKubernetesSecretsCredentialProvider, githubTokenSecret("ghp_secret_value"))
@@ -255,6 +260,7 @@ func TestToolReconcilerRevokesCredentialedActorEgressAfterRestartWithMCPToolsDis
 }
 
 func TestSubstrateConfigRejectsUnsupportedEgressCredentialProvider(t *testing.T) {
+	t.Parallel()
 	cfg, err := SubstrateConfigFromEnv(func(name string) string {
 		if name == EnvSubstrateEgressCredentialProvider {
 			return "vault.example.com"

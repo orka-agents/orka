@@ -23,6 +23,7 @@ import (
 )
 
 func TestRepositoryMonitorControllerCreatedPullRequestSeedsReview(t *testing.T) {
+	t.Parallel()
 	for _, suspended := range []bool{false, true} {
 		t.Run(fmt.Sprint("suspended_", suspended), func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, true, suspended)
@@ -52,6 +53,7 @@ func TestRepositoryMonitorControllerCreatedPullRequestSeedsReview(t *testing.T) 
 }
 
 func TestRepositoryMonitorControllerCreatedPullRequestChecksFreshScope(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{"disabled", "closed", "base_changed", "paused", "stopped"} {
 		t.Run(scope, func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, scope != "disabled", false)
@@ -96,6 +98,7 @@ func TestRepositoryMonitorControllerCreatedPullRequestChecksFreshScope(t *testin
 }
 
 func TestRepositoryMonitorControllerCreatedPullRequestSeedRetries(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"queue_write", "queue_acknowledgment", "item_write"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newRepositoryMonitorCreatedPRSeedFixture(t, true, false)

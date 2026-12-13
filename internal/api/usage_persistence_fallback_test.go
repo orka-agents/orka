@@ -26,6 +26,7 @@ import (
 )
 
 func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{"openai", "anthropic", "anthropic tool loop"} {
 		for _, stage := range []string{"start", "probe", "first usage chunk"} {
 			t.Run(endpoint+"/"+stage, func(t *testing.T) {
@@ -68,6 +69,7 @@ func TestCompatibilityStreamingDoesNotFallbackAfterUsagePersistenceFailure(t *te
 }
 
 func TestAPICompletionDoesNotRetryUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		providerError string
@@ -115,6 +117,7 @@ func TestAPICompletionDoesNotRetryUsagePersistenceFailure(t *testing.T) {
 }
 
 func TestToolLoopIterationLimitReturnsUsagePersistenceFailure(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)

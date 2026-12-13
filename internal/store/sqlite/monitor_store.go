@@ -131,6 +131,12 @@ func (s *Store) upsertRepositoryMonitorWrite(ctx context.Context, monitor *store
 		); err != nil {
 			return err
 		}
+	default:
+		if existing.Generation == monitor.Generation {
+			monitor.CreatedAt = existing.CreatedAt
+			monitor.UpdatedAt = existing.UpdatedAt
+			return nil
+		}
 	}
 
 	_, err = tx.ExecContext(ctx,

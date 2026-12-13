@@ -34,6 +34,7 @@ func nativePolicyImport(snapshot harnessv2.NativeSessionSnapshot, name string) s
 }
 
 func TestNativeSessionSizePolicyStoreImportLimitAndRetainedRead(t *testing.T) {
+	t.Parallel()
 	const limit = 640 << 10
 	s := nativeTestStore(t, ":memory:")
 	require.NoError(t, s.SetNativeSessionMaxBytes(limit))
@@ -60,6 +61,7 @@ func TestNativeSessionSizePolicyStoreImportLimitAndRetainedRead(t *testing.T) {
 }
 
 func TestNativeSessionSizePolicyStoreDefaultAndRaisedLimit(t *testing.T) {
+	t.Parallel()
 	s := nativeTestStore(t, ":memory:")
 	const size = harnessv2.DefaultMaxNativeSessionBytes + 1
 	request := nativePolicyImport(nativePolicySnapshot(t, size), "raised")
@@ -75,6 +77,7 @@ func TestNativeSessionSizePolicyStoreDefaultAndRaisedLimit(t *testing.T) {
 }
 
 func TestNativeSessionSizePolicyStoreCaptureAndReplacement(t *testing.T) {
+	t.Parallel()
 	const limit = 640 << 10
 	s := nativeTestStore(t, ":memory:")
 	require.NoError(t, s.SetNativeSessionMaxBytes(limit))
@@ -109,6 +112,7 @@ func TestNativeSessionSizePolicyStoreCaptureAndReplacement(t *testing.T) {
 }
 
 func TestNativeSessionSizePolicyStoreImportedFirstCapture(t *testing.T) {
+	t.Parallel()
 	const limit = 640 << 10
 	s := nativeTestStore(t, ":memory:")
 	require.NoError(t, s.SetNativeSessionMaxBytes(limit))
@@ -130,6 +134,7 @@ func TestNativeSessionSizePolicyStoreImportedFirstCapture(t *testing.T) {
 }
 
 func TestNativeSessionSizePolicyStoreFinalizationAtomicLimit(t *testing.T) {
+	t.Parallel()
 	const limit = 640 << 10
 	for _, persistenceOnly := range []bool{false, true} {
 		t.Run(fmt.Sprint(persistenceOnly), func(t *testing.T) {
@@ -171,6 +176,7 @@ func TestNativeSessionSizePolicyStoreFinalizationAtomicLimit(t *testing.T) {
 }
 
 func TestNativeSessionSizePolicyStoreCarryAfterLoweringLimit(t *testing.T) {
+	t.Parallel()
 	const limit = 640 << 10
 	s := nativeTestStore(t, ":memory:")
 	require.NoError(t, s.SetNativeSessionMaxBytes(limit))
