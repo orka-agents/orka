@@ -1349,7 +1349,7 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if r.DurableControlStore == nil || r.SessionDeleter == nil || r.SessionCleanupCompletions == nil {
 		return nil
 	}
-	err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
+	err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
 	if err == nil {
 		return nil
 	}

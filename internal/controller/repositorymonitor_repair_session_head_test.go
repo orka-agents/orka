@@ -14,8 +14,10 @@ import (
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -364,4 +366,28 @@ func TestRepositoryMonitorRepairRetiresSessionWhenHeadRevertsLongAfterItsPush(t 
 	require.NotEqual(t, name, task.Spec.SessionRef.Name, "a head reverted long after the push is a real move, not a stale read")
 	require.Equal(t, first, task.Spec.Workspace.ExpectedRemoteSHA)
 	require.False(t, h.sessionExists(name))
+}
+
+type repairSessionLaggingTaskCache struct{ client.Client }
+
+func (c repairSessionLaggingTaskCache) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, isTask := obj.(*corev1alpha1.Task); isTask {
+		return apierrors.NewNotFound(corev1alpha1.GroupVersion.WithResource("tasks").GroupResource(), key.Name)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func TestRepositoryMonitorRepairKeepsSessionOfATaskTheCacheHasNotSeen(t *testing.T) {
+	h := newRepairSessionHarness(t)
+	name := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)[0]
+	h.seedSession(name, "session-0", strings.Repeat("a", 40))
+	existing := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "repair-just-created", Namespace: h.monitor.Namespace}}
+	require.NoError(t, h.env.kubeClient.Create(h.ctx, existing))
+	h.reconciler.Client = repairSessionLaggingTaskCache{Client: h.env.kubeClient}
+	h.reconciler.APIReader = h.env.kubeClient
+	require.True(t, apierrors.IsNotFound(h.reconciler.Get(h.ctx, client.ObjectKeyFromObject(existing), &corev1alpha1.Task{})))
+
+	pr := h.pullRequest(strings.Repeat("b", 40))
+	require.NoError(t, h.reconciler.retireStaleRepositoryMonitorRepairSession(h.ctx, h.monitor, existing.Name, pr, "orka-agents", "orka", repairSessionHeadBranch))
+	require.True(t, h.sessionExists(name), "a repair Task the cache has not observed yet keeps its Session")
 }
