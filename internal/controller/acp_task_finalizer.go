@@ -638,6 +638,14 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 	}
 
 	identities := []artifactcap.Identity{{Namespace: task.Namespace, TaskID: string(acpTaskControlUID(task))}}
+	validationIdentities, err := repositoryMonitorRepairChildTaskUIDs(ctx, reader, task)
+	if err != nil {
+		return nil, false, err
+	}
+	sort.Strings(validationIdentities)
+	for _, uid := range validationIdentities {
+		identities = append(identities, artifactcap.Identity{Namespace: task.Namespace, TaskID: uid})
+	}
 	orderedPublications := make([]string, 0, len(publicationIDs))
 	for publicationID := range publicationIDs {
 		orderedPublications = append(orderedPublications, publicationID)
@@ -647,4 +655,23 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 		identities = append(identities, artifactcap.Identity{Namespace: task.Namespace, PublicationID: publicationID})
 	}
 	return identities, true, nil
+}
+
+func repositoryMonitorRepairChildTaskUIDs(ctx context.Context, reader client.Reader, task *corev1alpha1.Task) ([]string, error) {
+	owner := metav1.GetControllerOf(task)
+	if owner == nil || owner.APIVersion != corev1alpha1.GroupVersion.String() || owner.Kind != repositoryMonitorResourceKind {
+		return nil, nil
+	}
+	var childTasks corev1alpha1.TaskList
+	if err := reader.List(ctx, &childTasks, client.InNamespace(task.Namespace)); err != nil {
+		return nil, fmt.Errorf("list repair validation tasks for artifact retirement: %w", err)
+	}
+	var uids []string
+	for i := range childTasks.Items {
+		child := &childTasks.Items[i]
+		if child.UID != "" && metav1.IsControlledBy(child, task) {
+			uids = append(uids, string(child.UID))
+		}
+	}
+	return uids, nil
 }

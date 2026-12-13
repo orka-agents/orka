@@ -141,6 +141,10 @@ func (r *TaskReconciler) repositoryMonitorValidationTask(ctx context.Context, ta
 		return false, nil
 	}
 
+	if binding.Kind == tools.RepositoryValidationKindRepair || isRepositoryMonitorRepairValidationTask(task) {
+		return true, r.verifyRepositoryMonitorRepairValidationTask(ctx, task, binding)
+	}
+
 	reader := r.validationResourceReader()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: binding.MonitorNamespace, Name: binding.MonitorName}, monitor); err != nil {
@@ -340,7 +344,7 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 		}
 		return nil
 	}
-	prepared, err := confinedVerificationPreconditionsCompleted(pod, validationTask)
+	prepared, err := confinedVerificationPreconditionsCompleted(pod, validationTask, isRepositoryMonitorRepairValidationTask(task))
 	if err != nil {
 		return err
 	}
@@ -700,7 +704,7 @@ func repositoryMonitorValidationMetadataContains(actual, expected map[string]str
 	return true
 }
 
-func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandMaterializer bool) (bool, error) {
+func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandMaterializer, requireDelta bool) (bool, error) {
 	if pod == nil {
 		return false, nil
 	}
@@ -719,6 +723,12 @@ func confinedVerificationPreconditionsCompleted(pod *corev1.Pod, requireCommandM
 		case repositoryMonitorValidationNetworkProbeContainer:
 			foundProbe = true
 		}
+	}
+	if requireDelta && !foundDelta {
+		return false, repositoryMonitorValidationConfinementErrorf("repair validation Pod is missing the workspace delta init container")
+	}
+	if requireCommandMaterializer && !requireDelta && foundDelta {
+		return false, repositoryMonitorValidationConfinementErrorf("review validation Pod has an unexpected workspace delta init container")
 	}
 	if !foundWorkspace {
 		return false, repositoryMonitorValidationConfinementErrorf("validation Pod is missing the workspace preparation init container")

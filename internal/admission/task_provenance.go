@@ -241,7 +241,8 @@ func changedTaskCoordinationFields(oldTask, newTask *corev1alpha1.Task, cleanupC
 		[]string{labels.LabelParentTask, labels.LabelChatSession, labels.LabelChatSessionEpoch, labels.LabelChatSessionNamespace,
 			labels.LabelRepositoryMonitor, labels.LabelSecurityScanID, gateway.TaskGatewayBindingLabel})
 	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations,
-		[]string{labels.AnnotationParentTaskName, labels.AnnotationRepositoryMonitorName, gateway.TaskGatewayBindingAnnotation})...)
+		[]string{labels.AnnotationParentTaskName, labels.AnnotationRepositoryMonitorName, gateway.TaskGatewayBindingAnnotation,
+			labels.AnnotationRepairValidationAttempt, labels.AnnotationRepairValidationOriginalTask})...)
 	changed := func(oldOwner, newOwner *metav1.OwnerReference) bool {
 		return !reflect.DeepEqual(oldOwner, newOwner) && (!cleanupController || newOwner != nil)
 	}
