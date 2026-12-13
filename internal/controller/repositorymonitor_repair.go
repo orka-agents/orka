@@ -1357,15 +1357,15 @@ func (r *RepositoryMonitorReconciler) awaitRepositoryMonitorRepairBranchClaim(ct
 	if err := r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
 		GitRepo: repositoryURL, PublicationGitRepo: repositoryURL, PushBranch: branch,
 	}, sessionName); err != nil {
-		return "", err
+		return sessionName, err
 	}
 	if r.SessionCleanupCompletions != nil {
 		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, sessionName)
 		if err != nil {
-			return "", err
+			return sessionName, err
 		}
 		if retired {
-			return "", fmt.Errorf("%w: Session %s/%s cleanup completed", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
+			return sessionName, fmt.Errorf("%w: Session %s/%s cleanup completed", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
 		}
 	}
 	return sessionName, nil
