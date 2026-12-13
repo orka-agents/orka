@@ -151,6 +151,9 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	if image := spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.validation.image must be digest-pinned with sha256")
 	}
+	if err := tools.ValidateRepositoryValidationSettings(spec.Validation); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
 	if repositoryMonitorPullRequestsEnabled(spec) && (spec.Agents.Reviewer == nil || strings.TrimSpace(spec.Agents.Reviewer.Name) == "") {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.agents.reviewer.name is required when pull request monitoring is enabled")
 	}
@@ -507,6 +510,9 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 		if len(scope.labels) > 0 {
 			return fiber.NewError(fiber.StatusBadRequest, scope.field+" cannot be combined with issue implementation, whose pull requests would not carry the label")
 		}
+	}
+	if len(spec.Targets.PullRequests.Authors) > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.targets.pullRequests.authors cannot be combined with issue implementation, whose pull requests are not opened by a selected author")
 	}
 	return nil
 }
@@ -1124,6 +1130,9 @@ func (h *Handlers) ListRepositoryMonitorEvents(c fiber.Ctx) error {
 	})
 	if err != nil {
 		return storageFailure(err, fmt.Sprintf("failed to list monitor events: %v", err))
+	}
+	for i := range events {
+		events[i].MetadataJSON = tools.PublicRepositoryMonitorEventMetadata(events[i])
 	}
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }

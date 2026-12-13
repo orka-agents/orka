@@ -148,6 +148,25 @@ spec:
 
 Only pull requests with at least one of these labels (case-insensitive) are reviewed, repaired, or given a readiness status. Orka reads the labels on every inventory run, so no webhook is needed. Removing the label retires the pull request from the monitor: its unfinished review and repair Tasks are cancelled, a readiness status it already published turns to failure, and a stop it was under still applies if the label returns. Commands that target an unlabelled pull request are blocked with `target_not_included`, except `stop`, which always applies. Readiness is a commit status, so an unlabelled pull request whose head commit and base branch match a labelled one shows that pull request's readiness. This setting cannot be combined with issue implementation, because the pull requests Orka opens would not carry the label.
 
+### Limit the monitor to pull requests by author
+
+To follow only your own pull requests, for example in a repository where you cannot add labels, set `spec.targets.pullRequests.authors`:
+
+```yaml
+spec:
+  targets:
+    pullRequests:
+      authors:
+        - octocat
+        - dependabot[bot]
+```
+
+Each entry is a GitHub login, with an optional `[bot]` suffix for an app account, and at most 16 are allowed. Logins are compared with the pull request author case-insensitively. Pull requests from forks are matched by the author of the pull request, not by the account that owns the head repository.
+
+When `authors` is set, a pull request is in the monitor's scope only if its author matches and any `includeLabels` rule also admits it. `maxPerRun` counts only pull requests that pass the author filter. Orka reads the author on every inventory run. A pull request whose author does not match is retired exactly as a pull request that lost its include label is: its unfinished Tasks are cancelled, a readiness status it already published turns to failure, and a stop it was under still applies. The retired item carries the `not_included` skip reason. Commands that target such a pull request are blocked with `target_author_not_included`, except `stop`, which always applies, and exact pull request or review comment events for it do not queue a run. Unset, behavior is unchanged. This setting cannot be combined with issue implementation, because the pull requests Orka opens are authored by the implementer.
+
+Orka cannot install a webhook on a repository you do not administer, so rely on scheduled polling there and leave `spec.review.exactEventEnabled` off. On a repository that someone else owns, also keep `spec.review.publish.enabled` off so Orka does not post reviews or readiness statuses on it. Reviews are then recorded in the monitor's state and results, not on the pull request.
+
 ### Repair labelled pull requests
 
 With `spec.repair.enabled`, Orka repairs every pull request it reviews. Repair labels narrow that, so one label asks for a review and another for fixes:
@@ -293,16 +312,31 @@ If a Task with the predictable review name already exists, the controller adopts
 
 The reviewer must not mutate the verified tree. Any unexpected workspace change fails read validation. GitHub review publishing, when enabled, happens later through the controller's deterministic publisher path; the ACP child has no GitHub mutation credential.
 
-If `spec.validation.image` is configured, the review Task also receives the brokered `run_validation` tool. The reviewer inspects the repository and supplies one shell command. Orka creates one container Task with the configured image, a 45-minute timeout, and the same exact-head read-only workspace. The checkout init container finishes first. Orka then installs a deny-all NetworkPolicy before releasing the validation command. The reviewer cannot change the image, checkout, credentials, publication settings, or network policy. It can wait only for its own child Task through `wait_for_tasks` before returning the review result.
+If `spec.validation.image` is configured, the review Task also receives the brokered `run_validation` tool. The reviewer inspects the repository and supplies one shell command. Orka creates one container Task with the configured image, the monitor's validation timeout (45 minutes unless `spec.validation.timeout` sets it, up to 90 minutes), and the same exact-head read-only workspace. The checkout init container finishes first. Orka then installs a deny-all NetworkPolicy before releasing the validation command. The reviewer cannot change the image, checkout, credentials, publication settings, or network policy. It can wait only for its own child Task through `wait_for_tasks` before returning the review result.
 
 The image is repository-specific, not language-specific. It must contain `/bin/sh` plus every compiler, linter, package manager, dependency, or infrastructure CLI that validation may need. The command cannot download modules, packages, providers, or contact cloud APIs. A Go repository that uses `golangci-lint` should point at a Go-based image with dependencies and `golangci-lint` installed. Repositories that run offline Terraform or Azure CLI checks should include those tools and required local data. Maintainers can build and publish that image once, then reuse it in the repository's monitor configuration.
+
+Validation Tasks run with requests of 100m CPU and 512Mi memory, limits of 1 CPU and 2Gi memory, and a 45-minute deadline that also covers the checkout. A repository whose validation needs more can raise them on the monitor:
+
+```yaml
+spec:
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+    timeout: 60m
+```
+
+Omitted values keep their defaults. The CPU limit may be 100m to 32, the memory limit 256Mi to 128Gi, each request must not exceed its limit, and the timeout may be 1m to 90m so the review that waits for validation stays alive. Orka freezes the effective values on each review Task when it creates it, so a monitor edit applies from the next review and does not fail a review in progress. Ephemeral storage keeps Orka's fixed bounds, and the cluster's ResourceQuota and LimitRange still apply.
 
 Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
 An executed validation command that exits non-zero ends in one of two states:
 
 - `failed`: the change broke validation. A `passed` review becomes `needs_changes`, and repair can address it.
-- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would validate in the same image and fail the same way. The head is not reviewed again until it changes or `spec.validation.image` changes, with two bounded exceptions: when `spec.review.staleReviewTTL` is set it becomes eligible again after the TTL, and when `spec.review.exhaustive` is on a review that added findings can take up to two more passes, as for any head. Readiness reports `Validation environment failed; the validation image needs attention.`
+- `environment_failed`: the validation environment, not the change, failed. This happens when the validation container is OOMKilled, or when the command exits with a code listed in `spec.validation.unavailableExitCodes`. A `passed` or `needs_changes` review becomes `needs_human` and is not repairable, because a repair would use the same validation environment. The head becomes eligible again if the head, validation image, or effective validation resources or timeout change. It can also become eligible after `spec.review.staleReviewTTL` expires or for up to two more passes when `spec.review.exhaustive` is on and the review added findings. Readiness reports `Validation environment failed; the validation image needs attention.`
 
 ```yaml
 spec:
