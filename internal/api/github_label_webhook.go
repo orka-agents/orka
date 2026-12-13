@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -164,11 +163,12 @@ type githubRepositoryMonitorEventResult struct {
 //nolint:gocyclo // GitHub webhook routing is intentionally linear across event families.
 func (h *Handlers) HandleGitHubWebhook(c fiber.Ctx) error {
 	body := append([]byte(nil), c.Body()...)
-	secret := strings.TrimSpace(os.Getenv(githubWebhookSecretEnv))
+	secret, previous := h.githubWebhookKeys()
+	signature := c.Get(githubSignature256Header)
 	if secret == "" {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "GitHub webhook secret is not configured")
 	}
-	if !validGitHubSignature(body, c.Get(githubSignature256Header), secret) {
+	if !validGitHubSignature(body, signature, secret) && (previous == "" || !validGitHubSignature(body, signature, previous)) {
 		return fiber.NewError(fiber.StatusUnauthorized, "invalid GitHub webhook signature")
 	}
 
