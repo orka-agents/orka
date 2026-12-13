@@ -1019,6 +1019,7 @@ spec:
 | `targets.pullRequests.includeDrafts` | bool | No | Select draft pull requests for review when true. Defaults to false. |
 | `targets.pullRequests.maxPerRun` | int32 | No | Maximum selected PRs per run. Defaults to `20`; allowed range is `1` to `100`. |
 | `targets.pullRequests.includeLabels` | list | No | Restrict review, repair, and readiness statuses to pull requests with any of these labels. Pull requests with a `repair.includeLabels` or `repair.ciOnlyLabels` label are also included. Cannot be combined with issue implementation. |
+| `targets.pullRequests.authors` | list | No | Restrict review, repair, and readiness statuses to pull requests opened by these GitHub logins (at most 16, optional `[bot]` suffix, case-insensitive). Combined with `includeLabels`, a pull request must satisfy both. `maxPerRun` counts only matching pull requests. Cannot be combined with issue implementation. |
 | `targets.issues.enabled` | bool | No | Enables issue inventory and the issue workflow. Defaults to `false`. |
 | `targets.issues.maxPerRun` | int32 | No | Maximum selected issues per run, `1` to `100`. |
 | `targets.issues.includeLabels` / `excludeLabels` | list | No | Restrict issue inventory to issues with any of these labels, or exclude issues with them. |

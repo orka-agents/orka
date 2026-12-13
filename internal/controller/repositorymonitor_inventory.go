@@ -57,6 +57,8 @@ const (
 	repositoryMonitorSkipReasonCIOnly      = "ci_only"
 	repositoryMonitorReviewTaskTimeout     = 2 * time.Hour
 
+	repositoryMonitorTargetReasonAuthorNotIncluded = "target_author_not_included"
+
 	repositoryMonitorReviewTaskStateMissing   = "missing"
 	repositoryMonitorReviewTaskStatePending   = "pending"
 	repositoryMonitorReviewTaskStateSucceeded = "succeeded"
@@ -190,7 +192,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		}
 		if pr.State != repositoryMonitorItemStateOpen || pr.HeadSHA != item.HeadSHA || pr.BaseBranch != baseBranch || !repositoryMonitorPullRequestIncluded(monitor.Spec, pr) {
 			if run.CommandEventID != "" && run.TargetNumber == pr.Number && pr.State == repositoryMonitorItemStateOpen && pr.BaseBranch == baseBranch && !repositoryMonitorPullRequestIncluded(monitor.Spec, pr) {
-				return selected, createdTasks, skipped + 1, r.blockRepositoryMonitorTargetCommand(ctx, monitor, run, "target_not_included")
+				return selected, createdTasks, skipped + 1, r.blockRepositoryMonitorTargetCommand(ctx, monitor, run, repositoryMonitorPullRequestNotIncludedTargetReason(monitor.Spec, pr))
 			}
 			if pr.State == repositoryMonitorItemStateOpen && pr.BaseBranch == baseBranch && !repositoryMonitorPullRequestIncluded(monitor.Spec, pr) {
 				if _, err := r.retireExcludedRepositoryMonitorPullRequest(ctx, monitor, run, pr, nil, map[string]struct{}{}); err != nil {
@@ -513,6 +515,9 @@ func repositoryMonitorTargetPullRequestCommandBlockReason(spec corev1alpha1.Repo
 		}
 		if !strings.EqualFold(strings.TrimSpace(pr.State), repositoryMonitorItemStateOpen) {
 			return "target_not_open"
+		}
+		if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+			return repositoryMonitorTargetReasonAuthorNotIncluded
 		}
 		if !repositoryMonitorPullRequestIncluded(spec, pr) {
 			return "target_not_included"
@@ -1176,7 +1181,7 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests
 }
 
 func (r *RepositoryMonitorReconciler) retireExcludedRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pullRequests []repositoryMonitorPullRequest) error {
-	if len(monitor.Spec.Targets.PullRequests.IncludeLabels) == 0 {
+	if !repositoryMonitorPullRequestScopeFiltered(monitor.Spec) {
 		return nil
 	}
 	var peers []repositoryMonitorPullRequest
@@ -1228,7 +1233,11 @@ func (r *RepositoryMonitorReconciler) retireExcludedRepositoryMonitorPullRequest
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return peers, err
 	}
-	return peers, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, item.Number, item.HeadSHA, "item_retired", fmt.Sprintf("Pull request #%d no longer has an include label", item.Number), map[string]any{
+	summary := fmt.Sprintf("Pull request #%d no longer has an include label", item.Number)
+	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, pr) {
+		summary = fmt.Sprintf("Pull request #%d is not opened by a selected author", item.Number)
+	}
+	return peers, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, item.Number, item.HeadSHA, "item_retired", summary, map[string]any{
 		eventReasonField: repositoryMonitorSkipReasonNotIncluded,
 		stateField:       item.State,
 	})
@@ -1260,6 +1269,9 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 	if field := repositoryMonitorPullRequestLabelScopeField(spec); field != "" && repositoryMonitorIssueImplementationEnabled(spec) {
 		return fmt.Errorf("%s cannot be combined with issue implementation, whose pull requests would not carry the label", field)
 	}
+	if len(spec.Targets.PullRequests.Authors) > 0 && repositoryMonitorIssueImplementationEnabled(spec) {
+		return fmt.Errorf("spec.targets.pullRequests.authors cannot be combined with issue implementation, whose pull requests are not opened by a selected author")
+	}
 	return nil
 }
 
@@ -1287,16 +1299,49 @@ func repositoryMonitorMaxPullRequestsPerRun(spec corev1alpha1.RepositoryMonitorS
 }
 
 func repositoryMonitorPullRequestIncluded(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) bool {
-	return repositoryMonitorPullRequestReviewed(spec, pr) || repositoryMonitorMatchingLabel(spec.Repair.CIOnlyLabels, pr.Labels) != ""
+	return repositoryMonitorPullRequestAuthorAdmitted(spec, pr) &&
+		(repositoryMonitorPullRequestLabelReviewed(spec, pr) || repositoryMonitorMatchingLabel(spec.Repair.CIOnlyLabels, pr.Labels) != "")
 }
 
 func repositoryMonitorPullRequestReviewed(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) bool {
+	return repositoryMonitorPullRequestAuthorAdmitted(spec, pr) && repositoryMonitorPullRequestLabelReviewed(spec, pr)
+}
+
+func repositoryMonitorPullRequestLabelReviewed(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) bool {
 	return len(spec.Targets.PullRequests.IncludeLabels) == 0 ||
 		repositoryMonitorMatchingLabel(spec.Targets.PullRequests.IncludeLabels, pr.Labels) != "" ||
 		repositoryMonitorMatchingLabel(spec.Repair.IncludeLabels, pr.Labels) != ""
 }
 
+func repositoryMonitorPullRequestAuthorAdmitted(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) bool {
+	authors := spec.Targets.PullRequests.Authors
+	if len(authors) == 0 {
+		return true
+	}
+	author := strings.TrimSpace(pr.Author)
+	for _, candidate := range authors {
+		if strings.EqualFold(strings.TrimSpace(candidate), author) {
+			return true
+		}
+	}
+	return false
+}
+
+func repositoryMonitorPullRequestScopeFiltered(spec corev1alpha1.RepositoryMonitorSpec) bool {
+	return len(spec.Targets.PullRequests.IncludeLabels) > 0 || len(spec.Targets.PullRequests.Authors) > 0
+}
+
+func repositoryMonitorPullRequestNotIncludedTargetReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) string {
+	if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+		return repositoryMonitorTargetReasonAuthorNotIncluded
+	}
+	return "target_not_included"
+}
+
 func repositoryMonitorPullRequestRepairScope(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) (full, ciOnly, labelled bool) {
+	if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+		return false, false, false
+	}
 	if repositoryMonitorMatchingLabel(spec.Repair.IncludeLabels, pr.Labels) != "" {
 		return true, false, true
 	}
@@ -1317,7 +1362,7 @@ func repositoryMonitorRepairLabels(spec corev1alpha1.RepositoryMonitorSpec, full
 }
 
 func filterRepositoryMonitorIncludedPullRequests(spec corev1alpha1.RepositoryMonitorSpec, pullRequests []repositoryMonitorPullRequest) []repositoryMonitorPullRequest {
-	if len(spec.Targets.PullRequests.IncludeLabels) == 0 {
+	if !repositoryMonitorPullRequestScopeFiltered(spec) {
 		return pullRequests
 	}
 	filtered := make([]repositoryMonitorPullRequest, 0, len(pullRequests))

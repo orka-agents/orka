@@ -696,11 +696,8 @@ spec:
               value: /var/run/orka/publisher-auth/operation-capability-secret
             {{- end }}
             {{- if .Values.github.webhook.secretName }}
-            - name: ORKA_GITHUB_WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.github.webhook.secretName | quote }}
-                  key: {{ .Values.github.webhook.secretKey | quote }}
+            - name: ORKA_GITHUB_WEBHOOK_SECRET_FILE
+              value: /var/run/orka/github-webhook/secret
             {{- end }}
             {{- with .Values.controller.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -755,6 +752,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.github.webhook.secretName }}
+            - name: github-webhook-secret
+              mountPath: /var/run/orka/github-webhook
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if $substrateCredentials.existingSecret }}
@@ -818,6 +820,15 @@ spec:
               mountPath: /var/run/orka/webhook/tls
               readOnly: {{ if include "orka.webhookTLSGenerated" . }}false{{ else }}true{{ end }}
       volumes:
+        {{- if .Values.github.webhook.secretName }}
+        - name: github-webhook-secret
+          secret:
+            secretName: {{ .Values.github.webhook.secretName | quote }}
+            optional: true
+            items:
+              - key: {{ .Values.github.webhook.secretKey | quote }}
+                path: secret
+        {{- end }}
         - name: tmp
           emptyDir: {}
         {{- if $substrateCredentials.existingSecret }}
