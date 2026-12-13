@@ -823,30 +823,40 @@ func TestMarkWorkActionRetryPendingInactiveOrMissing(t *testing.T) {
 	s := setupTestStore(t)
 	ctx := context.Background()
 
-	t.Run("terminal", func(t *testing.T) {
-		completedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		action := &store.WorkAction{
-			ID:               "finished-action",
-			MonitorNamespace: "demo",
-			MonitorName:      "orka",
-			Status:           storagev1.WorkActionStatusSucceeded,
-			Phase:            "completed",
-			CompletedAt:      &completedAt,
-		}
-		require.NoError(t, s.CreateWorkAction(ctx, action))
-		before, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
-		require.NoError(t, err)
+	for _, status := range []string{
+		storagev1.WorkActionStatusSucceeded,
+		storagev1.WorkActionStatusFailed,
+		storagev1.WorkActionStatusBlocked,
+		storagev1.WorkActionStatusCancelled,
+		storagev1.WorkActionStatusCompleted,
+	} {
+		t.Run(status, func(t *testing.T) {
+			completedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			action := &store.WorkAction{
+				ID:               "finished-action-" + status,
+				MonitorNamespace: "demo",
+				MonitorName:      "orka",
+				Status:           status,
+				Phase:            "completed",
+				CompletedAt:      &completedAt,
+			}
+			require.NoError(t, s.CreateWorkAction(ctx, action))
+			before, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
+			require.NoError(t, err)
 
-		parked, err := s.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
-			Namespace: action.MonitorNamespace,
-			ID:        action.ID,
+			parked, err := s.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
+				Namespace: action.MonitorNamespace,
+				ID:        action.ID,
+			})
+			require.NoError(t, err)
+			require.False(t, parked)
+			after, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
+			require.NoError(t, err)
+			require.Equal(t, status, after.Status)
+			require.NotNil(t, after.CompletedAt)
+			require.Equal(t, before, after)
 		})
-		require.NoError(t, err)
-		require.False(t, parked)
-		after, err := s.GetWorkAction(ctx, action.MonitorNamespace, action.ID)
-		require.NoError(t, err)
-		require.Equal(t, before, after)
-	})
+	}
 
 	t.Run("missing", func(t *testing.T) {
 		parked, err := s.MarkWorkActionRetryPending(ctx, store.MarkWorkActionRetryPendingRequest{
