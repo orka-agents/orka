@@ -33,9 +33,7 @@ func TestRepositoryMonitorReviewValidationRecordsBrokerRefusalSeparately(t *test
 		t.Fatal(err)
 	}
 	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = settings
-	if err := tools.FreezeRepositoryValidationReviewBinding(ctx, monitorStore, reviewTask, monitor); err != nil {
-		t.Fatal(err)
-	}
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(monitor, reviewTask).Build()
 	if err := tools.RecordRepositoryValidationRefusal(ctx, monitorStore, k8sClient, reviewTask.Namespace, reviewTask.Name, string(reviewTask.UID),
 		"broker_task_identity_changed", "The Task's execution identity changed. token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"); err != nil {
@@ -110,6 +108,7 @@ func TestRepositoryMonitorReviewValidationIgnoresRefusalForAnotherReviewTask(t *
 	reconciler := &RepositoryMonitorReconciler{Client: k8sClient, Scheme: scheme, Store: monitorStore}
 	replaced := reviewTask.DeepCopy()
 	replaced.UID = "uid-replacement"
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, replaced)
 	result, pending, err := reconciler.repositoryMonitorReviewValidation(ctx, monitor, replaced)
 	if err != nil || pending || result.Status != repositoryMonitorValidationStatusNotRun {
 		t.Fatalf("validation = %#v pending=%v err=%v, want not_run for a refusal recorded by another review task", result, pending, err)

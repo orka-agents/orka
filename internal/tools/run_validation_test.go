@@ -566,18 +566,89 @@ func TestRepositoryValidationReviewReservationUsesCurrentAuthorizationOnRetry(t 
 					retry.Annotations[labels.AnnotationRepositoryValidationSettings] != parent.Annotations[labels.AnnotationRepositoryValidationSettings] {
 					t.Fatal("retry did not retain the reserved run and settings")
 				}
-				if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); err != nil {
-					t.Fatalf("validate retry binding: %v", err)
+			}
+			retry.UID = "created-review-uid"
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate retry before finalization = %v, want invalid binding", err)
+			}
+			for range 2 {
+				if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor, current.Spec); err != nil {
+					t.Fatalf("finalize created retry binding: %v", err)
 				}
 			}
-			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); err != nil {
-				t.Fatalf("validate original binding: %v", err)
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); err != nil {
+				t.Fatalf("validate created retry binding: %v", err)
+			}
+			original := parent.DeepCopy()
+			original.UID = retry.UID
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, original, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate original reservation for the created Task = %v, want invalid binding", err)
+			}
+			if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor, current.Spec); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("finalize a recreated Task with the original authorization = %v, want invalid binding", err)
+			}
+			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate a recreated Task with the original authorization = %v, want invalid binding", err)
 			}
 			retry.Annotations[labels.AnnotationRepositoryValidationSettings] = current.Annotations[labels.AnnotationRepositoryValidationSettings]
 			if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, retry, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
 				t.Fatalf("validate retry with modified settings = %v, want invalid binding", err)
 			}
 		})
+	}
+}
+
+func TestRepositoryValidationReviewFinalizationRejectsAbandonedReservations(t *testing.T) {
+	monitor, parent := runValidationFixtures()
+	parent.Annotations[labels.AnnotationMonitorReviewLabelRequest] = "label-request"
+	parent.Annotations[labels.AnnotationRepositoryValidationSettings] = frozenValidationSettings(t, monitor.Spec.Validation)
+	parent.Spec.AgentRef = &corev1alpha1.AgentReference{Name: "original-reviewer"}
+	bindingStore := newRunValidationBindingStore()
+	if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, parent, monitor); err != nil {
+		t.Fatal(err)
+	}
+	abandoned := parent.DeepCopy()
+	abandoned.Spec.AgentRef.Name = "abandoned-reviewer"
+	if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, abandoned, monitor); err != nil {
+		t.Fatal(err)
+	}
+	created := parent.DeepCopy()
+	created.Spec.AgentRef.Name = "current-reviewer"
+	authorized := created.Spec.DeepCopy()
+	if err := FreezeRepositoryValidationReviewBinding(t.Context(), bindingStore, created, monitor); err != nil {
+		t.Fatal(err)
+	}
+	created.UID = "created-review-uid"
+	if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, created, monitor, *authorized); err != nil {
+		t.Fatalf("finalize created review: %v", err)
+	}
+	if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, created, monitor); err != nil {
+		t.Fatalf("validate created review: %v", err)
+	}
+	for name, stale := range map[string]*corev1alpha1.Task{"original reservation": parent, "abandoned replacement": abandoned} {
+		presented := stale.DeepCopy()
+		presented.UID = created.UID
+		if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, presented, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+			t.Fatalf("%s for the created Task = %v, want invalid binding", name, err)
+		}
+		presented.UID = "recreated-review-uid"
+		if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, presented, monitor, *authorized); !IsRepositoryValidationCommandBindingInvalid(err) {
+			t.Fatalf("finalize recreated %s = %v, want invalid binding", name, err)
+		}
+		if err := ValidateRepositoryValidationReviewBinding(t.Context(), bindingStore, presented, monitor); !IsRepositoryValidationCommandBindingInvalid(err) {
+			t.Fatalf("validate recreated %s = %v, want invalid binding", name, err)
+		}
+	}
+	unreserved := created.DeepCopy()
+	unreserved.UID = "unreserved-review-uid"
+	unreserved.Spec.Prompt = "a prompt the controller never reserved"
+	if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, unreserved, monitor, *authorized); !IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("finalize an unreserved review = %v, want invalid binding", err)
+	}
+	withoutUID := created.DeepCopy()
+	withoutUID.UID = ""
+	if err := FinalizeRepositoryValidationReviewBinding(t.Context(), bindingStore, withoutUID, monitor, *authorized); !IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("finalize a review without a UID = %v, want invalid binding", err)
 	}
 }
 
@@ -741,7 +812,8 @@ func runValidationFixtures() (*corev1alpha1.RepositoryMonitor, *corev1alpha1.Tas
 			}},
 		},
 		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAgent,
+			Type:     corev1alpha1.TaskTypeAgent,
+			AgentRef: &corev1alpha1.AgentReference{Name: "reviewer"},
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{
 				AllowedTools: []string{"Read(/workspace/**)", RunValidationToolName, "wait_for_tasks"},
 			},
@@ -892,12 +964,11 @@ func parseRunValidationResult(t *testing.T, value string) ChatToolResult {
 
 func seedRepositoryValidationReviewBindingForTest(t *testing.T, ctx context.Context, bindingStore RepositoryValidationBindingStore, parent *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) {
 	t.Helper()
-	event, err := RepositoryValidationReviewBindingEvent(parent, monitor)
-	if err != nil {
-		t.Fatalf("RepositoryValidationReviewBindingEvent() error = %v", err)
+	if err := FreezeRepositoryValidationReviewBinding(ctx, bindingStore, parent, monitor); err != nil {
+		t.Fatalf("FreezeRepositoryValidationReviewBinding() error = %v", err)
 	}
-	if err := EnsureRepositoryValidationReviewBinding(ctx, bindingStore, event); err != nil {
-		t.Fatalf("EnsureRepositoryValidationReviewBinding() error = %v", err)
+	if err := FinalizeRepositoryValidationReviewBinding(ctx, bindingStore, parent, monitor, parent.Spec); err != nil {
+		t.Fatalf("FinalizeRepositoryValidationReviewBinding() error = %v", err)
 	}
 }
 

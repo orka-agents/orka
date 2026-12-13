@@ -1083,6 +1083,9 @@ func repositoryMonitorBindValidationForTest(task *corev1alpha1.Task) {
 	if task.UID == "" {
 		task.UID = types.UID("uid-" + task.Name)
 	}
+	if task.Spec.AgentRef == nil {
+		task.Spec.AgentRef = &corev1alpha1.AgentReference{Name: "reviewer"}
+	}
 	task.Annotations[labels.AnnotationAgentReadOnly] = scheduledRunLabelValue
 	task.Annotations[labels.AnnotationMonitorRunID] = "run-validation"
 	task.Annotations[labels.AnnotationRepositoryValidationImage] = repositoryMonitorValidationTestImage
@@ -1109,7 +1112,15 @@ func freezeRepositoryMonitorValidationReviewForTest(t *testing.T, ctx context.Co
 		t.Fatal(err)
 	}
 	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = settings
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, bindingStore, monitor, reviewTask)
+}
+
+func bindRepositoryMonitorValidationReviewForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) {
+	t.Helper()
 	if err := tools.FreezeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.FinalizeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor, reviewTask.Spec); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1123,13 +1134,7 @@ func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Con
 	if err := bindingStore.CreateMonitorEvent(ctx, event); err != nil {
 		t.Fatalf("CreateMonitorEvent(command binding) error = %v", err)
 	}
-	reviewEvent, err := tools.RepositoryValidationReviewBindingEvent(reviewTask, monitor)
-	if err != nil {
-		t.Fatalf("RepositoryValidationReviewBindingEvent() error = %v", err)
-	}
-	if err := tools.EnsureRepositoryValidationReviewBinding(ctx, bindingStore, reviewEvent); err != nil {
-		t.Fatalf("EnsureRepositoryValidationReviewBinding() error = %v", err)
-	}
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, bindingStore, monitor, reviewTask)
 }
 
 func repositoryMonitorValidationTaskForTest(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, phase corev1alpha1.TaskPhase, workspaceRef string) *corev1alpha1.Task {

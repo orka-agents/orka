@@ -893,11 +893,11 @@ func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "github-token", Namespace: "default"},
 		Data:       map[string][]byte{"token": []byte("test-token")},
 	}
-	cl := fake.NewClientBuilder().
+	cl := withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
 		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).
-		Build()
+		Build())
 	reconciler := &RepositoryMonitorReconciler{
 		Client:           cl,
 		Scheme:           scheme,
@@ -4697,11 +4697,11 @@ func TestRepositoryMonitorReviewTaskFreezesValidationSettings(t *testing.T) {
 				HeadRepo:    "orka-agents/orka",
 				HeadRepoURL: "https://github.com/orka-agents/orka.git",
 			}
-			cl := fake.NewClientBuilder().
+			cl := withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
 				WithObjects(repositoryMonitorControllerObjects(monitor)...).
-				Build()
+				Build())
 			server := newRepositoryMonitorReviewContextUnavailableServer(t)
 			t.Cleanup(server.Close)
 			reconciler := &RepositoryMonitorReconciler{
@@ -4744,7 +4744,7 @@ func TestRepositoryMonitorReviewTaskReusesReservedSettingsAfterCreateFailure(t *
 	}
 	base := fixture.reconciler.Client
 	createErr := errors.New("review Task creation failed")
-	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	fixture.reconciler.Client = &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
 	if _, _, err := fixture.create(t); !errors.Is(err, createErr) {
 		t.Fatalf("first create = %v, want %v", err, createErr)
 	}
@@ -4781,7 +4781,7 @@ func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
 	}
 	base := fixture.reconciler.Client
 	createErr := errors.New("review Task creation failed")
-	fixture.reconciler.Client = repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	fixture.reconciler.Client = &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
 	if _, _, err := create(); !errors.Is(err, createErr) {
 		t.Fatalf("first create = %v, want %v", err, createErr)
 	}
@@ -4811,13 +4811,133 @@ func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorReviewTaskFinalizesItsBindingAfterARecordingFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	fixture.monitor.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestReadCredential}
+	fixture.reconciler.Client = interceptor.NewClient(fixture.reconciler.Client.(crclient.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+			if task, ok := obj.(*corev1alpha1.Task); ok && task.Spec.Workspace != nil && task.Spec.Workspace.ReadCredentialRef != nil && task.Spec.Workspace.ReadCredentialRef.Key == "" {
+				task.Spec.Workspace.ReadCredentialRef.Key = repositoryMonitorTokenKey
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	bindings := &repositoryMonitorFinalBindingErrorStore{RepositoryMonitorStore: fixture.reconciler.Store, err: errors.New("binding store unavailable")}
+	fixture.reconciler.Store = bindings
+	name, _, err := fixture.create(t)
+	if !tools.IsRepositoryValidationCommandBindingInvalid(err) || !strings.Contains(err.Error(), bindings.err.Error()) {
+		t.Fatalf("create = %v, want the failed finalization", err)
+	}
+	var task corev1alpha1.Task
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if task.UID == "" || task.Spec.Workspace.ReadCredentialRef == nil || task.Spec.Workspace.ReadCredentialRef.Key != repositoryMonitorTokenKey {
+		t.Fatalf("created review Task UID %q workspace %#v, want a UID and a defaulted read credential", task.UID, task.Spec.Workspace)
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, bindings, &task, fixture.monitor); !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("validate unfinalized review = %v, want invalid binding", err)
+	}
+	bindings.err = nil
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, bindings, &task, fixture.monitor); err != nil {
+		t.Fatalf("validate finalized review: %v", err)
+	}
+}
+
+func TestRepositoryMonitorRequestedReviewRecoveryRequiresCurrentAuthorization(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		reviewer   string
+		wantFinal  bool
+		wantRecErr bool
+	}{
+		"unchanged reviewer": {reviewer: repositoryMonitorReviewContextReviewer, wantFinal: true},
+		"replaced reviewer":  {reviewer: "replacement-reviewer", wantRecErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+			fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+			const requestKey = "recovered-label-request"
+			create := func() (string, bool, error) {
+				return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
+					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+			}
+			base := fixture.reconciler.Client
+			createErr := errors.New("review Task creation response lost")
+			capture := &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+			fixture.reconciler.Client = capture
+			if _, _, err := create(); !errors.Is(err, createErr) {
+				t.Fatalf("first create = %v, want %v", err, createErr)
+			}
+			fixture.reconciler.Client = base
+			if capture.created == nil {
+				t.Fatal("first attempt did not render a review Task")
+			}
+			if err := base.Create(ctx, capture.created); err != nil {
+				t.Fatal(err)
+			}
+			fixture.monitor.Spec.Agents.Reviewer = &corev1alpha1.AgentReference{Name: tt.reviewer}
+			_, created, err := create()
+			if created || (err != nil) != tt.wantRecErr {
+				t.Fatalf("recover = %v, %v; want error %v", created, err, tt.wantRecErr)
+			}
+			var task corev1alpha1.Task
+			if err := base.Get(ctx, types.NamespacedName{Namespace: capture.created.Namespace, Name: capture.created.Name}, &task); err != nil {
+				t.Fatal(err)
+			}
+			err = tools.ValidateRepositoryValidationReviewBinding(ctx, fixture.reconciler.Store, &task, fixture.monitor)
+			if tt.wantFinal && err != nil {
+				t.Fatalf("validate recovered review: %v", err)
+			}
+			if !tt.wantFinal && !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate review with a superseded reviewer = %v, want invalid binding", err)
+			}
+		})
+	}
+}
+
 type repositoryMonitorReviewCreateErrorClient struct {
 	crclient.Client
+	err     error
+	created *corev1alpha1.Task
+}
+
+func (client *repositoryMonitorReviewCreateErrorClient) Create(_ context.Context, obj crclient.Object, _ ...crclient.CreateOption) error {
+	if task, ok := obj.(*corev1alpha1.Task); ok {
+		client.created = task.DeepCopy()
+	}
+	return client.err
+}
+
+type repositoryMonitorFinalBindingErrorStore struct {
+	store.RepositoryMonitorStore
 	err error
 }
 
-func (client repositoryMonitorReviewCreateErrorClient) Create(context.Context, crclient.Object, ...crclient.CreateOption) error {
-	return client.err
+func (s *repositoryMonitorFinalBindingErrorStore) CreateMonitorEvent(ctx context.Context, event *store.MonitorEvent) error {
+	if s.err != nil && strings.HasPrefix(event.ID, "mevt-validation-review-uid-") {
+		return s.err
+	}
+	return s.RepositoryMonitorStore.CreateMonitorEvent(ctx, event)
+}
+
+func withRepositoryMonitorTaskUIDs(cl crclient.WithWatch) crclient.WithWatch {
+	return interceptor.NewClient(cl, interceptor.Funcs{
+		Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+			if obj.GetUID() == "" {
+				obj.SetUID(types.UID("uid-" + obj.GetName()))
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
 }
 
 func TestRepositoryMonitorReviewTaskAdoptsPreUpgradeBinding(t *testing.T) {

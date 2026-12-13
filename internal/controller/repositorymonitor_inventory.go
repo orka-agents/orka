@@ -553,6 +553,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTask(ctx cont
 
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, createdAt *time.Time) (string, bool, error) {
 	taskName := repositoryMonitorReviewTaskName(monitor, run, pr)
+	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
 	if requestKey != "" {
 		requestRun := *run
 		requestRun.ID = requestKey
@@ -561,7 +562,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &existing)
 		if err == nil {
 			repositoryMonitorNoteTaskCreatedAt(createdAt, &existing)
-			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, owner+"/"+repository, pr, requestKey, &existing)
+			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, owner+"/"+repository, pr, requestKey, &existing, authorized)
 		}
 		if !apierrors.IsNotFound(err) {
 			return "", false, err
@@ -581,10 +582,8 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := repositoryMonitorReviewTaskPriority(run)
-	reviewer := *monitor.Spec.Agents.Reviewer
 	repoFullName := owner + "/" + repository
 	prNumber := strconv.FormatInt(pr.Number, 10)
-	workspaceRepo, readCredentialRef := repositoryMonitorReviewTaskGitSource(monitor, owner, repository, pr)
 	annotations := map[string]string{
 		labels.AnnotationRepositoryMonitorName:  monitor.Name,
 		labels.AnnotationMonitorRunID:           run.ID,
@@ -634,19 +633,14 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		},
 		Spec: corev1alpha1.TaskSpec{
 			Type:     corev1alpha1.TaskTypeAgent,
-			AgentRef: &reviewer,
+			AgentRef: authorized.AgentRef.DeepCopy(),
 			Prompt:   buildRepositoryMonitorReviewPrompt(monitor, owner, repository, pr, reviewContext, plan),
 			Timeout:  &timeout,
 			Priority: &priority,
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{
 				AllowedTools: repositoryMonitorReviewAllowedTools(monitor),
 			},
-			Workspace: &corev1alpha1.WorkspaceConfig{
-				Intent:            corev1alpha1.WorkspaceIntentRead,
-				GitRepo:           workspaceRepo,
-				Ref:               pr.HeadSHA,
-				ReadCredentialRef: workspaceCredentialReference(readCredentialRef),
-			},
+			Workspace: authorized.Workspace.DeepCopy(),
 		},
 	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
@@ -661,12 +655,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	adopt := func(existing *corev1alpha1.Task) (string, bool, error) {
 		if requestKey != "" {
 			repositoryMonitorNoteTaskCreatedAt(createdAt, existing)
-			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing)
+			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
 		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan); err != nil {
 			return "", false, err
 		}
-		if err := r.validateRepositoryMonitorReviewTaskSettings(ctx, monitor, existing); err != nil {
+		if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, existing, authorized); err != nil {
 			return "", false, err
 		}
 		return taskName, false, r.retainMonitorUsageTask(ctx, existing, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
@@ -692,6 +686,9 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		}
 		return "", false, err
 	}
+	if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized); err != nil {
+		return taskName, true, err
+	}
 	if createdAt != nil {
 		*createdAt = time.Now().UTC()
 		repositoryMonitorNoteTaskCreatedAt(createdAt, task)
@@ -705,7 +702,7 @@ func repositoryMonitorNoteTaskCreatedAt(createdAt *time.Time, task *corev1alpha1
 	}
 }
 
-func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task) error {
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task, authorized corev1alpha1.TaskSpec) error {
 	originalRunID := strings.TrimSpace(task.Annotations[labels.AnnotationMonitorRunID])
 	if originalRunID == "" || task.Annotations[labels.AnnotationMonitorReviewLabelRequest] != requestKey || task.Spec.Type != corev1alpha1.TaskTypeAgent {
 		return fmt.Errorf("existing review task %s/%s does not match review request %q", task.Namespace, task.Name, requestKey)
@@ -713,7 +710,7 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTas
 	if err := validateRepositoryMonitorReviewTaskRunBinding(task, monitor, &store.MonitorRun{ID: originalRunID}, repository, pr); err != nil {
 		return err
 	}
-	if err := r.validateRepositoryMonitorReviewTaskSettings(ctx, monitor, task); err != nil {
+	if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized); err != nil {
 		return err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, repository, repositoryMonitorPullRequestKind, pr.Number)
@@ -723,11 +720,24 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTas
 	return r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
 }
 
-func (r *RepositoryMonitorReconciler) validateRepositoryMonitorReviewTaskSettings(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) error {
+func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReviewTaskBinding(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, authorized corev1alpha1.TaskSpec) error {
 	if task.Annotations[labels.AnnotationRepositoryValidationImage] == "" {
 		return nil
 	}
-	return tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, task, monitor)
+	return tools.FinalizeRepositoryValidationReviewBinding(ctx, r.Store, task, monitor, authorized)
+}
+
+func repositoryMonitorReviewTaskAuthorization(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest) corev1alpha1.TaskSpec {
+	workspaceRepo, readCredentialRef := repositoryMonitorReviewTaskGitSource(monitor, owner, repository, pr)
+	return corev1alpha1.TaskSpec{
+		AgentRef: monitor.Spec.Agents.Reviewer.DeepCopy(),
+		Workspace: &corev1alpha1.WorkspaceConfig{
+			Intent:            corev1alpha1.WorkspaceIntentRead,
+			GitRepo:           workspaceRepo,
+			Ref:               pr.HeadSHA,
+			ReadCredentialRef: workspaceCredentialReference(readCredentialRef),
+		},
+	}
 }
 
 func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) error {
@@ -785,6 +795,10 @@ func repositoryMonitorComparableReviewTaskSpec(spec corev1alpha1.TaskSpec) corev
 	spec.StartingDeadlineSeconds = nil
 	spec.SuccessfulRunsHistoryLimit = nil
 	spec.FailedRunsHistoryLimit = nil
+	if spec.Workspace != nil && spec.Workspace.ReadCredentialRef != nil && spec.Workspace.ReadCredentialRef.Key == "" {
+		spec.Workspace = spec.Workspace.DeepCopy()
+		spec.Workspace.ReadCredentialRef.Key = repositoryMonitorTokenKey
+	}
 	return spec
 }
 
