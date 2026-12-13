@@ -89,7 +89,7 @@ func repositoryMonitorRepairSessionNames(monitor *corev1alpha1.RepositoryMonitor
 	names := make([]string, 0, repositoryMonitorRepairSessionGenerations)
 	names = append(names, repositoryMonitorPublicationSessionName(monitor, sessionKey), repositoryMonitorRetiredRepairSessionName(monitor, sessionKey))
 	for generation := len(names); generation < repositoryMonitorRepairSessionGenerations; generation++ {
-		names = append(names, repositoryMonitorRetiredRepairSessionName(monitor, fmt.Sprintf("%s#%d", sessionKey, generation)))
+		names = append(names, repositoryMonitorRetiredRepairSessionName(monitor, fmt.Sprintf("generation %d %s", generation, sessionKey)))
 	}
 	return names
 }

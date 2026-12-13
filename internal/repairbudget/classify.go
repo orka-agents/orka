@@ -29,7 +29,7 @@ func sessionConflictDiagnostic(status corev1alpha1.TaskStatus) string {
 	execution := status.Execution
 	if status.Phase != corev1alpha1.TaskPhaseFailed || execution == nil ||
 		execution.State != corev1alpha1.TaskExecutionStateFailed || execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed ||
-		status.Attempts > 1 || execution.Attempt > 1 || status.Iteration != 0 ||
+		status.StartTime != nil || status.Attempts > 1 || execution.Attempt > 1 || status.Iteration != 0 ||
 		status.JobName != "" || status.JobUID != "" || status.ExecutionOutcome != nil || status.ResultRef != nil ||
 		status.ExecutionWorkspace != nil || len(status.ConnectionBindings) > 0 || len(status.ChildTasks) > 0 || status.Wait != nil ||
 		!unrequestedDelivery(status.Delivery) {

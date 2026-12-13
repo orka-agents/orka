@@ -232,6 +232,23 @@ func TestRepositoryMonitorRepairSessionNamesAreBounded(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrConflict)
 }
 
+func TestRepositoryMonitorRepairSessionNamesDoNotCollideAcrossBranches(t *testing.T) {
+	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "repair-session-head", Namespace: "default"}}
+	keys := []string{repairSessionHeadBranch, "orka-agents/fork:" + repairSessionHeadBranch}
+	for generation := 1; generation < repositoryMonitorRepairSessionGenerations; generation++ {
+		suffix := "#" + strconv.Itoa(generation)
+		keys = append(keys, repairSessionHeadBranch+suffix, "orka-agents/fork:"+repairSessionHeadBranch+suffix)
+	}
+	owners := map[string]string{}
+	for _, key := range keys {
+		for _, name := range repositoryMonitorRepairSessionNames(monitor, key) {
+			owner, taken := owners[name]
+			require.False(t, taken, "Session name %s is shared by session keys %q and %q", name, owner, key)
+			owners[name] = key
+		}
+	}
+}
+
 func TestRepositoryMonitorSessionConflictDoesNotConsumeRepairBudget(t *testing.T) {
 	for _, reason := range []string{repairbudget.ReasonSessionBaselineMoved, repairbudget.ReasonSessionConfigurationMismatch} {
 		t.Run(reason, func(t *testing.T) {

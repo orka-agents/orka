@@ -87,6 +87,14 @@ func TestClassifyPreStartFailureSessionConflicts(t *testing.T) {
 		{name: "prompt failed", status: failed("PromptFailed", nil)},
 		{name: "workspace unsupported", status: failed("WorkspaceUnsupported", nil)},
 		{name: "retried", status: failed(ReasonSessionBaselineMoved, func(status *corev1alpha1.TaskStatus) { status.Attempts = 2 })},
+		{name: "started", status: failed(ReasonSessionBaselineMoved, func(status *corev1alpha1.TaskStatus) {
+			started := metav1.Now()
+			status.StartTime = &started
+		})},
+		{name: "started configuration mismatch", status: failed(ReasonSessionConfigurationMismatch, func(status *corev1alpha1.TaskStatus) {
+			started := metav1.Now()
+			status.StartTime = &started
+		})},
 		{name: "job created", status: failed(ReasonSessionBaselineMoved, func(status *corev1alpha1.TaskStatus) { status.JobName = "job" })},
 		{name: "result", status: failed(ReasonSessionBaselineMoved, func(status *corev1alpha1.TaskStatus) {
 			status.ResultRef = &corev1alpha1.ResultReference{}
