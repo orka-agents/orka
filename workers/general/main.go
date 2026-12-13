@@ -61,8 +61,7 @@ func generalWorkerExitCode(err error) int {
 	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
 	}
-	var commandErr *commandExitError
-	if errors.As(err, &commandErr) {
+	if commandErr, ok := errors.AsType[*commandExitError](err); ok {
 		return commandErr.exitErr.ExitCode()
 	}
 	return 1

@@ -445,12 +445,10 @@ func TestRun_CommandNonZeroExit(t *testing.T) {
 	newGeneralEventRecorder = func() common.EventRecorder { return recorder }
 
 	err := run()
-	var commandErr *commandExitError
-	if !errors.As(err, &commandErr) {
+	if _, ok := errors.AsType[*commandExitError](err); !ok {
 		t.Fatalf("run() error = %v (%T), want *commandExitError", err, err)
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 7 {
 		t.Fatalf("run() error = %v, want wrapped *exec.ExitError with status 7", err)
 	}
 	if got := generalWorkerExitCode(err); got != 7 {
