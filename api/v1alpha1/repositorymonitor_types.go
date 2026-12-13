@@ -8,6 +8,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -863,6 +864,38 @@ type RepositoryMonitorValidationSpec struct {
 	// +listType=set
 	// +optional
 	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
+
+	// Resources sets CPU and memory for the validation container. Omitted values
+	// keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
+	// +optional
+	Resources *RepositoryMonitorValidationResources `json:"resources,omitempty"`
+
+	// Timeout bounds one validation Task, including its checkout. Default 45m.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('90m')",message="timeout must be between 1m and 90m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// RepositoryMonitorValidationResources sets the CPU and memory of a validation container.
+type RepositoryMonitorValidationResources struct {
+	// Requests are the CPU and memory the validation container reserves.
+	// +optional
+	Requests *RepositoryMonitorValidationResourceList `json:"requests,omitempty"`
+
+	// Limits are the CPU and memory the validation container may use.
+	// +optional
+	Limits *RepositoryMonitorValidationResourceList `json:"limits,omitempty"`
+}
+
+// RepositoryMonitorValidationResourceList holds the resources a validation container may set.
+type RepositoryMonitorValidationResourceList struct {
+	// CPU is the CPU quantity.
+	// +optional
+	CPU *resource.Quantity `json:"cpu,omitempty"`
+
+	// Memory is the memory quantity.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.
