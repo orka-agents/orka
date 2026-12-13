@@ -44,6 +44,7 @@ import (
 	"github.com/orka-agents/orka/internal/liveevents"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -1350,6 +1351,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil {
 		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 			return deadlineErr
+		}
+		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
+			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
@@ -7337,11 +7341,20 @@ func nowMeta() *metav1.Time {
 	return &now
 }
 
+func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionBaselineMoved)
+	message := boundACPStatusMessage(cause.Error())
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-baseline-moved", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+}
+
 func (d *ACPDispatcher) handleSessionPreparationError(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause error) error {
 	if errors.Is(cause, errSessionAdmissionRollback) || !errors.Is(cause, store.ErrSessionConfigurationMismatch) {
 		return d.requeueReservedTask(ctx, task, acpReservedRetrySessionPreparation, cause)
 	}
-	reason := corev1alpha1.TaskExecutionReason("SessionConfigurationMismatch")
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionConfigurationMismatch)
 	const message = "Session configuration changed; start a new Session or use its original Agent revision"
 	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-configuration-mismatch", reason, message); err != nil {
 		return err

@@ -99,6 +99,7 @@ func toolSpecHTTPURL(tool *corev1alpha1.Tool) string {
 }
 
 type Handlers struct {
+	githubWebhookSecret       *githubWebhookSecretSource
 	client                    client.Client
 	apiReader                 client.Reader
 	clientset                 kubernetes.Interface

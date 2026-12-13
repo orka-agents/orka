@@ -65,6 +65,13 @@ type errRepositoryMonitorAskTarget struct{ reason string }
 
 func (e *errRepositoryMonitorAskTarget) Error() string { return e.reason }
 
+func repositoryMonitorAskPullRequestScopeReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) string {
+	if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+		return "pull request author is not selected"
+	}
+	return "pull request is not in the monitor's scope"
+}
+
 func (r *RepositoryMonitorReconciler) listAcceptedRepositoryMonitorAsksOldestFirst(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) ([]store.CommandEvent, error) {
 	var commands []store.CommandEvent
 	cursor := ""
@@ -463,7 +470,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 		case pr.Draft && !monitor.Spec.Targets.PullRequests.IncludeDrafts:
 			return nil, &errRepositoryMonitorAskTarget{reason: "draft pull requests are not monitored"}
 		case !repositoryMonitorPullRequestIncluded(monitor.Spec, *pr):
-			return nil, &errRepositoryMonitorAskTarget{reason: "pull request is not in the monitor's scope"}
+			return nil, &errRepositoryMonitorAskTarget{reason: repositoryMonitorAskPullRequestScopeReason(monitor.Spec, *pr)}
 		case strings.TrimSpace(pr.HeadSHA) == "":
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request has no head commit"}
 		}
