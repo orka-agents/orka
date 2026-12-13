@@ -3993,6 +3993,7 @@ type dispatcherRuntimeServerOptions struct {
 	workspaceDeltaState              harnessv2.WorkspaceDeltaState
 	workspaceDeltaFailure            *harnessv2.ErrorResponse
 	onCapabilities                   func()
+	supportsPublicationFinalization  bool
 }
 
 func newDispatcherRuntimeServerWithOptions(
@@ -4048,6 +4049,7 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 			WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 			SupportsDrain:                     true,
 			SupportsNativeSessions:            options.nativeSnapshot != nil,
+			SupportsPublicationFinalization:   options.supportsPublicationFinalization,
 			SupportsAgentSessionConfiguration: !options.disableAgentSessionConfiguration,
 		})
 	})
