@@ -32,13 +32,13 @@ import { actionErrorMessage } from './action-error'
 import { isTaskDeleting } from './task-state'
 import { groupTasks, taskGroup, taskReason, finishedRevealLimit, type TaskGroup, type TaskStatusFilter } from '@/lib/task-groups'
 import { TaskStateBadges } from './task-state-badges'
-import { canRunAgain } from '@/lib/run-again'
+import { canRunAgain, taskRunAgainRef } from '@/lib/run-again'
 import { useRunAgain } from '@/hooks/use-run-again'
 
 const rowsPerReveal = 25
 
 function RunAgainButton({ task }: { task: Task }) {
-  const { runAgain, isPending } = useRunAgain()
+  const { runAgainFromRef, isPending } = useRunAgain()
   return (
     <Button
       variant="outline"
@@ -49,7 +49,7 @@ function RunAgainButton({ task }: { task: Task }) {
       onClick={(e) => {
         e.preventDefault()
         e.stopPropagation()
-        void runAgain(task)
+        void runAgainFromRef(taskRunAgainRef(task))
       }}
     >
       {isPending ? 'Starting…' : 'Run again'}

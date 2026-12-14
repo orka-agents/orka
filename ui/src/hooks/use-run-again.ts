@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { toast } from 'sonner'
@@ -16,8 +16,9 @@ export function useRunAgain() {
   const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const [loadingSource, setLoadingSource] = useState(false)
+  const inFlight = useRef(false)
 
-  const runAgain = useCallback(
+  const createCopy = useCallback(
     async (source: Task) => {
       try {
         const created = await createTask.mutateAsync(buildRunAgainRequest(source, { namespace }))
@@ -41,7 +42,7 @@ export function useRunAgain() {
     [createTask, namespace, navigate],
   )
 
-  const runAgainFromRef = useCallback(
+  const revalidateAndCopy = useCallback(
     async (ref: AttentionTaskRef) => {
       const { name, uid } = ref
       if (!uid || ref.namespace !== namespace) {
@@ -77,10 +78,23 @@ export function useRunAgain() {
         toast.error('This task has settings the dashboard cannot copy. Use Fork or recreate it.')
         return undefined
       }
-      return runAgain(source)
+      return createCopy(source)
     },
-    [namespace, queryClient, runAgain],
+    [namespace, queryClient, createCopy],
   )
 
-  return { runAgain, runAgainFromRef, isPending: loadingSource || createTask.isPending }
+  const runAgainFromRef = useCallback(
+    async (ref: AttentionTaskRef) => {
+      if (inFlight.current) return undefined
+      inFlight.current = true
+      try {
+        return await revalidateAndCopy(ref)
+      } finally {
+        inFlight.current = false
+      }
+    },
+    [revalidateAndCopy],
+  )
+
+  return { runAgainFromRef, isPending: loadingSource || createTask.isPending }
 }

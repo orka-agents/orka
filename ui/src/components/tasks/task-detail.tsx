@@ -37,7 +37,7 @@ import { formatShellCommand } from '@/lib/task-command'
 import { actionErrorMessage } from './action-error'
 import { isTaskCancellable, isTaskCancelling, isTaskDeleting, isWaitingForApproval, nextCancelTarget } from './task-state'
 import { TaskStateBadges } from './task-state-badges'
-import { canRunAgain } from '@/lib/run-again'
+import { canRunAgain, taskRunAgainRef } from '@/lib/run-again'
 import { useRunAgain } from '@/hooks/use-run-again'
 import { isTaskInFlight, isTaskTerminal } from '@/lib/task-phase'
 
@@ -77,9 +77,9 @@ const MERGED_TABS: Record<string, string> = {
 }
 
 function RunAgainButton({ task }: { task: Task }) {
-  const { runAgain, isPending } = useRunAgain()
+  const { runAgainFromRef, isPending } = useRunAgain()
   return (
-    <Button variant="outline" size="sm" disabled={isPending} onClick={() => void runAgain(task)}>
+    <Button variant="outline" size="sm" disabled={isPending} onClick={() => void runAgainFromRef(taskRunAgainRef(task))}>
       {isPending ? 'Starting…' : 'Run again'}
     </Button>
   )

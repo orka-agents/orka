@@ -3,6 +3,7 @@ import type { Task } from '@/schemas/task'
 import {
   RUN_AGAIN_MAX_NAME_LENGTH,
   RUN_AGAIN_SOURCE_ANNOTATION,
+  RUN_AGAIN_SOURCE_UID_ANNOTATION,
   baseTaskName,
   buildRunAgainRequest,
   canRunAgain,
@@ -65,7 +66,7 @@ describe('buildRunAgainRequest', () => {
       name: 'nightly-build-again-ab12c',
       namespace: 'team-a',
       type: 'agent',
-      annotations: { [RUN_AGAIN_SOURCE_ANNOTATION]: 'nightly-build' },
+      annotations: { [RUN_AGAIN_SOURCE_ANNOTATION]: 'nightly-build', [RUN_AGAIN_SOURCE_UID_ANNOTATION]: 'uid-1' },
       agentRef: { name: 'coder' },
       prompt: 'Fix the bug',
       priority: 5,
@@ -129,7 +130,7 @@ describe('buildRunAgainRequest', () => {
     for (const key of ['status', 'metadata', 'spec', 'uid', 'resourceVersion', 'ownerReferences', 'labels', 'sessionRef', 'secretRef', 'env', 'args', 'webhookURL', 'retryPolicy', 'schedule', 'suspend', 'resources', 'priorTaskRef', 'requestedBy', 'transaction']) {
       expect(request).not.toHaveProperty(key)
     }
-    expect(request.annotations).toEqual({ [RUN_AGAIN_SOURCE_ANNOTATION]: 'nightly-build' })
+    expect(request.annotations).toEqual({ [RUN_AGAIN_SOURCE_ANNOTATION]: 'nightly-build', [RUN_AGAIN_SOURCE_UID_ANNOTATION]: 'uid-1' })
     expect(JSON.stringify(request)).not.toContain('secret')
     expect(JSON.stringify(request)).not.toContain('old-conversation')
   })
@@ -146,6 +147,111 @@ describe('buildRunAgainRequest', () => {
     const second = buildRunAgainRequest(task({ type: 'container', image: 'x' }, { name: first.name }), { suffix: 'bbbbb' })
     expect(second.name).toBe('nightly-build-again-bbbbb')
     expect(second.annotations[RUN_AGAIN_SOURCE_ANNOTATION]).toBe(first.name)
+  })
+})
+
+function apiShaped(spec: Record<string, unknown>): Task {
+  return task({
+    failedRunsHistoryLimit: 1,
+    successfulRunsHistoryLimit: 3,
+    startingDeadlineSeconds: 100,
+    requestedBy: { subject: 'user-1', email: 'rob@example.com', issuer: 'https://issuer' },
+    ...spec,
+  } as unknown as Task['spec'])
+}
+
+describe('API-shaped tasks', () => {
+  const stored = {
+    type: 'agent',
+    agentRef: { name: 'coder' },
+    prompt: 'Fix it',
+    transaction: { audience: ['orka'], subject: 'u' },
+  }
+
+  it('offers Run again for a stored task with CRD defaults and server-set identity', () => {
+    expect(canRunAgain(apiShaped(stored))).toBe(true)
+    expect(canRunAgain(apiShaped({ type: 'container', image: 'busybox', command: ['false'] }))).toBe(true)
+    expect(canRunAgain(apiShaped({ type: 'ai', ai: { provider: 'p', prompt: 'hi' } }))).toBe(true)
+  })
+
+  it('omits server-set and defaulted fields from the copy', () => {
+    const request = buildRunAgainRequest(apiShaped(stored), { suffix: 'ab12c' })
+    for (const key of ['requestedBy', 'transaction', 'failedRunsHistoryLimit', 'successfulRunsHistoryLimit', 'startingDeadlineSeconds']) {
+      expect(request).not.toHaveProperty(key)
+    }
+    expect(request).toMatchObject({ type: 'agent', agentRef: { name: 'coder' }, prompt: 'Fix it' })
+  })
+
+  it.each([
+    ['failedRunsHistoryLimit', 5],
+    ['successfulRunsHistoryLimit', 0],
+    ['startingDeadlineSeconds', 30],
+  ])('refuses a non-default %s', (key, value) => {
+    expect(canRunAgain(apiShaped({ ...stored, [key]: value }))).toBe(false)
+  })
+})
+
+describe('workspace copying', () => {
+  const formWorkspace = {
+    intent: 'write',
+    gitRepo: 'https://example.com/r.git',
+    sourceRepository: { provider: 'github', id: '1' },
+    branch: 'main',
+    ref: 'v1',
+    subPath: 'pkg',
+    readCredentialRef: { name: 'read', key: 'token' },
+    publicationGitRepo: 'https://example.com/p.git',
+    publicationRepository: { provider: 'github', id: '2' },
+    publicationReadCredentialRef: { name: 'pread' },
+    publicationCredentialRef: { name: 'pub', key: 'token' },
+    forgeCredentialRef: { name: 'forge' },
+    pushBranch: 'fix',
+    prBaseBranch: 'main',
+    createPR: true,
+  }
+
+  it('copies every workspace field the form can express', () => {
+    const source = task({ type: 'agent', agentRef: { name: 'a' }, prompt: 'x', workspace: formWorkspace })
+    expect(canRunAgain(source)).toBe(true)
+    expect(buildRunAgainRequest(source, { suffix: 'ab12c' }).workspace).toEqual(formWorkspace)
+  })
+
+  it.each([
+    'commitSigningCredentialRef',
+    'expectedRemoteSHA',
+    'prTitle',
+    'prBody',
+    'commitMessage',
+    'allowedPaths',
+    'maxChangedFiles',
+  ])('refuses a workspace with %s', (key) => {
+    const source = task({
+      type: 'agent',
+      agentRef: { name: 'a' },
+      workspace: { intent: 'write', gitRepo: 'r', [key]: 'x' },
+    } as unknown as Task['spec'])
+    expect(canRunAgain(source)).toBe(false)
+  })
+
+  it.each(['readCredentialRef', 'forgeCredentialRef', 'publicationCredentialRef', 'sourceRepository'])(
+    'refuses unknown keys inside %s',
+    (key) => {
+      const source = task({
+        type: 'agent',
+        agentRef: { name: 'a' },
+        workspace: { intent: 'read', [key]: { name: 'n', provider: 'p', id: '1', extra: true } },
+      } as unknown as Task['spec'])
+      expect(canRunAgain(source)).toBe(false)
+    },
+  )
+
+  it('never copies an unsupported workspace field even if the check is bypassed', () => {
+    const source = task({
+      type: 'agent',
+      agentRef: { name: 'a' },
+      workspace: { intent: 'write', gitRepo: 'r', commitSigningCredentialRef: { name: 's' } },
+    } as unknown as Task['spec'])
+    expect(JSON.stringify(buildRunAgainRequest(source, { suffix: 'ab12c' }))).not.toContain('commitSigningCredentialRef')
   })
 })
 

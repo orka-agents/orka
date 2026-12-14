@@ -1,6 +1,8 @@
+import type { AttentionTaskRef } from '@/schemas/attention'
 import type { Task } from '@/schemas/task'
 
 export const RUN_AGAIN_SOURCE_ANNOTATION = 'ai.orka.dashboard/run-again-of'
+export const RUN_AGAIN_SOURCE_UID_ANNOTATION = 'ai.orka.dashboard/run-again-of-uid'
 export const RUN_AGAIN_SUFFIX_LENGTH = 5
 export const RUN_AGAIN_MAX_NAME_LENGTH = 63
 
@@ -24,6 +26,39 @@ const allowedNestedKeys: Record<string, readonly string[]> = {
   agentRef: ['name'],
   ai: ['provider', 'model', 'prompt'],
   agentRuntime: ['allowedTools'],
+  workspace: [
+    'intent',
+    'gitRepo',
+    'sourceRepository',
+    'branch',
+    'ref',
+    'subPath',
+    'readCredentialRef',
+    'publicationGitRepo',
+    'publicationRepository',
+    'publicationReadCredentialRef',
+    'publicationCredentialRef',
+    'forgeCredentialRef',
+    'pushBranch',
+    'prBaseBranch',
+    'createPR',
+  ],
+}
+const credentialRefKeys = ['name', 'key']
+const repositoryIdentityKeys = ['provider', 'id']
+const workspaceNestedKeys: Record<string, readonly string[]> = {
+  sourceRepository: repositoryIdentityKeys,
+  publicationRepository: repositoryIdentityKeys,
+  readCredentialRef: credentialRefKeys,
+  publicationReadCredentialRef: credentialRefKeys,
+  publicationCredentialRef: credentialRefKeys,
+  forgeCredentialRef: credentialRefKeys,
+}
+const serverSetSpecKeys: readonly string[] = ['requestedBy', 'transaction']
+const crdDefaultedSpecKeys: Record<string, unknown> = {
+  failedRunsHistoryLimit: 1,
+  successfulRunsHistoryLimit: 3,
+  startingDeadlineSeconds: 100,
 }
 
 function onlyKeys(value: unknown, allowed: readonly string[]): boolean {
@@ -31,12 +66,32 @@ function onlyKeys(value: unknown, allowed: readonly string[]): boolean {
   return Object.entries(value).every(([key, entry]) => entry === undefined || allowed.includes(key))
 }
 
+function specKeysCopyable(spec: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.entries(spec).every(([key, entry]) => {
+    if (entry === undefined || serverSetSpecKeys.includes(key)) return true
+    if (key in crdDefaultedSpecKeys) return entry === crdDefaultedSpecKeys[key]
+    return allowed.includes(key)
+  })
+}
+
+function workspaceCopyable(workspace: unknown): boolean {
+  if (workspace === null || typeof workspace !== 'object') return true
+  const record = workspace as Record<string, unknown>
+  return Object.entries(workspaceNestedKeys).every(([key, nested]) => onlyKeys(record[key], nested))
+}
+
 export function canRunAgain(task: Task): boolean {
   const spec = task.spec as Record<string, unknown> | undefined
   if (!spec) return false
   const allowed = allowedSpecKeys[String(spec.type)]
-  if (!allowed || !onlyKeys(spec, allowed)) return false
-  return Object.entries(allowedNestedKeys).every(([key, nested]) => onlyKeys(spec[key], nested))
+  if (!allowed || !specKeysCopyable(spec, allowed)) return false
+  if (!Object.entries(allowedNestedKeys).every(([key, nested]) => onlyKeys(spec[key], nested))) return false
+  return workspaceCopyable(spec.workspace)
+}
+
+export function taskRunAgainRef(task: Task): AttentionTaskRef {
+  const { name, namespace, uid } = task.metadata
+  return { name, namespace: namespace ?? '', uid: uid ?? '' }
 }
 
 function randomSuffix(): string {
@@ -58,8 +113,12 @@ export function runAgainName(sourceName: string, suffix: string = randomSuffix()
   return `${base}${tail}`
 }
 
-function cloneDefined<T>(value: T): T {
-  return structuredClone(value)
+function copyWorkspace(workspace: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {}
+  for (const key of allowedNestedKeys.workspace) {
+    if (workspace[key] !== undefined) copy[key] = structuredClone(workspace[key])
+  }
+  return copy
 }
 
 export function buildRunAgainRequest(
@@ -71,7 +130,10 @@ export function buildRunAgainRequest(
     name: runAgainName(metadata.name, options.suffix),
     namespace: metadata.namespace ?? options.namespace ?? 'default',
     type: spec.type,
-    annotations: { [RUN_AGAIN_SOURCE_ANNOTATION]: metadata.name },
+    annotations: {
+      [RUN_AGAIN_SOURCE_ANNOTATION]: metadata.name,
+      ...(metadata.uid ? { [RUN_AGAIN_SOURCE_UID_ANNOTATION]: metadata.uid } : {}),
+    },
   }
 
   if (spec.type === 'container') {
@@ -89,7 +151,7 @@ export function buildRunAgainRequest(
   } else if (spec.type === 'agent') {
     if (spec.agentRef?.name) request.agentRef = { name: spec.agentRef.name }
     if (spec.prompt !== undefined) request.prompt = spec.prompt
-    if (spec.workspace) request.workspace = cloneDefined(spec.workspace)
+    if (spec.workspace) request.workspace = copyWorkspace(spec.workspace)
     if (spec.agentRuntime?.allowedTools) {
       request.agentRuntime = { allowedTools: [...spec.agentRuntime.allowedTools] }
     }

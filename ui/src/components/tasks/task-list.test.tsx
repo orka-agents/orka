@@ -439,6 +439,7 @@ describe('TaskList paging and access', () => {
       }
       server.use(
         http.get('/api/v1/tasks', () => HttpResponse.json({ items: [failed, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(failed)),
         http.post('/api/v1/tasks', async ({ request }) => {
           created = (await request.json()) as Record<string, unknown>
           return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
@@ -451,8 +452,59 @@ describe('TaskList paging and access', () => {
       await waitFor(() => expect(created).toBeDefined())
       expect(created).toMatchObject({ type: 'container', image: 'busybox', command: ['false'], namespace: 'default' })
       expect(String(created?.name)).toMatch(/^broke-again-[a-z0-9]{5}$/)
+      expect(created?.annotations).toEqual({ 'ai.orka.dashboard/run-again-of': 'broke', 'ai.orka.dashboard/run-again-of-uid': '1' })
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('broke-again-'), expect.anything()))
       expect(navigateMock).not.toHaveBeenCalled()
+    })
+
+    it('revalidates the row against the live task and refuses a replaced or recovered one', async () => {
+      const user = userEvent.setup()
+      const post = vi.fn()
+      const failed = { ...items[0], spec: { type: 'container', image: 'busybox' } }
+      let current: unknown = { ...failed, metadata: { ...failed.metadata, uid: 'replacement' } }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [failed, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(current)),
+        http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed')))
+      current = { ...failed, status: { phase: 'Running' } }
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it('offers Run again for a stored task with server defaults and does not copy them', async () => {
+      const user = userEvent.setup()
+      let created: Record<string, unknown> | undefined
+      const stored = {
+        ...items[0],
+        spec: {
+          type: 'container',
+          image: 'busybox',
+          failedRunsHistoryLimit: 1,
+          successfulRunsHistoryLimit: 3,
+          startingDeadlineSeconds: 100,
+          requestedBy: { subject: 'u' },
+        },
+      }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [stored, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(stored)),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          created = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+        }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(created).toBeDefined())
+      expect(created).not.toHaveProperty('requestedBy')
+      expect(created).not.toHaveProperty('failedRunsHistoryLimit')
     })
 
     it('shows no Run again button when nothing has failed', async () => {
@@ -466,6 +518,7 @@ describe('TaskList paging and access', () => {
       const user = userEvent.setup()
       server.use(
         http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json({ ...items[0], spec: { type: 'container', image: 'busybox' } })),
         http.post('/api/v1/tasks', () => HttpResponse.json({ error: { code: 409, message: 'task already exists' } }, { status: 409 })),
       )
       render(<TaskList />)

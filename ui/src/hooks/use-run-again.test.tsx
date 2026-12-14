@@ -46,13 +46,16 @@ beforeEach(() => {
 describe('useRunAgain', () => {
   it('creates a copy, invalidates tasks, and toasts with an Open action', async () => {
     let body: Record<string, unknown> | undefined
-    server.use(http.post('/api/v1/tasks', async ({ request }) => {
-      body = (await request.json()) as Record<string, unknown>
-      return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
-    }))
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(source)),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
+      }),
+    )
     const { result, invalidate } = setup()
-    await act(async () => { await result.current.runAgain(source) })
-    expect(body).toMatchObject({ type: 'container', image: 'busybox' })
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    expect(body).toMatchObject({ type: 'container', image: 'busybox', annotations: { 'ai.orka.dashboard/run-again-of': 'broken', 'ai.orka.dashboard/run-again-of-uid': 'u1' } })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['tasks'] })
     const [message, options] = vi.mocked(toast.success).mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]
     expect(message).toMatch(/^Started broken-again-/)
@@ -61,9 +64,12 @@ describe('useRunAgain', () => {
   })
 
   it('reports a create error with the standard toast', async () => {
-    server.use(http.post('/api/v1/tasks', () => HttpResponse.json({ error: { code: 403, message: 'forbidden' } }, { status: 403 })))
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(source)),
+      http.post('/api/v1/tasks', () => HttpResponse.json({ error: { code: 403, message: 'forbidden' } }, { status: 403 })),
+    )
     const { result } = setup()
-    await act(async () => { await result.current.runAgain(source) })
+    await act(async () => { await result.current.runAgainFromRef(ref) })
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Failed to create task: /))
     expect(toast.success).not.toHaveBeenCalled()
   })
@@ -138,5 +144,65 @@ describe('useRunAgain', () => {
     await act(async () => { await result.current.runAgainFromRef({ ...ref, name: 'gone' }) })
     expect(posted).toBe(false)
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Failed to load task: /))
+  })
+
+  it('copies a realistic stored task and leaves server-set fields out', async () => {
+    let body: Record<string, unknown> | undefined
+    const stored = {
+      ...source,
+      spec: {
+        ...source.spec,
+        failedRunsHistoryLimit: 1,
+        successfulRunsHistoryLimit: 3,
+        startingDeadlineSeconds: 100,
+        requestedBy: { subject: 'u', email: 'rob@example.com' },
+      },
+    }
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(stored)),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
+      }),
+    )
+    const { result } = setup()
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    expect(body).toBeDefined()
+    for (const key of ['requestedBy', 'failedRunsHistoryLimit', 'successfulRunsHistoryLimit', 'startingDeadlineSeconds']) {
+      expect(body).not.toHaveProperty(key)
+    }
+  })
+
+  it('creates one copy when triggered twice in quick succession', async () => {
+    const post = vi.fn()
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(source)),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        post()
+        const body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
+      }),
+    )
+    const { result } = setup()
+    await act(async () => {
+      await Promise.all([result.current.runAgainFromRef(ref), result.current.runAgainFromRef(ref)])
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows a new run after the previous one finished', async () => {
+    const post = vi.fn()
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(source)),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        post()
+        const body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
+      }),
+    )
+    const { result } = setup()
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    expect(post).toHaveBeenCalledTimes(2)
   })
 })

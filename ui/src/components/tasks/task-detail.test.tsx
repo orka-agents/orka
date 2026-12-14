@@ -366,6 +366,28 @@ describe('TaskDetail', () => {
     await waitFor(() => expect(created).toBeDefined())
     expect(created).toMatchObject({ type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' })
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(created?.annotations).toEqual({ 'ai.orka.dashboard/run-again-of': 'retry', 'ai.orka.dashboard/run-again-of-uid': 'uid-retry' })
+  })
+
+  it('refuses Run again when the live task has changed since the page loaded', async () => {
+    const user = userEvent.setup()
+    const post = vi.fn()
+    let calls = 0
+    server.use(
+      http.get('/api/v1/tasks/:id', () => {
+        calls += 1
+        return HttpResponse.json({
+          metadata: { name: 'retry', namespace: 'default', uid: calls === 1 ? 'uid-retry' : 'uid-replaced' },
+          spec: { type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' },
+          status: { phase: 'Failed' },
+        })
+      }),
+      http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+    )
+    render(<TaskDetail taskId="retry" />)
+    await user.click(await screen.findByRole('button', { name: 'Run again' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed')))
+    expect(post).not.toHaveBeenCalled()
   })
 
   it('hides Run again unless the task failed', async () => {
