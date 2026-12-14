@@ -1,8 +1,9 @@
 import { createFileRoute, useLocation, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useAuthStore } from '@/stores/auth'
-import { hasPendingHashToken, takeHashToken, takeLoginReturn } from '@/lib/login-return'
+import { clearLoginReturn, hasPendingHashToken, loginReturn, takeHashToken } from '@/lib/login-return'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { OrcaMark } from '@/components/ui/orca-mark'
@@ -13,6 +14,7 @@ export const Route = createFileRoute('/login')({
 })
 
 function LoginPage() {
+  const [redirectFailed, setRedirectFailed] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   const [error, setError] = useState('')
   const [isValidating, setIsValidating] = useState(hasPendingHashToken)
@@ -40,10 +42,19 @@ function LoginPage() {
   }, [setToken])
 
   useEffect(() => {
-    if (token && !isValidating && !error && location.pathname === '/login') {
-      void navigate({ href: takeLoginReturn(location.hash) })
+    if (token && !isValidating && !error && !redirectFailed && location.pathname === '/login') {
+      navigate({ href: loginReturn(location.hash) }).then(clearLoginReturn, () => setRedirectFailed(true))
     }
-  }, [token, isValidating, error, location.pathname, location.hash, navigate])
+  }, [token, isValidating, error, redirectFailed, location.pathname, location.hash, navigate])
+
+  if (redirectFailed && token) {
+    return (
+      <EmptyState
+        headline="Signed in, but could not open the requested page"
+        action={<Button onClick={() => setRedirectFailed(false)}>Try again</Button>}
+      />
+    )
+  }
 
   const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()

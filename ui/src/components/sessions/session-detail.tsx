@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -49,7 +50,7 @@ function SessionUnavailable({ title, icon, headline, hint, alert = false }: {
 export function SessionDetail({ sessionId }: { sessionId: string }) {
   const { data: session, isLoading, error } = useSession(sessionId)
   const deleteSession = useDeleteSession()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const search = useSearch({ from: '/sessions/$sessionId' })
   const [tabState, setTabState] = useState<{ override: string | null; seen?: string }>({ override: null })
   if (tabState.seen !== search.tab) setTabState({ override: null, seen: search.tab })

@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -19,7 +19,7 @@ import {
 const PROVIDER_DOCS_URL = 'https://orka-agents.github.io/orka/docs/reference/configuration#provider'
 
 export function AgentCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const createAgent = useCreateAgent()
   const { data: providersData, isLoading: providersLoading, error: providersError } = useProviderList()
   const namespace = useUIStore((s) => s.namespace)

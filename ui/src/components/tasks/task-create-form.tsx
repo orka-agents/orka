@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -63,7 +63,7 @@ function optionalCredentialReference(name: string, key: string) {
 }
 
 export function TaskCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const createTask = useCreateTask()
   const agentsQuery = useAgentListAll()
   const agentsData = agentsQuery.error ? undefined : agentsQuery.data

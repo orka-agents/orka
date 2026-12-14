@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { captureHashToken, hasPendingHashToken, rememberLoginReturn, takeHashToken, takeLoginReturn } from './login-return'
+import { captureHashToken, clearLoginReturn, hasPendingHashToken, rememberLoginReturn, takeHashToken, loginReturn } from './login-return'
 
 describe('login return', () => {
   beforeEach(() => {
@@ -9,29 +9,31 @@ describe('login return', () => {
   })
 
   it('returns home when nothing was remembered', () => {
-    expect(takeLoginReturn()).toBe('/')
+    expect(loginReturn()).toBe('/')
   })
 
-  it('returns to the remembered path once', () => {
+  it('keeps the remembered path until navigation succeeds', () => {
     rememberLoginReturn('/tasks?status=running')
-    expect(takeLoginReturn()).toBe('/tasks?status=running')
-    expect(takeLoginReturn()).toBe('/')
+    expect(loginReturn()).toBe('/tasks?status=running')
+    expect(loginReturn()).toBe('/tasks?status=running')
+    clearLoginReturn()
+    expect(loginReturn()).toBe('/')
   })
 
   it('carries the fragment the address bar still holds', () => {
     rememberLoginReturn('/settings/connectors?status=pending')
-    expect(takeLoginReturn('completion=one-time')).toBe('/settings/connectors?status=pending#completion=one-time')
+    expect(loginReturn('completion=one-time')).toBe('/settings/connectors?status=pending#completion=one-time')
   })
 
   it('ignores the address bar fragment, which is the route under hash routing', () => {
     rememberLoginReturn('/security')
     window.history.replaceState(null, '', '/#/login#/security')
-    expect(takeLoginReturn()).toBe('/security')
+    expect(loginReturn()).toBe('/security')
   })
 
   it.each(['//evil.example/x', '/\\evil.example', 'https://evil.example/', '/login?x=1'])('refuses %s', (path) => {
     rememberLoginReturn(path)
-    expect(takeLoginReturn()).toBe('/')
+    expect(loginReturn()).toBe('/')
   })
 
   it('takes a #token= fragment out of the address bar and hands it over once', () => {

@@ -1,3 +1,4 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
@@ -29,7 +30,7 @@ import { useTask, useDeleteTask, useTaskEvents } from '@/hooks/use-tasks'
 import { useTaskTrace, useTaskApprovals } from '@/hooks/use-execution-events'
 import { useTaskArtifacts } from '@/hooks/use-task-artifacts'
 import { ApiError, isForbiddenError, isNotFoundError } from '@/lib/api-client'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
 import type { ExecutionEvent, PlanState } from '@/schemas/task'
 import { timeAgo } from '@/lib/time'
 import { formatShellCommand } from '@/lib/task-command'
@@ -149,7 +150,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const hasPlanHistory = Boolean(plan) || (task?.status?.iteration ?? 0) > 0 ||
     taskEvents.some((event) => event.type === 'PlanUpdated')
   const deleteTask = useDeleteTask()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const search = useSearch({ from: '/tasks/$taskId' })
   const [tabState, setTabState] = useState<{ override: string | null; seen?: string }>({ override: null })
   if (tabState.seen !== search.tab) setTabState({ override: null, seen: search.tab })

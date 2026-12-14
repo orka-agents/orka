@@ -108,6 +108,9 @@ function approvalsNoteFor(state: AttentionSourceState | undefined): string | und
       return approvalsPartialText
     case 'unavailable':
       return approvalsUnreadText
+    case 'forbidden':
+    case 'notRequested':
+    case undefined:
     default:
       return approvalsUnknownText
   }
@@ -128,6 +131,10 @@ export function attentionSourceNotes(sources: Partial<AttentionResponse['sources
       return { ...approvals, monitorsNote: 'Blocked monitor actions are not shown: your token cannot list repository monitors.' }
     case 'unavailable':
       return { ...approvals, monitorsNote: 'Blocked monitor actions are not shown: monitor storage is not enabled on this controller.' }
+    case 'included':
+    case 'partial':
+    case 'notRequested':
+    case undefined:
     default:
       return approvals
   }

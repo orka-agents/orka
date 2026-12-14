@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -21,7 +21,7 @@ function hasRuntime(agent: Agent) {
 }
 
 export function RepositoryCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const setNamespace = useUIStore((s) => s.setNamespace)
   const createRepository = useCreateRepositoryScan()

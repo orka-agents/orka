@@ -1,4 +1,5 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
+import { Link } from '@tanstack/react-router'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -80,7 +81,7 @@ function AgentUnavailable({ title, icon, headline, hint, alert = false }: {
 export function AgentDetail({ agentId }: { agentId: string }) {
   const { data: agent, isLoading, error } = useAgent(agentId)
   const deleteAgent = useDeleteAgent()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
 
   const handleDelete = async () => {
     if (deleteAgent.isPending || !confirm(`Delete agent "${agentId}"?`)) return

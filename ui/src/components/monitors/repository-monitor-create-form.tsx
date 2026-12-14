@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,7 +43,7 @@ function maybeObject<T extends Record<string, unknown>>(value: T) {
 }
 
 export function RepositoryMonitorCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const createMonitor = useCreateRepositoryMonitor()
   const { data: agents, isLoading: agentsLoading } = useAgentList()
