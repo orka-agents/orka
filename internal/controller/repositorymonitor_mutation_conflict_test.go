@@ -106,6 +106,10 @@ func TestRepositoryMonitorIssueStatusCommentRecoversSucceededMutationConflict(t 
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(server.Close)
+	seeded := *item
+	if err := db.UpsertMonitorItem(ctx, &seeded); err != nil {
+		t.Fatal(err)
+	}
 	reconciler := &RepositoryMonitorReconciler{
 		Client:           fake.NewClientBuilder().WithScheme(scheme).WithObjects(forgeSecret).Build(),
 		Store:            &mutationCreateErrorStore{RepositoryMonitorStore: db, err: store.ErrConflict, existing: existing},

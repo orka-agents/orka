@@ -2511,6 +2511,12 @@ func toWireMonitorEventFilter(in storagev1.MonitorEventFilter) (*storagepb.Monit
 	out.ItemKind = in.ItemKind
 	out.ItemNumber = in.ItemNumber
 	out.EventType = in.EventType
+	if out.Since, err = timeToWire(in.Since, "MonitorEventFilter.Since"); err != nil {
+		return nil, err
+	}
+	if out.Until, err = timeToWire(in.Until, "MonitorEventFilter.Until"); err != nil {
+		return nil, err
+	}
 	out.Limit = int64(in.Limit)
 	out.Cursor = in.Cursor
 	return out, err
@@ -2530,6 +2536,12 @@ func fromWireMonitorEventFilter(in *storagepb.MonitorEventFilter, exact bool) (s
 	out.ItemKind = in.ItemKind
 	out.ItemNumber = in.ItemNumber
 	out.EventType = in.EventType
+	if out.Since, err = timeFromWire(in.Since, "MonitorEventFilter.Since"); err != nil {
+		return out, err
+	}
+	if out.Until, err = timeFromWire(in.Until, "MonitorEventFilter.Until"); err != nil {
+		return out, err
+	}
 	if out.Limit, err = intFromWire(in.Limit, "MonitorEventFilter.Limit"); err != nil {
 		return out, err
 	}

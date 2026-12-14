@@ -290,6 +290,7 @@ func TestRepositoryMonitorStatusCommentRetryRecreatesDeletedCommentAfterFailedRe
 			f := newMutationRecoveryFixture(t, "failed-replacement-"+origin)
 			item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 			if origin == "adopted" {
+				f.seedItem(t, item)
 				f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, repositoryMonitorAutomergeStateStarted, item))
 				f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
 			} else {
@@ -297,6 +298,7 @@ func TestRepositoryMonitorStatusCommentRetryRecreatesDeletedCommentAfterFailedRe
 				saved.ExternalID, saved.GitHubURL = "5005", "https://github.com/orka-agents/orka/issues/44#issuecomment-5005"
 				f.seedMutation(t, saved)
 				item.StatusCommentID = "5005"
+				f.seedItem(t, item)
 			}
 			f.github.patchStatus = http.StatusNotFound
 			f.github.postStatus = http.StatusInternalServerError

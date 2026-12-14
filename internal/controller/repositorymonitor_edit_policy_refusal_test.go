@@ -309,8 +309,8 @@ func TestRepositoryMonitorFindingsRepairRefusesWhenNoFindingIsEditable(t *testin
 	if err != nil || !handled || created != 0 {
 		t.Fatalf("tryProcessPullRequestCommandRun() = (%v, %d, %v), want handled without a Task", handled, created, err)
 	}
-	if item.SkipReason != repositoryMonitorNoEditableTargetReason {
-		t.Fatalf("item skip = %q, want %s", item.SkipReason, repositoryMonitorNoEditableTargetReason)
+	if item.SkipReason != repositoryMonitorPatchPathNotAllowed {
+		t.Fatalf("item skip = %q, want %s", item.SkipReason, repositoryMonitorPatchPathNotAllowed)
 	}
 	if _, err := monitorStore.GetRepairJob(ctx, monitor.Namespace, "repair-"+repositoryMonitorShortHash(command.ID)); !errorsIsStoreNotFound(err) {
 		t.Fatalf("repair job lookup err = %v, want none created", err)
@@ -319,11 +319,14 @@ func TestRepositoryMonitorFindingsRepairRefusesWhenNoFindingIsEditable(t *testin
 	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("tasks = %d (err %v), want none", len(tasks.Items), err)
 	}
-	refused := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, repositoryMonitorEventRepairRefused)
-	if len(refused) != 1 {
-		t.Fatalf("repair_refused events = %#v, want one", refused)
+	blocked := repositoryMonitorTestEventsOfType(t, monitorStore, monitor, "repair_blocked")
+	if len(blocked) != 1 {
+		t.Fatalf("repair_blocked events = %#v, want one", blocked)
 	}
-	assertRepositoryMonitorNoEditableTargetEvent(t, refused[0], command.ID, "website/docs/setup.md", ".github/workflows/ci.yml")
+	metadata := repositoryMonitorTestEventMetadata(t, blocked[0])
+	if metadata[eventReasonField] != repositoryMonitorPatchPathNotAllowed || metadata[repositoryMonitorEventFieldFailureClass] != repairFailureClassPreflightPathPolicy {
+		t.Fatalf("repair_blocked metadata = %v, want %s in class %s", metadata, repositoryMonitorPatchPathNotAllowed, repairFailureClassPreflightPathPolicy)
+	}
 }
 
 func TestRepositoryMonitorRepairEditPolicy(t *testing.T) {

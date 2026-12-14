@@ -2793,7 +2793,7 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorIssueStatusComment
 		return err
 	}
 	if len(unsettled) > 0 {
-		adopted, err := r.adoptOwnedRepositoryMonitorIssueStatusComment(ctx, item, token, owner, repository)
+		adopted, err := r.adoptOwnedRepositoryMonitorIssueStatusComment(ctx, monitor, item, token, owner, repository)
 		if err != nil || adopted {
 			return err
 		}
@@ -2875,7 +2875,7 @@ func repositoryMonitorAnyMutationInFlight(r *RepositoryMonitorReconciler, record
 	return false
 }
 
-func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComment(ctx context.Context, item *store.MonitorItem, token, owner, repository string) (bool, error) {
+func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, token, owner, repository string) (bool, error) {
 	comment, err := r.findOwnedIssueComment(ctx, token, owner, repository, item.Number, repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number))
 	if err != nil || comment == nil {
 		return false, err
@@ -2886,7 +2886,7 @@ func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComm
 	}
 	item.StatusCommentID = strconv.FormatInt(commentID, 10)
 	item.StatusCommentURL = comment.URL
-	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+	if err := r.saveRepositoryMonitorIssueStatusCommentReceipt(ctx, monitor, item); err != nil {
 		item.StatusCommentID, item.StatusCommentURL = "", ""
 		return false, err
 	}
