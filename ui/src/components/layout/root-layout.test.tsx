@@ -17,6 +17,10 @@ vi.mock('@tanstack/react-router', async () => {
   }
 })
 
+vi.mock('@/hooks/use-attention', () => ({
+  usePendingApprovals: () => ({ data: undefined, isLoading: true }),
+}))
+
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { RootLayout } from './root-layout'
@@ -59,6 +63,31 @@ describe('RootLayout', () => {
       expect(screen.getByTestId('page-content')).toHaveAttribute('inert')
       act(() => useUIStore.setState({ mobileSidebarOpen: false }))
       expect(screen.getByTestId('page-content')).not.toHaveAttribute('inert')
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('adds the quick navigation bar and bottom padding on phones only', () => {
+    const original = window.matchMedia
+    const mock = (mobile: boolean) => {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: mobile && query === '(max-width: 767px)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })) as unknown as typeof window.matchMedia
+    }
+    try {
+      mock(false)
+      const wide = render(<RootLayout />)
+      expect(screen.queryByRole('navigation', { name: 'Quick navigation' })).not.toBeInTheDocument()
+      wide.unmount()
+      mock(true)
+      render(<RootLayout />)
+      expect(screen.getByRole('navigation', { name: 'Quick navigation' })).toBeInTheDocument()
+      expect(screen.getByRole('main').className).toContain('safe-area-inset-bottom')
+      act(() => useUIStore.setState({ mobileSidebarOpen: true }))
+      expect(screen.queryByRole('navigation', { name: 'Quick navigation' })).not.toBeInTheDocument()
     } finally {
       window.matchMedia = original
     }
