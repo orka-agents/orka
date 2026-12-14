@@ -16,20 +16,27 @@ import (
 	"github.com/orka-agents/orka/internal/llm"
 )
 
-func responsesHaveRefusal(output []responses.ResponseOutputItemUnion) bool {
-	for _, item := range output {
-		for _, part := range item.Content {
-			if part.Type == stopReasonRefusal {
-				return true
-			}
+func responseItemHasRefusal(item *responses.ResponseOutputItemUnion) bool {
+	for i := range item.Content {
+		if item.Content[i].Type == stopReasonRefusal {
+			return true
 		}
 	}
 	return false
 }
 
-func responsesEventHasRefusal(evt responses.ResponseStreamEventUnion) bool {
+func responsesHaveRefusal(output []responses.ResponseOutputItemUnion) bool {
+	for i := range output {
+		if responseItemHasRefusal(&output[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func responsesEventHasRefusal(evt *responses.ResponseStreamEventUnion) bool {
 	return evt.Type == "response.refusal.delta" || evt.Type == "response.refusal.done" ||
-		evt.Part.Type == stopReasonRefusal || responsesHaveRefusal([]responses.ResponseOutputItemUnion{evt.Item}) || responsesHaveRefusal(evt.Response.Output)
+		evt.Part.Type == stopReasonRefusal || responseItemHasRefusal(&evt.Item) || responsesHaveRefusal(evt.Response.Output)
 }
 
 func validateResponsesItemType(item responses.ResponseOutputItemUnion) error {
@@ -231,7 +238,7 @@ func (t *responseFuncCallTracker) prepareEvent(evt *responses.ResponseStreamEven
 		return validateResponseFunctionEventMetadata(*evt)
 	case eventTypeResponseOutputTextDelta, eventTypeResponseOutputTextDone,
 		eventTypeResponseContentPartAdded, eventTypeResponseContentPartDone:
-		return validateResponseTextEvent(*evt)
+		return validateResponseTextEvent(evt)
 	case eventTypeResponseCompleted, eventTypeResponseIncomplete:
 		if (evt.Type == eventTypeResponseCompleted && evt.Response.Status != stopReasonCompleted) ||
 			(evt.Type == eventTypeResponseIncomplete && evt.Response.Status != stopReasonIncomplete) {
@@ -267,7 +274,7 @@ func (t *responseFuncCallTracker) prepareEvent(evt *responses.ResponseStreamEven
 	return nil
 }
 
-func validateResponseTextEvent(evt responses.ResponseStreamEventUnion) error {
+func validateResponseTextEvent(evt *responses.ResponseStreamEventUnion) error {
 	switch evt.Type {
 	case eventTypeResponseOutputTextDelta:
 		if invalidResponseStringField(evt.RawJSON(), evt.JSON.Delta) {
