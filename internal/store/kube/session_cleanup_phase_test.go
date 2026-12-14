@@ -13,6 +13,7 @@ import (
 )
 
 func TestSessionCleanupPhasesAllowUnrelatedControlAndSerializeRetries(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s, _, persistence, _, fence := newSessionCleanupTestStore(t, nil)
@@ -100,6 +101,7 @@ func TestSessionCleanupPhasesAllowUnrelatedControlAndSerializeRetries(t *testing
 }
 
 func TestSessionCleanupPhasesRejectTakeoverBeforeReclamation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _, persistence, _, fence := newSessionCleanupTestStore(t, nil)
 	control, claim := seedSessionCleanupState(t, ctx, s, persistence, fence, "phase-takeover")
@@ -141,6 +143,7 @@ func TestSessionCleanupPhasesRejectTakeoverBeforeReclamation(t *testing.T) {
 }
 
 func TestSessionCleanupPhasesRejectChangedOrMissingIntent(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"missing", "operation", "lease", "claim", "prepared-at"} {
 		t.Run(field, func(t *testing.T) {
 			ctx := context.Background()
@@ -182,6 +185,7 @@ func TestSessionCleanupPhasesRejectChangedOrMissingIntent(t *testing.T) {
 }
 
 func TestSessionCleanupPhasesDoNotReuseCallbackAliases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _, persistence, _, fence := newSessionCleanupTestStore(t, nil)
 	control, _ := seedSessionCleanupState(t, ctx, s, persistence, fence, "phase-alias")
@@ -195,6 +199,7 @@ func TestSessionCleanupPhasesDoNotReuseCallbackAliases(t *testing.T) {
 }
 
 func TestSessionCleanupPhasesRetainAuthorityOnFailureOrCancellation(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"unproven", "canceled"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())

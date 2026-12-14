@@ -205,6 +205,7 @@ func (f *mcpApprovalRecoveryFixture) approval(t *testing.T) (approvals.Approval,
 }
 
 func TestMCPApprovalRecoveryProjectsPersistedExecutionAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		state    store.ExternalEffectState
@@ -260,6 +261,7 @@ func TestMCPApprovalRecoveryProjectsPersistedExecutionAfterRestart(t *testing.T)
 }
 
 func TestMCPApprovalRecoveryPreservesPrivateCallIdentity(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	for i, state := range []store.ExternalEffectState{store.ExternalEffectSucceeded, store.ExternalEffectPending} {
 		f.request.Call.CallID = fmt.Sprintf("https://tools.example/call?request=%d#step", i)
@@ -307,6 +309,7 @@ func TestMCPApprovalRecoveryPreservesPrivateCallIdentity(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryValidatesPersistedCallBinding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		mutate  func(*approvals.CallBinding)
@@ -387,6 +390,7 @@ func (s *approvalLostOutcomeEventStore) AppendExecutionEventIfAbsent(ctx context
 }
 
 func TestMCPApprovalRecoveryAfterBrokerReceiptCommit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		decision string
@@ -454,6 +458,7 @@ func (s *approvalCancelDuringEffectReadStore) GetExternalEffect(ctx context.Cont
 }
 
 func TestMCPApprovalPostPollCancellationPersistsUnstartedReceipt(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	leaseCtx, cancelLease := context.WithCancel(f.ctx)
 	t.Cleanup(cancelLease)
@@ -538,6 +543,7 @@ func (s *approvalRecoveryEventStore) AppendExecutionEventIfAbsent(ctx context.Co
 }
 
 func TestMCPApprovalRecoveryOnlyReadsOwningTaskAndSkipsUnchangedHistory(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	_, effect := f.seed(t, store.ExternalEffectSucceeded, "running", true, json.RawMessage(`{"workOrder":"simulated-1"}`))
 	for i := range 30 {
@@ -582,6 +588,7 @@ func TestMCPApprovalRecoveryOnlyReadsOwningTaskAndSkipsUnchangedHistory(t *testi
 }
 
 func TestMCPApprovalRecoveryBatchesHistoricalTaskSequences(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	_, effect := f.seed(t, store.ExternalEffectSucceeded, "running", true, json.RawMessage(`{"workOrder":"simulated-1"}`))
 	tasks := make([]corev1alpha1.Task, 1, 65)
@@ -633,6 +640,7 @@ func TestMCPApprovalRecoveryBatchesHistoricalTaskSequences(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryRetriesFailedSequenceBatch(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, _ := f.seed(t, store.ExternalEffectSucceeded, "", true, json.RawMessage(`{"workOrder":"simulated-1"}`))
 	observed := &approvalRecoveryEventStore{DeduplicatingExecutionEventStore: f.events, TaskDataAccessStore: f.storage}
@@ -656,6 +664,7 @@ func TestMCPApprovalRecoveryRetriesFailedSequenceBatch(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryCacheDoesNotHideEventRacingWithProjection(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, _ := f.seed(t, store.ExternalEffectSucceeded, "", true, json.RawMessage(`{"workOrder":"simulated-1"}`))
 	var injected atomic.Bool
@@ -677,6 +686,7 @@ func TestMCPApprovalRecoveryCacheDoesNotHideEventRacingWithProjection(t *testing
 }
 
 func TestMCPApprovalRecoveryRetriesFailedAndSupersededProjection(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := f.seed(t, store.ExternalEffectInFlight, "", true, nil)
 	f.restart(t)
@@ -710,6 +720,7 @@ func TestMCPApprovalRecoveryRetriesFailedAndSupersededProjection(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryPreservesCurrentLeaseAndPendingCalls(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.ExternalEffectState{store.ExternalEffectPending, store.ExternalEffectInFlight} {
 		t.Run(string(state), func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -739,6 +750,7 @@ func TestMCPApprovalRecoveryPreservesCurrentLeaseAndPendingCalls(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryDoesNotAttachEvidenceToReusedTaskName(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	_, _ = f.seed(t, store.ExternalEffectSucceeded, "running", true, json.RawMessage(`{"workOrder":"simulated-1"}`))
 	f.restart(t)
@@ -755,6 +767,7 @@ func TestMCPApprovalRecoveryDoesNotAttachEvidenceToReusedTaskName(t *testing.T) 
 }
 
 func TestMCPApprovalRecoverySkipsMismatchedEffectsAndEmptyNamespaces(t *testing.T) {
+	t.Parallel()
 	for _, mismatch := range []string{"no_effects", "other_namespace", "other_request", "other_operation", "other_task_hint", "unlabelled", "other_kind"} {
 		t.Run(mismatch, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -797,6 +810,7 @@ func TestMCPApprovalRecoverySkipsMismatchedEffectsAndEmptyNamespaces(t *testing.
 }
 
 func TestMCPApprovalReceiptOutcomeValidatesDenialAndCompletedReceipts(t *testing.T) {
+	t.Parallel()
 	const approvalID = "approval-under-test"
 	for _, code := range []string{"approval_declined", "approval_expired", "approval_cancelled", "approval_stale"} {
 		t.Run(code, func(t *testing.T) {
@@ -818,6 +832,7 @@ func TestMCPApprovalReceiptOutcomeValidatesDenialAndCompletedReceipts(t *testing
 }
 
 func TestMCPApprovalReceiptOutcomeCanonicalizesStoredJSON(t *testing.T) {
+	t.Parallel()
 	canonical := json.RawMessage(`{"a":[1,100,9007199254740993],"isError":false,"z":0.0000001}`)
 	for _, stored := range []json.RawMessage{
 		canonical,
@@ -842,6 +857,7 @@ func TestMCPApprovalReceiptOutcomeCanonicalizesStoredJSON(t *testing.T) {
 }
 
 func TestMCPApprovalRecoveryRejectsUnverifiableReceipt(t *testing.T) {
+	t.Parallel()
 	for _, response := range []json.RawMessage{
 		nil, json.RawMessage(`{`), json.RawMessage(`{"code":"approval_declined","approvalID":"approval-under-test"}`),
 		acpApprovalError("another-approval", "approval_declined"), acpApprovalError("approval-under-test", "tool_outcome_unknown"),

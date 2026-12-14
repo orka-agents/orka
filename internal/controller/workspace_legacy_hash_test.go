@@ -10,6 +10,7 @@ import (
 )
 
 func TestLegacyWorkspaceClassProfileHashIsStable(t *testing.T) {
+	t.Parallel()
 	f := newACPClassFixture(t, RuntimeProviderBackendAgentSandbox)
 	f.class.Spec.RequiredFeatures = nil
 	f.provider.Spec.ControllerName = acpWorkspaceProviderControllerName

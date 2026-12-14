@@ -18,6 +18,7 @@ import (
 )
 
 func TestRepositoryMonitorReadinessStatusLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, auto := range []bool{false, true} {
 		t.Run(fmt.Sprint("github_auto_merge_", auto), func(t *testing.T) {
 			ctx := context.Background()
@@ -151,6 +152,7 @@ func (s *readinessStatusAuditFailureStore) UpdateGitHubMutationRecord(ctx contex
 }
 
 func TestRepositoryMonitorCIExcludesOnlyPersistedOwnedStatusIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("first")
@@ -204,6 +206,7 @@ func TestRepositoryMonitorCIExcludesOnlyPersistedOwnedStatusIDs(t *testing.T) {
 }
 
 func TestRepositoryMonitorStopGuardSurvivesInventory(t *testing.T) {
+	t.Parallel()
 	monitor, _ := repositoryMonitorInventoryTestObjects("stop-audit")
 	old := &store.MonitorItem{HeadSHA: "head", SkipReason: repositoryMonitorIssueSkipStoppedByCommand, RepairState: repositoryMonitorRepairPhaseFailed}
 	current := repositoryMonitorItemFromPullRequest(monitor, repositoryMonitorPullRequest{Number: 1, HeadSHA: "head"}, old)
@@ -216,6 +219,7 @@ func TestRepositoryMonitorStopGuardSurvivesInventory(t *testing.T) {
 	}
 }
 func TestRepositoryMonitorOldFailureDoesNotBlockNewHead(t *testing.T) {
+	t.Parallel()
 	monitor, _ := repositoryMonitorInventoryTestObjects("head-audit")
 	old := &store.MonitorItem{HeadSHA: "old", RepairState: repositoryMonitorRepairPhaseFailed}
 	current := repositoryMonitorItemFromPullRequest(monitor, repositoryMonitorPullRequest{Number: 1, HeadSHA: "new"}, old)
@@ -225,6 +229,7 @@ func TestRepositoryMonitorOldFailureDoesNotBlockNewHead(t *testing.T) {
 }
 
 func TestRepositoryMonitorCommitStatusPagination(t *testing.T) {
+	t.Parallel()
 	for _, truncated := range []bool{false, true} {
 		t.Run(fmt.Sprint("truncated_", truncated), func(t *testing.T) {
 			calls := 0
@@ -266,6 +271,7 @@ func TestRepositoryMonitorCommitStatusPagination(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessContextSeparatesNamespaces(t *testing.T) {
+	t.Parallel()
 	first, _ := repositoryMonitorInventoryTestObjects("same-name")
 	second := first.DeepCopy()
 	second.Namespace = "another-namespace"
@@ -275,6 +281,7 @@ func TestRepositoryMonitorReadinessContextSeparatesNamespaces(t *testing.T) {
 }
 
 func TestRepositoryMonitorReadinessRefreshQueuesBehindBranchUpdate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("fresh-behind")
@@ -321,7 +328,7 @@ func TestRepositoryMonitorReadinessRefreshQueuesBehindBranchUpdate(t *testing.T)
 	if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item, []repositoryMonitorPullRequest{pr}); err != nil {
 		t.Fatal(err)
 	}
-	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-behind-run"}, "orka-agents", "orka", pr, item)
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-behind-run"}, "orka-agents", "orka", pr, item, false)
 	if err != nil || !handled {
 		t.Fatalf("behind branch update selection: handled=%v err=%v", handled, err)
 	}
@@ -332,6 +339,7 @@ func TestRepositoryMonitorReadinessRefreshQueuesBehindBranchUpdate(t *testing.T)
 }
 
 func TestRepositoryMonitorReadinessDirtyConflictDoesNotQueueUpdateBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("fresh-conflict")
@@ -384,7 +392,7 @@ func TestRepositoryMonitorReadinessDirtyConflictDoesNotQueueUpdateBranch(t *test
 	if latest.State != repositoryMonitorStatusFailure {
 		t.Fatalf("conflict readiness=%+v, want failure", latest)
 	}
-	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item)
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item, false)
 	if err != nil || handled {
 		t.Fatalf("dirty conflict must not queue update-branch: handled=%v err=%v", handled, err)
 	}
@@ -395,6 +403,7 @@ func TestRepositoryMonitorReadinessDirtyConflictDoesNotQueueUpdateBranch(t *test
 }
 
 func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
+	t.Parallel()
 	for _, verdict := range []string{"", repositoryMonitorReviewVerdictNeedsChanges} {
 		t.Run("verdict="+verdict, func(t *testing.T) {
 			db := setupControllerSQLiteStore(t)
@@ -415,7 +424,7 @@ func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
 			pr := repositoryMonitorPullRequest{Number: 31, State: "open", HeadSHA: "head", BaseBranch: "main", HeadRepo: "orka-agents/orka", MergeableState: "clean"}
 			item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 			item.LastVerdict, item.LastReviewedHeadSHA, item.LastReviewID = verdict, pr.HeadSHA, "review"
-			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item)
+			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
 			if err != nil || handled || requests != 0 {
 				t.Fatalf("agent repair without repairer: handled=%v requests=%d err=%v", handled, requests, err)
 			}
@@ -428,6 +437,7 @@ func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryReusesReadinessPullRequestList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("reuse-pr-inventory")
@@ -483,6 +493,7 @@ func TestRepositoryMonitorInventoryReusesReadinessPullRequestList(t *testing.T) 
 
 //nolint:gocyclo // Exercise blockers, ordering, idempotency, inventory reuse, and peer closure on one shared head.
 func TestRepositoryMonitorReadinessAggregatesSharedHeads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("shared-head")

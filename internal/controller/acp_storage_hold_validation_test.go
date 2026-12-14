@@ -33,6 +33,7 @@ func settlingTaskInWorkspaceValidation(t *testing.T, fixture *recoveryFixture) *
 }
 
 func TestACPDispatcherHoldsTaskWhoseReceiptIsLostDuringWorkspaceValidation(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidation(t, fixture)
@@ -66,6 +67,7 @@ func TestACPDispatcherHoldsTaskWhoseReceiptIsLostDuringWorkspaceValidation(t *te
 }
 
 func TestACPDispatcherRecoversWorkspaceValidationWithItsReceipt(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidation(t, fixture)
@@ -78,6 +80,7 @@ func TestACPDispatcherRecoversWorkspaceValidationWithItsReceipt(t *testing.T) {
 }
 
 func TestACPDispatcherHoldsWorkspaceValidationWithAConflictingReceipt(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidation(t, fixture)
@@ -103,6 +106,7 @@ func TestACPDispatcherHoldsWorkspaceValidationWithAConflictingReceipt(t *testing
 }
 
 func TestACPDispatcherHoldsWorkspaceValidationWithAReceiptNamingNoEarlierVersion(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		version func(attempt *store.PromptAttempt) int64
@@ -143,6 +147,7 @@ func TestACPDispatcherHoldsWorkspaceValidationWithAReceiptNamingNoEarlierVersion
 }
 
 func TestACPDispatcherHoldsRestoredJournaledCompletionWhoseReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, digest := settlingTaskWithReceipt(t, fixture)

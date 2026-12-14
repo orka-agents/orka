@@ -11,6 +11,7 @@ import (
 )
 
 func TestExecutionEventSettlementHistoryAfterDuplicateOrReconciledAppend(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                string
 		firstWriteFails     bool

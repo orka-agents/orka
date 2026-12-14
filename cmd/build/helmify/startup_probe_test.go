@@ -15,6 +15,7 @@ import (
 )
 
 func TestControllerStartupProbe(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		source     string
@@ -82,6 +83,7 @@ func TestControllerStartupProbe(t *testing.T) {
 }
 
 func TestControllerStartupProbeReusedValues(t *testing.T) {
+	t.Parallel()
 	helm, err := exec.LookPath("helm")
 	if err != nil {
 		t.Skip("helm is required for startup probe render tests")

@@ -20,6 +20,7 @@ const concurrentDedupeTaskName = "task-dedupe-concurrent"
 
 //nolint:gocyclo // Keeps append/list/latest/delete coverage together for store lifecycle readability.
 func TestExecutionEventStoreAppendListLatestDelete(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 
@@ -137,6 +138,7 @@ func TestExecutionEventStoreAppendListLatestDelete(t *testing.T) {
 }
 
 func TestExecutionEventStoreListDefaultAndMaxLimit(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	for i := range store.MaxExecutionEventLimit + 5 {
@@ -167,6 +169,7 @@ func TestExecutionEventStoreListDefaultAndMaxLimit(t *testing.T) {
 }
 
 func TestEventSecretRedactionPersistedRows(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	secrets := executionEventAuditSecrets()
@@ -223,11 +226,13 @@ func TestEventSecretRedactionPersistedRows(t *testing.T) {
 }
 
 func TestExecutionEventStoreConcurrentSameStreamAppends(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	assertConcurrentExecutionEventAppends(t, s)
 }
 
 func TestExecutionEventStoreConcurrentSameStreamAppendsMultiConnection(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "multi-conn.db")
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -255,6 +260,7 @@ func TestExecutionEventStoreConcurrentSameStreamAppendsMultiConnection(t *testin
 }
 
 func TestExecutionEventStoreAppendIfAbsentConcurrentAcrossStoreInstances(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	stores := []*Store{s, NewStore(s.db, s.dbPath)}
 	ctx := context.Background()
@@ -310,6 +316,7 @@ func TestExecutionEventStoreAppendIfAbsentConcurrentAcrossStoreInstances(t *test
 }
 
 func TestExecutionEventStoreAtomicallyPersistsPlanProjection(t *testing.T) {
+	t.Parallel()
 	const (
 		firstPlanSummary  = "first"
 		secondPlanSummary = "second"
@@ -444,6 +451,7 @@ func executionEventAuditSecrets() map[string]string {
 }
 
 func TestExecutionEventStoreRejectsDuplicateTerminalApproval(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		content    json.RawMessage
@@ -478,6 +486,7 @@ func TestExecutionEventStoreRejectsDuplicateTerminalApproval(t *testing.T) {
 }
 
 func TestExecutionEventStoreListSessionExecutionEvents(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
@@ -514,6 +523,7 @@ func TestExecutionEventStoreListSessionExecutionEvents(t *testing.T) {
 }
 
 func TestExecutionEventStoreListSessionCursorSurvivesDeletionAndReopen(t *testing.T) {
+	t.Parallel()
 	const taskC = "task-c"
 	s := setupDiskStore(t)
 	ctx := context.Background()
@@ -573,6 +583,7 @@ func TestExecutionEventStoreListSessionCursorSurvivesDeletionAndReopen(t *testin
 }
 
 func TestExecutionEventStoreListSessionTypeFilterPreservesCursor(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	ctx := context.Background()
 	for _, item := range []struct {
@@ -601,6 +612,7 @@ func TestExecutionEventStoreListSessionTypeFilterPreservesCursor(t *testing.T) {
 }
 
 func TestExecutionEventDedupeKeyLookupSearchesTheDedupeIndex(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+executionEventByDedupeKeySQL, "tenant", "task", "task-a", "key")
 	if err != nil {

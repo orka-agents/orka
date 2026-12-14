@@ -19,6 +19,7 @@ import (
 )
 
 func TestExternalSecretAutoDiscoveryUsesAuthorizedCandidates(t *testing.T) {
+	t.Parallel()
 	const first, second, last = "git-credentials", "github-credentials", "git-token"
 	for _, toolName := range []string{"create_agent_task", "create_pr_monitor"} {
 		for _, test := range []struct {

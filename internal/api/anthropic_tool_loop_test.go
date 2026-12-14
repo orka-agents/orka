@@ -13,6 +13,7 @@ import (
 )
 
 func TestCoordinatorSystemPrompt_PRReviewCIRepairLoop(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -34,6 +35,7 @@ func TestCoordinatorSystemPrompt_PRReviewCIRepairLoop(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_CreateAgentInvariants(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -72,6 +74,7 @@ func TestCoordinatorSystemPrompt_CreateAgentInvariants(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_GoalState(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -91,6 +94,7 @@ func TestCoordinatorSystemPrompt_GoalState(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_FailureSignalHandling(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -112,6 +116,7 @@ func TestCoordinatorSystemPrompt_FailureSignalHandling(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_AgentRefSourcing(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -133,6 +138,7 @@ func TestCoordinatorSystemPrompt_AgentRefSourcing(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_ImplementationPromptForbidsAgentSidePush(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -155,6 +161,7 @@ func TestCoordinatorSystemPrompt_ImplementationPromptForbidsAgentSidePush(t *tes
 }
 
 func TestCoordinatorSystemPrompt_TurnEndingInvariant(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -192,6 +199,7 @@ func TestCoordinatorSystemPrompt_TurnEndingInvariant(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_PushBranchCollisionGuardrails(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -229,6 +237,7 @@ func TestCoordinatorSystemPrompt_PushBranchCollisionGuardrails(t *testing.T) {
 }
 
 func TestCoordinatorProxyToolsIncludePRCIWorkflowTools(t *testing.T) {
+	t.Parallel()
 	for _, toolName := range []string{"create_agent", "create_pr_monitor", "create_pull_request", "check_pull_request_ci"} {
 		if !slices.Contains(coordinatorProxyTools, toolName) {
 			t.Fatalf("coordinatorProxyTools missing %q", toolName)
@@ -237,6 +246,7 @@ func TestCoordinatorProxyToolsIncludePRCIWorkflowTools(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_Demo10CorrectionGuardrails(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{
@@ -271,6 +281,7 @@ func TestCoordinatorSystemPrompt_Demo10CorrectionGuardrails(t *testing.T) {
 }
 
 func TestCoordinatorSystemPrompt_Demo10ContainerCacheAndReviewerTypeGuardrails(t *testing.T) {
+	t.Parallel()
 	prompt := coordinatorSystemPrompt("default")
 
 	for _, want := range []string{

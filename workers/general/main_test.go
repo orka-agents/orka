@@ -427,17 +427,61 @@ func TestConfigurePublicationRemotePushesToPublicationRepository(t *testing.T) {
 }
 
 func TestRun_CommandNotFound(t *testing.T) {
-	origArgs := os.Args
-	defer func() { os.Args = origArgs }()
-
-	os.Args = []string{"worker", "nonexistent_command_12345"}
+	setGeneralWorkerCommand(t, "nonexistent_command_12345")
 	err := run()
-	if err == nil {
-		t.Error("run() should return error for nonexistent command")
-	}
 	if _, ok := err.(*exec.Error); !ok {
 		t.Errorf("expected *exec.Error, got %T", err)
 	}
+	if got := generalWorkerExitCode(err); got != 1 {
+		t.Errorf("generalWorkerExitCode() = %d, want 1", got)
+	}
+}
+
+func TestRun_CommandNonZeroExit(t *testing.T) {
+	setGeneralWorkerCommand(t, "sh", "-c", "exit 7")
+	recorder := common.NewFakeEventRecorder()
+	origRecorder := newGeneralEventRecorder
+	t.Cleanup(func() { newGeneralEventRecorder = origRecorder })
+	newGeneralEventRecorder = func() common.EventRecorder { return recorder }
+
+	err := run()
+	if _, ok := errors.AsType[*commandExitError](err); !ok {
+		t.Fatalf("run() error = %v (%T), want *commandExitError", err, err)
+	}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 7 {
+		t.Fatalf("run() error = %v, want wrapped *exec.ExitError with status 7", err)
+	}
+	if got := generalWorkerExitCode(err); got != 7 {
+		t.Errorf("generalWorkerExitCode() = %d, want 7", got)
+	}
+
+	var terminalEvents []string
+	var failedSummary string
+	for _, event := range recorder.Events() {
+		if event.Type == "WorkerFailed" || event.Type == "WorkerCompleted" {
+			terminalEvents = append(terminalEvents, event.Type)
+		}
+		if event.Type == "WorkerFailed" {
+			failedSummary = event.Summary
+		}
+	}
+	if !slices.Equal(terminalEvents, []string{"WorkerFailed"}) {
+		t.Errorf("terminal events = %v, want only WorkerFailed", terminalEvents)
+	}
+	if !strings.Contains(failedSummary, "command exited with code 7") {
+		t.Errorf("WorkerFailed summary = %q, want it to contain %q", failedSummary, "command exited with code 7")
+	}
+}
+
+func setGeneralWorkerCommand(t *testing.T, command ...string) {
+	t.Helper()
+	t.Setenv(workerenv.GitRepo, "")
+	t.Setenv(workerenv.WorkspaceSubpath, "")
+	t.Setenv(workerenv.ResultEndpoint, "")
+	t.Setenv(workerenv.ControllerURL, "")
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	os.Args = append([]string{"worker"}, command...)
 }
 
 func TestChangedFilesForSecurityScanFetchesMissingBaseInShallowClone(t *testing.T) {
@@ -733,6 +777,40 @@ func TestChangedLineRangesRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
+func TestCheckoutPinnedSecurityMapperCommitDetachesBeforeMapping(t *testing.T) {
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v1")
+	firstSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\nconst version = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "app.go")
+	runGit(t, repo, "commit", "-m", "v2")
+
+	if err := checkoutPinnedSecurityMapperCommit(context.Background(), repo, firstSHA); err != nil {
+		t.Fatalf("checkoutPinnedSecurityMapperCommit() error = %v", err)
+	}
+	gotSHA := runGit(t, repo, "rev-parse", "HEAD")
+	if gotSHA != firstSHA {
+		t.Fatalf("HEAD = %q, want pinned %q", gotSHA, firstSHA)
+	}
+	content, err := os.ReadFile(filepath.Join(repo, "app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "version = 1") {
+		t.Fatalf("expected pinned commit tree content, got %q", string(content))
+	}
+}
+
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -741,4 +819,20 @@ func runGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s failed: %s: %v", strings.Join(args, " "), strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestConfigurePublicationRemoteRefusesOptionLikeValues(t *testing.T) {
+	work := t.TempDir()
+	runGit(t, work, "init", "-b", "main")
+	runGit(t, work, "remote", "add", "origin", "https://example.invalid/source.git")
+	t.Setenv(workerenv.PushBranch, "orka/publish")
+	for _, value := range []string{"--push", "-v", "https://example.invalid/a.git\n--push"} {
+		t.Setenv(workerenv.ForkRepo, value)
+		if err := configurePublicationRemote(work); err == nil {
+			t.Fatalf("configurePublicationRemote(%q) succeeded, want refusal", value)
+		}
+		if got := runGit(t, work, "remote", "get-url", "origin"); got != "https://example.invalid/source.git" {
+			t.Fatalf("origin URL = %q after %q, want it unchanged", got, value)
+		}
+	}
 }

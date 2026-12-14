@@ -65,6 +65,7 @@ func assertDefaultInstructionsMatchExecution(t *testing.T, agent *corev1alpha1.A
 }
 
 func TestAgentDefaultInstructionsAIBoundaries(t *testing.T) {
+	t.Parallel()
 	soul := &agentcontext.ResolvedSoul{Text: agentSoulWatchText}
 	overhead := len(agentcontext.Compose("r", soul)) - 1
 	available := maxContainerDeliveredPromptBytes - overhead
@@ -111,6 +112,7 @@ func TestAgentDefaultInstructionsAIBoundaries(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsACPConfigurationBoundaries(t *testing.T) {
+	t.Parallel()
 	overhead := len(agentcontext.Compose("r", &agentcontext.ResolvedSoul{Text: agentSoulWatchText})) - 1
 	available := harnessv2.MaxAgentSystemPromptBytes - overhead
 	for _, provider := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
@@ -135,6 +137,7 @@ func TestAgentDefaultInstructionsACPConfigurationBoundaries(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsCodexNativeEnvelope(t *testing.T) {
+	t.Parallel()
 	for _, model := range []string{"gpt-4", strings.Repeat("m", 256)} {
 		agent := defaultInstructionsAgent(corev1alpha1.AgentRuntimeCodex)
 		agent.Spec.Model.Name = model
@@ -180,6 +183,7 @@ func TestAgentDefaultInstructionsCodexNativeEnvelope(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsRoleConfigMapRecovery(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []corev1alpha1.AgentRuntimeType{"", corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 		for _, withSoul := range []bool{false, true} {
 			name := string(provider) + "/role-only"
@@ -241,6 +245,7 @@ func TestAgentDefaultInstructionsRoleConfigMapRecovery(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsTaskRoleOverrideIsNotReadiness(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := defaultInstructionsAgent("")
 	agent.Spec.SystemPrompt.Inline = strings.Repeat("r", maxContainerDeliveredPromptBytes)
@@ -265,6 +270,7 @@ func TestAgentDefaultInstructionsTaskRoleOverrideIsNotReadiness(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsAILiteralSoulEnvelope(t *testing.T) {
+	t.Parallel()
 	soul := &agentcontext.ResolvedSoul{Text: strings.Repeat("$", agentcontext.MaxSoulBytes)}
 	overhead := len(literalKubernetesPrompt(agentcontext.Compose("r", soul))) - 1
 	for _, extra := range []int{0, 1} {
@@ -278,6 +284,7 @@ func TestAgentDefaultInstructionsAILiteralSoulEnvelope(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsPreservesExternalAndLegacy(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []corev1alpha1.AgentRuntimeType{corev1alpha1.AgentRuntimeCodex, corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCopilot, corev1alpha1.AgentRuntimeOpencode} {
 		for _, contract := range []*corev1alpha1.AgentRuntimeContractVersion{nil, new(corev1alpha1.AgentRuntimeContractVersion("orka.harness.v1"))} {
 			name := string(provider) + "/unclassified"
@@ -307,6 +314,7 @@ func TestAgentDefaultInstructionsPreservesExternalAndLegacy(t *testing.T) {
 }
 
 func TestAgentDefaultInstructionsPreservesLegacyAISourcePrecedence(t *testing.T) {
+	t.Parallel()
 	agent := defaultInstructionsAgent("")
 	agent.Spec.Soul = nil
 	roleMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "legacy-role", Namespace: agent.Namespace}, Data: map[string]string{copilotInstructionsRoleMapKey: strings.Repeat("r", maxContainerDeliveredPromptBytes+1)}}

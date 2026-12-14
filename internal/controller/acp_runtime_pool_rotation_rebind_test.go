@@ -19,6 +19,7 @@ import (
 
 //nolint:gocyclo // The regression verifies frozen binding and no-replay invariants in one durable attempt lifecycle.
 func TestQueueACPRuntimeTaskRebindsPreSubmissionAttemptAfterRuntimeImageRotation(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -268,6 +269,7 @@ func transitionPromptAttemptForImageRotationTest(
 }
 
 func TestACPDispatcherRejectsStalePoolBindingAfterQueuedRebind(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

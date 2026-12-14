@@ -22,6 +22,7 @@ import (
 )
 
 func TestSubstrateActorPoolReportsResourceExhaustedAsARetryableCapacityWait(t *testing.T) {
+	t.Parallel()
 	scheme := newSubstrateActorPoolTestScheme(t)
 	pool := &corev1alpha1.SubstrateActorPool{ObjectMeta: metav1.ObjectMeta{Name: "pool", Namespace: "default"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.SubstrateActorPool{}).WithObjects(pool).Build()

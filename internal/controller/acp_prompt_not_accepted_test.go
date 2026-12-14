@@ -21,6 +21,7 @@ import (
 )
 
 func TestPromptNotAcceptedFailsOnlyProvenIdleResumeRejection(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		accepted    bool
@@ -97,6 +98,7 @@ func TestPromptNotAcceptedFailsOnlyProvenIdleResumeRejection(t *testing.T) {
 }
 
 func TestPromptNotAcceptedDeferredSessionFinalizationAllowsContinuation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "idle-resume-session.db"))
 	defer closeStore()

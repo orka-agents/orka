@@ -111,6 +111,7 @@ func interruptedRunEvent(t *testing.T, monitorStore *storageclient.Client, monit
 }
 
 func TestRepositoryMonitorReconcileReclaimsRunFromPreviousControllerEpoch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reconciler, monitorStore, monitor := newInterruptedRunTestReconciler(t, "previous-epoch", heldControllerEpochManager(7), "")
 	createRunningMonitorRun(t, monitorStore, monitor.Name, "orphan-run")
@@ -155,6 +156,7 @@ func TestRepositoryMonitorReconcileReclaimsRunFromPreviousControllerEpoch(t *tes
 }
 
 func TestRepositoryMonitorReconcileKeepsRunExecutingInCurrentControllerEpoch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reconciler, monitorStore, monitor := newInterruptedRunTestReconciler(t, "current-epoch", heldControllerEpochManager(7), "")
 	createRunningMonitorRun(t, monitorStore, monitor.Name, "live-run")
@@ -187,6 +189,7 @@ func TestRepositoryMonitorReconcileKeepsRunExecutingInCurrentControllerEpoch(t *
 }
 
 func TestRepositoryMonitorKeepsRunningRunUntilTimeoutWithoutControllerEpoch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reconciler, monitorStore, monitor := newInterruptedRunTestReconciler(t, "no-epoch", &ControllerEpochManager{ready: make(chan struct{})}, "")
 	createRunningMonitorRun(t, monitorStore, monitor.Name, "unknown-run")
@@ -208,6 +211,7 @@ func TestRepositoryMonitorKeepsRunningRunUntilTimeoutWithoutControllerEpoch(t *t
 }
 
 func TestRepositoryMonitorRecordsTerminalStateWhenRunContextIsCancelled(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +259,7 @@ func TestRepositoryMonitorRecordsTerminalStateWhenRunContextIsCancelled(t *testi
 }
 
 func TestRepositoryMonitorRecordInterruptedRunLeavesTerminalRunUnchanged(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	reconciler, monitorStore, monitor := newInterruptedRunTestReconciler(t, "terminal", heldControllerEpochManager(3), "")

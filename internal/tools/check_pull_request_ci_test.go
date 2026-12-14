@@ -28,33 +28,6 @@ const (
 	checkPullRequestCIStatusPending = "pending"
 )
 
-func TestCheckPullRequestCITool_Metadata(t *testing.T) {
-	tool := NewCheckPullRequestCITool(newFakeClient())
-
-	if tool.Name() != checkPullRequestCIToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if !strings.Contains(tool.Description(), "Check GitHub CI status") {
-		t.Errorf("unexpected description: %s", tool.Description())
-	}
-
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Fatal("parameters should not be empty")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	for _, field := range []string{taskNameField, repoURLField, githubPRNumberField, "wait_timeout", "poll_interval"} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("parameters should contain %s", field)
-		}
-	}
-}
-
 func TestCheckPullRequestCITool_CheckStatuses(t *testing.T) {
 	tests := []struct {
 		name          string

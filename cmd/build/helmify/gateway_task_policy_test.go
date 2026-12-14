@@ -12,6 +12,7 @@ import (
 )
 
 func TestStaticChartGatewayTaskProtectionMatchesCanonicalPolicy(t *testing.T) {
+	t.Parallel()
 	canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "admission", "gateway_task_protection.yaml"))
 	require.NoError(t, err)
 	canonicalPolicy, _, found := strings.Cut(string(canonical), "\n---\n")

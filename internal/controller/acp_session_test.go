@@ -27,6 +27,7 @@ const (
 )
 
 func TestTaskSessionProjectionExecutionPreservesFrozenIdentity(t *testing.T) {
+	t.Parallel()
 	transition := metav1.NewTime(time.Date(2026, 8, 11, 22, 9, 40, 0, time.UTC))
 	execution := &corev1alpha1.TaskExecutionStatus{
 		State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-session-terminal",
@@ -95,6 +96,7 @@ func TestTaskSessionProjectionExecutionPreservesFrozenIdentity(t *testing.T) {
 }
 
 func TestACPSessionContinuityConcurrentLeaseDenial(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "concurrent.db"))
 	defer closeStore()
@@ -140,6 +142,7 @@ func TestACPSessionContinuityConcurrentLeaseDenial(t *testing.T) {
 }
 
 func TestACPSessionContinuityRejectsStaleLeaseGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "stale.db"))
 	defer closeStore()
@@ -166,6 +169,7 @@ func TestACPSessionContinuityRejectsStaleLeaseGeneration(t *testing.T) {
 }
 
 func TestACPSessionContinuityRestartContinuity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "restart.db")
 	s, fence, closeStore := newACPSessionTestStore(t, path)
@@ -228,6 +232,7 @@ func TestACPSessionContinuityRestartContinuity(t *testing.T) {
 
 //nolint:goconst // Repeated role literals make transcript assertions explicit.
 func TestACPSessionContinuityOutcomeUnknownMarkerHasNoAssistantContent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "unknown.db"))
 	defer closeStore()
@@ -268,6 +273,7 @@ func TestACPSessionContinuityOutcomeUnknownMarkerHasNoAssistantContent(t *testin
 
 //nolint:gocyclo // The table of generation-rotation invariants is intentionally exercised together.
 func TestPlanACPRuntimeSessionProfileGenerationRotation(t *testing.T) {
+	t.Parallel()
 	session := store.SessionControl{SessionUID: "immutable-session", Availability: store.SessionAvailable}
 	profileA := harnessv2.ProfileDigest(acpSessionTestDigest("profile-a"))
 	profileB := harnessv2.ProfileDigest(acpSessionTestDigest("profile-b"))
@@ -342,6 +348,7 @@ func TestPlanACPRuntimeSessionProfileGenerationRotation(t *testing.T) {
 }
 
 func TestEnforceACPRuntimeSessionGenerationFloor(t *testing.T) {
+	t.Parallel()
 	live := ACPRuntimeSessionPlan{Binding: ACPRuntimeSessionBinding{Generation: 3}}
 	got, err := enforceACPRuntimeSessionGenerationFloor(live, 3)
 	if err != nil {
@@ -366,6 +373,7 @@ func TestEnforceACPRuntimeSessionGenerationFloor(t *testing.T) {
 }
 
 func TestRuntimeSessionBindingFromTaskStatus(t *testing.T) {
+	t.Parallel()
 	digest := acpSessionTestDigest("persisted-workspace")
 	profileDigest := harnessv2.ProfileDigest(acpSessionTestDigest("profile"))
 	mcpDigest := acpSessionTestDigest("mcp")
@@ -393,6 +401,7 @@ func TestRuntimeSessionBindingFromTaskStatus(t *testing.T) {
 }
 
 func TestACPRuntimeSessionWorkspaceBindingRotation(t *testing.T) {
+	t.Parallel()
 	base := harnessv2.WorkspaceSpec{
 		Intent: harnessv2.WorkspaceIntentRead,
 		Baseline: harnessv2.WorkspaceBaseline{
@@ -481,6 +490,7 @@ func TestACPRuntimeSessionWorkspaceBindingRotation(t *testing.T) {
 }
 
 func TestPrepareRuntimeWorkspaceDoesNotCollapseMissingSessionIdentity(t *testing.T) {
+	t.Parallel()
 	dispatcher := &ACPDispatcher{}
 	firstTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: types.UID("empty-task-a")}}
 	secondTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: types.UID("empty-task-b")}}
@@ -501,6 +511,7 @@ func TestPrepareRuntimeWorkspaceDoesNotCollapseMissingSessionIdentity(t *testing
 }
 
 func TestACPSessionContinuityBlockedSessionRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "blocked.db"))
 	defer closeStore()
@@ -568,6 +579,7 @@ func TestACPSessionContinuityBlockedSessionRecovery(t *testing.T) {
 }
 
 func TestACPBootstrapTranscriptIsCanonicalAndBounded(t *testing.T) {
+	t.Parallel()
 	messages := []store.SessionMessage{
 		{Role: "user", Content: "old"}, {Role: "assistant", Content: "old answer"},
 		{Role: "user", Content: strings.Repeat("x", 600)}, {Role: "assistant", Content: "new answer"},
@@ -843,6 +855,7 @@ func acpSessionTestDigest(value string) string {
 }
 
 func TestACPSessionTurnDigestPreservesLegacyAppendIdentity(t *testing.T) {
+	t.Parallel()
 	const (
 		turnID        = "turn-compatibility"
 		attemptID     = "attempt-compatibility"

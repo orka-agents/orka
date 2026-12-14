@@ -22,6 +22,7 @@ import (
 )
 
 func TestACPTaskStatusWaitsForBrokeredDataAccess(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"terminal phase", "execution outcome", "monitor cancellation"} {
 		t.Run(operation, func(t *testing.T) {
 			scheme := runtime.NewScheme()

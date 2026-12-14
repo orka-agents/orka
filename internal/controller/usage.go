@@ -15,6 +15,74 @@ import (
 	"github.com/orka-agents/orka/internal/usage"
 )
 
+type usageTaskRetentionKey struct {
+	namespace        string
+	namespaceUID     string
+	taskName         string
+	sessionName      string
+	parentTaskUID    string
+	phase            string
+	phaseAttempt     int32
+	runtime          string
+	startedAt        int64
+	phaseObservedAt  int64
+	gatewayNamespace string
+	gatewayNSUID     string
+	gatewayName      string
+	gatewayUID       string
+	requesterIssuer  string
+	requesterSubject string
+	ahpTurn          bool
+	deleting         bool
+}
+
+func usageTaskRetentionKeyFor(task *corev1alpha1.Task, snapshot store.UsageTask) usageTaskRetentionKey {
+	key := usageTaskRetentionKey{
+		namespace:       snapshot.Namespace,
+		namespaceUID:    snapshot.NamespaceUID,
+		taskName:        snapshot.TaskName,
+		sessionName:     snapshot.SessionName,
+		parentTaskUID:   snapshot.ParentTaskUID,
+		phase:           snapshot.Phase,
+		phaseAttempt:    snapshot.PhaseAttempt,
+		runtime:         snapshot.Runtime,
+		startedAt:       snapshot.StartedAt.UTC().UnixNano(),
+		phaseObservedAt: snapshot.PhaseObservedAt.UTC().UnixNano(),
+		ahpTurn:         snapshot.AHPTurn,
+		deleting:        !task.DeletionTimestamp.IsZero(),
+	}
+	if snapshot.GatewayOwner != nil {
+		key.gatewayNamespace = snapshot.GatewayOwner.Namespace
+		key.gatewayNSUID = snapshot.GatewayOwner.NamespaceUID
+		key.gatewayName = snapshot.GatewayOwner.Name
+		key.gatewayUID = snapshot.GatewayOwner.UID
+	}
+	if snapshot.Requester != nil {
+		key.requesterIssuer = snapshot.Requester.Issuer
+		key.requesterSubject = snapshot.Requester.Subject
+	}
+	return key
+}
+
+func usageTaskSnapshotHasStableTimestamp(task *corev1alpha1.Task) bool {
+	if !task.DeletionTimestamp.IsZero() && !task.Status.Phase.IsTerminal() {
+		return true
+	}
+	if task.Status.CompletionTime != nil {
+		return true
+	}
+	switch task.Status.Phase {
+	case "", corev1alpha1.TaskPhasePending:
+		return true
+	case corev1alpha1.TaskPhaseRunning:
+		return task.Status.StartTime != nil
+	case corev1alpha1.TaskPhaseFinalizing:
+		return task.Status.ExecutionOutcome != nil && !task.Status.ExecutionOutcome.RecordedAt.IsZero()
+	default:
+		return false
+	}
+}
+
 func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {
 	phase := task.Status.Phase
 	if phase == "" {
@@ -72,13 +140,28 @@ func (r *TaskReconciler) retainUsageTask(ctx context.Context, task *corev1alpha1
 	if !ok || task.UID == "" || task.Spec.Schedule != "" {
 		return nil
 	}
+	snapshot := usageTaskSnapshot(task)
+	signal := r.storeCacheSignal()
 	uid, err := usage.NamespaceUIDForObject(ctx, uncachedReader(r.APIReader, r.Client), task)
 	if err != nil {
 		return err
 	}
-	snapshot := usageTaskSnapshot(task)
 	snapshot.NamespaceUID = uid
-	return usageStore.RegisterUsageTask(ctx, snapshot)
+	cacheable := usageTaskSnapshotHasStableTimestamp(task) && snapshot.ParentTaskUID == ""
+	var key usageTaskRetentionKey
+	if cacheable {
+		key = usageTaskRetentionKeyFor(task, snapshot)
+		if r.usageRetained.contains(r.ControllerEpochManager, signal, task.UID, key) {
+			return nil
+		}
+	}
+	if err := usageStore.RegisterUsageTask(ctx, snapshot); err != nil {
+		return err
+	}
+	if cacheable {
+		r.usageRetained.store(r.ControllerEpochManager, signal, task.UID, key)
+	}
+	return nil
 }
 
 type taskTokenUsageReader interface {

@@ -47,6 +47,7 @@ func testCredentialRef() store.ConnectorCredentialRef {
 }
 
 func TestConnectorCredentialRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := testCredentialRef()
@@ -121,6 +122,7 @@ func TestConnectorCredentialRoundTrip(t *testing.T) {
 }
 
 func TestConnectorCredentialFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "nocipher.db")
 	db, err := NewDB(dbPath)
@@ -152,6 +154,7 @@ func TestConnectorCredentialFailsClosed(t *testing.T) {
 }
 
 func TestConnectorCredentialKeyRotationBlocksOpen(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := testCredentialRef()
@@ -176,6 +179,7 @@ func TestConnectorCredentialKeyRotationBlocksOpen(t *testing.T) {
 }
 
 func TestConnectorConsentSingleUseAndExpiry(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	consent := store.ConnectorConsent{
@@ -258,6 +262,7 @@ func testConnectorCompletion() store.ConnectorCompletion {
 }
 
 func TestConnectorCompletionRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -312,6 +317,7 @@ func TestConnectorCompletionRoundTrip(t *testing.T) {
 }
 
 func TestConnectorCompletionExpiryAndDisconnect(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -356,6 +362,7 @@ func TestConnectorCompletionExpiryAndDisconnect(t *testing.T) {
 }
 
 func TestConnectorCredentialGrantFollowsCommits(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := testCredentialRef()
@@ -384,6 +391,7 @@ func TestConnectorCredentialGrantFollowsCommits(t *testing.T) {
 }
 
 func TestConnectorCredentialTombstoneBlocksRecreation(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := store.ConnectorCompletion{
@@ -421,6 +429,7 @@ func TestConnectorCredentialTombstoneBlocksRecreation(t *testing.T) {
 }
 
 func TestConnectorCompletionAuthenticatesPlaintextColumns(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -439,6 +448,7 @@ func TestConnectorCompletionAuthenticatesPlaintextColumns(t *testing.T) {
 }
 
 func TestConnectorConsentAuthenticatesPlaintextColumns(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	consent := store.ConnectorConsent{
@@ -457,6 +467,7 @@ func TestConnectorConsentAuthenticatesPlaintextColumns(t *testing.T) {
 }
 
 func TestConnectorCompletionCommitMarksRowAtomically(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -490,6 +501,7 @@ func TestConnectorCompletionCommitMarksRowAtomically(t *testing.T) {
 }
 
 func TestConnectorCommitRetiresReplacedCredential(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -519,6 +531,7 @@ func TestConnectorCommitRetiresReplacedCredential(t *testing.T) {
 }
 
 func TestConnectorTombstoneFencesCommitsBeforeDeletion(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -557,6 +570,7 @@ func TestConnectorTombstoneFencesCommitsBeforeDeletion(t *testing.T) {
 }
 
 func TestConnectorCommitDoesNotRetireIdenticalMaterial(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -591,6 +605,7 @@ func TestConnectorCommitDoesNotRetireIdenticalMaterial(t *testing.T) {
 	}
 }
 func TestConnectorCommitKeepsReplacedGrantWithRefreshTokenUntilDisconnect(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	past := time.Now().Add(-time.Minute).UTC()
@@ -637,6 +652,7 @@ func TestConnectorCommitKeepsReplacedGrantWithRefreshTokenUntilDisconnect(t *tes
 }
 
 func TestConnectorReplaceRetiresUnexpiredPreviousCredential(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -692,6 +708,7 @@ func TestConnectorReplaceRetiresUnexpiredPreviousCredential(t *testing.T) {
 }
 
 func TestConnectorCredentialVersionsNeverRepeatAcrossShreds(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -725,6 +742,7 @@ func TestConnectorCredentialVersionsNeverRepeatAcrossShreds(t *testing.T) {
 }
 
 func TestConnectorReplaceKeepsRotatedRefreshTokenUntilDisconnect(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -757,6 +775,7 @@ func TestConnectorReplaceKeepsRotatedRefreshTokenUntilDisconnect(t *testing.T) {
 }
 
 func TestConnectorCustodyAssignsMonotonicGrants(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -789,6 +808,7 @@ func TestConnectorCustodyAssignsMonotonicGrants(t *testing.T) {
 }
 
 func TestConnectorConsentReplacesPendingConsent(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	first := testConnectorConsent()
@@ -841,6 +861,7 @@ func testConnectorConsent() store.ConnectorConsent {
 }
 
 func TestConnectorCommitIsFencedInsideTheTransaction(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -889,6 +910,7 @@ func TestConnectorCommitIsFencedInsideTheTransaction(t *testing.T) {
 }
 
 func TestConnectorKeyActivationAuthenticatesCustody(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -915,6 +937,7 @@ func TestConnectorKeyActivationAuthenticatesCustody(t *testing.T) {
 }
 
 func TestConnectorCommitJudgesExpiryAndRevocationIdentity(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	expired := testConnectorCompletion()
@@ -956,6 +979,7 @@ func TestConnectorCommitJudgesExpiryAndRevocationIdentity(t *testing.T) {
 }
 
 func TestConnectorDeletionLeavesNoCiphertextInFiles(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -994,6 +1018,7 @@ func TestConnectorDeletionLeavesNoCiphertextInFiles(t *testing.T) {
 }
 
 func TestConnectorPendingLogTruncationIsFinishedLater(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -1022,6 +1047,7 @@ func TestConnectorPendingLogTruncationIsFinishedLater(t *testing.T) {
 }
 
 func TestConnectorRetireConnectorCredential(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	completion := testConnectorCompletion()
@@ -1045,6 +1071,7 @@ func TestConnectorRetireConnectorCredential(t *testing.T) {
 }
 
 func TestConnectorCompletionDropsLeaveNoLogCopy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, drop := range map[string]func(*connectorTestStore, store.ConnectorCompletion) error{
 		"expired at commit": func(s *connectorTestStore, completion store.ConnectorCompletion) error {
@@ -1089,6 +1116,7 @@ func TestConnectorCompletionDropsLeaveNoLogCopy(t *testing.T) {
 }
 
 func TestConnectorCommitDropsSupersededCompletions(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	committedOld := testConnectorCompletion()
@@ -1126,6 +1154,7 @@ func TestConnectorCommitDropsSupersededCompletions(t *testing.T) {
 }
 
 func TestConnectorConsentsAreNumberedAndFenceCompletions(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	first := testConnectorConsent()
@@ -1183,6 +1212,7 @@ func TestConnectorConsentsAreNumberedAndFenceCompletions(t *testing.T) {
 }
 
 func TestConnectorCommitBoundsRetainedGrants(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := store.ConnectorCredentialRef{ConnectionUID: "uid-1", Namespace: "tenant", Name: "github-abc", SubjectDigest: "digest-a", Provider: "github"}
@@ -1215,6 +1245,7 @@ func TestConnectorCommitBoundsRetainedGrants(t *testing.T) {
 }
 
 func TestConnectorKeyActivationSkipsExpiredConsents(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	expired := testConnectorConsent()
@@ -1229,6 +1260,7 @@ func TestConnectorKeyActivationSkipsExpiredConsents(t *testing.T) {
 }
 
 func TestConnectorReplaceBoundsRotatedRefreshGrants(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := store.ConnectorCredentialRef{ConnectionUID: "uid-1", Namespace: "tenant", Name: "github-abc", SubjectDigest: "digest-a", Provider: "github"}
@@ -1261,6 +1293,7 @@ func TestConnectorReplaceBoundsRotatedRefreshGrants(t *testing.T) {
 }
 
 func TestConnectorRetireBoundsRefreshMaterial(t *testing.T) {
+	t.Parallel()
 	s := newConnectorTestStore(t)
 	ctx := context.Background()
 	ref := store.ConnectorCredentialRef{ConnectionUID: "uid-1", Namespace: "tenant", Name: "github-abc", SubjectDigest: "digest-a", Provider: "github"}

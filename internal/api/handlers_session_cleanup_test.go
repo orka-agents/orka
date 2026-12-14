@@ -28,6 +28,7 @@ func (s *pendingSessionCleanupStore) DeleteSession(ctx context.Context, namespac
 }
 
 func TestHandlers_DeleteSession_UnsettledRuntimeCleanup(t *testing.T) {
+	t.Parallel()
 	for _, managed := range []bool{false, true} {
 		for _, cleanupErr := range []error{store.ErrNotReady, fmt.Errorf("write Task runtime cleanup is incomplete: %w", store.ErrNotReady)} {
 			t.Run(fmt.Sprintf("manager=%t/error=%s", managed, cleanupErr), func(t *testing.T) {

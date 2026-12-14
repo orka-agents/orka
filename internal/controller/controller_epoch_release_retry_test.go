@@ -32,6 +32,7 @@ func (s *lostReleaseResponse) ReleaseStorageHold(
 }
 
 func TestReleaseWithALostResponseReopensTheFences(t *testing.T) {
+	t.Parallel()
 	authority, kubeClient := newKubernetesControllerEpochAuthority(t)
 	original := newRecordingEpochDataset("dataset-a")
 	for _, holder := range []string{"controller-a", "controller-b"} {

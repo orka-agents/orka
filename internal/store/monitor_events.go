@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -26,6 +25,7 @@ const (
 
 	repositoryMonitorEventCommandIDField = "commandEventID"
 	repositoryMonitorEventTaskNameField  = "taskName"
+	repositoryMonitorEventOccurredAtKey  = "occurredAt"
 )
 
 const (
@@ -54,6 +54,7 @@ var repositoryMonitorEventDecisions = map[string]string{
 	"review_publish_skipped":    RepositoryMonitorDecisionHeld,
 	"review_verdict_downgraded": RepositoryMonitorDecisionHeld,
 	"review_verdict_escalated":  RepositoryMonitorDecisionHeld,
+	"review_failed_repeatedly":  RepositoryMonitorDecisionHeld,
 
 	RepositoryMonitorEventCommandBlocked: RepositoryMonitorDecisionBlocked,
 	"command_target_blocked":             RepositoryMonitorDecisionBlocked,
@@ -121,6 +122,9 @@ func NewRepositoryMonitorEvent(input RepositoryMonitorEventInput) (*MonitorEvent
 				repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventCommandIDField),
 				taskName,
 			}
+			if occurredAt := repositoryMonitorEventMetadataString(metadata, repositoryMonitorEventOccurredAtKey); occurredAt != "" {
+				occurrence = append(occurrence, occurredAt)
+			}
 		case decision == RepositoryMonitorDecisionAccepted && taskName != "":
 			occurrence = []string{input.RunID, taskName}
 		default:
@@ -157,7 +161,7 @@ type RepositoryMonitorEventWriter interface {
 }
 
 func RecordRepositoryMonitorEvent(ctx context.Context, writer RepositoryMonitorEventWriter, event *MonitorEvent) error {
-	if err := writer.CreateMonitorEvent(ctx, event); err != nil && !errors.Is(err, ErrConflict) {
+	if err := writer.CreateMonitorEvent(ctx, event); err != nil && !IsDuplicateCreate(err) {
 		return err
 	}
 	return nil

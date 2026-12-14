@@ -10,6 +10,7 @@ import (
 )
 
 func TestExecutionEventTranscriptHistoryUsesPublishedCopies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, transcript, contentText, summary string
 		originalChars                          int
@@ -106,6 +107,7 @@ func TestExecutionEventTranscriptHistoryUsesPublishedCopies(t *testing.T) {
 }
 
 func TestExecutionEventToolOutputHistoryUsesPublishedCopies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, output, contentText, summary string
 		originalChars                      int
@@ -175,6 +177,7 @@ func TestExecutionEventToolOutputHistoryUsesPublishedCopies(t *testing.T) {
 }
 
 func TestExecutionEventTruncationKeepsBoundarySeparator(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, prefix, padding string
 		limit                 int

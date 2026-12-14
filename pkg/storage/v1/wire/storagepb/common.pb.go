@@ -1033,8 +1033,12 @@ type ServerInfo struct {
 	// adapter_name and adapter_version identify the adapter binary.
 	AdapterName    string `protobuf:"bytes,3,opt,name=adapter_name,json=adapterName,proto3" json:"adapter_name,omitempty"`
 	AdapterVersion string `protobuf:"bytes,4,opt,name=adapter_version,json=adapterVersion,proto3" json:"adapter_version,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// families lists, sorted, every contract family on this wire whose
+	// methods the server's providers all implement. A server that predates
+	// the list sends none, and the controller refuses it.
+	Families      []string `protobuf:"bytes,5,rep,name=families,proto3" json:"families,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServerInfo) Reset() {
@@ -1093,6 +1097,13 @@ func (x *ServerInfo) GetAdapterVersion() string {
 		return x.AdapterVersion
 	}
 	return ""
+}
+
+func (x *ServerInfo) GetFamilies() []string {
+	if x != nil {
+		return x.Families
+	}
+	return nil
 }
 
 var File_orka_storage_v1_common_proto protoreflect.FileDescriptor
@@ -1184,13 +1195,14 @@ const file_orka_storage_v1_common_proto_rawDesc = "" +
 	"\x0fMigrationMarker\x12\x1a\n" +
 	"\bcontract\x18\x01 \x01(\tR\bcontract\x12*\n" +
 	"\x11target_dataset_id\x18\x02 \x01(\tR\x0ftargetDatasetId\x127\n" +
-	"\tmarked_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bmarkedAt\"\xb4\x01\n" +
+	"\tmarked_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bmarkedAt\"\xd0\x01\n" +
 	"\n" +
 	"ServerInfo\x12+\n" +
 	"\x11protocol_revision\x18\x01 \x01(\x03R\x10protocolRevision\x12'\n" +
 	"\x0flibrary_version\x18\x02 \x01(\tR\x0elibraryVersion\x12!\n" +
 	"\fadapter_name\x18\x03 \x01(\tR\vadapterName\x12'\n" +
-	"\x0fadapter_version\x18\x04 \x01(\tR\x0eadapterVersion:\x04\xe8\xf4\x18\x01BEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
+	"\x0fadapter_version\x18\x04 \x01(\tR\x0eadapterVersion\x12\x1a\n" +
+	"\bfamilies\x18\x05 \x03(\tR\bfamilies:\x04\xe8\xf4\x18\x01BEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
 
 var (
 	file_orka_storage_v1_common_proto_rawDescOnce sync.Once

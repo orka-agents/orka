@@ -11,15 +11,16 @@ import (
 
 func TestRepositoryMonitorEventDecisionCoversDecisionTypesOnly(t *testing.T) {
 	tests := map[string]string{
-		"repair_task_created":    RepositoryMonitorDecisionAccepted,
-		"command_rejected":       RepositoryMonitorDecisionRefused,
-		"item_skipped":           RepositoryMonitorDecisionHeld,
-		"issue_action_blocked":   RepositoryMonitorDecisionBlocked,
-		"repair_succeeded":       RepositoryMonitorDecisionActed,
-		" run_failed ":           RepositoryMonitorDecisionFailed,
-		"run_started":            "",
-		"item_selected":          "",
-		"review_result_ingested": "",
+		"repair_task_created":      RepositoryMonitorDecisionAccepted,
+		"command_rejected":         RepositoryMonitorDecisionRefused,
+		"item_skipped":             RepositoryMonitorDecisionHeld,
+		"review_failed_repeatedly": RepositoryMonitorDecisionHeld,
+		"issue_action_blocked":     RepositoryMonitorDecisionBlocked,
+		"repair_succeeded":         RepositoryMonitorDecisionActed,
+		" run_failed ":             RepositoryMonitorDecisionFailed,
+		"run_started":              "",
+		"item_selected":            "",
+		"review_result_ingested":   "",
 	}
 	for eventType, want := range tests {
 		if got := RepositoryMonitorEventDecision(eventType); got != want {
@@ -90,6 +91,13 @@ func TestNewRepositoryMonitorEventIDs(t *testing.T) {
 			t.Errorf("%s reused the hold's event ID", name)
 		}
 	}
+	exhausted := id("review_failed_repeatedly", "run-1", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T01:00:00Z"})
+	if exhausted != id("review_failed_repeatedly", "run-2", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T01:00:00Z"}) {
+		t.Fatal("a repeated announcement of one exhaustion got a new event ID")
+	}
+	if exhausted == id("review_failed_repeatedly", "run-2", "head-a", "review_failed_repeatedly", "spec.review.maxFailedAttempts=3", map[string]any{"occurredAt": "2026-12-07T03:00:00Z"}) {
+		t.Fatal("a second exhaustion of one head reused the first event ID")
+	}
 	rejected := id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"})
 	if rejected != id("review_result_rejected", "", "head-a", "invalid_review_result", "", map[string]any{"taskName": "review-1"}) {
 		t.Fatal("a replayed rejection of one Task got a new event ID")
@@ -132,5 +140,18 @@ func TestRecordRepositoryMonitorEventTreatsConflictAsRecorded(t *testing.T) {
 	failing := monitorEventWriterFunc(func(context.Context, *MonitorEvent) error { return failure })
 	if err := RecordRepositoryMonitorEvent(t.Context(), failing, &MonitorEvent{}); !errors.Is(err, failure) {
 		t.Fatalf("write error = %v, want %v", err, failure)
+	}
+}
+
+func TestRecordRepositoryMonitorEventSurfacesFencedAndPreconditionConflicts(t *testing.T) {
+	for name, sentinel := range map[string]error{"fenced": ErrFenced, "precondition": ErrPreconditionFailed} {
+		t.Run(name, func(t *testing.T) {
+			writer := monitorEventWriterFunc(func(context.Context, *MonitorEvent) error {
+				return fmt.Errorf("insert: %w", errors.Join(ErrConflict, sentinel))
+			})
+			if err := RecordRepositoryMonitorEvent(t.Context(), writer, &MonitorEvent{}); !errors.Is(err, sentinel) {
+				t.Fatalf("write error = %v, want %v", err, sentinel)
+			}
+		})
 	}
 }

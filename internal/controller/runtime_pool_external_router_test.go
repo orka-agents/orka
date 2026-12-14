@@ -110,6 +110,7 @@ func routeRuntimeFixture(t *testing.T, f *externalRuntimePoolFixture, mutate fun
 }
 
 func TestExternalRuntimeEgressAdmitsCoreOriginsAndRejectsInexpressibleOnes(t *testing.T) {
+	t.Parallel()
 	r := &RuntimePoolReconciler{ControllerAPIURL: "https://Orka-API.orka-system.svc.cluster.local"}
 	cfg := runtimePoolConfig{providerProxy: runtimePoolProviderProxyConfig{baseURL: "http://provider-auth-proxy.orka-system.svc.cluster.local:8080"}}
 	policy, err := r.externalRuntimeEgress(cfg, nil)
@@ -146,6 +147,7 @@ func TestExternalRuntimeEgressAdmitsCoreOriginsAndRejectsInexpressibleOnes(t *te
 }
 
 func TestExternalRuntimeEgressAdmitsTelemetryCollectorOnlyWhenOptedIn(t *testing.T) {
+	t.Parallel()
 	values := map[string]string{
 		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "https://Traces.Otel.svc.cluster.local/v1/traces",
 		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://metrics.otel.svc.cluster.local:4318/v1/metrics",
@@ -205,6 +207,7 @@ func TestExternalRuntimeEgressAdmitsTelemetryCollectorOnlyWhenOptedIn(t *testing
 }
 
 func TestExternalRuntimeEgressRefusesShortServiceNames(t *testing.T) {
+	t.Parallel()
 	const (
 		controllerFQDN = "http://orka-api.orka-system.svc.cluster.local:8080"
 		proxyFQDN      = "http://orka-provider-auth-proxy.orka-system.svc.cluster.local:8080"
@@ -232,6 +235,7 @@ func TestExternalRuntimeEgressRefusesShortServiceNames(t *testing.T) {
 }
 
 func TestExternalRuntimeNetworkShapeFollowsProviderAndStaysFrozen(t *testing.T) {
+	t.Parallel()
 	v1 := &workspacev1alpha1.ExecutionWorkspaceProvider{Status: workspacev1alpha1.ExecutionWorkspaceProviderStatus{
 		SupportedFeatures: []workspacev1alpha1.ExecutionWorkspaceFeature{workspacev1alpha1.WorkspaceFeatureEgressAllowlist},
 	}}
@@ -271,6 +275,7 @@ func TestExternalRuntimeNetworkShapeFollowsProviderAndStaysFrozen(t *testing.T) 
 }
 
 func TestExternalRuntimePoolPublishesEgressAllowlistForSubstrateV1Native(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
 	f.advertiseSubstrateV1Backend(t)
@@ -299,6 +304,7 @@ func TestExternalRuntimePoolPublishesEgressAllowlistForSubstrateV1Native(t *test
 }
 
 func TestExternalRuntimePoolRefusesShortServiceNamesForSubstrateV1Native(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
 	f.advertiseSubstrateV1Backend(t)
@@ -317,6 +323,7 @@ func TestExternalRuntimePoolRefusesShortServiceNamesForSubstrateV1Native(t *test
 }
 
 func TestExternalRuntimePoolKeepsNetworkPolicyForPodBackedSubstrateV1Provider(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseSubstrateV1Backend(t)
 	f.useShortServiceOrigins()
@@ -327,6 +334,7 @@ func TestExternalRuntimePoolKeepsNetworkPolicyForPodBackedSubstrateV1Provider(t 
 }
 
 func TestExternalRoutedStartupUsesOnlyConfiguredRouterWithTarget(t *testing.T) {
+	t.Parallel()
 	f := newRoutedRuntimeFixture(t, true, nil)
 	w := f.currentWorkspace(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -417,6 +425,7 @@ func assertRoutedPoolTransports(t *testing.T, f *routedRuntimeFixture, pool *cor
 }
 
 func TestExternalRoutedStartupRejectsUnpinnedOrMismatchedEvidence(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		substrateV1 bool
@@ -459,6 +468,7 @@ func TestExternalRoutedStartupRejectsUnpinnedOrMismatchedEvidence(t *testing.T) 
 }
 
 func TestExternalRouterTransportPinsOriginAndTarget(t *testing.T) {
+	t.Parallel()
 	var targets []string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targets = append(targets, r.Header.Get(daemonprotocol.TargetActorHeader))
@@ -515,6 +525,7 @@ func TestExternalRouterTransportPinsOriginAndTarget(t *testing.T) {
 }
 
 func TestExternalRetirementDrainRequiresBoundStartupEvidence(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		mutate  func(*workspacev1alpha1.StartupEvidence)
@@ -567,6 +578,7 @@ func TestExternalRetirementDrainRequiresBoundStartupEvidence(t *testing.T) {
 }
 
 func TestExternalGatewayBackedPolicyCleanupNeedsNoLiveProxyConfiguration(t *testing.T) {
+	t.Parallel()
 	f := newRoutedRuntimeFixture(t, true, nil)
 	w := f.currentWorkspace(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -613,6 +625,7 @@ func TestExternalGatewayBackedPolicyCleanupNeedsNoLiveProxyConfiguration(t *test
 }
 
 func TestRuntimePoolProviderProxyServiceHostAcceptsAnyClusterDomain(t *testing.T) {
+	t.Parallel()
 	for host, want := range map[string]bool{
 		"proxy.orka-system.svc":                    true,
 		"proxy.orka-system.svc.cluster.local":      true,

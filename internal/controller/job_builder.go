@@ -39,6 +39,7 @@ import (
 	"github.com/orka-agents/orka/internal/aitools"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/executionmode"
+	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/taskmeta"
@@ -122,7 +123,13 @@ type JobBuilder struct {
 	TransactionCredentialReadScopes            []string
 	OutboundAccessTrustedGatewayServices       string
 	OutboundAccessTrustedTokenEndpointServices string
+	AllowPrivateToolEndpoints                  bool
 	EnableTelemetry                            bool
+	ClusterCapabilities                        k8scaps.Capabilities
+	AIWorkerCodeExecEnv                        map[string]string
+	AIWorkerCodeExecAllowedRuntimeClasses      []string
+	AIWorkerCodeExecAllowedAppArmorProfiles    []string
+	ReportCodeExecSettings                     CodeExecSettingsReporter
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -482,6 +489,9 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
+	patchVerifyTask := isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+	confinedTask := validationTask || patchVerifyTask
+	readOnlyWorkspace := confinedTask
 	jobName := buildTaskJobName(task)
 	execution := resolveExecution(task, agent)
 
@@ -499,7 +509,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 			},
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit: new(int32(0)),
+			BackoffLimit:     new(int32(0)),
+			PodFailurePolicy: taskPodFailurePolicy(confinedTask),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: map[string]string{
@@ -511,6 +522,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           b.workerServiceAccountForTask(task),
 					AutomountServiceAccountToken: workerAutomountServiceAccountToken(task),
+					HostUsers:                    b.podHostUsers(validationTask || patchVerifyTask),
 					SecurityContext:              b.buildPodSecurityContext(),
 					Containers: []corev1.Container{
 						container,
@@ -538,45 +550,36 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 		Name:         runtimePoolTempVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(validationTask, repositoryValidationTmpSizeLimit)},
+		VolumeSource: corev1.VolumeSource{EmptyDir: repositoryMonitorValidationEmptyDir(confinedTask, repositoryValidationTmpSizeLimit)},
 	})
 
 	transactionTokenTask := task
-	if validationTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
+	if confinedTask && task != nil && strings.TrimSpace(task.Annotations[labels.AnnotationTransactionTokenSecret]) != "" {
 		transactionTokenTask = task.DeepCopy()
 		delete(transactionTokenTask.Annotations, labels.AnnotationTransactionTokenSecret)
 	}
 	b.addTransactionTokenSecret(job, transactionTokenTask)
+	stripConfinedTaskOutboundEnv(job, confinedTask)
 
 	if taskNeedsWorkspace(task) {
-		b.addWorkspaceVolumes(job, task, validationTask)
+		b.addWorkspaceVolumes(job, task, readOnlyWorkspace)
 	} else if task.Spec.Type == corev1alpha1.TaskTypeAI {
 		addAIOutputWorkspace(job)
 	}
 
 	if taskNeedsWorkspaceInitContainer(task) {
-		b.addWorkspaceInitContainer(job, task, validationTask)
+		b.addWorkspaceInitContainer(job, task, confinedTask)
 	}
-	if validationTask {
-		applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
-		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
-			return nil, err
-		}
-		if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
-			return nil, err
-		}
-		if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
-			return nil, err
-		}
-		applyRepositoryMonitorValidationStorageBounds(job)
+	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
+		return nil, err
 	}
 
 	if err := b.addSkillVolumes(ctx, job, task, agent); err != nil {
 		return nil, fmt.Errorf("failed to add skill volumes: %w", err)
 	}
 
-	if b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
-		b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+	if err := b.addSecretVolumesIfNeeded(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+		return nil, err
 	}
 
 	if task.Spec.SessionRef != nil {
@@ -591,8 +594,80 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	return job, nil
 }
 
+func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
+	if !confinedTask || job == nil {
+		return
+	}
+	for i := range job.Spec.Template.Spec.Containers {
+		container := &job.Spec.Template.Spec.Containers[i]
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.AllowPrivateToolEndpoints)
+	}
+}
+
+func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, task *corev1alpha1.Task, validationTask, patchVerifyTask bool) error {
+	if !validationTask && !patchVerifyTask {
+		return nil
+	}
+	applyRepositoryMonitorValidationDefaultTolerations(&job.Spec.Template.Spec)
+	if validationTask {
+		if err := b.addRepositoryMonitorValidationCommand(job, task); err != nil {
+			return err
+		}
+	}
+	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
+		return err
+	}
+	if err := b.addRepositoryMonitorValidationNetworkGate(job, task); err != nil {
+		return err
+	}
+	if err := applyRepositoryMonitorValidationProcessLimit(job, task); err != nil {
+		return err
+	}
+	applyRepositoryMonitorValidationStorageBounds(job)
+	return nil
+}
+
+func taskPodFailurePolicy(validationTask bool) *batchv1.PodFailurePolicy {
+	if validationTask {
+		return nil
+	}
+	return defaultDisruptionIgnoringPodFailurePolicy()
+}
+
+func defaultDisruptionIgnoringPodFailurePolicy() *batchv1.PodFailurePolicy {
+	return &batchv1.PodFailurePolicy{
+		Rules: []batchv1.PodFailurePolicyRule{
+			{
+				Action: batchv1.PodFailurePolicyActionIgnore,
+				OnPodConditions: []batchv1.PodFailurePolicyOnPodConditionsPattern{
+					{
+						Type:   corev1.DisruptionTarget,
+						Status: corev1.ConditionTrue,
+					},
+				},
+			},
+			{
+				Action: batchv1.PodFailurePolicyActionFailJob,
+				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+					Operator: batchv1.PodFailurePolicyOnExitCodesOpNotIn,
+					Values:   []int32{0},
+				},
+			},
+		},
+	}
+}
+
+func (b *JobBuilder) podHostUsers(validationTask bool) *bool {
+	if validationTask || !b.ClusterCapabilities.PodUserNamespaces {
+		return nil
+	}
+	return new(false)
+}
+
 func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
-	return &corev1.PodSecurityContext{
+	sc := &corev1.PodSecurityContext{
 		RunAsNonRoot: new(true),
 		RunAsUser:    new(int64(1000)),
 		RunAsGroup:   new(int64(1000)),
@@ -601,6 +676,10 @@ func (b *JobBuilder) buildPodSecurityContext() *corev1.PodSecurityContext {
 			Type: corev1.SeccompProfileTypeRuntimeDefault,
 		},
 	}
+	if b.ClusterCapabilities.SupplementalGroupsStrict {
+		sc.SupplementalGroupsPolicy = new(corev1.SupplementalGroupsPolicyStrict)
+	}
+	return sc
 }
 
 func (b *JobBuilder) buildContainerSecurityContext() *corev1.SecurityContext {
@@ -659,6 +738,15 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 					repositoryMonitorValidationShellWrapper,
 					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
 				}
+				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
+				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
+				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))
+				wrapped = append(wrapped, repositoryMonitorValidationSandboxWorkerMode)
+				wrapped = append(wrapped, container.Command...)
+				wrapped = append(wrapped, container.Args...)
+				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
+				container.Args = wrapped
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			}
@@ -765,7 +853,7 @@ func copyTolerations(in []corev1.Toleration) []corev1.Toleration {
 
 func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1.Agent) corev1.ResourceRequirements {
 	if task.Spec.Resources.Limits != nil || task.Spec.Resources.Requests != nil {
-		return task.Spec.Resources
+		return *task.Spec.Resources.DeepCopy()
 	}
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {
@@ -846,6 +934,23 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 		if opts.AISoul != nil {
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
+		}
+		if agent != nil && (agent.Spec.SecretRef == nil || !b.directSecretMountsAllowed(task) || taskRequestsRuntimeAuthOnly(task)) {
+			b.reportCodeExecSettings(ctx, agent, nil)
+		}
+		for _, name := range reservedAIWorkerCodeExecEnvNames() {
+			if name == workerenv.CodeExecBackend {
+				continue
+			}
+			if value := strings.TrimSpace(b.AIWorkerCodeExecEnv[name]); value != "" {
+				envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(value))
+			}
+		}
+		if b.ClusterCapabilities.SupplementalGroupsStrict {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
+		}
+		if b.ClusterCapabilities.PodUserNamespaces {
+			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesHostUsers, "false")
 		}
 	}
 
@@ -985,7 +1090,8 @@ func isReservedTaskEnv(task *corev1alpha1.Task, name string) bool {
 	case corev1alpha1.TaskTypeAI:
 		return isReservedAIWorkerTelemetryEnv(name) ||
 			isReservedAIWorkerCodeExecEnv(name) ||
-			isReservedAIWorkerProviderConnectionEnv(name)
+			isReservedAIWorkerProviderConnectionEnv(name) ||
+			slices.Contains(controllerOwnedWorkerEnvNames(), name)
 	default:
 		return false
 	}
@@ -1033,6 +1139,9 @@ func addTransactionEnvVars(
 	credentialReadScopes []string,
 ) []corev1.EnvVar {
 	if tx == nil {
+		for _, name := range transactionEnvNames() {
+			envVars = removeControllerEnv(envVars, name)
+		}
 		return envVars
 	}
 	envVars = setControllerEnv(envVars, workerenv.TransactionID, tx.ID)
@@ -1341,6 +1450,11 @@ func (b *JobBuilder) addTransactionTokenSecret(job *batchv1.Job, task *corev1alp
 		container := &job.Spec.Template.Spec.Containers[i]
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices, b.OutboundAccessTrustedGatewayServices)
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices, b.OutboundAccessTrustedTokenEndpointServices)
+		allowPrivateToolEndpoints := ""
+		if b.AllowPrivateToolEndpoints {
+			allowPrivateToolEndpoints = strconv.FormatBool(true)
+		}
+		container.Env = setControllerEnv(container.Env, workerenv.AllowPrivateToolEndpoints, allowPrivateToolEndpoints)
 		if injectTTS {
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSEndpoint, b.ContextTokenTTSEndpoint)
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSAudience, b.ContextTokenTTSAudience)
@@ -1425,7 +1539,14 @@ func contextTokenTTSEnvNames() []string {
 	}
 }
 
-func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) {
+func (b *JobBuilder) addSecretVolumesIfNeeded(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
+	if !b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
+		return nil
+	}
+	return b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+}
+
+func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
 	allowDirectProviderSecrets := b.directProviderSecretsAllowed(task)
 	allowDirectSecretMounts := b.directSecretMountsAllowed(task)
 	allowTaskSecretMount := b.taskSecretMountsAllowed(task, secretUseGranted)
@@ -1535,8 +1656,14 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 				},
 			},
 		)
+		job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, controllerOwnedWorkerEnvNames())
 		if task.Spec.Type == corev1alpha1.TaskTypeAI {
-			job.Spec.Template.Spec.Containers[0].Env = reserveAIWorkerTelemetryEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env)
+			job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, reservedAIWorkerTelemetryEnvNames())
+			env, err := b.applyAgentCodeExecSettings(ctx, job.Spec.Template.Spec.Containers[0].Env, task.Namespace, agent)
+			if err != nil {
+				return err
+			}
+			job.Spec.Template.Spec.Containers[0].Env = env
 		}
 		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: "agent-secrets",
@@ -1555,15 +1682,105 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 			},
 		)
 	}
+	return nil
 }
 
-func reserveAIWorkerTelemetryEnvFromKeys(envVars []corev1.EnvVar) []corev1.EnvVar {
-	for _, name := range reservedAIWorkerTelemetryEnvNames() {
-		if !envVarExists(envVars, name) {
-			envVars = append(envVars, corev1.EnvVar{Name: name})
+func reserveEnvFromKeys(envVars []corev1.EnvVar, names []string) []corev1.EnvVar {
+	present := make(map[string]struct{}, len(envVars)+len(names))
+	for _, envVar := range envVars {
+		present[envVar.Name] = struct{}{}
+	}
+	for _, name := range names {
+		if _, ok := present[name]; ok {
+			continue
 		}
+		present[name] = struct{}{}
+		envVars = append(envVars, corev1.EnvVar{Name: name})
 	}
 	return envVars
+}
+
+func controllerOwnedWorkerEnvNames() []string {
+	names := []string{
+		workerenv.OutboundAccessTrustedGatewayServices,
+		workerenv.OutboundAccessTrustedTokenEndpointServices,
+		workerenv.TransactionTokenFile,
+		workerenv.ContextTokenSubjectTokenFile,
+		workerenv.ServiceAccountToken,
+		workerenv.ServiceAccountTokenPath,
+		workerenv.TransactionCredentialAuthorizationEnforced,
+		workerenv.AllowPrivateToolEndpoints,
+	}
+	names = append(names, contextTokenTTSEnvNames()...)
+	return append(names, transactionEnvNames()...)
+}
+
+func (b *JobBuilder) applyAgentCodeExecSettings(ctx context.Context, envVars []corev1.EnvVar, namespace string, agent *corev1alpha1.Agent) ([]corev1.EnvVar, error) {
+	settings, err := b.agentCodeExecSettings(ctx, namespace, agent)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(settings.accepted))
+	for name := range settings.accepted {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(settings.accepted[name]))
+	}
+	envVars = reserveEnvFromKeys(envVars, reservedAIWorkerCodeExecEnvNames())
+	return reserveEnvFromKeys(envVars, settings.keys), nil
+}
+
+func AIWorkerCodeExecEnvFromProcess(getenv func(string) string) map[string]string {
+	values := map[string]string{}
+	for _, name := range reservedAIWorkerCodeExecEnvNames() {
+		if name == workerenv.CodeExecBackend {
+			continue
+		}
+		if value := strings.TrimSpace(getenv(name)); value != "" {
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func reservedAIWorkerCodeExecEnvNames() []string {
+	return []string{
+		workerenv.CodeExecBackend,
+		workerenv.CodeExecLocalCPUSeconds,
+		workerenv.CodeExecLocalMemoryKB,
+		workerenv.CodeExecLocalMaxProcesses,
+		workerenv.CodeExecKubernetesImage,
+		workerenv.CodeExecKubernetesPythonImage,
+		workerenv.CodeExecKubernetesNodeImage,
+		workerenv.CodeExecKubernetesBashImage,
+		workerenv.CodeExecKubernetesCPURequest,
+		workerenv.CodeExecKubernetesCPULimit,
+		workerenv.CodeExecKubernetesMemoryRequest,
+		workerenv.CodeExecKubernetesMemoryLimit,
+		workerenv.CodeExecKubernetesNetworkPolicy,
+		workerenv.CodeExecKubernetesRuntimeClass,
+		workerenv.CodeExecKubernetesAppArmor,
+		workerenv.CodeExecKubernetesHostUsers,
+		workerenv.CodeExecKubernetesSuppStrict,
+	}
+}
+
+func transactionEnvNames() []string {
+	return []string{
+		workerenv.TransactionID,
+		workerenv.TransactionProfile,
+		workerenv.TransactionIssuer,
+		workerenv.TransactionSubject,
+		workerenv.TransactionRequestingWorkload,
+		workerenv.TransactionScope,
+		workerenv.TransactionScopes,
+		workerenv.TransactionContextDigest,
+		workerenv.TransactionRequesterContextDigest,
+		workerenv.TransactionCredentialSecret,
+		workerenv.TransactionCredentialReadScopes,
+	}
 }
 
 func reservedAIWorkerTelemetryEnvNames() []string {
@@ -2210,6 +2427,58 @@ func (b *JobBuilder) addWorkspaceInitContainer(job *batchv1.Job, task *corev1alp
 		})
 	}
 	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, initContainer)
+}
+
+func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *corev1alpha1.Task) error {
+	if task == nil || task.Annotations == nil {
+		return nil
+	}
+	deltaDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaDigest])
+	if deltaDigest == "" {
+		return nil
+	}
+	deltaSize := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaSize])
+	requestDigest := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRequestDigest])
+	capabilitySecret := strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaCapabilitySecret])
+	if deltaSize == "" || requestDigest == "" || capabilitySecret == "" {
+		return fmt.Errorf("validation workspace delta annotations are incomplete")
+	}
+	if strings.TrimSpace(b.ControllerURL) == "" {
+		return fmt.Errorf("controller URL is required to download validation workspace delta")
+	}
+	mode := int32(0o400)
+	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
+		Name: repositoryMonitorValidationDeltaCapabilityVolume,
+		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName:  capabilitySecret,
+			DefaultMode: &mode,
+			Items: []corev1.KeyToPath{{
+				Key:  repositoryMonitorValidationDeltaCapabilityKey,
+				Path: repositoryMonitorValidationDeltaCapabilityKey,
+			}},
+		}},
+	})
+	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
+		Name:            repositoryMonitorValidationDeltaApplyContainer,
+		Image:           b.GeneralWorkerImage,
+		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
+		SecurityContext: b.buildContainerSecurityContext(),
+		Command:         []string{workerBinaryPath},
+		Args:            []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath},
+		Env: []corev1.EnvVar{
+			{Name: "ORKA_DELTA_ARTIFACT_API_URL", Value: b.ControllerURL},
+			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: deltaDigest},
+			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: deltaSize},
+			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: requestDigest},
+			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot])},
+			{Name: "ORKA_DELTA_CAPABILITY_FILE", Value: path.Join(repositoryMonitorValidationDeltaCapabilityMount, repositoryMonitorValidationDeltaCapabilityKey)},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: taskWorkspaceVolume, MountPath: workspaceRootPath},
+			{Name: repositoryMonitorValidationDeltaCapabilityVolume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
+		},
+	})
+	return nil
 }
 
 func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job, task *corev1alpha1.Task) error {

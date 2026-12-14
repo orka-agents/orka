@@ -20,6 +20,7 @@ import (
 )
 
 func TestGatewayTerminalSoulUnboundRequiresPreExecutionFailure(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	for _, tc := range []struct {
 		name     string
@@ -108,6 +109,7 @@ func (r failingGatewaySoulJobReader) List(ctx context.Context, list client.Objec
 }
 
 func TestGatewaySoulUnboundJobReadFailureRetriesProjection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	service, ss, _ := newGatewayServiceFixture(t)
 	setGatewayAgentNativeAI(t, service, true)
@@ -139,6 +141,7 @@ func TestGatewaySoulUnboundJobReadFailureRetriesProjection(t *testing.T) {
 }
 
 func TestGatewayTaskMatchIgnoresControlFields(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	event := &store.GatewayEvent{ReceivedAt: now, ExpiresAt: now.Add(time.Hour)}
 	binding := &gatewayv1alpha1.GatewayBinding{}

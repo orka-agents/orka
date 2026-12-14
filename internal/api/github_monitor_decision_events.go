@@ -41,7 +41,7 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 	case githubCommandStatusRejected:
 		eventType, outcome = store.RepositoryMonitorEventCommandRejected, "rejected"
 		reason = repositoryMonitorCommandReasonPermission
-		policy = repositoryMonitorPermissionPolicy(monitor, command.Permission, command.Intent)
+		policy = repositoryMonitorCommandPermissionPolicy(monitor, command)
 	case githubCommandStatusBlocked:
 		eventType, outcome = store.RepositoryMonitorEventCommandBlocked, "blocked"
 		reason = repositoryMonitorCommandReasonGuardLabel
@@ -87,6 +87,20 @@ func repositoryMonitorCommandDecisionActor(command *store.CommandEvent) string {
 		return repositoryMonitorAPIEventActor
 	}
 	return repositoryMonitorWebhookEventActor
+}
+
+func repositoryMonitorCommandPermissionPolicy(monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) string {
+	if command.Source != githubCommandEventSourceComment {
+		return repositoryMonitorPermissionPolicy(monitor, command.Permission, command.Intent)
+	}
+	minimum := strings.ToLower(strings.TrimSpace(monitor.Spec.Triggers.GitHub.Comments.RequireActorPermission))
+	if minimum == "" {
+		minimum = githubPermissionMaintain
+	}
+	if !repositoryMonitorPermissionInList(strings.ToLower(strings.TrimSpace(command.Permission)), repositoryMonitorPermissionsAtLeast(minimum)) {
+		return "spec.triggers.github.comments.requireActorPermission=" + minimum
+	}
+	return "spec.policy.allowedRepositoryPermissions"
 }
 
 func repositoryMonitorPermissionPolicy(monitor *corev1alpha1.RepositoryMonitor, permission, intent string) string {

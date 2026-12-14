@@ -102,6 +102,7 @@ func configureApprovalClaimReadFault(t *testing.T, f *mcpApprovalFixture, source
 }
 
 func TestMCPApprovalPreparationPreservesExecutionBudgetAndLease(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	original := f.broker.Executor
 	type executionObservation struct {
@@ -155,6 +156,7 @@ func TestMCPApprovalPreparationPreservesExecutionBudgetAndLease(t *testing.T) {
 }
 
 func TestMCPApprovalExecutionAndLeaseHonorEarlierDeadlines(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"task", "parent"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -218,6 +220,7 @@ func requireApprovalClaimReadRetrying(t *testing.T, f *mcpApprovalFixture, fault
 }
 
 func TestMCPApprovalClaimReadRecoveryKeepsOneExecutionOwner(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"credentials", "tool", "final prompt"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -274,6 +277,7 @@ func TestMCPApprovalClaimReadRecoveryKeepsOneExecutionOwner(t *testing.T) {
 }
 
 func TestMCPApprovalClaimReadRecoveryRechecksAuthorityAndExpiry(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"approval expiry", "task expiry", "credential drift", "prompt revoked"} {
 		t.Run(change, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)

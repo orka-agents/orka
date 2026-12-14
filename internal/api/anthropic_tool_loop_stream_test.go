@@ -44,6 +44,7 @@ func (p streamChunksProvider) Stream(context.Context, *llm.CompletionRequest) (<
 }
 
 func TestCompleteViaStreamPreservesOpenErrorChain(t *testing.T) {
+	t.Parallel()
 	providerErr := &llm.ProviderError{StatusCode: 400, Message: "context length exceeded"}
 	_, err := completeViaStream(context.Background(), streamChunksProvider{err: providerErr}, &llm.CompletionRequest{})
 	if err == nil {
@@ -58,6 +59,7 @@ func TestCompleteViaStreamPreservesOpenErrorChain(t *testing.T) {
 }
 
 func TestCompleteViaStreamMarksInitialChunkErrorFallbackEligible(t *testing.T) {
+	t.Parallel()
 	providerErr := &llm.ProviderError{StatusCode: 503, Message: "stream unavailable"}
 	_, err := completeViaStream(context.Background(), streamChunksProvider{
 		chunks: []llm.StreamChunk{{Error: providerErr, Done: true}},
@@ -74,6 +76,7 @@ func TestCompleteViaStreamMarksInitialChunkErrorFallbackEligible(t *testing.T) {
 }
 
 func TestCompleteViaStreamRejectsChunkErrorAfterOutput(t *testing.T) {
+	t.Parallel()
 	providerErr := &llm.ProviderError{StatusCode: 503, Message: "stream interrupted"}
 	_, err := completeViaStream(context.Background(), streamChunksProvider{
 		chunks: []llm.StreamChunk{{Content: "partial"}, {Error: providerErr, Done: true}},
@@ -99,6 +102,7 @@ func (streamUsageProvider) Stream(context.Context, *llm.CompletionRequest) (<-ch
 }
 
 func TestCompleteViaStreamPreservesTerminalUsageMetadata(t *testing.T) {
+	t.Parallel()
 	resp, err := completeViaStream(context.Background(), streamUsageProvider{}, &llm.CompletionRequest{Model: "stream-model"})
 	if err != nil {
 		t.Fatalf("completeViaStream() error = %v", err)
@@ -115,6 +119,7 @@ func TestCompleteViaStreamPreservesTerminalUsageMetadata(t *testing.T) {
 }
 
 func TestCompleteViaStreamRejectsMissingTerminalOutcome(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		chunks []llm.StreamChunk

@@ -102,8 +102,9 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
+			osc := newTerminalOSC(os.Stderr)
 			if prompt != "" {
-				return runOneShot(c, client.ChatRequest{
+				return runOneShotWithOSC(c, osc, client.ChatRequest{
 					Message:   prompt,
 					SessionID: session,
 					Namespace: c.Namespace,
@@ -113,7 +114,7 @@ func newRunCmd() *cobra.Command {
 				}, verbose, stderrTTY, stdoutTTY)
 			}
 
-			return runREPL(c, session, agent, model, provider, verbose, stderrTTY, stdoutTTY)
+			return runREPLWithOSC(cmd, c, osc, session, agent, model, provider, verbose, stderrTTY, stdoutTTY)
 		},
 	}
 
@@ -126,23 +127,67 @@ func newRunCmd() *cobra.Command {
 	return cmd
 }
 
-func runOneShot(c *client.Client, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
+func runOneShotWithOSC(c *client.Client, osc *terminalOSC, req client.ChatRequest, verbosity int, stderrTTY, stdoutTTY bool) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	code := streamChat(ctx, c, req, verbosity, stderrTTY, stdoutTTY)
+	osc.ReportStatus(oscStatusReport{
+		State: oscStateWorking,
+		Title: req.SessionID,
+		Msg:   "Running chat turn",
+	})
+	code := streamChatWithOSC(ctx, c, osc, req, verbosity, stderrTTY, stdoutTTY)
+	switch {
+	case ctx.Err() != nil:
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: req.SessionID})
+	case code != 0:
+		osc.ReportStatus(oscStatusReport{State: oscStateError, Title: req.SessionID, Msg: "Chat turn failed"})
+	default:
+		osc.ReportStatus(oscStatusReport{State: oscStateDone, Title: req.SessionID, Msg: "Chat turn complete"})
+	}
 	if code != 0 {
 		os.Exit(code)
 	}
 	return nil
 }
 
-func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error {
+func buildRunResumeArgv(cmd *cobra.Command, session, agent, model, provider string, verbosity int) []string {
+	argv := []string{resumeProgramName(), "run", "--session", session}
+	if agent != "" {
+		argv = append(argv, "--agent", agent)
+	}
+	if model != "" {
+		argv = append(argv, "--model", model)
+	}
+	if provider != "" {
+		argv = append(argv, "--provider", provider)
+	}
+	for range verbosity {
+		argv = append(argv, "-v")
+	}
+	return appendSafeGlobalResumeFlags(cmd, argv)
+}
+
+func runREPL(c *client.Client, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error { //nolint:unparam
+	return runREPLWithOSC(nil, c, nil, session, agent, model, provider, verbosity, stderrTTY, stdoutTTY)
+}
+
+func runREPLWithOSC(cmd *cobra.Command, c *client.Client, osc *terminalOSC, session, agent, model, provider string, verbosity int, stderrTTY, stdoutTTY bool) error {
+	canResume := !hasSensitiveResumeFlags(cmd)
+	reportResume := func() {
+		if canResume {
+			osc.ReportResume(buildRunResumeArgv(cmd, session, agent, model, provider, verbosity))
+		}
+	}
+	reportResume()
+	defer osc.ClearResume()
+
 	fmt.Fprintln(os.Stderr, "Type /help for commands, /quit to exit.")
 	fmt.Fprintln(os.Stderr)
 
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
+		osc.ReportStatus(oscStatusReport{State: oscStateIdle, Title: session})
 		fmt.Fprint(os.Stderr, ">>> ")
 		if !scanner.Scan() {
 			break
@@ -161,6 +206,8 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 			b := make([]byte, 8)
 			_, _ = rand.Read(b)
 			session = "chat-" + hex.EncodeToString(b)
+			osc.ClearStatus("")
+			reportResume()
 			fmt.Fprintf(os.Stderr, "New session: %s\n\n", session)
 			continue
 		case "/help":
@@ -192,7 +239,13 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 			Provider:  provider,
 		}
 
-		code := streamChat(ctx, c, req, verbosity, stderrTTY, stdoutTTY)
+		osc.ClearStatus("task")
+		osc.ReportStatus(oscStatusReport{
+			State: oscStateWorking,
+			Title: session,
+			Msg:   "Running chat turn",
+		})
+		code := streamChatWithOSC(ctx, c, osc, req, verbosity, stderrTTY, stdoutTTY)
 		cancel()
 
 		if code == 2 {
@@ -205,6 +258,13 @@ func runREPL(c *client.Client, session, agent, model, provider string, verbosity
 
 func streamChat(
 	ctx context.Context, c *client.Client, req client.ChatRequest,
+	verbosity int, stderrTTY, stdoutTTY bool, //nolint:unparam
+) int {
+	return streamChatWithOSC(ctx, c, nil, req, verbosity, stderrTTY, stdoutTTY)
+}
+
+func streamChatWithOSC(
+	ctx context.Context, c *client.Client, osc *terminalOSC, req client.ChatRequest,
 	verbosity int, stderrTTY, stdoutTTY bool,
 ) int {
 	reader, resp, err := c.StreamChat(ctx, req)
@@ -215,6 +275,7 @@ func streamChat(
 	defer resp.Body.Close() //nolint:errcheck
 
 	t := newTracker(os.Stderr, verbosity, stderrTTY)
+	t.osc = osc
 	t.startSpinner()
 	defer t.stop()
 

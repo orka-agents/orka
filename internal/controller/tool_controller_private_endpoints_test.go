@@ -10,14 +10,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	workerexecutor "github.com/orka-agents/orka/internal/worker"
 )
 
 func TestValidateToolHTTPURLPrivateConnectorEndpoints(t *testing.T) {
@@ -134,5 +140,112 @@ func TestValidateToolPrivateAllowanceCoversAgentIdentityButNotDirect(t *testing.
 	r.AllowPrivateConnectorEndpoints = false
 	if err := r.validateTool(context.Background(), tool("as-agent")); err == nil || !strings.Contains(err.Error(), "private/loopback") {
 		t.Fatalf("without the allowance an agentIdentity Tool is refused a private endpoint: %v", err)
+	}
+}
+
+func TestValidateToolPrivateAllowanceCoversPlainHTTPTools(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	r := &ToolReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build()}
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: "echo", Namespace: "tenant"},
+		Spec: corev1alpha1.ToolSpec{Description: "echo", HTTP: &corev1alpha1.HTTPExecution{
+			URL: "http://10.96.0.10:8080/echo",
+		}},
+	}
+	if err := r.validateTool(context.Background(), tool); err == nil || !strings.Contains(err.Error(), "private/loopback") {
+		t.Fatalf("without the allowance a plain HTTP Tool is refused a private endpoint: %v", err)
+	}
+	r.AllowPrivateConnectorEndpoints = true
+	if err := r.validateTool(context.Background(), tool); err != nil {
+		t.Fatalf("a plain HTTP Tool may use a private endpoint under the allowance: %v", err)
+	}
+	tool.Spec.HTTP.URL = "http://169.254.169.254/latest"
+	if err := r.validateTool(context.Background(), tool); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Fatalf("infrastructure addresses stay refused under the allowance: %v", err)
+	}
+}
+
+func TestToolHealthCheckClientRefusesNonPublicDestinations(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(server.Close)
+
+	resp, err := (&ToolReconciler{}).getHTTPClient().Head(server.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the health check reached a loopback endpoint")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("server received %d requests, want 0", hits.Load())
+	}
+	resp, err = (&ToolReconciler{AllowPrivateConnectorEndpoints: true}).getHTTPClient().Head(server.URL)
+	if err != nil {
+		t.Fatalf("health check under the allowance: %v", err)
+	}
+	_ = resp.Body.Close()
+	resp, err = (&ToolReconciler{AllowPrivateConnectorEndpoints: true}).getHTTPClient().Head("http://169.254.169.254/latest")
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the health check reached a metadata address under the allowance")
+	}
+	if !strings.Contains(err.Error(), "infrastructure") {
+		t.Fatalf("health check error = %v, want an infrastructure refusal", err)
+	}
+}
+
+func TestToolReconcileMarksRejectedDestinationInvalid(t *testing.T) {
+	scheme := newToolScheme()
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: "echo", Namespace: "tenant", Generation: 4},
+		Spec: corev1alpha1.ToolSpec{Description: "echo", HTTP: &corev1alpha1.HTTPExecution{
+			URL: "http://127.0.0.1:8080/echo",
+		}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tool).WithStatusSubresource(&corev1alpha1.Tool{}).Build()
+	r := &ToolReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "echo", Namespace: "tenant"}}); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	got := &corev1alpha1.Tool{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "echo", Namespace: "tenant"}, got); err != nil {
+		t.Fatal(err)
+	}
+	condition := meta.FindStatusCondition(got.Status.Conditions, corev1alpha1.ToolConditionAvailable)
+	if condition == nil || condition.Reason != corev1alpha1.ToolReasonInvalidConfiguration || condition.ObservedGeneration != got.Generation {
+		t.Fatalf("Available condition = %+v, want %s at the current generation", condition, corev1alpha1.ToolReasonInvalidConfiguration)
+	}
+	if !errors.Is(workerexecutor.CheckToolReady(got), workerexecutor.ErrToolNotReady) {
+		t.Fatal("a Tool with a rejected destination must not be ready")
+	}
+}
+
+func TestSubstrateMCPToolValidationFailureWithoutActorIsInvalid(t *testing.T) {
+	scheme := newToolScheme()
+	tool := &corev1alpha1.Tool{
+		ObjectMeta: metav1.ObjectMeta{Name: "actor-tool", Namespace: "tenant", Generation: 2},
+		Spec: corev1alpha1.ToolSpec{Description: "actor", MCP: &corev1alpha1.MCPToolServer{
+			SubstrateActor: &corev1alpha1.SubstrateMCPActor{TemplateRef: corev1alpha1.WorkspaceTemplateReference{Name: "mcp"}},
+		}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tool).WithStatusSubresource(&corev1alpha1.Tool{}).Build()
+	r := &ToolReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "actor-tool", Namespace: "tenant"}}); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	got := &corev1alpha1.Tool{}
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: "actor-tool", Namespace: "tenant"}, got); err != nil {
+		t.Fatal(err)
+	}
+	condition := meta.FindStatusCondition(got.Status.Conditions, corev1alpha1.ToolConditionAvailable)
+	if condition == nil || condition.Reason != corev1alpha1.ToolReasonInvalidConfiguration || condition.ObservedGeneration != got.Generation {
+		t.Fatalf("Available condition = %+v, want %s at the current generation", condition, corev1alpha1.ToolReasonInvalidConfiguration)
+	}
+	if !errors.Is(workerexecutor.CheckToolReady(got), workerexecutor.ErrToolNotReady) {
+		t.Fatal("an invalid Substrate MCP Tool must not be ready")
 	}
 }

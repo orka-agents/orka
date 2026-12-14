@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreateBranchClaimRecoversLostCreateAcknowledgement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	kubeStore.client = &persistBranchClaimThenErrorClient{Client: kubeClient}
@@ -48,6 +49,7 @@ func (c *persistBranchClaimThenErrorClient) Create(ctx context.Context, object c
 }
 
 func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	claim, err := kubeStore.CreateBranchClaim(ctx, &controlstore.BranchClaim{
@@ -95,6 +97,7 @@ func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
 }
 
 func TestReclaimBranchClaimReclaimsSessionAndPreservesBlockedClaims(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	sessionClaim, err := kubeStore.CreateBranchClaim(ctx, &controlstore.BranchClaim{

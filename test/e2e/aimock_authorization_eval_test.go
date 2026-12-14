@@ -747,6 +747,7 @@ func (a *aimockAuthorityEval) patchArgs(args []string) {
 		namespace,
 		"--timeout="+controllerRolloutTimeout(a.deployment).String()))
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	waitControllerWriteFencesOpen()
 }
 
 func (a *aimockAuthorityEval) connectAPI() {
@@ -1022,6 +1023,7 @@ func setupAuthorizationExternal(a *aimockAuthorityEval) *authorizationExternalEv
 				"parameters": map[string]any{"type": "object", "properties": map[string]any{}},
 				"http":       map[string]any{"url": a.issuerURL + path, "method": "GET"}},
 		})).To(Succeed())
+		waitForToolValidated(name)
 	}
 	epoch, err := currentControllerEpoch()
 	authorizationExpectNoError(err, "read fixture controller epoch failed")
@@ -1064,7 +1066,7 @@ func setupAuthorizationExternal(a *aimockAuthorityEval) *authorizationExternalEv
 	Eventually(func(g Gomega) {
 		var registered corev1alpha1.AgentRuntime
 		authorizationGetJSON(&registered, "get", "agentruntime", runtimeName, "-n", namespace, "-o", "json")
-		g.Expect(registered.Status.Ready).To(BeTrue())
+		g.Expect(registered.Status.Ready).To(BeTrue(), "%+v", registered.Status.Conditions)
 		g.Expect(registered.Status.ObservedGeneration).To(Equal(registered.Generation))
 	}, 3*time.Minute, time.Second).Should(Succeed())
 	observer, cancel, pf, err := startHTTPPortForwardAndWait(namespace, runtimeName, 18129, 8080, harnessv2.HealthPath)

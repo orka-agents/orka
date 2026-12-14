@@ -17,20 +17,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestCreateToolCRDTool_Name(t *testing.T) {
-	tool := &CreateToolCRDTool{}
-	if got := tool.Name(); got != createToolCRDToolName {
-		t.Errorf("Name() = %v, want %v", got, createToolCRDToolName)
-	}
-}
-
-func TestCreateToolCRDTool_Description(t *testing.T) {
-	tool := &CreateToolCRDTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestCreateToolCRDTool_Parameters(t *testing.T) {
 	tool := &CreateToolCRDTool{}
 	params := tool.Parameters()

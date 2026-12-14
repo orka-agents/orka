@@ -11,6 +11,7 @@ import (
 )
 
 func TestMapOmittedToolOutputUsesOnlyPublishedCopies(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, title, output, summary string
 		maskLater                    bool
@@ -78,6 +79,7 @@ func TestMapOmittedToolOutputUsesOnlyPublishedCopies(t *testing.T) {
 }
 
 func TestMapToolMultipleBlocksOmittedKeepsPublishedOutputHistory(t *testing.T) {
+	t.Parallel()
 	output := "pwd"
 	event := testUpdateEvent(1, time.Now().UTC(), harnessv2.UpdateEvent{
 		Kind: harnessv2.UpdateToolCallUpdate, ToolCall: &harnessv2.ToolCallUpdate{

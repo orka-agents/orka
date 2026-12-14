@@ -182,6 +182,7 @@ func reconcileWorkspaceDemand(t *testing.T, r *WorkspaceRuntimePoolReconciler, k
 }
 
 func TestWorkspaceRuntimePoolReconcilerHoldsSpeculativeStartUntilDeadline(t *testing.T) {
+	t.Parallel()
 	deadline := time.Now().Add(time.Minute)
 	f := speculativeExternalPoolFixture(t, deadline)
 	key := client.ObjectKeyFromObject(f.workspace)
@@ -210,6 +211,7 @@ func TestWorkspaceRuntimePoolReconcilerHoldsSpeculativeStartUntilDeadline(t *tes
 }
 
 func TestWorkspaceRuntimePoolReconcilerConfirmsStaleCacheBeforeScalingDown(t *testing.T) {
+	t.Parallel()
 	f := speculativeExternalPoolFixture(t, time.Now().Add(time.Minute))
 	key := client.ObjectKeyFromObject(f.workspace)
 	stale := interceptor.NewClient(f.r.Client.(client.WithWatch), interceptor.Funcs{
@@ -248,6 +250,7 @@ func (f *externalRuntimePoolFixture) patchWorkspaceAnnotations(t *testing.T, mut
 }
 
 func TestSpeculativeRuntimeIsAttestedAndRetiresWhenUnclaimed(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		end        func(*testing.T, *externalRuntimePoolFixture) func() time.Time

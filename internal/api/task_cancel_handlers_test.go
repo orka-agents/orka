@@ -73,6 +73,7 @@ func cancelAnnotation(t *testing.T, h *Handlers, name string) (string, bool) {
 }
 
 func TestCancelTaskRecordsTheCallerAndReasonOnce(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t, cancelTestTask("running", corev1alpha1.TaskPhaseRunning, ""))
 	resp, body := postCancel(t, app, "/tasks/running/cancel", `{"reason":"wrong\nrepository","requestedBy":"mallory"}`)
 	if resp.StatusCode != http.StatusOK || body["requested"] != true {
@@ -91,6 +92,7 @@ func TestCancelTaskRecordsTheCallerAndReasonOnce(t *testing.T) {
 }
 
 func TestCancelTaskRefusesFinishedAndMissingTasks(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t,
 		cancelTestTask("done", corev1alpha1.TaskPhaseSucceeded, ""),
 		cancelTestTask("cancelled", corev1alpha1.TaskPhaseCancelled, ""),
@@ -135,6 +137,7 @@ func TestCancelTaskRefusesFinishedAndMissingTasks(t *testing.T) {
 }
 
 func TestCancelSessionCancelsOnlyItsRunningTurn(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t,
 		cancelTestTask("turn", corev1alpha1.TaskPhaseRunning, "chat"),
 		cancelTestTask("earlier-turn", corev1alpha1.TaskPhaseSucceeded, "chat"),
@@ -169,6 +172,7 @@ func TestCancelSessionCancelsOnlyItsRunningTurn(t *testing.T) {
 }
 
 func TestCancelSessionHidesGatewayOwnedSessions(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t, cancelTestTask("gateway-turn", corev1alpha1.TaskPhaseRunning, "gateway-chat"))
 	if err := h.sessionStore.CreateSession(context.Background(), &store.SessionRecord{
 		Namespace: "default", Name: "gateway-chat", SessionType: store.SessionTypeGateway,
@@ -184,6 +188,7 @@ func TestCancelSessionHidesGatewayOwnedSessions(t *testing.T) {
 }
 
 func TestCancelSessionCancelsAChatCreatedTurn(t *testing.T) {
+	t.Parallel()
 	chatTurn := cancelTestTask("chat-turn", corev1alpha1.TaskPhaseRunning, "")
 	chatTurn.Labels = map[string]string{labels.LabelChatSession: "conversation"}
 	withContinuity := cancelTestTask("chat-turn-with-continuity", corev1alpha1.TaskPhaseRunning, "continuity")
@@ -219,6 +224,7 @@ func TestCancelSessionCancelsAChatCreatedTurn(t *testing.T) {
 }
 
 func TestCancelSessionSkipsTurnsOfAnEarlierIncarnation(t *testing.T) {
+	t.Parallel()
 	current := cancelTestTask("current-turn", corev1alpha1.TaskPhaseRunning, "")
 	earlier := cancelTestTask("earlier-turn", corev1alpha1.TaskPhaseRunning, "")
 	h, app := setupCancelTest(t, current, earlier)
@@ -268,6 +274,7 @@ func (s creationFailingSessionStore) GetSessionCreatedAt(context.Context, string
 }
 
 func TestCancelSessionRefusesWithoutTheChatIncarnation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		err    error
 		status int
@@ -296,6 +303,7 @@ func TestCancelSessionRefusesWithoutTheChatIncarnation(t *testing.T) {
 }
 
 func TestCancelSessionStopsAnInFlightChatRequest(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t)
 	if err := h.sessionStore.CreateSession(context.Background(), &store.SessionRecord{Namespace: "default", Name: "conversation", SessionType: store.SessionTypeChat}); err != nil {
 		t.Fatal(err)
@@ -333,6 +341,7 @@ func TestCancelSessionStopsAnInFlightChatRequest(t *testing.T) {
 }
 
 func TestCancelSessionKeepsASessionItsFirstTurnCreated(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t)
 	committer, ok := h.sessionStore.(store.SessionTurnCommitter)
 	if !ok {
@@ -374,6 +383,7 @@ func (c blockingTurnCommitter) ReleaseChatTurn(ctx context.Context, namespace, n
 }
 
 func TestCancelSessionReportsASessionItsEndingTurnDiscarded(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t)
 	committer, ok := h.sessionStore.(store.SessionTurnCommitter)
 	if !ok {
@@ -440,6 +450,7 @@ func (c staleCacheClient) Patch(ctx context.Context, obj client.Object, patch cl
 }
 
 func TestCancelSessionCancelsTheStoppedChatTurnsTaskBeforeTheNextMessage(t *testing.T) {
+	t.Parallel()
 	created := cancelTestTask("just-created", corev1alpha1.TaskPhasePending, "")
 	created.Labels = map[string]string{labels.LabelChatSession: "conversation"}
 	h, app := setupCancelTest(t, created)
@@ -485,6 +496,7 @@ func TestCancelSessionCancelsTheStoppedChatTurnsTaskBeforeTheNextMessage(t *test
 }
 
 func TestStopActiveChatFencesAnIdleSession(t *testing.T) {
+	t.Parallel()
 	chat := &ChatHandler{}
 	running, release, err := chat.stopActiveChat(context.Background(), "default", "conversation")
 	if err != nil || running {
@@ -502,6 +514,7 @@ func TestStopActiveChatFencesAnIdleSession(t *testing.T) {
 }
 
 func TestOverlappingIdleCancelsReportNoRunningTurn(t *testing.T) {
+	t.Parallel()
 	chat := &ChatHandler{}
 	running, releaseFirst, err := chat.stopActiveChat(context.Background(), "default", "conversation")
 	if err != nil || running {
@@ -555,6 +568,7 @@ func (r phantomListReader) List(ctx context.Context, list client.ObjectList, opt
 }
 
 func TestCancelSessionSkipsTasksDeletedOrReplacedSinceTheList(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t, cancelTestTask("still-running", corev1alpha1.TaskPhaseRunning, "chat"))
 	if err := h.sessionStore.CreateSession(context.Background(), &store.SessionRecord{Namespace: "default", Name: "chat", SessionType: "task"}); err != nil {
 		t.Fatal(err)
@@ -597,6 +611,7 @@ func cancelAnnotationIn(t *testing.T, h *Handlers, namespace, name string) (stri
 }
 
 func TestCancelSessionMatchesChatTasksByTheChatsNamespace(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t,
 		chatTask("default", "same-namespace", "default"),
 		chatTask("default", "legacy-same-namespace", ""),
@@ -628,6 +643,7 @@ func TestCancelSessionMatchesChatTasksByTheChatsNamespace(t *testing.T) {
 }
 
 func TestCancelSessionStaysInTheWatchNamespace(t *testing.T) {
+	t.Parallel()
 	h, app := setupCancelTest(t,
 		chatTask("default", "same-namespace", "default"),
 		chatTask("elsewhere", "created-elsewhere", "default"),
@@ -645,6 +661,7 @@ func TestCancelSessionStaysInTheWatchNamespace(t *testing.T) {
 }
 
 func TestCancelSessionAuthorizesChatTasksInOtherNamespaces(t *testing.T) {
+	t.Parallel()
 	for _, allow := range []bool{false, true} {
 		h, app := setupTestHandlersWithObjects(
 			chatTask("default", "same-namespace", "default"),
@@ -687,6 +704,7 @@ func TestCancelSessionAuthorizesChatTasksInOtherNamespaces(t *testing.T) {
 }
 
 func TestCancelSessionChecksEveryTaskAgainstAContextTokenFirst(t *testing.T) {
+	t.Parallel()
 	agentTask := chatTask("default", "agent-turn", "default")
 	aiTask := chatTask("default", "ai-turn", "default")
 	aiTask.Spec.Type = corev1alpha1.TaskTypeAI
@@ -718,6 +736,7 @@ func TestCancelSessionChecksEveryTaskAgainstAContextTokenFirst(t *testing.T) {
 }
 
 func TestRefusedSessionCancelLeavesTheActiveChatRunning(t *testing.T) {
+	t.Parallel()
 	aiTask := chatTask("default", "ai-turn", "default")
 	aiTask.Spec.Type = corev1alpha1.TaskTypeAI
 	h, app := setupTestHandlersWithObjects(aiTask)
@@ -763,6 +782,7 @@ func newCronTemplate(name string, phase corev1alpha1.TaskPhase) *corev1alpha1.Ta
 }
 
 func TestCancelMessageStaysWithinTheStatusLimit(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", 400)
 	message := cancelMessage(&UserInfo{Username: long}, strings.Repeat("r", 500))
 	if len(message) > cancelMessageLimit || !utf8.ValidString(message) || !strings.HasPrefix(message, "cancelled by ") {

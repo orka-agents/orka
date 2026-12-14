@@ -18,6 +18,7 @@ import (
 )
 
 func TestOpenLockedStoreMigrationLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, revision, interruption string
 		backups                      int
@@ -71,6 +72,7 @@ func TestOpenLockedStoreMigrationLifecycle(t *testing.T) {
 }
 
 func TestOpenLockedStoreRefusesUnsupportedIntermediateAndUnknownSchemas(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, revision, change string
 		unlocked               bool
@@ -118,6 +120,7 @@ func TestOpenLockedStoreRefusesUnsupportedIntermediateAndUnknownSchemas(t *testi
 }
 
 func TestOpenLockedStoreRefusesHarnessV1Records(t *testing.T) {
+	t.Parallel()
 	for table, insert := range map[string]string{
 		"harness_v1_attempts": `INSERT INTO harness_v1_attempts(id,namespace,task_uid,attempt,binding_digest,snapshot_digest,
 			request_digest,turn_id,state,retry_class,version,created_at,updated_at)
@@ -148,6 +151,7 @@ func TestOpenLockedStoreRefusesHarnessV1Records(t *testing.T) {
 }
 
 func TestOpenLockedStoreKeepsHarnessV2LineagesAcrossV1TableRemoval(t *testing.T) {
+	t.Parallel()
 	path, db := historicalSchemaDB(t, "abd2c040")
 	_, err := db.Exec(`INSERT INTO session_lineages(namespace,session_name,namespace_uid,session_uid,contract_version,
 		lineage_generation,runtime_identity,version,created_at,updated_at)
@@ -163,6 +167,7 @@ func TestOpenLockedStoreKeepsHarnessV2LineagesAcrossV1TableRemoval(t *testing.T)
 }
 
 func TestOpenLockedStoreCurrentDoesNotBackUp(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "store.db")
 	for range 2 {
 		s, err := OpenLockedStore(path)
@@ -173,6 +178,7 @@ func TestOpenLockedStoreCurrentDoesNotBackUp(t *testing.T) {
 }
 
 func TestNewestHistoricalMigrationReproducesCurrentSchema(t *testing.T) {
+	t.Parallel()
 	_, db := historicalSchemaDB(t, "abd2c040")
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
@@ -184,6 +190,7 @@ func TestNewestHistoricalMigrationReproducesCurrentSchema(t *testing.T) {
 }
 
 func TestSQLiteMigrationRefusesChangedSourceAfterBackup(t *testing.T) {
+	t.Parallel()
 	path, db := historicalSchemaDB(t, "0e567418")
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
@@ -201,6 +208,7 @@ func TestSQLiteMigrationRefusesChangedSourceAfterBackup(t *testing.T) {
 }
 
 func TestSQLiteMigrationBackupFailures(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"creation", "verification"} {
 		t.Run(failure, func(t *testing.T) {
 			path, db := historicalSchemaDB(t, "0e567418")
@@ -262,6 +270,7 @@ func interruptMigration(t *testing.T, db *sql.DB, path, mode string) {
 }
 
 func TestSQLiteMigrationCrashProcess(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("ORKA_TEST_SQLITE_MIGRATION_CRASH_PATH")
 	if path == "" {
 		t.Skip("subprocess invoked by the crash lifecycle case")
@@ -393,6 +402,7 @@ func readVersion1StoreState(t *testing.T, db *sql.DB, path string) version1Store
 }
 
 func TestSchemaVersion1StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version1StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion1StoreDB(t, state.origin, state.complete)
@@ -448,6 +458,7 @@ func TestSchemaVersion1StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion1UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion1StoreDB(t, datasetOriginNew, true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -475,6 +486,7 @@ func TestSchemaVersion1UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion1StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168)
 	require.NoError(t, err)
@@ -566,6 +578,7 @@ func readVersion2Installation(t *testing.T, db *sql.DB) string {
 }
 
 func TestSchemaVersion2StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version2StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion2StoreDB(t, state.origin, state.complete, state.installation)
@@ -663,6 +676,7 @@ func TestSchemaVersion2StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion2UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion2StoreDB(t, datasetOriginNew, true, "installation-a")
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -698,6 +712,7 @@ func TestSchemaVersion2UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion2StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169)
 	require.NoError(t, err)
@@ -770,6 +785,7 @@ func schemaVersion3StateStoreDB(t *testing.T, origin string, complete bool, inst
 }
 
 func TestSchemaVersion3StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion3StateStoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -825,6 +841,7 @@ func TestSchemaVersion3StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion3UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion3StateStoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -864,6 +881,7 @@ func TestSchemaVersion3UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion3StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170)
 	require.NoError(t, err)
@@ -915,6 +933,7 @@ func schemaVersion4StoreDB(t *testing.T, origin string, complete bool, installat
 }
 
 func TestSchemaVersion4StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion4StoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -970,6 +989,7 @@ func TestSchemaVersion4StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion4UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion4StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -1009,6 +1029,7 @@ func TestSchemaVersion4UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion4StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171)
 	require.NoError(t, err)
@@ -1060,6 +1081,7 @@ func schemaVersion7StoreDB(t *testing.T, origin string, complete bool, installat
 }
 
 func TestAHPSchemaVersion7StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion7StoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -1115,6 +1137,7 @@ func TestAHPSchemaVersion7StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestAHPSchemaVersion7UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion7StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -1154,6 +1177,7 @@ func TestAHPSchemaVersion7UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestAHPSchemaVersion7StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173 + migration173To174)
 	require.NoError(t, err)
@@ -1205,6 +1229,7 @@ func schemaVersion8StoreDB(t *testing.T, origin string, complete bool, installat
 }
 
 func TestSignInSchemaVersion8StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion8StoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -1259,6 +1284,7 @@ func TestSignInSchemaVersion8StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSignInSchemaVersion8UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion8StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -1298,6 +1324,7 @@ func TestSignInSchemaVersion8UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSignInSchemaVersion8StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173 + migration173To174 + migration174To175)
 	require.NoError(t, err)
@@ -1369,6 +1396,7 @@ func schemaVersion9StoreDB(t *testing.T, origin string, complete bool, installat
 }
 
 func TestSchemaVersion9StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version9StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion9StoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -1429,6 +1457,7 @@ func TestSchemaVersion9StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion9UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion9StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -1469,6 +1498,7 @@ func TestSchemaVersion9UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion9StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 +
 		migration171To172 + migration172To173 + migration173To174 + migration174To175 + migration175To176)

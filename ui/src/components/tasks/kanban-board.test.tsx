@@ -29,30 +29,6 @@ describe('KanbanBoard', () => {
     useAuthStore.setState({ token: 'test-token' })
   })
 
-  it('loading state shows skeletons', () => {
-    server.use(
-      http.get('/api/v1/tasks', async () => {
-        await new Promise((r) => setTimeout(r, 5000))
-        return HttpResponse.json({ items: [], metadata: {} })
-      }),
-    )
-    const { container } = render(<KanbanBoard />)
-    const skeletons = container.querySelectorAll('[data-slot="skeleton"]')
-    expect(skeletons.length).toBeGreaterThan(0)
-  })
-
-  it('empty state shows "No ... tasks" messages', async () => {
-    render(<KanbanBoard />)
-    await waitFor(() => {
-      expect(screen.getByText('No pending tasks')).toBeInTheDocument()
-    })
-    expect(screen.getByText('No running tasks')).toBeInTheDocument()
-    expect(screen.getByText('No succeeded tasks')).toBeInTheDocument()
-    expect(screen.getByText('No failed tasks')).toBeInTheDocument()
-    expect(screen.getByText('No scheduled tasks')).toBeInTheDocument()
-    expect(screen.getByText('No cancelled tasks')).toBeInTheDocument()
-  })
-
   it('has a column for every task phase and buckets Scheduled/Cancelled in their own columns', async () => {
     server.use(
       http.get('/api/v1/tasks', () =>

@@ -24,6 +24,7 @@ import (
 )
 
 func TestRegisterACPMCPBrokerValidatesDependenciesAndInstallsRoute(t *testing.T) {
+	t.Parallel()
 	app := fiber.New()
 	if err := RegisterACPMCPBroker(app, &controller.ACPMCPBroker{}); err == nil {
 		t.Fatal("invalid broker registration unexpectedly succeeded")
@@ -116,6 +117,7 @@ func (brokerProbeTool) Execute(context.Context, json.RawMessage) (string, error)
 }
 
 func TestACPMCPBrokerRouteRunsOnHandlerOwnedContext(t *testing.T) {
+	t.Parallel()
 	for _, serverShutdown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("serverShutdown=%t", serverShutdown), func(t *testing.T) {
 			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid"}}

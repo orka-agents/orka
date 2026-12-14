@@ -24,6 +24,7 @@ import (
 
 //nolint:gocyclo // Exercise pause, edited inventory, and unpause through the public reconciler.
 func TestRepositoryMonitorPauseRediscoverEditsBeforeReplayingResults(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{repositoryMonitorIssueActionPlan, repositoryMonitorIssueActionImplementation} {
 		for _, edit := range []string{"text", "labels", "run_limit"} {
 			for _, projection := range []string{"", "job", "action", "command"} {
@@ -293,6 +294,7 @@ func (s supersededPauseSettlementErrorStore) UpdateCommandEvent(ctx context.Cont
 }
 
 func TestRepositoryMonitorPauseSupersessionPreservesTerminalStates(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionStatusFailed, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorWorkActionStatusCancelled, repositoryMonitorIssueSkipStoppedByCommand} {
 		t.Run(state, func(t *testing.T) {
 			db := setupControllerSQLiteStore(t)

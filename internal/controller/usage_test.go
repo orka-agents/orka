@@ -19,6 +19,7 @@ import (
 )
 
 func TestUsageDeletedTaskStopsPinningRetention(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning} {
 		t.Run(string(phase), func(t *testing.T) {
 			backend := setupControllerSQLiteStore(t)
@@ -69,6 +70,7 @@ func TestUsageDeletedTaskStopsPinningRetention(t *testing.T) {
 }
 
 func TestUsageDeletionPreservesRecordedOutcome(t *testing.T) {
+	t.Parallel()
 	completed := metav1.NewTime(time.Now().Add(-time.Hour))
 	deleted := metav1.Now()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &deleted},
@@ -80,6 +82,7 @@ func TestUsageDeletionPreservesRecordedOutcome(t *testing.T) {
 }
 
 func TestUsageDelayedFinalizingSnapshotPreservesCompletedWork(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour).Truncate(time.Second)
 	workID := store.UsageWorkID("default", "monitor", "org/repo", "issue", 1)
@@ -119,6 +122,7 @@ func TestUsageDelayedFinalizingSnapshotPreservesCompletedWork(t *testing.T) {
 }
 
 func TestUsageRetryPreservesPendingInterval(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "retry", Namespace: "default", UID: "retry-uid", CreationTimestamp: metav1.NewTime(start)},
@@ -163,6 +167,7 @@ func TestUsageRetryPreservesPendingInterval(t *testing.T) {
 }
 
 func TestUsageRetainsTheRequesterButReportsOmitIt(t *testing.T) {
+	t.Parallel()
 	backend := setupControllerSQLiteStore(t)
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "ahp-t1", Namespace: "default", UID: "task-uid", CreationTimestamp: metav1.NewTime(start),
@@ -195,6 +200,7 @@ func TestUsageRetainsTheRequesterButReportsOmitIt(t *testing.T) {
 }
 
 func TestUsageRetainsTheRequesterOfAHPTasksOnly(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: "alice"}
 	alice := &store.UsageRequester{Issuer: "https://issuer.example", Subject: "alice"}
 	for name, test := range map[string]struct {

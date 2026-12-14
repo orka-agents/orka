@@ -135,6 +135,7 @@ func (h *agentHostAPI) host(name string) (*corev1alpha1.AgentHost, bool) {
 }
 
 func TestOwnAgentHostIsTheCallersOnly(t *testing.T) {
+	t.Parallel()
 	stray := linkedHost("gh-stray", "alice")
 	stray.Spec.GitHubTokenFrom.ConnectionRef.Name = "github-someone-else"
 	aliceHost, bobHost := linkedHost("gh-alice", "alice"), linkedHost("gh-bob", "bob")
@@ -180,6 +181,7 @@ func TestOwnAgentHostIsTheCallersOnly(t *testing.T) {
 }
 
 func TestOwnAgentHostNeedsAVerifiedPerson(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostAPI(t, linkedHost("gh-alice", "alice"))
 	h.identity = &UserInfo{AuthType: AuthTypeTokenReview, Username: "system:serviceaccount:team:robot", Namespace: agentHostTestNamespace}
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
@@ -193,6 +195,7 @@ func TestOwnAgentHostNeedsAVerifiedPerson(t *testing.T) {
 }
 
 func TestWakeOwnAgentHost(t *testing.T) {
+	t.Parallel()
 	idle := linkedHost("gh-alice", "alice")
 	asleep := metav1.NewTime(time.Now().UTC().Truncate(time.Second))
 	idle.Status.IdleSuspendedAt = &asleep
@@ -215,6 +218,7 @@ func TestWakeOwnAgentHost(t *testing.T) {
 }
 
 func TestOwnAgentHostWritesAreFencedToTheHostThatWasChecked(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {
 		t.Run(method, func(t *testing.T) {
 			idle := linkedHost("gh-alice", "alice")
@@ -278,6 +282,7 @@ func readyHostConnection(host *corev1alpha1.AgentHost, uid string, grant int64) 
 }
 
 func TestOwnAgentHostRequiresCurrentConnectionGrant(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		uid      string
@@ -323,6 +328,7 @@ func TestOwnAgentHostRequiresCurrentConnectionGrant(t *testing.T) {
 }
 
 func TestOwnAgentHostReadsTheCurrentGrantWithoutTheInformerCache(t *testing.T) {
+	t.Parallel()
 	host := linkedHost("gh-alice", "alice")
 	host.Status.ObservedConnectionUID, host.Status.ObservedGrantSequence = "current-link", 1
 	h := newAgentHostAPI(t, host, readyHostConnection(host, "current-link", 1))
@@ -344,6 +350,7 @@ func TestOwnAgentHostReadsTheCurrentGrantWithoutTheInformerCache(t *testing.T) {
 }
 
 func TestOwnAgentHostReadFailureCannotAdvertiseReadiness(t *testing.T) {
+	t.Parallel()
 	host := linkedHost("gh-alice", "alice")
 	host.Status.ObservedConnectionUID, host.Status.ObservedGrantSequence = "current-link", 1
 	h := newAgentHostAPI(t, host, readyHostConnection(host, "current-link", 1))
@@ -359,6 +366,7 @@ func TestOwnAgentHostReadFailureCannotAdvertiseReadiness(t *testing.T) {
 }
 
 func TestOwnAgentHostOutlivesItsProvidersOptIn(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostAPI(t, linkedHost("gh-alice", "alice"))
 	provider := &corev1alpha1.ConnectorProvider{}
 	if err := h.client.Get(context.Background(), types.NamespacedName{Namespace: agentHostTestNamespace, Name: "github"}, provider); err != nil {
@@ -380,6 +388,7 @@ func TestOwnAgentHostOutlivesItsProvidersOptIn(t *testing.T) {
 }
 
 func TestOwnAgentHostOutlivesItsProvider(t *testing.T) {
+	t.Parallel()
 	retired := linkedHost("gh-alice-old", "alice")
 	retired.Spec.GitHubTokenFrom.ConnectionRef.Name = connectors.ConnectionName("github-retired", connectorTestIssuer, "alice")
 	h := newAgentHostAPI(t, retired)
@@ -400,6 +409,7 @@ func TestOwnAgentHostOutlivesItsProvider(t *testing.T) {
 }
 
 func TestOwnAgentHostOutlivesALongNamedProvider(t *testing.T) {
+	t.Parallel()
 	provider := "github-enterprise-cloud-agent-hosts-for-the-platform-team"
 	link := connectors.ConnectionName(provider, connectorTestIssuer, "alice")
 	if strings.HasPrefix(link, provider+"-") {
@@ -420,6 +430,7 @@ func TestOwnAgentHostOutlivesALongNamedProvider(t *testing.T) {
 }
 
 func TestOwnAgentHostOutlivesBackfilledProvider(t *testing.T) {
+	t.Parallel()
 	provider := &corev1alpha1.ConnectorProvider{ObjectMeta: metav1.ObjectMeta{
 		Name: "github-enterprise-cloud-agent-hosts-for-the-platform-team", Namespace: agentHostTestNamespace,
 	}}
@@ -463,6 +474,7 @@ func TestOwnAgentHostOutlivesBackfilledProvider(t *testing.T) {
 }
 
 func TestOwnAgentHostPrefersTheCurrentProvidersHost(t *testing.T) {
+	t.Parallel()
 	retired := linkedHost("gh-alice-old", "alice")
 	retired.Spec.GitHubTokenFrom.ConnectionRef.Name = connectors.ConnectionName("github-old", connectorTestIssuer, "alice")
 	h := newAgentHostAPI(t, retired, linkedHost("gh-alice", "alice"), &corev1alpha1.ConnectorProvider{

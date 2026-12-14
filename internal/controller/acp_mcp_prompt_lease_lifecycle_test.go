@@ -106,6 +106,7 @@ func startFiberMCPApproval(t *testing.T, f *mcpApprovalFixture) <-chan *httptest
 }
 
 func TestACPMCPApprovalLeaseEndsBeforePromptCleanup(t *testing.T) {
+	t.Parallel()
 	for _, end := range []string{"cancelled", "expired"} {
 		t.Run(end, func(t *testing.T) {
 			f, control, fence, registry := newKubernetesMCPApprovalLeaseFixture(t)
@@ -144,6 +145,7 @@ func TestACPMCPApprovalLeaseEndsBeforePromptCleanup(t *testing.T) {
 }
 
 func TestACPMCPApprovalHeldCallUsesRenewedLease(t *testing.T) {
+	t.Parallel()
 	f, _, _, registry := newKubernetesMCPApprovalLeaseFixture(t)
 	f.request.Authorization.ExpiresAt = time.Now().UTC().Add(time.Second)
 	f.request.Metadata.ExpiresAt = f.request.Authorization.ExpiresAt
@@ -172,6 +174,7 @@ func (e approvalLeaseValidationExecutor) ValidateACPMCPTool(ctx context.Context,
 }
 
 func TestACPMCPApprovalRechecksLeaseAfterFinalToolRead(t *testing.T) {
+	t.Parallel()
 	f, control, _, registry := newKubernetesMCPApprovalLeaseFixture(t)
 	leaseCtx, cancelLease := context.WithCancel(t.Context())
 	t.Cleanup(cancelLease)
@@ -255,6 +258,7 @@ func startApprovalLeaseRenewalLoop(t *testing.T, ctx context.Context, cancelRunt
 }
 
 func TestRenewPromptLeaseLoopUpdatesOnlyConfirmedApprovalAuthority(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		delay time.Duration
@@ -303,6 +307,7 @@ func TestRenewPromptLeaseLoopUpdatesOnlyConfirmedApprovalAuthority(t *testing.T)
 }
 
 func TestRenewPromptLeaseLoopDoesNotCancelCompletedStreamDuringRenewal(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		request := approvalLeaseCall(t)
 		request.Authorization.ExpiresAt = time.Now().UTC().Add(2 * time.Second)

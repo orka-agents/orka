@@ -94,6 +94,7 @@ func testContextTokenConfig(t *testing.T, provider *testOIDCProvider, headers st
 }
 
 func TestContextToken_TransactionTokenConformanceFixture(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	profile := testContextTokenConfig(t, provider, "").Profiles[0]
 	tokenString := issueTestContextToken(t, provider, nil, nil)
@@ -140,6 +141,7 @@ func TestContextToken_TransactionTokenConformanceFixture(t *testing.T) {
 }
 
 func TestContextToken_TransactionContextShape(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "")
 
@@ -173,6 +175,7 @@ func TestContextToken_TransactionContextShape(t *testing.T) {
 }
 
 func TestContextToken_TransactionTokenValidViaTxnTokenHeader(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, nil)
@@ -205,6 +208,7 @@ func TestContextToken_TransactionTokenValidViaTxnTokenHeader(t *testing.T) {
 }
 
 func TestContextToken_UserInfoNamespaceFromTransactionContext(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, map[string]any{
@@ -238,6 +242,7 @@ func TestContextToken_UserInfoNamespaceFromTransactionContext(t *testing.T) {
 }
 
 func TestContextToken_TransactionTokenValidViaAuthorizationBearerWhenConfigured(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "Txn-Token,Authorization:Bearer")
 	token := issueTestContextToken(t, provider, nil, nil)
@@ -263,6 +268,7 @@ func TestContextToken_TransactionTokenValidViaAuthorizationBearerWhenConfigured(
 }
 
 func TestContextToken_BearerIgnoredWhenNotConfigured(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "")
 	token := issueTestContextToken(t, provider, nil, nil)
@@ -290,6 +296,7 @@ func TestContextToken_BearerIgnoredWhenNotConfigured(t *testing.T) {
 }
 
 func TestContextToken_AuthorizationBearerPreservesOIDCFallback(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "Txn-Token,Authorization:Bearer")
 	token := provider.issueToken(t, testOIDCTokenOptions{Username: "oidc-user"})
@@ -316,6 +323,7 @@ func TestContextToken_AuthorizationBearerPreservesOIDCFallback(t *testing.T) {
 }
 
 func TestValidateContextToken_TransactionToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	profile := testContextTokenConfig(t, provider, "").Profiles[0]
 	token := issueTestContextToken(t, provider, nil, nil)
@@ -336,6 +344,7 @@ func TestValidateContextToken_TransactionToken(t *testing.T) {
 }
 
 func TestValidateContextToken_TransactionAuthorizationClaimCompatibility(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	profile := testContextTokenConfig(t, provider, "").Profiles[0]
 
@@ -395,6 +404,7 @@ func TestValidateContextToken_TransactionAuthorizationClaimCompatibility(t *test
 }
 
 func TestValidateContextToken_TransactionRejectsMalformedAuthorizationClaims(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	profile := testContextTokenConfig(t, provider, "").Profiles[0]
 
@@ -452,6 +462,7 @@ func TestValidateContextToken_TransactionRejectsMalformedAuthorizationClaims(t *
 }
 
 func TestValidateContextToken_TransactionTokenUsesDefaultJWKSURL(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg, err := NewContextTokenConfig(ContextTokenProfileTransactionToken, provider.server.URL, provider.aud, "", "")
 	if err != nil {
@@ -475,6 +486,7 @@ func TestValidateContextToken_TransactionTokenUsesDefaultJWKSURL(t *testing.T) {
 }
 
 func TestValidateContextToken_TransactionTokenFailures(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	profile := testContextTokenConfig(t, provider, "").Profiles[0]
 	now := time.Now()
@@ -517,6 +529,7 @@ func TestValidateContextToken_TransactionTokenFailures(t *testing.T) {
 }
 
 func TestAllowedCORSHeadersIncludesContextTokenHeaders(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := testContextTokenConfig(t, provider, "Txn-Token,X-Txn-Token,Authorization:Bearer")
 	headers := allowedCORSHeaders(cfg)
@@ -529,6 +542,7 @@ func TestAllowedCORSHeadersIncludesContextTokenHeaders(t *testing.T) {
 }
 
 func TestAllowedCORSHeadersOmitsContextTokenHeadersWhenDisabled(t *testing.T) {
+	t.Parallel()
 	headers := allowedCORSHeaders(ContextTokenConfig{})
 	if slices.Contains(headers, TransactionTokenHeaderName) {
 		t.Fatalf("allowedCORSHeaders() = %#v, did not want %q when context-token auth is disabled", headers, TransactionTokenHeaderName)
@@ -541,6 +555,7 @@ func TestAllowedCORSHeadersOmitsContextTokenHeadersWhenDisabled(t *testing.T) {
 }
 
 func TestNewContextTokenConfigRejectsLegacyProviderProfile(t *testing.T) {
+	t.Parallel()
 	_, err := NewContextTokenConfig("kont"+"xt", "https://issuer.example.test", "orka", "https://issuer.example.test/jwks", "")
 	if err == nil || !strings.Contains(err.Error(), "unsupported context-token profile") {
 		t.Fatalf("NewContextTokenConfig() error = %v, want unsupported profile", err)

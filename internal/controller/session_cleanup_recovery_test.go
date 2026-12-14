@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionCleanupRecoveryManagerResumesWithCurrentFence(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fence := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 7, HolderID: "controller-a"}

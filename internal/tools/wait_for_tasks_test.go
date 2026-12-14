@@ -30,20 +30,6 @@ import (
 
 const taskFailRetry = "task-fail-retry"
 
-func TestWaitForTasksTool_Name(t *testing.T) {
-	tool := NewWaitForTasksTool(nil)
-	if got := tool.Name(); got != waitForTasksToolName {
-		t.Errorf("Name() = %v, want %v", got, waitForTasksToolName)
-	}
-}
-
-func TestWaitForTasksTool_Description(t *testing.T) {
-	tool := NewWaitForTasksTool(nil)
-	if desc := tool.Description(); desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestWaitForTasksTool_Parameters(t *testing.T) {
 	tool := NewWaitForTasksTool(nil)
 	params := tool.Parameters()

@@ -10,6 +10,7 @@ import (
 )
 
 func TestEnvelopeChecksComposeWithTheTaskDataFence(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)

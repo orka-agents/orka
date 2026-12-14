@@ -43,6 +43,7 @@ func ahpSessionMembers(t *testing.T, sid int) []int {
 }
 
 func TestAHPStopSessionScript(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "terminal.pid")
 	shell := exec.Command("/bin/sh", "-c", `pidfile=$1; `+ahpTerminalRecordSession+`; sleep 60 & sleep 60`, "sh", pidFile)
 	shell.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -88,6 +89,7 @@ func ahpRecordedSession(t *testing.T, pidFile, script string) *exec.Cmd {
 }
 
 func TestAHPStopSessionScriptSparesAReusedSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	livePID, stalePID := filepath.Join(dir, "live.pid"), filepath.Join(dir, "stale.pid")
 	shell := ahpRecordedSession(t, livePID, "sleep 60")
@@ -102,6 +104,7 @@ func TestAHPStopSessionScriptSparesAReusedSession(t *testing.T) {
 }
 
 func TestAHPReapSparesASessionThatReusedTheID(t *testing.T) {
+	t.Parallel()
 	stalePID := filepath.Join(t.TempDir(), "stale.pid")
 	unrelated := exec.Command("/bin/sh", "-c", "sleep 60")
 	unrelated.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -116,6 +119,7 @@ func TestAHPReapSparesASessionThatReusedTheID(t *testing.T) {
 }
 
 func TestAHPStopSessionScriptWithoutTheLeader(t *testing.T) {
+	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "terminal.pid")
 	shell := ahpRecordedSession(t, pidFile, "sleep 60 & exit 0")
 	require.NoError(t, shell.Wait())
@@ -137,6 +141,7 @@ func TestAHPStopSessionScriptWithoutTheLeader(t *testing.T) {
 }
 
 func TestAHPStopSessionScriptLosesTheRaceForItsFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "terminal.pid")
 	ahpRecordedSession(t, pidFile, "sleep 60")

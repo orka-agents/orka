@@ -72,6 +72,7 @@ func requireMCPApprovalPendingDenied(t *testing.T, f *mcpApprovalRecoveryFixture
 }
 
 func TestMCPApprovalPendingRecoveryAfterRestartClearsTaskEffectBarrier(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	cleanupTask := f.task.DeepCopy()
@@ -98,6 +99,7 @@ func TestMCPApprovalPendingRecoveryAfterRestartClearsTaskEffectBarrier(t *testin
 }
 
 func TestMCPApprovalPendingRecoveryBeforeRequestedEventRepairsLateProjection(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, false)
 	f.restart(t)
@@ -139,6 +141,7 @@ func TestMCPApprovalPendingRecoveryBeforeRequestedEventRepairsLateProjection(t *
 }
 
 func TestMCPApprovalPendingRecoveryPreservesLiveCurrentEpoch(t *testing.T) {
+	t.Parallel()
 	for _, requested := range []bool{false, true} {
 		name := "before_requested_event"
 		if requested {
@@ -169,6 +172,7 @@ func TestMCPApprovalPendingRecoveryPreservesLiveCurrentEpoch(t *testing.T) {
 }
 
 func TestMCPApprovalPendingRecoveryPreservesFutureAndForeignEpochs(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"future_epoch", "foreign_epoch"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -199,6 +203,7 @@ func TestMCPApprovalPendingRecoveryPreservesFutureAndForeignEpochs(t *testing.T)
 }
 
 func TestMCPApprovalPendingRecoveryWithoutEventRechecksTerminalTask(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cancelled", "succeeded", "failed", "deleting", "running", "wrong_session", "wrong_epoch"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -260,6 +265,7 @@ func TestMCPApprovalPendingRecoveryWithoutEventRechecksTerminalTask(t *testing.T
 }
 
 func TestMCPApprovalPendingRecoveryRechecksExpiryWithoutNewEvents(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	f.broker.ApprovalWaitTimeout = 2 * time.Second
 	call, effect := seedMCPApprovalPending(t, f, true)
@@ -277,6 +283,7 @@ func TestMCPApprovalPendingRecoveryRechecksExpiryWithoutNewEvents(t *testing.T) 
 }
 
 func TestMCPApprovalPendingRecoveryRechecksExactTerminalPrompt(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t, func(request *harnessv2.MCPBrokerCallRequest) {
 		request.Metadata.Fence.RuntimeInstanceID = "https://runtime.example/instance?slot=1"
 		request.Metadata.Fence.SupervisorBootID = "https://runtime.example/boot?slot=1"
@@ -331,6 +338,7 @@ func (s *mcpApprovalPendingPromptReadStore) GetPromptAttempt(ctx context.Context
 }
 
 func TestMCPApprovalPendingRecoveryPreservesReviewWithoutExactPromptEvidence(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"mismatched_prompt_binding", "mismatched_runtime_binding", "transient_prompt_read"} {
 		t.Run(name, func(t *testing.T) {
 			f := newMCPApprovalRecoveryFixture(t)
@@ -393,6 +401,7 @@ func (s *mcpApprovalPendingClaimStore) TransitionExternalEffect(ctx context.Cont
 }
 
 func TestMCPApprovalPendingRecoveryDoesNotOverwriteConcurrentExecutionClaim(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalRecoveryFixture(t)
 	call, effect := seedMCPApprovalPending(t, f, true)
 	f.decide(call.ID, events.ExecutionEventTypeApprovalApproved)
@@ -430,6 +439,7 @@ func TestMCPApprovalPendingRecoveryDoesNotOverwriteConcurrentExecutionClaim(t *t
 }
 
 func TestMCPApprovalAbandonedPendingReceiptValidatesExactEffectBinding(t *testing.T) {
+	t.Parallel()
 	identity := store.ExternalEffectIdentity{
 		Kind: acpMCPToolEffectKind, Namespace: "default", AggregateID: "runtime-session", OperationID: "tool-operation",
 	}

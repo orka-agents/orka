@@ -19,6 +19,7 @@ import (
 )
 
 func TestAgentRuntimeRecoveryEnrollmentAndTakeoverWithAPIServer(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	address := recoveryAPITestListenAddress(t)
 	f.config.ListenAddress = net.JoinHostPort(address, "0")

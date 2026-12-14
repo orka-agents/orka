@@ -47,6 +47,7 @@ type tracker struct {
 	agents    []*agentEntry
 	verbosity int
 	w         io.Writer
+	osc       *terminalOSC
 	isTTY     bool
 	spinIdx   int
 	stopCh    chan struct{}
@@ -120,6 +121,7 @@ func (t *tracker) stop() {
 				a.done = true
 				a.success = true
 				a.status = statusDone
+				t.osc.ClearStatus(t.agentOSCIDLocked(a))
 			}
 		}
 		if t.isTTY && len(t.agents) > 0 {
@@ -207,6 +209,7 @@ func (t *tracker) addAgent(data client.SSEEventData) {
 		startTime:  time.Now(),
 	}
 	t.agents = append(t.agents, entry)
+	t.reportAgentOSCLocked(entry)
 
 	if t.isTTY {
 	} else {
@@ -253,7 +256,12 @@ func (t *tracker) recordCreatedTaskName(data client.SSEEventData) {
 		}
 	}
 	if target != nil && target.taskName == "" {
+		oldID := t.agentOSCIDLocked(target)
 		target.taskName = taskName
+		if newID := t.agentOSCIDLocked(target); newID != oldID {
+			t.osc.ClearStatus(oldID)
+		}
+		t.reportAgentOSCLocked(target)
 	}
 }
 
@@ -280,6 +288,7 @@ func (t *tracker) completeAgents(data client.SSEEventData) {
 			a.done = true
 			a.success = true
 			a.status = statusDone
+			t.reportAgentOSCLocked(a)
 			elapsed := time.Since(a.startTime).Round(time.Second)
 
 			if !t.isTTY {
@@ -391,6 +400,7 @@ func (t *tracker) applyTaskPhaseLocked(taskName, phase string) {
 				}
 				fmt.Fprintf(t.w, "├─ %s %s  %s\n", icon, a.name, time.Since(a.startTime).Round(time.Second)) //nolint:errcheck
 			}
+			t.reportAgentOSCLocked(a)
 			return
 		}
 	}
@@ -400,6 +410,16 @@ func (t *tracker) completeAgentByName(data client.SSEEventData) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if toolResultFailed(data.Result) {
+		return
+	}
+	reported := taskPhasesFromResult(data.Result)
+	if len(reported) > 0 {
+		for _, r := range reported {
+			t.applyTaskPhaseLocked(r.task, r.phase)
+		}
+		return
+	}
 	var args map[string]any
 	if err := json.Unmarshal(data.Args, &args); err == nil {
 		taskName, _ := args["name"].(string)
@@ -408,6 +428,7 @@ func (t *tracker) completeAgentByName(data client.SSEEventData) {
 				a.done = true
 				a.success = true
 				a.status = statusDone
+				t.reportAgentOSCLocked(a)
 				break
 			}
 		}
@@ -472,6 +493,41 @@ func (t *tracker) clearLines(n int) {
 	for range n {
 		fmt.Fprint(t.w, "\033[A\033[2K") //nolint:errcheck
 	}
+}
+
+func (t *tracker) agentOSCIDLocked(a *agentEntry) string {
+	key := a.taskName
+	if key == "" {
+		key = a.toolCallID
+	}
+	if key == "" {
+		key = a.name
+	}
+	return "task/" + sanitizeOSC7501Segment(key)
+}
+
+func (t *tracker) reportAgentOSCLocked(a *agentEntry) {
+	if !t.osc.Enabled() || a == nil {
+		return
+	}
+	state := oscStateWorking
+	if a.done {
+		if a.success {
+			state = oscStateDone
+		} else {
+			state = oscStateError
+		}
+	}
+	title := a.name
+	if a.taskName != "" {
+		title = a.taskName
+	}
+	t.osc.ReportStatus(oscStatusReport{
+		State: state,
+		ID:    t.agentOSCIDLocked(a),
+		Title: title,
+		Msg:   a.status,
+	})
 }
 
 func isTTYCheck(w io.Writer) bool {

@@ -107,6 +107,7 @@ func acpLineageLeaseRequest(
 }
 
 func TestAcquireMutationLeaseEstablishesKubernetesAuthoritativeLineage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newACPLineageTestFixture(t, nil)
 	control := fixture.ensureSession(t, "lineage-session")
@@ -137,6 +138,7 @@ func TestAcquireMutationLeaseEstablishesKubernetesAuthoritativeLineage(t *testin
 }
 
 func TestAcquireMutationLeaseRejectsNonemptyUnclassifiedSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newACPLineageTestFixture(t, nil)
 	control := fixture.ensureSession(t, "unclassified-session")
@@ -161,6 +163,7 @@ func TestAcquireMutationLeaseRejectsNonemptyUnclassifiedSession(t *testing.T) {
 }
 
 func TestAcquireMutationLeaseRequiresLinkedGatewayTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newACPLineageTestFixture(t, nil)
 	now := time.Date(2026, 8, 5, 9, 30, 0, 0, time.UTC)
@@ -222,6 +225,7 @@ func TestAcquireMutationLeaseRequiresLinkedGatewayTask(t *testing.T) {
 }
 
 func TestAcquireMutationLeaseRejectsLineageIdentityAndConfigMismatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := newACPLineageTestFixture(t, nil)
 	control := fixture.ensureSession(t, "mismatch-session")
@@ -278,6 +282,7 @@ func (s *failOnceLineageProjection) ProjectSessionLineage(ctx context.Context, l
 }
 
 func TestAcquireMutationLeaseRecoversProjectionAfterKubernetesCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var projection *failOnceLineageProjection
 	fixture := newACPLineageTestFixture(t, func(delegate store.SessionLineageStore) store.SessionLineageStore {

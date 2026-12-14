@@ -26,6 +26,7 @@ import (
 )
 
 func TestACPOutboxProjectorRepairsTerminalTaskStatus(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -103,6 +104,7 @@ func TestACPOutboxProjectorRepairsTerminalTaskStatus(t *testing.T) {
 
 //nolint:gocyclo // This regression intentionally exercises status projection and finalizer settlement end to end.
 func TestACPNoWorkspaceTerminalProjectionSettlesStatusAndFinalizer(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -271,6 +273,7 @@ func TestACPNoWorkspaceTerminalProjectionSettlesStatusAndFinalizer(t *testing.T)
 }
 
 func TestACPOutboxProjectorClearsWaitingForApprovalOnTerminalPhase(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -309,6 +312,7 @@ func TestACPOutboxProjectorClearsWaitingForApprovalOnTerminalPhase(t *testing.T)
 }
 
 func TestACPOutboxProjectorDeliveryFailureClassification(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -406,6 +410,7 @@ func TestACPOutboxProjectorDeliveryFailureClassification(t *testing.T) {
 }
 
 func TestACPTaskSuccessWaitsWhileStorageIsHeld(t *testing.T) {
+	t.Parallel()
 	for _, writer := range []string{"outbox", "direct"} {
 		t.Run(writer, func(t *testing.T) {
 			ctx := context.Background()

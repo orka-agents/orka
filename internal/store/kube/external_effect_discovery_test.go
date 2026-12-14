@@ -14,6 +14,7 @@ import (
 )
 
 func TestExternalEffectApprovalDiscoveryCreationPreservesIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		hint string
@@ -55,6 +56,7 @@ func TestExternalEffectApprovalDiscoveryCreationPreservesIdentity(t *testing.T) 
 }
 
 func TestExternalEffectApprovalDiscoveryBackfillsSettledReceipt(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.ExternalEffectState{
 		store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown,
 	} {
@@ -94,6 +96,7 @@ func TestExternalEffectApprovalDiscoveryBackfillsSettledReceipt(t *testing.T) {
 }
 
 func TestExternalEffectApprovalDiscoveryRejectsRelabeling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		initialHint   string
@@ -126,6 +129,7 @@ func TestExternalEffectApprovalDiscoveryRejectsRelabeling(t *testing.T) {
 }
 
 func TestExternalEffectApprovalDiscoveryRejectsInvalidHint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		hint string
@@ -148,6 +152,7 @@ func TestExternalEffectApprovalDiscoveryRejectsInvalidHint(t *testing.T) {
 }
 
 func TestExternalEffectApprovalBindingRejectsRelabeledReplay(t *testing.T) {
+	t.Parallel()
 	for _, changedHint := range []string{"", "approval-task-b"} {
 		t.Run("hint="+changedHint, func(t *testing.T) {
 			kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)

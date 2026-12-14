@@ -62,7 +62,11 @@ func renderStorage(t *testing.T, values string) renderedStorage {
 	if values != "" {
 		args = append(args, "--values", writeStorageValues(t, values))
 	}
-	output := requireHelmRender(t, args...)
+	return parseRenderedStorage(t, requireHelmRender(t, args...))
+}
+
+func parseRenderedStorage(t *testing.T, output string) renderedStorage {
+	t.Helper()
 	var rendered renderedStorage
 	for document := range strings.SplitSeq(output, "\n---\n") {
 		var meta struct {
@@ -123,6 +127,7 @@ func loadRenderedStorage(t *testing.T, rendered renderedStorage) (*storageconfig
 }
 
 func TestStaticChartDefaultStorageKeepsSQLiteFlags(t *testing.T) {
+	t.Parallel()
 	for name, values := range map[string]string{
 		"chart defaults":                 "",
 		"storage block absent":           "storage: null\n",
@@ -160,14 +165,18 @@ func TestStaticChartDefaultStorageKeepsSQLiteFlags(t *testing.T) {
 			if cfg.Source != storageconfig.SourceFlags {
 				t.Fatalf("source = %s, want Flags", cfg.Source)
 			}
-			if path, err := cfg.RequireEmbeddedSQLite(); err != nil || path != "/data/orka.db" {
-				t.Fatalf("RequireEmbeddedSQLite = %q, %v", path, err)
+			if plan, err := cfg.Plan(); err != nil || plan.SQLitePath != "/data/orka.db" {
+				t.Fatalf("Plan = %+v, %v", plan, err)
+			}
+			if cfg.AllowPartialWire {
+				t.Fatal("default storage allows a partial wire")
 			}
 		})
 	}
 }
 
 func TestStaticChartRendersStorageConfiguration(t *testing.T) {
+	t.Parallel()
 	rendered := renderStorage(t, storageAdapterValues)
 	if rendered.configMap == nil {
 		t.Fatal("adapter binding rendered no storage ConfigMap")
@@ -211,6 +220,7 @@ func TestStaticChartRendersStorageConfiguration(t *testing.T) {
 }
 
 func TestStaticChartStorageConfigurationLoadsInTheController(t *testing.T) {
+	t.Parallel()
 	rendered := renderStorage(t, storageAdapterValues)
 	cfg, err := loadRenderedStorage(t, rendered)
 	data := ""
@@ -242,15 +252,16 @@ func TestStaticChartStorageConfigurationLoadsInTheController(t *testing.T) {
 		artifacts.Source.EmbeddedSQLite.Path != "/data/orka.db" {
 		t.Fatalf("artifacts binding = %+v", artifacts)
 	}
-	_, err = cfg.RequireEmbeddedSQLite()
+	_, err = cfg.Plan()
 	var configErr *storageconfig.Error
-	if !errors.As(err, &configErr) || configErr.Reason != storageconfig.ReasonAdapterTransportUnavailable ||
-		configErr.Contract != storagev1.StateContract {
-		t.Fatalf("RequireEmbeddedSQLite error = %v, want AdapterTransportUnavailable for state.v1", err)
+	if !errors.As(err, &configErr) || configErr.Reason != storageconfig.ReasonSplitBindingUnsupported ||
+		configErr.Contract != storagev1.ArtifactsContract {
+		t.Fatalf("Plan error = %v, want SplitBindingUnsupported for artifacts.v1", err)
 	}
 }
 
 func TestStaticChartStorageAdaptersOnlyOmitSQLitePath(t *testing.T) {
+	t.Parallel()
 	values := strings.Replace(storageAdapterValues, "artifacts: sqlite", "artifacts: postgres", 1)
 	rendered := renderStorage(t, values)
 	for _, arg := range rendered.controller(t).Args {
@@ -267,9 +278,38 @@ func TestStaticChartStorageAdaptersOnlyOmitSQLitePath(t *testing.T) {
 			t.Fatalf("%s binding = %+v, want postgres", contract, cfg.Bindings[contract])
 		}
 	}
+	if plan, err := cfg.Plan(); err != nil || plan.Adapter == nil || plan.Adapter.Name != "postgres" {
+		t.Fatalf("Plan = %+v, %v; want the postgres adapter", plan, err)
+	}
+	if cfg.AllowPartialWire {
+		t.Fatal("the chart allows a partial wire by default")
+	}
+}
+
+func TestStaticChartStorageAllowsAPartialWire(t *testing.T) {
+	values := strings.Replace(storageAdapterValues, "artifacts: sqlite", "artifacts: postgres", 1) +
+		"  experimental: {allowPartialWire: true}\n"
+	rendered := renderStorage(t, values)
+	if !slices.Contains(rendered.controller(t).Args, "--storage-allow-partial-wire") {
+		t.Fatalf("controller args %v lack --storage-allow-partial-wire", rendered.controller(t).Args)
+	}
+	cfg, err := loadRenderedStorage(t, rendered)
+	if err != nil {
+		t.Fatalf("controller rejects the rendered flags: %v", err)
+	}
+	if !cfg.AllowPartialWire {
+		t.Fatal("the controller does not read the rendered partial-wire flag")
+	}
+	sqliteOnly := renderStorage(t, "storage: {experimental: {allowPartialWire: true}}\n")
+	for _, arg := range sqliteOnly.controller(t).Args {
+		if strings.HasPrefix(arg, "--storage-") {
+			t.Fatalf("SQLite-only storage passes %s", arg)
+		}
+	}
 }
 
 func TestStaticChartStorageChecksumFollowsConfiguration(t *testing.T) {
+	t.Parallel()
 	base := renderStorage(t, storageAdapterValues).deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
 	changed := renderStorage(t, strings.Replace(storageAdapterValues, "port: 8443", "port: 9443", 1)).
 		deployment.Spec.Template.Annotations["orka.ai/storage-config-checksum"]
@@ -279,6 +319,7 @@ func TestStaticChartStorageChecksumFollowsConfiguration(t *testing.T) {
 }
 
 func TestStaticChartStoragePassesUnknownAdapterFieldsToTheController(t *testing.T) {
+	t.Parallel()
 	values := strings.Replace(storageAdapterValues, "serverName:", "serverNmae:", 1)
 	rendered := renderStorage(t, values)
 	_, err := loadRenderedStorage(t, rendered)
@@ -290,6 +331,7 @@ func TestStaticChartStoragePassesUnknownAdapterFieldsToTheController(t *testing.
 }
 
 func TestStaticChartRejectsInvalidStorageValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		values string
@@ -330,6 +372,16 @@ func TestStaticChartRejectsInvalidStorageValues(t *testing.T) {
 			name:   "misspelled storage setting",
 			values: "storage: {binding: {state: postgres}}\n",
 			want:   "storage.binding is not a storage setting",
+		},
+		{
+			name:   "misspelled experimental setting",
+			values: "storage: {experimental: {allowPartialWires: true}}\n",
+			want:   "storage.experimental.allowPartialWires is not a storage setting",
+		},
+		{
+			name:   "partial wire not a boolean",
+			values: "storage: {experimental: {allowPartialWire: \"yes\"}}\n",
+			want:   "storage.experimental.allowPartialWire must be true or false",
 		},
 		{
 			name:   "bindings not a map",

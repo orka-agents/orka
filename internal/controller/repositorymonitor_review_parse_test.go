@@ -6,6 +6,7 @@ import (
 )
 
 func TestParseRepositoryMonitorReviewResultFromACPOutput(t *testing.T) {
+	t.Parallel()
 	review := `{"schemaVersion":"orka.prReview.v1","repo":"owner/repo","prNumber":23,"headSHA":"exact-head","verdict":"needs_changes","confidence":"high","repairable":true,"summary":"Restore addition.","findings":[],"security":{"status":"clear"},"tests":{"status":"failed"}}`
 	wrapped, err := json.Marshal(map[string]any{"version": 1, "summary": review})
 	if err != nil {
@@ -40,6 +41,7 @@ func TestParseRepositoryMonitorReviewResultFromACPOutput(t *testing.T) {
 }
 
 func TestParseRepositoryMonitorReviewResultRejectsAmbiguousOrMissingReview(t *testing.T) {
+	t.Parallel()
 	review := `{"schemaVersion":"orka.prReview.v1","verdict":"needs_changes"}`
 	for name, raw := range map[string]string{
 		"no object":             "not a review result",

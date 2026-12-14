@@ -136,6 +136,7 @@ var _ = Describe("Gateway live E2E", Ordered, func() {
 			Expect(gatewayE2ERemoveManagerCATrust(managerDeploymentName)).To(Succeed())
 			rolloutTimeout := controllerRolloutTimeout(managerDeploymentName)
 			Expect(gatewayE2EWaitForDeployment(managerDeploymentName, rolloutTimeout)).To(Succeed())
+			waitControllerWriteFencesOpen()
 			managerCAConfigured = false
 		}
 		if !managerCAConfigured {
@@ -181,6 +182,7 @@ var _ = Describe("Gateway live E2E", Ordered, func() {
 		workerImageConfigured = true
 		rolloutTimeout := controllerRolloutTimeout(managerDeploymentName)
 		Expect(gatewayE2EWaitForDeployment(managerDeploymentName, rolloutTimeout)).To(Succeed())
+		waitControllerWriteFencesOpen()
 
 		By("deploying the TLS reference adapter")
 		Expect(applyManifestJSON(gatewayE2EAdapterManifest())).To(Succeed())

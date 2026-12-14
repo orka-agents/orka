@@ -22,6 +22,7 @@ import (
 )
 
 func TestSubstrateMCPPoolActorLeaseToolHolder(t *testing.T) {
+	t.Parallel()
 	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: "ns",
@@ -44,6 +45,7 @@ func TestSubstrateMCPPoolActorLeaseToolHolder(t *testing.T) {
 }
 
 func TestSubstratePoolActorLeaseIdentityHelpers(t *testing.T) {
+	t.Parallel()
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "fallback-actor"}}
 	if got := substratePoolActorLeaseActorID(lease); got != "fallback-actor" {
 		t.Fatalf("actor id fallback = %q, want fallback-actor", got)
@@ -64,6 +66,7 @@ func TestSubstratePoolActorLeaseIdentityHelpers(t *testing.T) {
 }
 
 func TestSubstratePoolActorLeaseHasActiveHolderRequiresLegacyTaskCleanup(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme: %v", err)

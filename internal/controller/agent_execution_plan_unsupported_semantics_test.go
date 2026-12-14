@@ -15,6 +15,7 @@ import (
 )
 
 func TestPlanAgentExecutionRejectsUnsupportedBuiltInTaskSemantics(t *testing.T) {
+	t.Parallel()
 	runtimeTypes := []corev1alpha1.AgentRuntimeType{
 		corev1alpha1.AgentRuntimeCodex,
 		corev1alpha1.AgentRuntimeClaude,

@@ -67,6 +67,7 @@ func identityBoundTestAgent(name string, created time.Time) *corev1alpha1.Agent 
 }
 
 func TestAgentReconcileReportsDeclaredIdentity(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundTestAgent("reviewer", time.Now())
 	r := setupAgentReconciler()
 	r.Identity = testIdentityConfig()
@@ -116,6 +117,7 @@ func boundTask(name string, agent *corev1alpha1.Agent, phase corev1alpha1.TaskPh
 }
 
 func TestIdentityClaimIsFirstComeAndExclusive(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	holder := claimedAgent(identityBoundTestAgent("holder", now))
 	older := identityBoundTestAgent("older", now.Add(-time.Hour))
@@ -152,6 +154,7 @@ func releasingAgent(agent *corev1alpha1.Agent) *corev1alpha1.Agent {
 }
 
 func TestIdentityClaimIsReleasedInTwoPasses(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("holder", time.Now()))
 	agent.Spec.Identity = nil
 	r := setupAgentReconciler(agent)
@@ -186,6 +189,7 @@ func TestIdentityClaimIsReleasedInTwoPasses(t *testing.T) {
 }
 
 func TestReleasingClaimsAcceptNoNewBindings(t *testing.T) {
+	t.Parallel()
 	agent := releasingAgent(identityBoundTestAgent("reviewer", time.Now()))
 	kube := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build()
 	r := &TaskReconciler{Client: kube, Identity: testIdentityConfig()}
@@ -196,6 +200,7 @@ func TestReleasingClaimsAcceptNoNewBindings(t *testing.T) {
 }
 
 func TestAgentsSharingIdentityRequeuesOtherClaimants(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	holder := claimedAgent(identityBoundTestAgent("holder", now))
 	holder.Spec.Identity = nil
@@ -209,6 +214,7 @@ func TestAgentsSharingIdentityRequeuesOtherClaimants(t *testing.T) {
 }
 
 func TestAgentExecutionIdentityFreezesAndRestrictsChildren(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", now))
 	unclaimed := identityBoundTestAgent("unclaimed", now)
@@ -346,6 +352,7 @@ func requirePermanentIdentityRefusal(t *testing.T, name string, err error, want 
 }
 
 func TestAgentExecutionIdentityRequiresCheckedTaskSources(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	after := metav1.NewTime(testClaimGrantedAt.Add(time.Second))
 	newScan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "new-scan", Namespace: testNS, UID: "new-scan-uid", CreationTimestamp: after}}
@@ -397,6 +404,7 @@ func TestAgentExecutionIdentityRequiresCheckedTaskSources(t *testing.T) {
 }
 
 func TestAgentExecutionIdentityRefusesAFork(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	source := boundTask("source", agent, corev1alpha1.TaskPhaseSucceeded)
 	source.UID = "source-uid"
@@ -422,6 +430,7 @@ func TestAgentExecutionIdentityRefusesAFork(t *testing.T) {
 }
 
 func TestAgentExecutionIdentityRefusesAContinuation(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	r := &TaskReconciler{
 		Client:   fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build(),
@@ -442,6 +451,7 @@ func TestAgentExecutionIdentityRefusesAContinuation(t *testing.T) {
 }
 
 func TestAgentReconcileVerifiesIdentityWithTheIssuer(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		err        error
 		wantStatus metav1.ConditionStatus
@@ -557,6 +567,7 @@ func (f identityVerifierFunc) Verify(ctx context.Context, agent *corev1alpha1.Ag
 }
 
 func TestAgentReconcileNeverRecordsAVerificationOnAnEditedAgent(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	r := setupAgentReconciler()
 	r.Identity = testIdentityConfig()
@@ -589,6 +600,7 @@ func TestAgentReconcileNeverRecordsAVerificationOnAnEditedAgent(t *testing.T) {
 }
 
 func TestIdentityClaimWaitsForADeletedHoldersTasks(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	deleted := claimedAgent(identityBoundTestAgent("deleted", now))
 	claimant := identityBoundTestAgent("claimant", now)
@@ -605,6 +617,7 @@ func TestIdentityClaimWaitsForADeletedHoldersTasks(t *testing.T) {
 }
 
 func TestIdentityAgentFailsEveryTaskTypeItCannotHonor(t *testing.T) {
+	t.Parallel()
 	native := identityBoundTestAgent("native", time.Now())
 	native.Spec.Runtime = nil
 	r := &TaskReconciler{Identity: testIdentityConfig()}
@@ -622,6 +635,7 @@ func TestIdentityAgentFailsEveryTaskTypeItCannotHonor(t *testing.T) {
 }
 
 func TestRequireBoundIdentityClaimFailsATaskWhoseAgentLostTheIdentity(t *testing.T) {
+	t.Parallel()
 	holder := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	released := identityBoundTestAgent("reviewer", time.Now())
 	for name, tc := range map[string]struct {
@@ -667,6 +681,7 @@ func TestRequireBoundIdentityClaimFailsATaskWhoseAgentLostTheIdentity(t *testing
 }
 
 func TestIdentityClaimIsDecidedFromTheLiveAgentNotTheCache(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	released := identityBoundTestAgent("released", now)
 	released.Spec.Identity = nil
@@ -681,6 +696,7 @@ func TestIdentityClaimIsDecidedFromTheLiveAgentNotTheCache(t *testing.T) {
 }
 
 func TestAgentIdentityBindingCarriesDelegationStartAndEgress(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	rootCreated := metav1.NewTime(time.Now().Add(-30 * time.Minute).Truncate(time.Second))
 	root := boundTask("root", agent, corev1alpha1.TaskPhaseRunning)
@@ -761,6 +777,7 @@ func delegatedFrom(parent string, pinned bool) func(*corev1alpha1.Task) {
 }
 
 func TestDelegationStartFollowsOnlyProvenLineage(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	rootCreated, childCreated, forkCreated := now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Minute)
 	root := delegationTestTask("root", rootCreated, nil)
@@ -819,6 +836,7 @@ func TestDelegationStartFollowsOnlyProvenLineage(t *testing.T) {
 }
 
 func TestClassificationActsForRequester(t *testing.T) {
+	t.Parallel()
 	if classificationActsForRequester(map[string]connectorToolInfo{"gh": {PolicyName: "github-as-me"}}) {
 		t.Fatal("a connection-mode Tool does not act through the Agent's identity")
 	}
@@ -828,6 +846,7 @@ func TestClassificationActsForRequester(t *testing.T) {
 }
 
 func TestDelegationLivenessStopsWhenTheTaskOrSessionEnds(t *testing.T) {
+	t.Parallel()
 	db, err := sqlite.NewDB(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -1037,6 +1056,7 @@ func (metadataOnlySessions) GetSession(context.Context, string, string) (*store.
 }
 
 func TestIdentityClaimListsOnlyWithinTheAgentNamespace(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundTestAgent("reviewer", time.Now())
 	base := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build()
 	namespaced := interceptor.NewClient(base, interceptor.Funcs{
@@ -1073,10 +1093,12 @@ func TestIdentityClaimListsOnlyWithinTheAgentNamespace(t *testing.T) {
 }
 
 func TestACPDispatcherFailsQueuedPoolTaskThatLostItsIdentity(t *testing.T) {
+	t.Parallel()
 	runACPDispatcherIdentityLossTest(t, false)
 }
 
 func TestACPDispatcherFailsReservedExternalTaskThatLostItsIdentity(t *testing.T) {
+	t.Parallel()
 	runACPDispatcherIdentityLossTest(t, true)
 }
 
@@ -1166,6 +1188,7 @@ func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
 }
 
 func TestIdentityClaimsAreGrantedOnlyWhileAgentUseIsEnforced(t *testing.T) {
+	t.Parallel()
 	declared := identityBoundTestAgent("reviewer", time.Now())
 	r := setupAgentReconciler(declared)
 	if claim, err := r.reconcileIdentityClaim(context.Background(), declared); err != nil || claim != nil {
@@ -1183,6 +1206,7 @@ func TestIdentityClaimsAreGrantedOnlyWhileAgentUseIsEnforced(t *testing.T) {
 }
 
 func TestIdentityClaimGrantTimeComesFromTheAPIServer(t *testing.T) {
+	t.Parallel()
 	serverWrite := metav1.NewTime(time.Now().Add(time.Hour).Truncate(time.Second))
 	earlier := metav1.NewTime(serverWrite.Add(-time.Minute))
 	pending := identityBoundTestAgent("reviewer", time.Now())
@@ -1229,6 +1253,7 @@ func TestIdentityClaimGrantTimeComesFromTheAPIServer(t *testing.T) {
 }
 
 func TestOnlyTasksCreatedAfterTheGrantBindTheIdentity(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	kube := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build()
 	r := &TaskReconciler{Client: kube, Identity: testIdentityConfig()}
@@ -1262,6 +1287,7 @@ func TestOnlyTasksCreatedAfterTheGrantBindTheIdentity(t *testing.T) {
 }
 
 func TestAgentIdentityBindingFromTaskCarriesTheTaskCreationTime(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	task := boundTask("bound", agent, corev1alpha1.TaskPhaseRunning)
 	task.UID = "bound-uid"
@@ -1275,6 +1301,7 @@ func TestAgentIdentityBindingFromTaskCarriesTheTaskCreationTime(t *testing.T) {
 }
 
 func TestAgentExecutionIdentityRefusesAChildAfterAnAuthorityChange(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	instance, _ := testIdentityConfig().Instance("entra")
 	parent := boundTask("parent", agent, corev1alpha1.TaskPhaseRunning)
@@ -1311,6 +1338,7 @@ func TestAgentExecutionIdentityRefusesAChildAfterAnAuthorityChange(t *testing.T)
 }
 
 func TestAgentReconcileBacksOffAnUnavailableIssuer(t *testing.T) {
+	t.Parallel()
 	agents := make([]client.Object, 0, 5)
 	for i := range 5 {
 		agent := claimedAgent(identityBoundTestAgent(fmt.Sprintf("agent-%d", i), time.Now()))
@@ -1373,6 +1401,7 @@ func TestAgentReconcileBacksOffAnUnavailableIssuer(t *testing.T) {
 }
 
 func TestACPDispatcherRechecksIdentityBeforeSubmittingAPrompt(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1455,6 +1484,7 @@ func TestACPDispatcherRechecksIdentityBeforeSubmittingAPrompt(t *testing.T) {
 }
 
 func TestHeldIdentityClaimIsReleasedOnceItsIssuerIsUnconfigured(t *testing.T) {
+	t.Parallel()
 	held := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	r := identityAgentReconciler(held)
 	r.Identity.Entra = nil
@@ -1464,6 +1494,7 @@ func TestHeldIdentityClaimIsReleasedOnceItsIssuerIsUnconfigured(t *testing.T) {
 }
 
 func TestBoundIdentityRequiresTheIssuerConfiguredAsBound(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundTestAgent("reviewer", time.Now())
 	task := boundTask("work", agent, corev1alpha1.TaskPhasePending)
 	reader := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
@@ -1485,6 +1516,7 @@ func TestBoundIdentityRequiresTheIssuerConfiguredAsBound(t *testing.T) {
 }
 
 func TestIdentityClaimDoesNotCoverWorkFromBeforeTheEnforcementPeriod(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	reenabled := testClaimGrantedAt.Add(time.Hour)
 	config := testIdentityConfig()
@@ -1511,6 +1543,7 @@ func TestIdentityClaimDoesNotCoverWorkFromBeforeTheEnforcementPeriod(t *testing.
 }
 
 func TestIdentityDecisionsWaitForTheEnforcementPeriod(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	config := testIdentityConfig()
 	config.Enforcement = &agentidentity.EnforcementPeriod{}
@@ -1534,6 +1567,7 @@ func TestIdentityDecisionsWaitForTheEnforcementPeriod(t *testing.T) {
 }
 
 func TestIssuerRefusalStandsUntilTheIdentityIsVerified(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundTestAgent("reviewer", time.Now())
 	agent.UID, agent.Generation = "reviewer-uid", 1
 	r := setupAgentReconciler()
@@ -1568,6 +1602,7 @@ func TestIssuerRefusalStandsUntilTheIdentityIsVerified(t *testing.T) {
 }
 
 func TestIssuerRefusalSurvivesAControllerRestart(t *testing.T) {
+	t.Parallel()
 	agent := identityBoundTestAgent("reviewer", time.Now())
 	agent.UID, agent.Generation = "reviewer-uid", 1
 	first := setupAgentReconciler()
@@ -1608,6 +1643,7 @@ func TestIssuerRefusalSurvivesAControllerRestart(t *testing.T) {
 }
 
 func TestIdentityCheckBeforeSubmissionRetriesWhatItCannotConfirm(t *testing.T) {
+	t.Parallel()
 	agent := claimedAgent(identityBoundTestAgent("reviewer", time.Now()))
 	task := boundTask("work", agent, corev1alpha1.TaskPhaseRunning)
 	base := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(agent).Build()
@@ -1635,6 +1671,7 @@ func TestIdentityCheckBeforeSubmissionRetriesWhatItCannotConfirm(t *testing.T) {
 }
 
 func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -1716,6 +1753,7 @@ func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
 }
 
 func TestUnreadableIdentityRequeuesARejectedResubmission(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

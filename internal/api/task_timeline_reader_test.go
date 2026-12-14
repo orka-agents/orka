@@ -19,6 +19,7 @@ const (
 )
 
 func TestTaskTimelineReaderListMatchingReturnsEmptySlice(t *testing.T) {
+	t.Parallel()
 	reader := newTaskTimelineReader(storetest.NewFakeExecutionEventStore(), defaultNamespace, taskTimelineTestTaskName)
 	listed, err := reader.listMatching(context.Background(), []string{events.ExecutionEventTypeApprovalRequested})
 	if err != nil {
@@ -30,6 +31,7 @@ func TestTaskTimelineReaderListMatchingReturnsEmptySlice(t *testing.T) {
 }
 
 func TestTaskTimelineReaderListThroughAllowsExactLimitAndRejectsNext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvents(t, eventStore, events.ExecutionEventTypeModelMessage, 3)
@@ -49,6 +51,7 @@ func TestTaskTimelineReaderListThroughAllowsExactLimitAndRejectsNext(t *testing.
 }
 
 func TestTaskTimelineReaderListRecentContextThroughCoalescesAssistantChunksBeforeRetention(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvent(t, eventStore, store.ExecutionEvent{Type: events.ExecutionEventTypeToolCallCompleted, Summary: taskTimelineToolResultSummary})
@@ -79,6 +82,7 @@ func TestTaskTimelineReaderListRecentContextThroughCoalescesAssistantChunksBefor
 }
 
 func TestTaskTimelineReaderListRecentContextThroughBoundsCompatibilityScan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	appendReaderEvent(t, base, store.ExecutionEvent{
@@ -105,6 +109,7 @@ func TestTaskTimelineReaderListRecentContextThroughBoundsCompatibilityScan(t *te
 }
 
 func TestTaskTimelineReaderListRecentContextThroughMarksCompatibilityScanTruncated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvent(t, eventStore, store.ExecutionEvent{
@@ -130,6 +135,7 @@ func TestTaskTimelineReaderListRecentContextThroughMarksCompatibilityScanTruncat
 }
 
 func TestTaskTimelineReaderListRecentContextThroughKeepsCompleteBoundaryMessage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	for range taskTimelineContextCompatibilityScanLimit - 1 {
@@ -161,6 +167,7 @@ func TestTaskTimelineReaderListRecentContextThroughKeepsCompleteBoundaryMessage(
 }
 
 func TestTaskTimelineReaderSeqExistsValidatesCheckpointRanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvents(t, eventStore, events.ExecutionEventTypeModelMessage, 2)
@@ -185,6 +192,7 @@ func TestTaskTimelineReaderSeqExistsValidatesCheckpointRanges(t *testing.T) {
 }
 
 func TestTaskTimelineReaderTerminalForCompletionScansPastFilteredCursor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	appendReaderEvents(t, eventStore, events.ExecutionEventTypeToolCallCompleted, 1)

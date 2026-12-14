@@ -371,6 +371,7 @@ func configureControllerWithFakeEntraTrust(flags map[string]string) {
 		_, err = utils.Run(exec.Command("kubectl", "rollout", "status", "deployment/"+name, "-n", namespace,
 			"--timeout="+controllerRolloutTimeout(name).String()))
 		ExpectWithOffset(2, err).NotTo(HaveOccurred())
+		waitControllerWriteFencesOpen()
 	}
 	DeferCleanup(func() { patch(original) })
 	patch([]any{args, env, mounts, volumes})

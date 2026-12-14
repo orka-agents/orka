@@ -73,6 +73,7 @@ func newKeylessReconciler(identities ProviderIdentityVerifier, now *time.Time, p
 }
 
 func TestProviderReconcileKeylessReadsNoSecretAndReportsCredentialReady(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	identities := &fakeProviderIdentities{}
 	r, c := newKeylessReconciler(identities, &now, keylessTestProvider())
@@ -103,6 +104,7 @@ func TestProviderReconcileKeylessReadsNoSecretAndReportsCredentialReady(t *testi
 }
 
 func TestProviderReconcileKeylessVerifiesAgainOnAGenerationChange(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	identities := &fakeProviderIdentities{}
 	r, c := newKeylessReconciler(identities, &now, keylessTestProvider())
@@ -122,6 +124,7 @@ func TestProviderReconcileKeylessVerifiesAgainOnAGenerationChange(t *testing.T) 
 }
 
 func TestProviderReconcileKeylessRefusalAndOutage(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	identities := &fakeProviderIdentities{verifyErr: errors.New("Entra refused the token request: invalid_client (AADSTS700016, HTTP 400)")}
 	r, c := newKeylessReconciler(identities, &now, keylessTestProvider())
@@ -156,6 +159,7 @@ func TestProviderReconcileKeylessRefusalAndOutage(t *testing.T) {
 }
 
 func TestProviderReconcileKeylessConfigurationErrors(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		identities ProviderIdentityVerifier
 		mutate     func(*corev1alpha1.Provider)
@@ -200,6 +204,7 @@ func TestProviderReconcileKeylessConfigurationErrors(t *testing.T) {
 }
 
 func TestProviderReconcileWithoutAuthOrSecretIsNotReady(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	provider := keylessTestProvider()
 	provider.Spec.Auth = nil
@@ -211,6 +216,7 @@ func TestProviderReconcileWithoutAuthOrSecretIsNotReady(t *testing.T) {
 }
 
 func TestProviderReconcileKeylessOutageBacksOffPerIdentity(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	identities := &fakeProviderIdentities{verifyErr: fmt.Errorf("down: %w", provideridentity.ErrIssuerUnavailable)}
 	second := keylessTestProvider()
@@ -253,6 +259,7 @@ func TestProviderReconcileKeylessOutageBacksOffPerIdentity(t *testing.T) {
 }
 
 func TestProviderReconcileKeylessForgetsDeletedProviders(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	identities := &fakeProviderIdentities{}
 	r, c := newKeylessReconciler(identities, &now, keylessTestProvider())
@@ -280,6 +287,7 @@ func TestProviderReconcileKeylessForgetsDeletedProviders(t *testing.T) {
 }
 
 func TestProviderReconcileDropsCredentialStateWhenSwitchedToAMissingSecret(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	r, c := newKeylessReconciler(&fakeProviderIdentities{}, &now, keylessTestProvider())
 	got, _ := reconcileKeyless(t, r, c)

@@ -21,6 +21,7 @@ const (
 )
 
 func TestParseMCPResourceURL(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"":                                  "",
 		"https://orka.example.com/mcp":      "https://orka.example.com/mcp",
@@ -68,6 +69,7 @@ func TestParseMCPResourceURL(t *testing.T) {
 }
 
 func TestParseMCPResourceURLKeepsRejectedValuesOutOfErrors(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		"https://hunter2-secret@orka.example.com/mcp",
 		"https://orka.example.com/mcp?access_token=hunter2-secret",
@@ -83,6 +85,7 @@ func TestParseMCPResourceURLKeepsRejectedValuesOutOfErrors(t *testing.T) {
 }
 
 func TestParseOIDCScopes(t *testing.T) {
+	t.Parallel()
 	scopes, err := ParseOIDCScopes(" openid profile,email  offline_access,groups ")
 	require.NoError(t, err)
 	require.Equal(t, []string{"openid", "profile", "email", "offline_access", "groups"}, scopes)
@@ -98,6 +101,7 @@ func TestParseOIDCScopes(t *testing.T) {
 }
 
 func TestMCPServerConfigValidateOAuth(t *testing.T) {
+	t.Parallel()
 	oidc := OIDCConfig{Issuer: mcpOAuthTestIssuer, Audience: "orka-test"}
 	require.NoError(t, MCPServerConfig{}.ValidateOAuth(OIDCConfig{}))
 	require.NoError(t, MCPServerConfig{Enabled: true}.ValidateOAuth(OIDCConfig{}))
@@ -136,6 +140,7 @@ func mcpOAuthRequest(t *testing.T, f *externalAuthorizationFixture, method, path
 }
 
 func TestMCPServesProtectedResourceMetadataAndChallenge(t *testing.T) {
+	t.Setenv("ORKA_CORS_ALLOWED_ORIGINS", "https://app.example")
 	f := newMCPOAuthFixture(t,
 		MCPServerConfig{Enabled: true, ResourceURL: mcpOAuthTestResource},
 		OIDCConfig{Issuer: mcpOAuthTestIssuer, Audience: "orka-test", Scopes: []string{"openid", "email", "groups", "offline_access"}})
@@ -181,6 +186,7 @@ func TestMCPServesProtectedResourceMetadataAndChallenge(t *testing.T) {
 }
 
 func TestMCPProtectedResourceMetadataDefaultsScopes(t *testing.T) {
+	t.Parallel()
 	f := newMCPOAuthFixture(t,
 		MCPServerConfig{Enabled: true, ResourceURL: mcpOAuthTestResource},
 		OIDCConfig{Issuer: mcpOAuthTestIssuer, Audience: "orka-test"})
@@ -195,6 +201,7 @@ func TestMCPProtectedResourceMetadataDefaultsScopes(t *testing.T) {
 }
 
 func TestMCPProtectedResourceMetadataNeedsResourceURLAndOIDC(t *testing.T) {
+	t.Parallel()
 	oidc := OIDCConfig{Issuer: mcpOAuthTestIssuer, Audience: "orka-test"}
 	for name, tc := range map[string]struct {
 		mcp  MCPServerConfig
@@ -218,6 +225,7 @@ func TestMCPProtectedResourceMetadataNeedsResourceURLAndOIDC(t *testing.T) {
 }
 
 func TestWithMCPBearerChallengeOnlyOnUnauthorized(t *testing.T) {
+	t.Parallel()
 	const baseChallenge = `Bearer resource_metadata="x"`
 	for status, wantChallenge := range map[int]bool{
 		fiber.StatusUnauthorized:       true,
@@ -249,6 +257,7 @@ func TestWithMCPBearerChallengeOnlyOnUnauthorized(t *testing.T) {
 }
 
 func TestAuthConfigAdvertisesOnlyConfiguredOIDCScopes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		scopes []string
 		want   string

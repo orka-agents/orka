@@ -47,6 +47,7 @@ func operatorTaintTestTask(annotations map[string]string) *corev1alpha1.Task {
 }
 
 func TestACPTaskOperatorTaintReadsTaskAndExactWorkspace(t *testing.T) {
+	t.Parallel()
 	tainted := map[string]string{operatoraccess.TaintAnnotation: operatoraccess.EncodeTaint(operatoraccess.Taint{AuditID: "op-1"})}
 	for name, tc := range map[string]struct {
 		task      *corev1alpha1.Task
@@ -78,6 +79,7 @@ func TestACPTaskOperatorTaintReadsTaskAndExactWorkspace(t *testing.T) {
 }
 
 func TestPublicationRefusedForOperatorTaintedTask(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		annotations map[string]string
 		want        bool
@@ -101,6 +103,7 @@ func TestPublicationRefusedForOperatorTaintedTask(t *testing.T) {
 }
 
 func TestSuspensionRefusesOperatorTaintedWorkspace(t *testing.T) {
+	t.Parallel()
 	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "team", Name: "ws", UID: "ws-uid",
 		Annotations: map[string]string{operatoraccess.TaintAnnotation: "x"},
@@ -120,6 +123,7 @@ func TestSuspensionRefusesOperatorTaintedWorkspace(t *testing.T) {
 }
 
 func TestCheckpointRoutingRefusesOperatorTaintedSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	provider := f.provider.DeepCopy()
@@ -159,6 +163,7 @@ func TestCheckpointRoutingRefusesOperatorTaintedSource(t *testing.T) {
 }
 
 func TestTaintedWorkspaceIsNeverReusedOrResumed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, plan, workspace := externalACPSessionLifecycleFixture(t)
 	continuation := task.DeepCopy()
@@ -208,6 +213,7 @@ func TestTaintedWorkspaceIsNeverReusedOrResumed(t *testing.T) {
 }
 
 func TestIdleRetentionDeletesTaintedSuspendableWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	workspace := retentionTestWorkspace(t, "acp-ws-retention-tainted", func(w *workspacev1alpha1.ExecutionWorkspace) {
 		w.Spec.Lifecycle.DefaultOnDetach = workspacev1alpha1.WorkspaceOnDetachSuspend
@@ -232,6 +238,7 @@ func TestIdleRetentionDeletesTaintedSuspendableWorkspace(t *testing.T) {
 }
 
 func TestSettlementDeletesTaintedSuspendWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := suspendableSubstrateFixture(t)
 	workspace := acpAdapterWorkspace(t, "")
@@ -263,6 +270,7 @@ func TestSettlementDeletesTaintedSuspendWorkspace(t *testing.T) {
 }
 
 func TestAttachmentAttemptRefusesAWorkspaceTaintedAfterTheInitialRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, _, _, _ := externalACPFixture(t, true)
 	r.Scheme = r.Client.Scheme()
@@ -290,6 +298,7 @@ func TestAttachmentAttemptRefusesAWorkspaceTaintedAfterTheInitialRead(t *testing
 }
 
 func TestOperatorTaintRefusalIsVisibleInDeliveryAndTaskStatus(t *testing.T) {
+	t.Parallel()
 	refused := &store.Publication{State: store.PublicationCancelledBeforePublish, TerminalReason: operatorTaintedPublicationMessage}
 	status := publicationTaskDeliveryStatus(&corev1alpha1.WorkspaceConfig{}, harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceDeltaDescriptor{Artifact: &harnessv2.ArtifactReference{}}, refused, "")
 	if status.Reason != corev1alpha1.TaskDeliveryReasonOperatorTainted || status.Message != operatorTaintedPublicationMessage {
@@ -309,6 +318,7 @@ func TestOperatorTaintRefusalIsVisibleInDeliveryAndTaskStatus(t *testing.T) {
 }
 
 func TestPublicationRefusalPrefersUserCancellation(t *testing.T) {
+	t.Parallel()
 	task := operatorTaintTestTask(map[string]string{operatoraccess.TaintAnnotation: "x"})
 	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
 	c := operatorTaintTestClient(t, task)
@@ -342,6 +352,7 @@ func failingTaskListClient(base client.WithWatch) client.WithWatch {
 }
 
 func TestWorkspaceOperatorTaintHonoursLinkedTaskMarkers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "ws", UID: "ws-uid"}}
 	for name, tc := range map[string]struct {
@@ -369,6 +380,7 @@ func TestWorkspaceOperatorTaintHonoursLinkedTaskMarkers(t *testing.T) {
 }
 
 func TestPublicationRefusedForContinuationSharingATaskTaintedIncarnation(t *testing.T) {
+	t.Parallel()
 	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "ws", UID: "ws-uid"}}
 	predecessor := operatorTaintedLinkedTask("predecessor", "predecessor-uid", workspace)
 	continuation := operatorTaintTestTask(nil)
@@ -406,6 +418,7 @@ func TestPublicationRefusedForContinuationSharingATaskTaintedIncarnation(t *test
 }
 
 func TestTaskTaintedWorkspaceIsNeverReusedOrResumedWithoutWorkspaceMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, plan, workspace := externalACPSessionLifecycleFixture(t)
 	continuation := task.DeepCopy()
@@ -466,6 +479,7 @@ func TestTaskTaintedWorkspaceIsNeverReusedOrResumedWithoutWorkspaceMarker(t *tes
 }
 
 func TestAttachmentHandoffRefusesATaskTaintedWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "ws", UID: "ws-uid"}}
 	holder := operatorTaintedLinkedTask("holder", "holder-uid", workspace)
@@ -488,6 +502,7 @@ func TestAttachmentHandoffRefusesATaskTaintedWorkspace(t *testing.T) {
 }
 
 func TestSuspensionRefusesTaskTaintedWorkspaceWithoutWorkspaceMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	workspace := &workspacev1alpha1.ExecutionWorkspace{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "team", Name: "ws", UID: "ws-uid",
@@ -513,6 +528,7 @@ func TestSuspensionRefusesTaskTaintedWorkspaceWithoutWorkspaceMarker(t *testing.
 }
 
 func TestIdleRetentionDeletesTaskTaintedSuspendableWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	workspace := retentionTestWorkspace(t, "acp-ws-retention-task-tainted", func(w *workspacev1alpha1.ExecutionWorkspace) {
 		w.Spec.Lifecycle.DefaultOnDetach = workspacev1alpha1.WorkspaceOnDetachSuspend
@@ -536,6 +552,7 @@ func TestIdleRetentionDeletesTaskTaintedSuspendableWorkspace(t *testing.T) {
 }
 
 func TestSettlementDeletesTaskTaintedSuspendWorkspaceWithoutWorkspaceMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fixture := suspendableSubstrateFixture(t)
 	workspace := acpAdapterWorkspace(t, "")
@@ -570,6 +587,7 @@ func TestSettlementDeletesTaskTaintedSuspendWorkspaceWithoutWorkspaceMarker(t *t
 }
 
 func TestCheckpointRoutingRefusesTaskTaintedSourceWithoutWorkspaceMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	provider := f.provider.DeepCopy()
@@ -620,6 +638,7 @@ func (r *hideFirstTaskTaintReader) List(ctx context.Context, list client.ObjectL
 }
 
 func TestAttachmentAttemptRechecksLinkedTaskTaint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, plan, workspace := externalACPSessionLifecycleFixture(t)
 	continuation := task.DeepCopy()

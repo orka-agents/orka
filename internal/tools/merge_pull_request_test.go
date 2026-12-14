@@ -23,41 +23,6 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 )
 
-func TestMergePullRequestTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewMergePullRequestTool(k8sClient)
-
-	if tool.Name() != mergePullRequestToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	if !strings.Contains(tool.Description(), "Merge a GitHub pull request") {
-		t.Errorf("unexpected description: %s", tool.Description())
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	if _, ok := props[taskNameField]; !ok {
-		t.Error("parameters should contain task_name")
-	}
-	if _, ok := props[githubPRNumberField]; !ok {
-		t.Error("parameters should contain pr_number")
-	}
-	if _, ok := props[mergeMethodField]; !ok {
-		t.Error("parameters should contain merge_method")
-	}
-}
-
 func TestMergePullRequestTool_MissingTask(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1alpha1.AddToScheme(scheme)

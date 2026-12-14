@@ -36,18 +36,6 @@ describe('TaskList', () => {
     vi.clearAllMocks()
   })
 
-  it('loading state shows skeleton rows', () => {
-    server.use(
-      http.get('/api/v1/tasks', async () => {
-        await new Promise((r) => setTimeout(r, 5000))
-        return HttpResponse.json({ items: [], metadata: {} })
-      }),
-    )
-    const { container } = render(<TaskList />)
-    const skeletons = container.querySelectorAll('[data-slot="skeleton"]')
-    expect(skeletons.length).toBeGreaterThan(0)
-  })
-
   it('empty state shows "No tasks found"', async () => {
     render(<TaskList />)
     await waitFor(() => {

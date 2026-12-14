@@ -15,6 +15,7 @@ import (
 )
 
 func TestGatewaySessionContinuationAcrossCleanupCycles(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	base := gatewayContinuationEvent(now, "base")
@@ -54,6 +55,7 @@ func TestGatewaySessionContinuationAcrossCleanupCycles(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationConcurrentAdmissions(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	base := gatewayContinuationEvent(now, "base")
@@ -101,6 +103,7 @@ func TestGatewaySessionContinuationConcurrentAdmissions(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationPendingCleanupIsRetryable(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	first := gatewayContinuationEvent(now, "first")
@@ -140,6 +143,7 @@ func TestGatewaySessionContinuationPendingCleanupIsRetryable(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationRejectsUnrelatedCompletions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*store.SessionCleanupCompletion, store.GatewayEvent)
@@ -186,6 +190,7 @@ func TestGatewaySessionContinuationRejectsUnrelatedCompletions(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationDuplicateSources(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"event", "event with changed record ID", "canonical message", "tombstone"} {
 		t.Run(source, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -227,6 +232,7 @@ func TestGatewaySessionContinuationDuplicateSources(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationRejectsRecreatedRetiredName(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	event := gatewayContinuationEvent(time.Now().UTC().Truncate(time.Second), "recreated")
 	completion := gatewayContinuationCompletion(event, event.SessionName, "retired-session-uid")
@@ -244,6 +250,7 @@ func TestGatewaySessionContinuationRejectsRecreatedRetiredName(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationRespectsNamespace(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	event := gatewayContinuationEvent(now, "other-namespace")
@@ -259,6 +266,7 @@ func TestGatewaySessionContinuationRespectsNamespace(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationAppliesPendingLimitToSuccessor(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	first := gatewayContinuationEvent(now, "queue-first")
@@ -276,6 +284,7 @@ func TestGatewaySessionContinuationAppliesPendingLimitToSuccessor(t *testing.T) 
 }
 
 func TestGatewaySessionContinuationPreservesReservedCompletions(t *testing.T) {
+	t.Parallel()
 	for _, chat := range []bool{false, true} {
 		for _, sessionUID := range []string{"", "old-session-uid"} {
 			t.Run(fmt.Sprintf("chat=%v/UID=%s", chat, sessionUID), func(t *testing.T) {
@@ -326,6 +335,7 @@ func TestGatewaySessionContinuationPreservesReservedCompletions(t *testing.T) {
 }
 
 func TestGatewaySessionContinuationPreservesTaskCleanupReceipt(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	event := gatewayContinuationEvent(time.Now().UTC().Truncate(time.Second), "with-receipt")
 	completion := gatewayContinuationCompletion(event, event.SessionName, "old-session-uid")

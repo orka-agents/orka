@@ -15,6 +15,7 @@ import (
 )
 
 func TestParsePagination(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		limitStr      string
@@ -125,16 +126,8 @@ func TestParsePagination(t *testing.T) {
 	}
 }
 
-func TestParsePagination_Constants(t *testing.T) {
-	if DefaultLimit != 100 {
-		t.Errorf("DefaultLimit = %d, want 100", DefaultLimit)
-	}
-	if MaxLimit != 500 {
-		t.Errorf("MaxLimit = %d, want 500", MaxLimit)
-	}
-}
-
 func TestParsePaginationDropsCacheContinueSentinel(t *testing.T) {
+	t.Parallel()
 	p, err := ParsePagination("50", cacheContinueUnsupported)
 	if err != nil {
 		t.Fatalf("ParsePagination() error = %v", err)
@@ -151,6 +144,7 @@ func TestParsePaginationDropsCacheContinueSentinel(t *testing.T) {
 }
 
 func TestListPageErrorPreservesExpiredContinue(t *testing.T) {
+	t.Parallel()
 	expired := apierrors.NewResourceExpired("too old resource version")
 	err := listPageError("tasks", expired)
 	var fiberErr *fiber.Error

@@ -13,6 +13,7 @@ import (
 )
 
 func TestExternalRuntimePoolPreservesHistoricalImageAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, provenance := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unapproved image", true: "verified historical image"}[provenance], func(t *testing.T) {
 			f := newExternalRuntimePoolFixture(t)
@@ -50,6 +51,7 @@ func TestExternalRuntimePoolPreservesHistoricalImageAuthorization(t *testing.T) 
 }
 
 func TestExternalRuntimePoolRotationPreservesQueuedDemand(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []string{"provider credential", "controller epoch"} {
 		t.Run(cause, func(t *testing.T) {
 			f := newExternalRuntimePoolFixture(t)
@@ -80,6 +82,7 @@ func TestExternalRuntimePoolRotationPreservesQueuedDemand(t *testing.T) {
 }
 
 func TestExternalRuntimePoolRotationWaitsForReservationsAndFinalization(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"session reservation", "prompt reservation", "reservation receipt", "finalizing session"} {
 		t.Run(state, func(t *testing.T) {
 			f := newExternalRuntimePoolFixture(t)
@@ -124,6 +127,7 @@ func TestExternalRuntimePoolRotationWaitsForReservationsAndFinalization(t *testi
 }
 
 func TestExternalRuntimePoolTerminalRetirementStillWaitsForQueuedDemand(t *testing.T) {
+	t.Parallel()
 	for _, deleting := range []bool{false, true} {
 		t.Run(map[bool]string{false: "scale down", true: "delete workspace"}[deleting], func(t *testing.T) {
 			f := newExternalRuntimePoolFixture(t)

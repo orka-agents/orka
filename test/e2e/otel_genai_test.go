@@ -416,6 +416,7 @@ func patchOTelControllerManager(deploymentName string, containerIndex int, args 
 		"--timeout="+controllerRolloutTimeout(deploymentName).String())
 	_, err = utils.Run(cmd)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "failed waiting for controller-manager rollout")
+	waitControllerWriteFencesOpen()
 
 	EventuallyWithOffset(1, func() error {
 		_, err := fetchServiceProxyBody(namespace, controllerAPIService, 8080, "/healthz")

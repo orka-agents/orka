@@ -36,6 +36,7 @@ func assertNativeSessionEnvironment(t *testing.T, env []corev1.EnvVar, want int)
 }
 
 func TestRuntimePoolNativeSessionLimitsWorkloadContracts(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{0, 12 << 20, harnessv2.MaxNativeSessionBytes} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			want := limit
@@ -80,6 +81,7 @@ func TestRuntimePoolNativeSessionLimitsWorkloadContracts(t *testing.T) {
 }
 
 func TestRuntimePoolNativeSessionLimitRejectsBeforeResourceCreation(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{-1, harnessv2.MaxNativeSessionBytes + 1} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			pool := runtimePoolTestObject(1)
@@ -110,6 +112,7 @@ func TestRuntimePoolNativeSessionLimitRejectsBeforeResourceCreation(t *testing.T
 }
 
 func TestRuntimePoolNativeSessionLimitChangesTemplateRevision(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
 	cfg, err := r.runtimePoolConfig(pool)
@@ -133,6 +136,7 @@ func TestRuntimePoolNativeSessionLimitChangesTemplateRevision(t *testing.T) {
 }
 
 func TestRuntimePoolEnvironmentCarriesNonDefaultCapacity(t *testing.T) {
+	t.Parallel()
 	capacityEnvironment := func(capacity *corev1alpha1.RuntimePoolCapacitySpec) map[string]string {
 		pool := runtimePoolTestObject(1)
 		pool.Spec.Capacity = capacity

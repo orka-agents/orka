@@ -18,6 +18,7 @@ import (
 )
 
 func TestBeginMemoryConsolidationRunReceiptKeepsNoInput(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	datasetID := advanceTestEpoch(t, s, testWriteFence)
@@ -48,6 +49,7 @@ func TestBeginMemoryConsolidationRunReceiptKeepsNoInput(t *testing.T) {
 }
 
 func TestCompleteMemoryConsolidationRunReceiptKeepsNoReport(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	datasetID := advanceTestEpoch(t, s, testWriteFence)

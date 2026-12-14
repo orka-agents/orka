@@ -36,6 +36,7 @@ const (
 )
 
 func TestJournalDeduplicatesWithinPassAndAcrossRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -88,6 +89,7 @@ func TestJournalDeduplicatesWithinPassAndAcrossRecovery(t *testing.T) {
 }
 
 func TestJournalPlanReplaySurvivesSQLiteReopen(t *testing.T) {
+	t.Parallel()
 	const (
 		firstPlanSummary  = "first"
 		secondPlanSummary = testJournalDone
@@ -171,6 +173,7 @@ func TestJournalPlanReplaySurvivesSQLiteReopen(t *testing.T) {
 }
 
 func TestJournalRedactsAcrossPersistedPlanAndEventCopies(t *testing.T) {
+	t.Parallel()
 	for _, leading := range []string{"", "?x=1"} {
 		t.Run("leading="+leading, func(t *testing.T) {
 			testJournalRedactsAcrossPersistedPlanAndEventCopies(t, leading)
@@ -231,6 +234,7 @@ func testJournalRedactsAcrossPersistedPlanAndEventCopies(t *testing.T, leading s
 }
 
 func TestJournalDeduplicatesAcrossConcurrentStates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -285,6 +289,7 @@ func TestJournalDeduplicatesAcrossConcurrentStates(t *testing.T) {
 }
 
 func TestJournalDeduplicatesRealAndRecoveredToolTerminalOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		closureFirst bool
@@ -370,6 +375,7 @@ func TestJournalDeduplicatesRealAndRecoveredToolTerminalOutcomes(t *testing.T) {
 }
 
 func TestJournalRecoveryScansOnlyCurrentPromptTail(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	var oldEvent harnessv2.Event
@@ -416,6 +422,7 @@ func TestJournalRecoveryScansOnlyCurrentPromptTail(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitAcrossPlanUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -472,6 +479,7 @@ func TestJournalRedactsCredentialSplitAcrossPlanUpdates(t *testing.T) {
 }
 
 func TestJournalDoesNotPublishLongAssignmentKeyAndValue(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		update harnessv2.UpdateEvent
@@ -533,6 +541,7 @@ func TestJournalDoesNotPublishLongAssignmentKeyAndValue(t *testing.T) {
 }
 
 func TestJournalFailsClosedAcrossSessionTaskTurns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	firstMapContext := testMapContext()
@@ -594,7 +603,84 @@ func TestJournalFailsClosedAcrossSessionTaskTurns(t *testing.T) {
 	}
 }
 
+func TestJournalPreservesCanonicalToolKindAcrossSessionTaskTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eventStore := storetest.NewFakeExecutionEventStore()
+	mapCtx := testMapContext()
+	firstState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := testJournalSecretPrefix
+	suffix := strings.Repeat("b", 24)
+	first := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdatePlan,
+		Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{
+			Content: prefix, Status: harnessv2.PlanEntryInProgress,
+		}}},
+	})
+	if appended, isNew, err := firstState.AppendUpdateIfNew(ctx, first); err != nil || !isNew || appended == nil ||
+		!strings.Contains(appended.ContentText, prefix) {
+		t.Fatalf("first Task did not publish the first fragment: new=%t err=%v", isNew, err)
+	}
+
+	mapCtx.TaskName = testJournalSecondTaskName
+	mapCtx.StreamID = testJournalSecondTaskName
+	secondState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !secondState.logicalFieldHistorySaturated {
+		t.Fatal("continued session journal did not enter fail-closed redaction mode")
+	}
+	second := testUpdateEvent(2, first.Identity.Timestamp.Add(time.Millisecond), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdateToolCallUpdate,
+		ToolCall: &harnessv2.ToolCallUpdate{
+			ToolCallID: "call-second-turn", Title: suffix, Kind: "execute", Status: harnessv2.ToolCallStatusCompleted,
+			Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: suffix}},
+		},
+	})
+	second.Identity.TaskUID = "task-uid-2"
+	second.Identity.PromptID = "prompt-2"
+	if _, isNew, err := secondState.AppendUpdateIfNew(ctx, second); err != nil || !isNew {
+		t.Fatalf("append second Task tool event: new=%t err=%v", isNew, err)
+	}
+	listed, err := eventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
+		Namespace: mapCtx.Namespace, StreamType: store.ExecutionEventStreamTypeTask, StreamID: mapCtx.StreamID, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Type != executionevents.ExecutionEventTypeToolCallCompleted {
+		t.Fatal("expected one persisted completed tool event in the second Task")
+	}
+	persisted := listed[0]
+	var content struct {
+		Title    string `json:"title"`
+		ToolKind string `json:"toolKind"`
+	}
+	if err := json.Unmarshal(persisted.Content, &content); err != nil {
+		t.Fatal(err)
+	}
+	if content.ToolKind != "execute" || persisted.ToolName != "execute" {
+		t.Fatalf("persisted toolKind = %q, toolName = %q, want both execute", content.ToolKind, persisted.ToolName)
+	}
+	redacted := executionevents.ExecutionEventRedactedValue
+	if content.Title != redacted || persisted.Summary != redacted || persisted.ContentText != redacted {
+		t.Fatal("persisted title, summary and output must remain redacted")
+	}
+	encoded, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), suffix) {
+		t.Fatal("persisted event contains the second credential fragment")
+	}
+}
+
 func TestJournalFailsClosedAcrossNonJournalSessionText(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		apply func(*store.ExecutionEvent, string)
@@ -668,6 +754,7 @@ func TestJournalFailsClosedAcrossNonJournalSessionText(t *testing.T) {
 }
 
 func TestJournalIgnoresCurrentTaskLifecycleEventForSessionRedaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	mapCtx := testMapContext()
@@ -701,6 +788,7 @@ func TestJournalIgnoresCurrentTaskLifecycleEventForSessionRedaction(t *testing.T
 }
 
 func TestJournalRedactsCredentialSplitAcrossDiagnosticUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -733,6 +821,7 @@ func TestJournalRedactsCredentialSplitAcrossDiagnosticUpdates(t *testing.T) {
 }
 
 func TestJournalPreservesBenignPlanUpdatesAfterFieldHistoryCap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -777,6 +866,7 @@ func TestJournalPreservesBenignPlanUpdatesAfterFieldHistoryCap(t *testing.T) {
 }
 
 func TestJournalFailsClosedAfterLogicalFieldHistoryCapacity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -825,6 +915,7 @@ func TestJournalFailsClosedAfterLogicalFieldHistoryCapacity(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitAcrossPlanAndDiagnosticUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -861,6 +952,7 @@ func TestJournalRedactsCredentialSplitAcrossPlanAndDiagnosticUpdates(t *testing.
 }
 
 func TestJournalRedactsCredentialSplitAcrossPlanAndAssistantTranscript(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -893,6 +985,7 @@ func TestJournalRedactsCredentialSplitAcrossPlanAndAssistantTranscript(t *testin
 }
 
 func TestJournalRedactsCredentialSplitAcrossPlanAndToolMetadata(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -930,6 +1023,7 @@ func TestJournalRedactsCredentialSplitAcrossPlanAndToolMetadata(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitIntoTerminalUsageModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -976,6 +1070,7 @@ func TestJournalRedactsCredentialSplitIntoTerminalUsageModel(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitIntoTerminalLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		eventType  harnessv2.EventType
@@ -1050,6 +1145,7 @@ func TestJournalRedactsCredentialSplitIntoTerminalLifecycle(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitIntoPromptStreamFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -1103,6 +1199,7 @@ func TestJournalRedactsCredentialSplitIntoPromptStreamFailure(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialSplitFromAcceptedModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	mapCtx := testMapContext()
@@ -1155,6 +1252,7 @@ func TestJournalRedactsCredentialSplitFromAcceptedModel(t *testing.T) {
 }
 
 func TestJournalRetriesAppendOnlyAfterConfirmedAbsence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &faultingAppendEventStore{
@@ -1181,6 +1279,7 @@ func TestJournalRetriesAppendOnlyAfterConfirmedAbsence(t *testing.T) {
 }
 
 func TestJournalReconcilesAmbiguousCommittedAppendWithoutDuplicate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &faultingAppendEventStore{
@@ -1213,6 +1312,7 @@ func TestJournalReconcilesAmbiguousCommittedAppendWithoutDuplicate(t *testing.T)
 }
 
 func TestJournalReconcilesAmbiguousCommittedRetryWithoutDuplicate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &faultingAppendEventStore{
@@ -1242,6 +1342,7 @@ func TestJournalReconcilesAmbiguousCommittedRetryWithoutDuplicate(t *testing.T) 
 }
 
 func TestJournalReturnsPersistentAppendFailureAfterOneRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &faultingAppendEventStore{
@@ -1321,6 +1422,7 @@ func (s *stallingAppendEventStore) ListExecutionEvents(
 }
 
 func TestJournalReconcilesAnAppendThatOutlivedItsDeadline(t *testing.T) {
+	t.Parallel()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &stallingAppendEventStore{ExecutionEventStore: base}
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(t.Context())
@@ -1342,6 +1444,7 @@ func TestJournalReconcilesAnAppendThatOutlivedItsDeadline(t *testing.T) {
 }
 
 func TestJournalDoesNotRetryAnAppendAfterItsDeadline(t *testing.T) {
+	t.Parallel()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &stallingAppendEventStore{ExecutionEventStore: base, skipCommit: true}
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(t.Context())
@@ -1367,6 +1470,7 @@ func TestJournalDoesNotRetryAnAppendAfterItsDeadline(t *testing.T) {
 }
 
 func TestJournalReconcileStopsWhenTheCallerCancels(t *testing.T) {
+	t.Parallel()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &stallingAppendEventStore{ExecutionEventStore: base, failAppends: true}
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(t.Context())
@@ -1394,6 +1498,7 @@ func TestJournalReconcileStopsWhenTheCallerCancels(t *testing.T) {
 }
 
 func TestJournalDoesNotRetryWhenAppendAbsenceCannotBeConfirmed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	eventStore := &faultingAppendEventStore{
@@ -1418,6 +1523,7 @@ func TestJournalDoesNotRetryWhenAppendAbsenceCannotBeConfirmed(t *testing.T) {
 }
 
 func TestJournalTranscriptHistoryKeepsOneSlotWithTwoPublishedCopies(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	state, err := (Journal{EventStore: storetest.NewFakeExecutionEventStore(), MapContext: testMapContext()}).Open(ctx)
 	if err != nil {
@@ -1443,6 +1549,7 @@ func TestJournalTranscriptHistoryKeepsOneSlotWithTwoPublishedCopies(t *testing.T
 }
 
 func TestJournalRedactsCredentialsSplitAcrossAssistantChunks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -1495,6 +1602,7 @@ func TestJournalRedactsCredentialsSplitAcrossAssistantChunks(t *testing.T) {
 }
 
 func TestJournalPersistsTerminalUsageSeparatelyFromAssistantTranscript(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -1551,6 +1659,7 @@ func TestJournalPersistsTerminalUsageSeparatelyFromAssistantTranscript(t *testin
 }
 
 func TestJournalRetainsCacheAvailabilityInUsageReport(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name               string
 		wire               string
@@ -1626,6 +1735,7 @@ func TestJournalRetainsCacheAvailabilityInUsageReport(t *testing.T) {
 }
 
 func TestJournalPersistsPromptLifecycleWithRecoveryDeduplication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -1674,6 +1784,7 @@ func TestJournalPersistsPromptLifecycleWithRecoveryDeduplication(t *testing.T) {
 }
 
 func TestJournalPersistsPromptStreamFailureWithRecoveryDeduplication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -1733,6 +1844,7 @@ func TestJournalPersistsPromptStreamFailureWithRecoveryDeduplication(t *testing.
 }
 
 func TestJournalPersistsProvenPromptSettlementWithRecoveryDeduplication(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name               string
 		settlement         harnessv2.PromptSettlement
@@ -1828,6 +1940,7 @@ func TestJournalPersistsProvenPromptSettlementWithRecoveryDeduplication(t *testi
 }
 
 func TestJournalPersistsAssistantTextOnNonTerminalStreamClosure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -1868,6 +1981,7 @@ func TestJournalPersistsAssistantTextOnNonTerminalStreamClosure(t *testing.T) {
 }
 
 func TestJournalPersistsOverflowedAssistantStreamAsOmitted(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		name := "non-terminal closure"
 		if terminal {
@@ -1927,6 +2041,7 @@ func TestJournalPersistsOverflowedAssistantStreamAsOmitted(t *testing.T) {
 }
 
 func TestJournalRedactsCredentialsSplitAcrossToolUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -1972,6 +2087,7 @@ func TestJournalRedactsCredentialsSplitAcrossToolUpdates(t *testing.T) {
 }
 
 func TestJournalOmitsToolContentSplitAcrossBlocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2008,6 +2124,7 @@ func TestJournalOmitsToolContentSplitAcrossBlocks(t *testing.T) {
 }
 
 func TestJournalAggregatesContentOnlyToolFragmentsIntoTerminalEvent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2047,6 +2164,7 @@ func TestJournalAggregatesContentOnlyToolFragmentsIntoTerminalEvent(t *testing.T
 }
 
 func TestJournalPersistsBufferedToolOutputOnStreamClosure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2091,6 +2209,7 @@ func TestJournalPersistsBufferedToolOutputOnStreamClosure(t *testing.T) {
 }
 
 func TestJournalPersistsBufferedToolClosuresInProtocolOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2130,6 +2249,7 @@ func TestJournalPersistsBufferedToolClosuresInProtocolOrder(t *testing.T) {
 }
 
 func TestJournalPersistsBufferedAssistantAndToolStreamsInProtocolOrder(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name         string
 		assistantSeq uint64
@@ -2203,6 +2323,7 @@ func TestJournalPersistsBufferedAssistantAndToolStreamsInProtocolOrder(t *testin
 }
 
 func TestJournalBuffersExplicitEmptyToolSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2232,6 +2353,7 @@ func TestJournalBuffersExplicitEmptyToolSnapshot(t *testing.T) {
 }
 
 func TestJournalTerminalizesContentFreeToolAfterPersistedStart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: base, MapContext: testMapContext()}).Open(ctx)
@@ -2280,6 +2402,7 @@ func TestJournalTerminalizesContentFreeToolAfterPersistedStart(t *testing.T) {
 }
 
 func TestJournalReplacesACPToolContentSnapshots(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2320,6 +2443,7 @@ func TestJournalReplacesACPToolContentSnapshots(t *testing.T) {
 }
 
 func TestJournalRedactsToolMetadataSplitAcrossLifecycleUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2382,6 +2506,7 @@ func TestJournalRedactsToolMetadataSplitAcrossLifecycleUpdates(t *testing.T) {
 }
 
 func TestJournalOmitsOversizedToolStreamContent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2429,6 +2554,7 @@ func TestJournalOmitsOversizedToolStreamContent(t *testing.T) {
 }
 
 func TestJournalOmitsExcessOpenToolAccumulatorWithoutFailingPrompt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2480,6 +2606,7 @@ func TestJournalOmitsExcessOpenToolAccumulatorWithoutFailingPrompt(t *testing.T)
 }
 
 func TestJournalMarksContentOmittedForOverflowToolTerminalWithoutContent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2526,6 +2653,7 @@ func TestJournalMarksContentOmittedForOverflowToolTerminalWithoutContent(t *test
 }
 
 func TestJournalDeduplicationStateUsesSequenceHighWater(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2567,6 +2695,7 @@ func TestJournalDeduplicationStateUsesSequenceHighWater(t *testing.T) {
 }
 
 func TestJournalDegradesAggregateToolContentOverflow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	state, err := (Journal{EventStore: storetest.NewFakeExecutionEventStore(), MapContext: testMapContext()}).Open(ctx)
 	if err != nil {
@@ -2618,6 +2747,7 @@ func TestJournalDegradesAggregateToolContentOverflow(t *testing.T) {
 }
 
 func TestJournalPersistsUpstreamOmittedToolContentAsTruncated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
@@ -2653,6 +2783,7 @@ func TestJournalPersistsUpstreamOmittedToolContentAsTruncated(t *testing.T) {
 }
 
 func TestToolContentFragmentPreservesURIOnlyResourceLink(t *testing.T) {
+	t.Parallel()
 	got, multipleBlocks := toolContentFragment([]harnessv2.ContentBlock{{
 		Type: harnessv2.ContentBlockResourceLink,
 		URI:  "https://example.com/output.txt?X-Amz-Credential=secret&X-Amz-Signature=value#download",
@@ -2663,6 +2794,7 @@ func TestToolContentFragmentPreservesURIOnlyResourceLink(t *testing.T) {
 }
 
 func TestToolContentFragmentSanitizesURLShapedResourceName(t *testing.T) {
+	t.Parallel()
 	got, multipleBlocks := toolContentFragment([]harnessv2.ContentBlock{{
 		Type: harnessv2.ContentBlockResourceLink,
 		Name: "https://account.blob.core.windows.net/output.txt?sp=r&sig=usable-secret#download",
@@ -2675,6 +2807,7 @@ func TestToolContentFragmentSanitizesURLShapedResourceName(t *testing.T) {
 }
 
 func TestToolContentFragmentSanitizesRelativeResourceNames(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		want string
@@ -2694,6 +2827,7 @@ func TestToolContentFragmentSanitizesRelativeResourceNames(t *testing.T) {
 }
 
 func TestToolContentFragmentOmitsOpaqueResourceURI(t *testing.T) {
+	t.Parallel()
 	got, multipleBlocks := toolContentFragment([]harnessv2.ContentBlock{{
 		Type: harnessv2.ContentBlockResourceLink,
 		URI:  "data:application/json,%7B%22private%22%3A%22sensitive-payload%22%7D",
@@ -2792,6 +2926,7 @@ func (s *faultingAppendEventStore) ListExecutionEvents(
 }
 
 func TestFindPromptTerminalCarriesJournaledFailureClassification(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}

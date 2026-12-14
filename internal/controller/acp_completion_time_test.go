@@ -18,6 +18,7 @@ import (
 )
 
 func TestACPTerminalStatusPreservesCompletionTimeAfterConflict(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		phase    corev1alpha1.TaskPhase

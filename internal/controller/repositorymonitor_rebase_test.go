@@ -30,6 +30,7 @@ func (s *stubBranchRebaser) RebaseBranch(_ context.Context, req publisherservice
 }
 
 func TestRepositoryMonitorUpdateBranchRebaseStrategy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 

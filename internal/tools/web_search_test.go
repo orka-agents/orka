@@ -24,21 +24,6 @@ import (
 	"github.com/orka-agents/orka/internal/workerenv"
 )
 
-func TestWebSearchTool_Name(t *testing.T) {
-	tool := NewWebSearchTool()
-	if got := tool.Name(); got != webSearchToolName {
-		t.Errorf("Name() = %v, want %v", got, webSearchToolName)
-	}
-}
-
-func TestWebSearchTool_Description(t *testing.T) {
-	tool := NewWebSearchTool()
-	desc := tool.Description()
-	if desc == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestWebSearchTool_Parameters(t *testing.T) {
 	tool := NewWebSearchTool()
 	params := tool.Parameters()

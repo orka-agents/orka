@@ -32,6 +32,7 @@ func providerAuthorizationOutage(c client.WithWatch, evaluationFailure bool) cli
 }
 
 func TestExternalACPProviderAuthorizationOutagesRetryTaskPlanning(t *testing.T) {
+	t.Parallel()
 	for _, evaluationFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "request timeout", true: "evaluation failure"}[evaluationFailure], func(t *testing.T) {
 			r, _, _, _ := externalACPFixture(t, true)
@@ -53,6 +54,7 @@ func TestExternalACPProviderAuthorizationOutagesRetryTaskPlanning(t *testing.T) 
 }
 
 func TestExternalACPProviderAuthorizationOutagesPreserveClassReadiness(t *testing.T) {
+	t.Parallel()
 	for _, evaluationFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "request timeout", true: "evaluation failure"}[evaluationFailure], func(t *testing.T) {
 			r, class, _, _ := externalACPFixture(t, true)
@@ -73,6 +75,7 @@ func TestExternalACPProviderAuthorizationOutagesPreserveClassReadiness(t *testin
 }
 
 func TestExternalACPProviderAuthorizationOutagesDoNotQuarantineWorkspace(t *testing.T) {
+	t.Parallel()
 	for _, evaluationFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "request timeout", true: "evaluation failure"}[evaluationFailure], func(t *testing.T) {
 			r, class, provider, config := externalACPFixture(t, true)
@@ -119,6 +122,7 @@ func TestExternalACPProviderAuthorizationOutagesDoNotQuarantineWorkspace(t *test
 }
 
 func TestExternalACPProviderAuthorizationDenialRemainsPermanent(t *testing.T) {
+	t.Parallel()
 	r, class, _, _ := externalACPFixture(t, false)
 	plan, rejected := r.rejectUnsupportedACPWorkspacePlan(t.Context(), acpClassTestTask())
 	if !rejected || plan.transientError != nil || plan.rejectionReason == "" || plan.workspaceStatusError == nil {

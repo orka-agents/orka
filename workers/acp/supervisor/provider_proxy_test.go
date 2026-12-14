@@ -1220,6 +1220,137 @@ func TestRecordRejectedInferenceRequestCountsAsFinalFailure(t *testing.T) {
 	}
 }
 
+func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *testing.T) {
+	var reached atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","status":"completed"}`)
+	}))
+	defer upstream.Close()
+
+	_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: upstream.URL + "/v1", UpstreamBearerToken: testUpstreamToken,
+		ProviderKind: providerKindCodex, Model: "gpt-6.2-astra",
+	})
+	defer session.close()
+
+	mismatchBeforeSuccess := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"codex-auto-review"}`), nil,
+	)
+	_, _ = io.ReadAll(mismatchBeforeSuccess.Body)
+	_ = mismatchBeforeSuccess.Body.Close()
+	if mismatchBeforeSuccess.StatusCode != http.StatusForbidden {
+		t.Fatalf("model mismatch before success status = %d, want %d", mismatchBeforeSuccess.StatusCode, http.StatusForbidden)
+	}
+	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
+		t.Fatal(err)
+	}
+	if failed, status, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusForbidden {
+		t.Fatalf("upstreamFailureUnrecovered before any success = (%v, %d), want (true, 403)", failed, status)
+	}
+
+	okResp := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"gpt-6.2-astra"}`), nil,
+	)
+	_, _ = io.ReadAll(okResp.Body)
+	_ = okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("pinned model status = %d, want %d", okResp.StatusCode, http.StatusOK)
+	}
+	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
+		t.Fatal(err)
+	}
+	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+		t.Fatal("successful pinned-model inference did not clear earlier failure")
+	}
+
+	mismatchAfterSuccess := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"codex-auto-review"}`), nil,
+	)
+	_, _ = io.ReadAll(mismatchAfterSuccess.Body)
+	_ = mismatchAfterSuccess.Body.Close()
+	if mismatchAfterSuccess.StatusCode != http.StatusForbidden {
+		t.Fatalf("auxiliary model mismatch after success status = %d, want %d", mismatchAfterSuccess.StatusCode, http.StatusForbidden)
+	}
+	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
+		t.Fatal(err)
+	}
+	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+		t.Fatalf("auxiliary model mismatch after successful inference poisoned prompt: (%v, %d, %q)", failed, status, detail)
+	}
+	if got := reached.Load(); got != 1 {
+		t.Fatalf("upstream requests = %d, want 1", got)
+	}
+}
+
+func TestProviderProxyAuxiliaryModelMismatchDuringStreamCompletionDoesNotFailPrompt(t *testing.T) {
+	completedFlushed := make(chan struct{})
+	releaseEOF := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseEOF) }) }
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n")
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		close(completedFlushed)
+		<-releaseEOF
+	}))
+	defer func() {
+		release()
+		upstream.Close()
+	}()
+
+	_, session, binding := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: upstream.URL + "/v1", UpstreamBearerToken: testUpstreamToken,
+		ProviderKind: providerKindCodex, Model: "gpt-6.2-astra",
+	})
+	defer session.close()
+
+	primaryDone := make(chan error, 1)
+	go func() {
+		resp := doProviderProxyRequest(
+			t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+			[]byte(`{"model":"gpt-6.2-astra","stream":true}`), nil,
+		)
+		_, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err == nil && resp.StatusCode != http.StatusOK {
+			err = fmt.Errorf("primary status = %d", resp.StatusCode)
+		}
+		primaryDone <- err
+	}()
+
+	<-completedFlushed
+
+	auxResp := doProviderProxyRequest(
+		t, http.MethodPost, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential,
+		[]byte(`{"model":"codex-auto-review"}`), nil,
+	)
+	_, _ = io.ReadAll(auxResp.Body)
+	_ = auxResp.Body.Close()
+	if auxResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("auxiliary mismatch status = %d, want %d", auxResp.StatusCode, http.StatusForbidden)
+	}
+
+	release()
+	if err := <-primaryDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
+		t.Fatal(err)
+	}
+	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+		t.Fatalf("auxiliary mismatch between stream completion and EOF poisoned prompt: (%v, %d, %q)", failed, status, detail)
+	}
+}
+
 func TestSanitizeProviderUpstreamDetailIsBounded(t *testing.T) {
 	long := strings.Repeat("y", providerUpstreamDetailMaxBytes+10) + "界"
 	if got := sanitizeProviderUpstreamDetail(long); len(got) > providerUpstreamDetailMaxBytes {

@@ -132,9 +132,9 @@ Toolbox binaries must run with that glibc.
 
 | Runtime | Final base | Debian | glibc |
 | --- | --- | --- | --- |
-| Codex | `node:22.22.0-trixie-slim` | 13 (trixie) | 2.41 |
-| Claude | `node:22.22.0-trixie-slim` | 13 (trixie) | 2.41 |
-| Copilot | `node:22.22.0-trixie-slim` | 13 (trixie) | 2.41 |
+| Codex | `node:22.24.0-trixie-slim` | 13 (trixie) | 2.41 |
+| Claude | `node:22.24.0-trixie-slim` | 13 (trixie) | 2.41 |
+| Copilot | `node:22.24.0-trixie-slim` | 13 (trixie) | 2.41 |
 | OpenCode | `debian:trixie-slim` | 13 (trixie) | 2.41 |
 
 Static binaries work everywhere. Dynamically linked tools must find their

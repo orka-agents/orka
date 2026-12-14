@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepositoryMonitorPauseScopeRejectionSettlesCompletedImplementation(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"include", "exclude"} {
 		for _, failure := range []string{"", "job", "action", "command", "item"} {
 			t.Run(policy+"/"+failure, func(t *testing.T) {

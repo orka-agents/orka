@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestProductionBrokerGatewayTaskPass(t *testing.T) {
@@ -96,6 +98,7 @@ func testProductionBrokerGatewayTaskPass(t *testing.T, scenario string) {
 	s.TaskPassCredentials = map[string]gatewayruntime.TaskPassCredential{"gateway-uid": {Endpoint: server.URL, Token: "controller-target"}}
 	f.reconciler.GatewayService = s
 	f.reconciler.TaskProvenanceProtected = true
+	f.dispatcher.Client = delayTaskRunningStatus(t, f.client, 200*time.Millisecond)
 	held := holdExternalPolicyPrompt(t, f)
 	_, template, _ := acpReplyPlanningFixture(t, true)
 	rootInputs := func(task *corev1alpha1.Task) {
@@ -212,4 +215,22 @@ func testProductionBrokerGatewayTaskPass(t *testing.T, scenario string) {
 		require.Len(t, calls, 1, "replay must not repeat the write")
 	}
 	finishExternalPolicyTask(t, f, task, held, taskDone, "safe result", false)
+}
+
+func delayTaskRunningStatus(t *testing.T, base client.Client, delay time.Duration) client.Client {
+	t.Helper()
+	withWatch, ok := base.(client.WithWatch)
+	require.True(t, ok)
+	return interceptor.NewClient(withWatch, interceptor.Funcs{
+		SubResourcePatch: func(ctx context.Context, c client.Client, subresource string, object client.Object, patch client.Patch, options ...client.SubResourcePatchOption) error {
+			if task, ok := object.(*corev1alpha1.Task); ok && task.Status.Execution != nil && task.Status.Execution.State == corev1alpha1.TaskExecutionStateRunning {
+				select {
+				case <-time.After(delay):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return c.SubResource(subresource).Patch(ctx, object, patch, options...)
+		},
+	})
 }

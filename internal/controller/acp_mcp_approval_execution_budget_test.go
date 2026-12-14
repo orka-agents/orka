@@ -3,9 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,24 +36,36 @@ func (e approvalRegistryPreparationExecutor) prepareACPMCPTool(ctx context.Conte
 	return e.RegistryACPMCPToolExecutor.prepareACPMCPTool(ctx, request, descriptor)
 }
 
-type approvalRegistryHTTPTransport func(*http.Request) (*http.Response, error)
-
-func (transport approvalRegistryHTTPTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return transport(request)
-}
-
 func configureApprovalRegistryPreparation(t *testing.T, f *mcpApprovalFixture, source string, read func(context.Context) error, invoke func(context.Context) error) {
 	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/approved" {
+			http.Redirect(w, r, "/approved/complete", http.StatusTemporaryRedirect)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"workOrder":"simulated-1"}`))
+	}))
+	t.Cleanup(server.Close)
+	httpClient := server.Client()
+	httpClient.CheckRedirect = func(request *http.Request, _ []*http.Request) error {
+		f.count.Add(1)
+		if invoke != nil {
+			return invoke(request.Context())
+		}
+		return nil
+	}
 	tool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{Name: f.request.Call.ToolName, Namespace: f.request.Namespace},
 		Spec: corev1alpha1.ToolSpec{
 			Description: "approved Registry execution budget test", Parameters: &apiextensionsJSONForMCPTest,
 			BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassWrite,
 			HTTP: &corev1alpha1.HTTPExecution{
-				URL: "https://tool.example.test/approved", Method: http.MethodPost,
+				URL: server.URL + "/approved", Method: http.MethodPost,
 				Timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout - time.Second},
 			},
 		},
+		Status: validatedToolStatus(0),
 	}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "approval-task", Namespace: f.request.Namespace, UID: types.UID(f.request.Metadata.TaskUID),
@@ -83,22 +94,12 @@ func configureApprovalRegistryPreparation(t *testing.T, f *mcpApprovalFixture, s
 	}).Build()
 	f.broker.Executor = approvalRegistryPreparationExecutor{RegistryACPMCPToolExecutor{
 		Reader: reader, KubeClient: k8sfake.NewClientset(),
-		HTTPClient: &http.Client{Transport: approvalRegistryHTTPTransport(func(request *http.Request) (*http.Response, error) {
-			f.count.Add(1)
-			if invoke != nil {
-				if err := invoke(request.Context()); err != nil {
-					return nil, err
-				}
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(strings.NewReader(`{"workOrder":"simulated-1"}`)), Request: request,
-			}, nil
-		})},
+		HTTPClient: httpClient,
 	}}
 }
 
 func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -177,6 +178,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 }
 
 func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		for _, bound := range []string{"approval", "task"} {
 			t.Run(source+"/"+bound, func(t *testing.T) {
@@ -223,6 +225,7 @@ func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
 }
 
 func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"tool", "task"} {
 		t.Run(source, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)

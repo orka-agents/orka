@@ -34,6 +34,7 @@ func (c *runtimeListRecordingClient) List(ctx context.Context, list client.Objec
 }
 
 func TestRuntimeFabricResourceHandlers(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestRuntimeFabricResourceHandlers(t *testing.T) {
 }
 
 func TestRuntimeFabricReadsRequireAgentReadScopeForContextTokens(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -151,6 +153,7 @@ func TestRuntimeFabricReadsRequireAgentReadScopeForContextTokens(t *testing.T) {
 }
 
 func TestRuntimeFabricListsHonorContinuationTokens(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

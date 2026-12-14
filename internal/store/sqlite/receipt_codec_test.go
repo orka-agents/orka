@@ -44,6 +44,7 @@ type receiptCodecSample struct {
 }
 
 func TestReceiptCodecReplaysExactValues(t *testing.T) {
+	t.Parallel()
 	zero := 0
 	no := false
 	when := time.Date(2026, 9, 1, 12, 0, 0, 123456789, time.UTC)
