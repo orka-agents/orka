@@ -142,6 +142,7 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   ) &
   base_pids+=($!)
 done
+wait "$install_pid"
 if [[ -z "$images_pid" ]]; then
   (
     build_with_cache "ghcr.io-orka-agents-orka-latest" \
@@ -199,7 +200,6 @@ wait "$controller_pid"
 wait "$publisher_pid"
 controller="$(<"$work/ref-controller.txt")"
 publisher="$(<"$work/ref-publisher.txt")"
-wait "$install_pid"
 "$python" "$fixture/e2e.py" secrets --work "$work" --context "$context" --cluster "$cluster"
 kubectl --context "$context" create namespace vekil-system
 # shellcheck source=lib/e2e-admission-tls.sh
