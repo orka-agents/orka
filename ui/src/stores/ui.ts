@@ -1,4 +1,3 @@
-import { design } from '@/demo/design'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { isKubernetesNamespace } from '@/lib/connectors'
@@ -51,9 +50,9 @@ export function migrateUIState(persisted: unknown, version: number) {
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
-      sidebarCollapsed: design === 'focus',
+      sidebarCollapsed: false,
       mobileSidebarOpen: false,
-      theme: design === 'operations' ? 'dark' : design ? 'light' : 'system',
+      theme: 'system',
       namespace: 'orka-system',
       recentNamespaces: [],
       callerNamespace: null,

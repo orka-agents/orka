@@ -5,13 +5,10 @@ import tailwindcss from '@tailwindcss/vite'
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
 import path from 'path'
 
-const comparison = ['operations', 'focus'].includes(process.env.VITE_ORKA_PREVIEW ?? '')
-
-export default defineConfig(({ mode, command }) => ({
+export default defineConfig(({ mode }) => ({
   base: mode === 'demo' ? './' : '/',
   plugins: [
     TanStackRouterVite({
-      enableRouteGeneration: command !== 'serve' || mode !== 'demo' || !comparison,
       routesDirectory: './src/routes',
       generatedRouteTree: './src/routeTree.gen.ts',
       routeFileIgnorePattern: '\\.test\\.(ts|tsx)$',

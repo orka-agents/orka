@@ -1,4 +1,3 @@
-import { design } from '../design'
 import { create } from 'zustand'
 import { TOUR_STEPS } from './steps'
 
@@ -30,7 +29,7 @@ interface TourState {
 }
 
 export const useTourStore = create<TourState>()((set) => ({
-  open: !design && !hasSeenTour(),
+  open: !hasSeenTour(),
   step: 0,
   collapsed: false,
   start: () => set({ open: true, step: 0, collapsed: false }),
