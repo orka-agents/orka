@@ -7,7 +7,6 @@ MIT License - see LICENSE file for details.
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -126,7 +124,7 @@ func (t *MergePullRequestTool) Execute(ctx context.Context, argsJSON json.RawMes
 		baseURL = t.apiBaseURL
 	}
 
-	headSHA, err := getGitHubPRHeadSHA(ctx, token, owner, repo, args.PRNumber, baseURL)
+	headSHA, _, _, err := getGitHubPRDetails(ctx, token, owner, repo, args.PRNumber, baseURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to get PR head SHA: %w", err)
 	}
@@ -201,64 +199,12 @@ func resolveForgeCredentialToken(
 	return token, nil
 }
 
-func getGitHubPRHeadSHA(ctx context.Context, token, owner, repo string, prNumber int, baseURL string) (string, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, owner, repo, prNumber)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("HTTP request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	var prResp struct {
-		Head struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-	}
-	if err := json.Unmarshal(respBody, &prResp); err != nil {
-		return "", fmt.Errorf("failed to parse GitHub response: %w", err)
-	}
-
-	return prResp.Head.SHA, nil
-}
-
 func checkGitHubCIStatus(ctx context.Context, token, owner, repo, sha, baseURL string) (bool, string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/commits/%s/check-runs", baseURL, owner, repo, sha)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	respBody, err := githubGet(ctx, token, url)
 	if err != nil {
 		return false, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return false, "", fmt.Errorf("HTTP request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, "", fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var checkResp struct {
@@ -311,19 +257,9 @@ func mergeGitHubPR(ctx context.Context, token, owner, repo string, prNumber int,
 	}
 	payloadBytes, _ := json.Marshal(payload)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(payloadBytes))
+	resp, err := githubDo(ctx, githubHTTPClient, http.MethodPut, url, token, githubAcceptJSON, payloadBytes)
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

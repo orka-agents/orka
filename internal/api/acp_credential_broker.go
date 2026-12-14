@@ -211,6 +211,9 @@ func (s *Server) authorizeWorkspaceReadCredential(
 	case publisherservice.CredentialRoleTargetRead:
 		reference = workspace.PublicationReadCredentialRef
 		frozenResourceVersion = execution.PublicationReadCredentialResourceVersion
+	case publisherservice.CredentialRoleTargetWrite, publisherservice.CredentialRoleForge,
+		publisherservice.CredentialRoleCommitSign:
+		fallthrough
 	default:
 		return nil, nil, "", "", fmt.Errorf("workspace read credential role is invalid")
 	}
@@ -300,9 +303,10 @@ func publicationCredentialBinding(
 		return workspace.PublicationCredentialRef, execution.PublicationCredentialResourceVersion
 	case publisherservice.OperationPullRequestReconcile:
 		return workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion
-	default:
-		return nil, ""
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
 	}
+	return nil, ""
 }
 
 func (s *Server) taskAndPublicationForCredential(
@@ -342,9 +346,10 @@ func publicationCredentialOperation(operation publisherservice.Operation) (strin
 		return "verify", store.PublicationVerifying, publisherservice.CredentialHTTPExtraHeader
 	case publisherservice.OperationPullRequestReconcile:
 		return "pr-reconcile", store.PublicationVerifying, publisherservice.CredentialForgeToken
-	default:
-		return "", "", ""
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
 	}
+	return "", "", ""
 }
 
 func promptCredentialRoleForOperation(operation publisherservice.Operation) string {
@@ -357,9 +362,9 @@ func promptCredentialRoleForOperation(operation publisherservice.Operation) stri
 		return string(store.PromptCredentialTargetWrite)
 	case publisherservice.OperationPullRequestReconcile:
 		return string(store.PromptCredentialForge)
-	default:
-		return ""
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
 	}
+	return ""
 }
 
 func (s *Server) frozenPromptCredentialBinding(

@@ -185,7 +185,7 @@ func (s *providerProxySession) retainUnrecoveredCodexRejection(auth providerProx
 	}
 	s.lastCodexRejectionSeq = max(s.lastCodexRejectionSeq, auth.inferenceSeq)
 	if max(s.lastSuccessSeq, s.lastFailureSeq) < auth.inferenceSeq {
-		s.recordInferenceOutcomeLocked(auth.inferenceSeq, http.StatusTooManyRequests, "no confirmed retry result after the rate limit rejection")
+		s.recordInferenceOutcomeLocked(auth.inferenceSeq, http.StatusTooManyRequests, "no confirmed retry result after the rate limit rejection", providerRateLimit{limited: true, status: http.StatusTooManyRequests})
 	}
 }
 
@@ -203,7 +203,8 @@ func (s *providerProxySession) codexCancelFailure(ctx context.Context, promptID 
 		return &providerDrainTimeoutError{}
 	}
 	if s.lastCodexRejectionSeq > 0 && s.lastFailureSeq >= max(s.lastCodexRejectionSeq, s.lastSuccessSeq) {
-		return &providerUpstreamFailureError{Status: s.lastUpstreamStatus, Detail: s.lastUpstreamDetail}
+		failure := s.lastUpstreamFailureLocked()
+		return &failure
 	}
 	return nil
 }

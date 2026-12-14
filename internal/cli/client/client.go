@@ -40,14 +40,6 @@ func NewWithNamespace(baseURL, token, namespace string) *Client {
 	}
 }
 
-type ListOptions struct {
-	Namespace string
-}
-
-type GetOptions struct {
-	Namespace string
-}
-
 type AgentSummary struct {
 	Name     string `json:"name"`
 	Model    string `json:"model,omitempty"`
@@ -67,25 +59,10 @@ type agentListResponse struct {
 	} `json:"metadata"`
 }
 
-func (c *Client) ListAgents(ctx context.Context, opts ListOptions) ([]AgentSummary, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/agents")
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
+func (c *Client) ListAgents(ctx context.Context, namespace string) ([]AgentSummary, error) {
+	resp, err := getJSON[agentListResponse](ctx, c, "/api/v1/agents", map[string]string{"namespace": namespace})
 	if err != nil {
 		return nil, err
-	}
-
-	var resp agentListResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 
 	summaries := make([]AgentSummary, 0, len(resp.Items))
@@ -95,27 +72,8 @@ func (c *Client) ListAgents(ctx context.Context, opts ListOptions) ([]AgentSumma
 	return summaries, nil
 }
 
-func (c *Client) GetAgent(ctx context.Context, name string, opts GetOptions) (*AgentDetail, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/agents/" + url.PathEscape(name))
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var detail AgentDetail
-	if err := json.Unmarshal(body, &detail); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-	return &detail, nil
+func (c *Client) GetAgent(ctx context.Context, name string) (*AgentDetail, error) {
+	return getJSON[AgentDetail](ctx, c, "/api/v1/agents/"+url.PathEscape(name), nil)
 }
 
 func (c *Client) StreamChat(ctx context.Context, req ChatRequest) (*SSEReader, *http.Response, error) {
@@ -245,6 +203,22 @@ func (c *Client) resourceURL(path string, query map[string]string) (string, erro
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+func getJSON[T any](ctx context.Context, c *Client, path string, query map[string]string) (*T, error) {
+	reqURL, err := c.resourceURL(path, query)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.doGet(ctx, reqURL)
+	if err != nil {
+		return nil, err
+	}
+	var out T
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+	return &out, nil
 }
 
 func (c *Client) DoJSON(ctx context.Context, method, path string, query map[string]string, body []byte) (any, error) {
@@ -541,97 +515,16 @@ func (c *Client) ListTasksPage(ctx context.Context, opts ListTasksOptions) (*Lis
 	}, nil
 }
 
-func (c *Client) GetTask(ctx context.Context, name string, opts GetOptions) (*TaskDetail, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(name))
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var detail TaskDetail
-	if err := json.Unmarshal(body, &detail); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-	return &detail, nil
+func (c *Client) GetTask(ctx context.Context, name string) (*TaskDetail, error) {
+	return getJSON[TaskDetail](ctx, c, "/api/v1/tasks/"+url.PathEscape(name), nil)
 }
 
-func (c *Client) DeleteTask(ctx context.Context, name string, opts GetOptions) error {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(name))
-	if err != nil {
-		return fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
-	}
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-	return nil
+func (c *Client) DeleteTask(ctx context.Context, name string) error {
+	return c.DeleteResource(ctx, "/api/v1/tasks/"+url.PathEscape(name), nil)
 }
 
-func (c *Client) DeleteAgent(ctx context.Context, name string, opts GetOptions) error {
-	u, err := url.Parse(c.BaseURL + "/api/v1/agents/" + url.PathEscape(name))
-	if err != nil {
-		return fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
-	}
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-	return nil
+func (c *Client) DeleteAgent(ctx context.Context, name string) error {
+	return c.DeleteResource(ctx, "/api/v1/agents/"+url.PathEscape(name), nil)
 }
 
 type SkillSummary struct {
@@ -654,112 +547,26 @@ type skillListResponse struct {
 	} `json:"metadata"`
 }
 
-func (c *Client) ListSkills(ctx context.Context, opts ListOptions) ([]SkillSummary, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/skills")
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
+func (c *Client) ListSkills(ctx context.Context) ([]SkillSummary, error) {
+	resp, err := getJSON[skillListResponse](ctx, c, "/api/v1/skills", nil)
 	if err != nil {
 		return nil, err
 	}
-
-	var resp skillListResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
 	return resp.Items, nil
 }
 
-func (c *Client) GetSkill(ctx context.Context, name string, opts GetOptions) (*SkillDetail, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/skills/" + url.PathEscape(name))
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var detail SkillDetail
-	if err := json.Unmarshal(body, &detail); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-	return &detail, nil
+func (c *Client) GetSkill(ctx context.Context, name string) (*SkillDetail, error) {
+	return getJSON[SkillDetail](ctx, c, "/api/v1/skills/"+url.PathEscape(name), nil)
 }
 
-func (c *Client) DeleteSkill(ctx context.Context, name string, opts GetOptions) error {
-	u, err := url.Parse(c.BaseURL + "/api/v1/skills/" + url.PathEscape(name))
-	if err != nil {
-		return fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
-	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
-	}
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-	return nil
+func (c *Client) DeleteSkill(ctx context.Context, name string) error {
+	return c.DeleteResource(ctx, "/api/v1/skills/"+url.PathEscape(name), nil)
 }
 
 func (c *Client) CreateSkill(ctx context.Context, body []byte) (*SkillDetail, error) {
-	u := c.BaseURL + "/api/v1/skills"
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	respBody, _, err := c.doRaw(ctx, http.MethodPost, c.BaseURL+"/api/v1/skills", body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
-	}
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (HTTP %d): %s", resp.StatusCode, string(respBody))
+		return nil, err
 	}
 
 	var detail SkillDetail
@@ -769,27 +576,8 @@ func (c *Client) CreateSkill(ctx context.Context, body []byte) (*SkillDetail, er
 	return &detail, nil
 }
 
-func (c *Client) GetTaskLogs(ctx context.Context, name string, opts GetOptions) (*TaskLogsResponse, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(name) + "/logs")
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var result TaskLogsResponse
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-	return &result, nil
+func (c *Client) GetTaskLogs(ctx context.Context, name string) (*TaskLogsResponse, error) {
+	return getJSON[TaskLogsResponse](ctx, c, "/api/v1/tasks/"+url.PathEscape(name)+"/logs", nil)
 }
 
 type StreamLogsOptions struct {
@@ -798,28 +586,18 @@ type StreamLogsOptions struct {
 }
 
 func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLogsOptions) error {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(name) + "/logs")
+	reqURL, err := c.resourceURL("/api/v1/tasks/"+url.PathEscape(name)+"/logs", map[string]string{
+		"follow":    "true",
+		"namespace": opts.Namespace,
+	})
 	if err != nil {
-		return fmt.Errorf("invalid base URL: %w", err)
+		return err
 	}
-	q := u.Query()
-	q.Set("follow", "true")
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := c.newRequest(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
-	}
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
@@ -848,27 +626,8 @@ func (c *Client) StreamTaskLogs(ctx context.Context, name string, opts StreamLog
 	return scanner.Err()
 }
 
-func (c *Client) GetTaskResult(ctx context.Context, name string, opts GetOptions) (*TaskResultResponse, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(name) + "/result")
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var result TaskResultResponse
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-	return &result, nil
+func (c *Client) GetTaskResult(ctx context.Context, name string) (*TaskResultResponse, error) {
+	return getJSON[TaskResultResponse](ctx, c, "/api/v1/tasks/"+url.PathEscape(name)+"/result", nil)
 }
 
 type ArtifactMetadata struct {
@@ -878,27 +637,13 @@ type ArtifactMetadata struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
-func (c *Client) ListArtifacts(ctx context.Context, taskName string, opts GetOptions) ([]ArtifactMetadata, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(taskName) + "/artifacts")
-	if err != nil {
-		return nil, fmt.Errorf("invalid base URL: %w", err)
-	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	body, err := c.doGet(ctx, u.String())
-	if err != nil {
-		return nil, err
-	}
-
-	var resp struct {
+func (c *Client) ListArtifacts(ctx context.Context, taskName string) ([]ArtifactMetadata, error) {
+	type artifactList struct {
 		Artifacts []ArtifactMetadata `json:"artifacts"`
 	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+	resp, err := getJSON[artifactList](ctx, c, "/api/v1/tasks/"+url.PathEscape(taskName)+"/artifacts", nil)
+	if err != nil {
+		return nil, err
 	}
 	if resp.Artifacts == nil {
 		return []ArtifactMetadata{}, nil
@@ -906,30 +651,14 @@ func (c *Client) ListArtifacts(ctx context.Context, taskName string, opts GetOpt
 	return resp.Artifacts, nil
 }
 
-func (c *Client) DownloadArtifact(
-	ctx context.Context,
-	taskName, filename string,
-	opts GetOptions,
-) ([]byte, string, error) {
-	u, err := url.Parse(c.BaseURL + "/api/v1/tasks/" + url.PathEscape(taskName) + "/artifacts/" + url.PathEscape(filename))
+func (c *Client) DownloadArtifact(ctx context.Context, taskName, filename string) ([]byte, string, error) {
+	reqURL, err := c.resourceURL("/api/v1/tasks/"+url.PathEscape(taskName)+"/artifacts/"+url.PathEscape(filename), nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid base URL: %w", err)
+		return nil, "", err
 	}
-	q := u.Query()
-	if opts.Namespace != "" {
-		q.Set("namespace", opts.Namespace)
-	}
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := c.newRequest(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to create request: %w", err)
-	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	if c.TxnToken != "" {
-		req.Header.Set("Txn-Token", c.TxnToken)
+		return nil, "", err
 	}
 
 	resp, err := c.HTTPClient.Do(req)
@@ -977,20 +706,12 @@ func extractTaskSummary(item TaskDetail) TaskSummary {
 	return s
 }
 
-func (c *Client) GetTaskPlan(ctx context.Context, name string, opts GetOptions) (any, error) {
-	query := map[string]string{}
-	if opts.Namespace != "" {
-		query["namespace"] = opts.Namespace
-	}
-	return c.DoJSON(ctx, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(name)+"/plan", query, nil)
+func (c *Client) GetTaskPlan(ctx context.Context, name string) (any, error) {
+	return c.DoJSON(ctx, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(name)+"/plan", nil, nil)
 }
 
-func (c *Client) GetTaskChildren(ctx context.Context, name string, opts GetOptions) (any, error) {
-	query := map[string]string{}
-	if opts.Namespace != "" {
-		query["namespace"] = opts.Namespace
-	}
-	return c.DoJSON(ctx, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(name)+"/children", query, nil)
+func (c *Client) GetTaskChildren(ctx context.Context, name string) (any, error) {
+	return c.DoJSON(ctx, http.MethodGet, "/api/v1/tasks/"+url.PathEscape(name)+"/children", nil, nil)
 }
 
 func (c *Client) AuthValidate(ctx context.Context) (any, error) {

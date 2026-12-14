@@ -469,7 +469,7 @@ func TestUsageStreamFallbackAfterEarlyInput(t *testing.T) {
 			require.NoError(t, err)
 			fallback, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/fallback/"})
 			require.NoError(t, err)
-			provider := llm.NewFallbackProvider(primary, []llm.FallbackEntry{{Provider: fallback, Model: "fallback-model"}})
+			provider := llm.NewFallbackProvider(primary, []llm.FallbackEntry{{Provider: fallback, Model: "fallback-model"}}, llm.NewCooldownTracker())
 			stream, err := provider.Stream(ctx, usageRequest())
 			require.NoError(t, err)
 			var output strings.Builder
@@ -578,7 +578,7 @@ func TestUsagePersistenceFailureDoesNotRepeatProviderCall(t *testing.T) {
 					if strings.Contains(strategy, "fallback") {
 						fallback, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/fallback/"})
 						require.NoError(t, err)
-						provider = llm.NewFallbackProvider(provider, []llm.FallbackEntry{{Provider: fallback}})
+						provider = llm.NewFallbackProvider(provider, []llm.FallbackEntry{{Provider: fallback}}, llm.NewCooldownTracker())
 					}
 					if streaming {
 						var stream <-chan llm.StreamChunk
@@ -642,7 +642,7 @@ func TestUsagePersistenceFailureStopsSDKRetry(t *testing.T) {
 			require.NoError(t, err)
 			fallback, err := llm.NewProvider("anthropic", llm.ProviderConfig{APIKey: "fixture", BaseURL: server.URL + "/fallback/"})
 			require.NoError(t, err)
-			provider := llm.NewFallbackProvider(llm.NewRetryProvider(primary), []llm.FallbackEntry{{Provider: fallback}})
+			provider := llm.NewFallbackProvider(llm.NewRetryProvider(primary), []llm.FallbackEntry{{Provider: fallback}}, llm.NewCooldownTracker())
 			if streaming {
 				var stream <-chan llm.StreamChunk
 				stream, err = provider.Stream(ctx, usageRequest())

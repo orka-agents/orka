@@ -58,7 +58,8 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 	if req.ResponsesInput {
 		resp.OutputItems = []llm.AssistantOutputItem{}
 	}
-	textItemOpen := false
+	var content strings.Builder
+	textItemStart := -1
 	terminalSeen := false
 	for chunk := range streamCh {
 		if chunk.Error != nil {
@@ -68,13 +69,14 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 			return nil, fmt.Errorf("stream chunk: %w", chunk.Error)
 		}
 		if chunk.Content != "" {
-			resp.Content += chunk.Content
-			if req.ResponsesInput {
-				if !textItemOpen {
-					resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{})
-				}
-				resp.OutputItems[len(resp.OutputItems)-1].Content += chunk.Content
-				textItemOpen = true
+			if req.ResponsesInput && textItemStart < 0 {
+				textItemStart = content.Len()
+				resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{})
+			}
+			content.WriteString(chunk.Content)
+			resp.Content = content.String()
+			if textItemStart >= 0 {
+				resp.OutputItems[len(resp.OutputItems)-1].Content = resp.Content[textItemStart:]
 			}
 		}
 		if chunk.ToolCall != nil {
@@ -82,14 +84,14 @@ func completeViaStream(ctx context.Context, provider llm.Provider, req *llm.Comp
 			if req.ResponsesInput {
 				call := *chunk.ToolCall
 				resp.OutputItems = append(resp.OutputItems, llm.AssistantOutputItem{ToolCall: &call})
-				textItemOpen = false
+				textItemStart = -1
 			}
 		}
 		if chunk.OutputItemDone {
-			if req.ResponsesInput && textItemOpen {
+			if textItemStart >= 0 {
 				resp.OutputItems[len(resp.OutputItems)-1].Status = chunk.OutputItemStatus
 			}
-			textItemOpen = false
+			textItemStart = -1
 		}
 		retainStreamUsage(resp, chunk)
 		if chunk.Model != "" {
@@ -132,6 +134,8 @@ func validateToolLoopCompletion(resp *llm.CompletionResponse, options ...toolLoo
 			return fmt.Errorf("LLM returned %s completion outcome with truncated tool calls (stop reason %q)", outcome, reason)
 		}
 		return fmt.Errorf("LLM returned %s completion outcome with stop reason %q", outcome, reason)
+	case llm.CompletionOutcomeFailed, llm.CompletionOutcomeUnknown:
+		fallthrough
 	default:
 		reason := ""
 		if resp != nil {
