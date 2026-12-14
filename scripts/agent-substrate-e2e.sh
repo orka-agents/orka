@@ -287,6 +287,7 @@ YAML
 }
 main() {
   for command in docker git go jq kind ko kubectl openssl python3 curl; do command -v "${command}" >/dev/null || { echo "${command} is required" >&2; return 1; }; done
+  trap cleanup EXIT
   IMAGES_PID=""
   if [[ "${E2E_IMAGE_SUITE:-}" == substrate ]]; then
     bash "${ROOT_DIR}/scripts/e2e-fetch-images.sh" "${RUNNER_TEMP}/e2e-images" &
@@ -300,7 +301,6 @@ main() {
   fi
   export DOCKER_CONFIG="${TMP_ROOT}/docker-config"
   printf '{"auths":{}}\n' >"${DOCKER_CONFIG}/config.json"
-  trap cleanup EXIT
   substrate_prepare_upstream "${ROOT_DIR}" "${TMP_ROOT}" "${KIND_CLUSTER}"
   CLUSTER_PREPARED=1
   (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate) &
