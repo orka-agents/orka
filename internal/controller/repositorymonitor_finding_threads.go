@@ -21,15 +21,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-var repositoryMonitorAddressedNote = regexp.MustCompile("^(?:✅ Addressed in `|<img alt=\"Fixed\"[^>]*> in `|\\*\\*Fixed\\*\\* in `)")
+var repositoryMonitorAddressedNote = regexp.MustCompile("^(?:✅ Addressed in `|(?:<a href=\"[^\"]+\">)?<img alt=\"Fixed\"[^>]*>(?:</a>)? in `|\\*\\*Fixed\\*\\* in `)")
 
 const repositoryMonitorGraphQLNumberVariable = "number"
 
 var repositoryMonitorInlineFindingMarker = regexp.MustCompile(`<!-- orka:repo-monitor-inline review=\S+ finding=(f-[0-9a-f]+) -->`)
 
 type repositoryMonitorReviewComment struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	InReplyTo int64  `json:"in_reply_to_id"`
 }
 
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFixedFindingThreads(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord) error {
@@ -148,13 +149,63 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorFixedFindingComments(ctx 
 			return nil, err
 		}
 		for _, comment := range comments {
-			if match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(comment.Body); match != nil && fixed[match[1]] && !found[match[1]] {
-				found[match[1]] = true
-				targets = append(targets, repositoryMonitorFindingComment{findingID: match[1], comment: comment})
+			if findingID := repositoryMonitorRootFindingID(comment); fixed[findingID] && !found[findingID] {
+				found[findingID] = true
+				targets = append(targets, repositoryMonitorFindingComment{findingID: findingID, comment: comment})
 			}
 		}
 	}
 	return targets, nil
+}
+
+func repositoryMonitorRootFindingID(comment repositoryMonitorReviewComment) string {
+	if comment.ID > 0 && comment.InReplyTo == 0 {
+		if match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(comment.Body); match != nil {
+			return match[1]
+		}
+	}
+	return ""
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewThreadLinks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord, reviewID int64, hasInline bool, findings []repositoryMonitorReviewFinding, owner, repository, token string) (repositoryMonitorReviewLinks, error) {
+	links := r.repositoryMonitorReviewLinks(owner, repository, record.HeadSHA)
+	links.threads = make(map[string]string)
+	current := make(map[string]bool)
+	historical := make(map[string]bool)
+	for _, finding := range findings {
+		if finding.ID == "" || (finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive) {
+			continue
+		}
+		current[finding.ID] = true
+		if finding.ResolvedHead == record.HeadSHA || (repositoryMonitorFindingOpen(finding) && finding.FirstHead != "" && finding.FirstHead != record.HeadSHA) {
+			historical[finding.ID] = true
+		}
+	}
+	threadURL := func(commentID int64) string {
+		return fmt.Sprintf("%s/pull/%d#discussion_r%d", links.repo, item.Number, commentID)
+	}
+	if hasInline && len(current) > 0 {
+		comments, err := r.listRepositoryMonitorReviewComments(ctx, owner, repository, token, item.Number, reviewID)
+		if err != nil {
+			return links, err
+		}
+		for _, comment := range comments {
+			if id := repositoryMonitorRootFindingID(comment); current[id] && links.threads[id] == "" {
+				links.threads[id] = threadURL(comment.ID)
+				delete(historical, id)
+			}
+		}
+	}
+	if len(historical) > 0 && r.Store != nil {
+		comments, err := r.repositoryMonitorFixedFindingComments(ctx, monitor, owner, repository, token, item.Number, historical)
+		if err != nil {
+			return links, err
+		}
+		for _, target := range comments {
+			links.threads[target.findingID] = threadURL(target.comment.ID)
+		}
+	}
+	return links, nil
 }
 
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, record *store.ReviewRecord, target repositoryMonitorFindingComment, threads map[int64]repositoryMonitorReviewThread, owner, repository, token, note string) error {
@@ -678,7 +729,7 @@ type repositoryMonitorThreadIndexEntry struct {
 	titleNorm string
 }
 
-var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^(?:<img alt="P[0-3]"[^>]*>\s*\*\*|\*\*P[0-3?]:\s*)(.+)\*\*`)
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^(?:(?:<a href="[^"]+">)?<img alt="P[0-3]"[^>]*>(?:</a>)?\s*\*\*|\*\*P[0-3?]:\s*)(.+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
 	path = strings.TrimSpace(path)
