@@ -423,32 +423,54 @@ func (r *TaskReconciler) acpPublicationReclaimTargets(
 }
 
 func (r *TaskReconciler) retireACPArtifactIdentities(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	hold, err := r.retireACPArtifactIdentitiesWithHold(ctx, task)
+	return hold == "" && err == nil, err
+}
+
+func (r *TaskReconciler) retireACPArtifactIdentitiesWithHold(ctx context.Context, task *corev1alpha1.Task) (string, error) {
 	if task == nil || task.Spec.Type != corev1alpha1.TaskTypeAgent || r.DurableControlStore == nil {
-		return true, nil
+		return "", nil
 	}
 	if !task.DeletionTimestamp.IsZero() {
 		request, err := r.acpPromptAttemptReclamationRequest(ctx, task)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if err := r.DurableControlStore.PreparePromptAttemptReclamation(ctx, request); err != nil {
 			if errors.Is(err, store.ErrNotReady) {
-				return false, nil
+				return "prepare prompt attempt reclamation: " + sanitizeStatusMessage(err.Error()), nil
 			}
-			return false, fmt.Errorf("prepare ACP prompt attempt reclamation: %w", err)
+			return "", fmt.Errorf("prepare ACP prompt attempt reclamation: %w", err)
 		}
 		if !meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) && r.ACPArtifactRetirer != nil {
 			identities, ready, identityErr := r.acpArtifactRetirementIdentities(ctx, task)
-			if identityErr != nil || !ready {
-				return ready, identityErr
+			if identityErr != nil {
+				return "", identityErr
+			}
+			if !ready {
+				return "artifact retirement identities", nil
 			}
 			if err := r.ACPArtifactRetirer.Retire(ctx, identities...); err != nil {
-				return false, fmt.Errorf("retire ACP artifact identities: %w", err)
+				return "", fmt.Errorf("retire ACP artifact identities: %w", err)
 			}
 		}
-		return r.reclaimACPTaskPromptAttempts(ctx, request)
+		reclaimed, err := r.reclaimACPTaskPromptAttempts(ctx, request)
+		if err != nil {
+			return "", err
+		}
+		if !reclaimed {
+			return "reclaim prompt attempts", nil
+		}
+		return "", nil
 	}
-	return r.retireACPTaskArtifactReferences(ctx, task)
+	retired, err := r.retireACPTaskArtifactReferences(ctx, task)
+	if err != nil {
+		return "", err
+	}
+	if !retired {
+		return "retire artifact references", nil
+	}
+	return "", nil
 }
 
 func (r *TaskReconciler) retireACPTaskArtifactReferences(ctx context.Context, task *corev1alpha1.Task) (bool, error) {

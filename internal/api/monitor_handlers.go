@@ -151,6 +151,9 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	if image := spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.validation.image must be digest-pinned with sha256")
 	}
+	if err := tools.ValidateRepositoryValidationSettings(spec.Validation); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	}
 	if repositoryMonitorPullRequestsEnabled(spec) && (spec.Agents.Reviewer == nil || strings.TrimSpace(spec.Agents.Reviewer.Name) == "") {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.agents.reviewer.name is required when pull request monitoring is enabled")
 	}
@@ -508,6 +511,9 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 			return fiber.NewError(fiber.StatusBadRequest, scope.field+" cannot be combined with issue implementation, whose pull requests would not carry the label")
 		}
 	}
+	if len(spec.Targets.PullRequests.Authors) > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.targets.pullRequests.authors cannot be combined with issue implementation, whose pull requests are not opened by a selected author")
+	}
 	return nil
 }
 
@@ -543,7 +549,7 @@ func (h *Handlers) fetchRepositoryMonitor(ctx fiber.Ctx, namespace, name string)
 		if apierrors.IsNotFound(err) {
 			return nil, fiber.NewError(fiber.StatusNotFound, "repository monitor not found")
 		}
-		return nil, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get repository monitor: %v", err))
+		return nil, storageFailure(err, fmt.Sprintf("failed to get repository monitor: %v", err))
 	}
 	return monitor, nil
 }
@@ -741,7 +747,7 @@ func (h *Handlers) CreateRepositoryMonitor(c fiber.Ctx) error {
 		if invalid := invalidObjectError("repository monitor", err); invalid != nil {
 			return invalid
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create repository monitor: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to create repository monitor: %v", err))
 	}
 	return c.Status(fiber.StatusCreated).JSON(monitor)
 }
@@ -865,7 +871,7 @@ func (h *Handlers) UpdateRepositoryMonitor(c fiber.Ctx) error {
 		if invalid := invalidObjectError("repository monitor", err); invalid != nil {
 			return invalid
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to update repository monitor: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to update repository monitor: %v", err))
 	}
 	return c.JSON(updated)
 }
@@ -886,7 +892,7 @@ func (h *Handlers) DeleteRepositoryMonitor(c fiber.Ctx) error {
 		return err
 	}
 	if err := h.client.Delete(c.Context(), monitor); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to delete repository monitor: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to delete repository monitor: %v", err))
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
@@ -940,7 +946,7 @@ func (h *Handlers) CreateRepositoryMonitorRun(c fiber.Ctx) error {
 		if errors.Is(err, store.ErrConflict) {
 			return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create monitor run: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to create monitor run: %v", err))
 	}
 	if err := h.annotateRepositoryMonitorRunRequest(c, monitor, run); err != nil {
 		if failErr := h.markRepositoryMonitorRunSignalFailed(c, run, err); failErr != nil {
@@ -966,7 +972,7 @@ func (h *Handlers) annotateRepositoryMonitorRunRequest(c fiber.Ctx, monitor *cor
 	}
 	updated.Annotations[repositoryMonitorRunRequestAnnotation] = run.ID
 	if err := h.client.Patch(c.Context(), updated, client.MergeFrom(monitor)); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to signal repository monitor run: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to signal repository monitor run: %v", err))
 	}
 	return nil
 }
@@ -988,7 +994,7 @@ func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, mo
 				Cursor:      cursor,
 			})
 			if err != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list active monitor runs: %v", err))
+				return storageFailure(err, fmt.Sprintf("failed to list active monitor runs: %v", err))
 			}
 			if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
 				return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
@@ -1033,7 +1039,7 @@ func (h *Handlers) ListRepositoryMonitorRuns(c fiber.Ctx) error {
 		Cursor:      monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor runs: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor runs: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: runs, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1077,7 +1083,7 @@ func (h *Handlers) ListRepositoryMonitorItems(c fiber.Ctx) error {
 		Cursor:         monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor items: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor items: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: items, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1123,7 +1129,10 @@ func (h *Handlers) ListRepositoryMonitorEvents(c fiber.Ctx) error {
 		Cursor:      monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor events: %v", err))
+	}
+	for i := range events {
+		events[i].MetadataJSON = tools.PublicRepositoryMonitorEventMetadata(events[i])
 	}
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1186,7 +1195,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	}
 	item, err := h.repositoryMonitorStore.GetMonitorItem(c.Context(), namespace, monitor.Name, req.Kind, strconv.FormatInt(req.Number, 10))
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect monitor target: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to inspect monitor target: %v", err))
 	}
 	if item == nil && repositoryMonitorCommandRequiresInventoriedTarget(req) {
 		return fiber.NewError(fiber.StatusBadRequest, "command target must be present in monitor inventory before this intent can be queued")
@@ -1248,7 +1257,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		Error:               errorMessage,
 	}
 	if err := h.repositoryMonitorStore.CreateCommandEvent(c.Context(), event); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create monitor command: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to create monitor command: %v", err))
 	}
 	metrics.RecordRepositoryMonitorCommand(event.Intent, event.Status)
 	var targetLabels []string
@@ -1260,7 +1269,7 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 	}
 	if event.Status != githubCommandStatusAccepted {
 		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event); err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to create monitor workflow action: %v", err))
+			return storageFailureAfterCommit(err, fmt.Sprintf("failed to create monitor workflow action: %v", err))
 		}
 		return c.Status(fiber.StatusCreated).JSON(event)
 	}
@@ -1393,7 +1402,7 @@ func (h *Handlers) ListRepositoryMonitorCommandEvents(c fiber.Ctx) error {
 		Cursor:      monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor commands: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor commands: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1414,7 +1423,7 @@ func (h *Handlers) GetRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "monitor command not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor command: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor command: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, event.MonitorName)
 	if err != nil {
@@ -1467,7 +1476,7 @@ func (h *Handlers) ListRepositoryMonitorActionRecords(c fiber.Ctx) error {
 		Cursor:      monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor actions: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor actions: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1488,7 +1497,7 @@ func (h *Handlers) GetRepositoryMonitorActionRecord(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "monitor action not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor action: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor action: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, record.MonitorName)
 	if err != nil {
@@ -1546,7 +1555,7 @@ func (h *Handlers) ListRepositoryMonitorWorkActions(c fiber.Ctx) error {
 		Cursor:         monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor workflow actions: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor workflow actions: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: actions, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1567,7 +1576,7 @@ func (h *Handlers) GetRepositoryMonitorWorkAction(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "monitor workflow action not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor workflow action: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor workflow action: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, action.MonitorName)
 	if err != nil {
@@ -1620,7 +1629,7 @@ func (h *Handlers) ListRepositoryMonitorImplementationJobs(c fiber.Ctx) error {
 		Cursor:      monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor implementation jobs: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor implementation jobs: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: jobs, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1641,7 +1650,7 @@ func (h *Handlers) GetRepositoryMonitorImplementationJob(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "monitor implementation job not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor implementation job: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor implementation job: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, job.MonitorName)
 	if err != nil {
@@ -1694,7 +1703,7 @@ func (h *Handlers) ListRepositoryMonitorGitHubMutations(c fiber.Ctx) error {
 		Cursor:       monitorListCursor(c),
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list monitor GitHub mutations: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list monitor GitHub mutations: %v", err))
 	}
 	return c.JSON(fiber.Map{apiFieldItems: records, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
@@ -1715,7 +1724,7 @@ func (h *Handlers) GetRepositoryMonitorGitHubMutation(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "monitor GitHub mutation not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor GitHub mutation: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor GitHub mutation: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, record.MonitorName)
 	if err != nil {
@@ -1746,7 +1755,7 @@ func (h *Handlers) GetRepositoryMonitorImplementationPatchPreview(c fiber.Ctx) e
 		return fiber.NewError(fiber.StatusNotFound, "monitor implementation job not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get monitor implementation job: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get monitor implementation job: %v", err))
 	}
 	monitor, err := h.fetchRepositoryMonitor(c, namespace, job.MonitorName)
 	if err != nil {
@@ -1763,7 +1772,7 @@ func (h *Handlers) GetRepositoryMonitorImplementationPatchPreview(c fiber.Ctx) e
 		return fiber.NewError(fiber.StatusNotFound, "monitor implementation patch artifact not found")
 	}
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to read monitor implementation patch artifact: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to read monitor implementation patch artifact: %v", err))
 	}
 	var patch any = string(data)
 	if json.Valid(data) {

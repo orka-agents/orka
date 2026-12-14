@@ -27,8 +27,8 @@ func TestExecutionEventUsageSummarySameEvent(t *testing.T) {
 					benign                  bool
 				}{
 					{name: "assignment", value: "=fixture-value", normalized: "=fixture-value"},
-					{name: "normalized-assignment", value: " \t=fixture-value ?x=1\t", normalized: "=fixture-value"},
-					{name: "benign", value: " openai ?x=1\t", normalized: "openai", benign: true},
+					{name: "normalized-assignment", value: " \t=fixture-value \t", normalized: "=fixture-value"},
+					{name: "benign", value: " openai \t", normalized: "openai", benign: true},
 				} {
 					t.Run(usageSummaryTestName(terminal, contextOnly)+"/"+field+"/"+fixture.name, func(t *testing.T) {
 						var provider, model, explicitModel string

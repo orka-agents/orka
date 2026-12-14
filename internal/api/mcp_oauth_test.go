@@ -140,7 +140,7 @@ func mcpOAuthRequest(t *testing.T, f *externalAuthorizationFixture, method, path
 }
 
 func TestMCPServesProtectedResourceMetadataAndChallenge(t *testing.T) {
-	t.Parallel()
+	t.Setenv("ORKA_CORS_ALLOWED_ORIGINS", "https://app.example")
 	f := newMCPOAuthFixture(t,
 		MCPServerConfig{Enabled: true, ResourceURL: mcpOAuthTestResource},
 		OIDCConfig{Issuer: mcpOAuthTestIssuer, Audience: "orka-test", Scopes: []string{"openid", "email", "groups", "offline_access"}})

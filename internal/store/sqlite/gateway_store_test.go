@@ -354,6 +354,7 @@ func TestFreezeGatewayEventTaskRuntimeAllowedToolsIsClaimFencedAndFirstWriteWins
 	}{
 		{name: "registered tools", allowedTools: []string{"read_evidence"}},
 		{name: "explicit deny all", allowedTools: []string{}},
+		{name: "nil deny all", allowedTools: nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := setupTestStore(t)
