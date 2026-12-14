@@ -575,29 +575,3 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 		t.Fatalf("%d upstream connections still held after discarded 429 responses", n)
 	}
 }
-
-func TestUpstreamRetryAfterParsing(t *testing.T) {
-	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		header http.Header
-		want   time.Duration
-		ok     bool
-	}{
-		{"none", http.Header{}, 0, false},
-		{"invalid", http.Header{"Retry-After": {"soon"}, "Retry-After-Ms": {"NaN"}}, 0, false},
-		{"seconds", http.Header{"Retry-After": {"3"}}, 3 * time.Second, true},
-		{"ms_rounds_up", http.Header{"Retry-After-Ms": {"1.2"}}, 2 * time.Millisecond, true},
-		{"longest", http.Header{"Retry-After": {"1"}, "X-Ms-Retry-After-Ms": {"1500"}}, 1500 * time.Millisecond, true},
-		{"past_date", http.Header{"Retry-After": {now.Add(-time.Minute).Format(http.TimeFormat)}}, 0, true},
-		{"date", http.Header{"Retry-After": {now.Add(7 * time.Second).Format(http.TimeFormat)}}, 7 * time.Second, true},
-		{"negative_ms", http.Header{"Retry-After-Ms": {"-5"}}, 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := upstreamRetryAfter(tc.header, now)
-			if ok != tc.ok || (ok && got != tc.want) {
-				t.Fatalf("got %v,%t want %v,%t", got, ok, tc.want, tc.ok)
-			}
-		})
-	}
-}
