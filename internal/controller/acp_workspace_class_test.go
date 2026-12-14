@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -303,6 +304,13 @@ func admitTestACPWorkspace(t *testing.T, r *TaskReconciler, workspace *workspace
 
 func acpClassTestReconciler(t *testing.T, objects ...client.Object) *TaskReconciler {
 	t.Helper()
+	return acpClassTestReconcilerOnCluster(t, nil, objects...)
+}
+
+func acpClassTestReconcilerOnCluster(
+	t *testing.T, cluster k8stesting.ObjectTracker, objects ...client.Object,
+) *TaskReconciler {
+	t.Helper()
 	scheme := testACPWorkspaceScheme(t)
 	mapper := apimeta.NewDefaultRESTMapper([]schema.GroupVersion{acpFixtureGroupVersion})
 	mapper.Add(acpFixtureGroupVersion.WithKind(acpWorkspaceProviderConfigKind), apimeta.RESTScopeRoot)
@@ -322,6 +330,9 @@ func acpClassTestReconciler(t *testing.T, objects ...client.Object) *TaskReconci
 			&corev1alpha1.Task{},
 			&corev1alpha1.RuntimePool{},
 		)
+	if cluster != nil {
+		builder = builder.WithObjectTracker(cluster)
+	}
 	if len(objects) > 0 {
 		builder = builder.WithObjects(objects...)
 	}

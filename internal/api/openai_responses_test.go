@@ -33,7 +33,7 @@ import (
 
 const responsesPath = "/openai/v1/responses"
 
-func setupResponsesHTTP(t *testing.T, upstream http.HandlerFunc, handleProbe ...bool) (*OpenAICompatHandler, *fiber.App) {
+func setupResponsesHTTP(t testing.TB, upstream http.HandlerFunc, handleProbe ...bool) (*OpenAICompatHandler, *fiber.App) {
 	t.Helper()
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -61,7 +61,7 @@ func setupResponsesHTTP(t *testing.T, upstream http.HandlerFunc, handleProbe ...
 	return h, app
 }
 
-func requestResponses(t *testing.T, app *fiber.App, body string, disabled bool) (int, []byte) {
+func requestResponses(t testing.TB, app *fiber.App, body string, disabled bool) (int, []byte) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, responsesPath, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -325,6 +325,9 @@ func TestResponsesHTTPStreamingTextAndToolIDs(t *testing.T) {
 	for _, event := range events {
 		switch event["type"] {
 		case "response.output_text.delta":
+			require.Equal(t, float64(0), event["output_index"])
+			require.Equal(t, float64(0), event["content_index"])
+			require.Equal(t, []any{}, event["logprobs"])
 			deltas += event["delta"].(string)
 		case "response.output_item.added":
 			item := event["item"].(map[string]any)

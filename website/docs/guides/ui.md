@@ -7,7 +7,7 @@ description: "The dashboard built into the controller: what each page shows and 
 
 Orka includes a web dashboard built into the controller. There is nothing extra to
 deploy, but it is off by default: the API and the `orka` CLI work without it, and
-a signed-in browser keeps its token in localStorage on the same origin as every API,
+a signed-in browser tab keeps its token in sessionStorage on the same origin as every API,
 so leave it off where nobody needs a browser UI.
 
 ## Turn it on
@@ -157,7 +157,7 @@ is not enabled on the server (`501 Not Implemented`).
 
 ## Authentication
 
-The UI uses ServiceAccount bearer tokens stored in localStorage:
+The UI uses ServiceAccount bearer tokens stored in the tab's sessionStorage, so closing the tab signs it out:
 
 1. **CLI**: `orka dashboard` creates a 24-hour ServiceAccount token with `kubectl create token` (or uses `--token`) and opens the browser with `#token=<token>`
 2. **Manual login**: Paste a ServiceAccount token on the login page

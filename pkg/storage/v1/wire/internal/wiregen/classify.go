@@ -70,9 +70,7 @@ func (b *builder) classify(goType types.Type, field protoreflect.FieldDescriptor
 		if err != nil {
 			return nil, err
 		}
-		switch elem.kind {
-		case convScalar, convRecord, convBytes:
-		default:
+		if elem.kind != convScalar && elem.kind != convRecord && elem.kind != convBytes {
 			return nil, fmt.Errorf("%s: a list of %s is not in the mapping table", field.FullName(), types.TypeString(slice.Elem(), nil))
 		}
 		return &conversion{kind: convList, goType: goType, elem: elem}, nil
@@ -124,7 +122,7 @@ func classifyWellKnown(goType types.Type, field protoreflect.FieldDescriptor) *c
 		}
 	}
 	if isBytes(goType) && field.Kind() == protoreflect.BytesKind && !field.HasPresence() {
-		return &conversion{kind: convBytes, goType: goType}
+		return &conversion{kind: convBytes, goType: goType, wireType: "[]byte"}
 	}
 	return nil
 }

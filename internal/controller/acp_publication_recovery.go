@@ -150,9 +150,12 @@ func (d *ACPDispatcher) reconcilePersistedPublicationStep(
 		return d.recoverPublicationPublishing(ctx, publication, recovery)
 	case store.PublicationVerifying:
 		return d.recoverPublicationVerifying(ctx, publication, recovery)
-	default:
-		return nil, fmt.Errorf("publication recovery cannot resume state %s", publication.State)
+	case store.PublicationVerifiedExact, store.PublicationDeliveredSuperseded,
+		store.PublicationCancelledBeforePublish, store.PublicationDeliveryConflict,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed,
+		store.PublicationOutcomeUnknown:
 	}
+	return nil, fmt.Errorf("publication recovery cannot resume state %s", publication.State)
 }
 
 func (d *ACPDispatcher) recoverPublicationPreparing(

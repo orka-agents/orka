@@ -138,9 +138,10 @@ func (r *TaskWaitReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.reconcileWaiting(ctx, task)
 	case corev1alpha1.TaskWaitStateResuming:
 		return r.reconcileResuming(ctx, task)
-	default:
-		return ctrl.Result{}, nil
+	case corev1alpha1.TaskWaitStateResumed, corev1alpha1.TaskWaitStateExpired,
+		corev1alpha1.TaskWaitStateCancelled, corev1alpha1.TaskWaitStateAbandoned:
 	}
+	return ctrl.Result{}, nil
 }
 
 func taskWaitRetry(done bool) ctrl.Result {
@@ -166,7 +167,7 @@ func (r *TaskWaitReconciler) reconcileRequested(ctx context.Context, task *corev
 	if execution == nil || execution.Attempt != wait.Attempt || execution.PromptID != wait.PromptID {
 		return r.finishWithoutResume(ctx, task, corev1alpha1.TaskWaitStateAbandoned, "the turn that requested the wait was superseded")
 	}
-	if !taskwait.TerminalPhase(task.Status.Phase) {
+	if !task.Status.Phase.IsTerminal() {
 		return ctrl.Result{RequeueAfter: taskWaitPendingTurnInterval}, nil
 	}
 	if task.Status.Phase != corev1alpha1.TaskPhaseSucceeded ||
@@ -756,9 +757,16 @@ func taskWaitTurnPublished(parked *corev1alpha1.Task) bool {
 	switch delivery.State {
 	case corev1alpha1.TaskDeliveryStateVerifiedExact, corev1alpha1.TaskDeliveryStateDeliveredSuperseded:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskDeliveryStateNotRequested, corev1alpha1.TaskDeliveryStateValidating,
+		corev1alpha1.TaskDeliveryStatePreparing, corev1alpha1.TaskDeliveryStatePrepared,
+		corev1alpha1.TaskDeliveryStatePublishing, corev1alpha1.TaskDeliveryStateVerifying,
+		corev1alpha1.TaskDeliveryStateReadValidated, corev1alpha1.TaskDeliveryStateNoChange,
+		corev1alpha1.TaskDeliveryStateCancelledBeforePublish,
+		corev1alpha1.TaskDeliveryStateReadOnlyWorkspaceModified,
+		corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryStateCredentialBlocked,
+		corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 	}
+	return false
 }
 
 func taskContinuationPrompt(parked *corev1alpha1.Task) string {

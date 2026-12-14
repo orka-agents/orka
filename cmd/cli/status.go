@@ -52,7 +52,7 @@ func runStatus(ctx context.Context, apiClient *client.Client, stdout, stderr io.
 	}
 	_, _ = fmt.Fprintln(stdout)
 
-	agents, err := apiClient.ListAgents(ctx, client.ListOptions{})
+	agents, err := apiClient.ListAgents(ctx, "")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "  Agents:  ✗ Error (%v)\n", err)
 	} else {

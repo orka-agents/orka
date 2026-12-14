@@ -12,6 +12,7 @@ import (
 	"time"
 
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -40,6 +41,8 @@ func (r CredentialMaterialRequest) Validate() error {
 		if r.Reference.Kind == CredentialSSHSigningKey || r.Reference.Role == CredentialRoleCommitSign {
 			expected = CredentialSSHSigningKey
 		}
+	case OperationWorkspaceResolve, OperationWorkspacePrepare, OperationPublicationPreflight,
+		OperationPublicationPublish, OperationPublicationVerify, OperationPublicationReclaim:
 	}
 	if err := validateCredentialReference(&r.Reference, expected); err != nil {
 		return err
@@ -69,6 +72,7 @@ func (r CredentialMaterialRequest) Validate() error {
 		}
 	case OperationPullRequestReconcile:
 		allowed = r.Reference.Role == CredentialRoleForge
+	case OperationPublicationReclaim:
 	}
 	if !allowed {
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference role is invalid for the parent operation", 400, false, nil)
@@ -153,6 +157,11 @@ func (p *brokerCredentialProvider) Read(ctx context.Context, request CredentialM
 	defer response.Body.Close() //nolint:errcheck
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, maxCredentialBrokerResponseBytes+1))
 	if readErr != nil || int64(len(data)) > maxCredentialBrokerResponseBytes || response.StatusCode != http.StatusOK {
+		if readErr == nil && int64(len(data)) <= maxCredentialBrokerResponseBytes {
+			if known := credentialBrokerRejection(response.StatusCode, data); known != nil {
+				return nil, "", known
+			}
+		}
 		retryable := response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests
 		return nil, "", apiError(ErrCredential, "credential_broker_rejected", "operation credential broker rejected the request", response.StatusCode, retryable, readErr)
 	}
@@ -165,4 +174,21 @@ func (p *brokerCredentialProvider) Read(ctx context.Context, request CredentialM
 		return nil, "", apiError(ErrCredential, "credential_broker_response_invalid", "operation credential broker returned invalid material", 502, false, nil)
 	}
 	return value, decoded.ResourceVersion, nil
+}
+
+func credentialBrokerRejection(status int, data []byte) error {
+	var decoded struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return nil
+	}
+	switch {
+	case status == http.StatusGone && workspacecredential.IsTerminalCode(decoded.Error):
+		return apiError(ErrCredential, decoded.Error, "operation credential no longer matches the authority frozen at queue", status, false, nil)
+	case status == http.StatusServiceUnavailable && decoded.Error == workspacecredential.CodeBrokerUnavailable:
+		return apiError(ErrCredential, decoded.Error, "operation credential broker could not read the credential", status, true, nil)
+	default:
+		return nil
+	}
 }

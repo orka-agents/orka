@@ -795,7 +795,7 @@ func terminalOutcome(event *harnessv2.Event) harnessv2.PromptOutcome {
 		return harnessv2.PromptOutcomeFailed
 	case harnessv2.EventOutcomeUnknown:
 		return harnessv2.PromptOutcomeUnknown
-	default:
-		return ""
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
 	}
+	return ""
 }

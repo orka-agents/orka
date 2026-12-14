@@ -13,6 +13,8 @@ import (
 	"github.com/orka-agents/orka/internal/cli/client"
 )
 
+const tasksAPIPath = "/api/v1/tasks"
+
 type statusRoundTripper func(*http.Request) (*http.Response, error)
 
 func (transport statusRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {

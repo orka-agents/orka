@@ -140,6 +140,9 @@ func TestSessionTurnWithAnotherLaunchModeRecreatesTheRuntimeSession(t *testing.T
 	defer closeStore()
 	continuity, _ := newBootstrapTrackingSessionContinuity(t, controlStore, "mode-switch-session-uid")
 	control := ensureACPSessionForTest(t, continuity, fence, "mode-switch")
+	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("mode-switch-profile"))
+	lineage := testACPSessionLineageForDispatcher(string(profileDigest))
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, lineage)
 	appendBootstrapHistoryForTest(t, controlStore, control)
 	configuration := harnessv2.MCPPolicyConfiguration{
 		ToolPolicyDigest: testControlDigestForDispatcher("tool"), ApprovalPolicyDigest: testControlDigestForDispatcher("approval"),
@@ -151,7 +154,6 @@ func TestSessionTurnWithAnotherLaunchModeRecreatesTheRuntimeSession(t *testing.T
 	askDigest, err := acpDomainDigest("runtime-session-mcp-configuration", configuration)
 	require.NoError(t, err)
 
-	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("mode-switch-profile"))
 	task := newBootstrapSessionTaskForTest(
 		t, controlStore, fence, control, "mode-switch-task", types.UID("99999999-9999-9999-9999-999999999999"),
 	)
@@ -163,7 +165,7 @@ func TestSessionTurnWithAnotherLaunchModeRecreatesTheRuntimeSession(t *testing.T
 		RuntimeInstanceID: "runtime", SupervisorBootID: "boot",
 	})
 	session, err := dispatcher.prepareTaskSession(
-		ctx, task, fence, profileDigest, askDigest, "runtime", "boot", acpSessionLineageIdentity{}, false,
+		ctx, task, fence, profileDigest, askDigest, "runtime", "boot", lineage, false,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, session)

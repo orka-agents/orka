@@ -21,15 +21,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-const repositoryMonitorAddressedPrefix = "✅ Addressed in `"
+var repositoryMonitorAddressedNote = regexp.MustCompile("^(?:✅ Addressed in `|(?:<a href=\"[^\"]+\">)?<img alt=\"Fixed\"[^>]*>(?:</a>)? in `|\\*\\*Fixed\\*\\* in `)")
 
 const repositoryMonitorGraphQLNumberVariable = "number"
 
 var repositoryMonitorInlineFindingMarker = regexp.MustCompile(`<!-- orka:repo-monitor-inline review=\S+ finding=(f-[0-9a-f]+) -->`)
 
 type repositoryMonitorReviewComment struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	InReplyTo int64  `json:"in_reply_to_id"`
 }
 
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFixedFindingThreads(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord) error {
@@ -60,7 +61,7 @@ func (r *RepositoryMonitorReconciler) markRepositoryMonitorFixedFindingThreads(c
 	if err != nil {
 		return err
 	}
-	note := repositoryMonitorAddressedPrefix + shortRepositoryMonitorHead(record.HeadSHA) + "`.\n\n"
+	note := r.commentArt().badge(repositoryMonitorBadgeFixed) + " in `" + shortRepositoryMonitorHead(record.HeadSHA) + "`.\n\n"
 	for _, target := range targets {
 		if err := r.markRepositoryMonitorFindingAddressed(ctx, monitor, item.Number, record, target, threads, owner, repository, token, note); err != nil {
 			return err
@@ -148,31 +149,76 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorFixedFindingComments(ctx 
 			return nil, err
 		}
 		for _, comment := range comments {
-			if match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(comment.Body); match != nil && fixed[match[1]] && !found[match[1]] {
-				found[match[1]] = true
-				targets = append(targets, repositoryMonitorFindingComment{findingID: match[1], comment: comment})
+			if findingID := repositoryMonitorRootFindingID(comment); fixed[findingID] && !found[findingID] {
+				found[findingID] = true
+				targets = append(targets, repositoryMonitorFindingComment{findingID: findingID, comment: comment})
 			}
 		}
 	}
 	return targets, nil
 }
 
+func repositoryMonitorRootFindingID(comment repositoryMonitorReviewComment) string {
+	if comment.ID > 0 && comment.InReplyTo == 0 {
+		if match := repositoryMonitorInlineFindingMarker.FindStringSubmatch(comment.Body); match != nil {
+			return match[1]
+		}
+	}
+	return ""
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewThreadLinks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord, reviewID int64, hasInline bool, findings []repositoryMonitorReviewFinding, owner, repository, token string) (repositoryMonitorReviewLinks, error) {
+	links := r.repositoryMonitorReviewLinks(owner, repository, record.HeadSHA)
+	links.threads = make(map[string]string)
+	current := make(map[string]bool)
+	historical := make(map[string]bool)
+	for _, finding := range findings {
+		if finding.ID == "" || (finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive) {
+			continue
+		}
+		current[finding.ID] = true
+		if finding.ResolvedHead == record.HeadSHA || (repositoryMonitorFindingOpen(finding) && finding.FirstHead != "" && finding.FirstHead != record.HeadSHA) {
+			historical[finding.ID] = true
+		}
+	}
+	threadURL := func(commentID int64) string {
+		return fmt.Sprintf("%s/pull/%d#discussion_r%d", links.repo, item.Number, commentID)
+	}
+	if hasInline && len(current) > 0 {
+		comments, err := r.listRepositoryMonitorReviewComments(ctx, owner, repository, token, item.Number, reviewID)
+		if err != nil {
+			return links, err
+		}
+		for _, comment := range comments {
+			if id := repositoryMonitorRootFindingID(comment); current[id] && links.threads[id] == "" {
+				links.threads[id] = threadURL(comment.ID)
+				delete(historical, id)
+			}
+		}
+	}
+	if len(historical) > 0 && r.Store != nil {
+		comments, err := r.repositoryMonitorFixedFindingComments(ctx, monitor, owner, repository, token, item.Number, historical)
+		if err != nil {
+			return links, err
+		}
+		for _, target := range comments {
+			links.threads[target.findingID] = threadURL(target.comment.ID)
+		}
+	}
+	return links, nil
+}
+
 func (r *RepositoryMonitorReconciler) markRepositoryMonitorFindingAddressed(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, record *store.ReviewRecord, target repositoryMonitorFindingComment, threads map[int64]repositoryMonitorReviewThread, owner, repository, token, note string) error {
 	mutationID := repositoryMonitorFindingAddressedMutationID(record, target.findingID)
-	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutationID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		mutation = &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10), Status: repositoryMonitorAutomergeStateStarted}
-		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
-			return err
-		}
-	case err != nil:
+	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, Operation: "mark_finding_addressed", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: record.HeadSHA, Reason: target.findingID, ExternalID: strconv.FormatInt(target.comment.ID, 10)})
+	if err != nil {
 		return err
-	case mutation.Status == repositoryMonitorRunPhaseSucceeded:
+	}
+	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
 		return nil
 	}
 	markErr := func() error {
-		if !strings.HasPrefix(target.comment.Body, repositoryMonitorAddressedPrefix) {
+		if !repositoryMonitorAddressedNote.MatchString(target.comment.Body) {
 			if err := r.updateRepositoryMonitorReviewComment(ctx, owner, repository, token, target.comment.ID, note+target.comment.Body); err != nil {
 				return err
 			}
@@ -330,6 +376,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 	var decoded struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
@@ -337,7 +384,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGraphQL(ctx context
 		return fmt.Errorf("failed to parse GitHub GraphQL response: %w", err)
 	}
 	if len(decoded.Errors) > 0 {
-		return fmt.Errorf("GitHub GraphQL error: %s", decoded.Errors[0].Message)
+		return &repositoryMonitorGraphQLError{Type: decoded.Errors[0].Type, Message: decoded.Errors[0].Message}
 	}
 	return json.Unmarshal(decoded.Data, out)
 }
@@ -426,9 +473,13 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorFindingThreadMarking
 
 const (
 	repositoryMonitorSkipReasonPublishedOnGitHub = "already_published_on_github"
+	repositoryMonitorGraphQLIDsVariable          = "ids"
 )
 
-var repositoryMonitorReviewVerdictLineRegex = regexp.MustCompile(`(?m)^\*\*Verdict:\*\*\s*([a-z_]+)\b`)
+var (
+	repositoryMonitorReviewVerdictMarkerRegex = regexp.MustCompile(`\A<!-- orka:review-verdict ([a-z_]+) -->\n`)
+	repositoryMonitorReviewVerdictLineRegex   = regexp.MustCompile(`\A## Orka review\n\n\*\*Verdict:\*\*[ \t]*([a-z_]+)\b`)
+)
 
 func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestReviewResponse) bool {
 	if review.User == nil {
@@ -437,8 +488,73 @@ func repositoryMonitorReviewAuthoredByBot(review repositoryMonitorPullRequestRev
 	return strings.EqualFold(strings.TrimSpace(review.User.Type), "Bot")
 }
 
+func repositoryMonitorReviewSubmitted(review repositoryMonitorPullRequestReviewResponse) bool {
+	switch strings.ToUpper(strings.TrimSpace(review.State)) {
+	case "COMMENTED", "CHANGES_REQUESTED", "APPROVED":
+		return true
+	default:
+		return false
+	}
+}
+
+func repositoryMonitorSameHeadReviewCandidates(reviews []repositoryMonitorPullRequestReviewResponse, markerPrefix string) []repositoryMonitorPullRequestReviewResponse {
+	var candidates []repositoryMonitorPullRequestReviewResponse
+	for _, review := range slices.Backward(reviews) {
+		if !repositoryMonitorReviewAuthoredByBot(review) || !strings.Contains(review.Body, markerPrefix) {
+			continue
+		}
+		if !repositoryMonitorReviewSubmitted(review) {
+			continue
+		}
+		candidates = append(candidates, review)
+	}
+	return candidates
+}
+
+func (r *RepositoryMonitorReconciler) newestRepositoryMonitorOwnReview(ctx context.Context, token string, candidates []repositoryMonitorPullRequestReviewResponse) (*repositoryMonitorPullRequestReviewResponse, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(candidates))
+	for _, review := range candidates {
+		id := strings.TrimSpace(review.NodeID)
+		if id == "" {
+			return nil, fmt.Errorf("GitHub review %d has no node ID", review.ID)
+		}
+		ids = append(ids, id)
+	}
+	const query = `query($ids:[ID!]!) { nodes(ids:$ids) { ... on PullRequestReview { id viewerDidAuthor } } }`
+	var response struct {
+		Nodes []*struct {
+			ID              string `json:"id"`
+			ViewerDidAuthor bool   `json:"viewerDidAuthor"`
+		} `json:"nodes"`
+	}
+	if err := r.repositoryMonitorGitHubGraphQL(ctx, token, query, map[string]any{repositoryMonitorGraphQLIDsVariable: ids}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Nodes) != len(ids) {
+		return nil, fmt.Errorf("GitHub resolved %d of %d reviews", len(response.Nodes), len(ids))
+	}
+	for i, node := range response.Nodes {
+		if node == nil || node.ID != ids[i] {
+			return nil, fmt.Errorf("GitHub did not resolve review %d", candidates[i].ID)
+		}
+	}
+	for i, node := range response.Nodes {
+		if node.ViewerDidAuthor {
+			return &candidates[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func repositoryMonitorExtractVerdictFromReviewBody(body string) string {
-	match := repositoryMonitorReviewVerdictLineRegex.FindStringSubmatch(body)
+	body = strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")), repositoryMonitorUpdatedReviewNote)
+	match := repositoryMonitorReviewVerdictMarkerRegex.FindStringSubmatch(body)
+	if match == nil {
+		match = repositoryMonitorReviewVerdictLineRegex.FindStringSubmatch(body)
+	}
 	if len(match) < 2 {
 		return ""
 	}
@@ -501,15 +617,10 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 		return false, nil
 	}
 	markerPrefix := repositoryMonitorReviewMarkerPrefix(monitor, pr.Number, pr.HeadSHA)
-	var matched *repositoryMonitorPullRequestReviewResponse
-	for _, review := range slices.Backward(reviews) {
-		if !repositoryMonitorReviewAuthoredByBot(review) {
-			continue
-		}
-		if strings.Contains(review.Body, markerPrefix) {
-			matched = &review
-			break
-		}
+	matched, err := r.newestRepositoryMonitorOwnReview(ctx, token, repositoryMonitorSameHeadReviewCandidates(reviews, markerPrefix))
+	if err != nil {
+		log.FromContext(ctx).Info("could not confirm the author of pull request reviews for same-head check", "pr", pr.Number, "head", pr.HeadSHA, "error", err.Error())
+		return false, nil
 	}
 	if matched == nil {
 		return false, nil
@@ -573,7 +684,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return false, err
 	}
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_imported_from_github", fmt.Sprintf("Pull request #%d head %s already has a Bot-authored Orka review (%s); skipping duplicate review task", pr.Number, shortRepositoryMonitorHead(pr.HeadSHA), verdict), map[string]any{
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_imported_from_github", fmt.Sprintf("Pull request #%d head %s already has this monitor's Orka review (%s); skipping duplicate review task", pr.Number, shortRepositoryMonitorHead(pr.HeadSHA), verdict), map[string]any{
 		"matchedReviewID": strconv.FormatInt(matched.ID, 10),
 		"verdict":         verdict,
 		"publishID":       publishID,
@@ -618,7 +729,7 @@ type repositoryMonitorThreadIndexEntry struct {
 	titleNorm string
 }
 
-var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^\*\*P[0-3?]:\s*(.+)\*\*`)
+var repositoryMonitorDedupeInlineTitle = regexp.MustCompile(`^(?:(?:<a href="[^"]+">)?<img alt="P[0-3]"[^>]*>(?:</a>)?\s*\*\*|\*\*P[0-3?]:\s*)(.+)\*\*`)
 
 func repositoryMonitorNormalizeThreadPath(path string) string {
 	path = strings.TrimSpace(path)
@@ -643,7 +754,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 			continue
 		}
 		cleanBody := strings.TrimSpace(repositoryMonitorInlineFindingMarker.ReplaceAllString(body, ""))
-		if strings.HasPrefix(cleanBody, repositoryMonitorAddressedPrefix) {
+		if repositoryMonitorAddressedNote.MatchString(cleanBody) {
 			if _, after, ok := strings.Cut(cleanBody, "\n\n"); ok {
 				cleanBody = strings.TrimSpace(after)
 			}
@@ -665,7 +776,7 @@ func repositoryMonitorParseExistingReviewThreadsForDedupe(rawThreads []repositor
 }
 
 func repositoryMonitorMatchFindingAgainstOpenThread(finding repositoryMonitorReviewFinding, candidates []repositoryMonitorThreadIndexEntry) (repositoryMonitorThreadIndexEntry, string, bool) {
-	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(finding.Title, repositoryMonitorFindingDedupeMaxTitleRunes))
+	titleNorm := repositoryMonitorNormalizedFindingText(boundedString(sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Orka finding")), repositoryMonitorFindingDedupeMaxTitleRunes), repositoryMonitorFindingDedupeMaxTitleRunes))
 	for _, cand := range candidates {
 		if finding.ID != "" && finding.ID == cand.findingID && finding.Line == cand.line {
 			return cand, repositoryMonitorFindingDedupeReasonID, true

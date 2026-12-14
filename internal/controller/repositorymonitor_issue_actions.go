@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -447,6 +448,18 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 	if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_task_created", fmt.Sprintf("Issue #%d implementation task queued", item.Number), map[string]any{eventTaskNameField: taskName, acpSessionOutcomeCreated: created, repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation}); err != nil {
 		return 0, err
 	}
+	if queueable && item.StatusCommentID != "" {
+		statusRecord := &store.ActionRecord{
+			ID:             "implementing-" + taskName,
+			CommandEventID: command.ID,
+			ActionKind:     repositoryMonitorIssueActionImplementation,
+			SnapshotDigest: item.SnapshotDigest,
+			Summary:        "Orka has scheduled an implementation task.",
+		}
+		if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, statusRecord); err != nil {
+			log.FromContext(ctx).Info("Could not refresh implementation status comment", "issue", item.Number)
+		}
+	}
 	if created {
 		return 1, nil
 	}
@@ -590,7 +603,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		task.Spec.SessionRef = &corev1alpha1.SessionReference{
-			Name: repositoryMonitorPublicationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
+			Name: repositoryMonitorImplementationSessionName(monitor, workspace.PushBranch), Create: true, Append: false,
 		}
 	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
@@ -606,7 +619,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 			if getErr := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &existing); getErr != nil {
 				return "", false, fmt.Errorf("read existing issue action Task after create conflict: %w", getErr)
 			}
-			if validationErr := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, &existing); validationErr != nil {
+			if validationErr := validateRepositoryMonitorRecoveredIssueTask(monitor, task, &existing); validationErr != nil {
 				return "", false, validationErr
 			}
 			return taskName, false, r.retainMonitorUsageTask(ctx, &existing, usageWorkID, actionKind, 0)
@@ -614,7 +627,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		var persisted corev1alpha1.Task
 		getErr := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &persisted)
 		if getErr == nil {
-			if validationErr := validateRepositoryMonitorRecoveredIssueActionTask(monitor, task, &persisted); validationErr != nil {
+			if validationErr := validateRepositoryMonitorRecoveredIssueTask(monitor, task, &persisted); validationErr != nil {
 				return "", false, validationErr
 			}
 			return taskName, false, r.retainMonitorUsageTask(ctx, &persisted, usageWorkID, actionKind, 0)
@@ -625,6 +638,21 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTask(ctx
 		return "", false, err
 	}
 	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, actionKind, 0)
+}
+
+func validateRepositoryMonitorRecoveredIssueTask(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {
+	err := validateRepositoryMonitorRecoveredIssueActionTask(monitor, expected, actual)
+	if err == nil || expected == nil || actual == nil || expected.Spec.SessionRef == nil || actual.Spec.SessionRef == nil || expected.Spec.Workspace == nil {
+		return err
+	}
+	branch := expected.Spec.Workspace.PushBranch
+	if branch == "" || expected.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) ||
+		actual.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) {
+		return err
+	}
+	legacy := expected.DeepCopy()
+	legacy.Spec.SessionRef.Name = repositoryMonitorPublicationSessionName(monitor, branch)
+	return validateRepositoryMonitorRecoveredIssueActionTask(monitor, legacy, actual)
 }
 
 func validateRepositoryMonitorRecoveredIssueActionTask(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {
@@ -1676,9 +1704,10 @@ func repositoryMonitorACPDeliveryFailureReason(task *corev1alpha1.Task) string {
 		return "superseded"
 	case corev1alpha1.TaskDeliveryOutcomeVerifiedExact:
 		return "invalid_receipt"
-	default:
-		return "not_verified"
+	case corev1alpha1.TaskDeliveryOutcomeNotRequested, corev1alpha1.TaskDeliveryOutcomeReadValidated,
+		corev1alpha1.TaskDeliveryOutcomeReadOnlyWorkspaceModified:
 	}
+	return "not_verified"
 }
 
 func repositoryMonitorTaskRequiresACPDeliveryReceipt(task *corev1alpha1.Task) bool {
@@ -1701,9 +1730,15 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	if branch, headSHA, delivered := repositoryMonitorACPDeliveryReceipt(task); delivered {
 		configuredBranch := repositoryMonitorIssueTaskPushBranch(task)
 		if configuredBranch == "" || branch != configuredBranch {
+			if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "implementation_delivery_branch_mismatch"); err != nil {
+				return "", "", "", err
+			}
 			return repositoryMonitorIssuePhaseBlocked, "", "implementation_delivery_branch_mismatch", nil
 		}
 		if r.ArtifactStore == nil {
+			if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "artifact_store_missing"); err != nil {
+				return "", "", "", err
+			}
 			return repositoryMonitorIssuePhaseBlocked, "", "artifact_store_missing", nil
 		}
 		patchArtifact := repositoryMonitorIssuePatchSummaryArtifact(item.Number, record.ID)
@@ -1717,6 +1752,9 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 		if err := r.ArtifactStore.SaveArtifact(ctx, store.SaveArtifactRequest{Owner: store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)}, Filename: patchArtifact, ContentType: artifactContentTypeJSON, Data: deliverySummary}); err != nil {
 			if store.IsTemporaryStorageError(err) {
 				return "", "", "", err
+			}
+			if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Name, "patch_summary_artifact_save_failed"); updateErr != nil {
+				return "", "", "", updateErr
 			}
 			return repositoryMonitorIssuePhaseBlocked, "", "patch_summary_artifact_save_failed", nil
 		}
@@ -1754,26 +1792,14 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	}
 	if repositoryMonitorTaskRequiresACPDeliveryReceipt(task) {
 		reason := "implementation_delivery_" + repositoryMonitorACPDeliveryFailureReason(task)
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = reason
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, reason); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", reason, nil
 	}
 	sr := common.ParseStructuredResult(record.PayloadJSON)
 	if strings.TrimSpace(sr.Diff) == "" {
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = "implementation_patch_missing"
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "implementation_patch_missing"); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", "implementation_patch_missing", nil
@@ -1783,13 +1809,7 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 		return "", "", "", err
 	}
 	if reason != "" {
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = reason
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, reason); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", reason, nil
@@ -1822,10 +1842,7 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	mutationTaskName, err = r.createRepositoryMonitorIssueMutationTask(ctx, monitor, item, record, task, patchDigest)
 	if err != nil {
 		_ = r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, mutationCommand, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionMutateToPR, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, mutationTaskName, "mutation_task_create_failed")
-		if updateErr := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.Error = "mutation_task_create_failed"
-		}); updateErr != nil {
+		if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Name, "mutation_task_create_failed"); updateErr != nil {
 			return "", "", "", updateErr
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", "mutation_task_create_failed", nil
@@ -1932,10 +1949,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 				return "", 0, "", auditErr
 			}
 			if task.Spec.PriorTaskRef != nil {
-				if updateErr := r.updateImplementationJobForTask(ctx, monitor, task.Spec.PriorTaskRef.Name, func(job *store.ImplementationJob) {
-					job.Phase = repositoryMonitorIssuePhaseBlocked
-					job.Error = "pr_creation_failed"
-				}); updateErr != nil {
+				if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Spec.PriorTaskRef.Name, "pr_creation_failed"); updateErr != nil {
 					return "", 0, "", updateErr
 				}
 			}
@@ -1982,7 +1996,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		MonitorName:       monitor.Name,
 		Kind:              repositoryMonitorIssueKind,
 		Number:            item.Number,
-		ActionKind:        "github_pr_created",
+		ActionKind:        repositoryMonitorIssueActionPRCreated,
 		SnapshotDigest:    item.SnapshotDigest,
 		TaskName:          task.Name,
 		CommandEventID:    record.CommandEventID,
@@ -2669,22 +2683,41 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 	}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
+	deletedCommentID, recreating := ctx.Value(repositoryMonitorRecreateStatusCommentKey{}).(string)
+	if strings.TrimSpace(item.StatusCommentID) == "" && !recreating {
+		if err := r.recoverRepositoryMonitorIssueStatusCommentID(ctx, monitor, item, token, owner, repository); err != nil {
+			return err
+		}
+	}
+	stage := repositoryMonitorIssueStageFor(item, record.ActionKind)
+	hasPlan := item.WorkflowPhase == repositoryMonitorIssuePhasePlanned || item.WorkflowPhase == repositoryMonitorIssuePhasePlanReady
+	if !hasPlan && len(stage.track) > 0 && stage.track[0] == repositoryMonitorBadgeDone {
+		plan, err := r.latestCurrentIssuePlan(ctx, monitor, item)
+		if err != nil {
+			return err
+		}
+		hasPlan = plan != nil
+	}
+	body := renderRepositoryMonitorIssueStatusComment(r.commentArt(), item, record, r.repositoryMonitorLinkedPullRequestURL(ctx, monitor, item, owner, repository), hasPlan)
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
 	method := http.MethodPost
-	operation := "create_comment"
+	operation := repositoryMonitorIssueStatusCreateOperation
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", baseURL, url.PathEscape(owner), url.PathEscape(repository), item.Number)
 	if strings.TrimSpace(item.StatusCommentID) != "" {
 		method = http.MethodPatch
-		operation = "update_comment"
+		operation = repositoryMonitorIssueStatusUpdateOperation
 		endpoint = fmt.Sprintf("%s/repos/%s/%s/issues/comments/%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(item.StatusCommentID))
 	}
-	mutationID := "ghmut-" + repositoryMonitorShortHash(record.ID+"|"+operation)
-	mutation, err := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, CommandEventID: record.CommandEventID, Operation: operation, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, Reason: "issue_status_comment"})
+	mutationKey := record.ID + "|" + operation
+	if recreating {
+		mutationKey += "|recreate|" + deletedCommentID
+	}
+	mutationID := "ghmut-" + repositoryMonitorShortHash(mutationKey)
+	mutation, _, err := r.beginRepositoryMonitorGitHubMutation(ctx, monitor, &store.GitHubMutationRecord{ID: mutationID, CommandEventID: record.CommandEventID, Operation: operation, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, Reason: repositoryMonitorIssueStatusCommentReason})
 	if err != nil {
 		return err
 	}
@@ -2711,7 +2744,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	defer resp.Body.Close() //nolint:errcheck
 	respBody, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
 	if err != nil {
-		return err
+		return r.failRepositoryMonitorGitHubMutation(ctx, monitor, mutation, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		mutation.Status = repositoryMonitorRunPhaseFailed
@@ -2720,12 +2753,13 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 			return err
 		}
 		if method == http.MethodPatch && resp.StatusCode == http.StatusNotFound {
+			deletedID := item.StatusCommentID
 			item.StatusCommentID = ""
 			item.StatusCommentURL = ""
 			if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 				return err
 			}
-			return r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, record)
+			return r.upsertRepositoryMonitorIssueStatusComment(context.WithValue(ctx, repositoryMonitorRecreateStatusCommentKey{}, deletedID), monitor, item, record)
 		}
 		return &repositoryMonitorGitHubAPIError{Operation: operation, StatusCode: resp.StatusCode, Body: string(respBody)}
 	}
@@ -2734,7 +2768,7 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 		HTMLURL string `json:"html_url"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
-		return err
+		return r.failRepositoryMonitorGitHubMutation(ctx, monitor, mutation, err)
 	}
 	if parsed.ID > 0 {
 		item.StatusCommentID = strconv.FormatInt(parsed.ID, 10)
@@ -2755,42 +2789,185 @@ func (r *RepositoryMonitorReconciler) upsertRepositoryMonitorIssueStatusComment(
 	return nil
 }
 
-func renderRepositoryMonitorIssueStatusComment(item *store.MonitorItem, record *store.ActionRecord) string {
-	state := strings.TrimSpace(item.WorkflowPhase)
-	if state == "" {
-		state = "discovered"
+func repositoryMonitorIssueStatusMarker(monitorNamespace, monitorName string, issueNumber int64) string {
+	return fmt.Sprintf("<!-- orka:issue-status namespace=%s monitor=%s issue=%d -->", monitorNamespace, monitorName, issueNumber)
+}
+
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorIssueStatusCommentID(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, token, owner, repository string) error {
+	unsettled, recovered, err := r.repositoryMonitorIssueStatusCreateHistory(ctx, monitor, item.Number)
+	if err != nil {
+		return err
 	}
-	var payload map[string]any
-	_ = json.Unmarshal([]byte(record.PayloadJSON), &payload)
-	planSummary := sanitizeRepositoryMonitorPublicCommentText(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary))
-	if planSummary == "" {
-		planSummary = "No summary provided."
-	}
-	lines := []string{
-		fmt.Sprintf("<!-- orka:issue-status monitor=%s issue=%d -->", item.MonitorName, item.Number),
-		"",
-		"## Orka Issue Status",
-		"",
-		fmt.Sprintf("**State:** %s", state),
-		"",
-		"### Latest update",
-		"",
-		planSummary,
-	}
-	if reason := strings.TrimSpace(item.SkipReason); reason != "" {
-		lines = append(lines, "", fmt.Sprintf("**Blocked reason:** %s", sanitizeRepositoryMonitorPublicCommentText(reason)))
-		if reason == "implementation_plan_requires_decomposition" {
-			lines = append(lines, "", "Use the monitor decompose API/CLI operation to split this issue.")
+	if len(unsettled) > 0 {
+		adopted, err := r.adoptOwnedRepositoryMonitorIssueStatusComment(ctx, item, token, owner, repository)
+		if err != nil || adopted {
+			return err
+		}
+		if recovered == nil && repositoryMonitorAnyMutationInFlight(r, unsettled, time.Now()) {
+			return errors.Join(store.ConflictErrorf("a status comment create for issue #%d has not settled", item.Number), errRepositoryMonitorMutationInFlight)
 		}
 	}
-	if item.LinkedPRNumber > 0 {
-		lines = append(lines, "", fmt.Sprintf("Linked PR: #%d", item.LinkedPRNumber))
+	if recovered != nil {
+		item.StatusCommentID = recovered.ExternalID
+		item.StatusCommentURL = recovered.GitHubURL
 	}
-	return strings.Join(lines, "\n")
+	return nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusCreateHistory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64) ([]store.GitHubMutationRecord, *store.GitHubMutationRecord, error) {
+	var unsettled []store.GitHubMutationRecord
+	filter := store.GitHubMutationRecordFilter{
+		Namespace:    monitor.Namespace,
+		MonitorName:  monitor.Name,
+		Operation:    repositoryMonitorIssueStatusCreateOperation,
+		TargetKind:   repositoryMonitorIssueKind,
+		TargetNumber: issueNumber,
+		Limit:        repositoryMonitorMutationHistoryLimit,
+	}
+	for page := 0; ; page++ {
+		if page >= repositoryMonitorMutationHistoryMaxPages {
+			if err := r.repositoryMonitorIssueStatusHistoryEndsAt(ctx, filter); err != nil {
+				return nil, nil, err
+			}
+			return unsettled, nil, nil
+		}
+		records, next, err := r.Store.ListGitHubMutationRecords(ctx, filter)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range records {
+			if records[i].Reason != repositoryMonitorIssueStatusCommentReason {
+				continue
+			}
+			switch records[i].Status {
+			case repositoryMonitorRunPhaseSucceeded:
+				if repositoryMonitorUsableCommentID(records[i].ExternalID) {
+					return unsettled, &records[i], nil
+				}
+			case repositoryMonitorAutomergeStateStarted, repositoryMonitorRunPhaseFailed:
+				unsettled = append(unsettled, records[i])
+			}
+		}
+		if next == "" {
+			return unsettled, nil, nil
+		}
+		filter.Cursor = next
+	}
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueStatusHistoryEndsAt(ctx context.Context, filter store.GitHubMutationRecordFilter) error {
+	filter.Limit = 1
+	more, _, err := r.Store.ListGitHubMutationRecords(ctx, filter)
+	if err != nil {
+		return err
+	}
+	if len(more) > 0 {
+		return errRepositoryMonitorMutationHistoryTruncated
+	}
+	return nil
+}
+
+func repositoryMonitorUsableCommentID(id string) bool {
+	parsed, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64)
+	return err == nil && parsed > 0
+}
+
+func repositoryMonitorAnyMutationInFlight(r *RepositoryMonitorReconciler, records []store.GitHubMutationRecord, now time.Time) bool {
+	for i := range records {
+		if records[i].Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, &records[i], now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *RepositoryMonitorReconciler) adoptOwnedRepositoryMonitorIssueStatusComment(ctx context.Context, item *store.MonitorItem, token, owner, repository string) (bool, error) {
+	comment, err := r.findOwnedIssueComment(ctx, token, owner, repository, item.Number, repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number))
+	if err != nil || comment == nil {
+		return false, err
+	}
+	commentID, parseErr := strconv.ParseInt(comment.FullDatabaseID, 10, 64)
+	if parseErr != nil || commentID <= 0 {
+		return false, errors.New("GitHub returned no usable ID for the existing status comment")
+	}
+	item.StatusCommentID = strconv.FormatInt(commentID, 10)
+	item.StatusCommentURL = comment.URL
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		item.StatusCommentID, item.StatusCommentURL = "", ""
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorLinkedPullRequestURL(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, owner, repository string) string {
+	if r.Store == nil || item.LinkedPRNumber <= 0 {
+		return ""
+	}
+	records, _, err := r.Store.ListActionRecords(ctx, store.ActionRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, ActionKind: repositoryMonitorIssueActionPRCreated, Limit: 25})
+	if err != nil {
+		return ""
+	}
+	webHost := repositoryMonitorWebHost(r.GitHubAPIBaseURL)
+	for _, record := range records {
+		var payload struct {
+			URL string `json:"pullRequestURL"`
+		}
+		if json.Unmarshal([]byte(record.PayloadJSON), &payload) != nil {
+			continue
+		}
+		if link := repositoryMonitorPullRequestLink(payload.URL, webHost, owner, repository, item.LinkedPRNumber); link != "" {
+			return link
+		}
+	}
+	return ""
+}
+
+func renderRepositoryMonitorIssueStatusComment(art repositoryMonitorCommentArt, item *store.MonitorItem, record *store.ActionRecord, pullRequestURL string, hasPlan bool) string {
+	var payload map[string]any
+	_ = json.Unmarshal([]byte(record.PayloadJSON), &payload)
+	summary := renderRepositoryMonitorMarkdownField(firstNonEmptyString(stringField(payload, summaryField), stringField(payload, "problemStatement"), record.Summary), repositoryMonitorReviewTextMaxRunes)
+	if summary == "" {
+		summary = "No summary provided."
+	}
+	stage := repositoryMonitorIssueStageFor(item, record.ActionKind)
+	sections := []string{repositoryMonitorIssueStatusMarker(item.MonitorNamespace, item.MonitorName, item.Number)}
+	if panel := art.panel(stage.panel); panel != "" {
+		sections = append(sections, panel)
+	}
+	sections = append(sections, "## "+stage.headline)
+	if len(stage.track) > 0 {
+		cells := make([]string, len(stage.track))
+		for i, name := range stage.track {
+			if i == 0 && name == repositoryMonitorBadgeDone && !hasPlan {
+				name = repositoryMonitorBadgeSkipped
+			}
+			if i == 2 {
+				cells[i] = art.linkedBadge(name, pullRequestURL)
+			} else {
+				cells[i] = art.badge(name)
+			}
+		}
+		sections = append(sections, "| Plan | Build | Pull request |\n|:-:|:-:|:-:|\n| "+strings.Join(cells, " | ")+" |")
+		if button := art.button(repositoryMonitorButtonPR, pullRequestURL); button != "" {
+			sections = append(sections, button)
+		}
+	}
+	if note := repositoryMonitorIssueBlockNote(item); note != "" {
+		sections = append(sections, note)
+	}
+	sections = append(sections, summary)
+	if record.ActionKind == repositoryMonitorIssueActionPlan {
+		sections = append(sections, repositoryMonitorIssuePlanDetails(payload)...)
+	}
+	if item.LinkedPRNumber > 0 {
+		sections = append(sections, fmt.Sprintf("Pull request: #%d", item.LinkedPRNumber))
+	}
+	sections = append(sections, "<sub>Orka keeps this comment up to date as the work moves.</sub>")
+	return strings.Join(sections, "\n\n")
 }
 
 func sanitizeRepositoryMonitorPublicCommentText(text string) string {
-	return sanitizeRepositoryMonitorReviewText(text, repositoryMonitorReviewTextMaxRunes)
+	return sanitizeRepositoryMonitorPublishedText(text, repositoryMonitorReviewTextMaxRunes)
 }
 
 func (r *RepositoryMonitorReconciler) latestCurrentIssuePlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) (*store.ActionRecord, error) {

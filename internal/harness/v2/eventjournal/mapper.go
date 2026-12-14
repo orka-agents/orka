@@ -289,6 +289,8 @@ func projectPlanUpdate(
 			if inProgressSummary == "" {
 				inProgressSummary = compactSummary(entry.Content)
 			}
+		case harnessv2.PlanEntryPending:
+			fallthrough
 		default:
 			projection.Pending++
 		}
@@ -494,9 +496,9 @@ func logicalFieldPublicCopies(value string, kind logicalFieldCopyKind) []string 
 	case logicalFieldToolNameCopies:
 		name, _, _ := executionevents.RedactAndTruncateExecutionEventText(strings.TrimSpace(value), 128)
 		return []string{value, name}
-	default:
-		return []string{value}
+	case logicalFieldSingleCopy:
 	}
+	return []string{value}
 }
 
 func redactLogicalFieldsWithPublicCopies(
@@ -1259,6 +1261,14 @@ func mapToolUpdateWithHistory(
 	projection, publishedFields := projectToolUpdate(
 		*event.Update.ToolCall, history, historySaturated, contentText, contentTruncated,
 	)
+	if historySaturated && isTerminalToolUpdate(event) && journalKind != mappedToolStreamClosureKind {
+		for _, kind := range [...]string{"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"} {
+			if event.Update.ToolCall.Kind == kind {
+				projection.kind = kind
+				break
+			}
+		}
+	}
 	mapped, err := mapUpdate(event, mapCtx, mapUpdateOptions{
 		toolContentText:                  contentText,
 		toolContentTruncated:             contentTruncated,
@@ -1475,6 +1485,8 @@ func mapPromptLifecycleWithHistory(
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = compactSummary(fields[0] + ": " + fields[1])
+	case harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, nil, fmt.Errorf("accepted or terminal harness v2 event is required")
 	}
@@ -1622,6 +1634,8 @@ func mapPromptSettlement(
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = "Model request outcome unknown"
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, nil, fmt.Errorf("unsupported prompt settlement terminal event %q", settlement.TerminalEvent)
 	}
@@ -1728,9 +1742,9 @@ func toolCallEventType(status harnessv2.ToolCallStatus) (string, string) {
 		return executionevents.ExecutionEventTypeToolCallCompleted, executionevents.ExecutionEventSeverityInfo
 	case harnessv2.ToolCallStatusFailed:
 		return executionevents.ExecutionEventTypeToolCallFailed, executionevents.ExecutionEventSeverityError
-	default:
-		return executionevents.ExecutionEventTypeToolCallStarted, executionevents.ExecutionEventSeverityInfo
+	case harnessv2.ToolCallStatusPending, harnessv2.ToolCallStatusInProgress:
 	}
+	return executionevents.ExecutionEventTypeToolCallStarted, executionevents.ExecutionEventSeverityInfo
 }
 
 func toolCallSummary(tool harnessv2.ToolCallUpdate) string {

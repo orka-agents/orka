@@ -116,6 +116,8 @@ type ServerConfig struct {
 	ProviderUseAuthorization  bool
 	TaskWebhookKeys           taskwebhook.KeySource
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
+
+	WorkspaceCredentialFingerprintKey []byte
 }
 
 type Server struct {
@@ -155,6 +157,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		BodyLimit:         defaultAPIRequestBodyLimit,
 		StreamRequestBody: true,
 		ErrorHandler:      customErrorHandler,
+		ReadTimeout:       apiServerReadTimeout,
+		IdleTimeout:       apiServerIdleTimeout,
+		Concurrency:       apiServerMaxConnections,
 	})
 	redactRequestParseErrors(app)
 
@@ -212,6 +217,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		AgentIdentityAudit:        config.AgentIdentityAudit,
 		ClusterCapabilities:       config.ClusterCapabilities,
 	})
+	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
+		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}
+	}
 	if config.AHP != nil && config.AHPBackend != nil {
 		backend := newAHPBackend(server.handlers, config.AHP.Store(), config.LiveEvents, *config.AHPBackend)
 		backend.emitterFor = config.AHP.Emitter
@@ -245,6 +253,14 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 	server.setupStaticFiles()
 	return server
 }
+
+const (
+	apiServerReadTimeout    = time.Minute
+	apiServerIdleTimeout    = 2 * time.Minute
+	apiServerMaxConnections = 8192
+
+	acpArtifactUploadReadTimeout = 30 * time.Minute
+)
 
 func requestBodyConfig(header *fasthttp.RequestHeader) fasthttp.RequestConfig {
 	return requestBodyConfigWithNativeSessionLimit(header, harnessv2.DefaultMaxNativeSessionBytes)
@@ -290,6 +306,9 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 	if isOperatorFileDownload(header) {
 		return fasthttp.RequestConfig{WriteTimeout: operatorFileTransferTimeout}
 	}
+	if isACPArtifactUpload(header) {
+		return fasthttp.RequestConfig{ReadTimeout: acpArtifactUploadReadTimeout}
+	}
 	config := requestBodyConfigWithNativeSessionLimit(header, s.handlers.nativeSessionMaxBytes)
 	var uri fasthttp.URI
 	if header.IsPost() && uri.Parse(header.Host(), header.RequestURI()) == nil &&
@@ -304,6 +323,17 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 		}
 	}
 	return config
+}
+
+func isACPArtifactUpload(header *fasthttp.RequestHeader) bool {
+	if string(header.Method()) != fiber.MethodPut {
+		return false
+	}
+	var uri fasthttp.URI
+	if uri.Parse(header.Host(), header.RequestURI()) != nil {
+		return false
+	}
+	return strings.HasPrefix(string(uri.Path()), acpArtifactRoutePrefix+"/")
 }
 
 func isOperatorFileUpload(header *fasthttp.RequestHeader) bool {
@@ -343,33 +373,37 @@ func (s *Server) setupMiddleware() {
 
 	s.app.Use(NewTracingMiddleware())
 
-	allowedOrigins := os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")
-	if allowedOrigins == "" {
-		allowedOrigins = "*"
+	if origins := apiCORSAllowedOrigins(os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")); len(origins) > 0 {
+		allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
+		if s.config.MCP.Enabled {
+			allowHeaders = append(allowHeaders, mcpCORSHeaders...)
+		}
+		var exposeHeaders []string
+		if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
+			exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
+		}
+		s.app.Use(cors.New(cors.Config{
+			AllowOrigins:  origins,
+			AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+			AllowHeaders:  allowHeaders,
+			ExposeHeaders: exposeHeaders,
+		}))
 	}
-	origins := strings.Split(allowedOrigins, ",")
-	for i, o := range origins {
-		origins[i] = strings.TrimSpace(o)
-	}
-	allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
-	if s.config.MCP.Enabled {
-		allowHeaders = append(allowHeaders, mcpCORSHeaders...)
-	}
-	var exposeHeaders []string
-	if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
-		exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
-	}
-	s.app.Use(cors.New(cors.Config{
-		AllowOrigins:  origins,
-		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:  allowHeaders,
-		ExposeHeaders: exposeHeaders,
-	}))
 
 	s.app.Use(NewLoggingMiddleware())
 
 	s.app.Use(NewMetricsMiddleware())
 
+}
+
+func apiCORSAllowedOrigins(raw string) []string {
+	var origins []string
+	for origin := range strings.SplitSeq(raw, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 func allowedCORSHeaders(contextTokens ContextTokenConfig) []string {
@@ -671,18 +705,7 @@ func (s *Server) setupRoutes() {
 		internal.Post("/events/:namespace/:streamType/:streamID", s.internalHandlers.SubmitExecutionEvent)
 		internal.Post("/artifacts/:namespace/:taskName/:filename", s.internalHandlers.UploadArtifact)
 		internal.Get("/memories/:namespace", s.internalHandlers.ListMemories)
-		internal.Post("/memories/:namespace", s.internalHandlers.CreateMemory)
-		internal.Get("/memories/:namespace/:id", s.internalHandlers.GetMemory)
-		internal.Put("/memories/:namespace/:id", s.internalHandlers.UpdateMemory)
-		internal.Delete("/memories/:namespace/:id", s.internalHandlers.DeleteMemory)
-		internal.Post("/memories/:namespace/:id/disable", s.internalHandlers.DisableMemory)
-		internal.Post("/memories/:namespace/:id/enable", s.internalHandlers.EnableMemory)
-		internal.Get("/memory-proposals/:namespace", s.internalHandlers.ListMemoryProposals)
 		internal.Post("/memory-proposals/:namespace", s.internalHandlers.CreateMemoryProposal)
-		internal.Get("/memory-proposals/:namespace/:id", s.internalHandlers.GetMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/review", s.internalHandlers.ReviewMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/apply", s.internalHandlers.ApplyMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/archive", s.internalHandlers.ArchiveMemoryProposal)
 		internal.Post("/memory-consolidation/:namespace/begin", s.internalHandlers.BeginMemoryConsolidation)
 		internal.Post("/memory-consolidation/:namespace/complete", s.internalHandlers.CompleteMemoryConsolidation)
 	}
@@ -703,6 +726,12 @@ func (s *Server) hasInternalStores() bool {
 func (s *Server) Start(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	log.Info("starting API server", "address", addr)
+	if source := s.handlers.githubWebhookSecret; source != nil {
+		pollCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		source.reload()
+		go source.poll(pollCtx)
+	}
 
 	if s.ahpBackend != nil {
 		go s.ahpBackend.workspaces.collectIdle(ctx)

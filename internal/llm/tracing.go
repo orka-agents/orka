@@ -382,9 +382,9 @@ func completionOutcomeErrorType(outcome CompletionOutcome, reason string) string
 	switch outcome {
 	case CompletionOutcomeIncomplete, CompletionOutcomeRefused, CompletionOutcomeFailed, CompletionOutcomeUnknown:
 		return telemetryStopReason(reason)
-	default:
-		return ""
+	case CompletionOutcomeCompleted, CompletionOutcomeToolCalls:
 	}
+	return ""
 }
 
 var unclassifiedProviderStopReasons = map[string]struct{}{

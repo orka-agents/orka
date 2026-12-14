@@ -17,7 +17,20 @@ import (
 )
 
 func TestE2EBuildScriptPlansEveryImageTheSuiteBuilds(t *testing.T) {
-	t.Setenv(gatewayE2EEnvVar, "")
+	for _, suite := range []string{"standard", "gateway"} {
+		t.Run(suite, func(t *testing.T) {
+			t.Setenv("E2E_IMAGE_SUITE", suite)
+			t.Setenv(gatewayE2EEnvVar, "false")
+			if suite == "gateway" {
+				t.Setenv(gatewayE2EEnvVar, "true")
+			}
+			checkBuildPlan(t)
+		})
+	}
+}
+
+func checkBuildPlan(t *testing.T) {
+	t.Helper()
 	script := filepath.Join("..", "..", "scripts", "e2e-build-images.sh")
 	output, err := exec.Command("bash", script, "plan").Output()
 	if err != nil {
