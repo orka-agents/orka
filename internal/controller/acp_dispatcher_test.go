@@ -4196,6 +4196,8 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 				Message:           "deterministic test runtime could not prove settlement",
 				ForcedTermination: true,
 			}
+		case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
+			fallthrough
 		default:
 			t.Errorf("unsupported deterministic terminal event %q", terminalType)
 			return

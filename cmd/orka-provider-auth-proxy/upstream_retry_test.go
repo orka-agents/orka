@@ -538,9 +538,34 @@ func TestUpstreamRetryRefundsUnusedChunkedReservation(t *testing.T) {
 	}
 }
 
+func trackOpenConnections(upstream *httptest.Server) *atomic.Int64 {
+	var open atomic.Int64
+	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			open.Add(-1)
+		case http.StateActive, http.StateIdle:
+		}
+	}
+	return &open
+}
+
+func assertConnectionsReleased(t *testing.T, h *retryHarness, open *atomic.Int64) {
+	t.Helper()
+	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
+	deadline := time.Now().Add(5 * time.Second)
+	for open.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := open.Load(); n != 0 {
+		t.Fatalf("%d upstream connections still held after retry", n)
+	}
+}
+
 func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 	var sends atomic.Int32
-	var open atomic.Int64
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if sends.Add(1)%2 == 1 {
 			w.Header().Set("Retry-After-Ms", "1")
@@ -550,14 +575,7 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
-	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		switch state {
-		case http.StateNew:
-			open.Add(1)
-		case http.StateClosed, http.StateHijacked:
-			open.Add(-1)
-		}
-	}
+	open := trackOpenConnections(upstream)
 	upstream.Start()
 	defer upstream.Close()
 	h := newRetryHarness(t, upstream.URL, 0)
@@ -566,12 +584,5 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 			t.Fatalf("HTTP=%d", code)
 		}
 	}
-	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
-	deadline := time.Now().Add(5 * time.Second)
-	for open.Load() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := open.Load(); n != 0 {
-		t.Fatalf("%d upstream connections still held after discarded 429 responses", n)
-	}
+	assertConnectionsReleased(t, h, open)
 }

@@ -867,9 +867,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx conte
 		return repositoryMonitorReviewTaskStatePending, nil
 	case corev1alpha1.TaskPhaseSucceeded:
 		return repositoryMonitorReviewTaskStateSucceeded, nil
-	default:
-		return repositoryMonitorReviewTaskStateRetryable, nil
+	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
+	return repositoryMonitorReviewTaskStateRetryable, nil
 }
 
 func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {

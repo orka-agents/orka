@@ -161,9 +161,9 @@ func ClassifyOperation(
 		return Classification{Class: RequestClassificationAlreadyAccepted, Phase: existing.Phase}, nil
 	case OperationPhaseSettled:
 		return Classification{Class: RequestClassificationSettled, Phase: existing.Phase, TerminalEvent: existing.TerminalEvent}, nil
-	default:
-		return Classification{Class: RequestClassificationDuplicate, Phase: existing.Phase}, nil
+	case OperationPhaseRecorded, OperationPhaseApplied, OperationPhaseDeleted:
 	}
+	return Classification{Class: RequestClassificationDuplicate, Phase: existing.Phase}, nil
 }
 
 type RuntimeSessionTombstone struct {

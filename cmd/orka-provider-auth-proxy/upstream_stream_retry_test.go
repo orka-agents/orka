@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -359,7 +358,6 @@ func TestUpstreamRetryStreamProbeStopsWhenClientLeaves(t *testing.T) {
 
 func TestUpstreamRetryReleasesDiscardedStreamConnections(t *testing.T) {
 	var sends atomic.Int32
-	var open atomic.Int64
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := sends.Add(1)
 		if n%2 == 1 {
@@ -370,14 +368,7 @@ func TestUpstreamRetryReleasesDiscardedStreamConnections(t *testing.T) {
 		}
 		writeStream(w, n, streamSuccess)
 	}))
-	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		switch state {
-		case http.StateNew:
-			open.Add(1)
-		case http.StateClosed, http.StateHijacked:
-			open.Add(-1)
-		}
-	}
+	open := trackOpenConnections(upstream)
 	upstream.Start()
 	defer upstream.Close()
 	h := newRetryHarness(t, upstream.URL, 0)
@@ -386,13 +377,6 @@ func TestUpstreamRetryReleasesDiscardedStreamConnections(t *testing.T) {
 			t.Fatalf("HTTP=%d body=%q", response.Code, response.Body.String())
 		}
 	}
-	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
-	deadline := time.Now().Add(5 * time.Second)
-	for open.Load() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := open.Load(); n != 0 {
-		t.Fatalf("%d upstream connections still held after discarded stream refusals", n)
-	}
+	assertConnectionsReleased(t, h, open)
 	assertRetryBudgetReleased(t, h)
 }

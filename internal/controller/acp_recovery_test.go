@@ -1219,6 +1219,9 @@ func appendRecoveryPromptTerminal(
 		event.Cancelled = &harnessv2.CancelledEvent{StopReason: harnessv2.ACPStopReasonCancelled, Reason: acpCancelledOperation}
 	case harnessv2.EventOutcomeUnknown:
 		event.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: "runtime_lost", Message: acpRecoveryOutcomeUnknownMessage}
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		event.Failed = &harnessv2.FailedEvent{
 			StopReason: harnessv2.ACPStopReasonRefusal, Code: "prompt_failed", Message: acpRecoveryPromptFailedMessage,
@@ -1558,6 +1561,13 @@ func TestACPDispatcherRestoredTerminalExecutionSettlesNonterminalDeliveryAndPubl
 			case store.PromptDeliveryPublishing:
 				deliveryPath = append(deliveryPath, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared)
 				deliveryPath = append(deliveryPath, store.PromptDeliveryPublishing)
+			case store.PromptDeliveryNotRequested, store.PromptDeliveryPreparing, store.PromptDeliveryVerifying,
+				store.PromptDeliveryVerifiedExact, store.PromptDeliveryDeliveredSuperseded,
+				store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
+				store.PromptDeliveryCancelledBeforePublish, store.PromptDeliveryReadOnlyWorkspaceModified,
+				store.PromptDeliveryConflict, store.PromptDeliveryCredentialBlocked,
+				store.PromptDeliveryPublicationOutcomeUnknown:
+				fallthrough
 			default:
 				t.Fatalf("unsupported delivery fixture state %s", tt.deliveryState)
 			}
@@ -1962,6 +1972,12 @@ func transitionRestoredFinalizerDelivery(
 		path = append(path, target)
 	case store.PromptDeliveryPublicationOutcomeUnknown:
 		path = append(path, store.PromptDeliveryPublishing, target)
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, store.PromptDeliveryPreparing,
+		store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryReadOnlyWorkspaceModified,
+		store.PromptDeliveryConflict, store.PromptDeliveryCredentialBlocked:
+		fallthrough
 	default:
 		t.Fatalf("unsupported restored finalizer delivery target %q", target)
 	}

@@ -528,6 +528,13 @@ func createTerminalBranchClaimReclamationAttempt(
 		path = append(path, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, terminalDelivery)
 	case store.PromptDeliveryConflict:
 		path = append(path, store.PromptDeliveryPreparing, terminalDelivery)
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, store.PromptDeliveryPreparing,
+		store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked,
+		store.PromptDeliveryPublicationOutcomeUnknown:
+		fallthrough
 	default:
 		t.Fatalf("unsupported terminal delivery fixture %s", terminalDelivery)
 	}

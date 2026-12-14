@@ -357,7 +357,7 @@ func (m *mcpServer) taskResult(call *mcpCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !mcpTaskTerminal(state.response.Status.Phase) && state.status() != mcpStatusCancelled {
+	if !state.response.Status.Phase.IsTerminal() && state.status() != mcpStatusCancelled {
 		return nil, newMCPError(mcpCodeServerBusy, "task has not finished; poll tasks/get and request the result again")
 	}
 	result, err := m.terminalToolResult(call.c, state)
@@ -461,7 +461,7 @@ func (m *mcpServer) cancelTask(call *mcpCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mcpTaskTerminal(state.response.Status.Phase) {
+	if state.response.Status.Phase.IsTerminal() {
 		return nil, newMCPError(mcpCodeInvalidParams, "task has already finished")
 	}
 	cancelled, err := m.requestCancellation(call.c, ref.Namespace, ref.Name, ref.UID)
