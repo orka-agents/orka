@@ -9,6 +9,7 @@ import { taskPhaseSchema } from '@/schemas/task'
 import { HomeHero } from './home-hero'
 import { RecentTasks } from './recent-tasks'
 import { NeedsYouCard } from './needs-you-card'
+import { RightNow } from './right-now'
 import { loadProblem, loadProblemText } from '@/lib/load-problem'
 
 const PHASES = taskPhaseSchema.options
@@ -43,6 +44,7 @@ export function Overview() {
         tasksLoading={tasksLoading}
       />
       <NeedsYouCard />
+      {!tasksProblem && <RightNow tasks={tasksData?.items} />}
       <section aria-label="All tasks" id="all-tasks" className="flex min-w-0 flex-col gap-4">
         <SectionHeader title={tasksLoading || tasksProblem ? 'All tasks' : `All ${tasks.length.toLocaleString()}${tasksTruncated ? '+' : ''} tasks`} />
         <div className="flex flex-col gap-3">
