@@ -155,6 +155,7 @@ function apiShaped(spec: Record<string, unknown>): Task {
     failedRunsHistoryLimit: 1,
     successfulRunsHistoryLimit: 3,
     startingDeadlineSeconds: 100,
+    concurrencyPolicy: 'Forbid',
     requestedBy: { subject: 'user-1', email: 'rob@example.com', issuer: 'https://issuer' },
     ...spec,
   } as unknown as Task['spec'])
@@ -176,7 +177,7 @@ describe('API-shaped tasks', () => {
 
   it('omits server-set and defaulted fields from the copy', () => {
     const request = buildRunAgainRequest(apiShaped(stored), { suffix: 'ab12c' })
-    for (const key of ['requestedBy', 'transaction', 'failedRunsHistoryLimit', 'successfulRunsHistoryLimit', 'startingDeadlineSeconds']) {
+    for (const key of ['requestedBy', 'transaction', 'failedRunsHistoryLimit', 'successfulRunsHistoryLimit', 'startingDeadlineSeconds', 'concurrencyPolicy']) {
       expect(request).not.toHaveProperty(key)
     }
     expect(request).toMatchObject({ type: 'agent', agentRef: { name: 'coder' }, prompt: 'Fix it' })
@@ -186,6 +187,7 @@ describe('API-shaped tasks', () => {
     ['failedRunsHistoryLimit', 5],
     ['successfulRunsHistoryLimit', 0],
     ['startingDeadlineSeconds', 30],
+    ['concurrencyPolicy', 'Allow'],
   ])('refuses a non-default %s', (key, value) => {
     expect(canRunAgain(apiShaped({ ...stored, [key]: value }))).toBe(false)
   })
@@ -286,7 +288,7 @@ describe('canRunAgain', () => {
     ['schedule', { type: 'container', image: 'x', schedule: '* * * * *' }],
     ['suspend', { type: 'container', image: 'x', suspend: true }],
     ['timeZone', { type: 'container', image: 'x', timeZone: 'UTC' }],
-    ['concurrencyPolicy', { type: 'container', image: 'x', concurrencyPolicy: 'Forbid' }],
+    ['concurrencyPolicy', { type: 'container', image: 'x', concurrencyPolicy: 'Allow' }],
     ['secretRef', { type: 'container', image: 'x', secretRef: { name: 's' } }],
     ['webhookURL', { type: 'container', image: 'x', webhookURL: 'https://h' }],
     ['a field of another type', { type: 'container', image: 'x', prompt: 'p' }],

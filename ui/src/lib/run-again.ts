@@ -59,6 +59,7 @@ const crdDefaultedSpecKeys: Record<string, unknown> = {
   failedRunsHistoryLimit: 1,
   successfulRunsHistoryLimit: 3,
   startingDeadlineSeconds: 100,
+  concurrencyPolicy: 'Forbid',
 }
 
 function onlyKeys(value: unknown, allowed: readonly string[]): boolean {
