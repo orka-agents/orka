@@ -476,13 +476,13 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorSettleWakeup(c
 	return true, r.Store.UpdateMonitorRun(ctx, run)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorWakeupRequeue(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, suspended bool) (time.Duration, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorWakeupRequeue(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, suspended bool) (time.Duration, bool, error) {
 	now := time.Now()
 	filter := store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRunPhaseQueued, OldestFirst: true, Limit: repositoryMonitorRunScanLimit}
 	for {
 		runs, next, err := r.Store.ListMonitorRuns(ctx, filter)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		for _, run := range runs {
 			if suspended && run.Trigger == repositoryMonitorRunTriggerSettle {
@@ -490,14 +490,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorWakeupRequeue(ctx context
 			}
 			wakeup, err := store.MonitorRunIsWakeup(ctx, r.Store, run)
 			if err != nil {
-				return 0, err
+				return 0, false, err
 			}
 			if wakeup {
-				return max(run.StartedAt.Sub(now), time.Second), nil
+				return max(run.StartedAt.Sub(now), time.Second), !run.StartedAt.After(now), nil
 			}
 		}
 		if next == "" {
-			return 0, nil
+			return 0, false, nil
 		}
 		filter.Cursor = next
 	}

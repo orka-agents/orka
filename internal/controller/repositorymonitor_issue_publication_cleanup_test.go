@@ -729,7 +729,7 @@ func TestRepositoryMonitorClaimHandoffWaitDoesNotBlockScheduledReview(t *testing
 	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule)
 	require.NoError(t, err)
 	require.NotNil(t, scheduled)
-	remaining, err := restarted.repositoryMonitorWakeupRequeue(ctx, monitor, false)
+	remaining, _, err := restarted.repositoryMonitorWakeupRequeue(ctx, monitor, false)
 	require.NoError(t, err)
 	require.Positive(t, remaining)
 	require.LessOrEqual(t, remaining, delay)

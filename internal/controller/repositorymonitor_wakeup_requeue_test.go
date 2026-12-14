@@ -52,12 +52,13 @@ func TestRepositoryMonitorWakeupRequeueSuspendedIgnoresSettleRuns(t *testing.T) 
 		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(time.Hour), Trigger: repositoryMonitorRunTriggerSettle,
 	}))
 
-	next, err := reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, true)
+	next, _, err := reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, true)
 	require.NoError(t, err)
 	require.Zero(t, next)
-	next, err = reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, false)
+	next, due, err := reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, false)
 	require.NoError(t, err)
 	require.Positive(t, next)
+	require.False(t, due)
 }
 
 func TestRepositoryMonitorWakeupRequeueKeepsHandoffThatBecameDue(t *testing.T) {
@@ -76,12 +77,13 @@ func TestRepositoryMonitorWakeupRequeueKeepsHandoffThatBecameDue(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, dormant)
 
-	next, err := reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, false)
+	next, due, err := reconciler.repositoryMonitorWakeupRequeue(ctx, monitor, false)
 	require.NoError(t, err)
 	require.Equal(t, time.Second, next)
+	require.True(t, due)
 }
 
-func TestRepositoryMonitorClaimHandoffDeferralWritesMarkerBeforeRun(t *testing.T) {
+func TestRepositoryMonitorClaimHandoffDeferralWritesMatchingMarker(t *testing.T) {
 	ctx := t.Context()
 	monitor, _ := repositoryMonitorInventoryTestObjects("handoff-marker-first")
 	reconciler := &RepositoryMonitorReconciler{Store: setupControllerSQLiteStore(t), claimHandoffRetryDelay: time.Hour}

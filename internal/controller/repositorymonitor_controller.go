@@ -164,9 +164,12 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
 	}
 	if err == nil {
-		next, wakeErr := r.repositoryMonitorWakeupRequeue(ctx, monitor, state.suspended)
+		next, due, wakeErr := r.repositoryMonitorWakeupRequeue(ctx, monitor, state.suspended)
 		if wakeErr != nil {
 			return result, wakeErr
+		}
+		if due && result.RequeueAfter != 0 {
+			next = 0
 		}
 		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
 			result.RequeueAfter = next
