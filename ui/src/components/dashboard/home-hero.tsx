@@ -138,13 +138,15 @@ export function HomeHero({ attention, attentionLoading, tasks, tasksTruncated, t
         {counts && <p className="max-w-[46ch] text-base text-muted-foreground">{counts}</p>}
       </div>
       <HandOff />
-      <StatsCards
-        tasks={tasks}
-        tasksTruncated={tasksTruncated}
-        tasksProblem={tasksProblem}
-        needYou={attention ? { total: attention.total, incomplete: attention.incomplete } : undefined}
-        loading={{ tasks: tasksLoading, attention: attentionLoading }}
-      />
+      <div className="max-w-[540px] min-w-0">
+        <StatsCards
+          tasks={tasks}
+          tasksTruncated={tasksTruncated}
+          tasksProblem={tasksProblem}
+          needYou={attention ? { total: attention.total, incomplete: attention.incomplete } : undefined}
+          loading={{ tasks: tasksLoading, attention: attentionLoading }}
+        />
+      </div>
     </section>
   )
 }
