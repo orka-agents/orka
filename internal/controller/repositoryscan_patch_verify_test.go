@@ -477,6 +477,14 @@ func TestEnvtestConflictingNetworkPolicy(t *testing.T) {
 		}
 	}
 	check(true, repositoryMonitorValidationNetworkGatePending)
+	policy.Spec = networkingv1.NetworkPolicySpec{
+		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+		Ingress:     []networkingv1.NetworkPolicyIngressRule{{}},
+	}
+	if err := c.Update(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check(true, repositoryMonitorValidationNetworkGatePending)
 	policy.Spec.PodSelector.MatchLabels = map[string]string{labels.LabelTask: "another-task"}
 	if err := c.Update(ctx, policy); err != nil {
 		t.Fatal(err)

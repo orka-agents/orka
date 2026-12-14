@@ -371,7 +371,7 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 		return err
 	}
 	if usesEnvtestSandbox(task) {
-		if err := r.validateEnvtestEgress(ctx, pod); err != nil {
+		if err := r.validateEnvtestNetworkPolicies(ctx, pod); err != nil {
 			return err
 		}
 	}
@@ -388,14 +388,14 @@ func usesEnvtestSandbox(task *corev1alpha1.Task) bool {
 		strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob
 }
 
-func (r *TaskReconciler) validateEnvtestEgress(ctx context.Context, pod *corev1.Pod) error {
+func (r *TaskReconciler) validateEnvtestNetworkPolicies(ctx context.Context, pod *corev1.Pod) error {
 	var policies networkingv1.NetworkPolicyList
 	if err := r.validationResourceReader().List(ctx, &policies, client.InNamespace(pod.Namespace)); err != nil {
 		return err
 	}
 	for i := range policies.Items {
 		policy := &policies.Items[i]
-		if len(policy.Spec.Egress) == 0 {
+		if len(policy.Spec.Ingress) == 0 && len(policy.Spec.Egress) == 0 {
 			continue
 		}
 		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
@@ -403,7 +403,7 @@ func (r *TaskReconciler) validateEnvtestEgress(ctx context.Context, pod *corev1.
 			return repositoryMonitorValidationConfinementErrorf("invalid selector on NetworkPolicy %s", policy.Name)
 		}
 		if selector.Matches(klabels.Set(pod.Labels)) {
-			return repositoryMonitorValidationConfinementErrorf("NetworkPolicy %s grants egress to the envtest Pod", policy.Name)
+			return repositoryMonitorValidationConfinementErrorf("NetworkPolicy %s allows traffic to or from the envtest Pod", policy.Name)
 		}
 	}
 	return nil

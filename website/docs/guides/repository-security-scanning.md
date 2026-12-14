@@ -213,8 +213,8 @@ spec:
 ```
 
 These examples assume dependencies are available offline. The Go commands use vendored
-modules. For envtest, use a namespace with enforced NetworkPolicies and keep other
-egress grants off verification Pods throughout execution.
+modules. For envtest, use a namespace with enforced NetworkPolicies. Keep verification
+Pods isolated from both ingress and egress throughout execution.
 
 With `requireFailBeforePass`, the controller needs evidence of a failing test on the
 base revision and a passing run on the patched revision. Missing output from Go or
