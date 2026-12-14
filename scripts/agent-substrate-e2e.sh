@@ -115,7 +115,11 @@ publish_worker_image() {
 build_image() {
   local name="$1" dockerfile="$2" ref scope
   ref="localhost:${KIND_REGISTRY_PORT}/orka/${name}:native-conformance"
-  if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
+  if [[ "${E2E_IMAGE_SUITE:-}" == substrate ]]; then
+    local image="ghcr.io/orka-agents/orka/${name}:e2e"
+    if [[ "${name}" == controller ]]; then image="ghcr.io/orka-agents/orka:latest"; fi
+    docker tag "${image}" "${ref}" >&2
+  elif [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
     case "${name}" in
       controller) scope="ghcr.io-orka-agents-orka-latest" ;;
       *) scope="substrate-${name}" ;;
@@ -279,6 +283,12 @@ YAML
 }
 main() {
   for command in docker git go jq kind ko kubectl openssl python3 curl; do command -v "${command}" >/dev/null || { echo "${command} is required" >&2; return 1; }; done
+  local images_pid=""
+  if [[ "${E2E_IMAGE_SUITE:-}" == substrate ]]; then
+    bash "${ROOT_DIR}/scripts/e2e-fetch-images.sh" "${RUNNER_TEMP}/e2e-images" &
+    images_pid=$!
+    unset GH_TOKEN
+  fi
   mkdir -p "${TMP_ROOT}/docker-config"
   chmod 700 "${TMP_ROOT}"
   if [[ -n "${E2E_BUILDX_CACHE_SRC:-}" || -n "${E2E_BUILDX_CACHE_DEST:-}" ]]; then
@@ -292,14 +302,15 @@ main() {
   (cd "${SUBSTRATE_DIR}" && go build -o "${TMP_ROOT}/kubectl-ate" ./cmd/kubectl-ate) &
   local kubectl_ate_pid=$!
   local controller mcp client worker registry_ip
+  publish_worker_image >"${TMP_ROOT}/worker.ref" &
+  local worker_pid=$!
+  if [[ -n "${images_pid}" ]]; then wait "${images_pid}"; fi
   build_image controller Dockerfile >"${TMP_ROOT}/controller.ref" &
   local controller_pid=$!
   build_image mcp-e2e-server cmd/orka-mcp-e2e-server/Dockerfile >"${TMP_ROOT}/mcp.ref" &
   local mcp_pid=$!
   build_image tool-e2e-client cmd/orka-tool-e2e-client/Dockerfile >"${TMP_ROOT}/client.ref" &
   local client_pid=$!
-  publish_worker_image >"${TMP_ROOT}/worker.ref" &
-  local worker_pid=$!
   wait "${kubectl_ate_pid}"
   wait "${controller_pid}"
   wait "${mcp_pid}"

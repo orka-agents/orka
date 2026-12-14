@@ -542,6 +542,25 @@ def inflight_controller_recovery(cluster, runs, epoch):
     return current_epoch
 
 
+def scenarios(work, run):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        expiry = None
+
+        def start_expiry():
+            nonlocal expiry
+            print("Starting " + run.args.backend + " expire", flush=True)
+            expiry = pool.submit(run.run_case, "expire")
+
+        print("Starting " + run.args.backend + " approve", flush=True)
+        run.run_case("approve", after_independent=start_expiry)
+        require(expiry is not None, "independent prompt did not release its slot for expiry")
+        review_permissions(work, run)
+        for scenario in ("decline", "cancel"):
+            print("Starting " + run.args.backend + " " + scenario, flush=True)
+            run.run_case(scenario)
+        expiry.result()
+
+
 def run_acceptance(cluster, args):
     work = args.work
     api_identity(cluster, work)
@@ -582,21 +601,8 @@ def run_acceptance(cluster, args):
                 wait_seconds=300, hold_seconds=125, report=work / "evidence" / (provider + ".json"))
             runs.append(FixtureAcceptance(run_args, cluster, witness))
 
-        def scenarios(run):
-            print("Starting " + run.args.backend + " approve", flush=True)
-            run.run_case("approve")
-            with ThreadPoolExecutor(max_workers=2) as case_pool:
-                expire_future = case_pool.submit(lambda: (
-                    print("Starting " + run.args.backend + " expire", flush=True),
-                    run.run_case("expire"),
-                ))
-                review_permissions(work, run)
-                for scenario in ("decline", "cancel"):
-                    print("Starting " + run.args.backend + " " + scenario, flush=True)
-                    run.run_case(scenario)
-                expire_future.result()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(scenarios, run) for run in runs]
+            futures = [pool.submit(scenarios, work, run) for run in runs]
             for future in futures:
                 future.result()
 

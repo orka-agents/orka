@@ -3,7 +3,19 @@ set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="${root}/scripts/e2e-fetch-images.sh"
-workflow="${root}/.github/workflows/test-e2e.yml"
+if [[ -z "${E2E_IMAGE_SUITE:-}" ]]; then
+  for suite in standard gateway substrate approval; do
+    E2E_IMAGE_SUITE="$suite" bash "${BASH_SOURCE[0]}"
+  done
+  exit 0
+fi
+case "${E2E_IMAGE_SUITE}" in
+  standard) workflow="${root}/.github/workflows/test-e2e.yml" ;;
+  gateway) workflow="${root}/.github/workflows/gateway-e2e.yml" ;;
+  substrate) workflow="${root}/.github/workflows/agent-substrate-e2e.yml" ;;
+  approval) workflow="${root}/.github/workflows/human-approval-v2-e2e.yml" ;;
+  *) exit 2 ;;
+esac
 fixture_dir="$(mktemp -d)"
 trap 'rm -rf -- "${fixture_dir:?}"' EXIT
 fake_bin="${fixture_dir}/bin"
@@ -15,6 +27,9 @@ fail() {
   exit 1
 }
 
+if [[ "${E2E_IMAGE_SUITE}" != standard ]]; then
+  grep -qxF "  E2E_IMAGE_SUITE: ${E2E_IMAGE_SUITE}" "${workflow}" || fail "the workflow selects the wrong image suite"
+fi
 workflow_groups="$(sed -n 's/^ *group: \[\(.*\)\]$/\1/p' "${workflow}" | tr -d ' ' | tr ',' '\n' | sort | tr '\n' ' ')"
 script_groups="$(printf '%s\n' "${groups[@]}" | sort | tr '\n' ' ')"
 [[ "${workflow_groups}" == "${script_groups}" ]] || fail "the workflow's build matrix (${workflow_groups}) differs from the script's groups (${script_groups})"

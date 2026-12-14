@@ -22,6 +22,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${images_pid:-}" ]]; then kill "$images_pid" 2>/dev/null; fi
   wait
   if [[ "$builder_created" == 1 ]]; then
     docker buildx rm --timeout 120s "$run_id" >/dev/null || status=1
@@ -40,6 +41,13 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+
+images_pid=""
+if [[ "${E2E_IMAGE_SUITE:-}" == approval ]]; then
+  bash scripts/e2e-fetch-images.sh "${RUNNER_TEMP}/e2e-images" &
+  images_pid=$!
+  unset GH_TOKEN
+fi
 
 agentkit_revision=490bb6d6c968d0240f3034318e05f9561baf4334
 foundry_revision=9f994c305989ffa63835b9f97dccd6c45426bdcc
@@ -94,6 +102,8 @@ context="$(kubectl --kubeconfig "$KUBECONFIG" config current-context)"
 cluster="${context#kind-}"
 registry_created=1
 orka_kind_registry_start "$cluster" "$run_id"
+make install &
+install_pid=$!
 cat >"$work/buildkitd.toml" <<EOF
 [registry."$ORKA_KIND_REGISTRY_ADDR"]
   mirrors = ["$ORKA_KIND_REGISTRY_NAME:5000"]
@@ -132,20 +142,22 @@ for image in agentkit-base agentkit-hosted foundry-base fixture; do
   ) &
   base_pids+=($!)
 done
-(
-  build_with_cache "ghcr.io-orka-agents-orka-latest" \
-    --platform "linux/$architecture" -f Dockerfile \
-    -t "orka-approval-controller:$run_id" .
-  orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller >"$work/ref-controller.txt"
-) &
-controller_pid=$!
-(
-  build_with_cache "ghcr.io-orka-agents-orka-workspace-publisher-e2e" \
-    --platform "linux/$architecture" -f workers/publisher/Dockerfile \
-    -t "orka-approval-publisher:$run_id" .
-  orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher >"$work/ref-publisher.txt"
-) &
-publisher_pid=$!
+if [[ -z "$images_pid" ]]; then
+  (
+    build_with_cache "ghcr.io-orka-agents-orka-latest" \
+      --platform "linux/$architecture" -f Dockerfile \
+      -t "orka-approval-controller:$run_id" .
+    orka_kind_registry_push "orka-approval-controller:$run_id" orka/approval-controller >"$work/ref-controller.txt"
+  ) &
+  controller_pid=$!
+  (
+    build_with_cache "ghcr.io-orka-agents-orka-workspace-publisher-e2e" \
+      --platform "linux/$architecture" -f workers/publisher/Dockerfile \
+      -t "orka-approval-publisher:$run_id" .
+    orka_kind_registry_push "orka-approval-publisher:$run_id" orka/approval-publisher >"$work/ref-publisher.txt"
+  ) &
+  publisher_pid=$!
+fi
 
 for pid in "${base_pids[@]}"; do
   wait "$pid"
@@ -176,21 +188,18 @@ for provider in agentkit foundry; do
   ) &
   composed_pids+=($!)
 done
-for pid in "${composed_pids[@]}"; do
-  wait "$pid"
-done
-for provider in agentkit foundry; do
-  ref="$(<"$work/ref-$provider.txt")"
-  jq --arg name "$provider" --arg ref "$ref" '. + {($name): $ref}' \
-    "$work/composed-images.json" >"$work/composed-images.next.json"
-  mv "$work/composed-images.next.json" "$work/composed-images.json"
-done
-
+if [[ -n "$images_pid" ]]; then
+  wait "$images_pid"
+  orka_kind_registry_push ghcr.io/orka-agents/orka:latest orka/approval-controller >"$work/ref-controller.txt" &
+  controller_pid=$!
+  orka_kind_registry_push ghcr.io/orka-agents/orka/workspace-publisher:e2e orka/approval-publisher >"$work/ref-publisher.txt" &
+  publisher_pid=$!
+fi
 wait "$controller_pid"
 wait "$publisher_pid"
 controller="$(<"$work/ref-controller.txt")"
 publisher="$(<"$work/ref-publisher.txt")"
-make install
+wait "$install_pid"
 "$python" "$fixture/e2e.py" secrets --work "$work" --context "$context" --cluster "$cluster"
 kubectl --context "$context" create namespace vekil-system
 # shellcheck source=lib/e2e-admission-tls.sh
@@ -205,6 +214,16 @@ kubectl --context "$context" -n orka-system set env deployment/orka-controller-m
   ORKA_CONNECTOR_CALLBACK_BASE_URL=http://localhost:18080
 rollout_timeout="$(deployment_rollout_timeout kubectl --context "$context" -n orka-system orka-controller-manager)"
 kubectl --context "$context" -n orka-system rollout status deployment/orka-controller-manager --timeout="$rollout_timeout"
+for pid in "${composed_pids[@]}"; do
+  wait "$pid"
+done
+for provider in agentkit foundry; do
+  ref="$(<"$work/ref-$provider.txt")"
+  jq --arg name "$provider" --arg ref "$ref" '. + {($name): $ref}' \
+    "$work/composed-images.json" >"$work/composed-images.next.json"
+  mv "$work/composed-images.next.json" "$work/composed-images.json"
+done
+
 jq -n --arg head "$(git rev-parse HEAD)" --arg agentkit "$agentkit_revision" \
   --arg foundry "$foundry_revision" --arg controller "$controller" --arg publisher "$publisher" \
   --slurpfile images "$work/images.json" --slurpfile composed "$work/composed-images.json" \
