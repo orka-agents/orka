@@ -32,19 +32,31 @@ export function sortNewestFirst(items: AttentionItem[]): AttentionItem[] {
 
 export function useNotifications() {
   const query = useAttention(notificationsLimit, 30000)
-  const readIds = useNotificationsStore((s) => s.readIds)
+  const namespace = useUIStore((s) => s.namespace)
+  const namespaceReadIds = useNotificationsStore((s) => s.readIds[namespace])
+  const markReadInStore = useNotificationsStore((s) => s.markRead)
+  const markAllReadInStore = useNotificationsStore((s) => s.markAllRead)
   const pruneRead = useNotificationsStore((s) => s.pruneRead)
   const data = query.data
 
   const items = useMemo(() => sortNewestFirst(data?.items ?? []), [data])
-  const read = useMemo(() => new Set(readIds), [readIds])
+  const read = useMemo(() => new Set(namespaceReadIds ?? []), [namespaceReadIds])
   const unreadCount = items.filter((item) => !read.has(item.id)).length
 
   useEffect(() => {
-    if (data && !data.incomplete) pruneRead(data.items.map((item) => item.id))
-  }, [data, pruneRead])
+    if (data && !data.incomplete && !data.metadata?.continue && data.total <= data.items.length) {
+      pruneRead(namespace, data.items.map((item) => item.id))
+    }
+  }, [data, namespace, pruneRead])
 
-  return { items, isRead: (id: string) => read.has(id), unreadCount, loaded: Boolean(data) }
+  return {
+    items,
+    isRead: (id: string) => read.has(id),
+    markRead: (id: string) => markReadInStore(namespace, id),
+    markAllRead: () => markAllReadInStore(namespace, items.map((item) => item.id)),
+    unreadCount,
+    loaded: Boolean(data),
+  }
 }
 
 export function useNotificationAlerts(items: AttentionItem[], loaded: boolean, unreadCount: number) {

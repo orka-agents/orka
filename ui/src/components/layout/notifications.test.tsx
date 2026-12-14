@@ -43,7 +43,7 @@ describe('NotificationsBell', () => {
     document.title = 'Orka'
     useAuthStore.setState({ token: 'test-token' })
     useUIStore.setState({ namespace: 'default' })
-    useNotificationsStore.setState({ readIds: [], inTab: true, desktop: false })
+    useNotificationsStore.setState({ readIds: {}, inTab: true, desktop: false })
   })
 
   afterEach(() => {
@@ -66,7 +66,7 @@ describe('NotificationsBell', () => {
     expect(within(rows[0]).getByRole('link', { name: 'Review incident-1' })).toHaveAttribute('href', '/approvals||ap1')
 
     await user.click(within(rows[1]).getByRole('link', { name: /deps-bump failed/ }))
-    expect(useNotificationsStore.getState().readIds).toEqual(['f1'])
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['f1'] })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 1 new' })).toBeInTheDocument())
   })
 
@@ -76,7 +76,7 @@ describe('NotificationsBell', () => {
     render(<NotificationsBell />)
     await user.click(await screen.findByRole('button', { name: 'Notifications, 1 new' }))
     await user.click(await screen.findByRole('button', { name: 'Mark all read' }))
-    expect(useNotificationsStore.getState().readIds).toEqual(['ap1'])
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['ap1'] })
     expect(screen.getByRole('button', { name: 'Notifications', hidden: true })).toBeInTheDocument()
     expect(document.title).toBe('Orka')
   })

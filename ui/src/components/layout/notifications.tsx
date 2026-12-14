@@ -147,9 +147,7 @@ function AlertSettings() {
 
 export function NotificationsBell() {
   const [open, setOpen] = useState(false)
-  const { items, isRead, unreadCount, loaded } = useNotifications()
-  const markRead = useNotificationsStore((s) => s.markRead)
-  const markAllRead = useNotificationsStore((s) => s.markAllRead)
+  const { items, isRead, markRead, markAllRead, unreadCount, loaded } = useNotifications()
   useNotificationAlerts(items, loaded, unreadCount)
 
   const openItem = (id: string) => {
@@ -192,7 +190,7 @@ export function NotificationsBell() {
               type="button"
               className={cn('ml-auto text-[13px] font-medium underline disabled:no-underline disabled:opacity-50', rowFocus)}
               disabled={unreadCount === 0}
-              onClick={() => markAllRead(items.map((item) => item.id))}
+              onClick={markAllRead}
             >
               Mark all read
             </button>

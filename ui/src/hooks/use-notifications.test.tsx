@@ -1,4 +1,8 @@
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { http, HttpResponse } from 'msw'
+import type { ReactNode } from 'react'
+import { server } from '@/test/mocks/server'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { AttentionItem } from '@/schemas/attention'
 
@@ -16,7 +20,9 @@ vi.mock('@tanstack/react-router', async () => {
 })
 
 import { useNotificationsStore } from '@/stores/notifications'
-import { notificationDetail, notificationTitle, sortNewestFirst, useNotificationAlerts } from './use-notifications'
+import { useAuthStore } from '@/stores/auth'
+import { useUIStore } from '@/stores/ui'
+import { notificationDetail, notificationTitle, sortNewestFirst, useNotificationAlerts, useNotifications } from './use-notifications'
 
 function item(id: string, over: Partial<AttentionItem> = {}): AttentionItem {
   return {
@@ -54,7 +60,7 @@ describe('useNotificationAlerts', () => {
     toast.mockClear()
     navigate.mockClear()
     document.title = 'Orka'
-    useNotificationsStore.setState({ readIds: [], inTab: true, desktop: false })
+    useNotificationsStore.setState({ readIds: {}, inTab: true, desktop: false })
   })
 
   afterEach(() => {
@@ -138,5 +144,84 @@ describe('useNotificationAlerts', () => {
     expect(navigate).toHaveBeenNthCalledWith(2, { to: '/approvals', search: { review: 'c' } })
     focus.mockRestore()
     hidden.mockRestore()
+  })
+})
+
+describe('useNotifications read marks', () => {
+  function wrapper({ children }: { children: ReactNode }) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  }
+
+  function respond(items: AttentionItem[], total = items.length, extra: Record<string, unknown> = {}) {
+    server.use(http.get('/api/v1/attention', () => HttpResponse.json({
+      namespace: 'default',
+      generatedAt: '2026-12-10T10:00:00Z',
+      items,
+      total,
+      counts: {},
+      incomplete: false,
+      sources: { approvals: 'included', monitors: 'included' },
+      metadata: {},
+      ...extra,
+    })))
+  }
+
+  beforeEach(() => {
+    useAuthStore.setState({ token: 'test-token' })
+    useUIStore.setState({ namespace: 'default' })
+    useNotificationsStore.setState({ readIds: {}, inTab: true, desktop: false })
+  })
+
+  it('prunes marks for items that are gone once the page is complete', async () => {
+    useNotificationsStore.setState({ readIds: { default: ['a', 'gone'] } })
+    respond([item('a'), item('b')])
+    const { result } = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    await waitFor(() => expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a'] }))
+    expect(result.current.unreadCount).toBe(1)
+  })
+
+  it('keeps marks for items beyond the loaded page', async () => {
+    useNotificationsStore.setState({ readIds: { default: ['a', 'beyond-page'] } })
+    respond([item('a'), item('b')], 5)
+    const { result } = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a', 'beyond-page'] })
+  })
+
+  it('keeps marks when the page has a continuation or is incomplete', async () => {
+    useNotificationsStore.setState({ readIds: { default: ['a', 'other'] } })
+    respond([item('a')], 1, { metadata: { continue: 'next' } })
+    const { result, unmount } = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a', 'other'] })
+    unmount()
+    respond([item('a')], 1, { incomplete: true })
+    const second = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(second.result.current.loaded).toBe(true))
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a', 'other'] })
+  })
+
+  it('keeps marks for another namespace when the current one is pruned', async () => {
+    useNotificationsStore.setState({ readIds: { default: ['a'], 'team-b': ['x'] } })
+    respond([item('a')])
+    const { result } = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a'], 'team-b': ['x'] })
+  })
+
+  it('reads and writes marks for the selected namespace only', async () => {
+    useNotificationsStore.setState({ readIds: { default: ['a'] } })
+    useUIStore.setState({ namespace: 'team-b' })
+    respond([item('a'), item('b')])
+    const { result } = renderHook(() => useNotifications(), { wrapper })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    expect(result.current.isRead('a')).toBe(false)
+    expect(result.current.unreadCount).toBe(2)
+    act(() => result.current.markRead('a'))
+    expect(useNotificationsStore.getState().readIds).toEqual({ default: ['a'], 'team-b': ['a'] })
+    act(() => result.current.markAllRead())
+    expect(useNotificationsStore.getState().readIds['team-b']).toEqual(['a', 'b'])
   })
 })

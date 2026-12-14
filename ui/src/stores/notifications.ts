@@ -2,12 +2,12 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 interface NotificationsState {
-  readIds: string[]
+  readIds: Record<string, string[]>
   inTab: boolean
   desktop: boolean
-  markRead: (id: string) => void
-  markAllRead: (ids: string[]) => void
-  pruneRead: (presentIds: string[]) => void
+  markRead: (namespace: string, id: string) => void
+  markAllRead: (namespace: string, ids: string[]) => void
+  pruneRead: (namespace: string, presentIds: string[]) => void
   setInTab: (inTab: boolean) => void
   setDesktop: (desktop: boolean) => void
 }
@@ -15,25 +15,39 @@ interface NotificationsState {
 export const useNotificationsStore = create<NotificationsState>()(
   persist(
     (set, get) => ({
-      readIds: [],
+      readIds: {},
       inTab: true,
       desktop: false,
-      markRead: (id) => {
-        if (get().readIds.includes(id)) return
-        set({ readIds: [...get().readIds, id] })
+      markRead: (namespace, id) => {
+        const current = get().readIds[namespace] ?? []
+        if (current.includes(id)) return
+        set({ readIds: { ...get().readIds, [namespace]: [...current, id] } })
       },
-      markAllRead: (ids) => set({ readIds: [...new Set([...get().readIds, ...ids])] }),
-      pruneRead: (presentIds) => {
+      markAllRead: (namespace, ids) =>
+        set({ readIds: { ...get().readIds, [namespace]: [...new Set([...(get().readIds[namespace] ?? []), ...ids])] } }),
+      pruneRead: (namespace, presentIds) => {
+        const current = get().readIds[namespace]
+        if (!current) return
         const present = new Set(presentIds)
-        const kept = get().readIds.filter((id) => present.has(id))
-        if (kept.length !== get().readIds.length) set({ readIds: kept })
+        const kept = current.filter((id) => present.has(id))
+        if (kept.length === current.length) return
+        const others = Object.fromEntries(Object.entries(get().readIds).filter(([key]) => key !== namespace))
+        set({ readIds: kept.length > 0 ? { ...others, [namespace]: kept } : others })
       },
       setInTab: (inTab) => set({ inTab }),
       setDesktop: (desktop) => set({ desktop }),
     }),
     {
       name: 'orka-notifications',
-      version: 1,
+      version: 2,
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Partial<Pick<NotificationsState, 'readIds' | 'inTab' | 'desktop'>>
+        return {
+          inTab: state.inTab ?? true,
+          desktop: state.desktop ?? false,
+          readIds: version < 2 ? {} : (state.readIds ?? {}),
+        }
+      },
       partialize: (state) => ({ readIds: state.readIds, inTab: state.inTab, desktop: state.desktop }),
     },
   ),
