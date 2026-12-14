@@ -94,6 +94,9 @@ func newGitHubAppBrokerCase(operation publisherservice.Operation) *githubAppBrok
 	case publisherservice.OperationPullRequestReconcile:
 		role, workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion = "Forge", ref, "21"
 		state, effectKind, kind = "Verifying", "publisher.pull-request", publisherservice.CredentialForgeToken
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationPublicationPreflight,
+		publisherservice.OperationPublicationPrepare, publisherservice.OperationPublicationReclaim,
+		publisherservice.OperationBranchRebase:
 	}
 	c.request = publisherservice.CredentialMaterialRequest{
 		ParentOperation: operation, Reference: publisherservice.CredentialReference{Name: "publisher-app", Kind: kind},

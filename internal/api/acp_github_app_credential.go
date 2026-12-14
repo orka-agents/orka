@@ -170,6 +170,8 @@ func githubAppRequestForRole(workspace *corev1alpha1.WorkspaceConfig, role publi
 	case publisherservice.CredentialRoleForge:
 		repositoryURLs = []string{source, target}
 		permissions = map[string]string{"pull_requests": githubPermissionWrite, githubAppContentsPermission: githubPermissionRead}
+	case publisherservice.CredentialRoleCommitSign:
+		return githubAppMintRequest{}, githubAppRefused("github_app_repository_invalid")
 	default:
 		return githubAppMintRequest{}, githubAppRefused("github_app_repository_invalid")
 	}
