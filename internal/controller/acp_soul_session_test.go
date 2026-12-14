@@ -13,9 +13,7 @@ import (
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestACPConfigurationMismatchFailsDurablyInsteadOfCapacityRetry(t *testing.T) {
@@ -24,12 +22,10 @@ func TestACPConfigurationMismatchFailsDurablyInsteadOfCapacityRetry(t *testing.T
 	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "soul.db"))
 	defer closeStore()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "mismatch", UID: "mismatch-uid", Generation: 1}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, SessionRef: &corev1alpha1.SessionReference{Name: "existing"}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending, Attempts: 1, Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateReserved, Attempt: 1, PromptID: "prompt-mismatch-uid-1", RequestDigest: testControlDigestForDispatcher("request"), ControllerEpoch: fence.Epoch}}}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+	c := control.kube
+	if err := c.Create(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(control.objects).
-		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	attempt, err := control.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID}, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +112,10 @@ func TestACPSessionBaselineMovedFailsBeforeRuntimeAsPreStartFailure(t *testing.T
 	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "baseline.db"))
 	defer closeStore()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "moved", UID: "moved-uid", Generation: 1}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, SessionRef: &corev1alpha1.SessionReference{Name: "existing"}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending, Attempts: 1, Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateReserved, Attempt: 1, PromptID: "prompt-moved-uid-1", RequestDigest: testControlDigestForDispatcher("request"), ControllerEpoch: fence.Epoch}}}
+	c := control.kube
+	if err := c.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
 	attempt, err := control.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID}, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	if err != nil {
 		t.Fatal(err)
@@ -124,11 +124,6 @@ func TestACPSessionBaselineMovedFailsBeforeRuntimeAsPreStartFailure(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	epoch, err := control.GetControllerEpoch(ctx, fence.Name)
 	if err != nil {
 		t.Fatal(err)
