@@ -178,4 +178,58 @@ describe('Sidebar', () => {
       screen.getByRole('button', { name: /expand sidebar/i }),
     ).toBeInTheDocument()
   })
+  describe('counts', () => {
+    const task = (name: string, phase: string) => ({ metadata: { name, namespace: 'default' }, spec: { type: 'agent' }, status: { phase } })
+    const approval = (id: string) => ({ id })
+
+    it('shows live tasks, pending approvals and list totals with accessible names', async () => {
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [task('a', 'Running'), task('b', 'Running'), task('c', 'Succeeded')], metadata: {} })),
+        http.get('/api/v1/approvals', () => HttpResponse.json({
+          namespace: 'default', generatedAt: '2026-01-01T00:00:00Z', items: [approval('x')], total: 1, counts: {},
+          incomplete: false, sources: { approvals: 'included', monitors: 'notRequested' }, metadata: {},
+        })),
+        http.get('/api/v1/agents', () => HttpResponse.json({ items: [{}, {}, {}], metadata: {} })),
+        http.get('/api/v1/tools', () => HttpResponse.json({ items: [{}], metadata: {} })),
+        http.get('/api/v1/sessions', () => HttpResponse.json({ items: [{}, {}], metadata: { continue: 'next' } })),
+      )
+      render(<Sidebar />)
+      expect(await screen.findByRole('link', { name: 'Tasks, 2 running' })).toHaveTextContent('2 live')
+      expect(await screen.findByRole('link', { name: 'Approvals, 1 pending' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Agents, 3 total' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Tools, 1 total' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Sessions, 2+ total' })).toBeInTheDocument()
+      expect(await screen.findByText('Namespace · 3 tasks')).toBeInTheDocument()
+    })
+
+    it('shows no live or approval badge at zero and plain zero totals once loaded', async () => {
+      render(<Sidebar />)
+      expect(await screen.findByRole('link', { name: 'Agents, 0 total' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Tasks' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Approvals' })).toBeInTheDocument()
+      expect(await screen.findByText('Namespace · 0 tasks')).toBeInTheDocument()
+    })
+
+    it('shows no counts while loading or on error', async () => {
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+        http.get('/api/v1/agents', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+        http.get('/api/v1/tools', () => new Promise(() => {})),
+      )
+      render(<Sidebar />)
+      expect(screen.getByText('Namespace')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Tools' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Sessions, 0 total' })).toBeInTheDocument())
+      expect(screen.getByRole('link', { name: 'Agents' })).toBeInTheDocument()
+      expect(screen.queryByText(/Namespace ·/)).not.toBeInTheDocument()
+    })
+
+    it('hides counts when collapsed', async () => {
+      useUIStore.setState({ sidebarCollapsed: true })
+      server.use(http.get('/api/v1/agents', () => HttpResponse.json({ items: [{}], metadata: {} })))
+      render(<Sidebar />)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(screen.getByRole('link', { name: 'Agents' })).toHaveTextContent('')
+    })
+  })
 })

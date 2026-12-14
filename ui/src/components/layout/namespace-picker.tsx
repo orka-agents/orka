@@ -7,7 +7,7 @@ import { isKubernetesNamespace } from '@/lib/connectors'
 
 const OTHER_NAMESPACE = '__other__'
 
-export function NamespacePicker({ compact = false }: { compact?: boolean }) {
+export function NamespacePicker({ compact = false, taskCount = null }: { compact?: boolean; taskCount?: { count: number; truncated: boolean } | null }) {
   const namespace = useUIStore((s) => s.namespace)
   const recentNamespaces = useUIStore((s) => s.recentNamespaces)
   const callerNamespace = useUIStore((s) => s.callerNamespace)
@@ -98,7 +98,9 @@ export function NamespacePicker({ compact = false }: { compact?: boolean }) {
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-succeeded" />
               <SelectValue placeholder="Namespace" />
             </span>
-            <span className="text-xs text-muted-foreground">Namespace</span>
+            <span className="text-xs text-muted-foreground">
+              {taskCount ? `Namespace · ${taskCount.count}${taskCount.truncated ? '+' : ''} ${taskCount.count === 1 && !taskCount.truncated ? 'task' : 'tasks'}` : 'Namespace'}
+            </span>
           </span>
         )}
       </SelectTrigger>

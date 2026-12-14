@@ -85,4 +85,13 @@ describe('NamespacePicker', () => {
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveFocus()
   })
+
+  it('shows the task count in the caption only when known', () => {
+    const { rerender } = render(<NamespacePicker />)
+    expect(screen.getByText('Namespace')).toBeInTheDocument()
+    rerender(<NamespacePicker taskCount={{ count: 22, truncated: false }} />)
+    expect(screen.getByText('Namespace · 22 tasks')).toBeInTheDocument()
+    rerender(<NamespacePicker taskCount={{ count: 100, truncated: true }} />)
+    expect(screen.getByText('Namespace · 100+ tasks')).toBeInTheDocument()
+  })
 })

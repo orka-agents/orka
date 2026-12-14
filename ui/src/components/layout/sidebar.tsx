@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui'
 import { useIsMobile } from '@/hooks/use-media-query'
 import { useChatConfig } from '@/hooks/use-chat'
+import { useNavCounts, type NavCount, type NavCounts } from '@/hooks/use-nav-counts'
 import { api, isNotImplementedError } from '@/lib/api-client'
 import { Button } from '@/components/ui/button'
 import { NamespacePicker } from './namespace-picker'
@@ -44,6 +45,37 @@ const NAV_GROUPS = [
   },
 ] as const
 
+interface NavBadge {
+  text: string
+  description: string
+  tone: 'live' | 'attention' | 'plain'
+}
+
+function plainBadge(count: NavCount | null, noun: string): NavBadge | null {
+  if (!count) return null
+  const text = `${count.count}${count.truncated ? '+' : ''}`
+  return { text, description: `${text} ${noun}`, tone: 'plain' }
+}
+
+function navBadge(to: string, counts: NavCounts): NavBadge | null {
+  switch (to) {
+    case '/tasks':
+      return counts.liveTasks ? { text: `${counts.liveTasks} live`, description: `${counts.liveTasks} running`, tone: 'live' } : null
+    case '/approvals':
+      return counts.approvals && counts.approvals.count > 0
+        ? { text: String(counts.approvals.count), description: `${counts.approvals.count} pending`, tone: 'attention' }
+        : null
+    case '/agents':
+      return plainBadge(counts.agents, 'total')
+    case '/tools':
+      return plainBadge(counts.tools, 'total')
+    case '/sessions':
+      return plainBadge(counts.sessions, 'total')
+    default:
+      return null
+  }
+}
+
 const DemoTourLauncher = import.meta.env.MODE === 'demo'
   ? lazy(() => import('@/demo/tour/tour').then((m) => ({ default: m.TourLauncher })))
   : null
@@ -63,6 +95,7 @@ export function Sidebar() {
     ...group,
     items: group.items.filter((item) => item.to !== '/settings/connectors' || !connectorsOff),
   }))
+  const counts = useNavCounts()
   const { sidebarCollapsed: desktopCollapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
   const isMobile = useIsMobile()
 
@@ -113,13 +146,15 @@ export function Sidebar() {
   if (isMobile && !mobileSidebarOpen) return null
 
   const renderItem = ({ to, label, icon: Icon }: { to: string; label: string; icon: typeof LayoutDashboard }) => {
+    const badge = navBadge(to, counts)
+    const showBadge = badge !== null && !sidebarCollapsed
     const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
     return (
       <Link
         key={to}
         to={to}
         aria-current={isActive ? 'page' : undefined}
-        aria-label={sidebarCollapsed ? label : undefined}
+        aria-label={showBadge ? `${label}, ${badge.description}` : sidebarCollapsed ? label : undefined}
         title={sidebarCollapsed ? label : undefined}
         onClick={() => { if (overlayOpen) closeOverlay() }}
         className={cn(
@@ -132,6 +167,18 @@ export function Sidebar() {
       >
         <Icon className="h-4 w-4 shrink-0" />
         {!sidebarCollapsed && <span>{label}</span>}
+        {showBadge && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'ml-auto font-mono text-xs font-medium',
+              badge.tone === 'live' && 'text-status-running',
+              badge.tone === 'attention' && 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-pending px-1.5 font-bold text-background',
+            )}
+          >
+            {badge.text}
+          </span>
+        )}
       </Link>
     )
   }
@@ -173,7 +220,7 @@ export function Sidebar() {
         </Suspense>
       )}
       <div className="border-t border-border p-3">
-        <NamespacePicker compact={sidebarCollapsed} />
+        <NamespacePicker compact={sidebarCollapsed} taskCount={counts.tasks} />
       </div>
       {!isMobile && (
         <div className="border-t border-border p-3">
