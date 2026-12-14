@@ -2,6 +2,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,6 +16,33 @@ def pod(uid, names):
             "containers": [{"name": name} for name in names]},
             "status": {"containerStatuses": [{"name": name, "containerID": "containerd://" + "a" * 64,
                                               "restartCount": 0, "ready": True} for name in names]}}
+
+
+class ScenarioSchedulingTest(unittest.TestCase):
+    def test_expiry_overlaps_review_and_must_pass_before_recovery(self):
+        run = Mock()
+        run.args.backend = "agentkit"
+        expiring, cancelled = Event(), Event()
+
+        def case(name, *, after_independent=None):
+            if name == "approve":
+                self.assertFalse(expiring.is_set())
+                after_independent()
+                self.assertTrue(expiring.wait(5))
+            elif name == "expire":
+                expiring.set()
+                self.assertTrue(cancelled.wait(5))
+                raise CheckFailed("expiry failed")
+            elif name == "cancel":
+                cancelled.set()
+
+        run.run_case.side_effect = case
+        with patch.object(e2e, "review_permissions") as permissions:
+            with self.assertRaisesRegex(CheckFailed, "expiry failed"):
+                e2e.scenarios(None, run)
+        permissions.assert_called_once_with(None, run)
+        self.assertEqual([call.args[0] for call in run.run_case.call_args_list],
+                         ["approve", "expire", "decline", "cancel"])
 
 
 class RuntimeRecoveryTest(unittest.TestCase):
