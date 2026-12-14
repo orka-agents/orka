@@ -75,7 +75,7 @@ export function generateMessageId(): string {
 
 export const useChatStore = create<ChatState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
   messages: [],
   currentSessionId: null,
   isStreaming: false,
@@ -89,7 +89,7 @@ export const useChatStore = create<ChatState>()(
 
   setDraft: (draft) => set({ draft }),
   takeDraft: () => {
-    const draft = useChatStore.getState().draft
+    const draft = get().draft
     if (draft) set({ draft: '' })
     return draft
   },
