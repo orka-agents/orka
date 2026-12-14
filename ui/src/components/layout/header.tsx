@@ -1,7 +1,9 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { LogOut, Menu, Monitor, Moon, Sun } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { LogOut, Menu, Monitor, Moon, Search, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NotificationsBell } from '@/components/layout/notifications'
+import { CommandPalette } from '@/components/layout/command-palette'
 import { OrcaMark } from '@/components/ui/orca-mark'
 import {
   DropdownMenu,
@@ -19,13 +21,33 @@ const THEMES = [
   { value: 'dark', label: 'Dark', Icon: Moon },
 ] as const
 
+const SEARCH_LABEL = 'Search tasks, agents and commands'
+
+function isApplePlatform() {
+  if (typeof navigator === 'undefined') return false
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+}
+
 export function Header() {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const shortcutHint = isApplePlatform() ? '⌘K' : 'Ctrl K'
+
   const theme = useUIStore((s) => s.theme)
   const setTheme = useUIStore((s) => s.setTheme)
   const current = THEMES.find((option) => option.value === theme) ?? THEMES[0]
   const { clearToken } = useAuthStore()
   const setMobileSidebarOpen = useUIStore((s) => s.setMobileSidebarOpen)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      setSearchOpen((open) => !open)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleLogout = () => {
     clearToken()
@@ -49,6 +71,20 @@ export function Header() {
           <span>Orka</span>
         </Link>
       </div>
+      <div className="flex min-w-0 flex-1 justify-end px-2 md:justify-center md:px-6">
+        <button
+          type="button"
+          aria-label={SEARCH_LABEL}
+          aria-keyshortcuts="Control+K Meta+K"
+          onClick={() => setSearchOpen(true)}
+          className="flex h-9 w-9 items-center justify-center gap-2 rounded-md border-border text-sm text-muted-foreground transition-colors hover:bg-well hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:h-8 md:w-full md:max-w-md md:justify-start md:border md:bg-background md:pr-1.5 md:pl-2.5"
+        >
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="hidden truncate md:inline">{SEARCH_LABEL}</span>
+          <kbd className="ml-auto hidden rounded-sm border border-border px-1.5 font-mono text-xs font-medium md:inline">{shortcutHint}</kbd>
+        </button>
+      </div>
+      <CommandPalette open={searchOpen} onOpenChange={setSearchOpen} />
       <div className="flex items-center gap-2">
         {import.meta.env.MODE === 'demo' && (
           <span

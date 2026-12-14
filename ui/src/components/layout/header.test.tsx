@@ -74,6 +74,20 @@ describe('Header', () => {
     expect(bell.compareDocumentPosition(theme) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('opens the command palette from the search button and the keyboard shortcut, returning focus on close', async () => {
+    const user = userEvent.setup()
+    render(<Header />)
+    const trigger = screen.getByRole('button', { name: 'Search tasks, agents and commands' })
+    await user.click(trigger)
+    expect(await screen.findByRole('combobox')).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+
+    await user.keyboard('{Control>}k{/Control}')
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+  })
+
   it('logout button calls clearToken on auth store', async () => {
     const user = userEvent.setup()
     render(<Header />)
