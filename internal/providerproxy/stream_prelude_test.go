@@ -1,6 +1,7 @@
 package providerproxy
 
 import (
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -119,6 +120,9 @@ func TestRetryAfterParsing(t *testing.T) {
 		{"past_date", http.Header{"Retry-After": {now.Add(-time.Minute).Format(http.TimeFormat)}}, 0, true},
 		{"date", http.Header{"Retry-After": {now.Add(7 * time.Second).Format(http.TimeFormat)}}, 7 * time.Second, true},
 		{"negative_ms", http.Header{"Retry-After-Ms": {"-5"}}, 0, false},
+		{"seconds_past_int64", http.Header{"Retry-After": {"9223372036854775808"}}, math.MaxInt64, true},
+		{"seconds_past_uint64", http.Header{"Retry-After": {"99999999999999999999"}}, math.MaxInt64, true},
+		{"signed_seconds", http.Header{"Retry-After": {"+5"}}, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

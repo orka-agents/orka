@@ -409,7 +409,7 @@ func RetryAfter(header http.Header, now time.Time) (time.Duration, bool) {
 			longest = max(longest, at.Sub(now), 0)
 			continue
 		}
-		seconds, err := strconv.ParseUint(value, 10, 64)
+		seconds, err := strconv.ParseUint(value, 10, 63)
 		if errors.Is(err, strconv.ErrRange) || (err == nil && seconds >= uint64(math.MaxInt64/int64(time.Second))) {
 			return math.MaxInt64, true
 		}
