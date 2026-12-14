@@ -59,7 +59,15 @@ func newTerminalTaskMissingResultFixture(t *testing.T, delivery store.PromptDeli
 		t.Fatal(err)
 	}
 	if deleting {
-		deleteACPOutageTestTask(t, fixture, nil)
+		deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+			receipt, err := taskScopedRuntimeSessionCleanupDigest(
+				task.UID, task.Status.Execution.Attempt, attempt.RuntimeInstanceID, attempt.SessionUID, attempt.SessionLeaseGeneration,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Status.Execution.RuntimeSessionCleanupDigest = receipt
+		})
 	}
 	results := &countingResultStore{ResultStore: fixture.controlStore}
 	fixture.dispatcher.ResultStore = results
@@ -71,6 +79,7 @@ var terminalResultDeliveryStates = []store.PromptDeliveryState{
 }
 
 func TestACPDispatcherRecoveryHoldsTerminalTaskWithMissingResult(t *testing.T) {
+	t.Parallel()
 	for _, delivery := range terminalResultDeliveryStates {
 		t.Run(string(delivery), func(t *testing.T) {
 			fixture, results := newTerminalTaskMissingResultFixture(t, delivery, false)
@@ -102,6 +111,7 @@ func TestACPDispatcherRecoveryHoldsTerminalTaskWithMissingResult(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryAdoptsAcknowledgedTerminalTaskWithMissingResult(t *testing.T) {
+	t.Parallel()
 	fixture, results := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryReadValidated, false)
 	defer fixture.close(t)
 
@@ -131,6 +141,7 @@ func TestACPDispatcherRecoveryAdoptsAcknowledgedTerminalTaskWithMissingResult(t 
 }
 
 func TestACPDispatcherRecoveryResumesTerminalTaskWhenResultReturns(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 
@@ -177,6 +188,7 @@ func requireTerminalProjectionRecreated(t *testing.T, fixture *recoveryFixture) 
 }
 
 func TestACPTaskDeletionFinishesAfterAcknowledgedResultLoss(t *testing.T) {
+	t.Parallel()
 	for _, delivery := range terminalResultDeliveryStates {
 		t.Run(string(delivery), func(t *testing.T) {
 			fixture, _ := newTerminalTaskMissingResultFixture(t, delivery, true)
@@ -235,6 +247,7 @@ func TestACPTaskDeletionFinishesAfterAcknowledgedResultLoss(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryLeavesSessionTaskWithMissingResultUnheld(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -270,6 +283,7 @@ func (s *reappearingResultStore) GetResult(ctx context.Context, namespace, name 
 }
 
 func TestACPDispatcherRecoveryRaisesNoHoldWhenResultReappears(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -288,6 +302,7 @@ func TestACPDispatcherRecoveryRaisesNoHoldWhenResultReappears(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryLeavesDeletingTaskWithReclaimedAttemptUnheld(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	task := deleteACPOutageTestTask(t, fixture, nil)
@@ -303,6 +318,7 @@ func TestACPDispatcherRecoveryLeavesDeletingTaskWithReclaimedAttemptUnheld(t *te
 }
 
 func TestACPDispatcherRecoveryHoldsResultOnlyForSelfContainedDelivery(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryConflict, false)
 	defer fixture.close(t)
 	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
@@ -320,6 +336,7 @@ func TestACPDispatcherRecoveryHoldsResultOnlyForSelfContainedDelivery(t *testing
 }
 
 func TestACPDispatcherRecoveryWithdrawsResultReferenceBeforeSettling(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	_ = fixture.dispatcher.recoverStaleAttempts(fixture.ctx)
@@ -353,6 +370,7 @@ func TestACPDispatcherRecoveryWithdrawsResultReferenceBeforeSettling(t *testing.
 }
 
 func TestTerminalTaskMissingResultHoldIsBoundToTaskUID(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{}
 	task.Namespace, task.Name, task.UID = "default", "task", types.UID("first")
 	first := terminalTaskMissingResultHold(task).id()
@@ -363,6 +381,7 @@ func TestTerminalTaskMissingResultHoldIsBoundToTaskUID(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryLeavesSessionTaskWithMissingAttemptUnheld(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -382,6 +401,7 @@ func TestACPDispatcherRecoveryLeavesSessionTaskWithMissingAttemptUnheld(t *testi
 }
 
 func TestACPDispatcherRecoveryHoldsTaskWhoseProjectionSurvivedItsResult(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -425,6 +445,7 @@ func TestACPDispatcherRecoveryHoldsTaskWhoseProjectionSurvivedItsResult(t *testi
 }
 
 func TestWithdrawTaskResultReferenceIsFencedToTheRecoveryEpoch(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -449,6 +470,7 @@ func TestWithdrawTaskResultReferenceIsFencedToTheRecoveryEpoch(t *testing.T) {
 }
 
 func TestWithdrawTaskResultReferenceKeepsAReappearedResult(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -476,6 +498,7 @@ func withdrawnResultReferenceTask(t *testing.T, fixture *recoveryFixture) *corev
 }
 
 func TestRestoreTaskResultReferenceIsFencedToTheRecoveryEpoch(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := withdrawnResultReferenceTask(t, fixture)
@@ -502,6 +525,7 @@ func TestRestoreTaskResultReferenceIsFencedToTheRecoveryEpoch(t *testing.T) {
 }
 
 func TestRestoreTaskResultReferenceKeepsAMissingResultWithdrawn(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := withdrawnResultReferenceTask(t, fixture)
@@ -513,6 +537,7 @@ func TestRestoreTaskResultReferenceKeepsAMissingResultWithdrawn(t *testing.T) {
 }
 
 func TestRestoreTaskResultReferenceIgnoresAReplacedTask(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := withdrawnResultReferenceTask(t, fixture)
@@ -529,6 +554,7 @@ func TestRestoreTaskResultReferenceIgnoresAReplacedTask(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryRaisesNoHoldForCurrentEpochTask(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -556,6 +582,7 @@ func TestACPDispatcherRecoveryRaisesNoHoldForCurrentEpochTask(t *testing.T) {
 }
 
 func TestACPDispatcherRecoveryRestoresResultReferenceAfterInterruptedAcknowledgement(t *testing.T) {
+	t.Parallel()
 	fixture, _ := newTerminalTaskMissingResultFixture(t, store.PromptDeliveryNotRequested, false)
 	defer fixture.close(t)
 	oldEpoch := getTerminalRecoveryTask(t, fixture).Status.Execution.ControllerEpoch

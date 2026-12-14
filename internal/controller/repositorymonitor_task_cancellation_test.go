@@ -16,6 +16,7 @@ import (
 )
 
 func TestRepositoryMonitorCancellationRevokesJobBeforeStatusWrite(t *testing.T) {
+	t.Parallel()
 	for _, entrypoint := range []string{"target cancellation", "validation cleanup"} {
 		for _, failure := range []string{"none", "revocation unavailable", "no Job"} {
 			t.Run(entrypoint+"/"+failure, func(t *testing.T) {

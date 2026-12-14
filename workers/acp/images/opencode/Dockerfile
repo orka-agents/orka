@@ -2,7 +2,7 @@
 
 # The tag documents the human-readable version; the manifest-list digest and
 # checksum-verified upstream artifacts make every supported platform immutable.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS upstream-artifacts
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS upstream-artifacts
 ARG TARGETARCH
 COPY workers/acp/images/artifact-tool.go /tmp/artifact-tool.go
 COPY workers/acp/images/opencode/AGENTS.md /tmp/opencode-AGENTS.md
@@ -88,7 +88,7 @@ RUN set -eu; \
     ldd /opt/ripgrep/bin/rg | grep -Fq 'libc.so.6'; \
     /opt/ripgrep/bin/rg --version | grep -Eq '^ripgrep 15\.2\.0'
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS supervisor-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS supervisor-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

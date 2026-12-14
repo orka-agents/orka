@@ -18,6 +18,7 @@ import (
 )
 
 func TestWithEffectiveBuiltInContract(t *testing.T) {
+	t.Parallel()
 	v1 := corev1alpha1.AgentRuntimeContractVersion("orka.harness.v1")
 	omitted := &corev1alpha1.Agent{Spec: corev1alpha1.AgentSpec{
 		Runtime: &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeCodex},
@@ -47,6 +48,7 @@ func TestWithEffectiveBuiltInContract(t *testing.T) {
 }
 
 func TestAgentReconcilerPersistsOmittedBuiltInContract(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "codex-agent", Namespace: defaultNS},

@@ -24,6 +24,7 @@ import (
 )
 
 func TestOutboundAccessPolicyReconcilerRefusesTheControllerServiceAccount(t *testing.T) {
+	t.Parallel()
 	scheme := outboundPolicyControllerTestScheme(t)
 	policy := controllerServiceAccountPolicy("controller-token", "orka-controller")
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "orka-controller", Namespace: policy.Namespace}}

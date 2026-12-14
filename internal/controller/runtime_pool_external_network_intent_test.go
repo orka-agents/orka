@@ -14,6 +14,7 @@ import (
 )
 
 func TestExternalRuntimePoolSpoofedPolicyCannotWidenFrozenNetworkIntent(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		name := "Pod"
 		if native {
@@ -60,6 +61,7 @@ func TestExternalRuntimePoolSpoofedPolicyCannotWidenFrozenNetworkIntent(t *testi
 }
 
 func TestExternalRuntimePoolFrozenNetworkPreservesInstalledCorePoliciesAcrossNamespaces(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.r.RuntimeNamespace = "external-runtimes"
 	w, pod := f.materialize(t)
@@ -70,8 +72,8 @@ func TestExternalRuntimePoolFrozenNetworkPreservesInstalledCorePoliciesAcrossNam
 	if err := f.r.List(t.Context(), policies, client.InNamespace(pod.Namespace), client.MatchingLabels{runtimePoolUIDLabel: string(f.pool.UID)}); err != nil {
 		t.Fatal(err)
 	}
-	if len(policies.Items) != 5 {
-		t.Fatalf("Core installed %d runtime policies, want 5", len(policies.Items))
+	if len(policies.Items) != 4 {
+		t.Fatalf("Core installed %d runtime policies, want 4", len(policies.Items))
 	}
 	network := w.Spec.Workload.Runtime.NetworkPolicy
 	for _, policy := range policies.Items {

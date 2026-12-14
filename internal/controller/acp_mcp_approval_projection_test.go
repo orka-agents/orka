@@ -56,6 +56,7 @@ func (s *approvalTerminalProjectionOutageStore) refuses(event *store.ExecutionEv
 }
 
 func TestMCPApprovalTerminalReceiptSurvivesProjectionOutage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		decision   string
@@ -165,6 +166,7 @@ func (s approvalUnverifiedReceiptStore) ReserveExternalEffect(ctx context.Contex
 }
 
 func TestMCPApprovalReplayRejectsUnverifiedReceiptBeforeProjection(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()
@@ -193,6 +195,7 @@ func (s *approvalAppendOutageStore) AppendExecutionEventIfAbsent(context.Context
 }
 
 func TestMCPApprovalReplaysTerminalReceiptDuringEventStoreOutage(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()

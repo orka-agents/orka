@@ -33,6 +33,7 @@ import (
 )
 
 func TestContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handler, app := setupTestOpenAIHandler()
@@ -72,6 +73,7 @@ func TestContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
 }
 
 func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 1)
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -154,6 +156,7 @@ func TestOpenAICompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testi
 }
 
 func TestAnthropicCompat_ContextTokenAllowedToolsFiltersInjectedProxyTools(t *testing.T) {
+	t.Parallel()
 	captured := make(chan map[string]any, 1)
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/messages") {
@@ -271,6 +274,7 @@ func assertCompatToolNames(t *testing.T, got, want []string) {
 }
 
 func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	handler, app := setupTestOpenAIHandler()
@@ -315,6 +319,7 @@ func TestContextTokenConnectorReadScopeGatesListConnections(t *testing.T) {
 }
 
 func TestConnectorReadToolAuthorizerRecordsAuditFailures(t *testing.T) {
+	t.Parallel()
 	ui := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: "https://issuer.example.test",
 		ContextToken: &ContextToken{Subject: "alice", Issuer: "https://issuer.example.test", Scopes: []string{ContextTokenScopeToolsUse}}}
 	counter := func(result string) float64 {
@@ -363,6 +368,7 @@ func (f fakeLinkedAccounts) BuiltinToolCredential(context.Context, string) (tool
 }
 
 func TestScopedLinkedAccountsFollowConnectorReadBoundary(t *testing.T) {
+	t.Parallel()
 	requester := &corev1alpha1.RequestedBy{Issuer: "https://issuer.example.test", Subject: "alice"}
 	narrowed := &UserInfo{AuthType: AuthTypeContextToken, Subject: "alice", Issuer: requester.Issuer,
 		ContextToken: &ContextToken{Subject: "alice", Issuer: requester.Issuer, Scopes: []string{ContextTokenScopeToolsUse}}}
@@ -403,6 +409,7 @@ func TestScopedLinkedAccountsFollowConnectorReadBoundary(t *testing.T) {
 }
 
 func TestResponsesWiresConnectorSettings(t *testing.T) {
+	t.Parallel()
 	handler, app := setupTestOpenAIHandler()
 	handler.config.ConnectorsEnabled = true
 	var factoryCalls int

@@ -11,6 +11,7 @@ import (
 )
 
 func TestExecutionEventSettlementDedupHistory(t *testing.T) {
+	t.Parallel()
 	for _, useCompetingState := range []bool{false, true} {
 		name := "known-winner-history"
 		if useCompetingState {
@@ -65,6 +66,7 @@ func TestExecutionEventSettlementDedupHistory(t *testing.T) {
 }
 
 func TestExecutionEventNewSettlementPreservesBenignText(t *testing.T) {
+	t.Parallel()
 	journal, state := newModelHistoryJournal(t, modelHistoryBenign)
 	appendModelHistoryAccepted(t, state, true)
 	row, isNew, err := state.AppendPromptSettlementIfNew(context.Background(), modelHistorySettlement(t, "settlement-completed"), "")

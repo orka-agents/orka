@@ -594,9 +594,12 @@ func validatePromptAttemptForCrossStoreFinalization(attempt store.PromptAttempt,
 		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
 			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked, store.PromptDeliveryConflict:
 			return nil
-		default:
-			return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+			store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryCancelledBeforePublish,
+			store.PromptDeliveryPublicationOutcomeUnknown:
 		}
+		return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
 	}
 	return nil
 }
@@ -615,9 +618,10 @@ func promptDeliveryStateForPublicationKube(state store.PublicationState) (store.
 		return store.PromptDeliveryCredentialBlocked, nil
 	case store.PublicationOutcomeUnknown:
 		return store.PromptDeliveryPublicationOutcomeUnknown, nil
-	default:
-		return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying:
 	}
+	return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
 }
 
 func finalizationPublicationBaselineKube(publication store.Publication) (*store.VerifiedBranchBaseline, bool, error) {
@@ -634,9 +638,11 @@ func finalizationPublicationBaselineKube(publication store.Publication) (*store.
 		return &store.VerifiedBranchBaseline{RepositoryID: publication.TargetRepositoryID, Ref: publication.TargetRef, SHA: publication.VerificationReceipt.ObservedRemote.SHA}, false, nil
 	case store.PublicationOutcomeUnknown, store.PublicationDeliveryConflict:
 		return nil, true, nil
-	default:
-		return nil, false, nil
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed:
 	}
+	return nil, false, nil
 }
 
 func publicationReceiptKube(publication store.Publication) store.PublicationReceipt {

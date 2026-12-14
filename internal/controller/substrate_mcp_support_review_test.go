@@ -20,6 +20,7 @@ import (
 )
 
 func TestResolveSubstrateActorPoolReferenceTemplateBeforeFinalizer(t *testing.T) {
+	t.Parallel()
 	patchError := errors.New("pool patch denied")
 	tests := []struct {
 		name              string

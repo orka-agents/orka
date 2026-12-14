@@ -114,6 +114,7 @@ func (f *externalRuntimePoolFixture) suspendServedInstance(t *testing.T) {
 }
 
 func TestRuntimePoolFlipsPublishesAndAttachesASpeculativeResumeInOneWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	f.suspendCapableWorkspace(t, nil)
@@ -157,6 +158,7 @@ func TestRuntimePoolFlipsPublishesAndAttachesASpeculativeResumeInOneWrite(t *tes
 }
 
 func TestSpeculativeFastBootIsAdmittedOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newExternalRuntimePoolFixture(t)
 	f.suspendCapableWorkspace(t, nil)

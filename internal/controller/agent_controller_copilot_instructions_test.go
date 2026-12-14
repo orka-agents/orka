@@ -56,6 +56,7 @@ func assertAgentInstructionsReady(t *testing.T, r *AgentReconciler, agent *corev
 }
 
 func TestAgentCopilotSoulReadinessMatchesPlanning(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		role          string
@@ -117,6 +118,7 @@ func TestAgentCopilotSoulReadinessMatchesPlanning(t *testing.T) {
 }
 
 func TestAgentCopilotSoulReadinessPreservesOtherPaths(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Agent)
@@ -149,6 +151,7 @@ func TestAgentCopilotSoulReadinessPreservesOtherPaths(t *testing.T) {
 }
 
 func TestAgentCopilotSoulRoleConfigMapReadinessTransitions(t *testing.T) {
+	t.Parallel()
 	for _, withSoul := range []bool{true, false} {
 		name := "role only"
 		if withSoul {

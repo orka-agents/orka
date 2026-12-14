@@ -16,6 +16,7 @@ import (
 )
 
 func TestResponsesProductionFunctionArgumentSnapshotPrefix(t *testing.T) {
+	t.Parallel()
 	const arguments = `{"value":"full"}`
 	for _, snapshot := range []string{"arguments", "item", "terminal"} {
 		for _, fragment := range []string{"", `{"value":`, arguments, `{"value":"other"}`, arguments + " "} {
@@ -52,6 +53,7 @@ func TestResponsesProductionFunctionArgumentSnapshotPrefix(t *testing.T) {
 }
 
 func TestResponsesProductionTerminalFunctionStatus(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"", "completed", "incomplete", "in_progress"} {
 		for _, mode := range []string{"json", "sse", "stream-unsupported"} {
 			t.Run(mode+"/"+status, func(t *testing.T) {
@@ -104,6 +106,7 @@ func TestResponsesProductionTerminalFunctionStatus(t *testing.T) {
 }
 
 func TestResponsesProductionPartialFunctionStateMerge(t *testing.T) {
+	t.Parallel()
 	const full = `{"value":"full"}`
 	const prefix = `{"value":`
 	const conflict = `{"value":"other"}`
@@ -151,6 +154,7 @@ func TestResponsesProductionPartialFunctionStateMerge(t *testing.T) {
 }
 
 func TestResponsesProductionOmittedTerminalMessageStatus(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]string{{"first"}, {"first", "second"}, {"first", ""}} {
 		for _, mode := range []string{"json", "sse", "coordinator-json", "stream-required", "stream-unsupported"} {
 			t.Run(fmt.Sprintf("%s/%q", mode, order), func(t *testing.T) {

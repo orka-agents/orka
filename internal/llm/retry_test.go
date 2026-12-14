@@ -11,6 +11,7 @@ type retryMockProvider struct {
 	name            string
 	completeResults []completeResult
 	streamResults   [][]StreamChunk
+	onComplete      func(attempt int)
 	callCount       int
 	streamCallCount int
 }
@@ -25,6 +26,9 @@ func (m *retryMockProvider) Name() string { return m.name }
 func (m *retryMockProvider) Complete(_ context.Context, _ *CompletionRequest) (*CompletionResponse, error) {
 	idx := m.callCount
 	m.callCount++
+	if m.onComplete != nil {
+		m.onComplete(idx)
+	}
 	if idx < len(m.completeResults) {
 		r := m.completeResults[idx]
 		return r.resp, r.err
@@ -92,39 +96,32 @@ func TestRetryProvider_Complete_RetriesOn503(t *testing.T) {
 	}
 }
 
-func TestRetryProvider_Complete_NoRetryOn401(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 401, Message: "unauthorized"}},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	rp.baseDelay = time.Millisecond
-	_, err := rp.Complete(context.Background(), &CompletionRequest{})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if mock.callCount != 1 {
-		t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
-	}
-}
-
-func TestRetryProvider_Complete_NoRetryOn400(t *testing.T) {
-	mock := &retryMockProvider{
-		name: "test",
-		completeResults: []completeResult{
-			{nil, &ProviderError{StatusCode: 400, Message: "bad request"}},
-		},
-	}
-	rp := NewRetryProvider(mock)
-	rp.baseDelay = time.Millisecond
-	_, err := rp.Complete(context.Background(), &CompletionRequest{})
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if mock.callCount != 1 {
-		t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
+func TestRetryProvider_Complete_NoRetryOnNonRetryableStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+		msg  string
+	}{
+		{"401", 401, "unauthorized"},
+		{"400", 400, "bad request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &retryMockProvider{
+				name: "test",
+				completeResults: []completeResult{
+					{nil, &ProviderError{StatusCode: tc.code, Message: tc.msg}},
+				},
+			}
+			rp := NewRetryProvider(mock)
+			rp.baseDelay = time.Millisecond
+			_, err := rp.Complete(context.Background(), &CompletionRequest{})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if mock.callCount != 1 {
+				t.Errorf("expected 1 call (no retry), got %d", mock.callCount)
+			}
+		})
 	}
 }
 
@@ -150,20 +147,17 @@ func TestRetryProvider_Complete_ExceedsMaxRetries(t *testing.T) {
 }
 
 func TestRetryProvider_Complete_ContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
 	mock := &retryMockProvider{
 		name: "test",
 		completeResults: []completeResult{
 			{nil, &ProviderError{StatusCode: 429, Message: "rate limited"}},
 			{nil, &ProviderError{StatusCode: 429, Message: "rate limited"}},
 		},
+		onComplete: func(int) { cancel() },
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	rp := NewRetryProvider(mock)
 	rp.baseDelay = 5 * time.Second
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
 	_, err := rp.Complete(ctx, &CompletionRequest{})
 	if err == nil {
 		t.Fatal("expected error")

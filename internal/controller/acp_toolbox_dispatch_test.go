@@ -35,6 +35,7 @@ func (s *generationCommitFailureStore) CommitSessionRuntimeGeneration(ctx contex
 }
 
 func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	creates, prompts := 0, 0
@@ -47,11 +48,11 @@ func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "toolbox-note-retry", Create: true, Append: true}
 		})
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	failure := &generationCommitFailureStore{DurableControlStore: persistence, failures: 1}
 	fixture.dispatcher.EventStore = persistence
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: failure, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+		SessionControls: failure, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
 	})
 	require.NoError(t, err)
 	fixture.dispatcher.Sessions = continuity
@@ -83,6 +84,7 @@ func TestACPDispatcherToolboxNoteSurvivesPreSubmissionRetry(t *testing.T) {
 }
 
 func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
+	t.Parallel()
 	profileDigest := harnessv2.ProfileDigest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
 	rotatedDigest := harnessv2.ProfileDigest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
 	mcpDigest := "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -117,6 +119,7 @@ func TestACPToolboxNoteFollowsRuntimeSessionPlanning(t *testing.T) {
 }
 
 func TestACPDispatcherToolboxUnavailableFinalizesRecoveredSessionTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "toolbox-turn.db"))
 	defer closeStore()
@@ -136,7 +139,8 @@ func TestACPDispatcherToolboxUnavailableFinalizesRecoveredSessionTurn(t *testing
 	}
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{Key: key, RequestDigest: task.Status.Execution.RequestDigest}), fence)
 	require.NoError(t, err)
@@ -154,7 +158,7 @@ func TestACPDispatcherToolboxUnavailableFinalizesRecoveredSessionTurn(t *testing
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-toolbox-turn")),
 		testControlDigestForDispatcher("mcp-toolbox-turn"),
 		harnessv2.RuntimeInstanceID("runtime-instance"), harnessv2.SupervisorBootID("boot-id"),
-		acpSessionLineageIdentity{}, false,
+		testACPSessionLineageForDispatcher(""), false,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, opened)

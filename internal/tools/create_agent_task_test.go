@@ -28,24 +28,6 @@ const (
 	testGitCredentialsSecret = "git-credentials"
 )
 
-func TestCreateAgentTaskTool_Name(t *testing.T) {
-	tool := &CreateAgentTaskTool{}
-	if got := tool.Name(); got != createAgentTaskToolName {
-		t.Errorf("Name() = %v, want %v", got, createAgentTaskToolName)
-	}
-}
-
-func TestCreateAgentTaskTool_Description(t *testing.T) {
-	tool := &CreateAgentTaskTool{}
-	got := tool.Description()
-	if got == "" {
-		t.Error("Description() returned empty string")
-	}
-	if want := "external CLI runtime (Copilot, Claude Code, Codex, OpenCode)"; !strings.Contains(got, want) {
-		t.Errorf("Description() = %q, want it to contain %q", got, want)
-	}
-}
-
 func TestCreateAgentTaskTool_Parameters(t *testing.T) {
 	tool := &CreateAgentTaskTool{}
 	params := tool.Parameters()

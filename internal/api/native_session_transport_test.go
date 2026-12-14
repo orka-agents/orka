@@ -26,6 +26,7 @@ import (
 )
 
 func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
+	t.Parallel()
 	s := nativeAPIStore(t)
 	kube := kubefake.NewClientset()
 	kube.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -82,6 +83,7 @@ func TestNativeSessionProductionServerChunkedImport(t *testing.T) {
 }
 
 func TestNativeSessionImportPathTransportScope(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/api/v1/sessions/one/native", "/API/V1/SESSIONS/one/NATIVE/"} {
 		require.True(t, isNativeSessionImportPath(path), path)
 	}
@@ -91,6 +93,7 @@ func TestNativeSessionImportPathTransportScope(t *testing.T) {
 }
 
 func TestNativeSessionImportRequestConfig(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{
 		"/api/v1/sessions/one/native?namespace=default",
 		"http://example.com/API/V1/SESSIONS/one/NATIVE?namespace=default",

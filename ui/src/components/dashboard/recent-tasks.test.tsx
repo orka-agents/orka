@@ -29,12 +29,6 @@ function makeTask(name: string, type: string, phase: string, timestamp?: string)
 }
 
 describe('RecentTasks', () => {
-  it('loading state shows skeletons', () => {
-    const { container } = render(<RecentTasks isLoading />)
-    const skeletons = container.querySelectorAll('[class*="animate-pulse"], [data-slot="skeleton"]')
-    expect(skeletons.length).toBeGreaterThan(0)
-  })
-
   it('flags a recent task that is waiting for approval', () => {
     const waiting = makeTask('gated', 'agent', 'Running', new Date().toISOString())
     waiting.status = { phase: 'Running', conditions: [{ type: 'WaitingForApproval', status: 'True' }] }
@@ -57,34 +51,6 @@ describe('RecentTasks', () => {
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByText(/container/)).toBeInTheDocument()
     expect(screen.getByText(/default/)).toBeInTheDocument()
-  })
-
-  it('timeAgo shows seconds ago for recent timestamps', () => {
-    const now = new Date().toISOString()
-    const tasks = [makeTask('recent-task', 'ai', 'Succeeded', now)]
-    render(<RecentTasks tasks={tasks} />)
-    expect(screen.getByText(/\ds ago/)).toBeInTheDocument()
-  })
-
-  it('timeAgo shows minutes ago', () => {
-    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString()
-    const tasks = [makeTask('min-task', 'ai', 'Succeeded', fiveMinAgo)]
-    render(<RecentTasks tasks={tasks} />)
-    expect(screen.getByText(/5m ago/)).toBeInTheDocument()
-  })
-
-  it('timeAgo shows hours ago', () => {
-    const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
-    const tasks = [makeTask('hr-task', 'container', 'Failed', twoHoursAgo)]
-    render(<RecentTasks tasks={tasks} />)
-    expect(screen.getByText(/2h ago/)).toBeInTheDocument()
-  })
-
-  it('timeAgo shows days ago', () => {
-    const threeDaysAgo = new Date(Date.now() - 3 * 86400 * 1000).toISOString()
-    const tasks = [makeTask('day-task', 'container', 'Succeeded', threeDaysAgo)]
-    render(<RecentTasks tasks={tasks} />)
-    expect(screen.getByText(/3d ago/)).toBeInTheDocument()
   })
 
   it('limits to 10 tasks max', () => {

@@ -2,7 +2,7 @@
 
 # The tag documents the human-readable version; the manifest-list digest makes
 # every supported platform immutable.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS upstream-artifacts
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS upstream-artifacts
 ARG TARGETARCH
 COPY workers/acp/images/artifact-tool.go /tmp/artifact-tool.go
 COPY NOTICE.md /artifacts/orka-NOTICE.md
@@ -41,7 +41,7 @@ RUN set -eu; \
       "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322" \
       /artifacts/orka-LICENSE 65536
 
-FROM --platform=$BUILDPLATFORM docker.io/library/node:22.22.0-bookworm-slim@sha256:dd9d21971ec4395903fa6143c2b9267d048ae01ca6d3ea96f16cb30df6187d94 AS adapter-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS adapter-builder
 ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_UPDATE_NOTIFIER=false
@@ -63,7 +63,7 @@ RUN set -eu; \
     npm run build; \
     printf '%s  %s\n' '796f3cf6d156ca937e3b571e94caa192914c2f06c5d3845e4b1cf036433a1a7c' /src/dist/index.js | sha256sum -c -
 
-FROM --platform=$BUILDPLATFORM docker.io/library/node:22.22.0-bookworm-slim@sha256:dd9d21971ec4395903fa6143c2b9267d048ae01ca6d3ea96f16cb30df6187d94 AS codex-layout
+FROM --platform=$BUILDPLATFORM docker.io/library/node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS codex-layout
 ARG TARGETARCH
 COPY --from=upstream-artifacts /artifacts/codex-native.tgz /tmp/codex-native.tgz
 RUN set -eu; \
@@ -81,7 +81,7 @@ RUN set -eu; \
     cp /tmp/native/package/package.json /opt/codex/package.json; \
     ln -s "../vendor/$target_triple/bin/codex" /opt/codex/bin/codex
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61 AS supervisor-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS supervisor-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -100,7 +100,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       go build -buildvcs=false -trimpath -ldflags='-s -w' \
       -o /out/orka-acp-exec-helper ./cmd/orka-acp-exec-helper
 
-FROM --platform=$TARGETPLATFORM docker.io/library/node:22.22.0-trixie-slim@sha256:465a8c8f0f4103861bcbcf3e512608394b7155eccb1955425f4ea3f672ddc53e
+FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 LABEL org.opencontainers.image.title="Orka ACP Codex runtime" \
       org.opencontainers.image.description="Orka harness v2 ACP supervisor with Codex ACP 2.1.1 and Codex CLI 0.160.0" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \

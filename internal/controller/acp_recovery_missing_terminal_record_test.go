@@ -86,6 +86,7 @@ func requireTerminalStatusUnchanged(t *testing.T, task *corev1alpha1.Task) {
 }
 
 func TestACPDispatcherRecoveryStopsRereadingTerminalTaskWithMissingRecord(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	missing := withMissingPromptAttempt(fixture)
@@ -120,6 +121,7 @@ func TestACPDispatcherRecoveryStopsRereadingTerminalTaskWithMissingRecord(t *tes
 }
 
 func TestACPDispatcherRecoveryAdoptsAcknowledgedTerminalTaskWithMissingRecord(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	missing := withMissingPromptAttempt(fixture)
@@ -147,6 +149,7 @@ func TestACPDispatcherRecoveryAdoptsAcknowledgedTerminalTaskWithMissingRecord(t 
 }
 
 func TestACPDispatcherRecoveryCleansRuntimeSessionBeforeAdoptingTaskWithMissingAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -179,6 +182,7 @@ func TestACPDispatcherRecoveryCleansRuntimeSessionBeforeAdoptingTaskWithMissingA
 }
 
 func TestACPDispatcherRecoveryResumesAcknowledgedTerminalTaskWhenRecordReturns(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	withMissingPromptAttempt(fixture)
@@ -205,6 +209,7 @@ func TestACPDispatcherRecoveryResumesAcknowledgedTerminalTaskWhenRecordReturns(t
 }
 
 func TestACPDispatcherRecoveryAdoptsTerminalTaskWithRecordAfterRestart(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 
@@ -222,6 +227,7 @@ func TestACPDispatcherRecoveryAdoptsTerminalTaskWithRecordAfterRestart(t *testin
 }
 
 func TestACPDispatcherRecoveryClearsHoldWhenFailedTaskRecordReturns(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionPlanned)
 	defer fixture.close(t)
 	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
@@ -261,6 +267,7 @@ func TestACPDispatcherRecoveryClearsHoldWhenFailedTaskRecordReturns(t *testing.T
 }
 
 func TestACPDispatcherRecoveryLeavesCancelledTaskWithQueuedExecutionUnheld(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionQueued)
 	defer fixture.close(t)
 	task := getTerminalRecoveryTask(t, fixture)
@@ -285,6 +292,7 @@ func TestACPDispatcherRecoveryLeavesCancelledTaskWithQueuedExecutionUnheld(t *te
 }
 
 func TestACPDispatcherRecoveryReleasesDeletingTerminalTaskWithMissingAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	deleteACPOutageTestTask(t, fixture, nil)
@@ -308,6 +316,7 @@ func waitForScheduledStaleRecoveries(d *ACPDispatcher) {
 }
 
 func TestACPDispatcherScanSkipsTerminalTaskAwaitingAcknowledgement(t *testing.T) {
+	t.Parallel()
 	fixture := newTerminalTaskRecoveryFixture(t)
 	defer fixture.close(t)
 	missing := withMissingPromptAttempt(fixture)

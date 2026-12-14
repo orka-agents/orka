@@ -45,6 +45,7 @@ func (c *terminalDeletionFinalizerPatchFailure) Patch(ctx context.Context, objec
 }
 
 func TestTerminalDeletionRetryDoesNotRepublishErasedEvent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := metav1.Now()
 	task := &corev1alpha1.Task{

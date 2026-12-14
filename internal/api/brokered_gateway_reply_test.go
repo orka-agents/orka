@@ -70,6 +70,7 @@ func replyRequestDigest(t *testing.T, f *brokeredDataFixture) {
 }
 
 func TestBrokeredGatewayReplyAcceptReplayAndCap(t *testing.T) {
+	t.Parallel()
 	f, _ := newBrokeredReplyFixture(t)
 	jobs := &batchv1.JobList{}
 	require.NoError(t, f.kube.List(t.Context(), jobs))
@@ -99,6 +100,7 @@ func TestBrokeredGatewayReplyAcceptReplayAndCap(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyRechecksAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"cancelled", "settled", "session generation", "runtime instance", "epoch", "policy", "replaced task", "inactive task", "forged origin", "delegated", "read only", "transaction"} {
 		t.Run(change, func(t *testing.T) {
 			f, _ := newBrokeredReplyFixture(t)
@@ -177,6 +179,7 @@ func (s replySenderAfterBudget) Budget(ctx context.Context, id string) (tools.Ga
 }
 
 func TestBrokeredGatewayReplyReauthorizesEnqueue(t *testing.T) {
+	t.Parallel()
 	f, _ := newBrokeredReplyFixture(t)
 	executor := f.broker.Executor.(controller.RegistryACPMCPToolExecutor)
 	factory := executor.ContextFactory
@@ -199,6 +202,7 @@ func TestBrokeredGatewayReplyReauthorizesEnqueue(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyPrepareOutsideWriterAndUnknownAfterEnqueue(t *testing.T) {
+	t.Parallel()
 	f, _ := newBrokeredReplyFixture(t)
 	transactions := 0
 	f.probe.beforeTransaction = func(ctx context.Context) error {
@@ -231,6 +235,7 @@ func TestBrokeredGatewayReplyPrepareOutsideWriterAndUnknownAfterEnqueue(t *testi
 }
 
 func TestBrokeredGatewayReplyConcurrentDuplicate(t *testing.T) {
+	t.Parallel()
 	f, _ := newBrokeredReplyFixture(t)
 	var wg sync.WaitGroup
 	for range 6 {
@@ -247,6 +252,7 @@ func TestBrokeredGatewayReplyConcurrentDuplicate(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyAtomicLimitAfterPreflight(t *testing.T) {
+	t.Parallel()
 	f, service := newBrokeredReplyFixture(t)
 	service.Config.InterimMessagesPerTask = 1
 	executor := f.broker.Executor.(controller.RegistryACPMCPToolExecutor)
@@ -274,6 +280,7 @@ func TestBrokeredGatewayReplyAtomicLimitAfterPreflight(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyReconstructedContextAndConflict(t *testing.T) {
+	t.Parallel()
 	f, service := newBrokeredReplyFixture(t)
 	executor := f.broker.Executor.(controller.RegistryACPMCPToolExecutor)
 	factory := executor.ContextFactory
@@ -303,6 +310,7 @@ func TestBrokeredGatewayReplyReconstructedContextAndConflict(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyContentRejectionsAreModelVisible(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{`{"content":""}`, `{"content":"x","target":"other"}`, `{"content":"` + strings.Repeat("x", 16385) + `"}`} {
 		t.Run(content[:min(len(content), 24)], func(t *testing.T) {
 			f, _ := newBrokeredReplyFixture(t)
@@ -319,6 +327,7 @@ func TestBrokeredGatewayReplyContentRejectionsAreModelVisible(t *testing.T) {
 }
 
 func TestBrokeredGatewayReplyUnsupportedIsModelVisible(t *testing.T) {
+	t.Parallel()
 	for _, unsupported := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unavailable", true: "unsupported"}[unsupported], func(t *testing.T) {
 			f, _ := newBrokeredReplyFixture(t)

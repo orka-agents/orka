@@ -67,6 +67,7 @@ func newAISoulSessionPinFixture(t *testing.T, prompt string) (*TaskReconciler, *
 }
 
 func TestAISoulSessionPinRetriesBeforeExecution(t *testing.T) {
+	t.Parallel()
 	for _, committed := range []bool{false, true} {
 		name := "failed before commit"
 		if committed {
@@ -97,6 +98,7 @@ func TestAISoulSessionPinRetriesBeforeExecution(t *testing.T) {
 }
 
 func TestAISoulSessionPinSurvivesFailedOrEmptyFinalTranscript(t *testing.T) {
+	t.Parallel()
 	for _, prompt := range []string{"first prompt", ""} {
 		t.Run(prompt, func(t *testing.T) {
 			r, task, agent, s := newAISoulSessionPinFixture(t, prompt)
@@ -155,6 +157,7 @@ func (s soulPinGatewayLookup) GetGatewayEventForTask(context.Context, string, st
 }
 
 func TestAISoulSessionPinDefersToGatewayOwnership(t *testing.T) {
+	t.Parallel()
 	r, task, agent, s := newAISoulSessionPinFixture(t, "prompt")
 	ctx := context.Background()
 	prepared, err := resolveAISoul(ctx, r.Client, task, agent)
@@ -203,6 +206,7 @@ func (s interruptedSoulStatusWriter) Patch(ctx context.Context, object client.Ob
 }
 
 func TestAISoulInterruptedStatusWriteCannotPinSession(t *testing.T) {
+	t.Parallel()
 	for _, interruption := range []error{context.DeadlineExceeded, context.Canceled} {
 		for _, committed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/committed=%v", interruption, committed), func(t *testing.T) {

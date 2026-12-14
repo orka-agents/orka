@@ -44,6 +44,7 @@ import (
 	"github.com/orka-agents/orka/internal/liveevents"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -57,6 +58,7 @@ const (
 	transitionFromField = "from"
 	operationField      = "operation"
 	terminalReasonField = "terminalReason"
+	outcomeMarkerField  = "outcomeMarker"
 	attemptIDField      = "attemptID"
 )
 
@@ -127,6 +129,9 @@ type ACPDispatcher struct {
 	SubstrateRouter          *RuntimePoolSubstrateRouter
 	Informers                cache.Informers
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
+
+	ACPProviderProxyEntraIdentity     string
+	WorkspaceCredentialFingerprintKey []byte
 
 	wake          chan struct{}
 	wakeOnce      sync.Once
@@ -400,6 +405,10 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 			if corev1alpha1.TaskExecutionState(attempt.ExecutionState) != task.Status.Execution.State || task.Status.Execution.Outcome == "" {
 				recoveryKind = terminalStateValue
 			}
+		case store.PromptExecutionQueued, store.PromptExecutionReserved,
+			store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+			store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+			store.PromptExecutionSettling:
 		}
 		if recoveryKind == "" {
 			needsTurnRecovery, turnErr := d.sessionTurnRequiresTerminalRecovery(ctx, task, attempt)
@@ -497,6 +506,11 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 			queuedByPool[key]++
 		case corev1alpha1.TaskExecutionStateSettling:
 			finalizingByPool[key]++
+		case corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+			corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+			corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+			corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionStateFailed,
+			corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		}
 	}
 	var pools corev1alpha1.RuntimePoolList
@@ -1111,6 +1125,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if !capabilities.SupportsAgentSessionConfiguration {
 			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor is waiting for Agent session configuration support"))
 		}
+		if bound.configuration.ToolOutputTokenLimit != 0 && !capabilities.Provider.SupportsToolOutputTokenLimit {
+			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor does not support the Agent tool output token limit"))
+		}
 	}
 	turnTimings.mark(acpTurnStepRuntimeClient)
 	if bound.mcpConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !nativePermissionAskSupported {
@@ -1343,6 +1360,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil {
 		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 			return deadlineErr
+		}
+		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
+			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
@@ -2201,6 +2221,8 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			outcome = acpPromptOutcomeCancelled
 		case harnessv2.EventOutcomeUnknown:
 			outcome = acpPromptOutcomeUnknown
+		case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+			harnessv2.EventCompleted, harnessv2.EventFailed:
 		}
 		return recordACPPromptOutcomeIfSettled(
 			ctx, promptTrace, outcome,
@@ -2604,9 +2626,10 @@ func publicationTerminalState(state store.PublicationState) (harnessv2.Publicati
 		return harnessv2.PublicationTerminalPreparationFailed, nil
 	case store.PublicationOutcomeUnknown:
 		return harnessv2.PublicationTerminalOutcomeUnknown, nil
-	default:
-		return "", fmt.Errorf("publication state %q is not terminal", state)
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying:
 	}
+	return "", fmt.Errorf("publication state %q is not terminal", state)
 }
 
 func runtimeSessionDeltaAbandonmentFinalization(
@@ -2634,6 +2657,13 @@ func runtimeSessionDeltaAbandonmentFinalizationForTaskUID(
 		terminal = harnessv2.PublicationTerminalCancelledBeforePublish
 	case corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 		terminal = harnessv2.PublicationTerminalOutcomeUnknown
+	case corev1alpha1.TaskDeliveryStateNotRequested, corev1alpha1.TaskDeliveryStateValidating,
+		corev1alpha1.TaskDeliveryStatePreparing, corev1alpha1.TaskDeliveryStatePrepared,
+		corev1alpha1.TaskDeliveryStatePublishing, corev1alpha1.TaskDeliveryStateVerifying,
+		corev1alpha1.TaskDeliveryStateVerifiedExact, corev1alpha1.TaskDeliveryStateDeliveredSuperseded,
+		corev1alpha1.TaskDeliveryStateReadValidated, corev1alpha1.TaskDeliveryStateNoChange,
+		corev1alpha1.TaskDeliveryStateReadOnlyWorkspaceModified,
+		corev1alpha1.TaskDeliveryStateDeliveryConflict:
 	}
 	syntheticPublicationID := publicationIDForTaskUID(task, taskUID)
 	digest, err := acpDomainDigest("runtime-session-delta-abandonment-receipt", map[string]any{
@@ -3807,6 +3837,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	if task == nil || task.Status.Execution == nil {
 		return false, nil
 	}
+	if resumed, err := d.resumeCommittedProviderProxyRefusal(ctx, task); resumed || err != nil {
+		return true, err
+	}
 	operation := ""
 	reason := corev1alpha1.TaskExecutionReason("")
 	message := ""
@@ -3822,6 +3855,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	case hasDeadline && !now.Before(deadline):
 		operation, reason, message = "timeout-before-admission", acpTaskTimeoutReason, "task deadline exceeded before runtime admission"
 	default:
+		if err := checkBoundRuntimeServedByProviderProxy(d.ACPProviderProxyEntraIdentity, task.Status.AgentExecutionBinding); err != nil {
+			return true, d.settleProviderProxyIncompatibleTask(ctx, task, err.Error())
+		}
 		unavailable, err := boundIdentityUnavailable(ctx, uncachedReader(d.APIReader, d.Client), d.Identity, task, task.Status.AgentExecutionBinding)
 		if err != nil {
 			logf.FromContext(ctx).Error(err, "ACP task identity check failed; admission deferred", "namespace", task.Namespace, "task", task.Name)
@@ -3840,24 +3876,9 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 	if err != nil {
 		return true, err
 	}
-	recoveredSession, complete, err := d.recoverReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	recoveredSession, complete, err := d.prepareReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
 	if err != nil || !complete {
 		return true, err
-	}
-	if task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved {
-		if strings.TrimSpace(task.Status.Execution.RuntimePoolName) != "" {
-			identity := acpRuntimePoolReservationIdentity{
-				PoolKey: types.NamespacedName{Namespace: task.Namespace, Name: task.Status.Execution.RuntimePoolName},
-				PoolUID: types.UID(task.Status.Execution.RuntimePoolUID), TaskUID: task.UID,
-				Attempt: task.Status.Execution.Attempt, ControllerEpoch: task.Status.Execution.ControllerEpoch,
-			}
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			releaseErr := d.releaseRuntimePoolReservation(releaseCtx, identity)
-			cancel()
-			if releaseErr != nil {
-				return true, releaseErr
-			}
-		}
 	}
 	if reason == taskExecutionReasonIdentityUnavailable {
 		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, operation, reason, message); err != nil {
@@ -3878,6 +3899,32 @@ func (d *ACPDispatcher) settleTaskBeforeRuntimeAdmission(ctx context.Context, ta
 		terminalErr = context.DeadlineExceeded
 	}
 	return true, d.finalizeRecoveredTaskSessionAfterTerminal(ctx, task, fence, recoveredSession, terminalErr)
+}
+
+func (d *ACPDispatcher) prepareReservedTaskBeforeTerminal(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attemptID string,
+	fence store.ControllerEpochFence,
+) (*acpTaskSession, bool, error) {
+	session, complete, err := d.recoverReservedTaskBeforeTerminal(ctx, task, attemptID, fence)
+	if err != nil || !complete {
+		return session, complete, err
+	}
+	execution := task.Status.Execution
+	if execution.State == corev1alpha1.TaskExecutionStateReserved && strings.TrimSpace(execution.RuntimePoolName) != "" {
+		identity := acpRuntimePoolReservationIdentity{
+			PoolKey: types.NamespacedName{Namespace: task.Namespace, Name: execution.RuntimePoolName},
+			PoolUID: types.UID(execution.RuntimePoolUID), TaskUID: task.UID,
+			Attempt: execution.Attempt, ControllerEpoch: execution.ControllerEpoch,
+		}
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := d.releaseRuntimePoolReservation(releaseCtx, identity); err != nil {
+			return session, false, err
+		}
+	}
+	return session, true, nil
 }
 
 func (d *ACPDispatcher) recoverReservedTaskBeforeTerminal(
@@ -4026,7 +4073,7 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 		defer cancel()
 		_ = d.releaseRuntimePoolReservation(releaseCtx, *target.reservation)
 	}
-	if err := d.freezeWorkspaceCredentialVersions(ctx, task); err != nil {
+	if err := d.freezeWorkspaceCredentialVersions(ctx, task, attemptID); err != nil {
 		releaseClaim()
 		if blocked, ok := asACPWorkspaceCredentialBlockedError(err); ok {
 			if settleErr := d.settleFrozenWorkspaceCredentialBlocked(ctx, task, attemptID, fence, blocked); settleErr != nil {
@@ -4152,9 +4199,12 @@ func (d *ACPDispatcher) preparePromptAttemptReservation(
 			return false, err
 		}
 		return true, nil
-	default:
-		return false, nil
+	case store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
+		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling,
+		store.PromptExecutionSucceeded, store.PromptExecutionFailed, store.PromptExecutionCancelled,
+		store.PromptExecutionOutcomeUnknown:
 	}
+	return false, nil
 }
 
 func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
@@ -4174,13 +4224,23 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 	if !promptAttemptFreezesCredential(attempt, blocked) {
 		return fmt.Errorf("%w: PromptAttempt does not contain the reported frozen credential binding", store.ErrConflict)
 	}
+	message := acpCredentialBlockedTaskMessage(blocked)
 	if attempt.ExecutionState == store.PromptExecutionFailed {
 		if attempt.TerminalReason != acpCredentialBlockedOperation {
 			return fmt.Errorf("%w: PromptAttempt already failed for reason %q", store.ErrConflict, attempt.TerminalReason)
 		}
+		if attempt.OutcomeMarker != "" {
+			message = attempt.OutcomeMarker
+		}
 	} else {
 		switch attempt.ExecutionState {
 		case store.PromptExecutionQueued, store.PromptExecutionReserved:
+		case store.PromptExecutionSessionStarting, store.PromptExecutionPlanned,
+			store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
+			store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling,
+			store.PromptExecutionSucceeded, store.PromptExecutionFailed, store.PromptExecutionCancelled,
+			store.PromptExecutionOutcomeUnknown:
+			fallthrough
 		default:
 			return fmt.Errorf("%w: cannot settle credential-blocked PromptAttempt from state %s", store.ErrConflict, attempt.ExecutionState)
 		}
@@ -4190,7 +4250,7 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 		digest, digestErr := acpDomainDigest("attempt-transition", map[string]any{
 			"id": attemptID, transitionFromField: attempt.ExecutionState, "to": store.PromptExecutionFailed,
 			operationField: acpCredentialBlockedOperation, versionField: attempt.Version,
-			terminalReasonField: acpCredentialBlockedOperation, "credentialRole": blocked.role,
+			terminalReasonField: acpCredentialBlockedOperation, "credentialRole": blocked.role, outcomeMarkerField: message,
 		})
 		if digestErr != nil {
 			return digestErr
@@ -4201,14 +4261,15 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 		if _, err := d.Store.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
 			ID: attemptID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 			NewState: store.PromptExecutionFailed, OperationID: operationID,
-			OperationDigest: digest, TerminalReason: acpCredentialBlockedOperation, UpdatedAt: time.Now().UTC(),
+			OperationDigest: digest, TerminalReason: acpCredentialBlockedOperation, OutcomeMarker: message,
+			UpdatedAt: time.Now().UTC(),
 		}); err != nil {
 			return err
 		}
 	}
 	return d.failTaskBeforeSessionBinding(
 		ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed,
-		acpCredentialBlockedExecutionReason, acpCredentialBlockedMessage,
+		acpCredentialBlockedExecutionReason, message,
 	)
 }
 
@@ -5462,9 +5523,9 @@ func externalRuntimeMutationReadRetryable(err error) bool {
 				clientErr.StatusCode == http.StatusTooManyRequests || clientErr.StatusCode >= http.StatusInternalServerError
 		case harnessv2.ClientErrorProtocol:
 			return clientErr.StatusCode >= http.StatusInternalServerError
-		default:
-			return false
+		case harnessv2.ClientErrorConfiguration, harnessv2.ClientErrorValidation:
 		}
+		return false
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
@@ -5717,6 +5778,11 @@ func (d *ACPDispatcher) patchExecution(ctx context.Context, task *corev1alpha1.T
 					latest.Status.StartTime = &now
 				}
 			}
+		case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+			corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+			corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+			corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionStateFailed,
+			corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		}
 		if err := admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -5941,9 +6007,9 @@ func promptLeaseRenewalRetryable(err error) bool {
 			return true
 		case harnessv2.ClientErrorValidation:
 			return clientErr.Retryable && clientErr.WriteEvidence.SafeToResendSameIdentity()
-		default:
-			return false
+		case harnessv2.ClientErrorConfiguration:
 		}
+		return false
 	}
 	return true
 }
@@ -6081,6 +6147,9 @@ func runtimePoolWorkspaceInstanceRetiring(pool *corev1alpha1.RuntimePool) bool {
 	switch pool.Status.Lifecycle {
 	case corev1alpha1.RuntimePoolLifecycleDraining, corev1alpha1.RuntimePoolLifecycleStopping, corev1alpha1.RuntimePoolLifecycleStopped:
 		return true
+	case corev1alpha1.RuntimePoolLifecycleStarting, corev1alpha1.RuntimePoolLifecycleServing,
+		corev1alpha1.RuntimePoolLifecycleQuiescent, corev1alpha1.RuntimePoolLifecycleDegraded,
+		corev1alpha1.RuntimePoolLifecycleAmbiguous:
 	}
 	if condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionWorkerEviction); condition != nil && condition.Status == metav1.ConditionTrue {
 		return true
@@ -6145,6 +6214,11 @@ func (d *ACPDispatcher) requeuePreSubmissionTaskWithRuntimeBinding(
 		}); err != nil {
 			return err
 		}
+	case store.PromptExecutionQueued, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionSucceeded, store.PromptExecutionFailed,
+		store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+		fallthrough
 	default:
 		return fmt.Errorf("prompt attempt %s cannot reconcile pre-admission state %s: %w", attemptID, attempt.ExecutionState, cause)
 	}
@@ -6392,6 +6466,7 @@ func runtimeSessionCreationMayHaveApplied(err error) bool {
 		if clientErr.StatusCode >= http.StatusBadRequest && clientErr.StatusCode < http.StatusInternalServerError {
 			return false
 		}
+	case harnessv2.ClientErrorTransport, harnessv2.ClientErrorProtocol, harnessv2.ClientErrorStream:
 	}
 	return !clientErr.WriteEvidence.SafeToResendSameIdentity()
 }
@@ -6631,12 +6706,13 @@ func (d *ACPDispatcher) handlePromptStreamError(
 					ctx, promptTrace, acpPromptOutcomeFailed,
 					d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, "PromptFailed", "prompt failed during cancellation"),
 				)
-			default:
-				return recordACPPromptOutcomeIfSettled(
-					ctx, promptTrace, acpPromptOutcomeUnknown,
-					d.markOutcomeUnknown(ctx, task, attemptID, fence, "RuntimeLost", "prompt cancellation settled without a recoverable task result"),
-				)
+			case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+				harnessv2.EventCompleted, harnessv2.EventOutcomeUnknown:
 			}
+			return recordACPPromptOutcomeIfSettled(
+				ctx, promptTrace, acpPromptOutcomeUnknown,
+				d.markOutcomeUnknown(ctx, task, attemptID, fence, "RuntimeLost", "prompt cancellation settled without a recoverable task result"),
+			)
 		}
 		logACPCancelSettlementUnknown(ctx, task, cancellation.reason, response, cancelErr)
 		if lifecycleErr := appendPromptStreamFailureLifecycleDetached(ctx, journalState, err); lifecycleErr != nil {
@@ -6934,6 +7010,9 @@ func (d *ACPDispatcher) finishNonSuccessWithCancellationReason(
 			operation = "timeout-cancelled"
 			reason = acpTaskTimeoutReason
 			message = acpTaskTimeoutCancellationSettledMessage
+		case harnessv2.CancelReasonUserRequested, harnessv2.CancelReasonLeaseExpired,
+			harnessv2.CancelReasonStreamDisconnected, harnessv2.CancelReasonControllerShutdown:
+			fallthrough
 		default:
 			if requested := d.requestedCancellationMessage(ctx, task); requested != "" {
 				message = requested
@@ -6963,6 +7042,9 @@ func (d *ACPDispatcher) finishNonSuccessWithCancellationReason(
 			return err
 		}
 		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, "RuntimeLost", "prompt outcome is unknown")
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventCompleted, harnessv2.EventFailed:
+		fallthrough
 	default:
 		message := acpPromptFailedMessage
 		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "failed", acpPromptFailedReason, message); err != nil {
@@ -7142,7 +7224,7 @@ func (d *ACPDispatcher) transitionAttemptToFailed(
 	}
 	digest, err := acpDomainDigest("attempt-transition", map[string]any{
 		"id": id, transitionFromField: attempt.ExecutionState, "to": target, operationField: operation,
-		versionField: attempt.Version, terminalReasonField: reason, "outcomeMarker": message,
+		versionField: attempt.Version, terminalReasonField: reason, outcomeMarkerField: message,
 	})
 	if err != nil {
 		return err
@@ -7196,7 +7278,7 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 	}
 	digest, err := acpDomainDigest("attempt-transition", map[string]any{
 		"id": id, transitionFromField: attempt.ExecutionState, "to": target, operationField: operation,
-		versionField: attempt.Version, terminalReasonField: reason, "outcomeMarker": message,
+		versionField: attempt.Version, terminalReasonField: reason, outcomeMarkerField: message,
 	})
 	if err != nil {
 		return err
@@ -7308,11 +7390,20 @@ func nowMeta() *metav1.Time {
 	return &now
 }
 
+func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionBaselineMoved)
+	message := boundACPStatusMessage(cause.Error())
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-baseline-moved", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+}
+
 func (d *ACPDispatcher) handleSessionPreparationError(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause error) error {
 	if errors.Is(cause, errSessionAdmissionRollback) || !errors.Is(cause, store.ErrSessionConfigurationMismatch) {
 		return d.requeueReservedTask(ctx, task, acpReservedRetrySessionPreparation, cause)
 	}
-	reason := corev1alpha1.TaskExecutionReason("SessionConfigurationMismatch")
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionConfigurationMismatch)
 	const message = "Session configuration changed; start a new Session or use its original Agent revision"
 	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-configuration-mismatch", reason, message); err != nil {
 		return err

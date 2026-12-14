@@ -12,6 +12,7 @@ import (
 )
 
 func TestJournalAcceptsLiveUpdatesWithoutPersistingThem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}

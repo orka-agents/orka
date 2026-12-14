@@ -54,6 +54,7 @@ func interceptLateHold(t *testing.T, fixture *recoveryFixture, task *corev1alpha
 }
 
 func TestTerminalRecoveryClearsALateHoldFromAReplacedController(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, digest := settlingTaskWithReceipt(t, fixture)
@@ -112,6 +113,7 @@ func recoverUntilTaskEpoch(t *testing.T, fixture *recoveryFixture, task *corev1a
 }
 
 func TestTerminalRecoveryClearsALateHoldAfterRecordingAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidationWithoutCompletion(t, fixture)
@@ -128,6 +130,7 @@ func TestTerminalRecoveryClearsALateHoldAfterRecordingAnUnknownOutcome(t *testin
 }
 
 func TestTerminalEpochWriteKeepsALateHoldWhoseReceiptIsMissing(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidationWithoutCompletion(t, fixture)
@@ -146,6 +149,7 @@ func TestTerminalEpochWriteKeepsALateHoldWhoseReceiptIsMissing(t *testing.T) {
 }
 
 func TestTerminalEpochWriteReleasesALateHoldOnlyWhileStorageIsNotHeld(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task := settlingTaskInWorkspaceValidationWithoutCompletion(t, fixture)
@@ -159,7 +163,7 @@ func TestTerminalEpochWriteReleasesALateHoldOnlyWhileStorageIsNotHeld(t *testing
 	requireAttemptState(t, fixture, store.PromptExecutionOutcomeUnknown)
 	requireTaskStorageCondition(t, fixture, task, metav1.ConditionTrue, hold.reason)
 
-	fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore, epochs: fixture.dispatcher.Epochs}
+	fixture.dispatcher.ResultStore = &holdingReceiptStore{Store: fixture.controlStore.Store, epochs: fixture.dispatcher.Epochs}
 	err := fixture.dispatcher.patchRecoveredTerminalEpoch(fixture.ctx, task, fixture.fence.Epoch)
 	if _, ok := errors.AsType[*store.StorageHoldError](err); !ok {
 		t.Fatalf("terminal epoch write after the installation hold was raised = %v, want the installation hold", err)
@@ -180,6 +184,7 @@ func TestTerminalEpochWriteReleasesALateHoldOnlyWhileStorageIsNotHeld(t *testing
 }
 
 func TestTerminalEpochWriteKeepsTheHoldOfASettlingAttempt(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, digest := settlingTaskWithReceipt(t, fixture)

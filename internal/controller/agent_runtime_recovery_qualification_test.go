@@ -13,6 +13,7 @@ import (
 )
 
 func TestAgentRuntimeFoundryRecoveryUnqualifiedEnrollmentAndDrain(t *testing.T) {
+	t.Parallel()
 	for _, lostBoot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live boot drains", true: "lost boot remains retained"}[lostBoot], func(t *testing.T) {
 			f := newRuntimeRecoveryFixture(t)
@@ -66,6 +67,7 @@ func TestAgentRuntimeFoundryRecoveryUnqualifiedEnrollmentAndDrain(t *testing.T) 
 }
 
 func TestAgentRuntimeFoundryRecoveryQualificationGatesBrokerWitness(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		qualified    bool

@@ -153,6 +153,7 @@ func unreadContents(t *testing.T, backend *sqlite.Store, reader string) []string
 }
 
 func TestConsumingInboxKeepsAnUnreadableReplayUnknownAcrossCleanup(t *testing.T) {
+	t.Parallel()
 	f := newReauthorizationFixture(t, func(sibling store.MessageStore) error {
 		return sibling.SendMessage(context.Background(), &store.Message{
 			Namespace: "default", FromTask: "worker-b", ToTask: "my-task", ParentTask: "coordinator", Content: "sent during the replay window",
@@ -177,6 +178,7 @@ func TestConsumingInboxKeepsAnUnreadableReplayUnknownAcrossCleanup(t *testing.T)
 }
 
 func TestSendKeepsAnUnreadableReplayUnknownAcrossCleanup(t *testing.T) {
+	t.Parallel()
 	f := newReauthorizationFixture(t, nil)
 	resp, body := f.do(t, http.MethodPost, "/internal/v1/messages/default", map[string]string{
 		"fromTask": "my-task", "toTask": "worker-b", "parentTask": "coordinator", "content": "exactly once",

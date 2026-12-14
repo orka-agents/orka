@@ -112,6 +112,7 @@ func nativeRetryReadResponse(t *testing.T, response *http.Response, status int, 
 }
 
 func TestNativeSessionRetryHTTPImportLostResponseAfterCommit(t *testing.T) {
+	t.Parallel()
 	s := nativeAPIStore(t)
 	const path = "/sessions/lost-import/native"
 	loss := &nativeRetryResponseLoss{method: http.MethodPost, path: path, status: http.StatusCreated, response: make(chan nativeRetryLostResponse, 1)}
@@ -200,6 +201,7 @@ func TestNativeSessionRetryHTTPImportLostResponseAfterCommit(t *testing.T) {
 }
 
 func TestNativeSessionRetryHTTPExportLostResponse(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []bool{false, true} {
 		name := "staged-import"
 		if bound {
@@ -264,6 +266,7 @@ func TestNativeSessionRetryHTTPExportLostResponse(t *testing.T) {
 }
 
 func TestNativeSessionRetryHTTPDeletedNameAndUIDIsolation(t *testing.T) {
+	t.Parallel()
 	for _, coordinated := range []bool{false, true} {
 		name := "direct-delete"
 		if coordinated {
@@ -345,6 +348,7 @@ func TestNativeSessionRetryHTTPDeletedNameAndUIDIsolation(t *testing.T) {
 }
 
 func TestNativeSessionRetryHTTPAcceptsExactEncodedBundleLimit(t *testing.T) {
+	t.Parallel()
 	s := nativeAPIStore(t)
 	base, client := nativeRetryStartHTTP(t, nativeAPIApp(t, HandlersConfig{SessionStore: s}, nil))
 	snapshot := storetest.NativeSessionSnapshot(t, "offline transport boundary")

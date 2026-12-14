@@ -9,6 +9,7 @@ import (
 const testCanonicalScanSourceCloneURL = "https://github.com/example/source"
 
 func TestRepositoryScanTaskWorkspaceCanonicalizesSSHRepositoryURLs(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
 		RepoURL:  "git@github.com:example/source.git",
 		ForkRepo: "git@github.com:example/fork.git",
@@ -36,6 +37,7 @@ func TestRepositoryScanTaskWorkspaceCanonicalizesSSHRepositoryURLs(t *testing.T)
 }
 
 func TestRepositoryScanTaskWorkspacePassesNonGitHubURLsThrough(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
 		RepoURL: "https://git.example.com/example/source.git",
 	}}

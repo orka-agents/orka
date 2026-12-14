@@ -17,6 +17,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,7 @@ type TaskReconciler struct {
 	DurableControlStore                   store.DurableControlStore
 	AgentExecutionSnapshots               store.AgentExecutionSnapshotStore
 	RepositoryValidationBindings          tools.RepositoryValidationBindingStore
+	WorkspaceCredentialFingerprintKey     []byte
 	MCPRegistry                           *tools.Registry
 	ACPArtifactRetirer                    artifactcap.IdentityRetirer
 	ACPPublicationReclaimer               ACPPublicationReclaimer
@@ -144,6 +146,7 @@ type TaskReconciler struct {
 	ACPRuntimeNamespace                   string
 	EnforceNamespaceIsolation             bool
 	ProviderUseAuthorization              bool
+	ACPProviderProxyEntraIdentity         string
 	MaxTasksPerNamespace                  int32
 	WorkspaceProviderAPIEnabled           bool
 	WorkspaceSettlementProtected          bool
@@ -164,6 +167,9 @@ type TaskReconciler struct {
 	WebhookDeliveryWorkers                int
 	webhookDeliveries                     *taskWebhookDispatcher
 	MaxConcurrentReconciles               int
+	acpDeletionRetry                      acpDeletionRetryState
+	usageRetained                         taskStoreCache[types.UID, usageTaskRetentionKey]
+	terminalEventRecorded                 taskStoreCache[terminalLifecycleEventKey, struct{}]
 }
 
 const (
@@ -321,18 +327,14 @@ func canStartTaskJob(phase corev1alpha1.TaskPhase) bool {
 	switch phase {
 	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseScheduled:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
+	return false
 }
 
 func taskPhaseCountsTowardConcurrency(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return true
-	default:
-		return false
-	}
+	return phase != "" && phase.IsActiveOrUnset()
 }
 
 func (r *TaskReconciler) admitNewTask(ctx context.Context, req ctrl.Request, task *corev1alpha1.Task) (ctrl.Result, error, bool) {
@@ -468,7 +470,7 @@ func (r *TaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			return ctrl.Result{}, err
 		}
 		if intent != nil {
-			result, err := r.completeTaskWithOutcome(ctx, task, intent.Phase, intent.OutcomePhase, intent.Message, intent.RecordOutcome)
+			result, err := r.completeTaskWithOutcome(ctx, task, intent.Phase, intent.OutcomePhase, intent.Message, intent.RecordOutcome, intent.Termination)
 			r.stopFinishedTaskJob(ctx, task, err)
 			return stopThenCascade(result, err)
 		}
@@ -663,9 +665,15 @@ func executionEventSeverityForTaskPhase(phase corev1alpha1.TaskPhase) string {
 		return execevents.ExecutionEventSeverityError
 	case corev1alpha1.TaskPhaseCancelled:
 		return execevents.ExecutionEventSeverityWarning
-	default:
-		return execevents.ExecutionEventSeverityInfo
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
+	return execevents.ExecutionEventSeverityInfo
+}
+
+type terminalLifecycleEventKey struct {
+	uid       types.UID
+	eventType string
 }
 
 func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.Context, task *corev1alpha1.Task) bool {
@@ -674,6 +682,11 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 	}
 	eventType := executionEventTypeForTaskPhase(task.Status.Phase)
 	if eventType == "" {
+		return true
+	}
+	cacheKey := terminalLifecycleEventKey{uid: task.UID, eventType: eventType}
+	signal := r.storeCacheSignal()
+	if task.UID != "" && r.terminalEventRecorded.contains(r.ControllerEpochManager, signal, cacheKey, struct{}{}) {
 		return true
 	}
 	listed, err := r.ExecutionEventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
@@ -694,15 +707,27 @@ func (r *TaskReconciler) recordTerminalTaskLifecycleEventIfMissing(ctx context.C
 		return false
 	}
 	if len(listed) > 0 {
+		r.markTerminalLifecycleEventRecorded(signal, cacheKey)
 		return true
 	}
-	return r.recordTaskLifecycleEvent(
+	if r.recordTaskLifecycleEvent(
 		ctx,
 		task,
 		eventType,
 		executionEventSeverityForTaskPhase(task.Status.Phase),
 		task.Status.Message,
-	) == nil
+	) != nil {
+		return false
+	}
+	r.markTerminalLifecycleEventRecorded(signal, cacheKey)
+	return true
+}
+
+func (r *TaskReconciler) markTerminalLifecycleEventRecorded(signal <-chan struct{}, key terminalLifecycleEventKey) {
+	if key.uid == "" {
+		return
+	}
+	r.terminalEventRecorded.store(r.ControllerEpochManager, signal, key, struct{}{})
 }
 
 func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
@@ -713,9 +738,10 @@ func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
 		return execevents.ExecutionEventTypeTaskFailed
 	case corev1alpha1.TaskPhaseCancelled:
 		return execevents.ExecutionEventTypeTaskCancelled
-	default:
-		return ""
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseScheduled:
 	}
+	return ""
 }
 
 //nolint:gocyclo,unparam // Cleanup ordering is intentionally kept in one auditable flow; Result is retained for consistency.
@@ -726,44 +752,18 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 		if active, err := r.parkedWaitActive(ctx, task); err != nil || active {
 			return ctrl.Result{RequeueAfter: time.Second}, err
 		}
-		prepared, err := r.prepareACPClassWorkspaceDeletion(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !prepared {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		ready, err := r.acpTaskDeletionReady(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !ready {
-			if !r.recordTerminalTaskLifecycleEventIfMissing(ctx, task) {
-				return ctrl.Result{RequeueAfter: time.Second}, nil
+		if r.acpDeletionRetry.pending(task.UID) {
+			if remaining := r.acpDeletionRetry.wait(task.UID, r.acpDeletionEvidence(ctx, task, true)); remaining > 0 {
+				return ctrl.Result{RequeueAfter: remaining}, nil
 			}
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 		}
-		reclaimed, err := r.reclaimACPTaskPublicationBundles(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
+		attemptCtx, cancel := context.WithTimeout(ctx, acpDeletionCleanupAttemptTimeout)
+		outcome := r.runACPDeletionCleanupStages(attemptCtx, task)
+		cancel()
+		if outcome.blocked() {
+			return r.acpDeletionRetryResult(ctx, task, outcome)
 		}
-		if !reclaimed {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		retired, err := r.retireACPArtifactIdentities(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !retired {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
-		settled, err := r.settleACPClassWorkspace(ctx, task)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if !settled {
-			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-		}
+		r.acpDeletionRetry.forget(task.UID)
 		if r.ResultStore != nil {
 			if err := r.ResultStore.DeleteResult(ctx, task.Namespace, task.Name); err != nil {
 				return ctrl.Result{}, fmt.Errorf("delete result for task %s/%s: %w", task.Namespace, task.Name, err)
@@ -840,6 +840,50 @@ func (r *TaskReconciler) handleDeletion(ctx context.Context, task *corev1alpha1.
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+func (r *TaskReconciler) runACPDeletionCleanupStages(ctx context.Context, task *corev1alpha1.Task) acpDeletionOutcome {
+	prepared, err := r.prepareACPClassWorkspaceDeletion(ctx, task)
+	if err != nil || !prepared {
+		return acpDeletionOutcome{stage: "prepare-workspace", hold: "workspace deletion", holdDelay: 2 * time.Second, err: err}
+	}
+	ready, err := r.acpTaskDeletionReady(ctx, task)
+	if err != nil {
+		return acpDeletionOutcome{stage: acpDeletionStageReady, err: err}
+	}
+	if !ready {
+		if !r.recordTerminalTaskLifecycleEventIfMissing(ctx, task) {
+			return acpDeletionOutcome{stage: acpDeletionStageReady, hold: "terminal lifecycle event", holdDelay: time.Second}
+		}
+		return acpDeletionOutcome{stage: acpDeletionStageReady, hold: "deletion readiness", holdDelay: 2 * time.Second}
+	}
+	reclaimed, err := r.reclaimACPTaskPublicationBundles(ctx, task)
+	if err != nil || !reclaimed {
+		return acpDeletionOutcome{stage: "reclaim-publications", hold: "publication bundles", holdDelay: 2 * time.Second, err: err}
+	}
+	hold, err := r.retireACPArtifactIdentitiesWithHold(ctx, task)
+	if err != nil || hold != "" {
+		return acpDeletionOutcome{stage: "retire-artifacts", hold: hold, holdDelay: 2 * time.Second, err: err}
+	}
+	settled, err := r.settleACPClassWorkspace(ctx, task)
+	if err != nil || !settled {
+		return acpDeletionOutcome{stage: "settle-workspace", hold: "workspace settlement", holdDelay: 2 * time.Second, err: err}
+	}
+	return acpDeletionOutcome{}
+}
+
+func (r *TaskReconciler) acpDeletionRetryResult(ctx context.Context, task *corev1alpha1.Task, outcome acpDeletionOutcome) (ctrl.Result, error) {
+	decision := r.acpDeletionRetry.record(task.UID, outcome, r.acpDeletionEvidence(ctx, task, outcome.err != nil))
+	if decision.returnError {
+		return ctrl.Result{}, outcome.err
+	}
+	if decision.log {
+		logf.FromContext(ctx).Info("ACP Task deletion cleanup is backing off after a repeated failure",
+			"namespace", task.Namespace, "task", task.Name, "stage", outcome.stage,
+			"failures", decision.count, "retryAfter", decision.delay.String(),
+			"error", sanitizeStatusMessage(outcome.err.Error()))
+	}
+	return ctrl.Result{RequeueAfter: decision.delay}, nil
 }
 
 //nolint:gocyclo // Pending routing keeps every mutually exclusive execution path in one auditable state machine.
@@ -941,6 +985,9 @@ func (r *TaskReconciler) handlePending(ctx context.Context, task *corev1alpha1.T
 		case agentExecutionPathRejected:
 			return r.rejectPlannedAgentExecution(ctx, task, plan)
 		case agentExecutionPathACP, agentExecutionPathExternal:
+			if err := r.checkBuiltInRuntimeServedByProviderProxy(agent, plan.path); err != nil {
+				return r.rejectPlannedAgentExecution(ctx, task, rejectAgentExecutionPlan(err.Error()))
+			}
 			if result, err, handled := r.ensureAgentExecutionBinding(ctx, task, agent); handled {
 				return result, err
 			}
@@ -1169,6 +1216,14 @@ func (r *TaskReconciler) acquireNamespaceAdmission(ctx context.Context, task *co
 		return ctrl.Result{}, true, false, err
 	}
 	if validationTask {
+		return ctrl.Result{}, false, false, nil
+	}
+	prePushValidator, err := r.isVerifiedPrePushPatchVerifyTask(ctx, task)
+	if err != nil {
+		log.Error(err, "failed to verify pre-push patch validation provenance for namespace limit")
+		return ctrl.Result{}, true, false, err
+	}
+	if prePushValidator {
 		return ctrl.Result{}, false, false, nil
 	}
 	namespace := r.namespaceAdmissionScope(task.Namespace, r.MaxTasksPerNamespace)
@@ -1878,6 +1933,10 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 			log.Error(err, "failed to confirm the container Task Secret use policy; retrying dispatch")
 			return ctrl.Result{}, err
 		}
+		if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
+			log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
+			return ctrl.Result{}, err
+		}
 		log.Error(err, "failed to build Job")
 		return r.failTask(ctx, task, fmt.Sprintf("failed to build job: %v", err))
 	}
@@ -1897,7 +1956,7 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		}
 	}
 	if existingGatewayJob || apierrors.IsAlreadyExists(err) {
-		existing, recoveryErr := r.recoverTaskJob(ctx, latest, job, validationTask)
+		existing, recoveryErr := r.recoverTaskJob(ctx, latest, job, isConfinedVerificationTask(latest, validationTask))
 		if recoveryErr != nil {
 			if errors.Is(recoveryErr, errTaskJobIdentity) || errors.Is(recoveryErr, errRepositoryMonitorValidationConfinement) {
 				return r.failTask(ctx, task, recoveryErr.Error())
@@ -2142,16 +2201,18 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 			return result, err
 		}
 		validationCommandFailed := true
+		var validationTermination *taskWorkloadTermination
 		validationTask, validationErr := r.repositoryMonitorValidationTask(ctx, task)
 		if validationErr != nil {
 			return ctrl.Result{}, validationErr
 		}
 		if validationTask {
 			var err error
-			validationCommandFailed, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
+			validationTermination, err = r.repositoryMonitorValidationCommandFailed(ctx, task, job)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
+			validationCommandFailed = validationTermination != nil
 		}
 		if task.Spec.Timeout != nil && jobFailedDueToActiveDeadline(job) {
 			if !validationCommandFailed {
@@ -2160,15 +2221,15 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 			return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
 		}
 		if r.shouldRetry(task) {
-			failure := r.diagnoseFailedJob(ctx, task)
+			failure := r.diagnoseFailedJob(ctx, task, validationTask)
 			log.Info("retrying task", "attempt", task.Status.Attempts, "failure", failure)
 			return r.retryTaskAfterFailure(ctx, task, failure)
 		}
-		msg := r.diagnoseFailedJob(ctx, task)
+		msg := r.diagnoseFailedJob(ctx, task, validationTask)
 		if !validationCommandFailed {
 			return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
 		}
-		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, msg)
+		return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, msg, validationTermination)
 	}
 
 	var podList corev1.PodList
@@ -2415,7 +2476,7 @@ func jobFailedDueToActiveDeadline(job *batchv1.Job) bool {
 	return false
 }
 
-func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alpha1.Task) string {
+func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alpha1.Task, validationTask bool) string {
 	log := logf.FromContext(ctx)
 	var podList corev1.PodList
 	if err := r.List(ctx, &podList, client.InNamespace(task.Namespace),
@@ -2441,12 +2502,15 @@ func (r *TaskReconciler) diagnoseFailedJob(ctx context.Context, task *corev1alph
 			if term == nil {
 				continue
 			}
-			if term.Reason == "OOMKilled" || term.ExitCode == 137 {
+			if term.Reason == repositoryMonitorValidationOOMKilledReason || (!validationTask && term.ExitCode == 137) {
 				limit := podContainerMemoryLimit(pod, cs.Name)
 				if limit == "" {
 					limit = repositoryMonitorIssueUnknownValue
 				}
 				oomMsg = fmt.Sprintf("job failed: container OOMKilled (memory limit %s exceeded). Recreate the agent with higher resources.limits.memory or set spec.resources on the task.", limit)
+				if validationTask {
+					oomMsg = fmt.Sprintf("validation container OOMKilled (memory limit %s)", limit)
+				}
 				continue
 			}
 			if term.ExitCode != 0 && exitMsg == "" {
@@ -2728,7 +2792,8 @@ func (r *TaskReconciler) handleCompleted(ctx context.Context, task *corev1alpha1
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil {
+	if r.ACPArtifactRetirer != nil && task.Spec.Type == corev1alpha1.TaskTypeAgent && task.Status.Execution != nil && r.DurableControlStore != nil &&
+		(!meta.IsStatusConditionTrue(task.Status.Conditions, conditionTypeACPArtifactsRetired) || acpTaskHasUnvalidatedSourceIdentity(task)) {
 		ready, readyErr := r.acpTaskDeletionReady(ctx, task)
 		if readyErr != nil {
 			log.Error(readyErr, "failed to verify ACP artifact retirement readiness")
@@ -3129,7 +3194,7 @@ func (r *TaskReconciler) completeTask(
 	phase corev1alpha1.TaskPhase,
 	message string,
 ) (ctrl.Result, error) {
-	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, false)
+	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, false, nil)
 }
 
 func (r *TaskReconciler) completeExecutedTask(
@@ -3138,10 +3203,66 @@ func (r *TaskReconciler) completeExecutedTask(
 	phase corev1alpha1.TaskPhase,
 	message string,
 ) (ctrl.Result, error) {
+	return r.completeExecutedTaskWithTermination(ctx, task, phase, message, nil)
+}
+
+func (r *TaskReconciler) completeExecutedTaskWithTermination(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	phase corev1alpha1.TaskPhase,
+	message string,
+	termination *taskWorkloadTermination,
+) (ctrl.Result, error) {
 	if taskExecutionWorkspaceNeedsFinalization(task) {
 		return r.beginTaskFinalization(ctx, task, phase, message)
 	}
-	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, true)
+	return r.completeTaskWithOutcome(ctx, task, phase, phase, message, true, termination)
+}
+
+type taskWorkloadTermination struct {
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+var taskWorkloadTerminationReasonPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+
+const (
+	taskWorkloadTerminationMaxExitCode     = 255
+	taskWorkloadTerminationReasonMaxLength = 64
+)
+
+func newTaskWorkloadTermination(terminated *corev1.ContainerStateTerminated) *taskWorkloadTermination {
+	if terminated == nil {
+		return nil
+	}
+	termination := &taskWorkloadTermination{}
+	if terminated.ExitCode >= 0 && terminated.ExitCode <= taskWorkloadTerminationMaxExitCode {
+		termination.ExitCode = new(terminated.ExitCode)
+	}
+	if taskWorkloadTerminationReasonValid(terminated.Reason) {
+		termination.Reason = terminated.Reason
+	}
+	return termination
+}
+
+func taskWorkloadTerminationReasonValid(reason string) bool {
+	return len(reason) <= taskWorkloadTerminationReasonMaxLength && taskWorkloadTerminationReasonPattern.MatchString(reason)
+}
+
+func (t *taskWorkloadTermination) valid() bool {
+	return t == nil ||
+		(t.ExitCode == nil || (*t.ExitCode >= 0 && *t.ExitCode <= taskWorkloadTerminationMaxExitCode)) &&
+			(t.Reason == "" || taskWorkloadTerminationReasonValid(t.Reason))
+}
+
+func (t *taskWorkloadTermination) applyTo(outcome *corev1alpha1.TaskWorkloadExecutionOutcome) {
+	if t == nil || outcome == nil {
+		return
+	}
+	if t.ExitCode != nil {
+		outcome.ExitCode = new(*t.ExitCode)
+	}
+	outcome.TerminationReason = t.Reason
 }
 
 func taskExecutionWorkspaceNeedsFinalization(task *corev1alpha1.Task) bool {
@@ -3206,6 +3327,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 	outcomePhase corev1alpha1.TaskPhase,
 	message string,
 	recordOutcome bool,
+	termination *taskWorkloadTermination,
 ) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -3219,6 +3341,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		if decidedPhase == corev1alpha1.TaskPhaseCancelled || decidedPhase == corev1alpha1.TaskPhaseFailed {
 			cleanupErr := r.stopJobForDeferredFinalization(ctx, task, deferredTaskFinalization{
 				Phase: decidedPhase, OutcomePhase: outcomePhase, Message: decidedMessage, RecordOutcome: recordOutcome,
+				Termination: termination,
 			})
 			err = errors.Join(err, cleanupErr)
 		}
@@ -3285,6 +3408,8 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 	case corev1alpha1.TaskPhaseCancelled:
 		conditionStatus = metav1.ConditionFalse
 		reason = eventReasonTaskCancelled
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
 
 	resultRef := task.Status.ResultRef
@@ -3302,6 +3427,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 				RecordedAt: now,
 				Message:    decidedMessage,
 			}
+			termination.applyTo(t.Status.ExecutionOutcome)
 		}
 		meta.SetStatusCondition(&t.Status.Conditions, metav1.Condition{
 			Type:               ConditionTypeWaitingForApproval,
@@ -3321,7 +3447,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		log.Error(err, "failed to update completion status")
 		return ctrl.Result{}, err
 	}
-	terminalEventErr := r.recordTaskLifecycleEvent(
+	_ = r.recordTaskLifecycleEvent(
 		ctx,
 		task,
 		executionEventTypeForTaskPhase(phase),
@@ -3333,9 +3459,6 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		if err := r.updateAgentLastUsed(ctx, task.Namespace, task.Spec.AgentRef.Name, now); err != nil && !apierrors.IsNotFound(err) {
 			log.Error(err, "failed to update agent LastUsed")
 		}
-	}
-	if terminalEventErr != nil {
-		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	return ctrl.Result{RequeueAfter: time.Second}, nil
@@ -3908,9 +4031,10 @@ func validateReadOnlyBuiltInAgentRuntime(task *corev1alpha1.Task, runtimeType co
 	switch runtimeType {
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fmt.Errorf("read-only agent tasks do not support copilot runtime credentials because GITHUB_TOKEN can mutate GitHub")
-	default:
-		return nil
+	case corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCodex,
+		corev1alpha1.AgentRuntimeOpencode:
 	}
+	return nil
 }
 
 func validateAITaskAgentCompatibility(task *corev1alpha1.Task, agent *corev1alpha1.Agent) error {
@@ -4166,6 +4290,8 @@ func (r *TaskReconciler) enforceHistoryLimits(ctx context.Context, task *corev1a
 			succeeded = append(succeeded, child)
 		case corev1alpha1.TaskPhaseFailed:
 			failed = append(failed, child)
+		case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+			corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 		}
 	}
 
@@ -4236,6 +4362,9 @@ func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 	r.Recorder = mgr.GetEventRecorderFor("task-controller") //nolint:staticcheck
+	if r.JobBuilder != nil && r.JobBuilder.ReportCodeExecSettings == nil {
+		r.JobBuilder.ReportCodeExecSettings = r.reportAgentCodeExecSettings
+	}
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}

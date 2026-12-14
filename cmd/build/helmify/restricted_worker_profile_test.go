@@ -13,6 +13,7 @@ import (
 )
 
 func TestRestrictedAIWorkerProfile(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ release, namespace, fullname string }{
 		{"test", "orka-test", "test-orka"},
 		{"other", "other-namespace", "bounded"},
@@ -60,6 +61,7 @@ func TestRestrictedAIWorkerProfile(t *testing.T) {
 }
 
 func TestRestrictedWorkerContextAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", "enforce"} {
 		for _, configured := range []bool{false, true} {
 			t.Run(mode+"/"+map[bool]string{false: "no-issuer", true: "issuer"}[configured], func(t *testing.T) {
@@ -86,6 +88,7 @@ func TestRestrictedWorkerContextAuthorization(t *testing.T) {
 }
 
 func TestRestrictedWorkerRejectsUnsafeConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, setting, want string
 	}{
@@ -105,6 +108,7 @@ func TestRestrictedWorkerRejectsUnsafeConfiguration(t *testing.T) {
 }
 
 func TestDefaultWorkerProfileUnchanged(t *testing.T) {
+	t.Parallel()
 	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "rbac", "worker_role.yaml"))
 	if err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestNewContextTokenTTSConfig(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenTTSConfig("https://tts.example.test/token", "orka", "7s", ContextTokenTTSTokenSourceIncoming, "3m", "30s")
 	if err != nil {
 		t.Fatalf("NewContextTokenTTSConfig returned error: %v", err)
@@ -40,6 +41,7 @@ func TestNewContextTokenTTSConfig(t *testing.T) {
 }
 
 func TestNewContextTokenTTSConfigDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenTTSConfig("", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("NewContextTokenTTSConfig returned error: %v", err)
@@ -53,6 +55,7 @@ func TestNewContextTokenTTSConfigDisabledByDefault(t *testing.T) {
 }
 
 func TestNewContextTokenTTSConfigDefaultsToServiceAccountWithURL(t *testing.T) {
+	t.Parallel()
 	cfg, err := NewContextTokenTTSConfig("https://tts.example.test", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("NewContextTokenTTSConfig returned error: %v", err)
@@ -66,6 +69,7 @@ func TestNewContextTokenTTSConfigDefaultsToServiceAccountWithURL(t *testing.T) {
 }
 
 func TestContextTokenTTSClientExchange(t *testing.T) {
+	t.Parallel()
 	metrics.ContextTokenTTSExchangeTotal.Reset()
 	metrics.ContextTokenTTSExchangeDuration.Reset()
 
@@ -146,6 +150,7 @@ func TestContextTokenTTSClientExchange(t *testing.T) {
 }
 
 func TestNewContextTokenTTSConfigRejectsCredentialBearingEndpoint(t *testing.T) {
+	t.Parallel()
 	_, err := NewContextTokenTTSConfig("https://client:secret@issuer.example.test/token", "", "", "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "without userinfo") {
 		t.Fatalf("NewContextTokenTTSConfig() error = %v", err)
@@ -156,6 +161,7 @@ func TestNewContextTokenTTSConfigRejectsCredentialBearingEndpoint(t *testing.T) 
 }
 
 func TestContextTokenTTSClientRejectsNonTransactionResponses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		body string

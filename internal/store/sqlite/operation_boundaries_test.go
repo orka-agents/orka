@@ -12,6 +12,7 @@ import (
 )
 
 func TestResolveOperationExpiresAtTheRetentionBound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
@@ -33,6 +34,7 @@ func TestResolveOperationExpiresAtTheRetentionBound(t *testing.T) {
 }
 
 func TestAdministrativeMethodsRefuseAnEnclosingTransaction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
@@ -58,6 +60,7 @@ func TestAdministrativeMethodsRefuseAnEnclosingTransaction(t *testing.T) {
 }
 
 func TestJoinedWriteTransactionKeepsItsOwnRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	err := s.withTaskDataTransaction(ctx, func(txCtx context.Context) error {
@@ -84,6 +87,7 @@ func TestJoinedWriteTransactionKeepsItsOwnRollback(t *testing.T) {
 }
 
 func TestDeliveryMarkInsideAnOperationDoesNotWaitForTheAppendMutex(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	dataset := advanceTestEpoch(t, s, testWriteFence)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -106,6 +110,7 @@ func TestDeliveryMarkInsideAnOperationDoesNotWaitForTheAppendMutex(t *testing.T)
 }
 
 func TestSecurityWritesStayInsideTheOperation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s := setupTestStore(t)
@@ -163,6 +168,7 @@ func TestSecurityWritesStayInsideTheOperation(t *testing.T) {
 }
 
 func TestIsLockedClearsAnExpiredLockInsideAnOperation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s := setupTestStore(t)

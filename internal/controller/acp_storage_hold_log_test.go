@@ -40,6 +40,7 @@ func (l *recoveryLog) count(message string) int {
 }
 
 func TestScheduledRecoveryDoesNotLogAnUnchangedHoldEveryPass(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, _, _ := settlingTaskWithReceipt(t, fixture)

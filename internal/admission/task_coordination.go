@@ -55,12 +55,7 @@ func (v *TaskProvenanceValidator) authorizedTaskCoordinationParent(
 		!coordinationParentMayDelegate(parent) {
 		return false, nil
 	}
-	switch parent.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return taskCoordinationSessionAllowed(child, parent), nil
-	default:
-		return false, nil
-	}
+	return parent.Status.Phase.IsActiveOrUnset() && taskCoordinationSessionAllowed(child, parent), nil
 }
 
 func coordinationParentMayDelegate(parent *corev1alpha1.Task) bool {
@@ -95,7 +90,7 @@ func (v *TaskProvenanceValidator) coordinationCallerPod(
 	switch pod.Status.Phase {
 	case "", corev1.PodPending, corev1.PodRunning:
 		return pod, nil
-	default:
-		return nil, nil
+	case corev1.PodSucceeded, corev1.PodFailed, corev1.PodUnknown:
 	}
+	return nil, nil
 }

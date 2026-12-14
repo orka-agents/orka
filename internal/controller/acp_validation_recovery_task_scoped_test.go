@@ -12,6 +12,7 @@ import (
 )
 
 func TestACPDispatcherRecordsTaskScopedRuntimeWorkspaceDigest(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	fixture := newTaskScopedCreateConflictFixture(t, ctx, "task-scoped-workspace-digest", types.UID("99999999-9999-9999-9999-999999999999"),
@@ -40,6 +41,7 @@ func TestACPDispatcherRecordsTaskScopedRuntimeWorkspaceDigest(t *testing.T) {
 }
 
 func TestRecoveredValidationWorkspaceTaskScoped(t *testing.T) {
+	t.Parallel()
 	for _, git := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "git"}[git], func(t *testing.T) {
 			t.Run("recorded digest", func(t *testing.T) {
@@ -82,6 +84,7 @@ func TestRecoveredValidationWorkspaceTaskScoped(t *testing.T) {
 }
 
 func TestRecoveredValidationWorkspaceSessionRequiresDigest(t *testing.T) {
+	t.Parallel()
 	for _, git := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "git"}[git], func(t *testing.T) {
 			d, task, _, _ := newValidationRecoveryFixture(t, git, true)

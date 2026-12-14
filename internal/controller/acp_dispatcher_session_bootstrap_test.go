@@ -17,11 +17,14 @@ import (
 )
 
 func TestPrepareTaskSessionSkipsBootstrapForLiveRuntimeSessionReuse(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "live-reuse.db"))
 	defer closeStore()
 	continuity, transcriptStore := newBootstrapTrackingSessionContinuity(t, controlStore, "live-reuse-session-uid")
 	control := ensureACPSessionForTest(t, continuity, fence, "live-reuse")
+	lineage := testACPSessionLineageForDispatcher(testControlDigestForDispatcher("live-reuse-profile"))
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, lineage)
 	appendBootstrapHistoryForTest(t, controlStore, control)
 
 	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("live-reuse-profile"))
@@ -41,7 +44,7 @@ func TestPrepareTaskSessionSkipsBootstrapForLiveRuntimeSessionReuse(t *testing.T
 
 	session, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, profileDigest, mcpDigest, runtimeInstanceID, supervisorBootID,
-		acpSessionLineageIdentity{},
+		lineage,
 		false,
 	)
 	if err != nil {
@@ -62,11 +65,14 @@ func TestPrepareTaskSessionSkipsBootstrapForLiveRuntimeSessionReuse(t *testing.T
 }
 
 func TestPrepareTaskSessionRetainsBootstrapWhenRuntimeSessionRecreationIsRequired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "recreate.db"))
 	defer closeStore()
 	continuity, transcriptStore := newBootstrapTrackingSessionContinuity(t, controlStore, "recreate-session-uid")
 	control := ensureACPSessionForTest(t, continuity, fence, "recreate")
+	lineage := testACPSessionLineageForDispatcher(testControlDigestForDispatcher("recreate-profile"))
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, lineage)
 	appendBootstrapHistoryForTest(t, controlStore, control)
 
 	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("recreate-profile"))
@@ -84,7 +90,7 @@ func TestPrepareTaskSessionRetainsBootstrapWhenRuntimeSessionRecreationIsRequire
 
 	session, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, profileDigest, mcpDigest, "replacement-runtime", "replacement-boot",
-		acpSessionLineageIdentity{},
+		lineage,
 		false,
 	)
 	if err != nil {
@@ -112,11 +118,14 @@ func TestPrepareTaskSessionRetainsBootstrapWhenRuntimeSessionRecreationIsRequire
 }
 
 func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "durable-floor.db"))
 	defer closeStore()
 	continuity, transcriptStore := newBootstrapTrackingSessionContinuity(t, controlStore, "durable-floor-session-uid")
 	control := ensureACPSessionForTest(t, continuity, fence, "durable-floor")
+	lineage := testACPSessionLineageForDispatcher(testControlDigestForDispatcher("durable-floor-profile"))
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, lineage)
 	appendBootstrapHistoryForTest(t, controlStore, control)
 
 	profileDigest := harnessv2.ProfileDigest(testControlDigestForDispatcher("durable-floor-profile"))
@@ -130,7 +139,8 @@ func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBi
 	}}
 	task.Labels = map[string]string{acpExecutionWorkspaceLinkLabel: workspace.Name}
 	task.Annotations = map[string]string{acpExecutionWorkspaceUIDAnnotation: string(workspace.UID)}
-	kubeClient := fake.NewClientBuilder().WithScheme(bindingTestScheme(t)).WithObjects(workspace).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(bindingTestScheme(t)).WithObjectTracker(controlStore.objects).
+		WithObjects(workspace).Build()
 	dispatcher := &ACPDispatcher{
 		Client: kubeClient, APIReader: kubeClient, Store: controlStore, Sessions: continuity,
 		runtimeSessions: make(map[string]ACPRuntimeSessionBinding),
@@ -138,7 +148,7 @@ func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBi
 
 	session, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, profileDigest, mcpDigest, "replacement-runtime", "replacement-boot",
-		acpSessionLineageIdentity{},
+		lineage,
 		false,
 	)
 	if err != nil {
@@ -162,12 +172,15 @@ func TestPrepareTaskSessionAdvancesPastDurableWorkspaceGenerationWithoutCachedBi
 }
 
 func TestPrepareTaskSessionAdvancesPastDurableSessionGenerationWithoutCachedBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	baseStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "durable-session-floor.db"))
 	defer closeStore()
 	controlStore := &runtimeGenerationSessionStore{bootstrapSessionTestStore: baseStore}
 	continuity, transcriptStore := newBootstrapTrackingSessionContinuity(t, controlStore, "durable-session-floor-uid")
 	control := ensureACPSessionForTest(t, continuity, fence, "durable-session-floor")
+	lineage := testACPSessionLineageForDispatcher(testControlDigestForDispatcher("durable-session-floor-profile"))
+	establishACPSessionLineageForDispatcherTest(t, continuity, fence, control, lineage)
 	appendBootstrapHistoryForTest(t, controlStore, control)
 	controlStore.generation = 3
 
@@ -182,7 +195,7 @@ func TestPrepareTaskSessionAdvancesPastDurableSessionGenerationWithoutCachedBind
 
 	session, err := dispatcher.prepareTaskSession(
 		ctx, task, fence, profileDigest, mcpDigest, "replacement-runtime", "replacement-boot",
-		acpSessionLineageIdentity{},
+		lineage,
 		false,
 	)
 	if err != nil {
@@ -228,6 +241,8 @@ func (s *bootstrapTrackingSessionStore) LoadTranscriptThrough(
 type bootstrapSessionTestStore interface {
 	store.DurableControlStore
 	store.SessionStore
+	store.SessionLineageStore
+	ensurePromptAttemptOwner(t testing.TB, namespace, taskUID string)
 }
 
 type runtimeGenerationSessionStore struct {
@@ -259,6 +274,7 @@ func newBootstrapTrackingSessionContinuity(
 		Transcripts:     transcriptStore,
 		Publications:    controlStore,
 		BranchClaims:    controlStore,
+		Lineages:        controlStore,
 		NewSessionUID:   func() (string, error) { return sessionUID, nil },
 	})
 	if err != nil {
@@ -281,7 +297,7 @@ func appendBootstrapHistoryForTest(
 
 func newBootstrapSessionTaskForTest(
 	t *testing.T,
-	controlStore store.DurableControlStore,
+	controlStore bootstrapSessionTestStore,
 	fence store.ControllerEpochFence,
 	control *store.SessionControl,
 	taskName string,
@@ -303,6 +319,7 @@ func newBootstrapSessionTaskForTest(
 			RequestDigest: requestDigest, ControllerEpoch: fence.Epoch,
 		}},
 	}
+	controlStore.ensurePromptAttemptOwner(t, task.Namespace, string(task.UID))
 	attempt, err := controlStore.CreatePromptAttempt(context.Background(), boundPromptAttemptForTest(&store.PromptAttempt{
 		Key: store.PromptAttemptKey{
 			Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID,

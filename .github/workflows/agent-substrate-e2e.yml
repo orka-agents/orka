@@ -4,6 +4,9 @@ on:
   workflow_dispatch: {}
   pull_request:
     paths:
+      - ".github/actions/build-e2e-images/**"
+      - "scripts/e2e-build-images.sh"
+      - "scripts/e2e-fetch-images.sh"
       - ".dockerignore"
       - ".github/workflows/agent-substrate-e2e.yml"
       - "Dockerfile"
@@ -23,7 +26,12 @@ on:
       - "scripts/lib/ensure-static-mode-namespace.sh"
       - "workers/**"
   push:
+    branches:
+      - main
     paths:
+      - ".github/actions/build-e2e-images/**"
+      - "scripts/e2e-build-images.sh"
+      - "scripts/e2e-fetch-images.sh"
       - ".dockerignore"
       - ".github/workflows/agent-substrate-e2e.yml"
       - "Dockerfile"
@@ -50,8 +58,30 @@ concurrency:
   group: agent-substrate-e2e-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  E2E_IMAGE_SUITE: substrate
+
 jobs:
+  build-images:
+    name: Build images (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        group: [substrate-controller, substrate-tools]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-e2e-images
+        with:
+          group: ${{ matrix.group }}
+
   agent-substrate-e2e:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 170
     env:
@@ -64,11 +94,13 @@ jobs:
 
       - name: Free disk space for Docker-heavy E2E
         uses: ./.github/actions/free-disk-space
+        with:
+          background: "true"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.2"
+          go-version: "1.27.4"
           cache: true
 
       - name: Install kind
@@ -88,4 +120,6 @@ jobs:
           ko version
 
       - name: Run Agent Substrate MCP E2E
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/agent-substrate-e2e.sh

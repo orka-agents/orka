@@ -27,6 +27,7 @@ const (
 )
 
 func TestTaskSessionProjectionExecutionPreservesFrozenIdentity(t *testing.T) {
+	t.Parallel()
 	transition := metav1.NewTime(time.Date(2026, 8, 11, 22, 9, 40, 0, time.UTC))
 	execution := &corev1alpha1.TaskExecutionStatus{
 		State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-session-terminal",
@@ -95,6 +96,7 @@ func TestTaskSessionProjectionExecutionPreservesFrozenIdentity(t *testing.T) {
 }
 
 func TestACPSessionContinuityConcurrentLeaseDenial(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "concurrent.db"))
 	defer closeStore()
@@ -106,11 +108,11 @@ func TestACPSessionContinuityConcurrentLeaseDenial(t *testing.T) {
 	for _, taskUID := range []string{"task-a", "task-b"} {
 		go func() {
 			<-start
-			_, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+			_, err := continuity.AcquireMutationLease(ctx, acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{
 				Session: *control, Fence: fence, TaskUID: taskUID, Attempt: 1,
 				PromptID: "prompt-" + taskUID, PromptRequestDigest: acpSessionTestDigest("prompt-" + taskUID),
 				AcquiredAt: time.Date(2026, 7, 24, 17, 0, 0, 0, time.UTC),
-			})
+			}))
 			results <- err
 		}()
 	}
@@ -140,6 +142,7 @@ func TestACPSessionContinuityConcurrentLeaseDenial(t *testing.T) {
 }
 
 func TestACPSessionContinuityRejectsStaleLeaseGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "stale.db"))
 	defer closeStore()
@@ -157,15 +160,16 @@ func TestACPSessionContinuityRejectsStaleLeaseGeneration(t *testing.T) {
 	}
 	stale := finalized.Session
 	stale.LeaseGeneration--
-	if _, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+	if _, err := continuity.AcquireMutationLease(ctx, acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{
 		Session: stale, Fence: fence, TaskUID: "task-next", Attempt: 1, PromptID: "prompt-next",
 		PromptRequestDigest: acpSessionTestDigest("prompt-next"),
-	}); !errors.Is(err, store.ErrConflict) {
+	})); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale generation error = %v, want ErrConflict", err)
 	}
 }
 
 func TestACPSessionContinuityRestartContinuity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "restart.db")
 	s, fence, closeStore := newACPSessionTestStore(t, path)
@@ -192,7 +196,7 @@ func TestACPSessionContinuityRestartContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	restartedStore := sqlite.NewStore(db, path)
+	restartedStore := s.controlStore(t, sqlite.NewStore(db, path))
 	fence = advanceACPSessionTestEpoch(t, restartedStore, "controller-restarted")
 	restarted := newACPSessionTestContinuity(t, restartedStore, ACPBootstrapLimits{})
 	loaded, err := restarted.EnsureSession(ctx, ACPEnsureSessionRequest{
@@ -228,6 +232,7 @@ func TestACPSessionContinuityRestartContinuity(t *testing.T) {
 
 //nolint:goconst // Repeated role literals make transcript assertions explicit.
 func TestACPSessionContinuityOutcomeUnknownMarkerHasNoAssistantContent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "unknown.db"))
 	defer closeStore()
@@ -268,6 +273,7 @@ func TestACPSessionContinuityOutcomeUnknownMarkerHasNoAssistantContent(t *testin
 
 //nolint:gocyclo // The table of generation-rotation invariants is intentionally exercised together.
 func TestPlanACPRuntimeSessionProfileGenerationRotation(t *testing.T) {
+	t.Parallel()
 	session := store.SessionControl{SessionUID: "immutable-session", Availability: store.SessionAvailable}
 	profileA := harnessv2.ProfileDigest(acpSessionTestDigest("profile-a"))
 	profileB := harnessv2.ProfileDigest(acpSessionTestDigest("profile-b"))
@@ -342,6 +348,7 @@ func TestPlanACPRuntimeSessionProfileGenerationRotation(t *testing.T) {
 }
 
 func TestEnforceACPRuntimeSessionGenerationFloor(t *testing.T) {
+	t.Parallel()
 	live := ACPRuntimeSessionPlan{Binding: ACPRuntimeSessionBinding{Generation: 3}}
 	got, err := enforceACPRuntimeSessionGenerationFloor(live, 3)
 	if err != nil {
@@ -366,6 +373,7 @@ func TestEnforceACPRuntimeSessionGenerationFloor(t *testing.T) {
 }
 
 func TestRuntimeSessionBindingFromTaskStatus(t *testing.T) {
+	t.Parallel()
 	digest := acpSessionTestDigest("persisted-workspace")
 	profileDigest := harnessv2.ProfileDigest(acpSessionTestDigest("profile"))
 	mcpDigest := acpSessionTestDigest("mcp")
@@ -393,6 +401,7 @@ func TestRuntimeSessionBindingFromTaskStatus(t *testing.T) {
 }
 
 func TestACPRuntimeSessionWorkspaceBindingRotation(t *testing.T) {
+	t.Parallel()
 	base := harnessv2.WorkspaceSpec{
 		Intent: harnessv2.WorkspaceIntentRead,
 		Baseline: harnessv2.WorkspaceBaseline{
@@ -481,6 +490,7 @@ func TestACPRuntimeSessionWorkspaceBindingRotation(t *testing.T) {
 }
 
 func TestPrepareRuntimeWorkspaceDoesNotCollapseMissingSessionIdentity(t *testing.T) {
+	t.Parallel()
 	dispatcher := &ACPDispatcher{}
 	firstTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: types.UID("empty-task-a")}}
 	secondTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: types.UID("empty-task-b")}}
@@ -501,6 +511,7 @@ func TestPrepareRuntimeWorkspaceDoesNotCollapseMissingSessionIdentity(t *testing
 }
 
 func TestACPSessionContinuityBlockedSessionRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "blocked.db"))
 	defer closeStore()
@@ -555,10 +566,10 @@ func TestACPSessionContinuityBlockedSessionRecovery(t *testing.T) {
 	if recoveredClaim.Availability != store.BranchClaimAvailable || recoveredClaim.LastVerified.SHA != acpSessionTestSHA2 {
 		t.Fatalf("recovered branch claim = %#v", recoveredClaim)
 	}
-	next, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+	next, err := continuity.AcquireMutationLease(ctx, acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{
 		Session: *recovered, Fence: fence, TaskUID: "task-after-recovery", Attempt: 1, PromptID: "prompt-after-recovery",
 		PromptRequestDigest: acpSessionTestDigest("prompt-after-recovery"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,6 +579,7 @@ func TestACPSessionContinuityBlockedSessionRecovery(t *testing.T) {
 }
 
 func TestACPBootstrapTranscriptIsCanonicalAndBounded(t *testing.T) {
+	t.Parallel()
 	messages := []store.SessionMessage{
 		{Role: "user", Content: "old"}, {Role: "assistant", Content: "old answer"},
 		{Role: "user", Content: strings.Repeat("x", 600)}, {Role: "assistant", Content: "new answer"},
@@ -589,13 +601,13 @@ func TestACPBootstrapTranscriptIsCanonicalAndBounded(t *testing.T) {
 	}
 }
 
-func newACPSessionTestStore(t *testing.T, path string) (*sqlite.Store, store.ControllerEpochFence, func()) {
+func newACPSessionTestStore(t *testing.T, path string) (*controlTestStore, store.ControllerEpochFence, func()) {
 	t.Helper()
 	db, err := sqlite.NewDB(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := sqlite.NewStore(db, path)
+	s := newControlTestStore(t, sqlite.NewStore(db, path))
 	epoch, err := s.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-test",
 		RequestDigest: acpSessionTestDigest("epoch-1"), UpdatedAt: time.Date(2026, 7, 24, 16, 0, 0, 0, time.UTC),
@@ -609,7 +621,7 @@ func newACPSessionTestStore(t *testing.T, path string) (*sqlite.Store, store.Con
 	}
 }
 
-func advanceACPSessionTestEpoch(t *testing.T, s *sqlite.Store, holder string) store.ControllerEpochFence {
+func advanceACPSessionTestEpoch(t *testing.T, s store.ControllerEpochStore, holder string) store.ControllerEpochFence {
 	t.Helper()
 	current, err := s.GetControllerEpoch(context.Background(), store.DefaultControllerEpochName)
 	if err != nil {
@@ -625,18 +637,31 @@ func advanceACPSessionTestEpoch(t *testing.T, s *sqlite.Store, holder string) st
 	return store.ControllerEpochFence{Name: next.Name, Epoch: next.Epoch, HolderID: next.HolderID}
 }
 
+type acpPromptAttemptTestStore interface {
+	store.PromptAttemptStore
+	ensurePromptAttemptOwner(t testing.TB, namespace, taskUID string)
+}
+
 type acpSessionTestStores interface {
 	store.SessionControlStore
 	store.SessionStore
 	store.PublicationStore
 	store.BranchClaimStore
+	store.SessionLineageStore
+}
+
+func acpSessionTestLeaseRequest(request ACPAcquireSessionLeaseRequest) ACPAcquireSessionLeaseRequest {
+	request.NamespaceUID = "ns-uid-1"
+	request.RuntimeIdentity = "codex"
+	request.ConfigDigest = acpSessionTestDigest("profile-1")
+	return request
 }
 
 //nolint:unparam // The stable parameter keeps call sites explicit across related test cases.
 func newACPSessionTestContinuity(t *testing.T, s acpSessionTestStores, limits ACPBootstrapLimits) *ACPSessionContinuity {
 	t.Helper()
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: s, Transcripts: s, Publications: s, BranchClaims: s, BootstrapLimits: limits,
+		SessionControls: s, Transcripts: s, Publications: s, BranchClaims: s, Lineages: s, BootstrapLimits: limits,
 		NewSessionUID: func() (string, error) { return "acp-session-fixed-uid", nil },
 	})
 	if err != nil {
@@ -660,7 +685,7 @@ func ensureACPSessionForTest(t *testing.T, continuity *ACPSessionContinuity, fen
 func openACPSessionTurnForTest(
 	t *testing.T,
 	continuity *ACPSessionContinuity,
-	s *sqlite.Store,
+	s acpPromptAttemptTestStore,
 	fence store.ControllerEpochFence,
 	control *store.SessionControl,
 	taskUID, promptID, userPrompt string,
@@ -668,10 +693,10 @@ func openACPSessionTurnForTest(
 	t.Helper()
 	ctx := context.Background()
 	requestDigest := acpSessionTestDigest("request-" + taskUID)
-	lease, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+	lease, err := continuity.AcquireMutationLease(ctx, acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{
 		Session: *control, Fence: fence, TaskUID: taskUID, Attempt: 1, PromptID: promptID,
 		PromptRequestDigest: requestDigest, AcquiredAt: time.Date(2026, 7, 24, 16, 40, 0, 0, time.UTC),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,6 +705,7 @@ func openACPSessionTurnForTest(
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := s.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		ID: attemptID, Key: key, SessionUID: control.SessionUID, SessionLeaseGeneration: lease.Key.LeaseGeneration,
 		RequestDigest: requestDigest, CreatedAt: time.Date(2026, 7, 24, 16, 41, 0, 0, time.UTC),
@@ -698,7 +724,7 @@ func openACPSessionTurnForTest(
 	return turn, attempt
 }
 
-func completeACPAttemptExecutionForTest(t *testing.T, s *sqlite.Store, fence store.ControllerEpochFence, attempt *store.PromptAttempt, unknown bool) *store.PromptAttempt {
+func completeACPAttemptExecutionForTest(t *testing.T, s store.PromptAttemptStore, fence store.ControllerEpochFence, attempt *store.PromptAttempt, unknown bool) *store.PromptAttempt {
 	t.Helper()
 	path := []store.PromptExecutionState{
 		store.PromptExecutionReserved, store.PromptExecutionSessionStarting, store.PromptExecutionPlanned,
@@ -729,7 +755,7 @@ func completeACPAttemptExecutionForTest(t *testing.T, s *sqlite.Store, fence sto
 	return attempt
 }
 
-func completeACPAttemptDeliveryForTest(t *testing.T, s *sqlite.Store, fence store.ControllerEpochFence, attempt *store.PromptAttempt, terminal store.PromptDeliveryState) *store.PromptAttempt {
+func completeACPAttemptDeliveryForTest(t *testing.T, s store.PromptAttemptStore, fence store.ControllerEpochFence, attempt *store.PromptAttempt, terminal store.PromptDeliveryState) *store.PromptAttempt {
 	t.Helper()
 	path := []store.PromptDeliveryState{
 		store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
@@ -750,7 +776,7 @@ func completeACPAttemptDeliveryForTest(t *testing.T, s *sqlite.Store, fence stor
 	return attempt
 }
 
-func createACPOutcomeUnknownPublicationForTest(t *testing.T, s *sqlite.Store, fence store.ControllerEpochFence, lease ACPSessionLease, now time.Time) (*store.BranchClaim, *store.Publication) {
+func createACPOutcomeUnknownPublicationForTest(t *testing.T, s acpSessionTestStores, fence store.ControllerEpochFence, lease ACPSessionLease, now time.Time) (*store.BranchClaim, *store.Publication) {
 	t.Helper()
 	ctx := context.Background()
 	claim, err := s.CreateBranchClaim(ctx, &store.BranchClaim{
@@ -801,7 +827,7 @@ func createACPOutcomeUnknownPublicationForTest(t *testing.T, s *sqlite.Store, fe
 
 func transitionACPPublicationForTest(
 	t *testing.T,
-	s *sqlite.Store,
+	s store.PublicationStore,
 	fence store.ControllerEpochFence,
 	publication *store.Publication,
 	state store.PublicationState,
@@ -843,6 +869,7 @@ func acpSessionTestDigest(value string) string {
 }
 
 func TestACPSessionTurnDigestPreservesLegacyAppendIdentity(t *testing.T) {
+	t.Parallel()
 	const (
 		turnID        = "turn-compatibility"
 		attemptID     = "attempt-compatibility"

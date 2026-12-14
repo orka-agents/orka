@@ -9,7 +9,6 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -32,26 +31,19 @@ type messageBlock struct {
 }
 
 func groupMessageBlocks(messages []Message) []messageBlock {
-	var blocks []messageBlock
-	i := 0
-	for i < len(messages) {
+	blocks := make([]messageBlock, 0, len(messages))
+	for i := 0; i < len(messages); {
+		start := i
 		m := messages[i]
+		tokens := estimateMessageTokens(m)
+		i++
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
-			block := messageBlock{messages: []Message{m}, tokens: estimateMessageTokens(m)}
-			i++
 			for i < len(messages) && messages[i].Role == "tool" {
-				block.messages = append(block.messages, messages[i])
-				block.tokens += estimateMessageTokens(messages[i])
+				tokens += estimateMessageTokens(messages[i])
 				i++
 			}
-			blocks = append(blocks, block)
-		} else {
-			blocks = append(blocks, messageBlock{
-				messages: []Message{m},
-				tokens:   estimateMessageTokens(m),
-			})
-			i++
 		}
+		blocks = append(blocks, messageBlock{messages: messages[start:i:i], tokens: tokens})
 	}
 	return blocks
 }
@@ -79,65 +71,19 @@ func TruncateMessages(messages []Message, tokenBudget int) []Message {
 	}
 
 	blocks := groupMessageBlocks(messages[1:])
-
-	if cut, ok := stableCut(blocks, remaining, tokenBudget); ok {
-		result := []Message{first, {Role: "system", Content: extractDroppedSummary(blocks[:cut])}}
-		for _, b := range blocks[cut:] {
-			result = append(result, b.messages...)
-		}
-		return result
+	cut, summary := truncationCut(blocks, totalTokens-firstTokens, remaining, tokenBudget)
+	start := 1
+	for _, block := range blocks[:cut] {
+		start += len(block.messages)
 	}
-
-	var kept []messageBlock
-	for _, block := range slices.Backward(blocks) {
-		if remaining-block.tokens < 0 {
-			break
-		}
-		remaining -= block.tokens
-		kept = append([]messageBlock{block}, kept...)
-	}
-
-	droppedBlocks := len(blocks) - len(kept)
-	if droppedBlocks > 0 {
-		noteContent := extractDroppedSummary(blocks[:droppedBlocks])
-		noteTokens := estimateTokens(noteContent)
-
-		for noteTokens > remaining && len(kept) > 0 {
-			remaining += kept[0].tokens
-			droppedBlocks++
-			kept = kept[1:]
-			noteContent = extractDroppedSummary(blocks[:droppedBlocks])
-			noteTokens = estimateTokens(noteContent)
-		}
-
-		if noteTokens > remaining {
-			noteContent = "[Earlier messages truncated.]"
-		}
-
-		note := Message{
-			Role:    "system",
-			Content: noteContent,
-		}
-		result := []Message{first, note}
-		for _, b := range kept {
-			result = append(result, b.messages...)
-		}
-		return result
-	}
-
-	result := []Message{first}
-	for _, b := range kept {
-		result = append(result, b.messages...)
-	}
-	return result
+	result := make([]Message, 2, 2+len(messages)-start)
+	result[0] = first
+	result[1] = Message{Role: "system", Content: summary}
+	return append(result, messages[start:]...)
 }
 
-func stableCut(blocks []messageBlock, remaining, tokenBudget int) (int, bool) {
+func truncationCut(blocks []messageBlock, total, remaining, tokenBudget int) (int, string) {
 	quarter := max(tokenBudget/cutsPerBudget, 1)
-	total := 0
-	for _, b := range blocks {
-		total += b.tokens
-	}
 	before := 0
 	for i := 1; i < len(blocks); i++ {
 		prev := before
@@ -145,11 +91,28 @@ func stableCut(blocks []messageBlock, remaining, tokenBudget int) (int, bool) {
 		if before/quarter == prev/quarter || total-before > remaining {
 			continue
 		}
-		if total-before+estimateTokens(extractDroppedSummary(blocks[:i])) <= remaining {
-			return i, true
+		summary := extractDroppedSummary(blocks[:i])
+		if total-before+estimateTokens(summary) <= remaining {
+			return i, summary
 		}
 	}
-	return 0, false
+
+	cut := len(blocks)
+	for cut > 0 && blocks[cut-1].tokens <= remaining {
+		cut--
+		remaining -= blocks[cut].tokens
+	}
+	for {
+		summary := extractDroppedSummary(blocks[:cut])
+		if estimateTokens(summary) <= remaining {
+			return cut, summary
+		}
+		if cut == len(blocks) {
+			return cut, "[Earlier messages truncated.]"
+		}
+		remaining += blocks[cut].tokens
+		cut++
+	}
 }
 
 const maxContextPerTool = 5

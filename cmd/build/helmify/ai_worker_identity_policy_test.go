@@ -12,6 +12,7 @@ import (
 )
 
 func TestStaticChartAIWorkerIdentityProtectionMatchesCanonicalPolicy(t *testing.T) {
+	t.Parallel()
 	canonical, err := os.ReadFile(filepath.Join(
 		"..", "..", "..", "config", "admission", "ai_worker_identity_protection.yaml"))
 	require.NoError(t, err)
@@ -54,6 +55,7 @@ func TestStaticChartAIWorkerIdentityProtectionMatchesCanonicalPolicy(t *testing.
 }
 
 func TestStaticChartAIWorkerIdentityProtectionOptOut(t *testing.T) {
+	t.Parallel()
 	const policyKind = "kind: ValidatingAdmissionPolicy\nmetadata:\n  name: test-orka-ai-worker-identity-protection"
 	for _, tc := range []struct {
 		name string

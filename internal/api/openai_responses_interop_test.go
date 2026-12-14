@@ -25,6 +25,7 @@ import (
 )
 
 func TestAgentFrameworkResponsesInterop(t *testing.T) {
+	t.Parallel()
 	python := os.Getenv("ORKA_RESPONSES_INTEROP_PYTHON")
 	if python == "" {
 		t.Skip("install scripts/fixtures/agent-framework-responses/requirements.txt and set ORKA_RESPONSES_INTEROP_PYTHON")

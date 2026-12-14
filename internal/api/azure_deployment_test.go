@@ -23,6 +23,7 @@ import (
 )
 
 func TestAzureDeploymentResolverRouting(t *testing.T) {
+	t.Parallel()
 	for _, route := range []struct {
 		name, providerType, deployment, wantModel, version, wantVersion string
 	}{
@@ -80,6 +81,7 @@ func TestAzureDeploymentResolverRouting(t *testing.T) {
 }
 
 func TestAzureDeploymentChatFallbackRouting(t *testing.T) {
+	t.Parallel()
 	for _, api := range []string{"responses", "chat"} {
 		t.Run(api, func(t *testing.T) {
 			requests := make(chan azureObservedRequest, 8)

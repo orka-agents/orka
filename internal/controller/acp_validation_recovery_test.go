@@ -24,6 +24,7 @@ import (
 )
 
 func TestUnknownReadSessionDoesNotSkipRuntimeSettlement(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "unknown-read", UID: types.UID("unknown-read-uid")},
 		Spec:       corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: "conversation"}},
@@ -53,6 +54,7 @@ func (r *validationRecoveryUnavailableReader) Get(context.Context, client.Object
 }
 
 func TestUnknownReadSessionRemainsCleanupPending(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{UID: "task-uid"}, Spec: corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: "conversation"}}, Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateOutcomeUnknown, RuntimeSessionUID: "resident-session", RuntimeSessionGeneration: 1, RuntimeInstanceID: "old-instance", Attempt: 1}}}
 	if taskScopedRuntimeSessionCleanupComplete(task) {
 		t.Fatal("unknown read Session was considered reusable without exact cleanup proof")
@@ -176,6 +178,7 @@ func newValidationRecoveryFixture(t *testing.T, git, sessionBacked bool) (*ACPDi
 }
 
 func TestRecoveredValidationWorkspaceUsesOnlyFrozenEvidence(t *testing.T) {
+	t.Parallel()
 	for _, git := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "git"}[git], func(t *testing.T) {
 			d, task, _, _ := validationRecoveryFixture(t, git)
@@ -195,6 +198,7 @@ func TestRecoveredValidationWorkspaceUsesOnlyFrozenEvidence(t *testing.T) {
 }
 
 func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"missing preparation", "response digest", "effect identity", "workspace digest", "binding digest", "wrong task UID"} {
 		t.Run(name, func(t *testing.T) {
 			d, task, control, _ := validationRecoveryFixture(t, true)
@@ -221,6 +225,7 @@ func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.
 }
 
 func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy"} {
 		t.Run(scenario, func(t *testing.T) {
 			git := scenario == "write-empty" || scenario == "write-prepared"
@@ -317,6 +322,7 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 }
 
 func TestRecoverAbandonedValidationRejectsChangedTerminalAuthority(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"successful attempt", "publication in flight", "different session", "different instance", "different boot", "different runtime profile", "future epoch", "changed snapshot"} {
 		t.Run(change, func(t *testing.T) {
 			d, task, control, fence := validationRecoveryFixture(t, false)
@@ -371,6 +377,7 @@ func (s *validationRecoveryStore) WithControllerEpochMutation(ctx context.Contex
 }
 
 func TestRecoverAbandonedValidationRetriesLostCancellationWithFreshIdentity(t *testing.T) {
+	t.Parallel()
 	d, task, _, fence := validationRecoveryFixture(t, false)
 	operations := map[harnessv2.OperationID]bool{}
 	cancelCalls := 0
@@ -442,6 +449,7 @@ func validationRecoveryPoolForServer(t *testing.T, d *ACPDispatcher, task *corev
 }
 
 func TestCurrentEpochAbandonedValidationRejectsTakeoverBeforeSend(t *testing.T) {
+	t.Parallel()
 	d, task, control, fence := validationRecoveryFixture(t, false)
 	mutations := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -464,6 +472,7 @@ func TestCurrentEpochAbandonedValidationRejectsTakeoverBeforeSend(t *testing.T) 
 }
 
 func TestRecoveredValidationAcceptsKubernetesJSONReordering(t *testing.T) {
+	t.Parallel()
 	d, task, control, _ := validationRecoveryFixture(t, true)
 	var reordered map[string]any
 	if err := json.Unmarshal(control.preparation.Response, &reordered); err != nil {
@@ -509,6 +518,7 @@ func TestRecoveredValidationAcceptsKubernetesJSONReordering(t *testing.T) {
 }
 
 func TestCurrentEpochAbandonedValidationKeepsWorkspacePoolsOffNativeCleanupAuthority(t *testing.T) {
+	t.Parallel()
 	d, task, _, _ := validationRecoveryFixture(t, false)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
 	defer server.Close()

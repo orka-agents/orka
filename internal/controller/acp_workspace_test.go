@@ -26,6 +26,7 @@ const (
 )
 
 func TestPrepareRuntimeWorkspaceRetriesTransientPublisherFailuresUnderOneLease(t *testing.T) {
+	t.Parallel()
 	const (
 		namespace = "tenant-a"
 		taskUID   = "task-workspace-retry"
@@ -196,6 +197,7 @@ func workspacePrepareOperationIDs(requests []publisherservice.WorkspacePrepareRe
 }
 
 func TestRuntimeWorkspaceForSessionContinuationUsesPublicationTargetReadCredential(t *testing.T) {
+	t.Parallel()
 	sourceRead := &corev1alpha1.WorkspaceCredentialReference{Name: "source-read"}
 	targetRead := &corev1alpha1.WorkspaceCredentialReference{Name: "target-read"}
 	workspace := &corev1alpha1.WorkspaceConfig{
@@ -241,6 +243,7 @@ func TestRuntimeWorkspaceForSessionContinuationUsesPublicationTargetReadCredenti
 }
 
 func TestRuntimeWorkspaceForSessionContinuationClearsSourceIdentityForCrossRepositoryPublication(t *testing.T) {
+	t.Parallel()
 	sourceIdentity := &corev1alpha1.RepositoryIdentity{Provider: "github", ID: "github.com/orka-agents/source"}
 	workspace := &corev1alpha1.WorkspaceConfig{
 		GitRepo:            "https://github.com/orka-agents/source.git",
@@ -269,6 +272,7 @@ func TestRuntimeWorkspaceForSessionContinuationClearsSourceIdentityForCrossRepos
 }
 
 func TestRuntimeWorkspaceForSessionContinuationPreservesSourceIdentityForSameRepositoryPublication(t *testing.T) {
+	t.Parallel()
 	sourceIdentity := &corev1alpha1.RepositoryIdentity{Provider: "github", ID: "github.com/orka-agents/source"}
 	workspace := &corev1alpha1.WorkspaceConfig{
 		GitRepo:            "https://GitHub.COM/orka-agents/source.git",
@@ -294,6 +298,7 @@ func TestRuntimeWorkspaceForSessionContinuationPreservesSourceIdentityForSameRep
 }
 
 func TestRuntimeWorkspaceSourceRefDoesNotAssumeMain(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		workspace *corev1alpha1.WorkspaceConfig
@@ -322,6 +327,7 @@ func TestRuntimeWorkspaceSourceRefDoesNotAssumeMain(t *testing.T) {
 }
 
 func TestCanonicalWorkspaceRepositoryURLAllowsOnlyDefaultHTTPSPort(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		rawURL  string

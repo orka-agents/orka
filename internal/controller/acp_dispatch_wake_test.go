@@ -17,6 +17,7 @@ import (
 )
 
 func TestACPDispatcherWakeCoalesces(t *testing.T) {
+	t.Parallel()
 	d := &ACPDispatcher{}
 	d.Wake()
 	d.Wake()
@@ -33,6 +34,7 @@ func TestACPDispatcherWakeCoalesces(t *testing.T) {
 }
 
 func TestWaitForNextDispatchScan(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wake := make(chan struct{}, 1)
 
@@ -68,6 +70,7 @@ func TestWaitForNextDispatchScan(t *testing.T) {
 }
 
 func TestWaitForNextDispatchScanAdmissionWakeSkipsInterval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d := &ACPDispatcher{}
 
@@ -129,6 +132,7 @@ func TestWaitForNextDispatchScanAdmissionWakeSkipsInterval(t *testing.T) {
 }
 
 func TestACPRuntimePoolAdmissionOpened(t *testing.T) {
+	t.Parallel()
 	serving := &corev1alpha1.RuntimePool{Status: corev1alpha1.RuntimePoolStatus{
 		Lifecycle: corev1alpha1.RuntimePoolLifecycleServing, AdmissionState: corev1alpha1.RuntimePoolAdmissionAccepting,
 		ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "instance-1", ControllerEpoch: 1},
@@ -177,6 +181,7 @@ func TestACPRuntimePoolAdmissionOpened(t *testing.T) {
 }
 
 func TestACPTaskEnteredDispatchQueue(t *testing.T) {
+	t.Parallel()
 	queued := &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{
 		State: corev1alpha1.TaskExecutionStateQueued, Attempt: 1, RuntimePoolName: "pool", RuntimePoolUID: "pool-uid",
 	}}}
@@ -207,6 +212,7 @@ func TestACPTaskEnteredDispatchQueue(t *testing.T) {
 }
 
 func TestACPRuntimePoolOpenedForDispatch(t *testing.T) {
+	t.Parallel()
 	serving := &corev1alpha1.RuntimePool{
 		ObjectMeta: metav1.ObjectMeta{Generation: 2},
 		Status: corev1alpha1.RuntimePoolStatus{

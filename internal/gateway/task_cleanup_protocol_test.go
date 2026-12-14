@@ -30,6 +30,7 @@ func (s *lostReceiptDeletionStore) DeleteGatewayTaskCleanupReceipt(ctx context.C
 }
 
 func TestGatewayTaskReceiptPruningConvergesAfterLostDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	service, db, _ := newGatewayServiceFixture(t)
 	service.Config.Namespace = "default"

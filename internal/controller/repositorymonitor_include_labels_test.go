@@ -24,6 +24,7 @@ import (
 )
 
 func TestRepositoryMonitorPullRequestIncludeLabels(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	monitor.Spec.Branch = "main"
 	labelled := repositoryMonitorPullRequest{State: "open", BaseBranch: "main", Labels: []string{"Orka:Review"}}
@@ -44,6 +45,7 @@ func TestRepositoryMonitorPullRequestIncludeLabels(t *testing.T) {
 }
 
 func TestRepositoryMonitorIncludeLabelsRejectIssueImplementation(t *testing.T) {
+	t.Parallel()
 	spec := corev1alpha1.RepositoryMonitorSpec{}
 	spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
 	if err := validateRepositoryMonitorSupportedTargets(spec); err != nil {
@@ -62,6 +64,7 @@ func TestRepositoryMonitorIncludeLabelsRejectIssueImplementation(t *testing.T) {
 }
 
 func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -134,6 +137,7 @@ func TestRepositoryMonitorInventoryScopesPullRequestsByIncludeLabels(t *testing.
 }
 
 func TestRepositoryMonitorFixCommandBlockedWithoutIncludeLabel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -178,6 +182,7 @@ func TestRepositoryMonitorFixCommandBlockedWithoutIncludeLabel(t *testing.T) {
 }
 
 func TestRepositoryMonitorIncludeLabelsScopeReadinessStatuses(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-ready")
@@ -276,6 +281,7 @@ func TestRepositoryMonitorIncludeLabelsScopeReadinessStatuses(t *testing.T) {
 }
 
 func TestRepositoryMonitorCommandBlockedWhenIncludeLabelLeavesDuringRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := runtime.NewScheme()
@@ -341,6 +347,7 @@ func TestRepositoryMonitorCommandBlockedWhenIncludeLabelLeavesDuringRun(t *testi
 }
 
 func TestRepositoryMonitorPublicationRetrySkipsRetiredItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("include-retry")
@@ -364,6 +371,7 @@ func assertRepositoryMonitorWorkActionStatus(t *testing.T, db store.RepositoryMo
 }
 
 func TestRepositoryMonitorExcludedPullRequestsReuseTheRunInventory(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-batch")
@@ -438,6 +446,7 @@ func TestRepositoryMonitorExcludedPullRequestsReuseTheRunInventory(t *testing.T)
 
 //nolint:gocyclo // One fake GitHub serves the inventory, CI, and readiness status calls the retirement pass makes.
 func TestRepositoryMonitorExcludedPullRequestFailureDoesNotBlockOthers(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-isolate")
@@ -530,6 +539,7 @@ func TestRepositoryMonitorExcludedPullRequestFailureDoesNotBlockOthers(t *testin
 }
 
 func TestRepositoryMonitorRefreshedPullRequestWithoutIncludeLabelIsRetired(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("include-refresh")

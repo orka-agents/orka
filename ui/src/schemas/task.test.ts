@@ -21,7 +21,6 @@ import {
   taskSchema,
   taskEventsResponseSchema,
 } from './task'
-import type { Task, TaskSpec, TaskStatus, TaskType, TaskPhase } from './task'
 
 describe('taskTypeSchema', () => {
   it('parses valid values', () => {
@@ -484,35 +483,7 @@ describe('taskEventsResponseSchema', () => {
   })
 })
 
-describe('exported types', () => {
-  it('Task type matches schema', () => {
-    const task: Task = {
-      metadata: { name: 'test' },
-      spec: { type: 'container' },
-    }
-    expect(taskSchema.parse(task)).toBeDefined()
-  })
-
-  it('TaskSpec type matches schema', () => {
-    const spec: TaskSpec = { type: 'ai' }
-    expect(taskSpecSchema.parse(spec)).toBeDefined()
-  })
-
-  it('TaskStatus type matches schema', () => {
-    const status: TaskStatus = { phase: 'Running' }
-    expect(taskStatusSchema.parse(status)).toBeDefined()
-  })
-
-  it('TaskType type matches schema', () => {
-    const t: TaskType = 'container'
-    expect(taskTypeSchema.parse(t)).toBe('container')
-  })
-
-  it('TaskPhase type matches schema', () => {
-    const p: TaskPhase = 'Failed'
-    expect(taskPhaseSchema.parse(p)).toBe('Failed')
-  })
-
+describe('executionWorkspace status', () => {
   it('parses executionWorkspace status (safe fields) and ignores extras', () => {
     const status = taskStatusSchema.parse({
       phase: 'Running',

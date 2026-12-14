@@ -22,6 +22,7 @@ import (
 )
 
 func TestExternalACPInitialAttachmentPrecedesComputeDemand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, _, _, _ := externalACPFixture(t, true)
 	r.Scheme = r.Client.Scheme()
@@ -77,6 +78,7 @@ func TestExternalACPInitialAttachmentPrecedesComputeDemand(t *testing.T) {
 }
 
 func TestExternalACPPendingAttachmentFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, _, _, _ := externalACPFixture(t, true)
 	r.Scheme = r.Client.Scheme()
@@ -170,6 +172,7 @@ func externalACPFixture(t *testing.T, approved bool) (*TaskReconciler, *workspac
 }
 
 func TestExternalACPClassResolutionAndSnapshotPins(t *testing.T) {
+	t.Parallel()
 	r, class, _, _ := externalACPFixture(t, true)
 	resolved, err := r.resolveACPWorkspaceClass(context.Background(), acpClassTestTask())
 	if err != nil {
@@ -198,6 +201,7 @@ func TestExternalACPClassResolutionAndSnapshotPins(t *testing.T) {
 }
 
 func TestExternalACPClassReadinessUsesOpaqueProfileAndProviderAuthority(t *testing.T) {
+	t.Parallel()
 	for _, approved := range []bool{false, true} {
 		r, class, _, _ := externalACPFixture(t, approved)
 		reconciler := &ExecutionWorkspaceClassReconciler{Client: r.Client, APIReader: r.APIReader, RESTMapper: r.RESTMapper()}
@@ -221,6 +225,7 @@ func TestExternalACPClassReadinessUsesOpaqueProfileAndProviderAuthority(t *testi
 }
 
 func TestExternalACPClassResolutionRejectsUnapprovedAndIncompatibleProviders(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		approved bool
@@ -259,6 +264,7 @@ func TestExternalACPClassResolutionRejectsUnapprovedAndIncompatibleProviders(t *
 }
 
 func TestExternalACPDrainingContinuationIncludesColdResume(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		existing   bool
@@ -333,6 +339,7 @@ func TestExternalACPDrainingContinuationIncludesColdResume(t *testing.T) {
 }
 
 func TestExternalACPPoolPlanRequiresExactContractAndParameters(t *testing.T) {
+	t.Parallel()
 	r, _, _, _ := externalACPFixture(t, true)
 	resolved, err := r.resolveACPWorkspaceClass(context.Background(), acpClassTestTask())
 	if err != nil {
@@ -373,6 +380,7 @@ func TestExternalACPPoolPlanRequiresExactContractAndParameters(t *testing.T) {
 }
 
 func TestExternalACPCheckpointRestoreRequiresBothProviderCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []workspacev1alpha1.ExecutionWorkspaceFeature{"", workspacev1alpha1.WorkspaceFeatureCheckpoint, workspacev1alpha1.WorkspaceFeatureRestore} {
 		t.Run("missing_"+string(missing), func(t *testing.T) {
 			r, _, provider, _ := externalACPFixture(t, true)
@@ -408,6 +416,7 @@ func TestExternalACPCheckpointRestoreRequiresBothProviderCapabilities(t *testing
 }
 
 func TestExternalACPCheckpointRestoreRequiresCurrentReadyExactClass(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		mutate   func(*workspacev1alpha1.ExecutionWorkspaceCheckpoint)
@@ -475,6 +484,7 @@ func TestExternalACPCheckpointRestoreRequiresCurrentReadyExactClass(t *testing.T
 }
 
 func TestWorkspaceClassRequiredFeaturesUsesExplicitACPContract(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		explicit []workspacev1alpha1.ExecutionWorkspaceFeature
@@ -499,6 +509,7 @@ func TestWorkspaceClassRequiredFeaturesUsesExplicitACPContract(t *testing.T) {
 }
 
 func TestExternalACPPoolPlanPinsExactCheckpoint(t *testing.T) {
+	t.Parallel()
 	r, _, _, _ := externalACPFixture(t, true)
 	task := acpClassTestTask()
 	resolved, err := r.resolveACPWorkspaceClass(context.Background(), task)

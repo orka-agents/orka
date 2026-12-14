@@ -17,6 +17,7 @@ import (
 )
 
 func TestAgentExecutionSnapshotRetentionRequiresTwoReferenceFreeWindows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("task-uid", "snapshot", now.Add(-2*time.Hour))
@@ -39,6 +40,7 @@ func TestAgentExecutionSnapshotRetentionRequiresTwoReferenceFreeWindows(t *testi
 }
 
 func TestAgentExecutionSnapshotRetentionHonorsKubernetesReferences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	taskItem := snapshotRetentionMetadata("task-reference", "task", now.Add(-3*time.Hour))
@@ -67,6 +69,7 @@ func TestAgentExecutionSnapshotRetentionHonorsKubernetesReferences(t *testing.T)
 }
 
 func TestAgentExecutionSnapshotRetentionScopesKubernetesReferencesToNamespace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	ownedItem := snapshotRetentionMetadata("owned-task", "owned", now.Add(-3*time.Hour))
@@ -100,6 +103,7 @@ func TestAgentExecutionSnapshotRetentionScopesKubernetesReferencesToNamespace(t 
 }
 
 func TestAgentExecutionSnapshotRetentionRequiresNamespace(t *testing.T) {
+	t.Parallel()
 	manager := &AgentExecutionSnapshotRetentionManager{
 		APIReader: emptySnapshotRetentionClient(t),
 		Store:     newSnapshotRetentionLifecycleStore(),
@@ -110,6 +114,7 @@ func TestAgentExecutionSnapshotRetentionRequiresNamespace(t *testing.T) {
 }
 
 func TestAgentExecutionSnapshotRetentionDoesNotTreatLineageConfigAsSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("lineage-task", "snapshot", now.Add(-3*time.Hour))
@@ -135,6 +140,7 @@ func TestAgentExecutionSnapshotRetentionDoesNotTreatLineageConfigAsSnapshot(t *t
 }
 
 func TestAgentExecutionSnapshotRetentionDurableReferenceResetsClock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	item := snapshotRetentionMetadata("task-uid", "durable", now.Add(-3*time.Hour))
@@ -226,4 +232,23 @@ func (s *snapshotRetentionLifecycleStore) DeleteAgentExecutionSnapshot(
 	delete(s.metadata, key.ID())
 	s.deleted = append(s.deleted, key)
 	return nil
+}
+
+func TestAgentExecutionSnapshotRetentionRefusesNegativeReferenceCounts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	item := snapshotRetentionMetadata("task-uid", "negative", now.Add(-3*time.Hour))
+	lifecycle := newSnapshotRetentionLifecycleStore(item)
+	lifecycle.references[item.Key.ID()] = store.AgentExecutionSnapshotReferenceCounts{PromptAttempts: 1, SessionTurns: -1}
+	manager := &AgentExecutionSnapshotRetentionManager{
+		APIReader: emptySnapshotRetentionClient(t),
+		Store:     lifecycle, Namespace: "default", Retention: time.Hour, Now: func() time.Time { return now },
+	}
+
+	for range 3 {
+		require.Error(t, manager.collectOnce(ctx))
+		now = now.Add(time.Hour)
+	}
+	require.Empty(t, lifecycle.deleted, "counts that sum to zero through a negative value never delete a snapshot")
 }

@@ -50,6 +50,7 @@ func TestRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	digest := harnessv2.ProfileDigest("sha256:" + strings.Repeat("d", 64))
 	const sessionUID = harnessv2.RuntimeSessionUID("session-adopt")
 	sessionID := harnessv2.RuntimeSessionID(runtimeSessionID(harnessv2.Fence{RuntimeSessionUID: sessionUID, RuntimeSessionGeneration: 2}))
@@ -171,11 +172,12 @@ func TestReconcileRuntimeSessionCreateDigestConflict(t *testing.T) {
 }
 
 type taskScopedCreateConflictFixture struct {
-	kubeClient client.Client
-	task       *corev1alpha1.Task
-	attemptID  string
-	dispatcher *ACPDispatcher
-	stop       func()
+	kubeClient   client.Client
+	task         *corev1alpha1.Task
+	attemptID    string
+	dispatcher   *ACPDispatcher
+	controlStore *sealedControlTestStore
+	stop         func()
 }
 
 func newTaskScopedCreateConflictFixture(
@@ -196,6 +198,20 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 	name string,
 	taskUID types.UID,
 	runtimeType corev1alpha1.AgentRuntimeType,
+	serverFactory func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, kubeClient *client.Client) *httptest.Server,
+	taskOptions ...func(*corev1alpha1.Task),
+) *taskScopedCreateConflictFixture {
+	t.Helper()
+	return newTaskScopedCreateConflictFixtureForAgent(t, ctx, name, taskUID, runtimeType, nil, serverFactory, taskOptions...)
+}
+
+func newTaskScopedCreateConflictFixtureForAgent(
+	t *testing.T,
+	ctx context.Context,
+	name string,
+	taskUID types.UID,
+	runtimeType corev1alpha1.AgentRuntimeType,
+	agentOptions []func(*corev1alpha1.Agent),
 	serverFactory func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, kubeClient *client.Client) *httptest.Server,
 	taskOptions ...func(*corev1alpha1.Task),
 ) *taskScopedCreateConflictFixture {
@@ -230,6 +246,9 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 				Type: runtimeType, ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 			},
 		},
+	}
+	for _, option := range agentOptions {
+		option(agent)
 	}
 	image := "docker.io/example/acp@sha256:" + strings.Repeat("a", 64)
 	images := ACPRuntimeImages{Codex: image, Claude: image}
@@ -266,15 +285,15 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 		}},
 		Data: map[string][]byte{runtimePoolControllerTokenKey: []byte(strings.Repeat("t", 32)), runtimePoolCapabilitySecretKey: []byte(strings.Repeat("s", 32))},
 	}
-	kubeClient = fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), name+".db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient = fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool, secret, agent, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "default-namespace-uid"}}).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-"+name)
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -300,11 +319,11 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 		t.Fatal(err)
 	}
 	dispatcher := &ACPDispatcher{
-		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs,
+		Client: kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore.sealedTestStore, Epochs: epochs,
 		Snapshots: controlStore,
 	}
 	return &taskScopedCreateConflictFixture{
-		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher,
+		kubeClient: kubeClient, task: task, attemptID: attemptID, dispatcher: dispatcher, controlStore: controlStore,
 		stop: func() {
 			cancelEpoch()
 			if err := <-epochDone; err != nil {
@@ -331,6 +350,7 @@ func digestConflictErrorResponse() *harnessv2.ErrorResponse {
 }
 
 func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var createCalls, deleteCalls atomic.Int32
@@ -379,6 +399,7 @@ func TestACPDispatcherAdoptsTaskScopedRuntimeSessionAfterCreateDigestConflict(t 
 }
 
 func TestACPDispatcherReadmittedTaskScopedAttemptAdvancesPromptAttemptGeneration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	recorder := &readmissionRuntimeRecorder{t: t, ctx: ctx}

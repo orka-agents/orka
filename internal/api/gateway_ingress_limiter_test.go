@@ -8,6 +8,7 @@ import (
 )
 
 func TestGatewayIngressLimiterBoundsClientsAndRequests(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	limiter := newGatewayIngressLimiterWithLimits(rate.Limit(100), 10, rate.Limit(1), 1, 2, time.Minute)
 	if !limiter.Allow("client-a", now) {
@@ -25,6 +26,7 @@ func TestGatewayIngressLimiterBoundsClientsAndRequests(t *testing.T) {
 }
 
 func TestAllowClientFirstSparesTheSharedLimit(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	limiter := newGatewayIngressLimiterWithLimits(rate.Limit(0.0001), 3, rate.Limit(0.0001), 1, 16, time.Minute)
 	if !limiter.AllowClientFirst("blocked", now) {

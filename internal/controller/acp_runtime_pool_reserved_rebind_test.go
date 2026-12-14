@@ -23,6 +23,7 @@ import (
 )
 
 func TestValidateFrozenACPDispatchTargetKeepsBoundRetryOnOriginalPool(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -69,6 +70,7 @@ func TestValidateFrozenACPDispatchTargetKeepsBoundRetryOnOriginalPool(t *testing
 }
 
 func TestTaskReconcilerKeepsBoundRetryOnReboundRuntimePool(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -128,6 +130,7 @@ func TestTaskReconcilerKeepsBoundRetryOnReboundRuntimePool(t *testing.T) {
 }
 
 func TestACPRuntimeDeliveryPlanForBoundWorkspacePoolRejectsChangedImage(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -162,6 +165,7 @@ func TestACPRuntimeDeliveryPlanForBoundWorkspacePoolRejectsChangedImage(t *testi
 }
 
 func TestValidateFrozenACPDispatchPlanKeepsUnboundReservedAttemptOnSelectedPool(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -211,6 +215,7 @@ func TestValidateFrozenACPDispatchPlanKeepsUnboundReservedAttemptOnSelectedPool(
 }
 
 func TestValidateFrozenACPDispatchTargetAcceptsCompatiblePreSubmissionRebind(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -259,6 +264,7 @@ func TestValidateFrozenACPDispatchTargetAcceptsCompatiblePreSubmissionRebind(t *
 }
 
 func TestEnsureACPRuntimePoolWithPolicyDoesNotRecreateRetainedPool(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -281,6 +287,7 @@ func TestEnsureACPRuntimePoolWithPolicyDoesNotRecreateRetainedPool(t *testing.T)
 }
 
 func TestHistoricalWorkspaceDeliveryDoesNotRecreateDeletedPool(t *testing.T) {
+	t.Parallel()
 	profile := harnessProfileForTest()
 	profile.AdapterDigests = acp.BuiltInRuntimeAdapterDigests(profile.ProviderKind)
 	digest, err := harnessv2.CanonicalProfileDigest(profile)
@@ -339,6 +346,7 @@ func TestHistoricalWorkspaceDeliveryDoesNotRecreateDeletedPool(t *testing.T) {
 
 //nolint:gocyclo // The regression recreates an older immutable snapshot and verifies its fail-closed queue path.
 func TestQueueACPRuntimeTaskRejectsStatuslessFrozenDemandAfterAdapterRotation(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -371,17 +379,18 @@ func TestQueueACPRuntimeTaskRejectsStatuslessFrozenDemandAfterAdapterRotation(t 
 	}
 	oldImage := "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)
 	newImage := "docker.io/example/codex@sha256:" + strings.Repeat("b", 64)
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -479,6 +488,7 @@ func TestQueueACPRuntimeTaskRejectsStatuslessFrozenDemandAfterAdapterRotation(t 
 
 //nolint:gocyclo // The table verifies safe reserved rebind and reservation lifecycle invariants together.
 func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		activeReservation bool
@@ -534,11 +544,6 @@ func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(
 			newPoolFixture := runtimePoolForImageRotationTest(
 				task.Namespace, types.UID("1d863930-2412-4c27-9f6c-bdf55ca10ac0"), newPlan,
 			)
-			kubeClient := fake.NewClientBuilder().
-				WithScheme(scheme).
-				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-				WithObjects(task, oldPoolFixture, newPoolFixture).
-				Build()
 			db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 			if err != nil {
 				t.Fatal(err)
@@ -548,7 +553,13 @@ func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(
 					t.Errorf("close durable control database: %v", err)
 				}
 			})
-			controlStore := sqlite.NewStore(db, "test")
+			controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+			kubeClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjectTracker(controlStore.objects).
+				WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+				WithObjects(task, oldPoolFixture, newPoolFixture).
+				Build()
 			epochs := NewControllerEpochManager(controlStore, "controller-test")
 			epochCtx, cancelEpoch := context.WithCancel(context.Background())
 			epochDone := make(chan error, 1)
@@ -676,6 +687,7 @@ func TestQueueACPRuntimeTaskRebindsSafeReservedAttemptAfterRuntimeImageRotation(
 }
 
 func TestRebindPreSubmissionACPRuntimeTaskRejectsPostSubmissionStates(t *testing.T) {
+	t.Parallel()
 	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "replacement", Namespace: "default", UID: "replacement-uid"}}
 	for _, state := range []corev1alpha1.TaskExecutionState{
 		corev1alpha1.TaskExecutionStateSubmitting,

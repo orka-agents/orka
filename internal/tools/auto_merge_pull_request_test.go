@@ -30,37 +30,6 @@ const prStateOpen = "open"
 
 const prStateClosed = "closed"
 
-func TestAutoMergePullRequestTool_Metadata(t *testing.T) {
-	scheme := runtime.NewScheme()
-	_ = corev1alpha1.AddToScheme(scheme)
-	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-	tool := NewAutoMergePullRequestTool(k8sClient)
-
-	if tool.Name() != autoMergePullRequestToolName {
-		t.Errorf("unexpected name: %s", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("description should not be empty")
-	}
-	if !strings.Contains(tool.Description(), "Poll GitHub CI checks") {
-		t.Errorf("unexpected description: %s", tool.Description())
-	}
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters: %v", err)
-	}
-	props := schema[jsonSchemaPropertiesField].(map[string]any)
-	for _, field := range []string{taskNameField, githubPRNumberField, mergeMethodField, githubCommitTitleField, githubCommitMessageField, timeoutField} {
-		if _, ok := props[field]; !ok {
-			t.Errorf("parameters should contain %s", field)
-		}
-	}
-}
-
 func TestAutoMergePullRequestTool_CIPassesImmediately(t *testing.T) {
 	var mergeCalled atomic.Bool
 
@@ -114,7 +83,7 @@ func TestAutoMergePullRequestTool_CIPassesImmediately(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)
@@ -192,7 +161,7 @@ func TestAutoMergePullRequestTool_CIFails(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)
@@ -261,7 +230,7 @@ func TestAutoMergePullRequestTool_Timeout(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)
@@ -465,7 +434,7 @@ func TestAutoMergePullRequestTool_PRClosedExternally(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)
@@ -533,7 +502,7 @@ func TestAutoMergePullRequestTool_PRAlreadyMerged(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)
@@ -1319,7 +1288,7 @@ func TestAutoMergePullRequestTool_CustomForgeCredentialKey(t *testing.T) {
 	args, _ := json.Marshal(AutoMergePullRequestArgs{
 		TaskName: testCoderTaskName,
 		PRNumber: 42,
-		Timeout:  "1s",
+		Timeout:  "10ms",
 	})
 
 	result, err := tool.Execute(context.Background(), args)

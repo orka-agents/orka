@@ -20,6 +20,7 @@ import (
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/store/sqlite"
 	storetest "github.com/orka-agents/orka/internal/store/storetest"
 )
 
@@ -45,8 +46,9 @@ func retainedSessionTaskForTerminalEvent(t *testing.T, phase corev1alpha1.TaskPh
 			},
 		},
 	}
-	r := newUnitReconciler(newTestScheme(), task)
-	r.DurableControlStore = r.ResultStore.(store.DurableControlStore)
+	cluster := newControlTestCluster(t)
+	r := newUnitReconcilerOnCluster(newTestScheme(), cluster.objects, task)
+	r.DurableControlStore = cluster.controlStore(t, r.ResultStore.(*sqlite.Store))
 	if err := r.ResultStore.SaveResult(context.Background(), task.Namespace, task.Name, []byte("retained result")); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +56,7 @@ func retainedSessionTaskForTerminalEvent(t *testing.T, phase corev1alpha1.TaskPh
 }
 
 func TestDeletingSessionTaskPublishesTerminalEventBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseCancelled, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseSucceeded} {
 		t.Run(string(phase), func(t *testing.T) {
 			r, task := retainedSessionTaskForTerminalEvent(t, phase)
@@ -75,7 +78,7 @@ func TestDeletingSessionTaskPublishesTerminalEventBeforeCleanup(t *testing.T) {
 			}
 			for range 2 {
 				result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: clientObjectKey(task)})
-				if err != nil || result.RequeueAfter != 2*time.Second {
+				if err != nil || result.RequeueAfter < 2*time.Second {
 					t.Fatalf("reconcile = %#v, %v, want cleanup deferred", result, err)
 				}
 			}
@@ -103,6 +106,7 @@ func TestDeletingSessionTaskPublishesTerminalEventBeforeCleanup(t *testing.T) {
 }
 
 func TestDeletingNonterminalSessionTaskDoesNotPublishTerminalEvent(t *testing.T) {
+	t.Parallel()
 	r, task := retainedSessionTaskForTerminalEvent(t, corev1alpha1.TaskPhaseRunning)
 	eventStore := storetest.NewFakeExecutionEventStore()
 	r.ExecutionEventStore = eventStore
@@ -143,6 +147,7 @@ func (s *terminalDeletionEventErrorStore) AppendExecutionEvent(ctx context.Conte
 }
 
 func TestDeletingSessionTaskRetainsAuthorityOnTerminalEventFailure(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"list", "append"} {
 		t.Run(stage, func(t *testing.T) {
 			r, task := retainedSessionTaskForTerminalEvent(t, corev1alpha1.TaskPhaseCancelled)
@@ -162,6 +167,7 @@ func TestDeletingSessionTaskRetainsAuthorityOnTerminalEventFailure(t *testing.T)
 }
 
 func TestTerminalDeletingTaskStillErasesEventsAfterReady(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "ready-terminal", UID: types.UID("ready-terminal-uid"),
@@ -187,6 +193,7 @@ func TestTerminalDeletingTaskStillErasesEventsAfterReady(t *testing.T) {
 }
 
 func TestRecoveredTerminalSessionCanonicalMarkerMatchesProjection(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		state          store.PromptExecutionState

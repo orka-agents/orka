@@ -47,6 +47,7 @@ func changeRetainedBootSnapshot(t *testing.T, secret *corev1.Secret, change func
 }
 
 func TestAgentRuntimeRecoveryRetainedBootSecretRejectsLostAuthority(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(*testing.T, *corev1.Secret)
@@ -104,6 +105,7 @@ func TestAgentRuntimeRecoveryRetainedBootSecretRejectsLostAuthority(t *testing.T
 }
 
 func TestAgentRuntimeRecoveryRetainedDeletingBootClientRemainsDrainOnly(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)

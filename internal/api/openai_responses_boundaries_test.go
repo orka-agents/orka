@@ -19,6 +19,7 @@ import (
 )
 
 func TestResponsesProductionSentinelMessageBoundaries(t *testing.T) {
+	t.Parallel()
 	layouts := []struct{ input, want []string }{
 		{[]string{" " + goalStateSentinel + "\nfirst", " second"}, []string{"first", " second"}},
 		{[]string{goalStateSentinel[:10], goalStateSentinel[10:] + "\nfirst", " second"}, []string{"first", " second"}},
@@ -84,6 +85,7 @@ func TestResponsesProductionSentinelMessageBoundaries(t *testing.T) {
 }
 
 func TestResponsesProductionEmptyMessageStatus(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"", "completed", "incomplete", "in_progress", "unknown"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", status, stream), func(t *testing.T) {
@@ -127,6 +129,7 @@ func TestResponsesProductionEmptyMessageStatus(t *testing.T) {
 }
 
 func TestResponsesProductionChatFallbackOutcome(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"length", "tool_calls", "empty"} {
 		t.Run(reason, func(t *testing.T) {
 			handler := func(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +183,7 @@ func TestResponsesProductionChatFallbackOutcome(t *testing.T) {
 }
 
 func TestResponsesProductionAddedFunctionReadiness(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"", "in_progress", "completed"} {
 		for _, ending := range []string{"error", "unfinished", "terminal", "done", "prefix", "repeat-prefix", "snapshot-extension"} {
 			if status == "completed" && (ending == "prefix" || ending == "repeat-prefix" || ending == "snapshot-extension") {
@@ -245,6 +249,7 @@ func TestResponsesProductionAddedFunctionReadiness(t *testing.T) {
 }
 
 func TestResponsesProductionIndexlessMessageDone(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"done-only", "matching", "changed-id", "changed-id-no-terminal", "added-then-indexed"} {
 		t.Run(mode, func(t *testing.T) {
 			server, token := setupProductionResponses(t, func(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +292,7 @@ func TestResponsesProductionIndexlessMessageDone(t *testing.T) {
 }
 
 func TestResponsesProductionCompletedTextBoundary(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"no-output", "empty-item", "space", "newline"} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%t", kind, stream), func(t *testing.T) {
@@ -333,6 +339,7 @@ func TestResponsesProductionCompletedTextBoundary(t *testing.T) {
 }
 
 func TestResponsesSentinelRetainsProviderSnapshot(t *testing.T) {
+	t.Parallel()
 	original := &llm.CompletionResponse{Content: goalStateSentinel + "\nfirst second", StopReason: "length", OutputItems: []llm.AssistantOutputItem{{Content: goalStateSentinel + "\nfirst", Status: "completed"}, {Content: " second", Status: "incomplete"}}}
 	beforeContent := original.Content
 	beforeItems := append([]llm.AssistantOutputItem(nil), original.OutputItems...)

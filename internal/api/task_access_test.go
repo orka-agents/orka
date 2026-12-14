@@ -25,6 +25,7 @@ import (
 )
 
 func TestTaskAccessLoadReadableMapsTaskNotFound(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/read/:id", func(c fiber.Ctx) error {
 		_, err := handlers.taskAccess().loadReadable(c, "testRead", "default", c.Params("id"))
@@ -44,6 +45,7 @@ func TestTaskAccessLoadReadableMapsTaskNotFound(t *testing.T) {
 }
 
 func TestTaskAccessLoadReadableReturnsLoadedTask(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task-a", Namespace: "default"}}
 	handlers, app := setupTestHandlersWithObjects(task)
 	app.Get("/read/:id", func(c fiber.Ctx) error {
@@ -64,6 +66,7 @@ func TestTaskAccessLoadReadableReturnsLoadedTask(t *testing.T) {
 }
 
 func TestTaskAccessContextTokenOnlyLoadSkipsNonContextTokenCallers(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/maybe/:id", func(c fiber.Ctx) error {
 		loaded, err := handlers.taskAccess().loadReadableForContextToken(c, "testRead", "default", c.Params("id"))
@@ -86,6 +89,7 @@ func TestTaskAccessContextTokenOnlyLoadSkipsNonContextTokenCallers(t *testing.T)
 }
 
 func TestTaskAccessPreservesTraceStoreMissingBeforeTaskLoad(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Get("/tasks/:id/trace", handlers.GetTaskTrace)
 
@@ -99,6 +103,7 @@ func TestTaskAccessPreservesTraceStoreMissingBeforeTaskLoad(t *testing.T) {
 }
 
 func TestTaskAccessPreservesForkStoreMissingBeforeBodyAndTaskLoad(t *testing.T) {
+	t.Parallel()
 	handlers, app := setupTestHandlers()
 	app.Post("/tasks/:id/fork", handlers.ForkTask)
 
@@ -119,6 +124,7 @@ func contextScopedTestUser(scopes ...string) *UserInfo {
 }
 
 func TestTaskAccessGatewayTaskRequiresGatewayReadScope(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		scopes     []string
@@ -159,6 +165,7 @@ func TestTaskAccessGatewayTaskRequiresGatewayReadScope(t *testing.T) {
 }
 
 func TestListTasksFiltersGatewayTasksWithoutGatewayReadScope(t *testing.T) {
+	t.Parallel()
 	normal := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "ordinary-task", Namespace: "default"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer, Image: "busybox"},
@@ -196,6 +203,7 @@ func TestListTasksFiltersGatewayTasksWithoutGatewayReadScope(t *testing.T) {
 }
 
 func TestDeleteGatewayTaskRequiresGatewayOperateScope(t *testing.T) {
+	t.Parallel()
 	task := gatewayTaskAccessFixture()
 	objects := append(gatewayTaskIdentityObjects("gateway-uid"), task)
 	handlers, app := setupTestHandlersWithObjects(objects...)
@@ -241,6 +249,7 @@ func gatewayTaskAccessFixture() *corev1alpha1.Task {
 }
 
 func TestTaskAccessRejectsRecreatedGatewayIdentity(t *testing.T) {
+	t.Parallel()
 	task := gatewayTaskAccessFixture()
 	objects := append(gatewayTaskIdentityObjects("replacement-gateway-uid"), task)
 	handlers, app := setupTestHandlersWithObjects(objects...)
@@ -277,6 +286,7 @@ func gatewayTaskIdentityObjects(gatewayUID string) []runtime.Object {
 }
 
 func TestGetTaskChildrenRequiresGatewayRBACForTokenReviewCaller(t *testing.T) {
+	t.Parallel()
 	parent := gatewayTaskAccessFixture()
 	objects := append(gatewayTaskIdentityObjects("gateway-uid"), parent)
 	handlers, app := setupTestHandlersWithObjects(objects...)
@@ -294,6 +304,7 @@ func TestGetTaskChildrenRequiresGatewayRBACForTokenReviewCaller(t *testing.T) {
 }
 
 func TestTaskAccessAllowsCrossNamespaceGatewayChild(t *testing.T) {
+	t.Parallel()
 	child := gatewayTaskAccessFixture().DeepCopy()
 	child.Name = "gateway-child"
 	child.Namespace = "child-ns"
@@ -326,6 +337,7 @@ func TestTaskAccessAllowsCrossNamespaceGatewayChild(t *testing.T) {
 }
 
 func TestCancelGatewayTaskChecksAccessBeforeTheConfirmedUID(t *testing.T) {
+	t.Parallel()
 	task := gatewayTaskAccessFixture()
 	task.UID = "gateway-task-uid"
 	objects := append(gatewayTaskIdentityObjects("gateway-uid"), task)

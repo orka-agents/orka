@@ -18,6 +18,7 @@ import (
 )
 
 func TestAISoulConfigurationErrorClassification(t *testing.T) {
+	t.Parallel()
 	invalidSource := agentcontext.ValidateSource(&corev1alpha1.SoulSource{Inline: "\x00"})
 	for _, tc := range []struct {
 		name      string
@@ -81,6 +82,7 @@ func (s failingAISoulStatusWriter) Patch(context.Context, client.Object, client.
 }
 
 func TestCreateTaskJobRetriesOperationalAISoulErrors(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"ConfigMap read", "role ConfigMap read", "Session read", "status patch"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()
@@ -136,6 +138,7 @@ func TestCreateTaskJobRetriesOperationalAISoulErrors(t *testing.T) {
 }
 
 func TestCreateTaskJobFailsPermanentAISoulConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"invalid soul text", "missing soul source", "missing role source"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := context.Background()

@@ -9,6 +9,7 @@ import (
 )
 
 func TestReleaseLockWithTokenUsageCountsOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	now := time.Now().UTC()

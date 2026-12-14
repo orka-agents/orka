@@ -126,6 +126,7 @@ func newCompatRouterIntegration(t *testing.T) *compatRouterIntegration {
 }
 
 func TestCompatRouterInstallationMisconfiguredRoute(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	authClient := compatRouterTokenClient(t, map[string]string{f.tokens["team-a/editor"]: "system:serviceaccount:team-a:editor"})
 	router, err := NewCompatRouter(authClient, map[string]string{"team-a": f.backends["team-b"]})
@@ -195,6 +196,7 @@ func (f *compatRouterIntegration) request(t *testing.T, namespace, role, path, p
 }
 
 func TestCompatRouterInstallationIsolation(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	t.Run("concurrent namespaces and APIs", func(t *testing.T) {
 		for _, namespace := range []string{"team-a", "team-b"} {
@@ -253,6 +255,7 @@ func TestCompatRouterInstallationIsolation(t *testing.T) {
 }
 
 func TestCompatRouterInstallationRBACAndMissingProvider(t *testing.T) {
+	t.Parallel()
 	f := newCompatRouterIntegration(t)
 	for _, namespace := range []string{"team-a", "team-b"} {
 		for _, path := range []string{"/openai/v1/chat/completions", "/anthropic/v1/messages", "/openai/v1/models", "/anthropic/v1/models"} {

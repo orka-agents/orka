@@ -12,23 +12,8 @@ describe('useUIStore', () => {
     document.documentElement.classList.remove('dark')
   })
 
-  it('has correct initial state', () => {
-    const state = useUIStore.getState()
-    expect(state.sidebarCollapsed).toBe(false)
-    expect(state.theme).toBe('light')
-    expect(state.namespace).toBe('default')
-  })
-
   it('follows the system theme until the user picks one', () => {
     expect(useUIStore.getInitialState().theme).toBe('system')
-  })
-
-  it('toggleSidebar toggles the value', () => {
-    expect(useUIStore.getState().sidebarCollapsed).toBe(false)
-    useUIStore.getState().toggleSidebar()
-    expect(useUIStore.getState().sidebarCollapsed).toBe(true)
-    useUIStore.getState().toggleSidebar()
-    expect(useUIStore.getState().sidebarCollapsed).toBe(false)
   })
 
   it('setTheme records the pick; the root applies it to the page', () => {

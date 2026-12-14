@@ -21,14 +21,17 @@ import (
 )
 
 func TestACPDispatcherNativeRecoveryDeadlineCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, false, "")
 }
 
 func TestACPDispatcherNativeRecoveryUserCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, true, "")
 }
 
 func TestACPDispatcherNativeRecoveryRequestedCancellationKeepsItsMessage(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, true, "cancelled by alice: wrong repository")
 }
 
@@ -137,7 +140,7 @@ func testNativeSessionInterruptionResumesCheckpoint(t *testing.T, userCancellati
 			})
 		})
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	dispatchQueuedTask(ctx, t, fixture.dispatcher, fixture.task)
 	first := fixture.currentTask(t, ctx)
 	require.Equal(t, corev1alpha1.TaskPhaseSucceeded, first.Status.Phase)
@@ -295,7 +298,7 @@ func testNativeSessionInterruptionResumesCheckpoint(t *testing.T, userCancellati
 func cancelNativeTaskAfterPromptRunning(
 	ctx context.Context,
 	fixture *taskScopedCreateConflictFixture,
-	persistence *sealedTestStore,
+	persistence store.PromptAttemptStore,
 	timedOut *corev1alpha1.Task,
 	attemptID string,
 	accepted <-chan struct{},

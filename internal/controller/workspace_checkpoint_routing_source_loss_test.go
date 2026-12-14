@@ -18,6 +18,7 @@ import (
 
 //nolint:gocyclo // Keep the source-loss matrix and full provider-ownership preservation assertions together.
 func TestWorkspaceCheckpointRoutingSourceLoss(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, sourceState, failure                 string
 		cacheOnly, routed, artifact, legacyPending bool
@@ -116,6 +117,7 @@ func TestWorkspaceCheckpointRoutingSourceLoss(t *testing.T) {
 }
 
 func TestWorkspaceCheckpointRoutingFailureCannotOverwriteConcurrentProviderRoute(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	checkpoint := &workspace.ExecutionWorkspaceCheckpoint{ObjectMeta: metav1.ObjectMeta{Namespace: f.workspace.Namespace, Name: "export", UID: "checkpoint-uid"},
 		Spec: workspace.ExecutionWorkspaceCheckpointSpec{WorkspaceRef: workspace.ObjectIdentityReference{Name: f.workspace.Name, UID: f.workspace.UID}}}
@@ -153,6 +155,7 @@ func TestWorkspaceCheckpointRoutingFailureCannotOverwriteConcurrentProviderRoute
 }
 
 func TestWorkspaceCheckpointRoutingAcceptedDiagnosticSurvivesLostPatchResponse(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	checkpoint := &workspace.ExecutionWorkspaceCheckpoint{ObjectMeta: metav1.ObjectMeta{Namespace: f.workspace.Namespace, Name: "export", UID: "checkpoint-uid"},
 		Spec: workspace.ExecutionWorkspaceCheckpointSpec{WorkspaceRef: workspace.ObjectIdentityReference{Name: f.workspace.Name, UID: f.workspace.UID}}}

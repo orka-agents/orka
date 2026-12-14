@@ -1,6 +1,7 @@
 package slices
 
 import (
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +80,81 @@ func TestMapRepositoryAddsInvestigationSlices(t *testing.T) {
 	}
 	if got := filePaths(sliceByTitle(t, slices, "Investigation: No paths").OwnedFiles); got != "cmd/app/main.go" {
 		t.Fatalf("pathless investigation files = %s, want repository entrypoint", got)
+	}
+}
+
+func TestMapRepositoryAnnotatesGoSliceBlastRadiusTags(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/blast\n\ngo 1.22\n")
+	writeFile(t, root, "pkg/leaf/leaf.go", "package leaf\nfunc Leaf() {}\n")
+	writeFile(t, root, "pkg/mid/mid.go", "package mid\nfunc Mid() {}\n")
+	writeFile(t, root, "pkg/hot/hot.go", "package hot\nfunc Hot() {}\n")
+	writeFile(t, root, "pkg/hot/hot_test.go", "package hot\n")
+	for i := 1; i <= 4; i++ {
+		dir := "cmd/midimp" + strconv.Itoa(i)
+		writeFile(t, root, dir+"/a.go", "package main\nimport \"example.com/blast/pkg/mid\"\nfunc main() { mid.Mid() }\n")
+		writeFile(t, root, dir+"/b.go", "package main\nimport \"example.com/blast/pkg/mid\"\nfunc helper() { mid.Mid() }\n")
+	}
+	writeFile(t, root, "cmd/midtestonly/a_test.go", "package midtestonly\nimport \"example.com/blast/pkg/mid\"\nfunc TestMid() { mid.Mid() }\n")
+	for i := 1; i <= 5; i++ {
+		dir := "cmd/hotimp" + strconv.Itoa(i)
+		writeFile(t, root, dir+"/a.go", "package main\nimport \"example.com/blast/pkg/hot\"\nfunc main() { hot.Hot() }\n")
+	}
+
+	reviewSlices, err := MapRepository(root, MapperOptions{RepositoryScan: "blast"})
+	if err != nil {
+		t.Fatalf("MapRepository() error = %v", err)
+	}
+
+	leaf := sliceByTitle(t, reviewSlices, "Go package pkg/leaf")
+	if containsString(leaf.Tags, "high-fan-in") {
+		t.Fatalf("leaf tags = %v, want no high-fan-in", leaf.Tags)
+	}
+	for _, tag := range leaf.Tags {
+		if strings.HasPrefix(tag, "importers:") {
+			t.Fatalf("leaf tags = %v, want no importers tag for zero importers", leaf.Tags)
+		}
+	}
+
+	mid := sliceByTitle(t, reviewSlices, "Go package pkg/mid")
+	if !containsString(mid.Tags, "importers:4") || containsString(mid.Tags, "high-fan-in") {
+		t.Fatalf("mid tags = %v, want importers:4 without high-fan-in (multiple files in one pkg and test-only imports must not inflate count)", mid.Tags)
+	}
+	if !sort.StringsAreSorted(mid.Tags) {
+		t.Fatalf("mid tags not sorted: %v", mid.Tags)
+	}
+
+	hot := sliceByTitle(t, reviewSlices, "Go package pkg/hot")
+	if !containsString(hot.Tags, "importers:5") || !containsString(hot.Tags, "high-fan-in") {
+		t.Fatalf("hot tags = %v, want importers:5 and high-fan-in", hot.Tags)
+	}
+	if !sort.StringsAreSorted(hot.Tags) {
+		t.Fatalf("hot tags not sorted: %v", hot.Tags)
+	}
+
+	subRoot := t.TempDir()
+	writeFile(t, subRoot, "go.mod", "module example.com/subblast\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/go.mod", "module example.com/nested\n\ngo 1.22\n")
+	writeFile(t, subRoot, "pkg/nested/n.go", "package nested\nfunc N() {}\n")
+	writeFile(t, subRoot, "pkg/core/core.go", "package core\nfunc Core() {}\n")
+	for i := 1; i <= 5; i++ {
+		writeFile(t, subRoot, "pkg/svc"+strconv.Itoa(i)+"/svc.go", "package svc\nimport \"example.com/subblast/pkg/core\"\nfunc Run() { core.Core() }\n")
+	}
+	subSlices, err := MapRepository(filepath.Join(subRoot, "pkg"), MapperOptions{RepositoryScan: "subblast"})
+	if err != nil {
+		t.Fatalf("MapRepository(subPath) error = %v", err)
+	}
+	subCore := sliceByTitle(t, subSlices, "Go package core")
+	if !containsString(subCore.Tags, "importers:5") || !containsString(subCore.Tags, "high-fan-in") {
+		t.Fatalf("subPath core tags = %v, want importers:5 and high-fan-in when go.mod lives at checkout root", subCore.Tags)
+	}
+
+	outerRoot := t.TempDir()
+	writeFile(t, outerRoot, "go.mod", "module example.com/unrelated-parent\n\ngo 1.22\n")
+	nestedCheckout := filepath.Join(outerRoot, "checkout")
+	writeFile(t, nestedCheckout, ".git/HEAD", "ref: refs/heads/main\n")
+	if got := findEnclosingGoModule(nestedCheckout); got.path != "" {
+		t.Fatalf("findEnclosingGoModule(root with .git) = %+v, want empty module", got)
 	}
 }
 

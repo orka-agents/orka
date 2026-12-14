@@ -23,6 +23,7 @@ import (
 )
 
 func TestPublishedWriteTurnParksAndItsContinuationStartsFromTheSessionBaseline(t *testing.T) {
+	t.Parallel()
 	const repositoryID = "github.com/orka-agents/orka"
 	prePublicationSHA := strings.Repeat("a", 40)
 	publishedSHA := strings.Repeat("1", 40)
@@ -56,7 +57,7 @@ func TestPublishedWriteTurnParksAndItsContinuationStartsFromTheSessionBaseline(t
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "controller-published-write")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	defer cancelEpoch()

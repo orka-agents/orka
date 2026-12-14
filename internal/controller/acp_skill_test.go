@@ -34,6 +34,7 @@ func acpTestSkillAgent(skills ...corev1alpha1.AgentRuntimeSkill) *corev1alpha1.A
 }
 
 func TestToolboxPolicyValidateAgentSkills(t *testing.T) {
+	t.Parallel()
 	policy := acpTestSkillPolicy()
 	if err := policy.ValidateAgentSkills(acpTestSkillAgent()); err != nil {
 		t.Fatalf("agent without skills: %v", err)
@@ -132,6 +133,7 @@ func TestToolboxPolicyValidateAgentSkills(t *testing.T) {
 }
 
 func TestAgentReconcilerValidateAgentRejectsSkillsUnderPolicy(t *testing.T) {
+	t.Parallel()
 	reconciler := &AgentReconciler{Mode: executionmode.HarnessV2}
 	agent := acpTestSkillAgent(acpTestSkill("code-review"))
 	agent.Spec.Runtime.ContractVersion = nil
@@ -145,6 +147,7 @@ func TestAgentReconcilerValidateAgentRejectsSkillsUnderPolicy(t *testing.T) {
 }
 
 func TestPlanAgentExecutionRejectsSkillCombinations(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "task", UID: types.UID("task-uid"), Generation: 1},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent},
@@ -175,6 +178,7 @@ func TestPlanAgentExecutionRejectsSkillCombinations(t *testing.T) {
 }
 
 func TestPlanACPRuntimeFreezesSkillsIntoTheProfile(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -238,6 +242,7 @@ func TestPlanACPRuntimeFreezesSkillsIntoTheProfile(t *testing.T) {
 }
 
 func TestSkillProfileRoundTripsThroughEveryConversion(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{
 		Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead},
 	}}
@@ -325,6 +330,7 @@ func runtimePoolTestSkills() []harnessv2.RuntimeSkill {
 }
 
 func TestRuntimePoolPodTemplateCopyModeWiresSkills(t *testing.T) {
+	t.Parallel()
 	skills := runtimePoolTestSkills()
 	pool := runtimePoolSkillTestObject(t, skills...)
 	policy := acpTestSkillPolicy()
@@ -393,6 +399,7 @@ func assertSkillRuntimeMount(t *testing.T, template corev1.PodTemplateSpec, inde
 }
 
 func TestRuntimePoolPodTemplateSkillsShareToolboxWiring(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolSkillTestObject(t, runtimePoolTestSkills()...)
 	profile, err := runtimePoolHarnessProfile(pool.Spec.Runtime.Profile)
 	if err != nil {
@@ -428,6 +435,7 @@ func TestRuntimePoolPodTemplateSkillsShareToolboxWiring(t *testing.T) {
 }
 
 func TestRuntimePoolPodTemplateSkillImageVolumeMode(t *testing.T) {
+	t.Parallel()
 	skills := runtimePoolTestSkills()
 	pool := runtimePoolSkillTestObject(t, skills...)
 	policy := acpTestSkillPolicy()
@@ -461,6 +469,7 @@ func TestRuntimePoolPodTemplateSkillImageVolumeMode(t *testing.T) {
 }
 
 func TestRuntimePoolSkillStartupProbeOutlastsSkillCheck(t *testing.T) {
+	t.Parallel()
 	startupBudget := func(template corev1.PodTemplateSpec) time.Duration {
 		probe := template.Spec.Containers[0].StartupProbe
 		return time.Duration(probe.FailureThreshold*probe.PeriodSeconds) * time.Second
@@ -510,6 +519,7 @@ func TestRuntimePoolSkillStartupProbeOutlastsSkillCheck(t *testing.T) {
 }
 
 func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
+	t.Parallel()
 	sessionsLimit := func(template corev1.PodTemplateSpec) int64 {
 		for _, volume := range template.Spec.Volumes {
 			if volume.Name == runtimePoolSessionsVolume {
@@ -562,6 +572,7 @@ func TestRuntimePoolSkillSessionCopiesAreCountedInSessionStorage(t *testing.T) {
 }
 
 func TestRuntimePoolSkillAdmissionFailsClosed(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolSkillTestObject(t, runtimePoolTestSkills()...)
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), nil, pool)
 	cfg, err := r.runtimePoolConfig(pool)
@@ -600,6 +611,7 @@ func TestRuntimePoolSkillAdmissionFailsClosed(t *testing.T) {
 }
 
 func TestRuntimePoolSkillFailureClassification(t *testing.T) {
+	t.Parallel()
 	images := runtimePoolBoundImages(nil, runtimePoolTestSkills())
 	copyFailure := []corev1.Pod{{Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{
 		Name: runtimePoolSkillCopyContainerName(1),
@@ -633,6 +645,7 @@ func TestRuntimePoolSkillFailureClassification(t *testing.T) {
 }
 
 func TestRuntimePoolSkillsFromEnvironment(t *testing.T) {
+	t.Parallel()
 	if skills, err := runtimePoolSkillsFromEnvironment(map[string]string{}); err != nil || skills != nil {
 		t.Fatalf("absent = %#v, %v", skills, err)
 	}
@@ -651,6 +664,7 @@ func TestRuntimePoolSkillsFromEnvironment(t *testing.T) {
 }
 
 func TestAgentRuntimeSkillsSurviveJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	skill := acpTestSkill("code-review")
 	skill.Path = "/skills/bundle/code-review"
 	agent := acpTestSkillAgent(skill)

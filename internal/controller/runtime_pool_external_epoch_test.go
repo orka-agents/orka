@@ -11,6 +11,7 @@ import (
 )
 
 func TestExternalRuntimePoolWaitsForAuthoritativeEpochBeforeMaterialization(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.r.Epochs = &ControllerEpochManager{}
 	for range 3 {
@@ -35,6 +36,7 @@ func TestExternalRuntimePoolWaitsForAuthoritativeEpochBeforeMaterialization(t *t
 }
 
 func TestExternalRuntimePoolClosesAdmissionWhenAuthoritativeEpochAdvances(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.serve(t)
 	seeds := f.seeds

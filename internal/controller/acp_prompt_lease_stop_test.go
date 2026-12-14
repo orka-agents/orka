@@ -22,6 +22,7 @@ import (
 )
 
 func TestRenewPromptLeaseLoopSeparatesStopFromRuntimeCancellation(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name          string
 		stopAt        string

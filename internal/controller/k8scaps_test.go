@@ -21,6 +21,7 @@ import (
 )
 
 func TestJobBuilderK8sCapabilities(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -77,6 +78,7 @@ func TestJobBuilderK8sCapabilities(t *testing.T) {
 }
 
 func TestJobBuilderForwardsCodeExecK8sCapabilitiesToAIWorker(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -118,6 +120,7 @@ func TestJobBuilderForwardsCodeExecK8sCapabilitiesToAIWorker(t *testing.T) {
 }
 
 func TestObservedImageVolumeDigests(t *testing.T) {
+	t.Parallel()
 	status := corev1.ContainerStatus{
 		VolumeMounts: []corev1.VolumeMountStatus{
 			{
@@ -158,6 +161,7 @@ func TestObservedImageVolumeDigests(t *testing.T) {
 }
 
 func TestRuntimePoolResizePolicy(t *testing.T) {
+	t.Parallel()
 	if got := runtimePoolResizePolicy(k8scaps.Capabilities{}); got != nil {
 		t.Fatalf("runtimePoolResizePolicy(disabled) = %#v, want nil", got)
 	}

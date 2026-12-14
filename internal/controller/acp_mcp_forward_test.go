@@ -32,6 +32,7 @@ func forwardingDescriptorTool() *corev1alpha1.Tool {
 }
 
 func TestCustomACPMCPToolDescriptorMarksForwardingTools(t *testing.T) {
+	t.Parallel()
 	descriptor, err := customACPMCPToolDescriptor(forwardingDescriptorTool())
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestCustomACPMCPToolDescriptorMarksForwardingTools(t *testing.T) {
 }
 
 func TestCustomACPMCPToolDescriptorRefusesUnsafeForwardingTools(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		mutate func(*corev1alpha1.Tool)
 		want   string
@@ -71,6 +73,7 @@ func TestCustomACPMCPToolDescriptorRefusesUnsafeForwardingTools(t *testing.T) {
 }
 
 func TestForwardingToolCRDCoversEveryBuiltInToolName(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../config/crd/bases/core.orka.ai_tools.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +104,7 @@ func TestForwardingToolCRDCoversEveryBuiltInToolName(t *testing.T) {
 }
 
 func TestForwardingToolsNeedACredentialInjectingPolicy(t *testing.T) {
+	t.Parallel()
 	tool := forwardingDescriptorTool()
 	for name, spec := range map[string]corev1alpha1.OutboundAccessPolicySpec{
 		"direct":         {Direct: &corev1alpha1.DirectOutboundAccess{}},
@@ -127,6 +131,7 @@ func TestForwardingToolsNeedACredentialInjectingPolicy(t *testing.T) {
 }
 
 func TestForwardingToolsNeedTheBearerOutput(t *testing.T) {
+	t.Parallel()
 	tool := forwardingDescriptorTool()
 	none, raw, bearer := "", "Token ", "Bearer "
 	for name, tc := range map[string]struct {

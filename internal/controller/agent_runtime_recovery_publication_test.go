@@ -65,6 +65,7 @@ func interruptedRuntimeRecoveryEnrollment(t *testing.T, point string) (*runtimeR
 }
 
 func TestAgentRuntimeRecoveryResumesRetentionAfterTakeover(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"pod-retention", "boot-auth"} {
 		t.Run(point, func(t *testing.T) {
 			f, witness := interruptedRuntimeRecoveryEnrollment(t, point)
@@ -96,6 +97,7 @@ func TestAgentRuntimeRecoveryResumesRetentionAfterTakeover(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryDeletesInterruptedEnrollment(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"pod-retention", "boot-auth"} {
 		t.Run(point, func(t *testing.T) {
 			f, witness := interruptedRuntimeRecoveryEnrollment(t, point)
@@ -136,6 +138,7 @@ func TestAgentRuntimeRecoveryDeletesInterruptedEnrollment(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryRetentionCannotRebindWitness(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"auth-version", "auth-uid", "container"} {
 		t.Run(change, func(t *testing.T) {
 			f, witness := interruptedRuntimeRecoveryEnrollment(t, "boot-auth")

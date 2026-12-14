@@ -21,6 +21,7 @@ import (
 const unsupportedACPAgentSkillsMessage = "built-in ACP runtimes do not support Agent.spec.skills; refusing to omit declared skills"
 
 func TestPlanACPRuntimeRejectsDeclaredAgentSkills(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}}
 	for _, runtimeType := range []corev1alpha1.AgentRuntimeType{
 		corev1alpha1.AgentRuntimeCodex,
@@ -52,6 +53,7 @@ func TestPlanACPRuntimeRejectsDeclaredAgentSkills(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRejectsAgentSkillsBeforePoolDemand(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -78,17 +80,18 @@ func TestQueueACPRuntimeTaskRejectsAgentSkillsBeforePoolDemand(t *testing.T) {
 			Skills:  []corev1alpha1.SkillReference{{Name: "required-skill"}},
 		},
 	}
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

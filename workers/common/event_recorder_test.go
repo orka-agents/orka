@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -319,6 +320,52 @@ func TestHTTPEventRecorderSanitizesAndTruncatesPayload(t *testing.T) {
 	truncation, ok := body["truncation"].(map[string]any)
 	if !ok || truncation["contentTextTruncated"] != true {
 		t.Fatalf("truncation = %#v, want contentTextTruncated metadata", body["truncation"])
+	}
+}
+
+func TestHTTPEventRecorderRequestBodyIsPinned(t *testing.T) {
+	bodies := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		bodies <- string(data)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	recorder := NewHTTPEventRecorder(HTTPEventRecorderConfig{
+		ControllerURL: server.URL,
+		Namespace:     "default",
+		TaskName:      "task-1",
+		SessionName:   "session-1",
+		BearerPath:    writeTestSAToken(t, "value"),
+		Timeout:       time.Second,
+		Now:           func() time.Time { return time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC) },
+	})
+
+	recorder.Record(context.Background(), events.ExecutionEventTypeWorkerStarted)
+	minimal := `{"type":"WorkerStarted","severity":"info","taskName":"task-1","sessionName":"session-1"}`
+	if got := <-bodies; got != minimal {
+		t.Fatalf("minimal request body = %s, want %s", got, minimal)
+	}
+
+	recorder.Record(context.Background(), events.ExecutionEventTypeToolCallCompleted,
+		WithEventSeverity("warning"),
+		WithEventTaskName("task-2"),
+		WithEventToolName("file_read"),
+		WithEventToolCallID("call-1"),
+		WithEventSummary("done"),
+		WithEventContent(json.RawMessage(`{"safe":"ok"}`)),
+		WithEventContentText(strings.Repeat("x", events.MaxExecutionEventContentTextChars+10)),
+	)
+	contentText := strings.Repeat("x", events.MaxExecutionEventContentTextChars-1) + "…"
+	full := `{"type":"ToolCallCompleted","severity":"warning","taskName":"task-2","sessionName":"session-1",` +
+		`"toolName":"file_read","toolCallID":"call-1","summary":"done","content":{"safe":"ok"},"contentText":"` +
+		contentText + `","truncation":{"contentTextTruncated":true,"contentTextOriginalChars":32778}}`
+	if got := <-bodies; got != full {
+		t.Fatalf("full request body = %s, want %s",
+			strings.Replace(got, contentText, "<contentText>", 1), strings.Replace(full, contentText, "<contentText>", 1))
 	}
 }
 

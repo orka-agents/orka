@@ -19,6 +19,7 @@ import (
 )
 
 func TestHandleScheduledTask_InvalidCronPreservesChatTurn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "invalid-schedule", Namespace: "default", UID: "scheduled-task-uid"},
@@ -56,6 +57,7 @@ func TestHandleScheduledTask_InvalidCronPreservesChatTurn(t *testing.T) {
 }
 
 func TestSessionManagerAppendMessagesSkipsUnownedSession(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, owner, uid string
 	}{
@@ -100,6 +102,7 @@ func (s sessionOwnershipChangingResultStore) GetResult(ctx context.Context, name
 }
 
 func TestSessionManagerAppendMessagesFencesOwnershipDuringResultRead(t *testing.T) {
+	t.Parallel()
 	manager, ss := setupSessionManager()
 	ctx := t.Context()
 	task := &corev1alpha1.Task{

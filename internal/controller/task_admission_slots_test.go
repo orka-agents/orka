@@ -31,6 +31,7 @@ import (
 )
 
 func TestTaskAdmissionSlotsAdmitEveryContender(t *testing.T) {
+	t.Parallel()
 	for _, scopeKind := range []string{"namespace", "children"} {
 		for _, parallel := range []bool{false, true} {
 			for _, size := range []struct{ contenders, limit int }{{2, 1}, {7, 3}} {
@@ -142,6 +143,7 @@ func runAdmissionContenders(t *testing.T, scopeKind string, parallel bool, conte
 }
 
 func TestTaskAdmissionSlotIsKeptByItsHolderAndFreedOnCompletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	first := limitTestTask("first")
 	second := limitTestTask("second")
@@ -170,6 +172,7 @@ func TestTaskAdmissionSlotIsKeptByItsHolderAndFreedOnCompletion(t *testing.T) {
 }
 
 func TestTaskAdmissionHonorsAConcurrentlyRecordedGrant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	checking := limitTestTask("checking")
 	r := newUnitReconciler(newTestScheme(), checking)
@@ -188,6 +191,7 @@ func TestTaskAdmissionHonorsAConcurrentlyRecordedGrant(t *testing.T) {
 }
 
 func TestReapNamespaceAdmissionLedgers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	ledger := func(namespace string, renewed time.Time, entries ...types.UID) *coordinationv1.Lease {
@@ -255,6 +259,7 @@ func TestReapNamespaceAdmissionLedgers(t *testing.T) {
 }
 
 func TestTaskAdmissionLedgerSizeIsBoundedByTheSlotCap(t *testing.T) {
+	t.Parallel()
 	entries := make([]types.UID, MaxTaskAdmissionSlots)
 	for i := range entries {
 		entries[i] = types.UID(fmt.Sprintf("%08x-0000-4000-8000-%012x", i, i))
@@ -277,6 +282,7 @@ func TestTaskAdmissionLedgerSizeIsBoundedByTheSlotCap(t *testing.T) {
 }
 
 func TestTaskAdmissionClampsALimitAboveTheCap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	holders := make([]corev1alpha1.Task, MaxTaskAdmissionSlots)
 	for i := range holders {
@@ -308,6 +314,7 @@ func writeAdmissionLedger(t *testing.T, c client.Client, ledger types.Namespaced
 }
 
 func TestForgedAdmissionGrantsNeverRaiseCapacity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	parent := limitTestTask("coordinator")
 	running := limitTestTask("running")
@@ -355,6 +362,7 @@ func TestForgedAdmissionGrantsNeverRaiseCapacity(t *testing.T) {
 }
 
 func TestAdmissionLedgersLiveOnlyInTheControllerNamespace(t *testing.T) {
+	t.Parallel()
 	parent := limitTestTask("coordinator")
 	r := newUnitReconciler(newTestScheme(), parent)
 	if scope := r.namespaceAdmissionScope("default", 1); scope.ledger.Namespace != "orka-system" {
@@ -373,6 +381,7 @@ func TestAdmissionLedgersLiveOnlyInTheControllerNamespace(t *testing.T) {
 }
 
 func TestReapChildAdmissionLedgers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	live := limitTestTask("live-parent")
@@ -412,6 +421,7 @@ func TestReapChildAdmissionLedgers(t *testing.T) {
 }
 
 func TestChildAdmissionCountsOnlyThisParentIncarnation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	parent := limitTestTask("coordinator")
 	parent.UID = "coordinator-new"
@@ -455,6 +465,7 @@ func TestChildAdmissionCountsOnlyThisParentIncarnation(t *testing.T) {
 }
 
 func TestAdmissionNeverGrantsATaskItsScopeDoesNotList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	parent := limitTestTask("coordinator")
 	parent.UID = "coordinator-new"
@@ -522,6 +533,7 @@ func TestAdmissionNeverGrantsATaskItsScopeDoesNotList(t *testing.T) {
 }
 
 func TestLoweredLimitElectsOneRetryingHolderAtATime(t *testing.T) {
+	t.Parallel()
 	for _, scopeKind := range []string{taskAdmissionLedgerKindNamespace, taskAdmissionLedgerKindChildren} {
 		t.Run(scopeKind, func(t *testing.T) {
 			ctx := context.Background()
@@ -596,6 +608,7 @@ func TestLoweredLimitElectsOneRetryingHolderAtATime(t *testing.T) {
 }
 
 func TestLoweredLimitRetryingHolderWaitsForRunningHolders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	running := func(name string) *corev1alpha1.Task {
 		task := limitTestTask(name)
@@ -642,6 +655,7 @@ func TestLoweredLimitRetryingHolderWaitsForRunningHolders(t *testing.T) {
 }
 
 func TestAdmissionCountsTasksRunningWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ownedJob := func(owner *corev1alpha1.Task, mutate func(*batchv1.Job)) *batchv1.Job {
 		isController := true
@@ -711,6 +725,7 @@ func TestAdmissionCountsTasksRunningWithoutAGrant(t *testing.T) {
 }
 
 func TestAdmissionCountsATaskThatStartsBetweenTheReadAndTheWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	racer, waiting := limitTestTask("racer"), limitTestTask("waiting")
 	r := newUnitReconciler(newTestScheme(), racer, waiting)

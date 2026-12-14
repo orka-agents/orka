@@ -11,6 +11,7 @@ import (
 )
 
 func TestStaticChartArtifactLimitIsDecimalInteger(t *testing.T) {
+	t.Parallel()
 	valuesPath := filepath.Join(t.TempDir(), "values.yaml")
 	values := []byte("controller:\n  acpArtifact:\n    maxBytes: 1073741824\n")
 	if err := os.WriteFile(valuesPath, values, 0o600); err != nil {

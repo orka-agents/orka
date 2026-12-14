@@ -44,6 +44,7 @@ func setupTestHandlersWithArtifactStore(objs ...runtime.Object) (*Handlers, *fib
 }
 
 func TestUploadArtifact(t *testing.T) {
+	t.Parallel()
 	h, app, ss := setupTestInternalHandlers()
 	app.Post("/internal/v1/artifacts/:namespace/:taskName/:filename", h.UploadArtifact)
 
@@ -81,6 +82,7 @@ func TestUploadArtifact(t *testing.T) {
 }
 
 func TestUploadArtifactTooLarge(t *testing.T) {
+	t.Parallel()
 	h, _, _ := setupTestInternalHandlers()
 	app := fiber.New(fiber.Config{BodyLimit: 20 << 20})
 	app.Use(func(c fiber.Ctx) error {
@@ -101,6 +103,7 @@ func TestUploadArtifactTooLarge(t *testing.T) {
 }
 
 func TestUploadArtifactEmptyBody(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestInternalHandlers()
 	app.Post("/internal/v1/artifacts/:namespace/:taskName/:filename", h.UploadArtifact)
 
@@ -115,6 +118,7 @@ func TestUploadArtifactEmptyBody(t *testing.T) {
 }
 
 func TestUploadArtifactMissingParams(t *testing.T) {
+	t.Parallel()
 	h, _, _ := setupTestInternalHandlers()
 
 	tests := []struct {
@@ -148,6 +152,7 @@ func TestUploadArtifactMissingParams(t *testing.T) {
 }
 
 func TestUploadArtifactStoreNotEnabled(t *testing.T) {
+	t.Parallel()
 	baseHandlers, app, ss := setupTestInternalHandlers()
 	h := NewInternalHandlers(ss, ss, ss, ss, nil, InternalHandlersConfig{
 		Client: baseHandlers.k8sClient, APIReader: baseHandlers.apiReader,
@@ -166,6 +171,7 @@ func TestUploadArtifactStoreNotEnabled(t *testing.T) {
 }
 
 func TestListTaskArtifacts(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
 	}
@@ -196,6 +202,7 @@ func TestListTaskArtifacts(t *testing.T) {
 }
 
 func TestListTaskArtifactsKeepsCreatedAtFormat(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
 	}
@@ -228,6 +235,7 @@ func TestListTaskArtifactsKeepsCreatedAtFormat(t *testing.T) {
 }
 
 func TestListTaskArtifactsEmpty(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "empty-task", Namespace: "default"},
 	}
@@ -247,6 +255,7 @@ func TestListTaskArtifactsEmpty(t *testing.T) {
 }
 
 func TestListTaskArtifactsTaskNotFound(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestHandlersWithArtifactStore()
 	app.Get("/api/v1/tasks/:id/artifacts", h.ListTaskArtifacts)
 
@@ -257,6 +266,7 @@ func TestListTaskArtifactsTaskNotFound(t *testing.T) {
 }
 
 func TestDownloadTaskArtifact(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
 	}
@@ -280,6 +290,7 @@ func TestDownloadTaskArtifact(t *testing.T) {
 }
 
 func TestDownloadTaskArtifactNotFound(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
 	}
@@ -293,6 +304,7 @@ func TestDownloadTaskArtifactNotFound(t *testing.T) {
 }
 
 func TestDownloadTaskArtifactTaskNotFound(t *testing.T) {
+	t.Parallel()
 	h, app, _ := setupTestHandlersWithArtifactStore()
 	app.Get("/api/v1/tasks/:id/artifacts/:filename", h.DownloadTaskArtifact)
 
@@ -303,6 +315,7 @@ func TestDownloadTaskArtifactTaskNotFound(t *testing.T) {
 }
 
 func TestDownloadTaskArtifactStoreNotConfigured(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "my-task", Namespace: "default"},
 	}

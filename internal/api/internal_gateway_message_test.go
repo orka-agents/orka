@@ -118,6 +118,7 @@ func (f *gatewayMessageAPIFixture) request(t *testing.T, body []byte) (int, map[
 }
 
 func TestInternalGatewayMessageAuthenticWorkerReceipt(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	status, receipt := f.request(t, []byte(`{"content":"working","requestID":"step-1"}`))
 	require.Equal(t, 202, status)
@@ -144,6 +145,7 @@ func TestInternalGatewayMessageAuthenticWorkerReceipt(t *testing.T) {
 }
 
 func TestInternalGatewayMessageUnsupportedCapabilityIsDistinct(t *testing.T) {
+	t.Parallel()
 	for _, observed := range []string{"missing capabilities", "absent flag", "false flag"} {
 		t.Run(observed, func(t *testing.T) {
 			f := newGatewayMessageAPIFixture(t)
@@ -169,6 +171,7 @@ func TestInternalGatewayMessageUnsupportedCapabilityIsDistinct(t *testing.T) {
 }
 
 func TestInternalGatewayMessageRejectsUntrustedWorker(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*testing.T, *gatewayMessageAPIFixture)
@@ -231,6 +234,7 @@ func TestInternalGatewayMessageRejectsUntrustedWorker(t *testing.T) {
 }
 
 func TestInternalGatewayMessageStrictBoundedRequest(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, body string
 		status     int
@@ -259,6 +263,7 @@ func TestInternalGatewayMessageStrictBoundedRequest(t *testing.T) {
 }
 
 func TestInternalGatewayMessageMasksErrorsWithoutCapabilitySentinel(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		err    error
@@ -288,6 +293,7 @@ func TestInternalGatewayMessageMasksErrorsWithoutCapabilitySentinel(t *testing.T
 }
 
 func TestInternalGatewayMessageStreamReadIsBounded(t *testing.T) {
+	t.Parallel()
 	app := fiber.New()
 	app.Post("/message", func(c fiber.Ctx) error {
 		reader := &gatewayMessageCountingReader{Reader: strings.NewReader(strings.Repeat("x", 2*maxGatewayMessageRequestBytes))}
@@ -315,6 +321,7 @@ func (r *gatewayMessageCountingReader) Read(p []byte) (int, error) {
 }
 
 func TestInternalGatewayMessageChecksRevocationInsideWriter(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	seed, err := f.service.EnqueueTaskMessage(t.Context(), f.task.Namespace, f.task.Name, string(f.task.UID), "step", "working")
 	require.NoError(t, err)
@@ -353,6 +360,7 @@ func withdrawGatewayMessageCapability(t *testing.T, f *gatewayMessageAPIFixture)
 }
 
 func TestInternalGatewayMessageReceiptAfterCapabilityWithdrawal(t *testing.T) {
+	t.Parallel()
 	f := newGatewayMessageAPIFixture(t)
 	status, receipt := f.request(t, []byte(`{"content":"working","requestID":"step"}`))
 	require.Equal(t, 202, status)

@@ -131,7 +131,7 @@ func requireSameOutcome(t testingT, want, got writeOutcome) {
 
 func runWriteCatalog[P writeCaseProvider](t *testing.T, newProvider func(t *testing.T) P, cases []writeCase[P], settings suiteOptions) {
 	for _, c := range cases {
-		t.Run(c.method, func(t *testing.T) {
+		settings.run(t, c.method, func(t *testing.T) {
 			t.Run("refusals", func(t *testing.T) { runWriteRefusals(t, newProvider(t), c) })
 			t.Run("receipts", func(t *testing.T) { runWriteReceipts(t, newProvider(t), c, settings) })
 			t.Run("aborted", func(t *testing.T) { runWriteAborted(t, newProvider(t), c) })
@@ -141,10 +141,10 @@ func runWriteCatalog[P writeCaseProvider](t *testing.T, newProvider func(t *test
 }
 
 func runMissingEnvelopes[P writeCaseProvider](
-	t *testing.T, newProvider func(t *testing.T) P, wrap func(P) P, cases []writeCase[P],
+	t *testing.T, newProvider func(t *testing.T) P, wrap func(P) P, cases []writeCase[P], settings suiteOptions,
 ) {
 	for _, c := range cases {
-		t.Run(c.method, func(t *testing.T) {
+		settings.run(t, c.method, func(t *testing.T) {
 			raw := newProvider(t)
 			wrapped := wrap(raw)
 			_, baseline := prepareWriteCase(t, wrapped, c)

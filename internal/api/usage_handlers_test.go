@@ -73,6 +73,7 @@ func usageReportHasNumber(t *testing.T, body string, want int64) bool {
 }
 
 func TestUsageAPIReportAndDetailUseSameCohort(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", 1200)
 	seedUsageAPIWork(t, f.store, "other", 9999)
@@ -108,6 +109,7 @@ func TestUsageAPIReportAndDetailUseSameCohort(t *testing.T) {
 }
 
 func TestUsageAPIRejectsDatesOutsideStoredTimestampRange(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -132,6 +134,7 @@ func TestUsageAPIRejectsDatesOutsideStoredTimestampRange(t *testing.T) {
 }
 
 func TestUsageAPIPaginatesSummariesAndOtherDetails(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-time.Minute)
@@ -175,6 +178,7 @@ func TestUsageAPIPaginatesSummariesAndOtherDetails(t *testing.T) {
 }
 
 func TestUsageAPIRejectsOversizedReportsAndLoadsRequestedWork(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-time.Minute)
@@ -210,6 +214,7 @@ func TestUsageAPIRejectsOversizedReportsAndLoadsRequestedWork(t *testing.T) {
 }
 
 func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	work := seedUsageAPIWork(t, f.store, "default", store.MaxUsageTokenCount)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -235,6 +240,7 @@ func TestUsageAPIRejectsOutOfRangeTotals(t *testing.T) {
 }
 
 func TestUsageAPICombinedTeamsRequireEveryNamespaceGrant(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	f.server.handlers.watchNamespace = ""
 	f.server.handlers.enforceNamespaceIsolation = false
@@ -264,6 +270,7 @@ func TestUsageAPICombinedTeamsRequireEveryNamespaceGrant(t *testing.T) {
 }
 
 func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	oldWork := seedUsageAPIWork(t, f.store, "default", 7654)
 	f.allowRoute(t, "GET /api/v1/usage")
@@ -321,6 +328,7 @@ func TestUsageAPIHidesHistoryAfterNamespaceRecreation(t *testing.T) {
 }
 
 func TestUsageAPIFailsClosedWithoutStableNamespaceIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []string{"missing namespace", "missing UID", "recreated during report"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -359,6 +367,7 @@ func TestUsageAPIFailsClosedWithoutStableNamespaceIdentity(t *testing.T) {
 }
 
 func TestUsageAPIGatewayAccessSurvivesTaskCleanup(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	seedUsageAPIWork(t, f.store, "default", 100)
 	require.NoError(t, f.kube.Create(t.Context(), &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "private", Namespace: "default", UID: "gateway-uid"}}))
@@ -379,6 +388,7 @@ func TestUsageAPIGatewayAccessSurvivesTaskCleanup(t *testing.T) {
 }
 
 func TestUsageAPIHidesEveryWorkSharingAnInaccessiblePRTask(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	first := seedUsageAPIWork(t, f.store, "default", 100)
 	at := time.Now().UTC().Add(-30 * time.Minute)
@@ -433,6 +443,7 @@ func TestUsageAPIHidesEveryWorkSharingAnInaccessiblePRTask(t *testing.T) {
 }
 
 func TestUsageAPIContextTokensRequireReadScopesAndTeamContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		scopes      []string
@@ -465,6 +476,7 @@ func TestUsageAPIContextTokensRequireReadScopesAndTeamContext(t *testing.T) {
 }
 
 func TestUsageWorkerRecordsUseAuthenticatedTaskIdentity(t *testing.T) {
+	t.Parallel()
 	backend := newInternalExecutionEventStore(t)
 	task, job, pod := testInternalExecutionEventOwnedWorkerObjects("owned-task")
 	task.Spec.Type = corev1alpha1.TaskTypeAI
@@ -499,6 +511,7 @@ func TestUsageWorkerRecordsUseAuthenticatedTaskIdentity(t *testing.T) {
 }
 
 func TestUsageWorkerRejectsCacheBreakdownsExceedingInput(t *testing.T) {
+	t.Parallel()
 	for _, counts := range [][3]int64{{0, 100, 0}, {0, 0, 100}, {100, 60, 50}} {
 		t.Run(fmt.Sprint(counts), func(t *testing.T) {
 			backend := newInternalExecutionEventStore(t)
@@ -524,6 +537,7 @@ func TestUsageWorkerRejectsCacheBreakdownsExceedingInput(t *testing.T) {
 }
 
 func TestUsageWorkerAuthorityRejectsUntrustedExecution(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		kind corev1alpha1.TaskType
@@ -553,6 +567,7 @@ func TestUsageWorkerAuthorityRejectsUntrustedExecution(t *testing.T) {
 }
 
 func TestUsageWorkerReservedContentKeysMatchAnySpelling(t *testing.T) {
+	t.Parallel()
 	harness := map[string]any{"taskUID": "other-task-uid", "taskAttempt": 1, "promptID": "prompt-1", "sequence": 1}
 	harnessContent := func(key string) map[string]any {
 		return map[string]any{key: harness, "inputTokens": 100, "outputTokens": 20, "usageReported": true, "usageComplete": true}
@@ -615,6 +630,7 @@ func TestUsageWorkerReservedContentKeysMatchAnySpelling(t *testing.T) {
 }
 
 func TestUsageDetachedStreamingContextRetainsRecorder(t *testing.T) {
+	t.Parallel()
 	backend := newInternalExecutionEventStore(t)
 	kube := testInternalExecutionEventClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "namespace-uid"}})
 	reader := interceptor.NewClient(kube.(client.WithWatch), interceptor.Funcs{

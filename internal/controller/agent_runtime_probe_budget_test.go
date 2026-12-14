@@ -22,6 +22,7 @@ func probeBudgetPrevious() (*corev1alpha1.AgentRuntimeObservedCapabilities, harn
 }
 
 func TestAgentRuntimeV2ProbeBudgets(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		deep    bool
@@ -83,6 +84,7 @@ func TestAgentRuntimeV2ProbeBudgets(t *testing.T) {
 }
 
 func TestAgentRuntimeV2ProbeUpgradeHonorsCallerDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		previous, fence := probeBudgetPrevious()
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
@@ -111,6 +113,7 @@ func TestAgentRuntimeV2ProbeUpgradeHonorsCallerDeadline(t *testing.T) {
 }
 
 func TestAgentRuntimeV2FailedShallowProbeNeverUpgrades(t *testing.T) {
+	t.Parallel()
 	previous, fence := probeBudgetPrevious()
 	fence.SupervisorBootID = "new-boot"
 	calls := 0

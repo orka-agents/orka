@@ -103,6 +103,7 @@ func applicationRows(t *testing.T, db *sql.DB) map[string][]string {
 }
 
 func TestDatasetAdoptsPinnedPopulatedSchemaWithoutDataLoss(t *testing.T) {
+	t.Parallel()
 	path := loadPriorSchemaFixture(t)
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -160,6 +161,7 @@ func TestDatasetAdoptsPinnedPopulatedSchemaWithoutDataLoss(t *testing.T) {
 }
 
 func TestDatasetFreshAndInterruptedBootstrap(t *testing.T) {
+	t.Parallel()
 	for _, existingFile := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absent", true: "zero-byte"}[existingFile], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "store.db")
@@ -209,6 +211,7 @@ func requireCheckpointedDataset(t *testing.T, path, id string, complete bool) {
 }
 
 func TestDatasetMetadataSynchronizedBeforeStartupReturns(t *testing.T) {
+	t.Parallel()
 	for _, adopted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "fresh", true: "adopted"}[adopted], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "store.db")
@@ -233,6 +236,7 @@ func TestDatasetMetadataSynchronizedBeforeStartupReturns(t *testing.T) {
 }
 
 func TestDatasetCompletionCheckpointBusyFailsClosedAndRetries(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	info, err := s.DatasetInfo()
 	require.NoError(t, err)
@@ -257,6 +261,7 @@ func TestDatasetCompletionCheckpointBusyFailsClosedAndRetries(t *testing.T) {
 }
 
 func TestDatasetUnbootstrappedDataRequiresExistingKey(t *testing.T) {
+	t.Parallel()
 	for name, statement := range map[string]string{
 		"application":         `INSERT INTO results(namespace,task_name,data) VALUES('ns','task',X'01')`,
 		"control":             `INSERT INTO task_job_revocations(namespace,task_uid,job_uid) VALUES('ns','task','job')`,
@@ -275,6 +280,7 @@ func TestDatasetUnbootstrappedDataRequiresExistingKey(t *testing.T) {
 }
 
 func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
+	t.Parallel()
 	for name, statement := range map[string]string{
 		"newer":                         fmt.Sprintf(`PRAGMA user_version=%d`, SchemaVersion+1),
 		"version 1":                     `PRAGMA user_version=1`,
@@ -334,6 +340,7 @@ func TestDatasetRejectsInvalidMetadataAndVersionsIntact(t *testing.T) {
 }
 
 func TestDatasetRejectsCorruptFileWithoutReplacement(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "corrupt.db")
 	data := []byte("this is not a SQLite database")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
@@ -346,6 +353,7 @@ func TestDatasetRejectsCorruptFileWithoutReplacement(t *testing.T) {
 }
 
 func TestDatasetFreshnessUsesTableTypeNotSQLFormatting(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	replaceSchemaObject(t, s.db, "results", "CREATE TABLE results (", "create\n table \"results\"(")
 	require.NoError(t, s.SaveResult(t.Context(), "ns", "task", []byte("retained")))
@@ -355,6 +363,7 @@ func TestDatasetFreshnessUsesTableTypeNotSQLFormatting(t *testing.T) {
 }
 
 func TestDatasetAdoptedEmptyLayoutStillRequiresExistingKey(t *testing.T) {
+	t.Parallel()
 	path := loadPriorSchemaFixture(t)
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)

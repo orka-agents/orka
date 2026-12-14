@@ -20,6 +20,7 @@ import (
 const targetReadCredentialName = "target-read"
 
 func TestReclaimStandaloneTaskBranchClaimAdvancesThenDeletes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-old", "prompt-old")
@@ -65,6 +66,7 @@ func TestReclaimStandaloneTaskBranchClaimAdvancesThenDeletes(t *testing.T) {
 }
 
 func TestReclaimStandaloneTaskBranchClaimAcceptsLegacyDigest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-legacy", "prompt-legacy")
@@ -103,6 +105,7 @@ func TestReclaimStandaloneTaskBranchClaimAcceptsLegacyDigest(t *testing.T) {
 }
 
 func TestEnsureBranchClaimAcceptsLegacyDigestOnlyForPersistedPublication(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-legacy-admission", "prompt-legacy-admission")
@@ -141,6 +144,7 @@ func TestEnsureBranchClaimAcceptsLegacyDigestOnlyForPersistedPublication(t *test
 }
 
 func TestReclaimStandaloneTaskBranchClaimWaitsForEffectsAndPreservesSessions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-effects", "prompt-effects")
@@ -213,6 +217,7 @@ func TestReclaimStandaloneTaskBranchClaimWaitsForEffectsAndPreservesSessions(t *
 }
 
 func TestReclaimStandaloneTaskBranchClaimPreservesOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-unknown", "prompt-unknown")
@@ -228,6 +233,7 @@ func TestReclaimStandaloneTaskBranchClaimPreservesOutcomeUnknown(t *testing.T) {
 }
 
 func TestUnpublishedBranchClaimCleanupReclaimsOnlyCreationWonByCaller(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	dispatcher := &ACPDispatcher{Store: controlStore}
@@ -289,6 +295,7 @@ func TestUnpublishedBranchClaimCleanupReclaimsOnlyCreationWonByCaller(t *testing
 }
 
 func TestPersistedPublicationRecoveryFinishesAfterStandaloneClaimReclaimed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-recovery", "prompt-recovery")
@@ -323,6 +330,7 @@ func TestPersistedPublicationRecoveryFinishesAfterStandaloneClaimReclaimed(t *te
 }
 
 func TestLoadPersistedPublicationRecoveryUsesContinuationTargetSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-continuation-recovery", "prompt-continuation-recovery")
@@ -387,6 +395,7 @@ func TestLoadPersistedPublicationRecoveryUsesContinuationTargetSource(t *testing
 }
 
 func TestLoadPersistedPublicationRecoveryUsesTargetReadForSameRepositoryContinuation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-same-repo-continuation", "prompt-same-repo-continuation")
@@ -441,6 +450,7 @@ func TestLoadPersistedPublicationRecoveryUsesTargetReadForSameRepositoryContinua
 }
 
 func TestLoadPersistedPublicationRecoveryRejectsMissingOutcomeUnknownClaim(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	controlStore, fence := newBranchClaimReclamationStore(t)
 	task := branchClaimReclamationTask("task-missing-unknown", "prompt-missing-unknown")
@@ -462,14 +472,14 @@ func TestLoadPersistedPublicationRecoveryRejectsMissingOutcomeUnknownClaim(t *te
 	}
 }
 
-func newBranchClaimReclamationStore(t *testing.T) (*sqlite.Store, store.ControllerEpochFence) {
+func newBranchClaimReclamationStore(t *testing.T) (*controlTestStore, store.ControllerEpochFence) {
 	t.Helper()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epoch, err := controlStore.CompareAndSwapControllerEpoch(context.Background(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-test",
 		RequestDigest: testControlDigestForDispatcher("branch-reclaim-epoch"), UpdatedAt: time.Now().UTC(),
@@ -491,7 +501,7 @@ func branchClaimReclamationTask(uid, promptID string) *corev1alpha1.Task {
 
 func createTerminalBranchClaimReclamationAttempt(
 	t *testing.T,
-	controlStore *sqlite.Store,
+	controlStore acpPromptAttemptTestStore,
 	fence store.ControllerEpochFence,
 	task *corev1alpha1.Task,
 	terminalDelivery store.PromptDeliveryState,
@@ -504,6 +514,7 @@ func createTerminalBranchClaimReclamationAttempt(
 	if err != nil {
 		t.Fatal(err)
 	}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(context.Background(), boundPromptAttemptForTest(&store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: task.Status.Execution.RequestDigest,
 	}), fence)
@@ -517,6 +528,13 @@ func createTerminalBranchClaimReclamationAttempt(
 		path = append(path, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, terminalDelivery)
 	case store.PromptDeliveryConflict:
 		path = append(path, store.PromptDeliveryPreparing, terminalDelivery)
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, store.PromptDeliveryPreparing,
+		store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked,
+		store.PromptDeliveryPublicationOutcomeUnknown:
+		fallthrough
 	default:
 		t.Fatalf("unsupported terminal delivery fixture %s", terminalDelivery)
 	}

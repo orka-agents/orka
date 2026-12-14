@@ -49,6 +49,7 @@ func (f *externalRuntimePoolFixture) attachWithGenerationLag(t *testing.T, mutat
 }
 
 func TestAttachmentOnlyGenerationChangeKeepsTheRuntimeServing(t *testing.T) {
+	t.Parallel()
 	f := servedExternalPool(t)
 	before := runtimePoolTestGetPool(t, f.r, f.pool).Status.ActiveInstance.DeepCopy()
 	probes, seeds := f.supervisor.probeCalls, f.seeds
@@ -82,6 +83,7 @@ func TestAttachmentOnlyGenerationChangeKeepsTheRuntimeServing(t *testing.T) {
 }
 
 func TestNonAttachmentGenerationChangesStillCloseTheRuntime(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*workspacev1alpha1.ExecutionWorkspace)
@@ -138,6 +140,7 @@ func TestNonAttachmentGenerationChangesStillCloseTheRuntime(t *testing.T) {
 }
 
 func TestAttachmentOnlyLagRequiresTheAdmittedBoot(t *testing.T) {
+	t.Parallel()
 	f := servedExternalPool(t)
 	f.attachWithGenerationLag(t, nil)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -156,6 +159,7 @@ func TestAttachmentOnlyLagRequiresTheAdmittedBoot(t *testing.T) {
 }
 
 func TestAttachmentOnlyLagDispatchBoundary(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now().Time
 	makeWorkspace := func() (*workspacev1alpha1.ExecutionWorkspace, *corev1alpha1.RuntimePool) {
 		f := servedExternalPool(t)

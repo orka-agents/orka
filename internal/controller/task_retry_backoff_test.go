@@ -21,6 +21,7 @@ import (
 )
 
 func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	task.Status.Phase = corev1alpha1.TaskPhaseRunning
 	task.Status.JobName, task.Status.JobUID = "failed-job", "failed-job-uid"
@@ -83,6 +84,7 @@ func TestRetryTaskBackoffSurvivesReconcileEventsAndRestart(t *testing.T) {
 }
 
 func TestRetryTaskBackoffUsesLatestTaskBeforeJobCreation(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	r := newUnitReconciler(newTestScheme(), task)
 	r.APIReader = r.Client
@@ -102,6 +104,7 @@ func TestRetryTaskBackoffUsesLatestTaskBeforeJobCreation(t *testing.T) {
 }
 
 func TestRetryTaskBackoffPreservesCancellationAndDeletion(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"cancelled", "cancellation outcome", "deleted"} {
 		t.Run(terminal, func(t *testing.T) {
 			task := retryPendingTaskFixture(time.Now().UTC())
@@ -139,6 +142,7 @@ func TestRetryTaskBackoffPreservesCancellationAndDeletion(t *testing.T) {
 }
 
 func TestRetryTaskBackoffDoesNotDelayInitialJob(t *testing.T) {
+	t.Parallel()
 	task := retryPendingTaskFixture(time.Now().UTC())
 	task.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhasePending}
 	r := newUnitReconciler(newTestScheme(), task,
@@ -153,6 +157,7 @@ func TestRetryTaskBackoffDoesNotDelayInitialJob(t *testing.T) {
 }
 
 func TestRetryTaskBackoffDeadlineBoundary(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, time.September, 19, 3, 47, 56, 0, time.UTC)
 	r := &TaskReconciler{}
 	task := retryPendingTaskFixture(at)
@@ -168,6 +173,7 @@ func TestRetryTaskBackoffDeadlineBoundary(t *testing.T) {
 }
 
 func TestRetryTaskBackoffSurvivesTimestampSerialization(t *testing.T) {
+	t.Parallel()
 	r := &TaskReconciler{}
 	for _, offset := range []time.Duration{0, 817197 * time.Microsecond, time.Second - time.Nanosecond} {
 		for _, delay := range []time.Duration{0, time.Nanosecond, 100 * time.Millisecond, 30 * time.Second} {

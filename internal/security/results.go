@@ -246,6 +246,9 @@ func ParseThreatModelResult(data []byte, expected AgentResultBinding) (string, e
 	if content == "" {
 		return "", fmt.Errorf("threatModel is required")
 	}
+	if isPlaceholderThreatModel(content) {
+		return "", fmt.Errorf("threatModel is a prompt placeholder")
+	}
 	if !strings.HasPrefix(content, "#") {
 		return "", fmt.Errorf("threatModel must be markdown beginning with a heading")
 	}
@@ -263,7 +266,12 @@ func ParseThreatModelResult(data []byte, expected AgentResultBinding) (string, e
 }
 
 func SanitizeThreatModel(content string) string {
-	return redact.SensitiveText(stripUnsafeTextRunes(content))
+	notes := ThreatModelOperationalNotes(content)
+	cleaned := redact.SensitiveText(stripUnsafeTextRunes(stripThreatModelOperationalNotes(content)))
+	if len(notes) == 0 {
+		return cleaned
+	}
+	return RenderThreatModelOperationalNotes(cleaned, notes)
 }
 
 func securityResultLooksLikeToolTranscript(content string) bool {
@@ -432,6 +440,48 @@ func truncateUTF8(value string, limit int) string {
 	return value
 }
 
+func isPlaceholderResultText(value string) bool {
+	trimmed := strings.TrimSpace(stripUnsafeTextRunes(value))
+	return trimmed == truncationSuffix || trimmed == "…"
+}
+
+func isPlaceholderThreatModel(content string) bool {
+	if isPlaceholderResultText(content) {
+		return true
+	}
+	lines := strings.Split(content, "\n")
+	nonEmpty := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	if len(nonEmpty) == 2 && strings.EqualFold(nonEmpty[0], "# Threat Model") && isPlaceholderResultText(nonEmpty[1]) {
+		return true
+	}
+	return false
+}
+
+func ReviewResultIsInconclusive(artifact FindingsV2Artifact) bool {
+	if len(artifact.Findings) > 0 {
+		return false
+	}
+	for _, file := range artifact.Scan.ReviewedFiles {
+		if trimmed := strings.TrimSpace(file); trimmed != "" && !isPlaceholderResultText(trimmed) {
+			return false
+		}
+	}
+	for _, question := range artifact.Scan.ResolvedQuestions {
+		q := strings.TrimSpace(question.Question)
+		r := strings.TrimSpace(question.Resolution)
+		if q != "" && !isPlaceholderResultText(q) && r != "" && !isPlaceholderResultText(r) {
+			return false
+		}
+	}
+	summary := strings.TrimSpace(stripUnsafeTextRunes(artifact.Scan.Summary))
+	return summary == "" || isPlaceholderResultText(summary)
+}
+
 func validateFindingsResultArtifact(artifact FindingsV2Artifact, expected FindingsResultExpectation) error {
 	if artifact.SchemaVersion != SchemaVersionFindingsV2 {
 		return fmt.Errorf("unsupported findings schemaVersion %d", artifact.SchemaVersion)
@@ -454,6 +504,9 @@ func validateFindingsResultArtifact(artifact FindingsV2Artifact, expected Findin
 	if err := boundedString("findings scan.summary", artifact.Scan.Summary, maxFindingSummaryBytes); err != nil {
 		return err
 	}
+	if isPlaceholderResultText(artifact.Scan.Summary) {
+		return fmt.Errorf("findings scan.summary is a prompt placeholder")
+	}
 	for i := range artifact.Findings {
 		if err := validateBoundedFinding(i, artifact.Findings[i]); err != nil {
 			return err
@@ -470,6 +523,9 @@ func validateBoundedFinding(index int, finding FindingsV2Finding) error {
 	}{
 		{"title", finding.Title, maxFindingSummaryBytes},
 		{"category", finding.Category, maxFindingSummaryBytes},
+		{"attacker", finding.Attacker, maxFindingSummaryBytes},
+		{"trustBoundary", finding.TrustBoundary, maxFindingSummaryBytes},
+		{"brokenControl", finding.BrokenControl, maxFindingSummaryBytes},
 		{"severity", finding.Severity, 32},
 		{"confidence", finding.Confidence, 32},
 		{"triage", finding.Triage, maxFindingSummaryBytes},
@@ -513,12 +569,15 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		return fmt.Errorf("unsupported validation version %d", artifact.Version)
 	}
 	switch strings.TrimSpace(artifact.Status) {
-	case "validated", "failed", "skipped":
+	case validationStatusValidated, validationStatusFailed, "skipped":
 	default:
 		return fmt.Errorf("unsupported validation status %q", artifact.Status)
 	}
 	if strings.TrimSpace(artifact.Summary) == "" {
 		return fmt.Errorf("validation summary is required")
+	}
+	if isPlaceholderResultText(artifact.Summary) {
+		return fmt.Errorf("validation summary is a prompt placeholder")
 	}
 	for _, field := range []struct {
 		name  string
@@ -535,10 +594,11 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		}
 	}
 	for name, values := range map[string][]string{
-		"validation_steps": artifact.ValidationSteps,
-		"assumptions":      artifact.Assumptions,
-		"controls":         artifact.Controls,
-		"blindspots":       artifact.Blindspots,
+		"validation_steps":        artifact.ValidationSteps,
+		"counterevidence_checked": artifact.CounterevidenceChecks,
+		"assumptions":             artifact.Assumptions,
+		"controls":                artifact.Controls,
+		"blindspots":              artifact.Blindspots,
 	} {
 		if len(values) > maxValidationListItems {
 			return fmt.Errorf("validation.%s exceeds %d entries", name, maxValidationListItems)
@@ -549,6 +609,16 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 			}
 		}
 	}
+	if artifact.AttackTrace != nil {
+		if err := validateValidationAttackTrace(artifact.AttackTrace); err != nil {
+			return err
+		}
+	}
+	if artifact.GitHistoryCheck != nil {
+		if err := validateValidationGitHistoryCheck(artifact.GitHistoryCheck, strings.TrimSpace(artifact.Status)); err != nil {
+			return err
+		}
+	}
 	if len(artifact.Evidence) > maxValidationEvidenceRefs {
 		return fmt.Errorf("validation.evidence exceeds %d entries", maxValidationEvidenceRefs)
 	}
@@ -556,6 +626,145 @@ func validateValidationArtifact(artifact ValidationArtifact, finding *store.Find
 		if err := validateValidationEvidenceRef(i, ref, finding.Evidence); err != nil {
 			return err
 		}
+	}
+	if artifact.PoCVerification != nil {
+		return fmt.Errorf("validation.poc_verification is controller-owned and may not be supplied by the agent")
+	}
+	if strings.TrimSpace(artifact.VerificationClass) != "" {
+		return fmt.Errorf("validation.verification_class is controller-owned and may not be supplied by the agent")
+	}
+	if artifact.PoC != nil {
+		if err := ValidateValidationPoC(artifact.PoC); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const (
+	maxValidationTraceHops = 16
+	maxTraceRoleBytes      = 64
+	maxTraceSymbolBytes    = 256
+)
+
+func validateValidationAttackTrace(trace *ValidationAttackTrace) error {
+	if trace == nil {
+		return nil
+	}
+	if strings.TrimSpace(trace.EntryPoint) == "" {
+		return fmt.Errorf("validation.attack_trace.entry_point is required")
+	}
+	if strings.TrimSpace(trace.Sink) == "" {
+		return fmt.Errorf("validation.attack_trace.sink is required")
+	}
+	if err := boundedString("validation.attack_trace.entry_point", trace.EntryPoint, maxValidationItemBytes); err != nil {
+		return err
+	}
+	if err := boundedString("validation.attack_trace.sink", trace.Sink, maxValidationItemBytes); err != nil {
+		return err
+	}
+	if len(trace.Hops) > maxValidationTraceHops {
+		return fmt.Errorf("validation.attack_trace.hops exceeds %d entries", maxValidationTraceHops)
+	}
+	for i, hop := range trace.Hops {
+		hopPath := strings.TrimSpace(hop.Path)
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].path", i), hopPath, maxValidationItemBytes); err != nil {
+			return err
+		}
+		if hopPath == "" || !SafeRepoPath(hopPath) {
+			return fmt.Errorf("validation.attack_trace.hops[%d].path must be a safe repo-relative path", i)
+		}
+		if hop.Line < 0 {
+			return fmt.Errorf("validation.attack_trace.hops[%d].line must be non-negative", i)
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].role", i), hop.Role, maxTraceRoleBytes); err != nil {
+			return err
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].symbol", i), hop.Symbol, maxTraceSymbolBytes); err != nil {
+			return err
+		}
+		if err := boundedString(fmt.Sprintf("validation.attack_trace.hops[%d].note", i), hop.Note, maxValidationItemBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateValidationGitHistoryCheck(check *ValidationGitHistoryCheck, validationStatus string) error {
+	if check == nil {
+		return nil
+	}
+	verdict := strings.ToLower(strings.TrimSpace(check.Verdict))
+	switch verdict {
+	case GitHistoryVerdictPresent, GitHistoryVerdictAlreadyFixed, GitHistoryVerdictUncertain:
+	default:
+		return fmt.Errorf("unsupported validation.git_history_check.verdict %q", check.Verdict)
+	}
+	if verdict == GitHistoryVerdictAlreadyFixed && validationStatus == validationStatusValidated {
+		return fmt.Errorf("validation.git_history_check.verdict=already_fixed cannot be combined with status=validated")
+	}
+	if commitSHA := strings.TrimSpace(check.CommitSHA); commitSHA != "" {
+		if err := store.ValidateGitObjectID("validation.git_history_check.commit_sha", commitSHA); err != nil {
+			return err
+		}
+	}
+	if err := boundedString("validation.git_history_check.summary", check.Summary, maxValidationItemBytes); err != nil {
+		return err
+	}
+	return nil
+}
+
+const (
+	PoCHarnessGoTest = "go-test"
+	PoCHarnessPytest = "pytest"
+	PoCHarnessShell  = "sh"
+
+	maxPoCCommandBytes = 4096
+)
+
+func ValidPoCHarness(harness string) bool {
+	switch strings.ToLower(strings.TrimSpace(harness)) {
+	case PoCHarnessGoTest, PoCHarnessPytest, PoCHarnessShell:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidateValidationPoC(poc *ValidationPoC) error {
+	if poc == nil {
+		return nil
+	}
+	harness := strings.ToLower(strings.TrimSpace(poc.Harness))
+	if !ValidPoCHarness(harness) {
+		return fmt.Errorf("validation.poc.harness %q is not supported (use go-test, pytest, or sh)", poc.Harness)
+	}
+	poc.Harness = harness
+	poc.Command = strings.TrimSpace(poc.Command)
+	if poc.Command == "" {
+		return fmt.Errorf("validation.poc.command is required")
+	}
+	if err := boundedString("validation.poc.command", poc.Command, maxPoCCommandBytes); err != nil {
+		return err
+	}
+	if LooksLikeSecret(poc.Command) {
+		return fmt.Errorf("validation.poc.command contains a credential-shaped value")
+	}
+	poc.ControlCommand = strings.TrimSpace(poc.ControlCommand)
+	if poc.ControlCommand != "" {
+		if err := boundedString("validation.poc.control_command", poc.ControlCommand, maxPoCCommandBytes); err != nil {
+			return err
+		}
+		if LooksLikeSecret(poc.ControlCommand) {
+			return fmt.Errorf("validation.poc.control_command contains a credential-shaped value")
+		}
+	}
+	poc.ExpectedSignal = strings.TrimSpace(poc.ExpectedSignal)
+	if poc.ExpectedSignal != "" {
+		return fmt.Errorf("validation.poc.expected_signal is not supported yet")
+	}
+	if poc.ExpectedExitCode < 0 || poc.ExpectedExitCode > 124 {
+		return fmt.Errorf("validation.poc.expected_exit_code must be between 0 and 124")
 	}
 	return nil
 }
@@ -638,14 +847,15 @@ func ReviewContextDigest(manifest ReviewContextManifest) (string, error) {
 }
 
 type PatchResultEnvelope struct {
-	SchemaVersion  int            `json:"schemaVersion"`
-	Kind           string         `json:"kind"`
-	RepositoryScan string         `json:"repositoryScan"`
-	FindingID      string         `json:"findingId"`
-	Summary        string         `json:"summary"`
-	ChangedFiles   []string       `json:"changedFiles"`
-	TestsRun       []PatchTestRun `json:"testsRun,omitempty"`
-	Risk           string         `json:"risk"`
+	SchemaVersion  int                  `json:"schemaVersion"`
+	Kind           string               `json:"kind"`
+	RepositoryScan string               `json:"repositoryScan"`
+	FindingID      string               `json:"findingId"`
+	Summary        string               `json:"summary"`
+	ChangedFiles   []string             `json:"changedFiles"`
+	TestsRun       []PatchTestRun       `json:"testsRun,omitempty"`
+	ReattackChecks []PatchReattackCheck `json:"reattackChecks,omitempty"`
+	Risk           string               `json:"risk"`
 }
 
 type PatchResultExpectation struct {
@@ -671,18 +881,22 @@ func ParsePatchResult(data []byte, expected PatchResultExpectation) (*PatchSumma
 		return nil, fmt.Errorf("patch result findingId does not match the expected finding")
 	}
 	return NormalizePatchSummaryArtifact(PatchSummaryArtifact{
-		SchemaVersion: SchemaVersionPatchSummary,
-		FindingID:     result.FindingID,
-		Summary:       result.Summary,
-		ChangedFiles:  result.ChangedFiles,
-		TestsRun:      result.TestsRun,
-		Risk:          result.Risk,
+		SchemaVersion:  SchemaVersionPatchSummary,
+		FindingID:      result.FindingID,
+		Summary:        result.Summary,
+		ChangedFiles:   result.ChangedFiles,
+		TestsRun:       result.TestsRun,
+		ReattackChecks: result.ReattackChecks,
+		Risk:           result.Risk,
 	})
 }
 
 func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummaryArtifact, error) {
 	if artifact.SchemaVersion != SchemaVersionPatchSummary {
 		return nil, fmt.Errorf("unsupported patch summary schemaVersion %d", artifact.SchemaVersion)
+	}
+	if artifact.ControllerVerification != nil {
+		return nil, fmt.Errorf("patch summary controllerVerification is controller-managed")
 	}
 	if strings.TrimSpace(artifact.FindingID) == "" {
 		return nil, fmt.Errorf("patch summary findingId is required")
@@ -740,7 +954,14 @@ func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummary
 		if LooksLikeSecret(command) {
 			return nil, fmt.Errorf("patch testsRun contains a credential-shaped command")
 		}
+		if run.ExitCode != 0 {
+			return nil, fmt.Errorf("patch testsRun command %q exited with code %d", command, run.ExitCode)
+		}
 		testsRun[i] = PatchTestRun{Command: command, ExitCode: run.ExitCode}
+	}
+	reattackChecks, err := normalizePatchReattackChecks(artifact.ReattackChecks)
+	if err != nil {
+		return nil, err
 	}
 	risk := strings.ToLower(strings.TrimSpace(artifact.Risk))
 	switch risk {
@@ -749,11 +970,68 @@ func NormalizePatchSummaryArtifact(artifact PatchSummaryArtifact) (*PatchSummary
 		return nil, fmt.Errorf("patch risk must be low, medium, or high")
 	}
 	return &PatchSummaryArtifact{
-		SchemaVersion: SchemaVersionPatchSummary,
-		FindingID:     artifact.FindingID,
-		Summary:       summary,
-		ChangedFiles:  changed,
-		TestsRun:      testsRun,
-		Risk:          risk,
+		SchemaVersion:  SchemaVersionPatchSummary,
+		FindingID:      artifact.FindingID,
+		Summary:        summary,
+		ChangedFiles:   changed,
+		TestsRun:       testsRun,
+		ReattackChecks: reattackChecks,
+		Risk:           risk,
 	}, nil
+}
+
+const maxPatchReattackChecks = 12
+
+func normalizePatchReattackChecks(checks []PatchReattackCheck) ([]PatchReattackCheck, error) {
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	if len(checks) > maxPatchReattackChecks {
+		return nil, fmt.Errorf("patch reattackChecks exceeds %d entries", maxPatchReattackChecks)
+	}
+	out := make([]PatchReattackCheck, 0, len(checks))
+	seenVariants := make(map[string]struct{}, len(checks))
+	blockedCount := 0
+	controlCount := 0
+	for i, check := range checks {
+		variant := strings.TrimSpace(stripUnsafeTextRunes(check.Variant))
+		if variant == "" || len(variant) > maxValidationItemBytes {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant is invalid", i)
+		}
+		if LooksLikeSecret(variant) {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant contains a credential-shaped value", i)
+		}
+		variantKey := strings.ToLower(variant)
+		if _, dup := seenVariants[variantKey]; dup {
+			return nil, fmt.Errorf("patch reattackChecks[%d].variant %q is duplicated", i, variant)
+		}
+		seenVariants[variantKey] = struct{}{}
+		outcome := strings.ToLower(strings.TrimSpace(check.Outcome))
+		switch outcome {
+		case patchReattackOutcomeBlocked:
+			blockedCount++
+		case patchReattackOutcomeControlOK:
+			controlCount++
+		case patchReattackOutcomeBypassed:
+			return nil, fmt.Errorf("patch reattackChecks[%d] reported outcome=bypassed; patch does not close the vulnerability class", i)
+		default:
+			return nil, fmt.Errorf("patch reattackChecks[%d].outcome must be blocked or control_passed", i)
+		}
+		note := strings.TrimSpace(stripUnsafeTextRunes(check.Note))
+		if len(note) > maxValidationItemBytes {
+			return nil, fmt.Errorf("patch reattackChecks[%d].note exceeds %d bytes", i, maxValidationItemBytes)
+		}
+		if LooksLikeSecret(note) {
+			return nil, fmt.Errorf("patch reattackChecks[%d].note contains a credential-shaped value", i)
+		}
+		out = append(out, PatchReattackCheck{
+			Variant: variant,
+			Outcome: outcome,
+			Note:    note,
+		})
+	}
+	if blockedCount < 3 || controlCount < 1 {
+		return nil, fmt.Errorf("patch reattackChecks requires at least 3 distinct blocked variants and 1 control_passed check (got %d blocked, %d control_passed)", blockedCount, controlCount)
+	}
+	return out, nil
 }

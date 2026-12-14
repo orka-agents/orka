@@ -12,6 +12,7 @@ import (
 )
 
 func TestAINoSoulSessionRevisionSurvivesEmptyTurn(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name        string
 		append      bool
@@ -81,6 +82,7 @@ func TestAINoSoulSessionRevisionSurvivesEmptyTurn(t *testing.T) {
 }
 
 func TestAINoSoulSessionPinFailureRetriesBeforeJobCreation(t *testing.T) {
+	t.Parallel()
 	for _, committed := range []bool{false, true} {
 		name := "write failed"
 		if committed {
@@ -117,6 +119,7 @@ func TestAINoSoulSessionPinFailureRetriesBeforeJobCreation(t *testing.T) {
 }
 
 func TestAINoSoulSessionPinDefersToGatewayOwnership(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, _, s := newAISoulSessionPinFixture(t, "prompt")
 	s.pinError = errors.New("ordinary pin must not run for Gateway")

@@ -25,6 +25,7 @@ import (
 )
 
 func TestCreateTaskJobGatewayReplyDefersStalePolicy(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*corev1alpha1.Task, *corev1alpha1.Agent)
@@ -76,6 +77,7 @@ func TestCreateTaskJobGatewayReplyDefersStalePolicy(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyRequiresLiveAgent(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"missing", "deleting", "unreadable", "unresolved", "missing reference"} {
 		t.Run(state, func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -123,6 +125,7 @@ func TestCreateTaskJobGatewayReplyRequiresLiveAgent(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyDefersReplacedTask(t *testing.T) {
+	t.Parallel()
 	r, task, agent := newGatewayReplyFreshnessFixture(t)
 	r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(task.DeepCopy(), agent).Build()
 	task.UID = "old-task-uid"
@@ -133,6 +136,7 @@ func TestCreateTaskJobGatewayReplyDefersReplacedTask(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyFreshPolicy(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"default grant", "Agent empty", "Agent disabled", "Task AI empty", "Task runtime deny", "transaction deny"} {
 		t.Run(policy, func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -165,6 +169,7 @@ func TestCreateTaskJobGatewayReplyFreshPolicy(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyRecordedJobRecovery(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []bool{true, false} {
 		t.Run(map[bool]string{true: "recorded", false: "unbound"}[recorded], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -203,6 +208,7 @@ func TestCreateTaskJobGatewayReplyRecordedJobRecovery(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyDoesNotRecreateObservedJob(t *testing.T) {
+	t.Parallel()
 	r, task, agent := newGatewayReplyFreshnessFixture(t)
 	job, err := r.JobBuilder.BuildWithOptions(t.Context(), task, agent, nil, JobBuildOptions{GatewayReplyEligible: true})
 	require.NoError(t, err)
@@ -237,6 +243,7 @@ func TestCreateTaskJobGatewayReplyDoesNotRecreateObservedJob(t *testing.T) {
 }
 
 func TestCreateTaskJobGatewayReplyOldJobUIDDoesNotBypassFreshness(t *testing.T) {
+	t.Parallel()
 	for _, previousAttempt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "recorded Job missing", true: "previous attempt Job exists"}[previousAttempt], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)
@@ -268,6 +275,7 @@ func TestCreateTaskJobGatewayReplyOldJobUIDDoesNotBypassFreshness(t *testing.T) 
 }
 
 func TestCreateTaskJobNonGatewayAIDefersStaleTask(t *testing.T) {
+	t.Parallel()
 	for _, referencedAgent := range []bool{true, false} {
 		t.Run(map[bool]string{true: "stale Agent", false: "no Agent reference"}[referencedAgent], func(t *testing.T) {
 			r, task, agent := newGatewayReplyFreshnessFixture(t)

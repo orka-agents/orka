@@ -54,6 +54,7 @@ func (s *postTransitionPromptAttemptReadStore) TransitionPromptAttemptExecution(
 }
 
 func TestPersistOutcomeUnknownHandlesPostTransitionAttemptReadFailure(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name          string
 		postReadErr   error
@@ -80,7 +81,7 @@ func TestPersistOutcomeUnknownHandlesPostTransitionAttemptReadFailure(t *testing
 			}
 			defer db.Close() //nolint:errcheck
 
-			baseStore := sqlite.NewStore(db, "test")
+			baseStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 			epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, baseStore, "prompt-attempt-post-transition-read")
 			defer stopEpoch()
 			fence, err := epochs.CurrentFence(ctx)
@@ -137,6 +138,7 @@ func (s *failingTerminalAttemptTransitionStore) EnqueueOutboxProjection(
 }
 
 func TestFinishNonSuccessStopsStandaloneProjectionWhenAttemptTerminalTransitionFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -146,7 +148,7 @@ func TestFinishNonSuccessStopsStandaloneProjectionWhenAttemptTerminalTransitionF
 	}
 	defer db.Close() //nolint:errcheck
 
-	baseStore := sqlite.NewStore(db, "test")
+	baseStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, baseStore, "terminal-transition-failure")
 	defer stopEpoch()
 	fence, err := epochs.CurrentFence(ctx)
@@ -175,7 +177,8 @@ func TestFinishNonSuccessStopsStandaloneProjectionWhenAttemptTerminalTransitionF
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(baseStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	attempt := createPromptAttemptInStateForSettlementTest(t, ctx, baseStore, fence, store.PromptExecutionRunning)
 	if attempt.Key.TaskUID != string(taskUID) || attempt.Key.PromptID != promptID {
 		t.Fatalf("test attempt identity = %#v, want Task %s PromptID %s", attempt.Key, taskUID, promptID)
@@ -247,6 +250,7 @@ func (s *successfulSessionFinalizationStore) GetSessionControl(
 }
 
 func TestFinishNonSuccessStopsCancellationFinalizationWhenAttemptTerminalTransitionFails(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -256,7 +260,7 @@ func TestFinishNonSuccessStopsCancellationFinalizationWhenAttemptTerminalTransit
 	}
 	defer db.Close() //nolint:errcheck
 
-	baseStore := sqlite.NewStore(db, "test")
+	baseStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs, stopEpoch := startACPRecoveryEpochManager(t, ctx, baseStore, "cancel-transition-failure")
 	defer stopEpoch()
 	fence, err := epochs.CurrentFence(ctx)
@@ -285,7 +289,8 @@ func TestFinishNonSuccessStopsCancellationFinalizationWhenAttemptTerminalTransit
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(baseStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	attempt := createPromptAttemptInStateForSettlementTest(t, ctx, baseStore, fence, store.PromptExecutionRunning)
 	if attempt.Key.TaskUID != string(taskUID) || attempt.Key.PromptID != promptID {
 		t.Fatalf("test attempt identity = %#v, want Task %s PromptID %s", attempt.Key, taskUID, promptID)
@@ -398,7 +403,7 @@ func newOpenTaskSessionForSettlementTest(
 func createPromptAttemptInStateForSettlementTest(
 	t *testing.T,
 	ctx context.Context,
-	controlStore store.DurableControlStore,
+	controlStore acpPromptAttemptTestStore,
 	fence store.ControllerEpochFence,
 	target store.PromptExecutionState,
 ) *store.PromptAttempt {
@@ -411,6 +416,7 @@ func createPromptAttemptInStateForSettlementTest(
 		Attempt:   1,
 		PromptID:  "prompt-" + taskUID + "-1",
 	}
+	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
 	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		Key:           key,
 		RequestDigest: testControlDigestForDispatcher("prompt-attempt-settlement"),
@@ -454,6 +460,7 @@ func createPromptAttemptInStateForSettlementTest(
 }
 
 func TestTerminalProjectionExecutionRoundTripsReclamationValidation(t *testing.T) {
+	t.Parallel()
 	transition := metav1.NewTime(time.Date(2026, 8, 12, 9, 30, 0, 0, time.UTC))
 	frozen := &corev1alpha1.TaskExecutionStatus{
 		State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-standalone-terminal",

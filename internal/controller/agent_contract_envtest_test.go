@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentContractSelectorMayBeClearedOnAPIServer(t *testing.T) {
+	t.Parallel()
 	apiClient := newArchivedSessionAPIClient(t)
 	ctx := t.Context()
 

@@ -20,6 +20,7 @@ import (
 var leaseClockBase = time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 
 func TestConsumeMessagesReplayReadsTheReceiptIDs(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	datasetID := advanceTestEpoch(t, s, testWriteFence)
@@ -52,6 +53,7 @@ func TestConsumeMessagesReplayReadsTheReceiptIDs(t *testing.T) {
 }
 
 func TestConsumeMessagesReplayRereadsOnlyItsInbox(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	datasetID := advanceTestEpoch(t, s, testWriteFence)
@@ -88,6 +90,7 @@ func messageContentsOf(messages []store.Message) []string {
 }
 
 func TestSendMessageReceiptKeepsOnlyTheIdentity(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	datasetID := advanceTestEpoch(t, s, testWriteFence)
@@ -120,6 +123,7 @@ func TestSendMessageReceiptKeepsOnlyTheIdentity(t *testing.T) {
 }
 
 func TestRefusedSendLeavesTheMessageUnchanged(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence, _, err := s.RegisterTaskDataFence(ctx, "tenant", "writer")
@@ -136,6 +140,7 @@ func TestRefusedSendLeavesTheMessageUnchanged(t *testing.T) {
 }
 
 func TestTransientLockExpiryIsJudgedAtTheRequestTime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	require.NoError(t, s.CreateSession(ctx, &store.SessionRecord{
@@ -173,6 +178,7 @@ func TestTransientLockExpiryIsJudgedAtTheRequestTime(t *testing.T) {
 }
 
 func TestReleaseLockWithTokenUsageJudgesTheLockAtTheRequestTime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	expiry := leaseClockBase.Add(time.Minute)
@@ -201,6 +207,7 @@ func TestReleaseLockWithTokenUsageJudgesTheLockAtTheRequestTime(t *testing.T) {
 }
 
 func TestSessionCleanupJudgesLocksAtThePreparationTime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	session := &store.SessionRecord{Namespace: "tenant", Name: "chat", SessionType: store.SessionTypeChat}

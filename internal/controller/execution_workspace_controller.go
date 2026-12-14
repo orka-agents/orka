@@ -831,6 +831,9 @@ func (r *ExecutionWorkspaceReconciler) projectWorkspaceToOwnerWithTerminalDeleti
 				state = workspacev1alpha1.ExecutionWorkspaceStateQuarantined
 			case workspacev1alpha1.ExecutionWorkspaceDesiredDeleted:
 				state = workspacev1alpha1.ExecutionWorkspaceStateDeleting
+			case workspacev1alpha1.ExecutionWorkspaceDesiredReady,
+				workspacev1alpha1.ExecutionWorkspaceDesiredSuspended:
+				fallthrough
 			default:
 				state = ""
 			}

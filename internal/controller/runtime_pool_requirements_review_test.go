@@ -11,6 +11,7 @@ import (
 )
 
 func TestExternalRuntimePoolFrozenKindSurvivesCapabilityDrift(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		native bool
@@ -53,6 +54,7 @@ func TestExternalRuntimePoolFrozenKindSurvivesCapabilityDrift(t *testing.T) {
 }
 
 func TestExternalRuntimePoolUnpublishedLegacyKindFailsClosed(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	f.advertiseNativeProcess(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -69,6 +71,7 @@ func TestExternalRuntimePoolUnpublishedLegacyKindFailsClosed(t *testing.T) {
 }
 
 func TestExternalRuntimePoolPublishedLegacyPodSurvivesRestartAndResume(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	_, pod := f.serve(t)
 	pool := runtimePoolTestGetPool(t, f.r, f.pool)
@@ -109,6 +112,7 @@ func TestExternalRuntimePoolPublishedLegacyPodSurvivesRestartAndResume(t *testin
 }
 
 func TestExternalRuntimePoolRequiresFrozenProviderGenerationUnlessDraining(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		state     workspacev1alpha1.ExecutionWorkspaceProviderLifecycleState

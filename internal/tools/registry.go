@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,6 +86,7 @@ type ToolContext struct {
 	WatchNamespace               string
 	EnforceNamespaceIsolation    bool
 	Brokered                     bool
+	RuntimeProviderKind          string
 	TaskProvenanceProtected      bool
 	ExternalEffects              store.ExternalEffectStore
 	ExecutionEvents              store.DeduplicatingExecutionEventStore
@@ -605,8 +607,8 @@ func (r *Registry) ToLLMTools(names []string) []llm.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	tools := make([]llm.Tool, 0)
-	for _, name := range names {
+	tools := make([]llm.Tool, 0, len(names))
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
 		if tool, ok := r.tools[name]; ok {
 			tools = append(tools, llm.Tool{
 				Name:        tool.Name(),
@@ -761,48 +763,7 @@ func NormalizeToolArguments(tool Tool, args json.RawMessage) (json.RawMessage, e
 	if err != nil {
 		return nil, err
 	}
-	return decodeStringifiedObjectArgs(tool, normalized), nil
-}
-
-func decodeStringifiedObjectArgs(tool Tool, args json.RawMessage) json.RawMessage {
-	var values map[string]json.RawMessage
-	if err := json.Unmarshal(args, &values); err != nil || len(values) == 0 {
-		return args
-	}
-	var schema struct {
-		Properties map[string]struct {
-			Type any `json:"type"`
-		} `json:"properties"`
-	}
-	changed := false
-	for name, value := range values {
-		var encoded string
-		if json.Unmarshal(value, &encoded) != nil {
-			continue
-		}
-		if schema.Properties == nil {
-			if err := json.Unmarshal(tool.Parameters(), &schema); err != nil || schema.Properties == nil {
-				return args
-			}
-		}
-		if schema.Properties[name].Type != jsonSchemaTypeObject {
-			continue
-		}
-		var object map[string]json.RawMessage
-		if json.Unmarshal([]byte(encoded), &object) != nil || object == nil {
-			continue
-		}
-		values[name] = json.RawMessage(encoded)
-		changed = true
-	}
-	if !changed {
-		return args
-	}
-	decoded, err := json.Marshal(values)
-	if err != nil {
-		return args
-	}
-	return decoded
+	return normalized, nil
 }
 
 func ChatToolNames() []string {

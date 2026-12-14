@@ -16,6 +16,7 @@ import (
 )
 
 func TestInternalDataRejectsJobRevokedDuringAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		method     string
@@ -79,6 +80,7 @@ func TestInternalDataRejectsJobRevokedDuringAuthorization(t *testing.T) {
 }
 
 func TestInternalPlanReadAllowsOtherTaskCleanupDuringAuthorization(t *testing.T) {
+	t.Parallel()
 	h, _, data := setupTestInternalHandlers()
 	require.NoError(t, data.SavePlan(t.Context(), "default", "my-task", &store.PlanState{Summary: "current plan"}))
 	reads := 0

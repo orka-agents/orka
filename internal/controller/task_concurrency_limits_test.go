@@ -56,6 +56,7 @@ func limitTestTask(name string) *corev1alpha1.Task {
 }
 
 func TestHandlePendingNamespaceLimitCountsConcurrentlyAdmittedTasks(t *testing.T) {
+	t.Parallel()
 	task := limitTestTask("checking")
 	peer := limitTestTask("admitted-concurrently")
 	peer.Status.JobName = "admitted-concurrently-job"
@@ -73,6 +74,7 @@ func TestHandlePendingNamespaceLimitCountsConcurrentlyAdmittedTasks(t *testing.T
 }
 
 func TestCoordinationChildLimitCountsConcurrentlyAdmittedSiblings(t *testing.T) {
+	t.Parallel()
 	parentAgent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "coordinator", Namespace: "default"},
 		Spec: corev1alpha1.AgentSpec{Coordination: &corev1alpha1.CoordinationConfig{
@@ -103,6 +105,7 @@ func TestCoordinationChildLimitCountsConcurrentlyAdmittedSiblings(t *testing.T) 
 }
 
 func TestHandlePendingNamespaceLimitAdmitsOneOfTwoWaitingTasks(t *testing.T) {
+	t.Parallel()
 	first := limitTestTask("first-waiting")
 	second := limitTestTask("second-waiting")
 	r := newUnitReconciler(newTestScheme(), first, second)
@@ -135,6 +138,7 @@ func TestHandlePendingNamespaceLimitAdmitsOneOfTwoWaitingTasks(t *testing.T) {
 }
 
 func TestHandlePendingRecurringParentHoldsNoSlot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		labeled bool
@@ -170,6 +174,7 @@ func TestHandlePendingRecurringParentHoldsNoSlot(t *testing.T) {
 }
 
 func TestRecreateWorkerRoleBindingKeepsAConcurrentReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const namespace = "shared-ns"
 	spec := workerRBACSpec{
@@ -210,6 +215,7 @@ func TestRecreateWorkerRoleBindingKeepsAConcurrentReplacement(t *testing.T) {
 }
 
 func TestCoordinationChildOfAReplacedParentIsNeverAdmitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	parentAgent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "coordinator", Namespace: "default"},
@@ -291,6 +297,7 @@ func limitTestRetryingTask(name string) *corev1alpha1.Task {
 }
 
 func TestHandlePendingRetryBackoffKeepsItsNamespaceSlot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	retrying, waiting := limitTestRetryingTask("retrying"), limitTestTask("waiting")
 	r := newUnitReconciler(newTestScheme(), retrying, waiting)
@@ -350,6 +357,7 @@ func TestHandlePendingRetryBackoffKeepsItsNamespaceSlot(t *testing.T) {
 }
 
 func TestRetryBackoffTasksOverALimitTakeTheSlotInTurn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	first, second, fresh := limitTestRetryingTask("first"), limitTestRetryingTask("second"), limitTestTask("fresh")
 	r := newUnitReconciler(newTestScheme(), first, second, fresh)
@@ -370,6 +378,7 @@ func TestRetryBackoffTasksOverALimitTakeTheSlotInTurn(t *testing.T) {
 }
 
 func TestRetryBackoffTakesNoChildSlotWhileWaitingForItsNamespaceSlot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	parentAgent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "coordinator", Namespace: "default"},
@@ -419,6 +428,7 @@ func TestRetryBackoffTakesNoChildSlotWhileWaitingForItsNamespaceSlot(t *testing.
 }
 
 func TestCrossScopePartialHoldersProceedOneAtATime(t *testing.T) {
+	t.Parallel()
 	for _, running := range []string{"", taskAdmissionLedgerKindNamespace, taskAdmissionLedgerKindChildren} {
 		for _, aOlder := range []bool{true, false} {
 			name := fmt.Sprintf("running=%q/aOlder=%t", running, aOlder)

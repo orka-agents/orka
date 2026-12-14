@@ -44,6 +44,7 @@ func ahpControllerArgs(t *testing.T, args ...string) []string {
 }
 
 func TestStaticChartAHPIsOffByDefault(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t)
 	for _, unwanted := range []string{
 		"--enable-ahp-api", "--ahp-", ahpTestWorkspaceNamespace,
@@ -55,6 +56,7 @@ func TestStaticChartAHPIsOffByDefault(t *testing.T) {
 }
 
 func TestStaticChartAHPControllerFlags(t *testing.T) {
+	t.Parallel()
 	args := ahpControllerArgs(t, ahpEnabled(
 		"--set-string", "controller.ahp.gitCredentialSecret=git-token",
 		"--set-string", "controller.ahp.workspaceClass=warm",
@@ -85,6 +87,7 @@ func TestStaticChartAHPControllerFlags(t *testing.T) {
 }
 
 func TestStaticChartAHPWorkspaceFlags(t *testing.T) {
+	t.Parallel()
 	args := ahpControllerArgs(t, ahpWorkspacesEnabled()...)
 	for _, want := range []string{
 		"--ahp-workspace-namespace=" + ahpTestWorkspaceNamespace,
@@ -119,6 +122,7 @@ func TestStaticChartAHPWorkspaceFlags(t *testing.T) {
 }
 
 func TestStaticChartAHPWorkspaceIdleTimeoutFromReusedValues(t *testing.T) {
+	t.Parallel()
 	for setting, want := range map[string]string{"null": "", "0": "--ahp-workspace-idle-timeout=0"} {
 		got := ""
 		values := ahpWorkspacesEnabled("--set", "controller.ahp.workspaceIdleTimeout="+setting)
@@ -134,6 +138,7 @@ func TestStaticChartAHPWorkspaceIdleTimeoutFromReusedValues(t *testing.T) {
 }
 
 func TestStaticChartAHPWorkspaceNamespaceFromReusedValues(t *testing.T) {
+	t.Parallel()
 	args := ahpControllerArgs(t, ahpWorkspacesEnabled("--set", "controller.ahp.workspaceNamespace=null")...)
 	if want := "--ahp-workspace-namespace=" + ahpTestWorkspaceNamespace; !containsString(args, want) {
 		t.Fatalf("controller args are missing %s:\n%s", want, strings.Join(args, "\n"))
@@ -167,6 +172,7 @@ func ahpWorkspaceObjects(t *testing.T, rendered string) map[string][]byte {
 }
 
 func TestStaticChartAHPWorkspaceNamespaceRBACAndPolicy(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, append(ahpWorkspacesEnabled(), "--show-only", "templates/ahp-workspaces.yaml")...)
 	objects := ahpWorkspaceObjects(t, rendered)
 
@@ -234,6 +240,7 @@ func TestStaticChartAHPWorkspaceNamespaceRBACAndPolicy(t *testing.T) {
 }
 
 func TestStaticChartRejectsInvalidAHPValues(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string

@@ -47,6 +47,7 @@ type mcpApprovalFixture struct {
 	request    harnessv2.MCPBrokerCallRequest
 	profile    harnessv2.RuntimeProfile
 	events     *storesqlite.Store
+	effects    *controlTestStore
 	storage    *storageclient.Client
 	active     atomic.Bool
 	authorized atomic.Bool
@@ -63,8 +64,9 @@ func newMCPApprovalFixture(t *testing.T) *mcpApprovalFixture {
 	}
 	t.Cleanup(func() { _ = connection.Close() })
 	db := storesqlite.NewStore(connection, dbPath)
+	control := newControlTestStore(t, db)
 	storage := approvalStorageClient(t, db)
-	epoch, err := db.CompareAndSwapControllerEpoch(t.Context(), store.ControllerEpochCAS{
+	epoch, err := control.CompareAndSwapControllerEpoch(t.Context(), store.ControllerEpochCAS{
 		ExpectedVersion: 0, ExpectedEpoch: 0, NewEpoch: 1, HolderID: "controller-a",
 		RequestDigest: testControllerMCPDigest("epoch"), UpdatedAt: time.Now().UTC(),
 	})
@@ -78,7 +80,7 @@ func newMCPApprovalFixture(t *testing.T) *mcpApprovalFixture {
 	profile.ApprovalPolicyDigest = request.Authorization.ApprovalPolicyDigest
 	profile.ProviderKind = "agentkit"
 	request.Metadata.RequestDigest, _ = harnessv2.CanonicalRequestDigest(request)
-	f := &mcpApprovalFixture{t: t, request: request, profile: profile, events: db, storage: storage}
+	f := &mcpApprovalFixture{t: t, request: request, profile: profile, events: db, effects: control, storage: storage}
 	f.active.Store(true)
 	f.authorized.Store(true)
 	f.broker = &ACPMCPBroker{
@@ -105,7 +107,7 @@ func newMCPApprovalFixture(t *testing.T) *mcpApprovalFixture {
 			}
 			return json.RawMessage(`{"workOrder":"simulated-1"}`), nil
 		}),
-		Effects: db, EpochMutations: &approvalTestGuard{}, ApprovalEvents: storage,
+		Effects: control, EpochMutations: &approvalTestGuard{}, ApprovalEvents: storage,
 		ApprovalSecrets: k8sfake.NewClientset(), ApprovalPollInterval: 5 * time.Millisecond,
 	}
 	f.reopen = func() {
@@ -117,9 +119,10 @@ func newMCPApprovalFixture(t *testing.T) *mcpApprovalFixture {
 			t.Fatal(err)
 		}
 		f.events = storesqlite.NewStore(connection, dbPath)
+		f.effects = f.effects.controlStore(t, f.events)
 		f.storage = approvalStorageClient(t, f.events)
 		recovered := *f.broker
-		recovered.Effects = f.events
+		recovered.Effects = f.effects
 		recovered.ApprovalEvents = f.storage
 		f.broker = &recovered
 	}
@@ -198,6 +201,7 @@ func awaitMCPApprovalResult(t *testing.T, done <-chan *httptest.ResponseRecorder
 }
 
 func TestMCPApprovalPersistsExactCallAndReplaysOnlyItsRealResult(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()
@@ -227,6 +231,7 @@ func TestMCPApprovalPersistsExactCallAndReplaysOnlyItsRealResult(t *testing.T) {
 }
 
 func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, decision, code string
 		revoke               bool
@@ -271,6 +276,7 @@ func TestMCPApprovalDenialExpiryAndAuthorityLossNeverExecute(t *testing.T) {
 }
 
 func TestMCPApprovalSecretStorageFailuresAreUnavailable(t *testing.T) {
+	t.Parallel()
 	for _, verb := range []string{"create", "get"} {
 		for _, test := range []struct {
 			name string
@@ -311,6 +317,7 @@ func (s approvalReserveErrorStore) ReserveExternalEffect(context.Context, store.
 }
 
 func TestMCPApprovalReservationFailuresDistinguishConflicts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		err        error
@@ -339,6 +346,7 @@ func TestMCPApprovalReservationFailuresDistinguishConflicts(t *testing.T) {
 }
 
 func TestMCPApprovalChangedInputsCannotBorrowDecision(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()
@@ -375,6 +383,7 @@ func (s approvalLostReceiptStore) TransitionExternalEffect(ctx context.Context, 
 }
 
 func TestMCPApprovalLostReceiptNeverRepeatsStartedAction(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.Effects = approvalLostReceiptStore{f.broker.Effects}
 	done := f.start(f.request)
@@ -393,6 +402,7 @@ func TestMCPApprovalLostReceiptNeverRepeatsStartedAction(t *testing.T) {
 }
 
 func TestMCPApprovalPendingRecoveryAndIndependentSessionProgress(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()
@@ -424,6 +434,7 @@ func TestMCPApprovalPendingRecoveryAndIndependentSessionProgress(t *testing.T) {
 }
 
 func TestMCPApprovalConcurrentDeliveryJoinsInFlightExecution(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -484,6 +495,7 @@ func TestMCPApprovalConcurrentDeliveryJoinsInFlightExecution(t *testing.T) {
 }
 
 func TestMCPApprovalTransportRecoveryPreservesPendingAndRenewedLease(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := f.startContext(ctx, f.request)
@@ -518,6 +530,7 @@ func TestMCPApprovalTransportRecoveryPreservesPendingAndRenewedLease(t *testing.
 }
 
 func TestMCPApprovalExpiredInFlightLeaseCannotBeReclaimed(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := f.startContext(ctx, f.request)
@@ -534,7 +547,7 @@ func TestMCPApprovalExpiredInFlightLeaseCannotBeReclaimed(t *testing.T) {
 		AggregateID: string(f.request.Authorization.RuntimeSessionUID), OperationID: string(f.request.Metadata.OperationID),
 	}
 	id, _ := identity.CanonicalID()
-	effect, err := f.events.GetExternalEffect(t.Context(), id)
+	effect, err := f.effects.GetExternalEffect(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +557,7 @@ func TestMCPApprovalExpiredInFlightLeaseCannotBeReclaimed(t *testing.T) {
 	}
 	started := time.Now().UTC().Add(-2 * time.Minute)
 	expired := started.Add(time.Minute)
-	claimed, err := f.events.TransitionExternalEffect(t.Context(), store.ExternalEffectTransition{
+	claimed, err := f.effects.TransitionExternalEffect(t.Context(), store.ExternalEffectTransition{
 		ID: id, Fence: credentials.ControllerFence, ExpectedVersion: effect.Version,
 		ExpectedState: store.ExternalEffectPending, NewState: store.ExternalEffectInFlight,
 		RequestDigest: effect.RequestDigest, LeaseOwner: "interrupted-controller", LeaseExpiresAt: &expired, UpdatedAt: started,
@@ -555,7 +568,7 @@ func TestMCPApprovalExpiredInFlightLeaseCannotBeReclaimed(t *testing.T) {
 	f.count.Store(1)
 	f.reopen()
 	result := awaitMCPApprovalResult(t, f.start(f.request))
-	current, err := f.events.GetExternalEffect(t.Context(), id)
+	current, err := f.effects.GetExternalEffect(t.Context(), id)
 	if err != nil || !result.IsError || !strings.Contains(string(result.Result), "tool_outcome_unknown") ||
 		f.count.Load() != 1 || current.Attempts != claimed.Attempts || current.LeaseOwner != claimed.LeaseOwner {
 		t.Fatalf("expired execution lease was reclaimed: count=%d err=%v", f.count.Load(), err)
@@ -563,6 +576,7 @@ func TestMCPApprovalExpiredInFlightLeaseCannotBeReclaimed(t *testing.T) {
 }
 
 func TestMCPApprovalWrappedOperationHasSafePreview(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	request := f.request
 	request.Call.ToolName = "call-tool"
@@ -591,6 +605,7 @@ func TestMCPApprovalWrappedOperationHasSafePreview(t *testing.T) {
 }
 
 func TestMCPApprovalExecutionFailureRemainsDistinctFromDecline(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	f.broker.Executor = ACPMCPToolExecutorFunc(func(context.Context, harnessv2.MCPBrokerCallRequest, harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 		f.count.Add(1)
@@ -629,6 +644,7 @@ func (s approvalObservedEffectStore) GetExternalEffect(ctx context.Context, id s
 }
 
 func TestMCPApprovalPendingPollsDeferFullRevalidationUntilDecision(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	resolver := f.broker.Credentials
 	var resolutions atomic.Int32
@@ -659,6 +675,7 @@ func TestMCPApprovalPendingPollsDeferFullRevalidationUntilDecision(t *testing.T)
 }
 
 func TestMCPApprovalPendingPromptRevocationStopsWait(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	done := f.start(f.request)
 	pending := f.pending()
@@ -694,6 +711,7 @@ func (s *approvalCancelDuringRevocationStore) AppendExecutionEventIfAbsent(ctx c
 }
 
 func TestMCPApprovalRevocationSettlesWhenCallerContextEnds(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -719,6 +737,7 @@ func TestMCPApprovalRevocationSettlesWhenCallerContextEnds(t *testing.T) {
 }
 
 func TestMCPApprovalForwardedWriteNamesTheRequest(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	request := f.request
 	request.Call.ToolName = "azure-arm:write"

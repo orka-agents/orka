@@ -60,6 +60,7 @@ func acceptedConnectorProvider() *corev1alpha1.ConnectorProvider {
 }
 
 func TestConnectionReconcilerProviderResolution(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		objects     []runtime.Object
@@ -329,6 +330,7 @@ func TestConnectionReconcilerProviderResolution(t *testing.T) {
 }
 
 func TestConnectionReconcilerRepairsIndexLabels(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	connection := testConnection("tenant", "github-alice", "github")
 	provider := acceptedConnectorProvider()
@@ -363,6 +365,7 @@ func TestConnectionReconcilerRepairsIndexLabels(t *testing.T) {
 }
 
 func TestConnectionReconcilerSteadyStateAndErrors(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	connection := testConnection("tenant", "github-alice", "github")
 	provider := acceptedConnectorProvider()
@@ -441,6 +444,7 @@ type testReadError struct{}
 func (*testReadError) Error() string { return "provider read failed" }
 
 func TestConnectionRequestsForProvider(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(
 		testConnection("tenant", "alice", "github"),
@@ -604,6 +608,7 @@ func (f *fakeConnectorRevoker) Revoke(_ context.Context, _ connectors.OAuthProvi
 }
 
 func TestConnectionReconcilerFinalizerAndDisconnect(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -679,6 +684,7 @@ func TestConnectionReconcilerFinalizerAndDisconnect(t *testing.T) {
 }
 
 func TestConnectionReconcilerDisconnectWithoutCredentialSkipsRevocation(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	connection := testConnection("tenant", "github-alice", "github")
 	connection.Finalizers = []string{ConnectionCustodyFinalizer}
@@ -700,6 +706,7 @@ func TestConnectionReconcilerDisconnectWithoutCredentialSkipsRevocation(t *testi
 }
 
 func TestConnectionReconcilerReapsExpiredCompletions(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -738,6 +745,7 @@ func TestConnectionReconcilerReapsExpiredCompletions(t *testing.T) {
 }
 
 func TestConnectionReconcilerRetriesFailedCompletionCleanup(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	connection := testConnection("tenant", "github-alice", "github")
@@ -760,6 +768,7 @@ func TestConnectionReconcilerRetriesFailedCompletionCleanup(t *testing.T) {
 }
 
 func TestConnectionReconcilerDisconnectSkipsRevocationAgainstChangedAuthority(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -790,6 +799,7 @@ func TestConnectionReconcilerDisconnectSkipsRevocationAgainstChangedAuthority(t 
 }
 
 func TestConnectionReconcilerRevokesOnlyCommittedTokens(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -834,6 +844,7 @@ func TestConnectionReconcilerRevokesOnlyCommittedTokens(t *testing.T) {
 }
 
 func TestConnectionReconcilerFinishesCommittedCompletion(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	connection := testConnection("tenant", "github-alice", "github")
@@ -911,6 +922,7 @@ func TestConnectionReconcilerFinishesCommittedCompletion(t *testing.T) {
 }
 
 func TestConnectionReconcilerExpiresRefreshlessLink(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	credentials := newFakeConnectorCredentialStore()
@@ -949,6 +961,7 @@ func TestConnectionReconcilerExpiresRefreshlessLink(t *testing.T) {
 }
 
 func TestConnectionNextPassFollowsExpiry(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	connection := testConnection("tenant", "github-alice", "github")
 	if got := connectionNextPass(connection, now, time.Time{}); got != 0 {
@@ -978,6 +991,7 @@ func TestConnectionNextPassFollowsExpiry(t *testing.T) {
 }
 
 func TestConnectionReconcilerPersistsRecoveredStatusOnSettledConnection(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	connection := testConnection("tenant", "github-alice", "github")
@@ -1024,6 +1038,7 @@ func TestConnectionReconcilerPersistsRecoveredStatusOnSettledConnection(t *testi
 }
 
 func TestConnectionReconcilerRevokesAfterTokenEndpointMove(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]struct {
 		mutate func(*corev1alpha1.ConnectorProvider)
 		want   int
@@ -1068,6 +1083,7 @@ func TestConnectionReconcilerRevokesAfterTokenEndpointMove(t *testing.T) {
 }
 
 func TestConnectionReconcilerRetainsCustodyWithoutRevocationMaterial(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -1114,6 +1130,7 @@ func TestConnectionReconcilerRetainsCustodyWithoutRevocationMaterial(t *testing.
 }
 
 func TestConnectionReconcilerFinishesDisconnectWhenProviderIsBeingDeleted(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -1150,6 +1167,7 @@ func TestConnectionReconcilerFinishesDisconnectWhenProviderIsBeingDeleted(t *tes
 }
 
 func TestConnectionReconcilerKeepsCustodyWhenOnlyProviderIsDeleted(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	provider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -1185,6 +1203,7 @@ func TestConnectionReconcilerKeepsCustodyWhenOnlyProviderIsDeleted(t *testing.T)
 }
 
 func TestConnectionReconcilerPersistsScopesGrantedOnlyChange(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	connection := testConnection("tenant", "github-alice", "github")
 	connection.Status = corev1alpha1.ConnectionStatus{
@@ -1218,6 +1237,7 @@ func TestConnectionReconcilerPersistsScopesGrantedOnlyChange(t *testing.T) {
 }
 
 func TestConnectionReconcilerKeepsCommittedCompletionWhenCustodyUnreadable(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	provider := acceptedConnectorProvider()
 	connection := testConnection("tenant", "github-alice", "github")
@@ -1255,6 +1275,7 @@ func TestConnectionReconcilerKeepsCommittedCompletionWhenCustodyUnreadable(t *te
 }
 
 func TestConnectionReconcilerRevocationReadsProviderUncached(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	cachedProvider := acceptedConnectorProvider()
 	cachedProvider.Spec.OAuth.RevocationURL = "https://github.com/revoke"
@@ -1288,6 +1309,7 @@ func TestConnectionReconcilerRevocationReadsProviderUncached(t *testing.T) {
 }
 
 func TestConnectionReconcilerRefusesInvalidProviderReference(t *testing.T) {
+	t.Parallel()
 	scheme := connectorTestScheme(t)
 	connection := testConnection("tenant", "github-alice", "bad/name")
 	c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(connection).WithStatusSubresource(&corev1alpha1.Connection{}).Build()

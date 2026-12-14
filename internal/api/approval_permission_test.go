@@ -90,6 +90,7 @@ func oidcUser(subject string) *UserInfo {
 }
 
 func TestDecideTaskApprovalAsLetsOnlyTheRequesterDecide(t *testing.T) {
+	t.Parallel()
 	expires := time.Now().UTC().Add(time.Minute)
 	for _, test := range []struct {
 		name    string
@@ -121,6 +122,7 @@ func TestDecideTaskApprovalAsLetsOnlyTheRequesterDecide(t *testing.T) {
 }
 
 func TestDecideTaskApprovalAsRefusesOtherApprovalsAndClosedRequests(t *testing.T) {
+	t.Parallel()
 	t.Run("not a permission request", func(t *testing.T) {
 		f := newPermissionApprovalFixture(t, "", time.Now().UTC().Add(time.Minute))
 		err := f.handlers.DecideTaskApprovalAs(context.Background(), oidcUser("alice"), f.task.Namespace, f.task.Name, permissionApprovalTestID, true)
@@ -163,6 +165,7 @@ func TestDecideTaskApprovalAsRefusesOtherApprovalsAndClosedRequests(t *testing.T
 }
 
 func TestDecisionRouteLetsOnlyTheRequesterDecidePermissionRequests(t *testing.T) {
+	t.Parallel()
 	f := newPermissionApprovalFixture(t, approvals.KindPermission, time.Now().UTC().Add(time.Minute))
 	_, err := f.handlers.decideApproval(context.Background(), oidcUser("bob"), f.task, permissionApprovalTestID, approvalDecisionApprove, "", false)
 	requireFiberStatus(t, err, fiber.StatusForbidden)
@@ -174,6 +177,7 @@ func TestDecisionRouteLetsOnlyTheRequesterDecidePermissionRequests(t *testing.T)
 }
 
 func TestDecideTaskApprovalAsAppliesContextTokenScopes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		scopes []string

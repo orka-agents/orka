@@ -19,6 +19,7 @@ import (
 )
 
 func TestEndpointResolverRequiresTLSForServiceRef(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	service := &corev1.Service{
@@ -54,6 +55,7 @@ func TestEndpointResolverRequiresTLSForServiceRef(t *testing.T) {
 }
 
 func TestEndpointResolverRejectsExternalNameService(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	service := &corev1.Service{
@@ -73,6 +75,7 @@ func TestEndpointResolverRejectsExternalNameService(t *testing.T) {
 }
 
 func TestGatewayHTTPClientDisablesProxyForServiceTraffic(t *testing.T) {
+	t.Parallel()
 	client, err := gatewayHTTPClient(nil, time.Second, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +87,7 @@ func TestGatewayHTTPClientDisablesProxyForServiceTraffic(t *testing.T) {
 }
 
 func TestEndpointResolverRejectsUnsafeDirectTargets(t *testing.T) {
+	t.Parallel()
 	resolver := EndpointResolver{}
 	for _, endpoint := range []string{
 		"https://127.0.0.1:8443",
@@ -102,6 +106,7 @@ func TestEndpointResolverRejectsUnsafeDirectTargets(t *testing.T) {
 }
 
 func TestPublicGatewayDialerRejectsLoopbackBeforeRequest(t *testing.T) {
+	t.Parallel()
 	requests := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
@@ -122,6 +127,7 @@ func TestPublicGatewayDialerRejectsLoopbackBeforeRequest(t *testing.T) {
 }
 
 func TestIsPublicGatewayAddress(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]bool{
 		"8.8.8.8": true, "2606:4700:4700::1111": true,
 		"127.0.0.1": false, "10.0.0.1": false, "100.64.0.1": false,

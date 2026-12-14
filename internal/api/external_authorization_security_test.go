@@ -21,6 +21,7 @@ import (
 )
 
 func TestExternalAPISecurityActionGrantsRemainScoped(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"validate", "patch"} {
 		t.Run(action, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -85,6 +86,7 @@ func TestExternalAPISecurityActionGrantsRemainScoped(t *testing.T) {
 }
 
 func TestExternalAPIScanAdmissionRequiresTaskList(t *testing.T) {
+	t.Parallel()
 	for _, active := range []bool{false, true} {
 		t.Run("active="+boolString(active), func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -147,6 +149,7 @@ func TestExternalAPIScanAdmissionRequiresTaskList(t *testing.T) {
 }
 
 func TestExternalAPIScanAdmissionRequiresCleanupPermissions(t *testing.T) {
+	t.Parallel()
 	permissions := []authorizationv1.ResourceAttributes{
 		{Namespace: "default", Group: "core.orka.ai", Resource: "repositoryscans", Subresource: "scans", Verb: "create", Name: "secured-scan"},
 		{Namespace: "default", Group: "core.orka.ai", Resource: "tasks", Verb: "list"},
@@ -223,6 +226,7 @@ func TestExternalAPIScanAdmissionRequiresCleanupPermissions(t *testing.T) {
 }
 
 func TestExternalAPIScannerPolicyConfigMapReads(t *testing.T) {
+	t.Parallel()
 	for _, action := range []struct {
 		name, method, route, path string
 		configuration             bool

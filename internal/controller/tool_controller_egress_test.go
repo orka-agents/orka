@@ -96,6 +96,7 @@ func reconcileEgressTestToolWith(t *testing.T, tool *corev1alpha1.Tool, executor
 }
 
 func TestToolReconcilerAppliesActorEgressBeforeResume(t *testing.T) {
+	t.Parallel()
 	var appliedActor string
 	var appliedRules []workspace.SubstrateEgressRule
 	applies := 0
@@ -130,6 +131,7 @@ func TestToolReconcilerAppliesActorEgressBeforeResume(t *testing.T) {
 }
 
 func TestToolReconcilerAppliesDenyAllEgressForEmptyAllowlist(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	_, got, _ := reconcileEgressTestTool(t, newEgressTestMCPTool(), func(_ context.Context, _ SubstrateConfig, _ string, rules []workspace.SubstrateEgressRule) error {
 		calls++
@@ -148,6 +150,7 @@ func TestToolReconcilerAppliesDenyAllEgressForEmptyAllowlist(t *testing.T) {
 }
 
 func TestToolReconcilerFailsClosedWhenEgressPolicyApplyFails(t *testing.T) {
+	t.Parallel()
 	executor, got, probes := reconcileEgressTestTool(t, newEgressTestMCPTool(), func(context.Context, SubstrateConfig, string, []workspace.SubstrateEgressRule) error {
 		return errors.New("control API unavailable")
 	})
@@ -163,6 +166,7 @@ func TestToolReconcilerFailsClosedWhenEgressPolicyApplyFails(t *testing.T) {
 }
 
 func TestToolReconcilerSuspendsRunningActorWhenEgressPolicyApplyFails(t *testing.T) {
+	t.Parallel()
 	fail := false
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	got, _, err := reconcileEgressTestToolWith(t, newEgressTestMCPTool(), executor, func(context.Context, SubstrateConfig, string, []workspace.SubstrateEgressRule) error {
@@ -192,6 +196,7 @@ func TestToolReconcilerSuspendsRunningActorWhenEgressPolicyApplyFails(t *testing
 }
 
 func TestToolReconcilerSurfacesFailedSuspendAfterEgressPolicyApplyFails(t *testing.T) {
+	t.Parallel()
 	suspendErr := errors.New("suspend refused")
 	executor := &recordingToolWorkspaceExecutor{releaseErr: suspendErr}
 	got, _, err := reconcileEgressTestToolWith(t, newEgressTestMCPTool(), executor, func(context.Context, SubstrateConfig, string, []workspace.SubstrateEgressRule) error {
@@ -209,6 +214,7 @@ func TestToolReconcilerSurfacesFailedSuspendAfterEgressPolicyApplyFails(t *testi
 }
 
 func TestToolReconcilerSkipsSuspendForActorsThatAreNotRunning(t *testing.T) {
+	t.Parallel()
 	for name, executor := range map[string]*recordingToolWorkspaceExecutor{
 		"created":   {claimCreated: true},
 		"suspended": {claimPhase: workspace.PhaseRetained},
@@ -225,6 +231,7 @@ func TestToolReconcilerSkipsSuspendForActorsThatAreNotRunning(t *testing.T) {
 }
 
 func TestToolReconcilerRejectsInvalidEgressAllowlist(t *testing.T) {
+	t.Parallel()
 	for _, rule := range []corev1alpha1.SubstrateActorEgressRule{
 		{Scheme: "https", Host: "*"},
 		{Scheme: "http", Host: "10.0.0.1"},
@@ -248,6 +255,7 @@ func TestToolReconcilerRejectsInvalidEgressAllowlist(t *testing.T) {
 }
 
 func TestToolReconcilerRejectsSubstrateMCPOutboundAccessPolicy(t *testing.T) {
+	t.Parallel()
 	tool := newEgressTestMCPTool()
 	tool.Spec.HTTP = &corev1alpha1.HTTPExecution{OutboundAccessPolicyRef: &corev1alpha1.LocalObjectReference{Name: "policy"}}
 	executor, got, _ := reconcileEgressTestTool(t, tool, allowSubstrateEgressForTest)
@@ -257,6 +265,7 @@ func TestToolReconcilerRejectsSubstrateMCPOutboundAccessPolicy(t *testing.T) {
 }
 
 func TestToolReconcilerRejectsReservedSubstrateMCPHeaders(t *testing.T) {
+	t.Parallel()
 	tool := newEgressTestMCPTool()
 	tool.Spec.HTTP = &corev1alpha1.HTTPExecution{Headers: map[string]string{"ate-target-actor": "victims/other"}}
 	executor, got, _ := reconcileEgressTestTool(t, tool, allowSubstrateEgressForTest)
@@ -347,6 +356,7 @@ func requireEgressUnverified(t *testing.T, tool corev1alpha1.Tool) {
 }
 
 func TestToolReconcilerStopsRunningActorWhenAnEditFailsBeforeItsEgressPolicy(t *testing.T) {
+	t.Parallel()
 	invalidEgress := func(tool *corev1alpha1.Tool) {
 		tool.Spec.MCP.SubstrateActor.Egress = []corev1alpha1.SubstrateActorEgressRule{{Scheme: "tls", Host: "example.com"}}
 	}
@@ -377,6 +387,7 @@ func TestToolReconcilerStopsRunningActorWhenAnEditFailsBeforeItsEgressPolicy(t *
 }
 
 func TestToolReconcilerStopsItsPooledActorWithoutAVerifiedEgressPolicy(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"edit rejected before the policy", "policy apply fails"} {
 		t.Run(name, func(t *testing.T) {
 			pool := &corev1alpha1.SubstrateActorPool{
@@ -416,6 +427,7 @@ func TestToolReconcilerStopsItsPooledActorWithoutAVerifiedEgressPolicy(t *testin
 }
 
 func TestToolReconcilerRetriesWhenAnEditedToolHasNoExecutorToStopItsActor(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, _ := runningEgressTestTool(t, executor, allowSubstrateEgressForTest)
 	editEgressTestTool(t, r, func(tool *corev1alpha1.Tool) { tool.Spec.MCP.SubstrateActor.Egress = nil })
@@ -432,6 +444,7 @@ func TestToolReconcilerRetriesWhenAnEditedToolHasNoExecutorToStopItsActor(t *tes
 }
 
 func TestToolReconcilerDeniesEgressAndRetriesTheStopWhenAnInvalidToolsTemplateIsGone(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, _ := runningEgressTestTool(t, executor, allowSubstrateEgressForTest)
 	if err := r.Delete(context.Background(), approvedMCPActorTemplateForTest()); err != nil {
@@ -452,6 +465,7 @@ func TestToolReconcilerDeniesEgressAndRetriesTheStopWhenAnInvalidToolsTemplateIs
 }
 
 func TestToolReconcilerDeniesEgressToAnActorWhoseTemplateIsGone(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	var applied []struct {
 		actorID string
@@ -497,6 +511,7 @@ func TestToolReconcilerDeniesEgressToAnActorWhoseTemplateIsGone(t *testing.T) {
 }
 
 func TestToolReconcilerDeletesARunningActorWhoseTemplateIsGoneWhileItsDenyAllPropagates(t *testing.T) {
+	t.Parallel()
 	deleteErr := errors.New("delete failed")
 	for _, tc := range []struct {
 		name      string
@@ -561,6 +576,7 @@ func TestToolReconcilerDeletesARunningActorWhoseTemplateIsGoneWhileItsDenyAllPro
 }
 
 func TestToolReconcilerDoesNotStopAnActorItHoldsNoLeaseFor(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, _ := runningEgressTestTool(t, executor, allowSubstrateEgressForTest)
 	if err := r.DeleteAllOf(context.Background(), &coordinationv1.Lease{}, client.InNamespace(defaultNS)); err != nil {
@@ -595,6 +611,7 @@ func TestToolReconcilerDoesNotStopAnActorItHoldsNoLeaseFor(t *testing.T) {
 }
 
 func TestToolReconcilerDeletesAnActorThatCannotBeSuspended(t *testing.T) {
+	t.Parallel()
 	stateless := func(r *ToolReconciler) {
 		validate := r.SubstrateTemplateValidator
 		r.SubstrateTemplateValidator = func(ctx context.Context, request *ExecutionWorkspaceRequest) error {
@@ -659,6 +676,7 @@ func TestToolReconcilerDeletesAnActorThatCannotBeSuspended(t *testing.T) {
 }
 
 func TestToolReconcilerStopsAnActorOfAReplacedTemplateAsOneWithoutItsTemplate(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		actorTemplateUID string
 		wantDeleted      bool
@@ -703,6 +721,7 @@ func TestToolReconcilerStopsAnActorOfAReplacedTemplateAsOneWithoutItsTemplate(t 
 }
 
 func TestToolReconcilerStopsThePreviousActorWhenItsReplacementHasNoEgressPolicy(t *testing.T) {
+	t.Parallel()
 	second := approvedMCPActorTemplateForTest()
 	second.SetName("mcp-template-next")
 	fail := false
@@ -732,6 +751,7 @@ func TestToolReconcilerStopsThePreviousActorWhenItsReplacementHasNoEgressPolicy(
 }
 
 func TestToolReconcilerRevokesAndStopsEveryHeldActorOfAnInvalidTool(t *testing.T) {
+	t.Parallel()
 	second := approvedMCPActorTemplateForTest()
 	second.SetName("mcp-template-next")
 	var denied []string
@@ -807,6 +827,7 @@ func (c failingPoolLeaseGetClient) Get(ctx context.Context, key client.ObjectKey
 }
 
 func TestToolReconcilerRevokesAProvenActorWhenAnotherLeaseCannotBeRead(t *testing.T) {
+	t.Parallel()
 	pool := &corev1alpha1.SubstrateActorPool{
 		ObjectMeta: metav1.ObjectMeta{Name: testMCPPoolName, Namespace: "pools"},
 		Status:     corev1alpha1.SubstrateActorPoolStatus{TemplateUID: "validated-native-template-uid"},
@@ -859,6 +880,7 @@ func TestToolReconcilerRevokesAProvenActorWhenAnotherLeaseCannotBeRead(t *testin
 }
 
 func TestToolReconcilerTreatsAnAbsentHeldActorAsStopped(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, _ := runningEgressTestTool(t, executor, allowSubstrateEgressForTest)
 	gone := deterministicSubstrateToolActorID(defaultNS, "mcp-tool", "ate-demo", "mcp-template-gone")
@@ -881,6 +903,7 @@ func TestToolReconcilerTreatsAnAbsentHeldActorAsStopped(t *testing.T) {
 }
 
 func TestNativeSubstrateTemplateSuspendUnsupported(t *testing.T) {
+	t.Parallel()
 	template := func(fidelity ateapipb.SnapshotFidelity, volume *ateapipb.Volume, mount string) *ateapipb.ActorTemplate {
 		container := &ateapipb.Container{Name: "mcp"}
 		if mount != "" {
@@ -934,6 +957,7 @@ func requireEgressPropagating(t *testing.T, tool corev1alpha1.Tool) {
 }
 
 func TestToolReconcilerStopsARunningActorWhileItsReplacedEgressPolicyPropagates(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, policy := propagatingEgressTestTool(t, executor)
 	running := getEgressTestTool(t, r)
@@ -974,6 +998,7 @@ func TestToolReconcilerStopsARunningActorWhileItsReplacedEgressPolicyPropagates(
 }
 
 func TestToolReconcilerStopsARunningActorWhoseEgressPolicyWasRecreated(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, policy := propagatingEgressTestTool(t, executor)
 	running := getEgressTestTool(t, r)
@@ -990,6 +1015,7 @@ func TestToolReconcilerStopsARunningActorWhoseEgressPolicyWasRecreated(t *testin
 }
 
 func TestToolReconcilerRetriesWhenItCannotStopAnActorWhoseEgressPolicyPropagates(t *testing.T) {
+	t.Parallel()
 	suspendErr := errors.New("suspend refused")
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, policy := propagatingEgressTestTool(t, executor)
@@ -1006,6 +1032,7 @@ func TestToolReconcilerRetriesWhenItCannotStopAnActorWhoseEgressPolicyPropagates
 }
 
 func TestToolReconcilerRecreatesAnUnsuspendableActorWhileItsEgressPolicyPropagates(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, policy := propagatingEgressTestTool(t, executor)
 	editEgressTestTool(t, r, func(tool *corev1alpha1.Tool) { tool.Spec.MCP.SubstrateActor.Boot = true })
@@ -1060,6 +1087,7 @@ func TestToolReconcilerRecreatesAnUnsuspendableActorWhileItsEgressPolicyPropagat
 }
 
 func TestToolReconcilerWaitsBeforeTheFirstBootOfANewActor(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	created := time.Now()
 	policy := &workspace.SubstrateEgressPolicyState{Version: 1, CreateTime: created, UpdateTime: created, ActorCreateTime: created}
@@ -1096,6 +1124,7 @@ func TestToolReconcilerWaitsBeforeTheFirstBootOfANewActor(t *testing.T) {
 }
 
 func TestToolReconcilerDoesNotWaitForAnEgressPolicyStoredLongAgo(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	tool := newEgressTestMCPTool()
 	tool.Generation = 1
@@ -1123,6 +1152,7 @@ func TestToolReconcilerDoesNotWaitForAnEgressPolicyStoredLongAgo(t *testing.T) {
 }
 
 func TestToolReconcilerDoesNotWaitWhenEgressPolicyPropagationIsZero(t *testing.T) {
+	t.Parallel()
 	executor := &recordingToolWorkspaceExecutor{claimCreateds: []bool{true}}
 	r, policy := propagatingEgressTestTool(t, executor)
 	r.SubstrateConfig.EgressPolicyPropagation = 0
@@ -1136,6 +1166,7 @@ func TestToolReconcilerDoesNotWaitWhenEgressPolicyPropagationIsZero(t *testing.T
 }
 
 func TestSubstrateConfigWaitsForEgressPolicyPropagationByDefault(t *testing.T) {
+	t.Parallel()
 	cfg, err := SubstrateConfigFromEnv(func(string) string { return "" })
 	if err != nil || cfg.EgressPolicyPropagation != 14*time.Second {
 		t.Fatalf("EgressPolicyPropagation = %s, %v, want the gateway default of 10s cache plus a 4s fetch", cfg.EgressPolicyPropagation, err)

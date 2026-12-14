@@ -98,6 +98,8 @@ func (d *ACPDispatcher) sessionTurnRequiresTerminalRecovery(
 	switch task.Status.Phase {
 	case corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseSucceeded,
 		corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseScheduled:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -174,6 +176,8 @@ func (d *ACPDispatcher) reconcileUnfinalizedTaskSession(
 			return nil
 		}
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+	case store.PromptExecutionQueued:
+		fallthrough
 	default:
 		return fmt.Errorf("unsupported unfinalized ACP SessionTurn attempt state %s", attempt.ExecutionState)
 	}
@@ -662,16 +666,18 @@ func (d *ACPDispatcher) quiesceInterruptedTaskSessionPreparation(
 	}
 	if !bound {
 		switch attempt.ExecutionState {
-		case store.PromptExecutionReserved, store.PromptExecutionCancelled:
+		case store.PromptExecutionReserved, store.PromptExecutionCancelled, store.PromptExecutionFailed:
 			return nil, nil
 		case store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 			if err := d.requeuePreSubmissionTask(cleanupCtx, task, attemptID, fence, context.DeadlineExceeded); err != nil {
 				return nil, err
 			}
 			return nil, nil
-		default:
-			return nil, fmt.Errorf("%w: interrupted session preparation left prompt attempt %s in state %s", store.ErrConflict, attempt.ID, attempt.ExecutionState)
+		case store.PromptExecutionQueued, store.PromptExecutionSubmitting,
+			store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+			store.PromptExecutionSettling, store.PromptExecutionSucceeded, store.PromptExecutionOutcomeUnknown:
 		}
+		return nil, fmt.Errorf("%w: interrupted session preparation left prompt attempt %s in state %s", store.ErrConflict, attempt.ID, attempt.ExecutionState)
 	}
 
 	session, err := d.recoveredTaskSession(cleanupCtx, task, attempt)
@@ -865,6 +871,8 @@ func (d *ACPDispatcher) finalizeTaskSessionResult(
 		message = "ACP delivery failed"
 	case corev1alpha1.TaskPhaseCancelled:
 		message = cancelledBeforePublishMessage(delivery, "publication cancelled before push")
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
 	payload, err := json.Marshal(taskTerminalProjection{
 		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: task.Status.Execution.Attempt,

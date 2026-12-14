@@ -28,6 +28,7 @@ import (
 )
 
 func TestNativeRestoreRequiresExactResumeAndRebindsCurrentPolicy(t *testing.T) {
+	t.Parallel()
 	snapshot := storetest.NativeSessionSnapshot(t, "existing private context")
 	session := &acpTaskSession{NativeSession: &store.NativeSessionRecord{Snapshot: snapshot}, Bootstrap: &ACPBootstrapTranscript{}}
 	request := harnessv2.CreateRuntimeSessionRequest{Profile: harnessv2.RuntimeProfile{ProviderKind: "codex"}, Metadata: harnessv2.MutationMetadata{Fence: harnessv2.Fence{
@@ -67,6 +68,7 @@ func (s *nativeFinalizationFailureStore) FinalizeSessionTurn(ctx context.Context
 }
 
 func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
+	t.Parallel()
 	for _, failSave := range []bool{false, true} {
 		name := "saved"
 		if failSave {
@@ -76,7 +78,7 @@ func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			snapshot := storetest.NativeSessionSnapshot(t, "private completed native conversation")
-			var persistence *sealedTestStore
+			var persistence *sealedControlTestStore
 			var firstCapture *harnessv2.CaptureNativeSessionRequest
 			captureCalls, deleteCalls := 0, 0
 			var continuationCreate *harnessv2.CreateRuntimeSessionRequest
@@ -123,12 +125,12 @@ func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
 					task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "native-session", Create: true, Append: true}
 				})
 			defer fixture.stop()
-			persistence = fixture.dispatcher.ResultStore.(*sealedTestStore)
+			persistence = fixture.controlStore
 			failing := &nativeFinalizationFailureStore{DurableControlStore: persistence, fail: failSave}
 			fixture.dispatcher.Store = failing
 			fixture.dispatcher.EventStore = persistence
 			continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-				SessionControls: failing, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+				SessionControls: failing, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
 			})
 			require.NoError(t, err)
 			fixture.dispatcher.Sessions = continuity
@@ -212,6 +214,7 @@ func TestACPDispatcherCapturesNativeSessionBeforeDeletion(t *testing.T) {
 }
 
 func TestACPDispatcherUnsupportedNativeCapturePreservesContinuityPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ imported, failWarning bool }{{}, {failWarning: true}, {imported: true}} {
 		imported := tc.imported
 		name := "canonical-session"
@@ -237,11 +240,11 @@ func TestACPDispatcherUnsupportedNativeCapturePreservesContinuityPolicy(t *testi
 					task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: name, Create: true, Append: true}
 				})
 			defer fixture.stop()
-			persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+			persistence := fixture.controlStore
 			warningStore := &nativeWarningFailureStore{Store: persistence.Store, fail: tc.failWarning}
 			fixture.dispatcher.EventStore = warningStore
 			continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-				SessionControls: persistence, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+				SessionControls: persistence, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
 				NewSessionUID: func() (string, error) { return "fixed-native-owner", nil },
 			})
 			require.NoError(t, err)
@@ -313,6 +316,7 @@ func TestACPDispatcherUnsupportedNativeCapturePreservesContinuityPolicy(t *testi
 }
 
 func TestACPDispatcherUnknownNativeInstallRetainsExactGenerationAndLease(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	snapshot := storetest.NativeSessionSnapshot(t, "native import awaiting install receipt")
@@ -333,10 +337,10 @@ func TestACPDispatcherUnknownNativeInstallRetainsExactGenerationAndLease(t *test
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "unknown-import", Create: true, Append: true}
 		})
 	defer fixture.stop()
-	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
+	persistence := fixture.controlStore
 	fixture.dispatcher.EventStore = persistence
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: persistence, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+		SessionControls: persistence, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
 		NewSessionUID: func() (string, error) { return "unknown-native-owner", nil },
 	})
 	require.NoError(t, err)
@@ -401,6 +405,7 @@ func (s *nativeWarningFailureStore) AppendExecutionEventIfAbsent(ctx context.Con
 }
 
 func TestLegacyTaskRejectsNativeSessionBeforeLockAndAppend(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "native-legacy.db"))
 	require.NoError(t, err)

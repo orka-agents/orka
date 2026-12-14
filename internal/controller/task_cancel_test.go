@@ -47,6 +47,7 @@ func (s *cancelGuardStore) WithControllerEpochMutation(ctx context.Context, _ st
 }
 
 func TestRequestedAgentTaskCancellation(t *testing.T) {
+	t.Parallel()
 	agent := func(mutate func(*corev1alpha1.Task)) *corev1alpha1.Task {
 		task := &corev1alpha1.Task{
 			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{labels.AnnotationCancelRequested: "stop"}},
@@ -82,6 +83,7 @@ func TestRequestedAgentTaskCancellation(t *testing.T) {
 }
 
 func TestCancelRequestedAgentTask(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -89,7 +91,7 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	base := sqlite.NewStore(db, "test")
+	base := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	controls := &cancelGuardStore{DurableControlStore: base}
 	epochs := NewControllerEpochManager(base, "controller")
 	done := make(chan error, 1)
@@ -118,7 +120,8 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 	queued := task("queued", func(t *corev1alpha1.Task) { t.Status.Phase = corev1alpha1.TaskPhasePending })
 	finished := task("finished", func(t *corev1alpha1.Task) { t.Status.Phase = corev1alpha1.TaskPhaseSucceeded })
 	objects := []client.Object{running, queued, finished}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(objects...).WithStatusSubresource(objects...).Build()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(base.objects).
+		WithObjects(objects...).WithStatusSubresource(objects...).Build()
 
 	reconciler := &TaskReconciler{Client: c, DurableControlStore: controls, ControllerEpochManager: epochs}
 	for name, want := range map[string]corev1alpha1.TaskPhase{
@@ -172,6 +175,7 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 }
 
 func TestRequestedCancellationMessageReadsTheLiveTask(t *testing.T) {
+	t.Parallel()
 	requested := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "requested", Namespace: testNS, UID: "requested-uid",
 		Annotations: map[string]string{labels.AnnotationCancelRequested: " cancelled by alice: wrong repository "},
@@ -195,6 +199,7 @@ func TestRequestedCancellationMessageReadsTheLiveTask(t *testing.T) {
 }
 
 func TestACPMCPBrokerRefusesCallsOnceCancellationIsRequested(t *testing.T) {
+	t.Parallel()
 	request, _ := testMCPBrokerRequest(t, harnessv2.MCPToolEffectReadOnly)
 	fence := store.ControllerEpochFence{Epoch: int64(request.Metadata.Fence.ControllerEpoch)}
 	task := &corev1alpha1.Task{
@@ -220,6 +225,7 @@ func TestACPMCPBrokerRefusesCallsOnceCancellationIsRequested(t *testing.T) {
 }
 
 func TestACPDispatcherSettlesCancellationDuringRuntimeSessionCreate(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const request = "cancelled by alice: wrong repository"
@@ -296,6 +302,7 @@ func cancelTaskForTest(ctx context.Context, c client.Client, task *corev1alpha1.
 }
 
 func TestCancelledTaskSettlesItsPendingClassWorkspaceAttachment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, workspaceKey, retirer := cancelTaskWithPendingClassWorkspace(t)
 	key := client.ObjectKeyFromObject(task)
@@ -353,13 +360,13 @@ func cancelTaskWithPendingClassWorkspace(t *testing.T) (*TaskReconciler, *corev1
 	task := acpClassTestTask(func(task *corev1alpha1.Task) {
 		task.Finalizers = []string{labels.TaskFinalizer}
 	})
-	r := acpClassTestReconciler(t, append(fixture.objects(), task)...)
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	r := acpClassTestReconcilerOnCluster(t, controls.objects, append(fixture.objects(), task)...)
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -426,6 +433,7 @@ func cancelTaskWithPendingClassWorkspace(t *testing.T) (*TaskReconciler, *corev1
 }
 
 func TestPublicationHonorsARecordedCancelRequest(t *testing.T) {
+	t.Parallel()
 	running := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "running", Namespace: testNS, UID: "running-uid"},
 		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
@@ -444,6 +452,7 @@ func TestPublicationHonorsARecordedCancelRequest(t *testing.T) {
 }
 
 func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -451,7 +460,7 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -467,7 +476,8 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 			State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-1",
 		}},
 	}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).WithStatusSubresource(task).Build()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(controls.objects).
+		WithObjects(task).WithStatusSubresource(task).Build()
 	d := &ACPDispatcher{Client: c, APIReader: c, Store: controls, Epochs: epochs}
 	delivery := corev1alpha1.TaskDeliveryStatus{
 		State: corev1alpha1.TaskDeliveryStateCancelledBeforePublish, Outcome: corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish,
@@ -485,6 +495,7 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 }
 
 func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -492,7 +503,7 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -516,13 +527,14 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(controls.objects).
+		WithObjects(task).WithStatusSubresource(task).Build()
 	if _, err := controls.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: testControlDigestForDispatcher("unprojected-request"),
 		ExecutionState: store.PromptExecutionQueued, DeliveryState: store.PromptDeliveryNotRequested, CreatedAt: time.Now().UTC(),
 	}), fence); err != nil {
 		t.Fatal(err)
 	}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).WithStatusSubresource(task).Build()
 	guarded := &cancelGuardStore{DurableControlStore: controls}
 	r := &TaskReconciler{Client: c, DurableControlStore: guarded, ControllerEpochManager: epochs}
 	if err := r.cancelRequestedAgentTask(ctx, task.DeepCopy()); err != nil {
@@ -552,6 +564,7 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 }
 
 func TestReconcileCancelsBeforeAFailingWorkspaceProjection(t *testing.T) {
+	t.Parallel()
 	const request = "cancelled by alice: wrong repository"
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -621,6 +634,7 @@ func TestReconcileCancelsBeforeAFailingWorkspaceProjection(t *testing.T) {
 }
 
 func TestRuntimeWatcherStopsARunOnACancelRequest(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "running", Namespace: "default", UID: "running-uid",
@@ -650,6 +664,7 @@ func TestRuntimeWatcherStopsARunOnACancelRequest(t *testing.T) {
 }
 
 func TestCancelledTaskCancelsTheChildrenItControls(t *testing.T) {
+	t.Parallel()
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default", UID: "parent-uid"},
 		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseCancelled},
@@ -738,6 +753,7 @@ func TestCancelledTaskCancelsTheChildrenItControls(t *testing.T) {
 }
 
 func TestInterruptedCancelStopsTheJobWhileAChildRefuses(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -792,6 +808,7 @@ func TestInterruptedCancelStopsTheJobWhileAChildRefuses(t *testing.T) {
 }
 
 func TestCancelReachesLocalChildrenWithNamespaceScopedTaskAccess(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default", UID: "parent-uid"},
@@ -839,6 +856,7 @@ func TestCancelReachesLocalChildrenWithNamespaceScopedTaskAccess(t *testing.T) {
 }
 
 func TestCancelReachesGrandchildrenThroughACancelRequestedChild(t *testing.T) {
+	t.Parallel()
 	controller := true
 	owner := func(name string, uid types.UID) []metav1.OwnerReference {
 		return []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task", Name: name, UID: uid, Controller: &controller}}
@@ -878,6 +896,7 @@ func TestCancelReachesGrandchildrenThroughACancelRequestedChild(t *testing.T) {
 }
 
 func TestJobCreationSeesACancelTheCacheMissed(t *testing.T) {
+	t.Parallel()
 	stale := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "native", Namespace: testNS, UID: "native-uid"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
@@ -900,6 +919,7 @@ func TestJobCreationSeesACancelTheCacheMissed(t *testing.T) {
 }
 
 func TestCancelReachesGrandchildrenThroughADeletingChild(t *testing.T) {
+	t.Parallel()
 	controller := true
 	owner := func(name string, uid types.UID) []metav1.OwnerReference {
 		return []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task", Name: name, UID: uid, Controller: &controller}}
@@ -947,6 +967,7 @@ func (failingUsageStore) RegisterUsageTask(context.Context, store.UsageTask) err
 }
 
 func TestUsageOutageStillCancelsDelegatedWork(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -980,6 +1001,7 @@ func TestUsageOutageStillCancelsDelegatedWork(t *testing.T) {
 }
 
 func TestCancelCascadeListsATreeOnce(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid"},
@@ -1045,6 +1067,7 @@ func TestCancelCascadeListsATreeOnce(t *testing.T) {
 }
 
 func TestCancelCascadeReachesParkedChildChains(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid"},
@@ -1128,6 +1151,7 @@ func TestCancelCascadeReachesParkedChildChains(t *testing.T) {
 }
 
 func TestRequestedCancellationMessagesAreBounded(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 4*acpPromptFailureMessageLimit)
 	native := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{labels.AnnotationCancelRequested: long}},
@@ -1145,6 +1169,7 @@ func TestRequestedCancellationMessagesAreBounded(t *testing.T) {
 }
 
 func TestLateDelegatedChildCancelsItselfUnderAStoppedAncestor(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid",

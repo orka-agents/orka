@@ -103,8 +103,10 @@ func (a externalACPAdapter) profile(model string) (ProviderProfile, error) {
 				a.modelEnv:        model,
 				a.configDigestEnv: requiredEnv(EnvAgentConfigurationDigest),
 			}
-			if a.kind == providerKindAgentKit && len(request.MCPConfiguration.ApprovalPolicy.RequiredTools) > 0 {
-				environment[agentKitMCPTimeoutEnv] = strconv.Itoa(int(harnessv2.MCPApprovalCallTimeout / time.Second))
+			if a.kind == providerKindAgentKit {
+				if timeout := agentKitMCPCallTimeout(request); timeout > 0 {
+					environment[agentKitMCPTimeoutEnv] = strconv.Itoa(int(timeout / time.Second))
+				}
 			}
 			return environment, nil
 		},
@@ -151,14 +153,15 @@ func (a externalACPAdapter) adapterDigests() map[string]string {
 
 func providerCapabilities(provider, model string) harnessv2.ProviderCapabilities {
 	capabilities := harnessv2.ProviderCapabilities{
-		ProviderKinds:               []string{provider},
-		Models:                      []string{model},
-		SupportsPermissions:         true,
-		SupportsCancel:              true,
-		SupportsTools:               true,
-		SupportsImages:              true,
-		SupportsEmbeddedResources:   true,
-		SupportsNativePermissionAsk: acp.BuiltInRuntimeSupportsNativePermissionAsk(provider),
+		ProviderKinds:                []string{provider},
+		Models:                       []string{model},
+		SupportsPermissions:          true,
+		SupportsCancel:               true,
+		SupportsTools:                true,
+		SupportsImages:               true,
+		SupportsEmbeddedResources:    true,
+		SupportsNativePermissionAsk:  acp.BuiltInRuntimeSupportsNativePermissionAsk(provider),
+		SupportsToolOutputTokenLimit: acp.BuiltInRuntimeSupportsToolOutputTokenLimit(provider),
 	}
 	if isExternalACPProvider(provider) {
 		capabilities.SupportsPermissions = false
@@ -167,4 +170,11 @@ func providerCapabilities(provider, model string) harnessv2.ProviderCapabilities
 		capabilities.SupportsEmbeddedResources = false
 	}
 	return capabilities
+}
+
+func agentKitMCPCallTimeout(request harnessv2.CreateRuntimeSessionRequest) time.Duration {
+	if len(request.MCPConfiguration.ApprovalPolicy.RequiredTools) > 0 {
+		return harnessv2.MCPApprovalCallTimeout
+	}
+	return brokeredWaitCallTimeout(request)
 }

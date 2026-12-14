@@ -46,6 +46,7 @@ func (e *ahpRecordingEmitter) Emit(_ context.Context, _ string, actions ...ahpty
 }
 
 func TestAHPTerminalOutputKeepsWhatTheJournalRefused(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{refuse: true}
 	out := newAHPTerminalOutput(context.Background(), emit, "ahp-terminal:/t", nil)
 	n, err := out.Write([]byte("first "))
@@ -66,6 +67,7 @@ func TestAHPTerminalOutputKeepsWhatTheJournalRefused(t *testing.T) {
 }
 
 func TestAHPTerminalOutputRetriesItsLastFlush(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{refuse: true}
 	out := newAHPTerminalOutput(context.Background(), emit, "ahp-terminal:/t", nil)
 	_, err := out.Write([]byte("last words"))
@@ -83,6 +85,7 @@ func TestAHPTerminalOutputRetriesItsLastFlush(t *testing.T) {
 }
 
 func TestAHPTerminalOutputHoldsOnlySoMuch(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{refuse: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	out := newAHPTerminalOutput(ctx, emit, "ahp-terminal:/t", nil)
@@ -106,6 +109,7 @@ func TestAHPTerminalOutputHoldsOnlySoMuch(t *testing.T) {
 }
 
 func TestAHPTerminalOutputNeverSplitsACharacter(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{}
 	out := newAHPTerminalOutput(context.Background(), emit, "ahp-terminal:/t", nil)
 	text := strings.Repeat("héllo wörld ✓ ", 5000)
@@ -127,6 +131,7 @@ func TestAHPTerminalOutputNeverSplitsACharacter(t *testing.T) {
 }
 
 func TestAHPTerminalOutputFlushesQuietOutput(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{}
 	out := newAHPTerminalOutput(context.Background(), emit, "ahp-terminal:/t", nil)
 	_, _ = out.Write([]byte("$ "))
@@ -138,6 +143,7 @@ func TestAHPTerminalOutputFlushesQuietOutput(t *testing.T) {
 }
 
 func TestAHPTerminalOutputRedactsTheWorkspaceToken(t *testing.T) {
+	t.Parallel()
 	const token = "ghu_0123456789abcdefghijklmnopqrstuvwx"
 	for name, tc := range map[string]struct {
 		writes []string
@@ -201,6 +207,7 @@ func TestAHPTerminalOutputRedactsTheWorkspaceToken(t *testing.T) {
 }
 
 func TestAHPTerminalOutputRedactsAtEveryCut(t *testing.T) {
+	t.Parallel()
 	const token = "ghu_0123456789abcdefghijklmnopqrstuvwx"
 	for _, text := range []string{
 		"$ cat token\r\n" + token + "\r\n$ ",
@@ -229,6 +236,7 @@ func TestAHPTerminalOutputRedactsAtEveryCut(t *testing.T) {
 }
 
 func TestAHPTerminalTitleChangesReachTheTerminalList(t *testing.T) {
+	t.Parallel()
 	principal := ahphost.Principal{UserKey: "alice"}
 	b := &ahpBackend{shells: map[string]*ahpTerminal{}}
 	b.shells[ahpTerminalKey(principal.UserKey, "ahp-terminal:/t")] = &ahpTerminal{
@@ -244,6 +252,7 @@ func TestAHPTerminalTitleChangesReachTheTerminalList(t *testing.T) {
 }
 
 func TestAHPValidBranch(t *testing.T) {
+	t.Parallel()
 	_, gitErr := exec.LookPath("git")
 	for _, good := range []string{"main", "octocat-quiet-meadow", "orka/session-1a2b", "feature/x.y_z", "a./b"} {
 		require.True(t, ahpValidBranch(good), good)
@@ -258,6 +267,7 @@ func TestAHPValidBranch(t *testing.T) {
 }
 
 func TestAHPTerminalsAreTheirOwnersOnly(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	bob := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "bob")}
@@ -281,6 +291,7 @@ func TestAHPTerminalsAreTheirOwnersOnly(t *testing.T) {
 }
 
 func TestAHPTerminalOutputPassesMalformedBytesOn(t *testing.T) {
+	t.Parallel()
 	emit := &ahpRecordingEmitter{}
 	out := newAHPTerminalOutput(context.Background(), emit, "ahp-terminal:/t", nil)
 	garbage := make([]byte, 2*ahpTerminalChunkMax+5)
@@ -302,6 +313,7 @@ func TestAHPTerminalOutputPassesMalformedBytesOn(t *testing.T) {
 }
 
 func TestAHPTerminalSizeQueueEndsWithTheTerminal(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	term := &ahpTerminal{ctx: ctx, sizes: make(chan remotecommand.TerminalSize)}
 	done := make(chan *remotecommand.TerminalSize)
@@ -316,6 +328,7 @@ func TestAHPTerminalSizeQueueEndsWithTheTerminal(t *testing.T) {
 }
 
 func TestAHPTerminalRefusesInputItCannotQueue(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -338,6 +351,7 @@ func TestAHPTerminalRefusesInputItCannotQueue(t *testing.T) {
 }
 
 func TestAHPTerminalReleasesInputTheHostCouldNotApply(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -358,6 +372,7 @@ func TestAHPTerminalReleasesInputTheHostCouldNotApply(t *testing.T) {
 }
 
 func TestAHPTerminalBoundsQueuedInputByBytes(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -381,6 +396,7 @@ func TestAHPTerminalBoundsQueuedInputByBytes(t *testing.T) {
 }
 
 func TestAHPRetiredTerminalURIsStayBounded(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	start := time.Now()
 	for i := range ahpRetiredTerminalsMax + 10 {
@@ -398,6 +414,7 @@ func TestAHPRetiredTerminalURIsStayBounded(t *testing.T) {
 }
 
 func TestAHPTerminalURIsAreNotReused(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -418,6 +435,7 @@ func TestAHPTerminalURIsAreNotReused(t *testing.T) {
 }
 
 func TestAHPWorkspaceGitChangesFinishAndTakeTurns(t *testing.T) {
+	t.Parallel()
 	w := &ahpWorkspaces{}
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	release := make(chan struct{})
@@ -458,6 +476,7 @@ func TestAHPWorkspaceGitChangesFinishAndTakeTurns(t *testing.T) {
 }
 
 func TestAHPOldWorktreeStaysWhileATerminalRuns(t *testing.T) {
+	t.Parallel()
 	env := newAHPTestEnv(t)
 	alice := ahphost.Principal{UserKey: ahphost.UserKey("https://issuer.example", "alice")}
 	ctx, cancel := context.WithCancel(context.Background())

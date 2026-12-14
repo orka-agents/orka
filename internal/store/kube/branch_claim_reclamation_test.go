@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreateBranchClaimRecoversLostCreateAcknowledgement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	kubeStore.client = &persistBranchClaimThenErrorClient{Client: kubeClient}
@@ -48,6 +49,7 @@ func (c *persistBranchClaimThenErrorClient) Create(ctx context.Context, object c
 }
 
 func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	claim, err := kubeStore.CreateBranchClaim(ctx, &controlstore.BranchClaim{
@@ -63,6 +65,11 @@ func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
 	staleVersion.ExpectedVersion++
 	if err := kubeStore.ReclaimBranchClaim(ctx, staleVersion); !errors.Is(err, controlstore.ErrConflict) {
 		t.Fatalf("ReclaimBranchClaim(stale version) error = %v, want ErrConflict", err)
+	}
+	staleBaseline := request
+	staleBaseline.ExpectedLastVerified = controlstore.RemoteRefState{SHA: strings.Repeat("0", 40)}
+	if err := kubeStore.ReclaimBranchClaim(ctx, staleBaseline); !errors.Is(err, controlstore.ErrConflict) {
+		t.Fatalf("ReclaimBranchClaim(stale baseline) error = %v, want ErrConflict", err)
 	}
 	if err := kubeStore.ReclaimBranchClaim(ctx, request); err != nil {
 		t.Fatalf("ReclaimBranchClaim: %v", err)
@@ -95,6 +102,7 @@ func TestReclaimBranchClaimIsExactAndRecoverySafe(t *testing.T) {
 }
 
 func TestReclaimBranchClaimReclaimsSessionAndPreservesBlockedClaims(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	sessionClaim, err := kubeStore.CreateBranchClaim(ctx, &controlstore.BranchClaim{

@@ -773,6 +773,14 @@ func (s *Store) upsertFinding(ctx context.Context, finding *store.Finding, obser
 		       AND security_findings.validation_status = 'pending'
 		       THEN excluded.validation_status
 		     WHEN security_findings.validation_status = 'validated'
+		       AND excluded.validation_status = 'failed'
+		       AND security_findings.scan_run_id != ''
+		       AND security_findings.scan_run_id = excluded.scan_run_id
+		       AND security_findings.commit_sha != ''
+		       AND lower(security_findings.commit_sha) = lower(excluded.commit_sha)
+		       AND excluded.validation_json LIKE '%"verification_class":"poc_failed"%'
+		       THEN excluded.validation_status
+		     WHEN security_findings.validation_status = 'validated'
 		       AND excluded.validation_status != 'validated'
 		       THEN security_findings.validation_status
 		     WHEN excluded.validation_status = 'error'
@@ -869,6 +877,14 @@ func (s *Store) upsertFinding(ctx context.Context, finding *store.Finding, obser
 		       THEN excluded.validation_json
 		     WHEN ? AND security_findings.scan_run_id != excluded.scan_run_id
 		       AND security_findings.validation_status = 'pending'
+		       THEN excluded.validation_json
+		     WHEN security_findings.validation_status = 'validated'
+		       AND excluded.validation_status = 'failed'
+		       AND security_findings.scan_run_id != ''
+		       AND security_findings.scan_run_id = excluded.scan_run_id
+		       AND security_findings.commit_sha != ''
+		       AND lower(security_findings.commit_sha) = lower(excluded.commit_sha)
+		       AND excluded.validation_json LIKE '%"verification_class":"poc_failed"%'
 		       THEN excluded.validation_json
 		     WHEN security_findings.validation_status = 'validated'
 		       AND excluded.validation_status != 'validated'
@@ -1649,8 +1665,8 @@ func (s *Store) ListDroppedFindings(ctx context.Context, filter store.DroppedFin
 		args = append(args, filter.Reason)
 	}
 	if filter.ReasonContains != "" {
-		query.WriteString(` AND reason LIKE ?`)
-		args = append(args, "%"+filter.ReasonContains+"%")
+		query.WriteString(` AND ` + containsSQL("reason"))
+		args = append(args, foldASCII(filter.ReasonContains))
 	}
 	query.WriteString(` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
 	args = append(args, filter.Limit, offset)

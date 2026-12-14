@@ -17,6 +17,7 @@ import (
 )
 
 func TestResponsesRejectsMissingTextParts(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"user", "assistant", "tool_result"} {
 		for _, value := range []string{"missing", "null", "empty"} {
 			for _, stream := range []bool{false, true} {

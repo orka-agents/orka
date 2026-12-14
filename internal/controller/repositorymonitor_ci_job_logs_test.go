@@ -16,6 +16,7 @@ import (
 )
 
 func TestRepositoryMonitorCIEvidenceActionsJobLogTail(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var blobAuthHeader string
 	blobServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

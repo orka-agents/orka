@@ -10,6 +10,7 @@ import (
 )
 
 func TestRepositoryScanPatchTaskWorkspaceBindsRoleSeparatedCredentials(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{
 		Spec: corev1alpha1.RepositoryScanSpec{
 			RepoURL:                      "https://github.com/example/source.git",
@@ -47,6 +48,7 @@ func TestRepositoryScanPatchTaskWorkspaceBindsRoleSeparatedCredentials(t *testin
 }
 
 func TestRepositoryScanTaskWorkspaceUsesLegacyCredentialForReadOnlyFallback(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
 		RepoURL:      "https://github.com/example/source.git",
 		GitSecretRef: &corev1.LocalObjectReference{Name: "legacy-read"},
@@ -64,6 +66,7 @@ func TestRepositoryScanTaskWorkspaceUsesLegacyCredentialForReadOnlyFallback(t *t
 const testCanonicalScanSourceCloneURL = "https://github.com/example/source"
 
 func TestRepositoryScanTaskWorkspaceCanonicalizesSSHRepositoryURLs(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
 		RepoURL:  "git@github.com:example/source.git",
 		ForkRepo: "git@github.com:example/fork.git",
@@ -88,6 +91,7 @@ func TestRepositoryScanTaskWorkspaceCanonicalizesSSHRepositoryURLs(t *testing.T)
 }
 
 func TestRepositoryScanPatchCredentialRefsRequireDistinctExplicitRoles(t *testing.T) {
+	t.Parallel()
 	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{
 		GitSecretRef:                 &corev1.LocalObjectReference{Name: "legacy-read"},
 		ReadCredentialRef:            &corev1.LocalObjectReference{Name: "source-read"},

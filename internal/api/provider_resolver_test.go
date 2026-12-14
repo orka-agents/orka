@@ -82,6 +82,7 @@ const (
 )
 
 func TestProviderResolver_LookupProvider(t *testing.T) {
+	t.Parallel()
 	provider := makeProvider("my-provider", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "gpt-4")
 	k := fake.NewClientBuilder().WithScheme(newScheme()).WithRuntimeObjects(provider).Build()
 	r := NewProviderResolver(k, DefaultChatConfig())
@@ -100,6 +101,7 @@ func TestProviderResolver_LookupProvider(t *testing.T) {
 }
 
 func TestProviderResolver_ResolveAPIKey(t *testing.T) {
+	t.Parallel()
 	provider := makeProvider("p", "default", corev1alpha1.ProviderTypeOpenAI, "my-secret", "")
 
 	t.Run("default key name", func(t *testing.T) {
@@ -150,6 +152,7 @@ func TestProviderResolver_ResolveAPIKey(t *testing.T) {
 }
 
 func TestProviderResolverMasksMissingAndDisallowedExplicitNames(t *testing.T) {
+	t.Parallel()
 	denied := errors.New("provider reference denied")
 	provider := makeProvider("hidden", "default", corev1alpha1.ProviderTypeOpenAI, "hidden-secret", "gpt-4o")
 	secret := makeSecret("hidden-secret", "default", "api-key", "test-key")
@@ -180,6 +183,7 @@ func TestProviderResolverMasksMissingAndDisallowedExplicitNames(t *testing.T) {
 }
 
 func TestProviderResolverAuthorizesReferenceWithProviderType(t *testing.T) {
+	t.Parallel()
 	denied := errors.New("provider reference denied")
 	byType := func(info ProviderResolutionInfo) error {
 		if info.Type == string(corev1alpha1.ProviderTypeOpenAI) {
@@ -214,6 +218,7 @@ func TestProviderResolverAuthorizesReferenceWithProviderType(t *testing.T) {
 }
 
 func TestProviderResolverAuthorizesUseBeforeReadingCredential(t *testing.T) {
+	t.Parallel()
 	denied := errors.New("provider use denied")
 	provider := makeProvider("hidden", "default", corev1alpha1.ProviderTypeOpenAI, "hidden-secret", "gpt-4o")
 	secret := makeSecret("hidden-secret", "default", "api-key", "test-key")
@@ -234,6 +239,7 @@ func TestProviderResolverAuthorizesUseBeforeReadingCredential(t *testing.T) {
 }
 
 func TestProviderResolver_Resolve(t *testing.T) {
+	t.Parallel()
 	const (
 		ns                 = "default"
 		openaiProviderName = "openai"
@@ -664,6 +670,7 @@ func TestProviderResolverRequireExplicitProviderHasUniformFallbackError(t *testi
 }
 
 func TestRequestRequiresExplicitProviderHonorsAuthorizationMode(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		mode         string
@@ -725,6 +732,7 @@ func keylessProvider() *corev1alpha1.Provider {
 }
 
 func TestProviderResolverKeylessProviderUsesTheIdentityAndNoSecret(t *testing.T) {
+	t.Parallel()
 	tracked := &providerReadTrackingClient{Client: fake.NewClientBuilder().WithScheme(newScheme()).Build()}
 	tokens := &fakeProviderIdentityTokens{}
 	config := DefaultChatConfig()
@@ -750,6 +758,7 @@ func TestProviderResolverKeylessProviderUsesTheIdentityAndNoSecret(t *testing.T)
 }
 
 func TestProviderResolverKeylessProviderFailsWithoutIdentities(t *testing.T) {
+	t.Parallel()
 	resolver := NewProviderResolver(fake.NewClientBuilder().WithScheme(newScheme()).Build(), DefaultChatConfig())
 	_, err := resolver.ProviderConfig(context.Background(), keylessProvider())
 	require.Error(t, err)
