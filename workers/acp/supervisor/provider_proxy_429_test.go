@@ -238,7 +238,7 @@ func (tc codexRetryBudgetCase) check(t *testing.T, out *httptest.ResponseRecorde
 		t.Errorf("HTTP %d, %d transport calls, body %q; want HTTP %d, %d transport calls, body %q", out.Code, roundTrips, out.Body.String(), tc.wantStatus, tc.wantRoundTrips, tc.wantBody)
 	}
 	if tc.wantStatus == http.StatusTooManyRequests {
-		if failed, status, detail := session.upstreamFailureUnrecovered("test-prompt"); !failed || status != tc.wantStatus || detail != tc.wantDetail {
+		if failed, status, detail := session.upstreamFailureFields("test-prompt"); !failed || status != tc.wantStatus || detail != tc.wantDetail {
 			t.Errorf("upstream failure = %v/%d/%q, want true/%d/%q", failed, status, detail, tc.wantStatus, tc.wantDetail)
 		}
 	}

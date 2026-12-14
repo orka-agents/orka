@@ -82,7 +82,7 @@ func TestACPMCPBrokerHTTPDelegationPreservesTraceContext(t *testing.T) {
 			wantBody, err := json.Marshal(request)
 			require.NoError(t, err)
 
-			effects := newSQLiteExecutionEventStoreForTest(t)
+			effects := newTestControlStore(t, newSQLiteExecutionEventStoreForTest(t))
 			epoch, err := effects.CompareAndSwapControllerEpoch(t.Context(), store.ControllerEpochCAS{
 				NewEpoch: 1, HolderID: "controller", RequestDigest: store.CanonicalBytesDigest([]byte("trace-epoch")),
 			})
@@ -103,7 +103,9 @@ func TestACPMCPBrokerHTTPDelegationPreservesTraceContext(t *testing.T) {
 				Effects: effects,
 				Executor: controller.RegistryACPMCPToolExecutor{Registry: registry, ContextFactory: func(ctx context.Context, call harnessv2.MCPBrokerCallRequest) (*tools.ToolContext, error) {
 					task, ok := controller.ACPMCPAuthenticatedTaskFromContext(ctx)
-					if !ok || task != credentials.Task {
+					wantTask := credentials.Task
+					wantTask.ProviderKind = profile.ProviderKind
+					if !ok || task != wantTask {
 						return nil, fmt.Errorf("broker lost authenticated Task identity")
 					}
 					brokerContexts <- captureContext(ctx)

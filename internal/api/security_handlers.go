@@ -226,8 +226,7 @@ func (h *Handlers) hasActiveSecurityScanPipelineTask(ctx context.Context, scan *
 		if stage == security.StagePatch || stage == security.StagePatchVerify || stage == security.StageValidation || stage == security.StagePoCVerify {
 			continue
 		}
-		switch task.Status.Phase {
-		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
+		if task.Status.Phase.IsActiveOrUnset() || task.Status.Phase == corev1alpha1.TaskPhaseScheduled {
 			return true, nil
 		}
 	}

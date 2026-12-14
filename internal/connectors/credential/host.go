@@ -157,6 +157,8 @@ func providerVerdict(provider *corev1alpha1.ConnectorProvider) (judged, accepted
 		case metav1.ConditionFalse:
 			return true, false
 		case metav1.ConditionTrue:
+		case metav1.ConditionUnknown:
+			fallthrough
 		default:
 			judged = false
 		}

@@ -151,6 +151,7 @@ type providerProxySession struct {
 	lastCodexRejectionSeq           uint64
 	lastUpstreamStatus              int
 	lastUpstreamDetail              string
+	lastUpstreamRateLimit           providerRateLimit
 	admissionDone                   chan struct{}
 	pendingCodexRetries             map[*codexRetryDispatch]struct{}
 	inflight                        int
@@ -383,6 +384,7 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.lastCodexRejectionSeq = 0
 	s.lastUpstreamStatus = 0
 	s.lastUpstreamDetail = ""
+	s.lastUpstreamRateLimit = providerRateLimit{}
 	s.chats = nil
 	s.leaseVersion++
 	version := s.leaseVersion
@@ -660,6 +662,10 @@ func (s *providerProxySession) maxTurnsExceeded(promptID string) bool {
 }
 
 func (s *providerProxySession) recordInferenceOutcome(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string) {
+	s.recordInferenceOutcomeWithRateLimit(promptID, class, seq, statusCode, detail, providerRateLimit{})
+}
+
+func (s *providerProxySession) recordInferenceOutcomeWithRateLimit(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string, limit providerRateLimit) {
 	if s == nil || class != providerRequestInference || seq == 0 {
 		return
 	}
@@ -669,7 +675,7 @@ func (s *providerProxySession) recordInferenceOutcome(promptID string, class pro
 	if promptID == "" || s.turnPromptID != promptID {
 		return
 	}
-	s.recordInferenceOutcomeLocked(seq, statusCode, detail)
+	s.recordInferenceOutcomeLocked(seq, statusCode, detail, limit)
 }
 
 func (s *providerProxySession) recordRejectedInferenceRequest(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string) {
@@ -686,10 +692,10 @@ func (s *providerProxySession) recordRejectedInferenceRequest(promptID string, c
 		s.issuedInference++
 		seq = s.issuedInference
 	}
-	s.recordInferenceOutcomeLocked(seq, statusCode, detail)
+	s.recordInferenceOutcomeLocked(seq, statusCode, detail, providerRateLimit{})
 }
 
-func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCode int, detail string) {
+func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCode int, detail string, limit providerRateLimit) {
 	if chat := s.chats[seq]; chat != nil {
 		chat.status = statusCode
 	}
@@ -705,6 +711,7 @@ func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCo
 	s.lastFailureSeq = seq
 	s.lastUpstreamStatus = statusCode
 	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
+	s.lastUpstreamRateLimit = limit
 }
 
 func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) string {
@@ -785,27 +792,56 @@ func (s *providerProxySession) recordModelMismatchRejection(promptID string, cla
 	}
 }
 
-func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
-	failure, failed := s.unrecoveredUpstreamFailure(promptID)
-	return failed, failure.status, failure.detail
-}
-
-func (s *providerProxySession) unrecoveredUpstreamFailure(promptID string) (providerUpstreamFailure, bool) {
+func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (providerUpstreamFailureError, bool) {
 	if s == nil {
-		return providerUpstreamFailure{}, false
+		return providerUpstreamFailureError{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turnPromptID != strings.TrimSpace(promptID) {
-		return providerUpstreamFailure{}, false
+		return providerUpstreamFailureError{}, false
 	}
 	if s.lastFailureSeq != 0 && s.lastFailureSeq >= s.lastSuccessSeq {
-		return providerUpstreamFailure{inferenceSeq: s.lastFailureSeq, status: s.lastUpstreamStatus, detail: s.lastUpstreamDetail}, true
+		return s.lastUpstreamFailureLocked(), true
 	}
 	if s.inferenceSuccesses == 0 && s.lastModelMismatchSeq != 0 {
-		return providerUpstreamFailure{inferenceSeq: s.lastModelMismatchSeq, status: http.StatusForbidden, detail: "provider request is outside the immutable profile"}, true
+		return providerUpstreamFailureError{InferenceSeq: s.lastModelMismatchSeq, Status: http.StatusForbidden, Detail: "provider request is outside the immutable profile"}, true
 	}
-	return providerUpstreamFailure{}, false
+	return providerUpstreamFailureError{}, false
+}
+
+func (s *providerProxySession) lastUpstreamFailureLocked() providerUpstreamFailureError {
+	return providerUpstreamFailureError{InferenceSeq: s.lastFailureSeq, Status: s.lastUpstreamStatus, Detail: s.lastUpstreamDetail, RateLimit: s.lastUpstreamRateLimit}
+}
+
+const providerRateLimitMaxRetryAfter = time.Hour
+
+type providerRateLimit struct {
+	limited    bool
+	inStream   bool
+	status     int
+	hinted     bool
+	retryAfter time.Duration
+}
+
+func httpRateLimit(response *http.Response) providerRateLimit {
+	if response.StatusCode != http.StatusTooManyRequests {
+		return providerRateLimit{}
+	}
+	return rateLimitWithHint(response, false)
+}
+
+func streamRateLimit(response *http.Response) providerRateLimit {
+	return rateLimitWithHint(response, true)
+}
+
+func rateLimitWithHint(response *http.Response, inStream bool) providerRateLimit {
+	limit := providerRateLimit{limited: true, inStream: inStream, status: response.StatusCode}
+	if hint, ok := providerproxy.RetryAfter(response.Header, time.Now()); ok {
+		limit.hinted = true
+		limit.retryAfter = min(max(hint, 0), providerRateLimitMaxRetryAfter)
+	}
+	return limit
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
@@ -1286,7 +1322,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	upstreamFailed := response.StatusCode >= http.StatusBadRequest
 	var capture *prefixCapture
 	if upstreamFailed {
-		session.recordInferenceOutcome(promptID, requestClass, seq, response.StatusCode, "")
+		session.recordInferenceOutcomeWithRateLimit(promptID, requestClass, seq, response.StatusCode, "", httpRateLimit(response))
 		capture = &prefixCapture{limit: providerUpstreamDetailProbeBytes}
 		body = io.TeeReader(response.Body, capture)
 	}
@@ -1314,6 +1350,10 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		return streamScanner.failed
 	}
 	recordStreamFailure := func() {
+		if streamScanner.rateLimited() {
+			session.recordInferenceOutcomeWithRateLimit(promptID, requestClass, seq, http.StatusBadGateway, streamScanner.detail, streamRateLimit(response))
+			return
+		}
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream reported a terminal error: "+streamScanner.detail)
 	}
 	recordIncompleteStream := func() {
@@ -1377,6 +1417,7 @@ type sseTerminalErrorScanner struct {
 	eventMarker       []byte
 	completed         bool
 	detail            string
+	prelude           providerproxy.StreamPrelude
 }
 
 const (
@@ -1412,6 +1453,7 @@ var sseDoneMarker = []byte("data:[DONE]")
 var sseDataFieldPrefix = []byte("data:")
 
 func (c *sseTerminalErrorScanner) Write(p []byte) (int, error) {
+	_, _ = c.prelude.Write(p)
 	if c.failed {
 		return len(p), nil
 	}
@@ -1446,6 +1488,7 @@ func (c *sseTerminalErrorScanner) Write(p []byte) (int, error) {
 }
 
 func (c *sseTerminalErrorScanner) flush() {
+	c.prelude.End()
 	if c.failed {
 		return
 	}
@@ -1453,6 +1496,11 @@ func (c *sseTerminalErrorScanner) flush() {
 		c.finishLine()
 		c.resetLine()
 	}
+}
+
+func (c *sseTerminalErrorScanner) rateLimited() bool {
+	c.prelude.End()
+	return c.failed && c.prelude.Verdict() == providerproxy.PreludeRateLimited
 }
 
 func (c *sseTerminalErrorScanner) scanWindow() {

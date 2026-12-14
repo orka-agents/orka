@@ -69,8 +69,8 @@ func TestUpstreamErrorBodyDetailIsKeptOnlyWhenTheCaptureHoldsTheWholeBody(t *tes
 		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, &http.Response{
 			StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body)),
 		})
-		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-		if !failed || failure.inferenceSeq != seq || failure.status != http.StatusBadRequest || failure.detail != tc.wantDetail {
+		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+		if !failed || failure.InferenceSeq != seq || failure.Status != http.StatusBadRequest || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d failed with 400 and detail %q", tc.name, failure, failed, seq, tc.wantDetail)
 		}
 	}
@@ -181,12 +181,12 @@ func TestUpstreamFailureDetailRedactsCredentialsCutAtTheDetailLimit(t *testing.T
 					t.Fatal(err)
 				}
 				record(seq)
-				failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-				if !failed || failure.inferenceSeq != seq || !strings.HasPrefix(failure.detail, "word word") {
+				failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+				if !failed || failure.InferenceSeq != seq || !strings.HasPrefix(failure.Detail, "word word") {
 					t.Fatalf("%s %s: failure = %+v/%v, want request %d with its prose", name, path, failure, failed, seq)
 				}
-				if fragment := credential[:min(6, len(credential))]; strings.Contains(failure.detail, fragment) {
-					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.detail, fragment)
+				if fragment := credential[:min(6, len(credential))]; strings.Contains(failure.Detail, fragment) {
+					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.Detail, fragment)
 				}
 			}
 		}
@@ -247,8 +247,8 @@ func TestInterruptedUpstreamErrorBodyKeepsDetailOnlyWhenItIsCompleteJSON(t *test
 		} else {
 			proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
 		}
-		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-		if !failed || failure.inferenceSeq != seq || failure.status != http.StatusTooManyRequests || failure.detail != tc.wantDetail {
+		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+		if !failed || failure.InferenceSeq != seq || failure.Status != http.StatusTooManyRequests || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d failed with 429 and detail %q", tc.name, failure, failed, seq, tc.wantDetail)
 		}
 	}
@@ -293,12 +293,12 @@ func TestUpstreamErrorDetailKeepsNoFragmentOfASplitOrCappedCredential(t *testing
 			response.Header.Set("Content-Type", "text/event-stream")
 		}
 		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, response)
-		failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-		if !failed || failure.inferenceSeq != seq || failure.detail != tc.wantDetail {
+		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+		if !failed || failure.InferenceSeq != seq || failure.Detail != tc.wantDetail {
 			t.Fatalf("%s: failure = %+v/%v, want request %d with detail %q", tc.name, failure, failed, seq, tc.wantDetail)
 		}
-		if strings.Contains(failure.detail, head) || strings.Contains(failure.detail, tail[:6]) {
-			t.Fatalf("%s: detail %q keeps a credential fragment", tc.name, failure.detail)
+		if strings.Contains(failure.Detail, head) || strings.Contains(failure.Detail, tail[:6]) {
+			t.Fatalf("%s: detail %q keeps a credential fragment", tc.name, failure.Detail)
 		}
 	}
 }
@@ -333,13 +333,13 @@ func TestUpstreamFailureDetailRedactsOverlappingCredentialsAcrossSets(t *testing
 				t.Fatal(err)
 			}
 			record(seq)
-			failure, failed := session.unrecoveredUpstreamFailure(testPromptOneID)
-			if !failed || failure.inferenceSeq != seq || !strings.HasPrefix(failure.detail, "word word") || !strings.HasSuffix(failure.detail, "tail") {
+			failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+			if !failed || failure.InferenceSeq != seq || !strings.HasPrefix(failure.Detail, "word word") || !strings.HasSuffix(failure.Detail, "tail") {
 				t.Fatalf("%s %s: failure = %+v/%v, want request %d with its prose", name, path, failure, failed, seq)
 			}
 			for _, fragment := range tc.fragments {
-				if strings.Contains(failure.detail, fragment) {
-					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.detail, fragment)
+				if strings.Contains(failure.Detail, fragment) {
+					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.Detail, fragment)
 				}
 			}
 		}
