@@ -381,6 +381,15 @@ func (m *ControllerEpochManager) stateFenceOpenLocked() bool {
 	return fence == nil || fence.opened
 }
 
+func (m *ControllerEpochManager) StorageChanged() <-chan struct{} {
+	if m == nil {
+		return nil
+	}
+	m.storageMu.Lock()
+	defer m.storageMu.Unlock()
+	return m.storageSignalLocked()
+}
+
 func (m *ControllerEpochManager) storageSignalLocked() chan struct{} {
 	if m.storageChanged == nil {
 		m.storageChanged = make(chan struct{})

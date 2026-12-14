@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -17,6 +18,7 @@ import (
 	"github.com/orka-agents/orka/internal/operatoraccess"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 )
 
 const (
@@ -62,9 +64,17 @@ func (s *Server) issuePublisherCredential(c fiber.Ctx) error {
 		secretReader = s.config.APIReader
 	}
 	secret := &corev1.Secret{}
-	if err := secretReader.Get(c.Context(), client.ObjectKey{Namespace: task.Namespace, Name: reference.Name}, secret); err != nil ||
-		secret.ResourceVersion == "" || secret.ResourceVersion != frozenResourceVersion || string(secret.UID) != binding.SecretUID {
-		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: "credential_version_changed"})
+	if err := secretReader.Get(c.Context(), client.ObjectKey{Namespace: task.Namespace, Name: reference.Name}, secret); err != nil {
+		return brokerCredentialReadFailure(c, err)
+	}
+	if secret.ResourceVersion == "" {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
+	}
+	if code := workspacecredential.Verify(
+		frozenPromptCredential(binding), secret, s.config.WorkspaceCredentialFingerprintKey,
+		credentialRole != string(publisherservice.CredentialRoleCommitSign),
+	); code != "" {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: code})
 	}
 	key := expectedSecretKey
 	value := bytes.TrimSpace(secret.Data[key])
@@ -120,8 +130,11 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorAuthorizationFailed})
 	}
 	secret := &corev1.Secret{}
-	if err := reader.Get(c.Context(), client.ObjectKey{Namespace: monitor.Namespace, Name: expectedSecretName}, secret); err != nil || secret.ResourceVersion == "" {
-		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: "credential_version_changed"})
+	if err := reader.Get(c.Context(), client.ObjectKey{Namespace: monitor.Namespace, Name: expectedSecretName}, secret); err != nil {
+		return brokerCredentialReadFailure(c, err)
+	}
+	if secret.ResourceVersion == "" {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
 	}
 	var value []byte
 	for _, k := range candidateKeys {
@@ -142,6 +155,21 @@ func (s *Server) issueBranchRebaseCredential(c fiber.Ctx, request publisherservi
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{apiFieldError: apiErrorCredentialMaterialInvalid})
 	}
 	return c.JSON(publisherservice.CredentialMaterialResponse{Material: material, ResourceVersion: secret.ResourceVersion})
+}
+
+func brokerCredentialReadFailure(c fiber.Ctx, err error) error {
+	if apierrors.IsNotFound(err) {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{apiFieldError: workspacecredential.CodeSecretMissing})
+	}
+	return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{apiFieldError: workspacecredential.CodeBrokerUnavailable})
+}
+
+func frozenPromptCredential(binding *corev1alpha1.PromptCredentialBinding) workspacecredential.Frozen {
+	return workspacecredential.Frozen{
+		Scheme: binding.Scheme, Namespace: binding.Namespace, SecretUID: binding.SecretUID,
+		SecretKey: binding.SecretKey, ResourceVersion: binding.ResourceVersion,
+		Fingerprint: binding.MaterialFingerprint, Authority: binding.Authority,
+	}
 }
 
 func (s *Server) authorizePublisherCredentialRequest(

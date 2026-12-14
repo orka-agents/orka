@@ -664,6 +664,9 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			execCtx := workerexecutor.WithToolCallID(callCtx, request.Call.CallID)
 			execCtx = workerexecutor.WithToolIdempotencyKey(execCtx, string(request.Metadata.OperationID))
 			execCtx = workerexecutor.WithAgentUID(execCtx, authenticated.AgentUID)
+			if readyErr := e.liveCustomToolReady(callCtx, tool); readyErr != nil {
+				return "", customToolNoEffectError(readyErr)
+			}
 			result, err := executor.Execute(execCtx, tool, request.Call.Arguments)
 			return result, customToolNoEffectError(err)
 		}
@@ -674,6 +677,17 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 		result, err := execute(callCtx)
 		return acpMCPToolExecutionResult(callCtx, descriptor, result, err)
 	}, nil
+}
+
+func (e RegistryACPMCPToolExecutor) liveCustomToolReady(ctx context.Context, prepared *corev1alpha1.Tool) error {
+	live := &corev1alpha1.Tool{}
+	if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(prepared), live); err != nil {
+		return fmt.Errorf("re-read custom MCP tool %q: %w", prepared.Name, err)
+	}
+	if live.UID != prepared.UID || live.Generation != prepared.Generation || live.DeletionTimestamp != nil {
+		return fmt.Errorf("custom MCP tool %q changed after prompt authorization", prepared.Name)
+	}
+	return workerexecutor.CheckToolReady(live)
 }
 
 func customToolNoEffectError(err error) error {

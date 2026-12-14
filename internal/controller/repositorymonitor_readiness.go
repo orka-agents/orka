@@ -365,7 +365,7 @@ func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorReadinessPullReque
 	}
 	pr.State, pr.HeadSHA, pr.BaseBranch = current.State, current.Head.SHA, current.Base.Ref
 	pr.MergeableState, pr.Draft = current.MergeableState, current.Draft
-	pr.MaintainerCanModify = current.MaintainerCanModify
+	pr.MaintainerCanModify, pr.Author = current.MaintainerCanModify, current.User.Login
 	pr.HeadBranch, pr.HeadRepo, pr.HeadRepoURL = current.Head.Ref, current.Head.Repo.FullName, current.Head.Repo.CloneURL
 	pr.Labels = nil
 	for _, label := range current.Labels {

@@ -127,6 +127,11 @@ const (
 	HTTPForwardProtocolAzureResourceManager HTTPForwardProtocol = "AzureResourceManager"
 )
 
+const (
+	ToolConditionAvailable         = "Available"
+	ToolReasonInvalidConfiguration = "InvalidConfiguration"
+)
+
 // HTTPForward configures a forwarding Tool or connector tool.
 type HTTPForward struct {
 	// Protocol is the client protocol the runtime serves.
