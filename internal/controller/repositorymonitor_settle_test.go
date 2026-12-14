@@ -194,7 +194,7 @@ func (e *settleTestEnv) prompt(t *testing.T, intent string) string {
 	if err != nil || stored != "" {
 		t.Fatalf("repositoryMonitorRepairTaskInput() stored=%q err=%v", stored, err)
 	}
-	prompt, err := e.reconciler.buildRepositoryMonitorRepairPromptWithCI(ctx, e.monitor, intent, "orka-agents/orka", e.pr, e.item, input)
+	prompt, err := e.reconciler.buildRepositoryMonitorRepairPromptWithCI(ctx, e.monitor, intent, e.pr, e.item, input)
 	if err != nil {
 		t.Fatal(err)
 	}

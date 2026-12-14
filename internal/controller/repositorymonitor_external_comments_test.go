@@ -219,7 +219,7 @@ func TestRepositoryMonitorExternalReviewCommentsTrustGatingAndRepairLoop(t *test
 		t.Fatalf("automatic repair intent = (%q, %v), want %q", intent, err, repositoryMonitorCommandIntentFix)
 	}
 
-	prompt, err := r.buildRepositoryMonitorRepairPromptWithCI(ctx, monitor, repositoryMonitorCommandIntentFix, "orka-agents/orka", pr, item, nil)
+	prompt, err := r.buildRepositoryMonitorRepairPromptWithCI(ctx, monitor, repositoryMonitorCommandIntentFix, pr, item, nil)
 	if err != nil {
 		t.Fatalf("buildRepositoryMonitorRepairPromptWithCI: %v", err)
 	}

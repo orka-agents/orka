@@ -1686,11 +1686,6 @@ func repositoryMonitorReviewRecordSecuritySensitive(record *store.ReviewRecord) 
 		strings.EqualFold(strings.TrimSpace(record.Verdict), repositoryMonitorReviewVerdictSecuritySensitive)
 }
 
-func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, ciInput *repositoryMonitorRepairCIInput) (string, error) {
-	prompt, _, err := r.buildRepositoryMonitorRepairPromptAndPolicy(ctx, monitor, intent, repo, pr, item, ciInput)
-	return prompt, err
-}
-
 //nolint:gocyclo // Each optional input section is gathered in one linear pass.
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptAndPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, ciInput *repositoryMonitorRepairCIInput) (string, repositoryMonitorEditPolicy, error) {
 	var openFindings []repositoryMonitorReviewFinding
