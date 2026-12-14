@@ -457,9 +457,14 @@ func (c githubTaskContext) credentialRef(
 	}
 }
 
+var errGitHubAppCredentialUnsupported = errors.New("built-in GitHub tools do not support GitHub App credentials")
+
 func resolveGitSecretToken(ctx context.Context, k8sClient client.Client, credentialRef *corev1alpha1.WorkspaceCredentialReference) (string, error) {
 	if credentialRef == nil {
 		return "", nil
+	}
+	if credentialRef.Type == corev1alpha1.WorkspaceCredentialGitHubApp {
+		return "", errGitHubAppCredentialUnsupported
 	}
 	credentialName := credentialRef.Name
 	if strings.TrimSpace(credentialName) == "" {
@@ -480,6 +485,9 @@ func resolveGitSecretToken(ctx context.Context, k8sClient client.Client, credent
 	var secret corev1.Secret
 	if err := k8sClient.Get(ctx, types.NamespacedName{Name: credentialName, Namespace: namespace}, &secret); err != nil {
 		return "", fmt.Errorf("failed to get git secret %s: %w", credentialName, err)
+	}
+	if secret.Type == corev1.SecretType(corev1alpha1.GitHubAppSecretType) {
+		return "", errGitHubAppCredentialUnsupported
 	}
 
 	key := credentialRef.Key

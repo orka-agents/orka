@@ -135,6 +135,51 @@ func TestResolveReadRepoAndToken_TaskName(t *testing.T) {
 	}
 }
 
+func TestResolveReadRepoAndToken_GitHubAppCredentials(t *testing.T) {
+	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
+	t.Setenv(workerenv.GitHubToken, testEnvToken)
+	fixture, task := linkedAccountFixture(t)
+	for _, tc := range []struct {
+		name       string
+		refType    corev1alpha1.WorkspaceCredentialType
+		secretType corev1.SecretType
+		wantReads  int
+		wantToken  string
+	}{
+		{"explicit App reference", corev1alpha1.WorkspaceCredentialGitHubApp, corev1.SecretTypeOpaque, 0, ""},
+		{"App Secret with Token reference", corev1alpha1.WorkspaceCredentialToken, corev1alpha1.GitHubAppSecretType, 1, ""},
+		{"App Secret with default reference", "", corev1alpha1.GitHubAppSecretType, 1, ""},
+		{"stored token", corev1alpha1.WorkspaceCredentialToken, corev1.SecretTypeOpaque, 1, "stored-value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := task.DeepCopy()
+			task.Spec.Workspace.ReadCredentialRef.Type = tc.refType
+			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: testGitCredsSecretName, Namespace: defaultNamespace}, Type: tc.secretType,
+				Data: map[string][]byte{tokenKey: []byte("  stored-value  ")}}
+			reads := 0
+			k8sClient := fake.NewClientBuilder().WithScheme(fixture.Scheme()).WithObjects(task, secret).
+				WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*corev1.Secret); ok {
+						reads++
+					}
+					return c.Get(ctx, key, obj, opts...)
+				}}).Build()
+			_, _, token, _, err := resolveReadRepoAndToken(context.Background(), k8sClient, "list_pull_requests", task.Name, "", "")
+			if reads != tc.wantReads {
+				t.Errorf("Secret reads = %d, want %d", reads, tc.wantReads)
+			}
+			if token != tc.wantToken {
+				t.Error("unexpected token result")
+			}
+			if tc.wantToken == "" && (err == nil || !strings.Contains(err.Error(), "built-in GitHub tools do not support GitHub App credentials")) {
+				t.Error("expected an unsupported-credential error")
+			} else if tc.wantToken != "" && err != nil {
+				t.Errorf("expected stored token resolution to succeed: %v", err)
+			}
+		})
+	}
+}
+
 func TestResolveGitHubCredentials_RoleSeparation(t *testing.T) {
 	t.Setenv(envOrkaTaskNamespace, defaultNamespace)
 	t.Setenv(workerenv.GitHubToken, "environment-token-must-not-be-used")

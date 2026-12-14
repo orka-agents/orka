@@ -562,9 +562,9 @@ repository and role, but permission to reference the Secret spans the App's
 entire installation footprint rather than a single organization. Container and
 `ai` Tasks can't use `type: GitHubApp`. Container and `ai` Tasks also cannot
 reference a Secret of type `orka.ai/github-app` through any workspace credential
-role, even when the reference leaves `type` unset. Tasks that use Orka's
-built-in GitHub tools still need a stored bearer-token reference because those
-tools do not use the publisher credential broker. Secrets of type
+role, even when the reference leaves `type` unset. For Secret-backed credentials,
+Orka's built-in GitHub tools accept stored bearer tokens and refuse both
+`type: GitHubApp` references and Secrets of type `orka.ai/github-app`. Secrets of type
 `orka.ai/github-app` are never released as raw tokens or SSH signing keys.
 
 ## Pull request text
