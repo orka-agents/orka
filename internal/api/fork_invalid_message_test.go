@@ -26,6 +26,7 @@ import (
 )
 
 func TestInvalidObjectMessageNamesRejectedFields(t *testing.T) {
+	t.Parallel()
 	invalid := apierrors.NewInvalid(schema.GroupKind{Group: "core.orka.ai", Kind: "Task"}, "Bad_Name", field.ErrorList{
 		field.Invalid(field.NewPath("metadata", "name"), "Bad_Name", "must be a lowercase RFC 1123 subdomain"),
 		field.Required(field.NewPath("spec", "prompt"), ""),
@@ -37,6 +38,7 @@ func TestInvalidObjectMessageNamesRejectedFields(t *testing.T) {
 }
 
 func TestInvalidObjectErrorMapsAdmissionDenialsOnly(t *testing.T) {
+	t.Parallel()
 	gr := schema.GroupResource{Group: "core.orka.ai", Resource: "agents"}
 	denied := apierrors.NewForbidden(gr, "coder", errors.New(`admission webhook "orka-admission.orka.ai" denied the request: harness-v2 built-in Agents require spec.model.name`))
 	mapped := invalidObjectError("agent", denied)
@@ -52,6 +54,7 @@ func TestInvalidObjectErrorMapsAdmissionDenialsOnly(t *testing.T) {
 }
 
 func TestKubernetesInvalidWritesReturnBadRequest(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))

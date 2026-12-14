@@ -15,6 +15,7 @@ import (
 
 //nolint:gocyclo // Keep persisted-state normalization and command progression in one regression fixture.
 func TestRepositoryMonitorLegacyIssuePhasesReconcileAndAcceptCommands(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		legacyPhase string
 		wantPhase   string
@@ -109,6 +110,7 @@ func repositoryMonitorLegacyPhaseTestReconciler(t *testing.T) (*RepositoryMonito
 }
 
 func TestRepositoryMonitorLegacyIssuePhasesPreserveStop(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"approved", "approval_required"} {
 		t.Run(phase, func(t *testing.T) {
 			r, monitor, issue := repositoryMonitorLegacyPhaseTestReconciler(t)

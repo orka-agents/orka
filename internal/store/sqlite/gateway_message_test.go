@@ -83,6 +83,7 @@ func claimMessageDelivery(t *testing.T, s *Store, now time.Time, wantID string) 
 }
 
 func TestGatewayMessageAdmissionIsNonterminalAndDeduplicated(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -147,6 +148,7 @@ func TestGatewayMessageAdmissionIsNonterminalAndDeduplicated(t *testing.T) {
 }
 
 func TestGatewayMessageReplayOnlyIsAtomicReceiptLookup(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.GatewayDeliveryState{store.GatewayDeliveryPending, store.GatewayDeliveryDelivered, store.GatewayDeliveryDeadLettered} {
 		t.Run(string(state), func(t *testing.T) {
 			s := setupTestStore(t)
@@ -218,6 +220,7 @@ func TestGatewayMessageReplayOnlyIsAtomicReceiptLookup(t *testing.T) {
 }
 
 func TestGatewayMessageReplayOnlyMissDoesNotConsumeQuota(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	event := admitMessageTask(t, s, now)
@@ -232,6 +235,7 @@ func TestGatewayMessageReplayOnlyMissDoesNotConsumeQuota(t *testing.T) {
 }
 
 func TestGatewayMessageCapIsAtomicAndLifetime(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -290,6 +294,7 @@ func TestGatewayMessageCapIsAtomicAndLifetime(t *testing.T) {
 }
 
 func TestGatewayMessageParallelReplayConsumesOneSlot(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	event := admitMessageTask(t, s, now)
@@ -323,6 +328,7 @@ func TestGatewayMessageParallelReplayConsumesOneSlot(t *testing.T) {
 }
 
 func TestGatewayMessageRejectsInvalidAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		mutate func(*store.GatewayMessageEnqueue)
@@ -362,6 +368,7 @@ func TestGatewayMessageRejectsInvalidAdmission(t *testing.T) {
 }
 
 func TestGatewayMessageOrderingAndTerminalReceiptIsolation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"final", "error"} {
 		for _, skew := range []time.Duration{0, -time.Hour} {
 			t.Run(fmt.Sprintf("%s/%s", kind, skew), func(t *testing.T) {
@@ -421,6 +428,7 @@ func TestGatewayMessageOrderingAndTerminalReceiptIsolation(t *testing.T) {
 }
 
 func TestGatewayMessageManualRetryRejectsAnyLaterStartedDelivery(t *testing.T) {
+	t.Parallel()
 	for _, laterState := range []store.GatewayDeliveryState{store.GatewayDeliverySending, store.GatewayDeliveryRetryScheduled, store.GatewayDeliveryDelivered, store.GatewayDeliveryFailed, store.GatewayDeliveryDeadLettered, store.GatewayDeliveryExpired, store.GatewayDeliveryPending} {
 		t.Run(string(laterState), func(t *testing.T) {
 			s := setupTestStore(t)
@@ -473,6 +481,7 @@ func TestGatewayMessageManualRetryRejectsAnyLaterStartedDelivery(t *testing.T) {
 }
 
 func TestGatewayMessageExpiredPredecessorIsAbandoned(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -492,6 +501,7 @@ func TestGatewayMessageExpiredPredecessorIsAbandoned(t *testing.T) {
 }
 
 func TestGatewayMessageRetentionPreservesLaterStartedEvidence(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -526,6 +536,7 @@ func TestGatewayMessageRetentionPreservesLaterStartedEvidence(t *testing.T) {
 }
 
 func TestGatewayMessageTransactionRollbackAndReopen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "messages.db")
 	db, err := NewDB(path)
 	if err != nil {
@@ -575,6 +586,7 @@ func TestGatewayMessageTransactionRollbackAndReopen(t *testing.T) {
 }
 
 func TestGatewayMessageTerminalRaceIsAtomic(t *testing.T) {
+	t.Parallel()
 	for range 10 {
 		s := setupTestStore(t)
 		ctx := context.Background()
@@ -604,6 +616,7 @@ func TestGatewayMessageTerminalRaceIsAtomic(t *testing.T) {
 }
 
 func TestGatewayMessageCannotBypassDedicatedAdmission(t *testing.T) {
+	t.Parallel()
 	for _, entrypoint := range []string{"create", "terminal", "expiry"} {
 		t.Run(entrypoint, func(t *testing.T) {
 			s := setupTestStore(t)
@@ -632,6 +645,7 @@ func TestGatewayMessageCannotBypassDedicatedAdmission(t *testing.T) {
 }
 
 func TestGatewayMessageAdmissionRequiresExactSessionLock(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -645,6 +659,7 @@ func TestGatewayMessageAdmissionRequiresExactSessionLock(t *testing.T) {
 }
 
 func TestGatewayMessageBoundsDoNotChangeGenericTerminalAdmission(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind      string
 		size      int
@@ -679,6 +694,7 @@ func TestGatewayMessageBoundsDoNotChangeGenericTerminalAdmission(t *testing.T) {
 }
 
 func TestGatewayMessageActiveSendStillBlocksAfterExpiry(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -698,6 +714,7 @@ func TestGatewayMessageActiveSendStillBlocksAfterExpiry(t *testing.T) {
 }
 
 func TestGatewayMessageExpiryReplayFindsTerminalOnly(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)

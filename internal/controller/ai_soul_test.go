@@ -20,6 +20,7 @@ import (
 )
 
 func TestAISoulBindingAndLiteralDelivery(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func (s soulStateStore) ReadSessionSoul(context.Context, string, string, string,
 }
 
 func TestAISoulSessionRevisionContract(t *testing.T) {
+	t.Parallel()
 	binding := &corev1alpha1.TaskSoulBinding{TaskGeneration: 1, AgentUID: "agent", AgentGeneration: 1, SoulDigest: agentcontext.Digest("soul"), PromptDigest: agentcontext.Digest("role and soul")}
 	digest := agentcontext.SessionDigest(binding)
 	for _, test := range []struct {
@@ -125,6 +127,7 @@ func TestAISoulSessionRevisionContract(t *testing.T) {
 }
 
 func TestAISoulIntroductionAfterExecutionIsRejected(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	for _, test := range []struct {
 		name   string
@@ -184,6 +187,7 @@ func TestAISoulIntroductionAfterExecutionIsRejected(t *testing.T) {
 }
 
 func TestAISoulBindingSurvivesControlFieldEdits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
@@ -239,6 +243,7 @@ func TestAISoulBindingSurvivesControlFieldEdits(t *testing.T) {
 }
 
 func TestAutonomousPauseBetweenIterationsStopsDispatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	agent := &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "agent-uid", Generation: 1},
@@ -276,6 +281,7 @@ func TestAutonomousPauseBetweenIterationsStopsDispatch(t *testing.T) {
 }
 
 func TestMemoryConsolidationRunNeverBindsTheAgentsSoul(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

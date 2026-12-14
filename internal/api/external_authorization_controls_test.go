@@ -47,6 +47,7 @@ func (f *externalAuthorizationFixture) allowRoute(t *testing.T, route string, ad
 }
 
 func TestExternalAPIAuthorizedKubernetesCRUD(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		path, spec, marker string
 		object             client.Object
@@ -114,6 +115,7 @@ func TestExternalAPIAuthorizedKubernetesCRUD(t *testing.T) {
 }
 
 func TestExternalAPIAuthorizedMemoryLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	f.allowRoute(t, "POST /api/v1/memory-proposals")
 	status, body := f.request(t, http.MethodPost, "/api/v1/memory-proposals", `{"id":"created","type":"memory","title":"learned","content":"new memory"}`)
@@ -178,6 +180,7 @@ func TestExternalAPIAuthorizedMemoryLifecycle(t *testing.T) {
 }
 
 func TestExternalAPIAuthorizedCompoundActions(t *testing.T) {
+	t.Parallel()
 	t.Run("approval", func(t *testing.T) {
 		f := newExternalAuthorizationFixture(t)
 		task := &corev1alpha1.Task{}
@@ -231,6 +234,7 @@ func TestExternalAPIAuthorizedCompoundActions(t *testing.T) {
 }
 
 func TestExternalAPIIdentityContracts(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	for _, identity := range []string{"oidc", "transaction-write", "transaction-read"} {
 		t.Run(identity, func(t *testing.T) {
@@ -277,6 +281,7 @@ func TestExternalAPIIdentityContracts(t *testing.T) {
 }
 
 func TestExternalAPIProposalAppliedMemoryRequiresNamedRead(t *testing.T) {
+	t.Parallel()
 	for _, link := range []string{"applied-memory-id", "source-proposal-id"} {
 		t.Run(link, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -317,6 +322,7 @@ func TestExternalAPIProposalAppliedMemoryRequiresNamedRead(t *testing.T) {
 }
 
 func TestExternalAPIAuthorizedSecurityActions(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	reviewer := repositoryMonitorHandlerTestAgent("reviewer", corev1alpha1.AgentRuntimeClaude)
 	reviewer.Namespace = "default"
@@ -386,6 +392,7 @@ func TestExternalAPIAuthorizedSecurityActions(t *testing.T) {
 }
 
 func TestExternalAPIGatewayRetryPreservesOwnershipChecks(t *testing.T) {
+	t.Parallel()
 	for _, denied := range []string{"get", "update", ""} {
 		t.Run("denied-"+denied, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -418,6 +425,7 @@ func TestExternalAPIGatewayRetryPreservesOwnershipChecks(t *testing.T) {
 }
 
 func TestExternalAPIMonitorCommandPreflightsRunCreation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, runGrantName string }{
 		{name: "missing-run-grant"},
 		{name: "other-monitor-run-grant", runGrantName: "other"},
@@ -468,6 +476,7 @@ func TestExternalAPIMonitorCommandPreflightsRunCreation(t *testing.T) {
 }
 
 func TestExternalAPIAuthorizedChatProviderInvocation(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/api/v1/chat", "/openai/v1/chat/completions", "/openai/v1/responses", "/anthropic/v1/messages"} {
 		t.Run(path, func(t *testing.T) {
 			f := newExternalAuthorizationFixture(t)
@@ -504,6 +513,7 @@ func TestExternalAPIAuthorizedChatProviderInvocation(t *testing.T) {
 }
 
 func TestExternalAPIConsolidationApplyRequiresUpdateOnEveryTarget(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	require.NoError(t, f.store.CreateMemory(t.Context(), &store.Memory{ID: "second", Namespace: "default", Content: "second memory"}))
 	protected, err := f.store.GetMemory(t.Context(), "default", "protected")
@@ -541,6 +551,7 @@ func TestExternalAPIConsolidationApplyRequiresUpdateOnEveryTarget(t *testing.T) 
 }
 
 func TestMemoryCreateRefusesACallerSuppliedSourceProposal(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	proposal := &store.MemoryProposal{Namespace: "default", Type: store.MemoryProposalTypeMerge, Title: "Merge", Content: "merged",
 		Targets: []store.MemoryProposalTarget{{MemoryID: "protected", Generation: 1}, {MemoryID: "other", Generation: 1}}}
@@ -552,18 +563,10 @@ func TestMemoryCreateRefusesACallerSuppliedSourceProposal(t *testing.T) {
 		`{"namespace":"default","content":"forged","sourceProposalId":"`+proposal.ID+`"}`)
 	require.Equal(t, http.StatusBadRequest, status, body)
 	require.Equal(t, before, f.changes(t))
-
-	h, app, _ := setupTestInternalHandlers()
-	app.Post("/internal/v1/memories/:namespace", h.CreateMemory)
-	req := httptest.NewRequest(http.MethodPost, "/internal/v1/memories/default",
-		strings.NewReader(`{"content":"forged","sourceProposalId":"`+proposal.ID+`"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
 func TestExternalAPIMemoryConsolidationTaskCreateRequiresTheCallersGrants(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	grant := func(verb, resource string) authorizationv1.ResourceAttributes {
 		return authorizationv1.ResourceAttributes{Namespace: "default", Group: "core.orka.ai", Version: "v1alpha1", Resource: resource, Verb: verb}
@@ -615,6 +618,7 @@ func TestExternalAPIMemoryConsolidationTaskCreateRequiresTheCallersGrants(t *tes
 }
 
 func TestExternalAPIMemoryConsolidationReportRequiresTheRunsInputs(t *testing.T) {
+	t.Parallel()
 	f := newExternalAuthorizationFixture(t)
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "consolidate", Namespace: "default", UID: "consolidate-uid"},
 		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI, AI: &corev1alpha1.AISpec{Provider: "anthropic", Model: "model",

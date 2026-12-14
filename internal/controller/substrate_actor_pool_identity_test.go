@@ -38,6 +38,7 @@ func nativeActorPoolIdentityHarness(t *testing.T) (*SubstrateActorPoolReconciler
 }
 
 func TestSubstrateActorPoolPinsTemplateWhileEmptyAcrossRestart(t *testing.T) {
+	t.Parallel()
 	r, pool, executor := nativeActorPoolIdentityHarness(t)
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pool)}
 	for range 2 {
@@ -78,6 +79,7 @@ func TestSubstrateActorPoolPinsTemplateWhileEmptyAcrossRestart(t *testing.T) {
 }
 
 func TestSubstrateActorPoolRequiresDurableTemplateIdentity(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"missing UID", "status write failure"} {
 		t.Run(failure, func(t *testing.T) {
 			r, pool, executor := nativeActorPoolIdentityHarness(t)

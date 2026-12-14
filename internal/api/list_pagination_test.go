@@ -184,6 +184,7 @@ func paginatedListNames(t *testing.T, app *fiber.App, target string) ([]string, 
 }
 
 func TestPaginatedListsFollowContinueThroughAPIReader(t *testing.T) {
+	t.Parallel()
 	const total = 5
 	for _, tc := range paginatedListCases() {
 		t.Run(strings.TrimPrefix(tc.route, "/"), func(t *testing.T) {
@@ -237,6 +238,7 @@ func TestPaginatedListsFollowContinueThroughAPIReader(t *testing.T) {
 }
 
 func TestPaginatedListsWithoutAPIReaderReturnCompleteUnlimitedPage(t *testing.T) {
+	t.Parallel()
 	const total = 4
 	for _, tc := range paginatedListCases() {
 		t.Run(strings.TrimPrefix(tc.route, "/"), func(t *testing.T) {
@@ -271,6 +273,7 @@ func TestPaginatedListsWithoutAPIReaderReturnCompleteUnlimitedPage(t *testing.T)
 }
 
 func TestListPageReportsReaderFailures(t *testing.T) {
+	t.Parallel()
 	scheme := paginatedListScheme(t)
 	handlers := NewHandlers(HandlersConfig{
 		Client:    fake.NewClientBuilder().WithScheme(scheme).Build(),
@@ -295,6 +298,7 @@ func splitBuiltinListNames(names []string) (crd, builtins []string) {
 }
 
 func TestCollectAuthorizedPagesFillsAcrossFilteredPages(t *testing.T) {
+	t.Parallel()
 	pages := map[string]struct {
 		items []string
 		next  string

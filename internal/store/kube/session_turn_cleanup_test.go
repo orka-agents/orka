@@ -19,6 +19,7 @@ import (
 )
 
 func TestSessionTurnCleanupReceiptAllowsTaskReclamationAfterSessionDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		legacy   bool
@@ -107,6 +108,7 @@ func TestSessionTurnCleanupReceiptAllowsTaskReclamationAfterSessionDeletion(t *t
 }
 
 func TestSessionTurnCleanupReceiptRejectsInvalidReclamationEvidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func(*testing.T, context.Context, *Store, client.Client, *sql.DB, finalizedSessionReclaimFixture)
@@ -194,6 +196,7 @@ func TestSessionTurnCleanupReceiptRejectsInvalidReclamationEvidence(t *testing.T
 }
 
 func TestSessionTurnCleanupReceiptLookupAndProjectionAreExactlyBound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -224,6 +227,7 @@ func TestSessionTurnCleanupReceiptLookupAndProjectionAreExactlyBound(t *testing.
 }
 
 func TestSessionTurnCleanupRetainsEarlierAttemptAfterUnboundRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, _, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -251,6 +255,7 @@ func TestSessionTurnCleanupRetainsEarlierAttemptAfterUnboundRetry(t *testing.T) 
 }
 
 func TestSessionTurnCleanupMissingProjectionDoesNotDeleteEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -274,6 +279,7 @@ func TestSessionTurnCleanupMissingProjectionDoesNotDeleteEvidence(t *testing.T) 
 }
 
 func TestSessionTurnCleanupReceiptAndDeletionCommitAtomically(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, db, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)
@@ -306,6 +312,7 @@ func TestSessionTurnCleanupReceiptAndDeletionCommitAtomically(t *testing.T) {
 }
 
 func TestSessionRuntimeCleanupRunsUnderDurableIntentBeforeAuthorityDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, persistence, _, fence := newSessionCleanupTestStore(t, nil)
 	fixture := seedFinalizedSessionReclaimTurn(t, ctx, kubeStore, kubeClient, fence, false)

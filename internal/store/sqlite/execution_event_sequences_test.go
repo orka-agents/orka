@@ -12,6 +12,7 @@ import (
 )
 
 func TestExecutionEventStoreLatestSeqsScopesAndRefreshesHeads(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	appendSequenceBatchEvents(t, s, "default", "task-a", 3)
 	appendSequenceBatchEvents(t, s, "default", "task-b", 1)
@@ -46,6 +47,7 @@ func TestExecutionEventStoreLatestSeqsScopesAndRefreshesHeads(t *testing.T) {
 }
 
 func TestExecutionEventStoreLatestSeqsReturnsEveryBoundedBatch(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	count := sqliteExecutionEventSeqBatchSize*2 + 3
 	requested := make([]string, 0, count+2)
@@ -72,6 +74,7 @@ func TestExecutionEventStoreLatestSeqsReturnsEveryBoundedBatch(t *testing.T) {
 }
 
 func TestExecutionEventStoreLatestSeqsValidationAndReadFailure(t *testing.T) {
+	t.Parallel()
 	t.Run("empty input requires no database query", func(t *testing.T) {
 		s := NewStore(nil, "")
 		latest, err := s.GetLatestExecutionEventSeqs(t.Context(), "default", "", nil)

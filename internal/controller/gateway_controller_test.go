@@ -25,6 +25,7 @@ import (
 )
 
 func TestGatewayReconcilerProbesReferenceAdapter(t *testing.T) {
+	t.Parallel()
 	adapter := referenceadapter.New("outbound-token")
 	server := httptest.NewServer(adapter.Handler())
 	defer server.Close()
@@ -88,6 +89,7 @@ func TestGatewayReconcilerProbesReferenceAdapter(t *testing.T) {
 }
 
 func TestGatewayInterimCapabilityProjectionAndRequirement(t *testing.T) {
+	t.Parallel()
 	var response protocol.CapabilitiesResponse
 	if err := json.Unmarshal([]byte(`{"capabilities":{"interimDelivery":true}}`), &response); err != nil {
 		t.Fatal(err)
@@ -116,6 +118,7 @@ func TestGatewayInterimCapabilityProjectionAndRequirement(t *testing.T) {
 }
 
 func TestValidateGatewaySpecRejectsNonCanonicalAuthSecretNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		inboundName  string
@@ -157,6 +160,7 @@ func TestValidateGatewaySpecRejectsNonCanonicalAuthSecretNames(t *testing.T) {
 }
 
 func TestValidateGatewayBindingFailsClosed(t *testing.T) {
+	t.Parallel()
 	binding := &gatewayv1alpha1.GatewayBinding{
 		Spec: gatewayv1alpha1.GatewayBindingSpec{
 			GatewayRef: gatewayv1alpha1.GatewayBindingReference{Name: "chat"},
@@ -182,6 +186,7 @@ func TestValidateGatewayBindingFailsClosed(t *testing.T) {
 }
 
 func TestGatewayBindingsOverlapAtEqualPriority(t *testing.T) {
+	t.Parallel()
 	left := &gatewayv1alpha1.GatewayBinding{Spec: gatewayv1alpha1.GatewayBindingSpec{
 		GatewayRef:   gatewayv1alpha1.GatewayBindingReference{Name: "chat"},
 		Match:        gatewayv1alpha1.GatewayBindingMatch{AccountID: "acct", ContextID: "room"},
@@ -211,6 +216,7 @@ func TestGatewayBindingsOverlapAtEqualPriority(t *testing.T) {
 }
 
 func TestGatewayBindingReconcilerIgnoresUnprogrammableOverlappingPeer(t *testing.T) {
+	t.Parallel()
 	scheme := newGatewayBindingTestScheme(t)
 	current := gatewayBindingTestObject("current", "current-agent")
 	peer := gatewayBindingTestObject("peer", "missing-agent")
@@ -241,6 +247,7 @@ func TestGatewayBindingReconcilerIgnoresUnprogrammableOverlappingPeer(t *testing
 }
 
 func TestGatewayBindingReconcilerRejectsProgrammablePeerRegardlessOfStatusOrder(t *testing.T) {
+	t.Parallel()
 	orders := []struct {
 		name  string
 		names []string
@@ -285,6 +292,7 @@ func TestGatewayBindingReconcilerRejectsProgrammablePeerRegardlessOfStatusOrder(
 }
 
 func TestGatewayBindingReconcilerAgentChangeEnqueuesOverlappingPeers(t *testing.T) {
+	t.Parallel()
 	scheme := newGatewayBindingTestScheme(t)
 	direct := gatewayBindingTestObject("direct", "changed-agent")
 	overlap := gatewayBindingTestObject("overlap", "other-agent")
@@ -309,6 +317,7 @@ func TestGatewayBindingReconcilerAgentChangeEnqueuesOverlappingPeers(t *testing.
 }
 
 func TestGatewayBindingReconcilerNativeAI(t *testing.T) {
+	t.Parallel()
 	for _, withRuntimeDefault := range []bool{false, true} {
 		t.Run(fmt.Sprintf("runtimeDefault=%t", withRuntimeDefault), func(t *testing.T) {
 			scheme := newGatewayBindingTestScheme(t)
@@ -344,6 +353,7 @@ func TestGatewayBindingReconcilerNativeAI(t *testing.T) {
 }
 
 func TestGatewayBindingReconcilerValidatesRuntimeMaxTurnsCompatibility(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		contract    corev1alpha1.AgentRuntimeContractVersion
@@ -427,6 +437,7 @@ func TestGatewayBindingReconcilerValidatesRuntimeMaxTurnsCompatibility(t *testin
 }
 
 func TestGatewayBindingReconcilerValidatesExternalRuntimeDefaultsAndPolicy(t *testing.T) {
+	t.Parallel()
 	contract := corev1alpha1.AgentRuntimeContractHarnessV2
 	for _, test := range []struct {
 		name         string
@@ -521,6 +532,7 @@ func TestGatewayBindingReconcilerValidatesExternalRuntimeDefaultsAndPolicy(t *te
 }
 
 func TestGatewayBindingReconcilerAgentRuntimeChangeEnqueuesOverlappingPeers(t *testing.T) {
+	t.Parallel()
 	scheme := newGatewayBindingTestScheme(t)
 	direct := gatewayBindingTestObject("direct", "changed-agent")
 	overlap := gatewayBindingTestObject("overlap", "other-agent")

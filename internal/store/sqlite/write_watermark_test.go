@@ -9,6 +9,7 @@ import (
 )
 
 func TestDescribeReportsIncarnationAndDurability(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "orka.db")
 	s, err := OpenLockedStore(path)
 	require.NoError(t, err)
@@ -36,6 +37,7 @@ func TestDescribeReportsIncarnationAndDurability(t *testing.T) {
 }
 
 func TestOpenLockedStoreRefusesUnknownSynchronousMode(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "orka.db")
 	s, err := OpenLockedStore(path, WithSynchronous("extra"))
 	require.Error(t, err)
@@ -46,6 +48,7 @@ func TestOpenLockedStoreRefusesUnknownSynchronousMode(t *testing.T) {
 }
 
 func TestParseSynchronous(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]Synchronous{"normal": SynchronousNormal, " FULL ": SynchronousFull, "Full": SynchronousFull} {
 		got, err := ParseSynchronous(value)
 		require.NoError(t, err, value)
@@ -58,6 +61,7 @@ func TestParseSynchronous(t *testing.T) {
 }
 
 func TestWriteWatermarkSurvivesReopenAndMovesWithTheFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "orka.db")
 	s, err := OpenLockedStore(path)

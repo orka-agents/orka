@@ -9,6 +9,7 @@ import (
 )
 
 func TestAgentRuntimeLabelNamesExternalRuntimes(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, "opencode", agentRuntimeLabel(&corev1alpha1.AgentCLIRuntime{Type: "opencode"}))
 	require.Equal(t, "external AgentRuntime fibey", agentRuntimeLabel(&corev1alpha1.AgentCLIRuntime{
 		RuntimeRef: &corev1alpha1.AgentRuntimeReference{Name: "fibey"},

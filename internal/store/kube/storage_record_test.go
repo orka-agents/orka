@@ -45,6 +45,7 @@ func requireStorageRecord(t *testing.T, kubeStore *Store) controlstore.StorageRe
 }
 
 func TestStorageAcknowledgementsOnlyMoveForward(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, _, fence := newTestStoreWithEpoch(t)
 	if record := requireStorageRecord(t, kubeStore); len(record.Acknowledgements) != 0 || record.Hold != nil {
@@ -104,6 +105,7 @@ func TestStorageAcknowledgementsOnlyMoveForward(t *testing.T) {
 }
 
 func TestStorageRecordIsFencedAndSurvivesEpochSync(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	if err := kubeStore.RecordStorageAcknowledgement(ctx, fence, storageAck("state.v1", "dataset-a", 1, 3)); err != nil {
@@ -142,6 +144,7 @@ func TestStorageRecordIsFencedAndSurvivesEpochSync(t *testing.T) {
 }
 
 func TestStorageRecoveryHoldLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, kubeClient, fence := newTestStoreWithEpoch(t)
 	if err := kubeStore.RecordStorageAcknowledgement(ctx, fence, storageAck("state.v1", "dataset-a", 1, 8)); err != nil {
@@ -217,6 +220,7 @@ func TestStorageRecoveryHoldLifecycle(t *testing.T) {
 }
 
 func TestStorageRecordFailsWhenTheSchemaDropsIt(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	kubeStore, rawClient, fence := newTestStoreWithEpoch(t)
 	withWatch, ok := rawClient.(client.WithWatch)

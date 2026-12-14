@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ const repositoryMonitorValidationTestCommand = "go test ./..."
 const repositoryMonitorValidationTestCommandDigest = "sha256:1bb497e3e13a1105cf24e3359fa3ef75de08b66ff8a2839cd7f9ea97824d9eb3"
 
 func TestRepositoryMonitorPostRepairValidationRetriesAreBounded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	maxRetries := int32(1)
@@ -125,6 +127,7 @@ func TestRepositoryMonitorPostRepairValidationRetriesAreBounded(t *testing.T) {
 }
 
 func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhausted(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		maxRetries int32
@@ -206,7 +209,7 @@ func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhaus
 			if tt.wantPosts == 0 && publishRecords[0].SkipReason != repositoryMonitorPublishSkipValidationUnavailable {
 				t.Fatalf("skip reason = %q, want %q", publishRecords[0].SkipReason, repositoryMonitorPublishSkipValidationUnavailable)
 			}
-			if tt.wantPosts == 1 && !strings.Contains(publishServer.PostedReview.Body, "**Status:** unavailable") {
+			if tt.wantPosts == 1 && !strings.Contains(publishServer.PostedReview.Body, "<details open><summary>Validation unavailable</summary>") {
 				t.Fatalf("posted review body does not report unavailable validation: %s", publishServer.PostedReview.Body)
 			}
 		})
@@ -214,9 +217,11 @@ func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhaus
 }
 
 func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name               string
 		validationTask     func(*corev1alpha1.RepositoryMonitor, *corev1alpha1.Task) *corev1alpha1.Task
+		changeReview       func(*corev1alpha1.Task)
 		wantHandled        bool
 		wantVerdict        string
 		wantStatus         string
@@ -226,7 +231,79 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 		secretCommand      string
 		wantCommandDigest  string
 		wantFresh          bool
+		unavailableCodes   []int32
 	}{
+		{
+			name:              "executed exit 1 is a failed change",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(1, "Error"),
+			unavailableCodes:  []int32{10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:        repositoryMonitorValidationStatusFailed,
+			wantEvidence:      "status 1",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "declared environment exit code is environment_failed",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(10, "Error"),
+			unavailableCodes:  []int32{3, 10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusEnvFailed,
+			wantEvidence:      "Validation environment failed: exit code 10 is declared environmental by spec.validation.unavailableExitCodes.\ncommand exited",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "undeclared exit code stays failed",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(10, "Error"),
+			unavailableCodes:  []int32{3},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:        repositoryMonitorValidationStatusFailed,
+			wantEvidence:      "command exited",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name:              "OOMKilled validation is environment_failed without declared codes",
+			validationTask:    repositoryMonitorExecutedValidationTaskForTest(137, repositoryMonitorValidationOOMKilledReason),
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusEnvFailed,
+			wantEvidence:      "Validation environment failed: the validation container was OOMKilled.",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+			wantFresh:         true,
+		},
+		{
+			name: "declared code without execution outcome stays unavailable",
+			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+				task := repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseFailed, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])
+				task.Status.Message = "job failed: container exited with code 125 (reason=Error)"
+				return task
+			},
+			unavailableCodes:  []int32{10},
+			wantHandled:       true,
+			wantVerdict:       repositoryMonitorReviewVerdictNeedsHuman,
+			wantStatus:        repositoryMonitorValidationStatusUnavailable,
+			wantEvidence:      "code 125",
+			wantCommandDigest: repositoryMonitorValidationTestCommandDigest,
+		},
+		{
+			name: "image mismatch stays failed with declared codes",
+			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+				task := repositoryMonitorExecutedValidationTaskForTest(10, repositoryMonitorValidationOOMKilledReason)(monitor, reviewTask)
+				task.Annotations[labels.AnnotationRepositoryValidationImage] = "ghcr.io/example/other-validation@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+				return task
+			},
+			unavailableCodes: []int32{10},
+			wantHandled:      true,
+			wantVerdict:      repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:       repositoryMonitorValidationStatusFailed,
+			wantEvidence:     "repository-validation-image",
+			wantFresh:        true,
+		},
 		{
 			name: "passing validation preserves passed verdict",
 			validationTask: func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
@@ -274,6 +351,28 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 			wantVerdict:  repositoryMonitorReviewVerdictNeedsHuman,
 			wantStatus:   repositoryMonitorValidationStatusNotRun,
 			wantEvidence: "did not run",
+			wantFresh:    true,
+		},
+		{
+			name: "changed settings fail binding without a validation attempt",
+			changeReview: func(task *corev1alpha1.Task) {
+				task.Annotations[labels.AnnotationRepositoryValidationSettings] = "changed"
+			},
+			wantHandled:  true,
+			wantVerdict:  repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:   repositoryMonitorValidationStatusFailed,
+			wantEvidence: "stored binding",
+			wantFresh:    true,
+		},
+		{
+			name: "removed settings fail binding without a validation attempt",
+			changeReview: func(task *corev1alpha1.Task) {
+				delete(task.Annotations, labels.AnnotationRepositoryValidationSettings)
+			},
+			wantHandled:  true,
+			wantVerdict:  repositoryMonitorReviewVerdictNeedsChanges,
+			wantStatus:   repositoryMonitorValidationStatusFailed,
+			wantEvidence: "stored binding",
 			wantFresh:    true,
 		},
 		{
@@ -383,6 +482,7 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 
 			monitor := repositoryMonitorReviewIngestTestMonitor("validation-" + repositoryMonitorShortHash(tt.name))
 			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			monitor.Spec.Validation.UnavailableExitCodes = tt.unavailableCodes
 			reviewTask := repositoryMonitorReviewIngestTestTask("review-"+repositoryMonitorShortHash(tt.name), monitor.Name, 1, repositoryMonitorTestHeadSHA)
 			repositoryMonitorBindValidationForTest(reviewTask)
 			objects := []client.Object{monitor, reviewTask}
@@ -400,6 +500,11 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 				}
 				objects = append(objects, validationTask, repositoryMonitorValidationCommandSecretForTest(reviewTask, validationTask, secretCommand))
 				seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, validationTask, boundCommand)
+			} else {
+				freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
+				if tt.changeReview != nil {
+					tt.changeReview(reviewTask)
+				}
 			}
 			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 			reconciler := &RepositoryMonitorReconciler{Client: k8sClient, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore}
@@ -475,6 +580,7 @@ func TestRepositoryMonitorReviewValidationGatesPassedVerdict(t *testing.T) {
 }
 
 func TestRepositoryMonitorPendingValidationRequeuesReviewIngestion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -541,6 +647,7 @@ func assertRepositoryMonitorValidationTaskCleanup(t *testing.T, ctx context.Cont
 }
 
 func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsAbsent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -566,6 +673,7 @@ func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsAbse
 }
 
 func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsTerminating(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -601,6 +709,7 @@ func TestRepositoryMonitorValidationCleanupDeletesBoundSecretWhenChildTaskIsTerm
 }
 
 func TestRepositoryMonitorValidationCleanupRetriesBindingStoreFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -645,6 +754,7 @@ func TestRepositoryMonitorValidationCleanupRetriesBindingStoreFailure(t *testing
 }
 
 func TestRepositoryMonitorValidationCleanupLeavesUnboundTaskUntouched(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{
 		corev1alpha1.TaskPhaseRunning,
 		corev1alpha1.TaskPhaseSucceeded,
@@ -677,6 +787,7 @@ func TestRepositoryMonitorValidationCleanupLeavesUnboundTaskUntouched(t *testing
 }
 
 func TestRepositoryMonitorValidationCleanupSettlesForeignTaskCollision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -707,6 +818,7 @@ func TestRepositoryMonitorValidationCleanupSettlesForeignTaskCollision(t *testin
 }
 
 func TestRepositoryMonitorRejectedReviewCancelsAndCleansValidationTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -763,6 +875,7 @@ func TestRepositoryMonitorRejectedReviewCancelsAndCleansValidationTask(t *testin
 }
 
 func TestRepositoryMonitorReviewValidationMissingBoundChildStaysRetryable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -815,6 +928,7 @@ func TestRepositoryMonitorReviewValidationMissingBoundChildStaysRetryable(t *tes
 }
 
 func TestRepositoryMonitorReviewValidationRequiresTaskImageBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -856,6 +970,7 @@ func TestRepositoryMonitorReviewValidationRequiresTaskImageBinding(t *testing.T)
 }
 
 func TestRepositoryMonitorReviewValidationIgnoresUnexpectedMatchingTasks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -882,6 +997,7 @@ func TestRepositoryMonitorReviewValidationIgnoresUnexpectedMatchingTasks(t *test
 }
 
 func TestRepositoryMonitorReviewValidationBindingStoreFailureStaysRetryableAndSkipsPublish(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	scheme := repositoryMonitorValidationTestScheme(t)
@@ -967,6 +1083,9 @@ func repositoryMonitorBindValidationForTest(task *corev1alpha1.Task) {
 	if task.UID == "" {
 		task.UID = types.UID("uid-" + task.Name)
 	}
+	if task.Spec.AgentRef == nil {
+		task.Spec.AgentRef = &corev1alpha1.AgentReference{Name: "reviewer"}
+	}
 	task.Annotations[labels.AnnotationAgentReadOnly] = scheduledRunLabelValue
 	task.Annotations[labels.AnnotationMonitorRunID] = "run-validation"
 	task.Annotations[labels.AnnotationRepositoryValidationImage] = repositoryMonitorValidationTestImage
@@ -986,6 +1105,26 @@ func repositoryMonitorBindValidationForTest(task *corev1alpha1.Task) {
 	}
 }
 
+func freezeRepositoryMonitorValidationReviewForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) {
+	t.Helper()
+	settings, err := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewTask.Annotations[labels.AnnotationRepositoryValidationSettings] = settings
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, bindingStore, monitor, reviewTask)
+}
+
+func bindRepositoryMonitorValidationReviewForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) {
+	t.Helper()
+	if err := tools.FreezeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.FinalizeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor, reviewTask.Spec); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Context, bindingStore tools.RepositoryValidationBindingStore, monitor *corev1alpha1.RepositoryMonitor, reviewTask, validationTask *corev1alpha1.Task, command string) {
 	t.Helper()
 	event, err := tools.RepositoryValidationCommandBindingEvent(reviewTask, monitor, validationTask, repositoryMonitorValidationTestImage, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA], command)
@@ -995,6 +1134,7 @@ func seedRepositoryMonitorValidationBindingForTest(t *testing.T, ctx context.Con
 	if err := bindingStore.CreateMonitorEvent(ctx, event); err != nil {
 		t.Fatalf("CreateMonitorEvent(command binding) error = %v", err)
 	}
+	bindRepositoryMonitorValidationReviewForTest(t, ctx, bindingStore, monitor, reviewTask)
 }
 
 func repositoryMonitorValidationTaskForTest(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, phase corev1alpha1.TaskPhase, workspaceRef string) *corev1alpha1.Task {
@@ -1093,6 +1233,7 @@ func repositoryMonitorValidationTestScheme(t *testing.T) *runtime.Scheme {
 }
 
 func TestRepositoryMonitorValidationRejectsTransactionTokenSecret(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-token-secret")
 	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 	reviewTask := repositoryMonitorReviewIngestTestTask("validation-token-secret-review", monitor.Name, 1, repositoryMonitorTestHeadSHA)
@@ -1107,6 +1248,7 @@ func TestRepositoryMonitorValidationRejectsTransactionTokenSecret(t *testing.T) 
 }
 
 func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.T) {
+	t.Parallel()
 	monitor := repositoryMonitorReviewIngestTestMonitor("render-validation")
 	item := &store.MonitorItem{Number: 1}
 	task := repositoryMonitorReviewIngestTestTask("render-validation-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
@@ -1117,9 +1259,9 @@ func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.
 		ValidationImage: repositoryMonitorValidationTestImage, ValidationCommandDigest: repositoryMonitorValidationTestCommandDigest,
 		ValidationEvidence: "ok\nall packages passed",
 	}
-	body := renderRepositoryMonitorReviewBody(monitor, item, task, record, "publish-1", nil)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", nil)
 	renderedImage := strings.Replace(repositoryMonitorValidationTestImage, "@", "@\u200b", 1)
-	for _, want := range []string{"**Status:** passed", renderedImage, "> all packages passed"} {
+	for _, want := range []string{"<details><summary>Validation passed</summary>", renderedImage, "```text\nok\nall packages passed\n```\n"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rendered body missing %q:\n%s", want, body)
 		}
@@ -1130,6 +1272,7 @@ func TestRenderRepositoryMonitorReviewBodyIncludesValidationEvidence(t *testing.
 }
 
 func TestBoundRepositoryMonitorValidationEvidenceRedactsCredentials(t *testing.T) {
+	t.Parallel()
 	secret := "ghp_" + strings.Repeat("a", 30)
 	evidence := boundRepositoryMonitorValidationEvidence("validation failed with token=" + secret)
 	if strings.Contains(evidence, secret) || !strings.Contains(evidence, "[REDACTED]") {
@@ -1138,6 +1281,7 @@ func TestBoundRepositoryMonitorValidationEvidenceRedactsCredentials(t *testing.T
 }
 
 func TestRepositoryMonitorValidationAllowsAutomergeRequiresCurrentPassedValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("validation-automerge")
@@ -1213,4 +1357,15 @@ func repositoryMonitorValidationAllowsAutomergeForTest(t *testing.T, reconciler 
 		t.Fatalf("repositoryMonitorValidationAllowsAutomerge() error = %v", err)
 	}
 	return allowed
+}
+
+func repositoryMonitorExecutedValidationTaskForTest(exitCode int32, reason string) func(*corev1alpha1.RepositoryMonitor, *corev1alpha1.Task) *corev1alpha1.Task {
+	return func(monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) *corev1alpha1.Task {
+		task := repositoryMonitorValidationTaskForTest(monitor, reviewTask, corev1alpha1.TaskPhaseFailed, reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])
+		task.Status.Message = fmt.Sprintf("command exited with status %d", exitCode)
+		task.Status.ExecutionOutcome = &corev1alpha1.TaskWorkloadExecutionOutcome{
+			Phase: corev1alpha1.TaskPhaseFailed, Attempt: 1, ExitCode: new(exitCode), TerminationReason: reason,
+		}
+		return task
+	}
 }

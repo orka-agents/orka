@@ -10,6 +10,7 @@ import (
 )
 
 func TestSessionLoaderImageRejectsTagOnly(t *testing.T) {
+	t.Parallel()
 	output, err := helmTemplateStaticChart(t,
 		"--set", "workers.sessionLoader.image.digest=",
 		"--set", "workers.sessionLoader.image.tag=1.37")
@@ -18,6 +19,7 @@ func TestSessionLoaderImageRejectsTagOnly(t *testing.T) {
 }
 
 func TestSessionLoaderImage(t *testing.T) {
+	t.Parallel()
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for _, tc := range []struct {
 		name string

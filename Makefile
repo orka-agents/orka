@@ -209,6 +209,18 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
 	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
 
+GO_TEST_SHARD ?= 1
+GO_TEST_SHARDS ?= 6
+GO_TEST_COVERPROFILE ?= cover.out
+
+.PHONY: test-shard
+test-shard: ensure-ui-embed setup-envtest ## Run one shard (GO_TEST_SHARD of GO_TEST_SHARDS) of the non-E2E Go tests that make test runs.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" bash scripts/go-test-shard.sh "$(GO_TEST_SHARD)" "$(GO_TEST_SHARDS)" -timeout $(GO_TEST_TIMEOUT) -coverprofile "$(GO_TEST_COVERPROFILE)"
+
+.PHONY: test-storage
+test-storage: ## Run the storage contract module's tests, as make test does.
+	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+
 # The default e2e setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 KIND_CLUSTER ?= orka-test-e2e
 E2E_GO_TEST_TIMEOUT ?= 50m
@@ -224,6 +236,8 @@ E2E_GINKGO_FOCUS_FILE ?=
 E2E_GINKGO_FOCUS_FILE_ARG = $(if $(E2E_GINKGO_FOCUS_FILE),-ginkgo.focus-file="$(E2E_GINKGO_FOCUS_FILE)",)
 E2E_GINKGO_SKIP_FILE ?=
 E2E_GINKGO_SKIP_FILE_ARG = $(if $(E2E_GINKGO_SKIP_FILE),-ginkgo.skip-file="$(E2E_GINKGO_SKIP_FILE)",)
+E2E_GINKGO_FAIL_ON_EMPTY ?=
+E2E_GINKGO_FAIL_ON_EMPTY_ARG = $(if $(E2E_GINKGO_FAIL_ON_EMPTY),-ginkgo.fail-on-empty,)
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -247,7 +261,7 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 .PHONY: test-e2e-run
 test-e2e-run: ## Run only the e2e suite on an existing Kind cluster: no regeneration, fmt, vet, or teardown.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -timeout $(E2E_GO_TEST_TIMEOUT) -v -ginkgo.v -ginkgo.timeout=$(E2E_GINKGO_TIMEOUT) -ginkgo.grace-period=$(E2E_GINKGO_GRACE_PERIOD) \
-		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG)
+		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG) $(E2E_GINKGO_FAIL_ON_EMPTY_ARG)
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
@@ -624,6 +638,11 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.14.0
+# golangci-lint refuses to lint a module that targets a newer Go than the one it
+# was built with, and takes the target from go.mod's toolchain line when there is
+# one. `go install tool@version` ignores this module's go.mod and builds with the
+# host's Go, so build it with that toolchain explicitly. pkg/storage pins the same one.
+GOLANGCI_LINT_GOTOOLCHAIN ?= $(shell awk '$$1 == "toolchain" { t = $$2 } $$1 == "go" { g = "go" $$2 } END { print (t != "" ? t : g) }' go.mod)
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
@@ -649,23 +668,29 @@ $(ENVTEST): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
+ifeq ($(GOLANGCI_LINT),$(LOCALBIN)/golangci-lint)
+.PHONY: $(GOLANGCI_LINT)
 $(GOLANGCI_LINT): $(LOCALBIN)
-	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
+	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION),$(GOLANGCI_LINT_GOTOOLCHAIN))
+endif
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary
 # $2 - package url which can be installed
 # $3 - specific version of package
+# $4 - optional Go toolchain to build it with, such as go1.27.2 (a newer one is used if the
+#      package needs it); part of the installed file name, so changing it rebuilds the tool
 define go-install-tool
-@[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$(1)-$(3)" ] || { \
+@installed="$(1)-$(3)$(if $(4),-$(4))" ;\
+[ -f "$$installed" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$$(realpath "$$installed")" ] || { \
 set -e; \
 package=$(2)@$(3) ;\
-echo "Downloading $${package}" ;\
+echo "Downloading $${package}$(if $(4), with $(4))" ;\
 rm -f "$(1)" ;\
-GOBIN="$(LOCALBIN)" go install $${package} ;\
-mv "$(LOCALBIN)/$$(basename "$(1)")" "$(1)-$(3)" ;\
+$(if $(4),GOTOOLCHAIN="$(4)+auto" )GOBIN="$(LOCALBIN)" go install $${package} ;\
+mv "$(LOCALBIN)/$$(basename "$(1)")" "$$installed" ;\
 } ;\
-ln -sf "$$(realpath "$(1)-$(3)")" "$(1)"
+ln -sf "$$(realpath "$$installed")" "$(1)"
 endef
 
 define gomodver

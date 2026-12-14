@@ -288,6 +288,7 @@ func (f *operatorFixture) do(t *testing.T, method, target string, body io.Reader
 }
 
 func TestOperatorAccessIsDisabledByDefault(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, false, "exec")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
 	require.Equal(t, http.StatusForbidden, status, body)
@@ -296,6 +297,7 @@ func TestOperatorAccessIsDisabledByDefault(t *testing.T) {
 }
 
 func TestOperatorAccessRequiresClassOptIn(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
 	require.Equal(t, http.StatusForbidden, status, body)
@@ -311,6 +313,7 @@ func TestOperatorAccessRequiresClassOptIn(t *testing.T) {
 }
 
 func TestOperatorAccessCallerTypes(t *testing.T) {
+	t.Parallel()
 	require.Error(t, authorizeOperatorCaller(nil, operatoraccess.OperationExec, "team"))
 	require.NoError(t, authorizeOperatorCaller(&UserInfo{AuthType: AuthTypeTokenReview}, operatoraccess.OperationExec, "team"))
 	require.Error(t, authorizeOperatorCaller(&UserInfo{AuthType: AuthTypeOIDC, Subject: "alice"}, operatoraccess.OperationCopyOut, "team"),
@@ -329,6 +332,7 @@ func TestOperatorAccessCallerTypes(t *testing.T) {
 }
 
 func TestOperatorAccessOIDCCallerRefusedBeforeEffects(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	f.user = &UserInfo{AuthType: AuthTypeOIDC, Subject: "alice"}
 	status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&path=a&size=1", strings.NewReader("x"))
@@ -338,6 +342,7 @@ func TestOperatorAccessOIDCCallerRefusedBeforeEffects(t *testing.T) {
 }
 
 func TestOperatorAccessRefusesSessionsTheTaskDoesNotOwn(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		mutate func([]client.Object)
 		status int
@@ -391,6 +396,7 @@ func TestOperatorAccessRefusesSessionsTheTaskDoesNotOwn(t *testing.T) {
 }
 
 func TestOperatorAccessRequiresSupervisorSupport(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	f.noCapability = true
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=a", nil)
@@ -398,6 +404,7 @@ func TestOperatorAccessRequiresSupervisorSupport(t *testing.T) {
 }
 
 func TestOperatorCopyOutDoesNotTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "read")
 	status, body := f.do(t, http.MethodGet, "/api/v1/tasks/t1/files?namespace=team&path=/src/main.go", nil)
 	require.Equal(t, http.StatusOK, status, body)
@@ -417,6 +424,7 @@ func TestOperatorCopyOutDoesNotTaint(t *testing.T) {
 }
 
 func TestOperatorCopyInTaintsBeforeWriting(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&path=notes.txt&size=5", strings.NewReader("hello"))
 	require.Equal(t, http.StatusOK, status, body)
@@ -429,6 +437,7 @@ func TestOperatorCopyInTaintsBeforeWriting(t *testing.T) {
 }
 
 func TestOperatorCopyInOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	path := strings.Repeat("<", 3500)
 	_, err := operatoraccess.CleanWorkspacePath(path)
@@ -444,6 +453,7 @@ func TestOperatorCopyInOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
 }
 
 func TestOperatorCopyRejectsTraversalBeforeEffects(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"../etc/passwd", "a/../../b", "a%00b", "", "/"} {
 		f := newOperatorFixture(t, true, "exec")
 		status, body := f.do(t, http.MethodPut, "/api/v1/tasks/t1/files?namespace=team&size=1&path="+path, strings.NewReader("x"))
@@ -458,6 +468,7 @@ func TestOperatorCopyRejectsTraversalBeforeEffects(t *testing.T) {
 }
 
 func TestOperatorExecEndToEndThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -498,6 +509,7 @@ func TestOperatorExecEndToEndThroughTheAPI(t *testing.T) {
 }
 
 func TestOperatorExecClassReadOnlyRefusesExec(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "read")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/t1/exec?namespace=team", nil)
 	request.Header.Set("Connection", "Upgrade")
@@ -510,6 +522,7 @@ func TestOperatorExecClassReadOnlyRefusesExec(t *testing.T) {
 }
 
 func TestPublicationCredentialRefusedForOperatorTaintedTask(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	for _, tainted := range []bool{false, true} {
@@ -555,6 +568,7 @@ func (r *operatorAuditRecorder) snapshot() []OperatorAuditRecord {
 }
 
 func TestOperatorCopyInRequiresAnExactContentLength(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -583,6 +597,7 @@ func TestOperatorCopyInRequiresAnExactContentLength(t *testing.T) {
 }
 
 func TestOperatorAccessAuditsEveryRefusal(t *testing.T) {
+	t.Parallel()
 	t.Run("route authorization denial", func(t *testing.T) {
 		f := newOperatorFixture(t, true, "exec")
 		f.app.Put("/denied/:id/files", f.server.operatorRouteAudit(operatoraccess.OperationCopyIn),
@@ -649,6 +664,7 @@ func operatorTestTarget(t *testing.T, f *operatorFixture) *operatorTarget {
 }
 
 func TestOperatorTargetRevalidationRefusesChangedAuthorization(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := map[string]struct {
 		mutate func(*testing.T, client.Client)
@@ -691,6 +707,7 @@ func TestOperatorTargetRevalidationRefusesChangedAuthorization(t *testing.T) {
 }
 
 func TestOperatorTaintRefusesAWorkspaceHandedToAnotherTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newOperatorFixture(t, true, "exec")
 	target := operatorTestTarget(t, f)
@@ -707,6 +724,7 @@ func TestOperatorTaintRefusesAWorkspaceHandedToAnotherTask(t *testing.T) {
 }
 
 func TestOperatorExecRevalidatesAfterTheDelayedExecRequest(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -746,6 +764,7 @@ func TestOperatorExecRevalidatesAfterTheDelayedExecRequest(t *testing.T) {
 }
 
 func TestOperatorExecOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -783,6 +802,7 @@ func TestOperatorExecOversizedRequestIsRefusedBeforeTheTaint(t *testing.T) {
 }
 
 func TestOperatorExecRefusedHandshakeIsAudited(t *testing.T) {
+	t.Parallel()
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -809,6 +829,7 @@ func TestOperatorExecRefusedHandshakeIsAudited(t *testing.T) {
 }
 
 func TestOperatorExecSilentClientIsDisconnected(t *testing.T) {
+	t.Parallel()
 	previous := operatorExecOptionsReadTimeout
 	operatorExecOptionsReadTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { operatorExecOptionsReadTimeout = previous })
@@ -835,6 +856,7 @@ func TestOperatorExecSilentClientIsDisconnected(t *testing.T) {
 }
 
 func TestOperatorCopyOutStalledSupervisorIsBounded(t *testing.T) {
+	t.Parallel()
 	previous := operatorFileTransferTimeout
 	operatorFileTransferTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { operatorFileTransferTimeout = previous })
@@ -854,6 +876,7 @@ func TestOperatorCopyOutStalledSupervisorIsBounded(t *testing.T) {
 }
 
 func TestOperatorAuditRecordsAreSanitized(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 	f := newOperatorFixture(t, true, "exec")
 	f.server.operatorAudit(context.Background(), OperatorAuditRecord{
@@ -876,6 +899,7 @@ func TestOperatorAuditRecordsAreSanitized(t *testing.T) {
 }
 
 func TestOperatorExecAuditNeverCarriesARawCredentialArgv0(t *testing.T) {
+	t.Parallel()
 	const token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
 	f := newOperatorFixture(t, true, "exec")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -895,6 +919,7 @@ func TestOperatorExecAuditNeverCarriesARawCredentialArgv0(t *testing.T) {
 }
 
 func TestOperatorFileUploadRequestConfigIgnoresPathCase(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"/api/v1/tasks/t1/files", "/API/V1/TASKS/t1/FILES", "/Api/v1/Tasks/t1/Files?path=a&size=1"} {
 		var header fasthttp.RequestHeader
 		header.SetMethod(fiber.MethodPut)
@@ -913,6 +938,7 @@ func TestOperatorFileUploadRequestConfigIgnoresPathCase(t *testing.T) {
 }
 
 func TestOperatorFileDownloadRequestConfigBoundsTheWrite(t *testing.T) {
+	t.Parallel()
 	server := &Server{handlers: NewHandlers(HandlersConfig{})}
 	for _, path := range []string{"/api/v1/tasks/t1/files?path=a", "/API/V1/TASKS/t1/FILES"} {
 		var header fasthttp.RequestHeader
@@ -933,6 +959,7 @@ func TestOperatorFileDownloadRequestConfigBoundsTheWrite(t *testing.T) {
 }
 
 func TestPublicationCredentialRefusedForOperatorTaintedWorkspace(t *testing.T) {
+	t.Parallel()
 	const (
 		workspaceName = "ws"
 		workspaceUID  = "ws-uid"
@@ -1013,6 +1040,7 @@ func TestPublicationCredentialRefusedForOperatorTaintedWorkspace(t *testing.T) {
 }
 
 func TestPublicationCredentialFailsClosedWhenTaintIsUnreadable(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	require.NoError(t, workspacev1alpha1.AddToScheme(scheme))

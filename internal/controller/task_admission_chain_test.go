@@ -33,6 +33,7 @@ func admissionChainTask(name string, taskType corev1alpha1.TaskType) *corev1alph
 }
 
 func TestReconcileChainsAgentTaskAdmissionInOnePass(t *testing.T) {
+	t.Parallel()
 	task := admissionChainTask("chained", corev1alpha1.TaskTypeAgent)
 	r := newUnitReconciler(newTestScheme(), task, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "ns-uid"}})
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(task)}); err != nil {
@@ -51,6 +52,7 @@ func TestReconcileChainsAgentTaskAdmissionInOnePass(t *testing.T) {
 }
 
 func TestReconcileKeepsOneStepPerPassForJobTasks(t *testing.T) {
+	t.Parallel()
 	task := admissionChainTask("container", corev1alpha1.TaskTypeContainer)
 	r := newUnitReconciler(newTestScheme(), task, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "ns-uid"}})
 	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(task)})
@@ -68,6 +70,7 @@ func TestReconcileKeepsOneStepPerPassForJobTasks(t *testing.T) {
 }
 
 func TestInitializePendingStatusFallsBackOnConflict(t *testing.T) {
+	t.Parallel()
 	task := admissionChainTask("conflicting", corev1alpha1.TaskTypeAgent)
 	r := newUnitReconciler(newTestScheme(), task)
 	conflicted := false

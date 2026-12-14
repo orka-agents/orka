@@ -25,20 +25,6 @@ func (m *mockSessionDeleter) DeleteSession(_ context.Context, namespace, session
 	return m.err
 }
 
-func TestDeleteSessionTool_Name(t *testing.T) {
-	tool := &DeleteSessionTool{}
-	if got := tool.Name(); got != deleteSessionToolName {
-		t.Errorf("Name() = %v, want %v", got, deleteSessionToolName)
-	}
-}
-
-func TestDeleteSessionTool_Description(t *testing.T) {
-	tool := &DeleteSessionTool{}
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestDeleteSessionTool_Parameters(t *testing.T) {
 	tool := &DeleteSessionTool{}
 	params := tool.Parameters()

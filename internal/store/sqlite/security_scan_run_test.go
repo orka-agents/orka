@@ -12,6 +12,7 @@ import (
 )
 
 func TestScanRunIdentityIsImmutable(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	run := &store.ScanRun{
@@ -54,6 +55,7 @@ func TestScanRunIdentityIsImmutable(t *testing.T) {
 }
 
 func TestScanRunLateUpdateCannotReactivateAfterNewerRunFinishes(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	old := &store.ScanRun{ID: "scan_old", Namespace: "ns", RepositoryScan: "repo", Phase: "running"}
@@ -72,6 +74,7 @@ func TestScanRunLateUpdateCannotReactivateAfterNewerRunFinishes(t *testing.T) {
 }
 
 func TestScanRunLateUpdateCannotReactivateTerminalReservation(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"succeeded", "failed"} {
 		for _, active := range []string{"pending", "running"} {
 			t.Run(terminal+"/"+active, func(t *testing.T) {
@@ -94,6 +97,7 @@ func TestScanRunLateUpdateCannotReactivateTerminalReservation(t *testing.T) {
 }
 
 func TestScanRunUnboundIdentityIsImmutable(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	unbound := &store.ScanRun{ID: "scan_unbound", Namespace: "ns", RepositoryScan: "repo", Phase: "succeeded"}
@@ -110,6 +114,7 @@ func TestScanRunUnboundIdentityIsImmutable(t *testing.T) {
 }
 
 func TestListScanRunsUsesAdmissionOrderDespiteClockSkew(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	for index, start := range []time.Time{time.Now().Add(time.Hour), time.Now().Add(-time.Hour)} {
@@ -124,6 +129,7 @@ func TestListScanRunsUsesAdmissionOrderDespiteClockSkew(t *testing.T) {
 }
 
 func TestListActiveScanRunsExcludesHistoryAndOtherRepositories(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"pending", "running"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx := context.Background()
@@ -152,6 +158,7 @@ func TestListActiveScanRunsExcludesHistoryAndOtherRepositories(t *testing.T) {
 }
 
 func TestScanRunCancellationFencesProgressAndCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	run := &store.ScanRun{
@@ -206,6 +213,7 @@ func TestScanRunCancellationFencesProgressAndCleanup(t *testing.T) {
 }
 
 func TestScanRunCancellationPreservesTerminalHistory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
 	completed := time.Now().UTC().Add(-time.Hour)

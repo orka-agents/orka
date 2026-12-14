@@ -24,6 +24,7 @@ import (
 
 //nolint:gocyclo // Keep credential rotation, cooldown, restart, and terminal outcomes in one publication lifecycle fixture.
 func TestRepositoryMonitorReviewPublishRecoversAfterTokenRefresh(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		failureStage   string

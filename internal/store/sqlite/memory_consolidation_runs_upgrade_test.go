@@ -33,6 +33,7 @@ func schemaVersion6StoreDB(t *testing.T, origin string, complete bool, installat
 }
 
 func TestSchemaVersion6StoreUpgradesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, state := range version3StoreStates {
 		t.Run(state.name, func(t *testing.T) {
 			path, db := schemaVersion6StoreDB(t, state.origin, state.complete, state.installation, state.bound)
@@ -94,6 +95,7 @@ func TestSchemaVersion6StoreUpgradesInPlace(t *testing.T) {
 }
 
 func TestSchemaVersion6UpgradeFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	path, db := schemaVersion6StoreDB(t, datasetOriginNew, true, "installation-a", true)
 	before, err := readDataset(db)
 	require.NoError(t, err)
@@ -134,6 +136,7 @@ func TestSchemaVersion6UpgradeFailureRollsBack(t *testing.T) {
 }
 
 func TestSchemaVersion6StoreDiffersFromRebuiltLayoutFixture(t *testing.T) {
+	t.Parallel()
 	_, fixture := historicalSchemaDB(t, "abd2c040")
 	_, err := fixture.Exec(migration166To167 + migration167To168 + migration168To169 + migration169To170 + migration170To171 + migration171To172 + migration172To173)
 	require.NoError(t, err)

@@ -25,6 +25,7 @@ func (s unacceptedArtifactStore) SaveArtifact(context.Context, store.SaveArtifac
 }
 
 func TestRepositoryMonitorIssuePatchArtifactsRetryATemporaryStorageRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("patch-temporary")
@@ -52,6 +53,7 @@ func TestRepositoryMonitorIssuePatchArtifactsRetryATemporaryStorageRefusal(t *te
 }
 
 func TestRepositoryMonitorDeliveredImplementationRetriesATemporaryStorageRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	monitorStore := setupControllerSQLiteStore(t)
 	monitor := repositoryMonitorReviewIngestTestMonitor("delivery-temporary")

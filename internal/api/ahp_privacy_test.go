@@ -43,6 +43,7 @@ import (
 )
 
 func TestAHPTurnsAreVisibleOnlyToTheirRequester(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	turn := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "ahp-alice-t1", Namespace: namespace, Labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}},
@@ -169,6 +170,7 @@ func TestAHPTurnsAreVisibleOnlyToTheirRequester(t *testing.T) {
 }
 
 func TestAHPPrivacyExemptsOnlyVerifiedServiceAccounts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		ui     *UserInfo
@@ -192,6 +194,7 @@ func TestAHPPrivacyExemptsOnlyVerifiedServiceAccounts(t *testing.T) {
 }
 
 func TestAHPTurnsStayOutOfOtherPeoplesAttention(t *testing.T) {
+	t.Parallel()
 	turn := attentionWaitingTask("ahp-alice-turn")
 	turn.Labels = map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}
 	turn.Spec.RequestedBy = &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: "alice"}
@@ -223,6 +226,7 @@ func TestAHPTurnsStayOutOfOtherPeoplesAttention(t *testing.T) {
 }
 
 func TestAHPForkStartsItsOwnSessionButContinuesNoOneElses(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	requester := func(subject string) *corev1alpha1.RequestedBy {
 		return &corev1alpha1.RequestedBy{Issuer: "https://issuer.example", Subject: subject}
@@ -318,6 +322,7 @@ func TestAHPForkStartsItsOwnSessionButContinuesNoOneElses(t *testing.T) {
 }
 
 func TestAHPUsageStaysTheRequestersAfterTaskCleanup(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	bobsTurn := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "ahp-bob-t1", Namespace: namespace, Labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}},
@@ -392,6 +397,7 @@ func TestAHPUsageStaysTheRequestersAfterTaskCleanup(t *testing.T) {
 }
 
 func TestAHPUsageCounterShowsNoTotalAPrunedTurnMayHold(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -430,6 +436,7 @@ func TestAHPUsageCounterShowsNoTotalAPrunedTurnMayHold(t *testing.T) {
 }
 
 func TestAHPUsageCounterDoesNotShowAHiddenTurn(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
@@ -480,6 +487,7 @@ func TestAHPUsageCounterDoesNotShowAHiddenTurn(t *testing.T) {
 }
 
 func TestAHPSessionPagesNeverNameAHiddenSession(t *testing.T) {
+	t.Parallel()
 	const namespace = "default"
 	turn := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "ahp-alice-t1", Namespace: namespace, Labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}},
@@ -547,6 +555,7 @@ func TestAHPSessionPagesNeverNameAHiddenSession(t *testing.T) {
 }
 
 func TestAHPUsageLooksUpNoSessionOwners(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	var lists atomic.Int32
@@ -579,6 +588,7 @@ func TestAHPUsageLooksUpNoSessionOwners(t *testing.T) {
 }
 
 func TestAHPUsageCountsHiddenTurnsOutsideTheReport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
@@ -627,6 +637,7 @@ func TestAHPUsageCountsHiddenTurnsOutsideTheReport(t *testing.T) {
 }
 
 func TestAHPUsageCounterWithRowlessHiddenUsage(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	handlers := NewHandlers(HandlersConfig{Client: fake.NewClientBuilder().WithScheme(scheme).Build()})
@@ -683,6 +694,7 @@ func (s *limitRecordingStore) ListUsageTasksInSessions(ctx context.Context, name
 }
 
 func TestAHPUsageSessionLookupSharesOneBudgetAcrossTeams(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
@@ -732,6 +744,7 @@ func TestAHPUsageSessionLookupSharesOneBudgetAcrossTeams(t *testing.T) {
 }
 
 func TestAHPUsageSessionLookupDoesNotCountPlaceholders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)
@@ -772,6 +785,7 @@ func TestAHPUsageSessionLookupDoesNotCountPlaceholders(t *testing.T) {
 }
 
 func TestAHPUsageSessionLookupDoesNotCountLoadedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := sqlite.NewDB(":memory:")
 	require.NoError(t, err)

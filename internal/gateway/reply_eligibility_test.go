@@ -21,6 +21,7 @@ func (s replyOriginLookupMiss) GetGatewayEventForTask(context.Context, string, s
 }
 
 func TestGatewayReplyOriginLinkedBetweenReads(t *testing.T) {
+	t.Parallel()
 	for _, prepare := range []bool{false, true} {
 		t.Run(map[bool]string{false: "planning", true: "origin bootstrap"}[prepare], func(t *testing.T) {
 			s, db, _, _, task := newGatewayMessageFixture(t)
@@ -42,6 +43,7 @@ func TestGatewayReplyOriginLinkedBetweenReads(t *testing.T) {
 }
 
 func TestGatewayReplyOriginFallbackRetainsIdentityChecks(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(*testing.T, *Service, *corev1alpha1.Task)

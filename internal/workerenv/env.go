@@ -54,6 +54,7 @@ const (
 	ContextTokenToolTokenTTL                   = "ORKA_CONTEXT_TOKEN_TOOL_TOKEN_TTL"
 	OutboundAccessTrustedGatewayServices       = "ORKA_OUTBOUND_ACCESS_TRUSTED_GATEWAY_SERVICES"
 	OutboundAccessTrustedTokenEndpointServices = "ORKA_OUTBOUND_ACCESS_TRUSTED_TOKEN_ENDPOINT_SERVICES"
+	AllowPrivateToolEndpoints                  = "ORKA_ALLOW_PRIVATE_TOOL_ENDPOINTS"
 
 	AIProvider              = "ORKA_AI_PROVIDER"
 	AIModel                 = "ORKA_AI_MODEL"
@@ -124,7 +125,14 @@ const (
 	CodeExecKubernetesNetworkPolicy = "ORKA_CODE_EXEC_K8S_NETWORK_POLICY"
 	CodeExecKubernetesRuntimeClass  = "ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME"
 	CodeExecKubernetesAppArmor      = "ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE"
-	OrkaNamespace                   = "ORKA_NAMESPACE"
+	CodeExecKubernetesHostUsers     = "ORKA_CODE_EXEC_K8S_HOST_USERS"
+	CodeExecKubernetesSuppStrict    = "ORKA_CODE_EXEC_K8S_SUPPLEMENTAL_GROUPS_STRICT"
+
+	CodeExecKubernetesDefaultCPURequest    = "50m"
+	CodeExecKubernetesDefaultCPULimit      = "500m"
+	CodeExecKubernetesDefaultMemoryRequest = "64Mi"
+	CodeExecKubernetesDefaultMemoryLimit   = "256Mi"
+	OrkaNamespace                          = "ORKA_NAMESPACE"
 
 	GitRepo              = "ORKA_GIT_REPO"
 	GitBranch            = "ORKA_GIT_BRANCH"

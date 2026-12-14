@@ -53,6 +53,7 @@ func countStatusPatchConflicts(conflicts *int) func(context.Context, client.Clie
 }
 
 func TestACPPatchExecutionKeepsConcurrentTerminalPhase(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		concurrent corev1alpha1.TaskPhase
@@ -135,6 +136,7 @@ func TestACPPatchExecutionKeepsConcurrentTerminalPhase(t *testing.T) {
 }
 
 func TestACPPatchExecutionStopsAfterRepeatedConflicts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kube, task := newExecutionPatchFixture(t)
 	key := client.ObjectKeyFromObject(task)
@@ -190,6 +192,7 @@ func TestACPPatchExecutionStopsAfterRepeatedConflicts(t *testing.T) {
 }
 
 func TestACPPatchExecutionReadsPastStaleCache(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kube, task := newExecutionPatchFixture(t)
 	key := client.ObjectKeyFromObject(task)

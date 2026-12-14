@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactExecutionEventTextCoversSecrets(t *testing.T) {
@@ -73,17 +74,246 @@ func TestRedactExecutionEventTextStripsURLQueriesAndFragments(t *testing.T) {
 			t.Fatalf("RedactExecutionEventText leaked %q in %q", leaked, got)
 		}
 	}
-	if !strings.Contains(got, "https://account.blob.core.windows.net/output.txt,") ||
-		!strings.Contains(got, "//account.blob.core.windows.net/output.txt;") ||
-		!strings.Contains(got, "/api/artifacts/output;") ||
-		!strings.Contains(got, "artifacts/output;") ||
-		!strings.Contains(got, "output;") ||
-		!strings.Contains(got, "callback;") ||
+	query := "?" + ExecutionEventRedactedValue
+	fragment := "#" + ExecutionEventRedactedValue
+	if !strings.Contains(got, "https://account.blob.core.windows.net/output.txt"+query+fragment+",") ||
+		!strings.Contains(got, "//account.blob.core.windows.net/output.txt"+query+fragment+";") ||
+		!strings.Contains(got, "/api/artifacts/output"+query+fragment+";") ||
+		!strings.Contains(got, "artifacts/output"+query+fragment+";") ||
+		!strings.Contains(got, "file output"+query+fragment+";") ||
+		!strings.Contains(got, "callback callback"+fragment+";") ||
+		!strings.Contains(got, "refresh "+query+fragment+";") ||
 		!strings.Contains(got, "malformed "+ExecutionEventRedactedValue+";") ||
-		!strings.Contains(got, "//example.com/output.txt;") ||
+		!strings.Contains(got, "//"+ExecutionEventRedactedValue+"@example.com/output.txt;") ||
 		!strings.Contains(got, "https://example.com/docs") ||
 		!strings.Contains(got, "/docs/getting-started.") {
 		t.Fatalf("RedactExecutionEventText() = %q", got)
+	}
+}
+
+func TestRedactExecutionEventTextMarksRemovedURLParts(t *testing.T) {
+	marker := ExecutionEventRedactedValue
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "fragment in a command keeps surrounding text",
+			input: "cat notes#section; echo done",
+			want:  "cat notes#" + marker + "; echo done",
+		},
+		{
+			name:  "fragment span ends at whitespace",
+			input: "echo first#second;third fourth",
+			want:  "echo first#" + marker + " fourth",
+		},
+		{
+			name:  "relative query keeps the pipeline",
+			input: "ls dir/file?x=1&y=2 | wc -l",
+			want:  "ls dir/file?" + marker + " | wc -l",
+		},
+		{
+			name:  "absolute URL query and fragment",
+			input: "open https://example.com/a?b=c#d && echo ok",
+			want:  "open https://example.com/a?" + marker + "#" + marker + " && echo ok",
+		},
+		{
+			name:  "root relative query",
+			input: "fetch /v1/items?page=2 then stop",
+			want:  "fetch /v1/items?" + marker + " then stop",
+		},
+		{
+			name:  "empty query and fragment delimiters stay",
+			input: "see docs/page?#",
+			want:  "see docs/page?#",
+		},
+		{
+			name:  "trailing punctuation stays outside the marker",
+			input: "(read guide/intro#setup).",
+			want:  "(read guide/intro#" + marker + ").",
+		},
+		{
+			name:  "markdown emphasis stays outside the marker",
+			input: "**see guide/intro?step=2**",
+			want:  "**see guide/intro?" + marker + "**",
+		},
+		{
+			name:  "fragment at the end of a title",
+			input: "Read docs/guide.md#install",
+			want:  "Read docs/guide.md#" + marker,
+		},
+		{
+			name:  "query at the end of a title",
+			input: "Fetch https://example.com/items?page=2",
+			want:  "Fetch https://example.com/items?" + marker,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactExecutionEventText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			if again := RedactExecutionEventText(got); again != got {
+				t.Fatalf("RedactExecutionEventText is not stable: %q became %q", got, again)
+			}
+			if joined := RedactExecutionEventText(got + "secretvalue"); strings.HasSuffix(got, ExecutionEventRedactedValue) && strings.Contains(joined, "secretvalue") {
+				t.Fatalf("RedactExecutionEventText kept text glued after a marker: %q", joined)
+			}
+		})
+	}
+}
+
+func TestRedactExecutionEventTextKeepsQueryRedactedAfterEarlierMarker(t *testing.T) {
+	marker := ExecutionEventRedactedValue
+	chatToken := "xox" + "b-0123456789-Ab_c"
+	pemBlock := "-----BEGIN " + "PRIVATE KEY-----MIIabc-----END " + "PRIVATE KEY-----"
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "token key before more parameters",
+			input: "open https://example.com/p?" + fakeOpenAIKey() + "&state=fixture-value done",
+			want:  "open https://example.com/p?" + marker + " done",
+		},
+		{
+			name:  "partially matched token before more parameters",
+			input: "open https://example.com/cb?" + chatToken + "&code=fixture-value done",
+			want:  "open https://example.com/cb?" + marker + " done",
+		},
+		{
+			name:  "partially matched token in a fragment",
+			input: "open https://example.com/cb#" + chatToken + "&access=fixture-value done",
+			want:  "open https://example.com/cb#" + marker + " done",
+		},
+		{
+			name:  "partially matched token before a nested authority",
+			input: "open https://example.com/?" + chatToken + "1//user:fixture-value@other.example/x done",
+			want:  "open https://example.com/?" + marker + " done",
+		},
+		{
+			name:  "private key block before more parameters",
+			input: "open https://example.com/cb?" + pemBlock + "abc&code=fixture-value done",
+			want:  "open https://example.com/cb?" + marker + " done",
+		},
+		{
+			name:  "partially matched token before trailing underscore",
+			input: "open https://example.com/?" + "xox" + "b-0123456789-Abc_",
+			want:  "open https://example.com/?" + marker,
+		},
+		{
+			name:  "partially matched fragment token before trailing underscore",
+			input: "open https://example.com/#" + "xox" + "b-0123456789-Abc_ done",
+			want:  "open https://example.com/#" + marker + " done",
+		},
+		{
+			name:  "query value ending in underscores",
+			input: "open https://example.com/?abc___",
+			want:  "open https://example.com/?" + marker,
+		},
+		{
+			name:  "relative query value ending in underscores",
+			input: "see https://example.com/path?q=___ done",
+			want:  "see https://example.com/path?" + marker + " done",
+		},
+		{
+			name:  "query value ending in an asterisk after closed emphasis",
+			input: "**bold** then https://example.com/?tok* done",
+			want:  "**bold** then https://example.com/?" + marker + " done",
+		},
+		{
+			name:  "strong emphasis around a relative link",
+			input: "**see guide/intro?step=2**",
+			want:  "**see guide/intro?" + marker + "**",
+		},
+		{
+			name:  "underscore before a newline is not an emphasis opener",
+			input: "_\n/a?x=1_ done",
+			want:  "_\n/a?" + marker + " done",
+		},
+		{
+			name:  "underscore emphasis around a link",
+			input: "__open https://example.com/?code=abc__.",
+			want:  "__open https://example.com/?" + marker + "__.",
+		},
+		{
+			name:  "literal marker before more parameters",
+			input: "open https://example.com/cb?" + marker + "x&code=fixture-value done",
+			want:  "open https://example.com/cb?" + marker + " done",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactExecutionEventText(tc.input)
+			if strings.Contains(got, "fixture-value") || got != tc.want {
+				t.Fatalf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedactExecutionEventTextKeepsAuthorityAfterMarkedParts(t *testing.T) {
+	marker := ExecutionEventRedactedValue
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "scheme relative URL with credentials and port",
+			input: "fetch //builder:credential-value@example.com:8080/p?q=1 now",
+			want:  "fetch //" + marker + "@example.com:8080/p?" + marker + " now",
+		},
+		{
+			name:  "scheme relative URL with an IPv6 host",
+			input: "fetch //[::1]:80/p?q=1 now",
+			want:  "fetch //[::1]:80/p?" + marker + " now",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RedactExecutionEventText(tc.input); got != tc.want {
+				t.Fatalf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedactExecutionEventTextRedactsURLCredentials(t *testing.T) {
+	marker := ExecutionEventRedactedValue
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "absolute URL with user and password",
+			input: "git clone https://builder:credential-value@example.com/repo.git now",
+			want:  "git clone https://" + marker + "@example.com/repo.git now",
+		},
+		{
+			name:  "scheme relative URL with user only",
+			input: "mirror //builder@example.com/path",
+			want:  "mirror //" + marker + "@example.com/path",
+		},
+		{
+			name:  "credentials with query and fragment",
+			input: "get https://builder:credential-value@example.com/p?k=v#f done",
+			want:  "get https://" + marker + "@example.com/p?" + marker + "#" + marker + " done",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactExecutionEventText(tc.input)
+			if strings.Contains(got, "builder") || strings.Contains(got, "credential-value") {
+				t.Fatalf("RedactExecutionEventText(%q) leaked credentials in %q", tc.input, got)
+			}
+			if got != tc.want {
+				t.Fatalf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			if again := RedactExecutionEventText(got); again != got {
+				t.Fatalf("RedactExecutionEventText is not stable: %q became %q", got, again)
+			}
+		})
 	}
 }
 
@@ -317,5 +547,34 @@ func TestSanitizeExecutionEventJSONKeepsKeysThatCollideWithARedactedKey(t *testi
 	}
 	if len(decoded) != 2 || strings.Contains(string(sanitized), "1234") {
 		t.Fatalf("sanitized = %s, want both fields kept and the secret redacted", sanitized)
+	}
+}
+
+func TestRedactExecutionEventTextRedactsValuesAfterALiteralMarker(t *testing.T) {
+	marker := ExecutionEventRedactedValue
+	for _, tc := range []struct{ input, want string }{
+		{"see https://h.example/p?" + marker + "s3cretTokenValue1234 now", "see https://h.example/p?" + marker + " now"},
+		{"see https://h.example/p#" + marker + "s3cretTokenValue1234 now", "see https://h.example/p#" + marker + " now"},
+		{"see /p?" + marker + "s3cretTokenValue1234 now", "see /p?" + marker + " now"},
+		{"see https://h.example/p?" + marker + "abcdefghijklmnopqrstuvwxyzabc now", "see https://h.example/p?" + marker + " now"},
+		{"see https://h.example/p?" + marker + "secretvalue now", "see https://h.example/p?" + marker + " now"},
+		{"see https://h.example/p#" + marker + "secretvalue now", "see https://h.example/p#" + marker + " now"},
+	} {
+		if got := RedactExecutionEventText(tc.input); got != tc.want {
+			t.Errorf("RedactExecutionEventText(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestRedactExecutionEventTextStaysLinearOnManyTrailingEmphasisURLs(t *testing.T) {
+	t.Parallel()
+	input := strings.Repeat(" /a*_", 80000)
+	started := time.Now()
+	redacted := RedactExecutionEventText(input)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("redacting %d bytes took %s", len(input), elapsed)
+	}
+	if !strings.Contains(redacted, "/a*_") {
+		t.Fatalf("redaction changed unmatched paths: %q", redacted[:64])
 	}
 }

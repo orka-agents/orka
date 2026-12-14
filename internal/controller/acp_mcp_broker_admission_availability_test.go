@@ -79,6 +79,7 @@ func requireMCPAdmissionDenied(t *testing.T, f *mcpApprovalFixture, done <-chan 
 }
 
 func TestMCPApprovalAdmissionSurvivesTransientPromptReads(t *testing.T) {
+	t.Parallel()
 	for _, state := range []store.PromptExecutionState{store.PromptExecutionSubmitting, store.PromptExecutionAccepted} {
 		for _, failure := range []struct {
 			name string
@@ -144,6 +145,7 @@ func TestMCPApprovalAdmissionSurvivesTransientPromptReads(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionOutageStopsOnAuthorityEnd(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"operation deadline", "request cancellation", "local lease cancellation"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -183,6 +185,7 @@ func TestMCPApprovalAdmissionOutageStopsOnAuthorityEnd(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionBoundsBlockedPromptRead(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"operation deadline", "request cancellation"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -234,6 +237,7 @@ func TestMCPApprovalAdmissionBoundsBlockedPromptRead(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionDoesNotRetryDefinitiveRejection(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		err    error
@@ -273,6 +277,7 @@ func TestMCPApprovalAdmissionDoesNotRetryDefinitiveRejection(t *testing.T) {
 }
 
 func TestMCPNonApprovalAdmissionDoesNotRetryReadOutage(t *testing.T) {
+	t.Parallel()
 	for _, effect := range []harnessv2.MCPToolEffect{harnessv2.MCPToolEffectReadOnly, harnessv2.MCPToolEffectConsequential} {
 		t.Run(string(effect), func(t *testing.T) {
 			f := newMCPApprovalFixture(t)
@@ -300,6 +305,7 @@ func TestMCPNonApprovalAdmissionDoesNotRetryReadOutage(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionRevokedLeaseSkipsDurableRead(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"cancelled", "released", "expired"} {
 		t.Run(reason, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -336,6 +342,7 @@ func TestMCPApprovalAdmissionRevokedLeaseSkipsDurableRead(t *testing.T) {
 }
 
 func TestMCPApprovalAdmissionRechecksLeaseAfterRead(t *testing.T) {
+	t.Parallel()
 	f := newMCPApprovalFixture(t)
 	attempts, cancelLease := submittingMCPApproval(t, f)
 	attempt := *attempts.current.Load()

@@ -36,6 +36,7 @@ func (r *taskMutationBodyReader) Read(data []byte) (int, error) {
 }
 
 func TestInternalWritesRevalidateAfterStreamedBody(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []struct {
 		name    string
 		path    string

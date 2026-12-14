@@ -195,6 +195,14 @@ cite an overlapping `root_control` location (or, when neither marks one, an over
 repeat is stored as a duplicate of the first finding and does not count toward
 `maxFindingsPerRun`.
 
+Orka also merges a new finding into an existing one, from this run or an earlier one, when both
+have the same category and primary file and their evidence lines are close. The merged finding
+keeps its validation, triage decision, and patch. Two findings whose `sink` evidence points at
+different code are never merged this way, even when they cite the same shared code first, such
+as a request dispatcher or auth middleware. Sinks are the same code when they are in the same
+file, their lines overlap or are at most 5 lines apart, and their symbols do not name different
+functions. See [ADR 0072](https://github.com/orka-agents/orka/blob/main/docs/adr/0072-security-finding-sink-identity.md).
+
 Review slices run as concurrent Tasks, up to the smaller of the controller's ACP dispatch
 limit (`controller.acpRuntime.dispatch.maxConcurrentTasks`) and the RuntimePool's
 `maxRunningPrompts`; both default to 4. A run keeps at most four review Tasks outstanding per

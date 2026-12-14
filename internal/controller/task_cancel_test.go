@@ -47,6 +47,7 @@ func (s *cancelGuardStore) WithControllerEpochMutation(ctx context.Context, _ st
 }
 
 func TestRequestedAgentTaskCancellation(t *testing.T) {
+	t.Parallel()
 	agent := func(mutate func(*corev1alpha1.Task)) *corev1alpha1.Task {
 		task := &corev1alpha1.Task{
 			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{labels.AnnotationCancelRequested: "stop"}},
@@ -82,6 +83,7 @@ func TestRequestedAgentTaskCancellation(t *testing.T) {
 }
 
 func TestCancelRequestedAgentTask(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -172,6 +174,7 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 }
 
 func TestRequestedCancellationMessageReadsTheLiveTask(t *testing.T) {
+	t.Parallel()
 	requested := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "requested", Namespace: testNS, UID: "requested-uid",
 		Annotations: map[string]string{labels.AnnotationCancelRequested: " cancelled by alice: wrong repository "},
@@ -195,6 +198,7 @@ func TestRequestedCancellationMessageReadsTheLiveTask(t *testing.T) {
 }
 
 func TestACPMCPBrokerRefusesCallsOnceCancellationIsRequested(t *testing.T) {
+	t.Parallel()
 	request, _ := testMCPBrokerRequest(t, harnessv2.MCPToolEffectReadOnly)
 	fence := store.ControllerEpochFence{Epoch: int64(request.Metadata.Fence.ControllerEpoch)}
 	task := &corev1alpha1.Task{
@@ -220,6 +224,7 @@ func TestACPMCPBrokerRefusesCallsOnceCancellationIsRequested(t *testing.T) {
 }
 
 func TestACPDispatcherSettlesCancellationDuringRuntimeSessionCreate(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const request = "cancelled by alice: wrong repository"
@@ -296,6 +301,7 @@ func cancelTaskForTest(ctx context.Context, c client.Client, task *corev1alpha1.
 }
 
 func TestCancelledTaskSettlesItsPendingClassWorkspaceAttachment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r, task, workspaceKey, retirer := cancelTaskWithPendingClassWorkspace(t)
 	key := client.ObjectKeyFromObject(task)
@@ -426,6 +432,7 @@ func cancelTaskWithPendingClassWorkspace(t *testing.T) (*TaskReconciler, *corev1
 }
 
 func TestPublicationHonorsARecordedCancelRequest(t *testing.T) {
+	t.Parallel()
 	running := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "running", Namespace: testNS, UID: "running-uid"},
 		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning},
@@ -444,6 +451,7 @@ func TestPublicationHonorsARecordedCancelRequest(t *testing.T) {
 }
 
 func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -485,6 +493,7 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 }
 
 func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
@@ -552,6 +561,7 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 }
 
 func TestReconcileCancelsBeforeAFailingWorkspaceProjection(t *testing.T) {
+	t.Parallel()
 	const request = "cancelled by alice: wrong repository"
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -621,6 +631,7 @@ func TestReconcileCancelsBeforeAFailingWorkspaceProjection(t *testing.T) {
 }
 
 func TestRuntimeWatcherStopsARunOnACancelRequest(t *testing.T) {
+	t.Parallel()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "running", Namespace: "default", UID: "running-uid",
@@ -650,6 +661,7 @@ func TestRuntimeWatcherStopsARunOnACancelRequest(t *testing.T) {
 }
 
 func TestCancelledTaskCancelsTheChildrenItControls(t *testing.T) {
+	t.Parallel()
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default", UID: "parent-uid"},
 		Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseCancelled},
@@ -738,6 +750,7 @@ func TestCancelledTaskCancelsTheChildrenItControls(t *testing.T) {
 }
 
 func TestInterruptedCancelStopsTheJobWhileAChildRefuses(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -792,6 +805,7 @@ func TestInterruptedCancelStopsTheJobWhileAChildRefuses(t *testing.T) {
 }
 
 func TestCancelReachesLocalChildrenWithNamespaceScopedTaskAccess(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default", UID: "parent-uid"},
@@ -839,6 +853,7 @@ func TestCancelReachesLocalChildrenWithNamespaceScopedTaskAccess(t *testing.T) {
 }
 
 func TestCancelReachesGrandchildrenThroughACancelRequestedChild(t *testing.T) {
+	t.Parallel()
 	controller := true
 	owner := func(name string, uid types.UID) []metav1.OwnerReference {
 		return []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task", Name: name, UID: uid, Controller: &controller}}
@@ -878,6 +893,7 @@ func TestCancelReachesGrandchildrenThroughACancelRequestedChild(t *testing.T) {
 }
 
 func TestJobCreationSeesACancelTheCacheMissed(t *testing.T) {
+	t.Parallel()
 	stale := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "native", Namespace: testNS, UID: "native-uid"},
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer},
@@ -900,6 +916,7 @@ func TestJobCreationSeesACancelTheCacheMissed(t *testing.T) {
 }
 
 func TestCancelReachesGrandchildrenThroughADeletingChild(t *testing.T) {
+	t.Parallel()
 	controller := true
 	owner := func(name string, uid types.UID) []metav1.OwnerReference {
 		return []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "Task", Name: name, UID: uid, Controller: &controller}}
@@ -947,6 +964,7 @@ func (failingUsageStore) RegisterUsageTask(context.Context, store.UsageTask) err
 }
 
 func TestUsageOutageStillCancelsDelegatedWork(t *testing.T) {
+	t.Parallel()
 	controller := true
 	parent := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
@@ -980,6 +998,7 @@ func TestUsageOutageStillCancelsDelegatedWork(t *testing.T) {
 }
 
 func TestCancelCascadeListsATreeOnce(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid"},
@@ -1045,6 +1064,7 @@ func TestCancelCascadeListsATreeOnce(t *testing.T) {
 }
 
 func TestCancelCascadeReachesParkedChildChains(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid"},
@@ -1128,6 +1148,7 @@ func TestCancelCascadeReachesParkedChildChains(t *testing.T) {
 }
 
 func TestRequestedCancellationMessagesAreBounded(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 4*acpPromptFailureMessageLimit)
 	native := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{labels.AnnotationCancelRequested: long}},
@@ -1145,6 +1166,7 @@ func TestRequestedCancellationMessagesAreBounded(t *testing.T) {
 }
 
 func TestLateDelegatedChildCancelsItselfUnderAStoppedAncestor(t *testing.T) {
+	t.Parallel()
 	controller := true
 	root := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "root", Namespace: "default", UID: "root-uid",

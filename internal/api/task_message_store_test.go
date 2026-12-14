@@ -16,6 +16,7 @@ import (
 )
 
 func TestBrokeredMessagingRequiresAuthenticatedAncestry(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"valid", "ownerless caller", "wrong parent UID", "replaced parent", "ownerless recipient", "wrong recipient parent UID", "protection disabled", "stale caller", "forged sender", "missing store", "transactions unavailable", "prompt guard unavailable"} {
 		t.Run(test, func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)
@@ -105,6 +106,7 @@ func TestBrokeredMessagingRequiresAuthenticatedAncestry(t *testing.T) {
 }
 
 func TestBrokeredMessagingReauthorizesAfterParentCleanup(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"send", "inbox"} {
 		t.Run(operation, func(t *testing.T) {
 			task, kube, data := setupBrokeredTranscriptSearch(t)

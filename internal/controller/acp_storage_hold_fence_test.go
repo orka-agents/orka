@@ -49,6 +49,7 @@ func requireHoldRefused(
 }
 
 func TestTaskStorageHoldIsNotWrittenAfterTheAttemptMovedOn(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, observed, hold := heldTaskObservation(t, fixture, fixture.fence)
@@ -75,6 +76,7 @@ func TestTaskStorageHoldIsNotWrittenAfterTheAttemptMovedOn(t *testing.T) {
 }
 
 func TestTaskStorageHoldIsNotWrittenByAReplacedController(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, observed, hold := heldTaskObservation(t, fixture, fixture.fence)
@@ -90,6 +92,7 @@ func TestTaskStorageHoldIsNotWrittenByAReplacedController(t *testing.T) {
 }
 
 func TestTaskStorageHoldIsNotWrittenAfterALaterEpochRecoveredTheTask(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, observed, hold := heldTaskObservation(t, fixture, fixture.fence)
@@ -106,6 +109,7 @@ func TestTaskStorageHoldIsNotWrittenAfterALaterEpochRecoveredTheTask(t *testing.
 }
 
 func TestTaskStorageHoldIsNotWrittenToAReplacedTask(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, observed, hold := heldTaskObservation(t, fixture, fixture.fence)
@@ -165,6 +169,7 @@ func (s *taskStorageHoldInterlockStore) WithControllerEpochMutation(
 }
 
 func TestTaskStorageHoldIsWrittenUnderTheEpochMutationInterlock(t *testing.T) {
+	t.Parallel()
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionRunning)
 	defer fixture.close(t)
 	task, observed, hold := heldTaskObservation(t, fixture, fixture.fence)

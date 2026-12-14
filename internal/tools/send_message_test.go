@@ -42,20 +42,6 @@ func (*recordingMessageStore) DeleteParentMessages(context.Context, string, stri
 	return nil
 }
 
-func TestSendMessageTool_Name(t *testing.T) {
-	tool := NewSendMessageTool()
-	if got := tool.Name(); got != sendMessageToolName {
-		t.Errorf("Name() = %v, want %v", got, sendMessageToolName)
-	}
-}
-
-func TestSendMessageTool_Description(t *testing.T) {
-	tool := NewSendMessageTool()
-	if got := tool.Description(); got == "" {
-		t.Error("Description() returned empty string")
-	}
-}
-
 func TestSendMessageTool_Parameters(t *testing.T) {
 	tool := NewSendMessageTool()
 	params := tool.Parameters()

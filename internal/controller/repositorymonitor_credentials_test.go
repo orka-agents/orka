@@ -15,6 +15,7 @@ import (
 )
 
 func TestRepositoryMonitorReconcileControllerMutationsRequireForgeCredential(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		enabled bool

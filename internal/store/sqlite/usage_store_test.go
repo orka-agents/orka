@@ -42,6 +42,7 @@ func usageSample(t *testing.T, s *Store, namespace, task, id string, tokens int6
 }
 
 func TestUsageRecordCacheBreakdownsRespectInclusiveInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		input, cached, write *int64
@@ -112,6 +113,7 @@ func buildUsageReport(t *testing.T, data store.UsageData, filter store.UsageFilt
 }
 
 func TestUsagePaymentsCohortIncludesUnsuccessfulWork(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-60 * 24 * time.Hour)
 	for i := int64(1); i <= 20; i++ {
@@ -141,6 +143,7 @@ func TestUsagePaymentsCohortIncludesUnsuccessfulWork(t *testing.T) {
 }
 
 func TestUsageSharedWorkAndCombinedTeamsDeduplicatePRs(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	one := usageWork(t, s, "a", 1, start)
@@ -194,6 +197,7 @@ func TestUsageSharedWorkAndCombinedTeamsDeduplicatePRs(t *testing.T) {
 }
 
 func TestUsageJournalReplayCleanupAndRestart(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage.db")
 	db, err := NewDB(path)
 	require.NoError(t, err)
@@ -237,6 +241,7 @@ func TestUsageJournalReplayCleanupAndRestart(t *testing.T) {
 }
 
 func TestUsageEqualTimestampsPreserveJournalOrderAcrossTasks(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage-order.db")
 	db, err := NewDB(path)
 	require.NoError(t, err)
@@ -298,6 +303,7 @@ func TestUsageEqualTimestampsPreserveJournalOrderAcrossTasks(t *testing.T) {
 }
 
 func TestUsageMissingCountsAndReviewOnlyAreVisible(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -317,6 +323,7 @@ func TestUsageMissingCountsAndReviewOnlyAreVisible(t *testing.T) {
 }
 
 func TestUsageInvalidACPCountsDoNotAbortJournal(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"inputTokens", "outputTokens", "cachedInputTokens", "cacheWriteInputTokens"} {
 		for _, tc := range []struct {
 			name  string
@@ -369,6 +376,7 @@ func TestUsageInvalidACPCountsDoNotAbortJournal(t *testing.T) {
 }
 
 func TestUsageLaterMergeAndReadinessUseReportDate(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -390,6 +398,7 @@ func TestUsageLaterMergeAndReadinessUseReportDate(t *testing.T) {
 }
 
 func TestUsagePRRefreshStopsAfterConfirmedMerge(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -416,6 +425,7 @@ func TestUsagePRRefreshStopsAfterConfirmedMerge(t *testing.T) {
 }
 
 func TestUsageRetentionKeepsWholeActiveCohort(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	oldWork := usageWork(t, s, "a", 1, start)
@@ -433,6 +443,7 @@ func TestUsageRetentionKeepsWholeActiveCohort(t *testing.T) {
 }
 
 func TestUsageOwnershipAndImmutableRecords(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -449,6 +460,7 @@ func TestUsageOwnershipAndImmutableRecords(t *testing.T) {
 }
 
 func TestUsageNamespaceOwnershipCannotBeReassigned(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	work := store.UsageWorkID("team", "monitor", "org/repo", "issue", 1)
 	require.NoError(t, s.RegisterUsageWork(t.Context(), store.UsageWorkRequest{Namespace: "team", NamespaceUID: "previous-namespace",
@@ -466,6 +478,7 @@ func TestUsageNamespaceOwnershipCannotBeReassigned(t *testing.T) {
 }
 
 func TestUsageRetentionSeparatesNamespaceGenerations(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	old := time.Now().UTC().Add(-180 * 24 * time.Hour)
 	for _, uid := range []string{"previous-namespace", "current-namespace"} {
@@ -500,6 +513,7 @@ func TestUsageRetentionSeparatesNamespaceGenerations(t *testing.T) {
 }
 
 func TestUsageRetentionExpiresStaleUnknownPRs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, state                         string
 		recentLink, recentObservation, keep bool
@@ -552,6 +566,7 @@ func TestUsageRetentionExpiresStaleUnknownPRs(t *testing.T) {
 }
 
 func TestUsageSessionDeltasSurviveRetentionOfEarlierTasks(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	oldWork := usageWork(t, s, "a", 1, start)
@@ -590,6 +605,7 @@ func TestUsageSessionDeltasSurviveRetentionOfEarlierTasks(t *testing.T) {
 }
 
 func TestUsageRetentionKeepsIssueCohortWithRecentSharedReview(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -606,6 +622,7 @@ func TestUsageRetentionKeepsIssueCohortWithRecentSharedReview(t *testing.T) {
 }
 
 func TestUsageUnknownSessionBaselineRemainsVisibleSeparately(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -622,6 +639,7 @@ func TestUsageUnknownSessionBaselineRemainsVisibleSeparately(t *testing.T) {
 }
 
 func TestUsageAsOfPhaseHistoryAndWorkTypeFilter(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-2 * time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -648,6 +666,7 @@ func TestUsageAsOfPhaseHistoryAndWorkTypeFilter(t *testing.T) {
 }
 
 func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
 		t.Run(fmt.Sprint(order), func(t *testing.T) {
 			s := setupTestStore(t)
@@ -696,6 +715,7 @@ func TestUsageTaskSnapshotsFollowObservationTime(t *testing.T) {
 }
 
 func TestUsageLateSnapshotBetweenRepeatedPhaseObservations(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour)
 	work := usageWork(t, s, "a", 1, start)
@@ -718,6 +738,7 @@ func TestUsageLateSnapshotBetweenRepeatedPhaseObservations(t *testing.T) {
 }
 
 func TestUsageTaskPhaseTimestampTiesRetainTerminalState(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"Succeeded", "Failed", "Cancelled"} {
 		for _, phases := range [][]string{{"Pending", "Running", "Finalizing", terminal}, {terminal, "Finalizing", "Running", "Pending"}} {
 			for _, fractional := range []time.Duration{0, 800 * time.Millisecond} {
@@ -748,6 +769,7 @@ func TestUsageTaskPhaseTimestampTiesRetainTerminalState(t *testing.T) {
 }
 
 func TestUsageRetriesWithinTheSameSecond(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		states []store.UsageTaskPhase
@@ -774,6 +796,7 @@ func TestUsageRetriesWithinTheSameSecond(t *testing.T) {
 }
 
 func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		before, after store.UsageTaskPhase
@@ -824,6 +847,7 @@ func TestUsageLatePhaseDoesNotChangeEarlierReport(t *testing.T) {
 }
 
 func TestUsageLegacyPhaseHistoryKeepsItsOriginalVisibility(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	work := usageWork(t, s, "a", 1, start)
@@ -848,6 +872,7 @@ func TestUsageLegacyPhaseHistoryKeepsItsOriginalVisibility(t *testing.T) {
 }
 
 func TestUsageTasksInSessions(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	at := time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC)
@@ -902,6 +927,7 @@ func TestUsageTasksInSessions(t *testing.T) {
 }
 
 func TestUsageSpaceIsEveryUnicodeSpace(t *testing.T) {
+	t.Parallel()
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if unicode.IsSpace(r) != strings.ContainsRune(usageSpace, r) {
 			t.Fatalf("U+%04X: unicode.IsSpace = %v, in usageSpace = %v", r, unicode.IsSpace(r), !unicode.IsSpace(r))

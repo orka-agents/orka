@@ -8,6 +8,7 @@ import (
 )
 
 func TestGatewayMessageQuotaQueryPlansAreTaskScoped(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	for name, query := range map[string]string{
 		"admission": gatewayMessageCountSQL,

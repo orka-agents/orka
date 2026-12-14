@@ -241,6 +241,7 @@ func tamperJWTSignature(t *testing.T, token string) string {
 }
 
 func TestValidateOIDCToken_Valid(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	token := provider.issueToken(t, testOIDCTokenOptions{
@@ -285,6 +286,7 @@ func TestValidateOIDCToken_Valid(t *testing.T) {
 }
 
 func TestValidateOIDCToken_RequiresAllowedSubject(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	cfg.AllowedSubjects = nil
@@ -298,6 +300,7 @@ func TestValidateOIDCToken_RequiresAllowedSubject(t *testing.T) {
 }
 
 func TestValidateOIDCToken_RejectsUnauthorizedSubject(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	cfg.AllowedSubjects = []string{"repo:trusted-org/trusted-repo:*"}
@@ -310,6 +313,7 @@ func TestValidateOIDCToken_RejectsUnauthorizedSubject(t *testing.T) {
 }
 
 func TestValidateOIDCToken_DefaultsNamespaceWhenUnspecified(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	token := provider.issueToken(t, testOIDCTokenOptions{})
@@ -324,6 +328,7 @@ func TestValidateOIDCToken_DefaultsNamespaceWhenUnspecified(t *testing.T) {
 }
 
 func TestValidateOIDCToken_AssignsConfiguredNamespace(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	cfg := provider.config()
 	cfg.Namespace = "ci-tenant"
@@ -339,6 +344,7 @@ func TestValidateOIDCToken_AssignsConfiguredNamespace(t *testing.T) {
 }
 
 func TestValidateOIDCToken_Expired(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{ExpiresAt: time.Now().Add(-time.Minute)})
 
@@ -349,6 +355,7 @@ func TestValidateOIDCToken_Expired(t *testing.T) {
 }
 
 func TestValidateOIDCToken_WrongAudience(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{Audience: "not-orka"})
 
@@ -359,6 +366,7 @@ func TestValidateOIDCToken_WrongAudience(t *testing.T) {
 }
 
 func TestValidateOIDCToken_WrongIssuer(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{Issuer: provider.server.URL + "/other"})
 
@@ -369,6 +377,7 @@ func TestValidateOIDCToken_WrongIssuer(t *testing.T) {
 }
 
 func TestValidateOIDCToken_TamperedSignature(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := tamperJWTSignature(t, provider.issueToken(t, testOIDCTokenOptions{}))
 
@@ -379,6 +388,7 @@ func TestValidateOIDCToken_TamperedSignature(t *testing.T) {
 }
 
 func TestValidateOIDCToken_UnknownKid(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{Kid: "unknown-key"})
 
@@ -389,6 +399,7 @@ func TestValidateOIDCToken_UnknownKid(t *testing.T) {
 }
 
 func TestValidateOIDCToken_KidSelectsMatchingJWKSKey(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	wrongKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -404,6 +415,7 @@ func TestValidateOIDCToken_KidSelectsMatchingJWKSKey(t *testing.T) {
 }
 
 func TestValidateOIDCToken_DiscoveryJWKSURL(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{})
 
@@ -420,6 +432,7 @@ func TestValidateOIDCToken_DiscoveryJWKSURL(t *testing.T) {
 }
 
 func TestValidateOIDCToken_InvalidJWTSkipsDiscovery(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 
 	_, err := validateOIDCToken(context.Background(), "not-a-compact-jwt", provider.configWithoutJWKSURL())
@@ -435,6 +448,7 @@ func TestValidateOIDCToken_InvalidJWTSkipsDiscovery(t *testing.T) {
 }
 
 func TestValidateOIDCToken_WrongIssuerSkipsDiscovery(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{Issuer: "https://kubernetes.default.svc"})
 
@@ -451,6 +465,7 @@ func TestValidateOIDCToken_WrongIssuerSkipsDiscovery(t *testing.T) {
 }
 
 func TestNewAuthMiddleware_OIDC_ValidToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	token := provider.issueToken(t, testOIDCTokenOptions{Username: "oidc-user"})
 
@@ -479,6 +494,7 @@ func TestNewAuthMiddleware_OIDC_ValidToken(t *testing.T) {
 }
 
 func TestNewAuthMiddleware_OIDC_MissingToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 
 	app := fiber.New()

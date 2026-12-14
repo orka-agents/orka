@@ -36,6 +36,7 @@ func failExternalNativeInstance(t *testing.T, f *externalRuntimePoolFixture, mut
 }
 
 func TestExternalNativeFailedInstanceRetiresWithoutDrainAndIsNeverReplaced(t *testing.T) {
+	t.Parallel()
 	f, w, _, _ := nativeRecycleReviewFixture(t)
 	identity, sequence := w.Status.Allocation.Identity, w.Spec.Workload.Sequence
 	f.supervisor.probeErr = errors.New("lost native process cannot answer")
@@ -74,6 +75,7 @@ func TestExternalNativeFailedInstanceRetiresWithoutDrainAndIsNeverReplaced(t *te
 }
 
 func TestExternalNativeFailedClaimForAnotherInstanceKeepsDrainFence(t *testing.T) {
+	t.Parallel()
 	f, _, _, _ := nativeRecycleReviewFixture(t)
 	f.supervisor.probeErr = errors.New("unreachable")
 	failExternalNativeInstance(t, f, func(w *workspacev1alpha1.ExecutionWorkspace) {

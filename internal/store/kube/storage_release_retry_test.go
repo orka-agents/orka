@@ -27,6 +27,7 @@ func releasableStorageHold(t *testing.T) (*Store, client.Client, controlstore.Co
 }
 
 func TestStorageHoldReleaseWithALostResponseSucceedsOnRetry(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kubeStore, kubeClient, fence := releasableStorageHold(t)
 	withWatch, ok := kubeClient.(client.WithWatch)
@@ -56,6 +57,7 @@ func TestStorageHoldReleaseWithALostResponseSucceedsOnRetry(t *testing.T) {
 }
 
 func TestStorageHoldReleaseRetryThatDoesNotMatchConflicts(t *testing.T) {
+	t.Parallel()
 	released := []controlstore.StorageAcknowledgement{storageAck("state.v1", "dataset-a", 1, 2)}
 	for name, test := range map[string]struct {
 		after func(t *testing.T, kubeStore *Store, fence controlstore.ControllerEpochFence)
@@ -88,6 +90,7 @@ func TestStorageHoldReleaseRetryThatDoesNotMatchConflicts(t *testing.T) {
 }
 
 func TestStorageHoldReleaseRetryUnderAReplacedFenceIsFenced(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	kubeStore, _, fence := releasableStorageHold(t)
 	acks := []controlstore.StorageAcknowledgement{storageAck("state.v1", "dataset-a", 1, 2)}

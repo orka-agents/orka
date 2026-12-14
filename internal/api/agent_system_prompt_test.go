@@ -66,6 +66,7 @@ func getSystemPrompt(t *testing.T, app *fiber.App) (int, AgentSystemPromptRespon
 }
 
 func TestGetAgentSystemPromptReturnsReferencedKey(t *testing.T) {
+	t.Parallel()
 	status, body := getSystemPrompt(t, systemPromptTestApp(t, systemPromptTestObjects(configMapPromptRef("system.md")), nil, nil))
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, AgentSystemPromptResponse{
@@ -75,6 +76,7 @@ func TestGetAgentSystemPromptReturnsReferencedKey(t *testing.T) {
 }
 
 func TestGetAgentSystemPromptNotFound(t *testing.T) {
+	t.Parallel()
 	tests := map[string][]runtime.Object{
 		"inline prompt":     systemPromptTestObjects(&corev1alpha1.PromptSource{Inline: "inline"}),
 		"no prompt":         systemPromptTestObjects(nil),
@@ -91,6 +93,7 @@ func TestGetAgentSystemPromptNotFound(t *testing.T) {
 }
 
 func TestGetAgentSystemPromptRequiresConfigMapGetForTokenReviewUser(t *testing.T) {
+	t.Parallel()
 	objs := systemPromptTestObjects(configMapPromptRef("system.md"))
 	kubeClient := denyingSubjectAccessReviewClient(t, nil, func(review *authorizationv1.SubjectAccessReview) {
 		require.Equal(t, authorizationv1.ResourceAttributes{
@@ -115,6 +118,7 @@ func TestGetAgentSystemPromptRequiresConfigMapGetForTokenReviewUser(t *testing.T
 }
 
 func TestGetAgentSystemPromptRequiresConfigMapReadScopeForContextToken(t *testing.T) {
+	t.Parallel()
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})

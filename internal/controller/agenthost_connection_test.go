@@ -125,6 +125,7 @@ func (h *agentHostHarness) volumeUID() types.UID {
 }
 
 func TestAgentHostTakesItsTokenFromItsConnection(t *testing.T) {
+	t.Parallel()
 	h, credentials, accounts := newConnectionHostHarness(t)
 	h.settle()
 	pod, ok := h.pod()
@@ -161,6 +162,7 @@ func TestAgentHostTakesItsTokenFromItsConnection(t *testing.T) {
 }
 
 func TestAgentHostRecordsDeliveredConnectionGrant(t *testing.T) {
+	t.Parallel()
 	h, credentials, accounts := newConnectionHostHarness(t)
 	h.settle()
 	check := func(uid string, grant int64) {
@@ -201,6 +203,7 @@ func TestAgentHostRecordsDeliveredConnectionGrant(t *testing.T) {
 }
 
 func TestAgentHostRefusesATokenThatNeverExpires(t *testing.T) {
+	t.Parallel()
 	h, credentials, _ := newConnectionHostHarness(t)
 	credentials.neverExpires = true
 	h.settle()
@@ -229,6 +232,7 @@ func TestAgentHostRefusesATokenThatNeverExpires(t *testing.T) {
 }
 
 func TestAgentHostStopsWhenItsPersonDeclinesIt(t *testing.T) {
+	t.Parallel()
 	h, credentials, _ := newConnectionHostHarness(t)
 	connection := &corev1alpha1.Connection{ObjectMeta: metav1.ObjectMeta{Name: testHostConnection, Namespace: testUserNamespace}}
 	if err := h.client.Create(context.Background(), connection); err != nil {
@@ -281,6 +285,7 @@ func TestAgentHostStopsWhenItsPersonDeclinesIt(t *testing.T) {
 }
 
 func TestAgentHostStopsWhenItsConnectionIsUnavailable(t *testing.T) {
+	t.Parallel()
 	h, credentials, _ := newConnectionHostHarness(t)
 	h.settle()
 	volume := h.volumeUID()
@@ -308,6 +313,7 @@ func TestAgentHostStopsWhenItsConnectionIsUnavailable(t *testing.T) {
 }
 
 func TestAgentHostSuspendedChecksItsConnection(t *testing.T) {
+	t.Parallel()
 	h, credentials, accounts := newConnectionHostHarness(t)
 	h.settle()
 	host := h.host()
@@ -343,6 +349,7 @@ func TestAgentHostSuspendedChecksItsConnection(t *testing.T) {
 }
 
 func TestAgentHostRefusesAnotherGitHubAccount(t *testing.T) {
+	t.Parallel()
 	h, credentials, accounts := newConnectionHostHarness(t)
 	h.settle()
 	volume := h.volumeUID()
@@ -366,6 +373,7 @@ func TestAgentHostRefusesAnotherGitHubAccount(t *testing.T) {
 }
 
 func TestAgentHostFromAConnectionNeedsConnectors(t *testing.T) {
+	t.Parallel()
 	h, _, _ := newConnectionHostHarness(t)
 	h.reconciler.HostCredentials = nil
 	h.settle()
@@ -378,6 +386,7 @@ func TestAgentHostFromAConnectionNeedsConnectors(t *testing.T) {
 }
 
 func TestAgentHostFromAConnectionNeedsARelayTemplate(t *testing.T) {
+	t.Parallel()
 	h := newAgentHostHarness(t, testTemplate(corev1alpha1.AgentHostAccessStandalone, corev1alpha1.AgentHostCredentialRequired),
 		connectionHost())
 	h.reconciler.HostCredentials = &fakeHostCredentials{token: "ghu_first"}
@@ -395,6 +404,7 @@ func TestAgentHostFromAConnectionNeedsARelayTemplate(t *testing.T) {
 }
 
 func TestAgentHostFromAConnectionLosesItsTokenWhenItsTemplateTurnsStandalone(t *testing.T) {
+	t.Parallel()
 	h, _, _ := newConnectionHostHarness(t)
 	h.settle()
 	if _, ok := h.tokenCopy(); !ok {
@@ -425,6 +435,7 @@ func TestAgentHostFromAConnectionLosesItsTokenWhenItsTemplateTurnsStandalone(t *
 }
 
 func TestAgentHostSuspendsWhileItsLinkCannotBeChecked(t *testing.T) {
+	t.Parallel()
 	h, credentials, _ := newConnectionHostHarness(t)
 	h.settle()
 	credentials.broken = true
@@ -457,6 +468,7 @@ func TestAgentHostSuspendsWhileItsLinkCannotBeChecked(t *testing.T) {
 }
 
 func TestAgentHostStopsWhenItsAccountLeavesTheAllowedOrgs(t *testing.T) {
+	t.Parallel()
 	h, credentials, accounts := newConnectionHostHarness(t)
 	verdict := error(nil)
 	h.reconciler.Membership = func(context.Context, string, string) error { return verdict }
@@ -493,6 +505,7 @@ func TestAgentHostStopsWhenItsAccountLeavesTheAllowedOrgs(t *testing.T) {
 }
 
 func TestAgentHostRefusesANeverExpiringTokenUnderAnAllowList(t *testing.T) {
+	t.Parallel()
 	h, credentials, _ := newConnectionHostHarness(t)
 	h.reconciler.Membership = func(context.Context, string, string) error { return nil }
 	h.settle()
@@ -513,6 +526,7 @@ func TestAgentHostRefusesANeverExpiringTokenUnderAnAllowList(t *testing.T) {
 }
 
 func TestAgentHostProviderChangeReachesTheHostsItsLinksFeed(t *testing.T) {
+	t.Parallel()
 	fed := connectionHost()
 	secretFed := testHost()
 	secretFed.Name = "bob"

@@ -12,6 +12,7 @@ import (
 )
 
 func TestAgentExecutionBindingPreservesCheckpointRestore(t *testing.T) {
+	t.Parallel()
 	for _, reuse := range []corev1alpha1.WorkspaceReusePolicy{
 		corev1alpha1.WorkspaceReusePolicyNone,
 		corev1alpha1.WorkspaceReusePolicySession,

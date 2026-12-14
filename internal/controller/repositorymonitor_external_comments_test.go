@@ -20,6 +20,7 @@ import (
 
 //nolint:gocyclo // End-to-end test covers trust gating, repair selection, prompt building, replies, idempotency, and fail-closed behavior.
 func TestRepositoryMonitorExternalReviewCommentsTrustGatingAndRepairLoop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 

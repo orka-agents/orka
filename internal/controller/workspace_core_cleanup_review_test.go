@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkspaceCoreCleanupRequiresImmutablePoolReverseLink(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		pointed bool
@@ -71,6 +72,7 @@ func TestWorkspaceCoreCleanupRequiresImmutablePoolReverseLink(t *testing.T) {
 }
 
 func TestWorkspaceCoreCleanupDeletesExactReverseLinkWithoutMutableAnnotation(t *testing.T) {
+	t.Parallel()
 	f := newExternalRuntimePoolFixture(t)
 	workspace := f.currentWorkspace(t)
 	delete(workspace.Annotations, acpExecutionWorkspacePoolAnnotation)

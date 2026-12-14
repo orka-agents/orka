@@ -27,6 +27,7 @@ func (s *gatewayCleanupPendingStore) AdmitGatewayEvent(ctx context.Context, requ
 }
 
 func TestGatewayIngressRetriesPendingSessionCleanupWithoutConsumingEvent(t *testing.T) {
+	t.Parallel()
 	service, db, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	events := &gatewayCleanupPendingStore{GatewayEventStore: db, pending: true}
@@ -96,6 +97,7 @@ func (s *gatewayCleanupTestCoordinator) ReclaimGatewaySession(_ context.Context,
 }
 
 func TestGatewaySessionRetentionContinuesPastBlockedSession(t *testing.T) {
+	t.Parallel()
 	coordinator := &gatewayCleanupTestCoordinator{
 		candidates: []store.GatewaySessionCleanupCandidate{
 			{Namespace: "default", SessionName: "blocked"}, {Namespace: "default", SessionName: "ready"}, {Namespace: "unrelated", SessionName: "other"},
@@ -119,6 +121,7 @@ func TestGatewaySessionRetentionContinuesPastBlockedSession(t *testing.T) {
 }
 
 func TestGatewaySessionRetentionPagesPastBlockedCandidatesAndWraps(t *testing.T) {
+	t.Parallel()
 	coordinator := &gatewayCleanupTestCoordinator{
 		candidates: []store.GatewaySessionCleanupCandidate{
 			{Namespace: "default", SessionName: "blocked"}, {Namespace: "default", SessionName: "ready"}, {Namespace: "unrelated", SessionName: "other"},
@@ -177,6 +180,7 @@ func (s gatewayArchiveResultStore) GetSessionTurnCleanupReceipt(_ context.Contex
 }
 
 func TestGatewayTaskRetentionUsesArchiveAfterEventTombstoneExpires(t *testing.T) {
+	t.Parallel()
 	for _, replacement := range []bool{false, true} {
 		t.Run(map[bool]string{false: "exact Task", true: "replacement Task"}[replacement], func(t *testing.T) {
 			service, _, _ := newGatewayServiceFixture(t)

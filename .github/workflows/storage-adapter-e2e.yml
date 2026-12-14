@@ -1,0 +1,110 @@
+name: Storage Adapter E2E
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".agents/skills/kindctl/**"
+      - ".dockerignore"
+      - ".github/workflows/storage-adapter-e2e.yml"
+      - "Dockerfile"
+      - "Makefile"
+      - "cmd/**"
+      - "go.mod"
+      - "go.sum"
+      - "internal/api/**"
+      - "internal/controller/**"
+      - "internal/harness/**"
+      - "internal/storageclient/**"
+      - "internal/storageconfig/**"
+      - "internal/store/**"
+      - "manifest_staging/charts/orka/**"
+      - "pkg/storage/**"
+      - "scripts/lib/e2e-cleanup.sh"
+      - "scripts/lib/e2e-common.sh"
+      - "scripts/lib/image-reference.sh"
+      - "scripts/lib/ensure-static-mode-namespace.sh"
+      - "scripts/storage-adapter-e2e.sh"
+      - "scripts/tests/storage-adapter-e2e-test.sh"
+      - "test/fixtures/storageadapter/**"
+  push:
+    paths:
+      - ".agents/skills/kindctl/**"
+      - ".dockerignore"
+      - ".github/workflows/storage-adapter-e2e.yml"
+      - "Dockerfile"
+      - "Makefile"
+      - "cmd/**"
+      - "go.mod"
+      - "go.sum"
+      - "internal/api/**"
+      - "internal/controller/**"
+      - "internal/harness/**"
+      - "internal/storageclient/**"
+      - "internal/storageconfig/**"
+      - "internal/store/**"
+      - "manifest_staging/charts/orka/**"
+      - "pkg/storage/**"
+      - "scripts/lib/e2e-cleanup.sh"
+      - "scripts/lib/e2e-common.sh"
+      - "scripts/lib/image-reference.sh"
+      - "scripts/lib/ensure-static-mode-namespace.sh"
+      - "scripts/storage-adapter-e2e.sh"
+      - "scripts/tests/storage-adapter-e2e-test.sh"
+      - "test/fixtures/storageadapter/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-adapter-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  storage-adapter-e2e:
+    name: Storage adapter E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      STORAGE_E2E_CLEANUP_REPORT_DIR: ${{ github.workspace }}/bin/e2e-cleanup/storage-adapter
+      STORAGE_E2E_KIND_TAG: storage-adapter-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space for Docker-heavy E2E
+        uses: ./.github/actions/free-disk-space
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          check-latest: true
+
+      - name: Install kind
+        uses: ./.github/actions/setup-kind
+
+      - name: Verify toolchain
+        run: |
+          kind version
+          kubectl version --client=true
+          helm version --short
+          jq --version
+
+      - name: Test the E2E script cluster lifecycle
+        run: bash scripts/tests/storage-adapter-e2e-test.sh
+
+      # Model-free and secret-free: every credential the run uses is synthetic.
+      - name: Run Orka against the storage adapter fixture
+        run: bash scripts/storage-adapter-e2e.sh
+
+      - name: Upload kind cleanup evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storage-adapter-e2e-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.STORAGE_E2E_CLEANUP_REPORT_DIR }}/
+          if-no-files-found: warn
+          retention-days: 7

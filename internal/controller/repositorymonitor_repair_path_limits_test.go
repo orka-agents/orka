@@ -17,6 +17,7 @@ import (
 )
 
 func TestRepositoryMonitorRepairAppliesImplementationPathLimits(t *testing.T) {
+	t.Parallel()
 	controlPathRejection := acpWorkspaceValidationFailureMessage(&harnessv2.ClientError{StatusCode: http.StatusConflict, Code: harnessv2.ErrorCodeSessionPoisoned, Message: harnessv2.WorkspaceDeltaRepositoryControlPathMessage})
 	disallowedPathRejection := acpWorkspaceValidationFailureMessage(&harnessv2.ClientError{StatusCode: http.StatusConflict, Code: harnessv2.ErrorCodeSessionPoisoned, Message: harnessv2.WorkspaceDeltaDisallowedPathMessage})
 	tests := []struct {
@@ -129,6 +130,7 @@ func TestRepositoryMonitorRepairAppliesImplementationPathLimits(t *testing.T) {
 }
 
 func TestRepositoryMonitorRepairWithoutAllowedPathsStillDeniesControlPaths(t *testing.T) {
+	t.Parallel()
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	workspace := &corev1alpha1.WorkspaceConfig{}
 	repositoryMonitorApplyPatchPathLimits(monitor, workspace)
@@ -138,6 +140,7 @@ func TestRepositoryMonitorRepairWithoutAllowedPathsStillDeniesControlPaths(t *te
 }
 
 func TestRepositoryMonitorWorkspacePathRejectionReasonIgnoresOtherFailures(t *testing.T) {
+	t.Parallel()
 	for _, delivery := range []*corev1alpha1.TaskDeliveryStatus{
 		nil,
 		{Reason: acpWorkspaceValidationFailedReason, Message: acpWorkspaceValidationFailureMessage(&harnessv2.ClientError{Message: "workspace delta exceeds changed-file limit"})},

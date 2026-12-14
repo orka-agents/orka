@@ -769,6 +769,10 @@ func TestGitHubWebhook_OrkaIssueLabelCreatesDurableCommandAndIssueRun(t *testing
 	if len(runs) != 1 || runs[0].Trigger != githubMonitorTriggerLabelCommand {
 		t.Fatalf("runs = %#v, want one label-command issue run", runs)
 	}
+	action, err := monitorStore.GetWorkAction(t.Context(), "default", store.RepositoryMonitorWorkActionID(commands[0].ID, store.RepositoryMonitorDesiredActionForIntent(commands[0].Intent)))
+	if err != nil || action.RunID != runs[0].ID {
+		t.Fatalf("work action = %#v err = %v, want it linked to run %q when created", action, err, runs[0].ID)
+	}
 	assertNoTasks(t, fc)
 
 	resp = performSignedGitHubWebhook(t, server, githubEventIssues, "delivery-orka-plan", secret, body)

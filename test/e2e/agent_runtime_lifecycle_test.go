@@ -654,6 +654,7 @@ var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), fun
 		_, err = utils.Run(exec.Command("kubectl", "-n", namespace, "rollout", "status",
 			"deployment/"+agentRuntimeControllerDeployment, "--timeout=10m"))
 		Expect(err).NotTo(HaveOccurred())
+		waitControllerWriteFencesOpen()
 		restartPortForward()
 
 		assertRestartTaskSettled(task, oldSnapshot)

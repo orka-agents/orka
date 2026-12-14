@@ -20,6 +20,7 @@ import (
 )
 
 func TestACPDispatcherPermissionResolutionRetriesUnsentPreflight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		started := time.Now().UTC()
@@ -54,6 +55,7 @@ func TestACPDispatcherPermissionResolutionRetriesUnsentPreflight(t *testing.T) {
 }
 
 func TestACPDispatcherPermissionResolutionDoesNotReplayUncertainWrite(t *testing.T) {
+	t.Parallel()
 	for _, readBody := range []bool{false, true} {
 		name := "custom transport with unknown write"
 		if readBody {
@@ -91,6 +93,7 @@ func TestACPDispatcherPermissionResolutionDoesNotReplayUncertainWrite(t *testing
 }
 
 func TestACPDispatcherPermissionResolutionRejectsDefinitivePreflight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		preflights, writes := 0, 0
@@ -114,6 +117,7 @@ func TestACPDispatcherPermissionResolutionRejectsDefinitivePreflight(t *testing.
 }
 
 func TestACPDispatcherPermissionResolutionRetryBounds(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name           string
 		callerDeadline time.Duration
@@ -158,6 +162,7 @@ func TestACPDispatcherPermissionResolutionRetryBounds(t *testing.T) {
 }
 
 func TestACPDispatcherPermissionResolutionReturnsLastUnsentError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newPermissionResolutionRetryFixture()
 		preflights, writes := 0, 0

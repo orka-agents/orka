@@ -14,6 +14,7 @@ import (
 )
 
 func TestRepositoryMonitorHandlersScopeImplementationLabelOverlap(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{http.MethodPost, http.MethodPut} {
 		for _, tc := range []struct {
 			name, label    string

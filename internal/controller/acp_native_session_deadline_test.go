@@ -21,14 +21,17 @@ import (
 )
 
 func TestACPDispatcherNativeRecoveryDeadlineCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, false, "")
 }
 
 func TestACPDispatcherNativeRecoveryUserCancellationResumesOriginalCheckpoint(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, true, "")
 }
 
 func TestACPDispatcherNativeRecoveryRequestedCancellationKeepsItsMessage(t *testing.T) {
+	t.Parallel()
 	testNativeSessionInterruptionResumesCheckpoint(t, true, "cancelled by alice: wrong repository")
 }
 

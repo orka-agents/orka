@@ -83,6 +83,7 @@ func setApprovalNoticeState(t *testing.T, c ctrlclient.Client, name string, stat
 }
 
 func TestScheduledRunHistoryKeepsARunUntilItsApprovalNoticesSettle(t *testing.T) {
+	t.Parallel()
 	run := approvalHistoryRun(approvalWebhookTestTask, approvalWebhookTestUID, time.Hour)
 	run.Finalizers = []string{labels.TaskFinalizer}
 	run.Spec.WebhookEvents = bothApprovalEvents
@@ -122,6 +123,7 @@ func TestScheduledRunHistoryKeepsARunUntilItsApprovalNoticesSettle(t *testing.T)
 }
 
 func TestScheduledRunHistoryHoldsPendingApprovalNoticesForTheParent(t *testing.T) {
+	t.Parallel()
 	for _, settled := range []corev1alpha1.TaskWebhookDeliveryState{corev1alpha1.TaskWebhookDeliveryDelivered, corev1alpha1.TaskWebhookDeliveryFailed} {
 		t.Run(string(settled), func(t *testing.T) {
 			parent := approvalHistoryParentTask()
@@ -152,6 +154,7 @@ func TestScheduledRunHistoryHoldsPendingApprovalNoticesForTheParent(t *testing.T
 }
 
 func TestScheduledRunHistoryHoldsAChainWhoseContinuationHasPendingNotices(t *testing.T) {
+	t.Parallel()
 	parent := approvalHistoryParentTask()
 	head := approvalHistoryRun("parked-run", "uid-parked-run", 3*time.Hour)
 	head.Status.Wait = &corev1alpha1.TaskWaitStatus{
@@ -181,6 +184,7 @@ func TestScheduledRunHistoryHoldsAChainWhoseContinuationHasPendingNotices(t *tes
 }
 
 func TestApprovalNoticeHoldFailsSafeOnLookupErrors(t *testing.T) {
+	t.Parallel()
 	head := approvalHistoryRun("parked-run", "uid-parked-run", 3*time.Hour)
 	head.Status.Wait = &corev1alpha1.TaskWaitStatus{
 		State: corev1alpha1.TaskWaitStateResumed, ContinuationTaskName: "parked-run-next", ContinuationTaskUID: "uid-parked-run-next",
@@ -270,6 +274,7 @@ func reconcileApprovalHistoryRun(t *testing.T, h *approvalWebhookHarness, reconc
 }
 
 func TestScheduledRunHistoryHoldsADecisionAppendedAfterProjection(t *testing.T) {
+	t.Parallel()
 	for at := 1; at <= 2; at++ {
 		t.Run(strconv.Itoa(at), func(t *testing.T) {
 			h, reconciler := approvalHistoryHarness(t, approvalHistoryRun(approvalWebhookTestTask, approvalWebhookTestUID, time.Hour))
@@ -294,6 +299,7 @@ func TestScheduledRunHistoryHoldsADecisionAppendedAfterProjection(t *testing.T) 
 }
 
 func TestScheduledRunHistoryParentHoldsUnprojectedApprovalEvents(t *testing.T) {
+	t.Parallel()
 	run := approvalHistoryRun(approvalWebhookTestTask, approvalWebhookTestUID, time.Hour)
 	h, reconciler := approvalHistoryHarness(t, run)
 	h.request(approvalWebhookTestUID, "approval-1")
@@ -346,6 +352,7 @@ func approvalHoldReconciler(t *testing.T, run *corev1alpha1.Task, eventStore sto
 }
 
 func TestScheduledRunHistoryHoldsAnOutstandingTerminalNotice(t *testing.T) {
+	t.Parallel()
 	run := unprojectedApprovalRun(0)
 	run.Spec.WebhookEvents = nil
 	run.Status.WebhookDelivered = false
@@ -363,6 +370,7 @@ func TestScheduledRunHistoryHoldsAnOutstandingTerminalNotice(t *testing.T) {
 }
 
 func TestScheduledRunHistoryIgnoresTheTerminalNoticeOfARunningContinuation(t *testing.T) {
+	t.Parallel()
 	head := approvalHistoryRun("parked-run", "uid-parked-run", 3*time.Hour)
 	head.Spec.WebhookURL = "https://receiver.example/hook"
 	head.Status.WebhookDelivered = true
@@ -383,6 +391,7 @@ func TestScheduledRunHistoryIgnoresTheTerminalNoticeOfARunningContinuation(t *te
 }
 
 func TestApprovalEventHoldFailsSafeOnStoreErrorsWithinTheWindow(t *testing.T) {
+	t.Parallel()
 	failing := failingExecutionEventStore{err: errors.New("event store unavailable")}
 	run := unprojectedApprovalRun(0)
 	if r := approvalHoldReconciler(t, run.DeepCopy(), failing, approvalWebhookTestNow); !r.approvalNoticesHoldRun(context.Background(), run) {
@@ -400,6 +409,7 @@ func TestApprovalEventHoldFailsSafeOnStoreErrorsWithinTheWindow(t *testing.T) {
 }
 
 func TestApprovalEventHoldIgnoresEventsProjectionNeverNotifies(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		arrange func(h *approvalWebhookHarness) *corev1alpha1.Task

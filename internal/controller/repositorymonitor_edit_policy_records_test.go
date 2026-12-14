@@ -318,6 +318,11 @@ func TestRepositoryMonitorImplementationRefusalRetriesAFailedStatusComment(t *te
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.URL.Path == "/graphql" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasPreviousPage":false,"startCursor":""}}}}}}`))
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/repos/orka-agents/orka/issues/42/comments" {
 			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

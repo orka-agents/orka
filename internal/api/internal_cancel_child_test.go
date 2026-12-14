@@ -96,6 +96,7 @@ func decodeCancelResult(t *testing.T, resp *http.Response) tools.CancelTaskResul
 }
 
 func TestCancelChildTaskRecordsTheRequestForTheController(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/my-child/cancel", map[string]string{"reason": "wrong approach"})
@@ -113,6 +114,7 @@ func TestCancelChildTaskRecordsTheRequestForTheController(t *testing.T) {
 }
 
 func TestCancelChildTaskAllowsSanitizedChildDisplayName(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	name := "sk-" + strings.Repeat("a", 20)
 	child := internalCallerAuthTaskObject(name, "sanitized-child-uid", "child-job", "my-task", "")
@@ -145,6 +147,7 @@ func TestCancelChildTaskAllowsSanitizedChildDisplayName(t *testing.T) {
 }
 
 func TestCancelChildTaskLeavesTerminalChildUnchanged(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/done-child/cancel", nil)
@@ -154,6 +157,7 @@ func TestCancelChildTaskLeavesTerminalChildUnchanged(t *testing.T) {
 }
 
 func TestCancelChildTaskRefusesAgentRuntimeChildren(t *testing.T) {
+	t.Parallel()
 	for _, child := range []string{"agent-child", "acp-child"} {
 		t.Run(child, func(t *testing.T) {
 			h, post := setupCancelChildHandlers(t)
@@ -165,6 +169,7 @@ func TestCancelChildTaskRefusesAgentRuntimeChildren(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsTasksOutsideCallerScope(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path, unchanged string
 	}{
@@ -185,6 +190,7 @@ func TestCancelChildTaskRejectsTasksOutsideCallerScope(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsRevokedParentJob(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	require.NoError(t, h.resultStore.(store.TaskJobAuthorityStore).RevokeTaskJob(t.Context(), store.TaskJobIdentity{
 		Namespace: "default", TaskUID: "my-task-uid", JobUID: "my-task-job-uid",
@@ -199,6 +205,7 @@ func TestCancelChildTaskRejectsRevokedParentJob(t *testing.T) {
 }
 
 func TestCancelChildTaskRejectsLongReason(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 
 	resp := post("/internal/v1/tasks/default/my-task/children/my-child/cancel",
@@ -208,6 +215,7 @@ func TestCancelChildTaskRejectsLongReason(t *testing.T) {
 }
 
 func TestCancelChildTaskRequiresProvenanceAdmission(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	h.taskProvenanceProtected = false
 
@@ -226,6 +234,7 @@ func cancellationIntents(t *testing.T, h *InternalHandlers) []store.ExecutionEve
 }
 
 func TestCancelChildTaskRejectsRevocationBeforeIntentCommit(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	revoked := false
 	h.apiReader = interceptor.NewClient(h.k8sClient.(client.WithWatch), interceptor.Funcs{
@@ -250,6 +259,7 @@ func TestCancelChildTaskRejectsRevocationBeforeIntentCommit(t *testing.T) {
 }
 
 func TestCancelChildTaskPublishesIntentCommittedBeforeRevocation(t *testing.T) {
+	t.Parallel()
 	h, post := setupCancelChildHandlers(t)
 	patched := false
 	h.k8sClient = interceptor.NewClient(h.k8sClient.(client.WithWatch), interceptor.Funcs{

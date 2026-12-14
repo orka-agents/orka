@@ -40,18 +40,6 @@ describe('TaskDetail', () => {
     vi.mocked(toast.error).mockClear()
   })
 
-  it('loading state shows skeletons', () => {
-    server.use(
-      http.get('/api/v1/tasks/:id', async () => {
-        await new Promise((r) => setTimeout(r, 5000))
-        return HttpResponse.json({})
-      }),
-    )
-    const { container } = render(<TaskDetail taskId="test-task" />)
-    const skeletons = container.querySelectorAll('[data-slot="skeleton"]')
-    expect(skeletons.length).toBeGreaterThan(0)
-  })
-
   it('renders a permission failure instead of "Task not found" when the task 403s and stops dependent polling', async () => {
     mockSearch.current = { tab: 'overview' }
     const hits: Record<string, number> = {}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 func defaultMonitorLimit(limit int) int {
@@ -130,6 +131,12 @@ func (s *Store) upsertRepositoryMonitorWrite(ctx context.Context, monitor *store
 			monitor.Namespace, monitor.Name,
 		); err != nil {
 			return err
+		}
+	default:
+		if existing.Generation == monitor.Generation {
+			monitor.CreatedAt = existing.CreatedAt
+			monitor.UpdatedAt = existing.UpdatedAt
+			return nil
 		}
 	}
 
@@ -1149,12 +1156,18 @@ func (s *Store) MarkWorkActionRetryPending(ctx context.Context, request store.Ma
 }
 
 func (s *Store) markWorkActionRetryPendingWrite(ctx context.Context, request store.MarkWorkActionRetryPendingRequest) (bool, error) {
+	statuses := storagev1.WorkActionActiveStatuses()
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(statuses)), ",")
+	args := make([]any, 0, 6+len(statuses))
+	args = append(args, request.RunID, request.BlockedReason, request.Error, time.Now().UTC(), request.Namespace, request.ID)
+	for _, status := range statuses {
+		args = append(args, status)
+	}
 	exec := s.taskDataExecutor(ctx)
 	result, err := exec.ExecContext(ctx,
 		`UPDATE work_actions SET status = 'retry_pending', phase = 'retry_pending', run_id = ?, blocked_reason = ?,
 		 error = ?, completed_at = NULL, updated_at = ?
-		 WHERE monitor_namespace = ? AND id = ? AND status IN ('queued', 'leased', 'running', 'retry_pending')`,
-		request.RunID, request.BlockedReason, request.Error, time.Now().UTC(), request.Namespace, request.ID)
+		 WHERE monitor_namespace = ? AND id = ? AND status IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return false, err
 	}

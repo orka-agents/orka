@@ -35,6 +35,7 @@ func (s *lossySessionStore) AppendMessagesWithLock(
 }
 
 func TestCompleteTaskRetriesASessionAppendTheStoreHasNotAccepted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "append-task", Namespace: "default", UID: "append-task-uid"},
@@ -87,6 +88,7 @@ func TestCompleteTaskRetriesASessionAppendTheStoreHasNotAccepted(t *testing.T) {
 }
 
 func TestSessionAppendOfATaskTurnCanBeRepeated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "repeat-task", Namespace: "default", UID: "repeat-task-uid"},

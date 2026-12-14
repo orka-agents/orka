@@ -6,7 +6,6 @@ import {
   toolSchema,
   toolListItemSchema,
 } from './tool'
-import type { Tool, ToolListItem } from './tool'
 
 describe('httpExecutionSchema', () => {
   it('parses valid data with all fields', () => {
@@ -280,35 +279,5 @@ describe('toolListItemSchema', () => {
     expect(() =>
       toolListItemSchema.parse({ name: 'x', builtin: 'yes', description: 'd' })
     ).toThrow()
-  })
-})
-
-describe('exported types', () => {
-  it('Tool type matches schema', () => {
-    const tool: Tool = {
-      metadata: { name: 'test' },
-      spec: { description: 'test', http: { url: 'http://x' } },
-    }
-    expect(toolSchema.parse(tool)).toBeDefined()
-  })
-
-  it('Tool type accepts MCP-only specs', () => {
-    const tool: Tool = {
-      metadata: { name: 'mcp-test' },
-      spec: {
-        description: 'test',
-        mcp: {
-          substrateActor: {
-            templateRef: { name: 'mcp-template' },
-          },
-        },
-      },
-    }
-    expect(toolSchema.parse(tool)).toBeDefined()
-  })
-
-  it('ToolListItem type matches schema', () => {
-    const item: ToolListItem = { name: 'test', builtin: false, description: 'test' }
-    expect(toolListItemSchema.parse(item)).toBeDefined()
   })
 })

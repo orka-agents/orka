@@ -13,6 +13,7 @@ import (
 )
 
 func TestListExecutionEventsUsesTaskDataTransaction(t *testing.T) {
+	t.Parallel()
 	s := newAgentExecutionTestStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

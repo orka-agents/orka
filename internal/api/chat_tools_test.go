@@ -16,6 +16,7 @@ import (
 const schemaTypeObject = "object"
 
 func TestChatRegistry_AllToolsRegistered(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	tools.RegisterChatTools(reg)
 
@@ -28,6 +29,7 @@ func TestChatRegistry_AllToolsRegistered(t *testing.T) {
 }
 
 func TestChatRegistry_CoreToolNames(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	tools.RegisterChatTools(reg)
 
@@ -70,6 +72,7 @@ func TestChatRegistry_CoreToolNames(t *testing.T) {
 }
 
 func TestChatRegistry_ManagementToolNames(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	tools.RegisterChatTools(reg)
 
@@ -107,6 +110,7 @@ func TestChatRegistry_ManagementToolNames(t *testing.T) {
 }
 
 func TestChatRegistry_RequiredFields(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	tools.RegisterChatTools(reg)
 
@@ -152,6 +156,7 @@ func TestChatRegistry_RequiredFields(t *testing.T) {
 }
 
 func TestChatRegistry_NoOverlapBetweenCoreAndManagement(t *testing.T) {
+	t.Parallel()
 	coreNames := map[string]bool{
 		"create_ai_task":        true,
 		"create_pr_monitor":     true,
@@ -183,6 +188,7 @@ func TestChatRegistry_NoOverlapBetweenCoreAndManagement(t *testing.T) {
 }
 
 func TestChatToolNames_Idempotent(t *testing.T) {
+	t.Parallel()
 	names1 := tools.ChatToolNames()
 	names2 := tools.ChatToolNames()
 
@@ -197,6 +203,7 @@ func TestChatToolNames_Idempotent(t *testing.T) {
 }
 
 func TestChatToolNames_Count(t *testing.T) {
+	t.Parallel()
 	names := tools.ChatToolNames()
 	if len(names) != 18 {
 		t.Errorf("ChatToolNames() returned %d tools, want 18", len(names))
@@ -204,6 +211,7 @@ func TestChatToolNames_Count(t *testing.T) {
 }
 
 func TestChatRegistry_ToLLMTools(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	tools.RegisterChatTools(reg)
 

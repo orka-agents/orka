@@ -10,6 +10,7 @@ import (
 )
 
 func TestExternalRuntimePoolAttestsExactIPv6PodEndpoint(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, endpoint string
 		serve          bool

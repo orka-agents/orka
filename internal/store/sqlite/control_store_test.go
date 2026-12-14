@@ -74,6 +74,7 @@ func createControlTranscriptSession(t *testing.T, s *Store, namespace, name stri
 }
 
 func TestControllerEpochCASIdempotencyAndFencing(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 7, 24, 12, 0, 0, 0, time.UTC)
@@ -125,6 +126,7 @@ func TestControllerEpochCASIdempotencyAndFencing(t *testing.T) {
 }
 
 func TestPromptAttemptSubmittedUnknownBecomesTerminalOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)
@@ -208,6 +210,7 @@ func TestPromptAttemptSubmittedUnknownBecomesTerminalOutcomeUnknown(t *testing.T
 }
 
 func TestPromptAttemptProvenNotAcceptedRecoveryPreservesBindings(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)
@@ -263,6 +266,7 @@ func TestPromptAttemptProvenNotAcceptedRecoveryPreservesBindings(t *testing.T) {
 }
 
 func TestBranchClaimAndPublicationExactReceipts(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)
@@ -405,6 +409,7 @@ func TestBranchClaimAndPublicationExactReceipts(t *testing.T) {
 
 //nolint:gocyclo // The test verifies the complete atomic finalization and restart contract.
 func TestSessionTurnAtomicFinalizationPersistsAcrossRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "control.db")
 	db, err := NewDB(dbPath)
@@ -543,6 +548,7 @@ func TestSessionTurnAtomicFinalizationPersistsAcrossRestart(t *testing.T) {
 }
 
 func TestSessionRuntimeGenerationCommit(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "runtime-generation.db")
 	db, err := NewDB(dbPath)
 	if err != nil {
@@ -613,6 +619,7 @@ func TestSessionRuntimeGenerationCommit(t *testing.T) {
 }
 
 func TestPublicationOutcomeUnknownBlocksSessionAndBranch(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "reconcile.db")
 	db, err := NewDB(dbPath)
 	if err != nil {
@@ -741,6 +748,7 @@ func TestPublicationOutcomeUnknownBlocksSessionAndBranch(t *testing.T) {
 
 //nolint:gocyclo // The test covers the full reserve, lease, retry, delivery, and dead-letter lifecycle.
 func TestExternalEffectAndOutboxRestartSafeLeases(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	ctx := context.Background()
 	fence := seedControlEpoch(t, s)

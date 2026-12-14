@@ -25,6 +25,7 @@ const (
 )
 
 func TestControllerWebhooksAreReleaseLocalAndModeScoped(t *testing.T) {
+	t.Parallel()
 	const mode = "harness-v2"
 	args := []string{
 		"--set-string", "controller.mode=" + mode,
@@ -86,6 +87,7 @@ func TestControllerWebhooksAreReleaseLocalAndModeScoped(t *testing.T) {
 }
 
 func TestAgentRuntimeContractWebhooksValidateStatusUpdates(t *testing.T) {
+	t.Parallel()
 	sharedPath := filepath.Join("..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml")
 	shared, err := os.ReadFile(sharedPath)
 	if err != nil {
@@ -119,6 +121,7 @@ func TestAgentRuntimeContractWebhooksValidateStatusUpdates(t *testing.T) {
 }
 
 func TestAttachmentSecretWebhooksRouteProtectedIntegrityWrites(t *testing.T) {
+	t.Parallel()
 	sharedPath := filepath.Join("..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml")
 	sharedManifest, err := os.ReadFile(sharedPath)
 	if err != nil {
@@ -188,6 +191,7 @@ func TestAttachmentSecretWebhooksRouteProtectedIntegrityWrites(t *testing.T) {
 }
 
 func TestTaskProvenanceWebhooksRouteStatusMetadataWrites(t *testing.T) {
+	t.Parallel()
 	sharedPath := filepath.Join("..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml")
 	sharedManifest, err := os.ReadFile(sharedPath)
 	if err != nil {
@@ -232,6 +236,7 @@ func TestTaskProvenanceWebhooksRouteStatusMetadataWrites(t *testing.T) {
 }
 
 func TestWorkspaceCoreAdmissionPolicyRoutesStatusMetadataWrites(t *testing.T) {
+	t.Parallel()
 	sharedPath := filepath.Join("..", "..", "..", "config", "policy", "workspace_core_admission_policy.yaml")
 	sharedManifest, err := os.ReadFile(sharedPath)
 	if err != nil {
@@ -313,6 +318,7 @@ func TestWorkspaceCoreAdmissionPolicyRoutesStatusMetadataWrites(t *testing.T) {
 }
 
 func TestControllerWebhooksDoNotOverlapSameModeReleasesInDifferentNamespaces(t *testing.T) {
+	t.Parallel()
 	const mode = "harness-v2"
 	selectorsByNamespace := make(map[string]map[string]map[string]string)
 	for _, namespace := range []string{"orka-one", "orka-two"} {
@@ -353,6 +359,7 @@ func TestControllerWebhooksDoNotOverlapSameModeReleasesInDifferentNamespaces(t *
 }
 
 func TestControllerWebhookServiceIsIsolatedFromExternalService(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t,
 		"--set", "service.type=LoadBalancer",
 		"--show-only", "templates/service.yaml",
@@ -415,6 +422,7 @@ func TestControllerWebhookServiceIsIsolatedFromExternalService(t *testing.T) {
 }
 
 func TestControllerDeploymentEnablesReleaseLocalAdmission(t *testing.T) {
+	t.Parallel()
 	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
 	deployment := appsv1.Deployment{}
 	if err := yaml.Unmarshal([]byte(rendered), &deployment); err != nil {
@@ -440,6 +448,7 @@ func TestControllerDeploymentEnablesReleaseLocalAdmission(t *testing.T) {
 }
 
 func TestSharedAdmissionAuthorizesCanonicalProductionController(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("..", "..", "..", "config", "orka-admission", "deployment.yaml")
 	manifest, err := os.ReadFile(path)
 	if err != nil {
@@ -478,6 +487,7 @@ func TestSharedAdmissionAuthorizesCanonicalProductionController(t *testing.T) {
 
 //nolint:gocyclo // This contract intentionally validates the complete multi-resource HA rollout shape.
 func TestSharedAdmissionRolloutPreservesReadyEndpoints(t *testing.T) {
+	t.Parallel()
 	deploymentPath := filepath.Join("..", "..", "..", "config", "orka-admission", "deployment.yaml")
 	manifest, err := os.ReadFile(deploymentPath)
 	if err != nil {
@@ -559,6 +569,7 @@ func TestSharedAdmissionRolloutPreservesReadyEndpoints(t *testing.T) {
 }
 
 func TestSharedTaskWebhooksBypassExactControllerCleanup(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join("..", "..", "..", "config", "orka-admission-webhooks", "validating_webhook.yaml")
 	manifest, err := os.ReadFile(path)
 	if err != nil {

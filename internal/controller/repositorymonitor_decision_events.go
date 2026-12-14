@@ -53,7 +53,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 	}
 	reason := repositoryMonitorRepairFailureReason(job, task)
 	metadata[eventReasonField] = reason
-	if reason == repositoryMonitorRepairTaskNotSucceededReason {
+	if reason == repositoryMonitorRepairTaskNotSucceededReason && task != nil {
 		metadata["taskPhase"] = string(task.Status.Phase)
 	}
 	summary := fmt.Sprintf("Pull request #%d %s repair failed: %s", job.PRNumber, job.Intent, reason)
@@ -63,6 +63,12 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 func repositoryMonitorRepairFailureReason(job *store.RepairJob, task *corev1alpha1.Task) string {
 	if reason := repositoryMonitorWorkspacePathRejectionReason(task); reason != "" {
 		return reason
+	}
+	if strings.TrimSpace(job.LastError) == repositoryMonitorRepairTaskLostError {
+		return repositoryMonitorRepairTaskLostError
+	}
+	if task == nil {
+		return repositoryMonitorRepairNotCompletedReason
 	}
 	if task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
 		return repositoryMonitorRepairTaskNotSucceededReason

@@ -24,6 +24,7 @@ import (
 )
 
 func TestSubstrateMCPLegacyIdentityResumesWithoutReplacingActor(t *testing.T) {
+	t.Parallel()
 	for _, pooled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "dedicated", true: "pooled"}[pooled], func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
@@ -141,6 +142,7 @@ func assertMigratedSubstrateMCPFinalization(
 }
 
 func TestSubstrateMCPLeaseAliasesPreserveOwnershipAndCollectTogether(t *testing.T) {
+	t.Parallel()
 	for _, conflicting := range []bool{false, true} {
 		tool := &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "mcp-tool", Namespace: defaultNS, UID: "current-tool"}}
 		qualified := deterministicSubstrateToolActorID(tool.Namespace, tool.Name, "ate-demo", "mcp-template")
@@ -175,6 +177,7 @@ func TestSubstrateMCPLeaseAliasesPreserveOwnershipAndCollectTogether(t *testing.
 }
 
 func TestSubstrateMCPIdentityMigrationUsesRecordedTemplateForCleanup(t *testing.T) {
+	t.Parallel()
 	tool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{Name: "mcp-tool", Namespace: defaultNS, UID: "old-binding"},
 		Status: corev1alpha1.ToolStatus{Actor: &corev1alpha1.ToolActorStatus{
@@ -196,6 +199,7 @@ func TestSubstrateMCPIdentityMigrationUsesRecordedTemplateForCleanup(t *testing.
 }
 
 func TestSubstrateMCPLegacyFinalizationBeforeActorStatus(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"dedicated", "pooled", "deleting-pool"} {
 		t.Run(mode, func(t *testing.T) {
 			template := corev1alpha1.WorkspaceTemplateReference{Name: "mcp-template", Namespace: "ate-demo"}

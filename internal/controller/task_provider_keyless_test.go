@@ -26,6 +26,7 @@ func readyKeylessProvider(name string) *corev1alpha1.Provider {
 }
 
 func TestResolveProviderAcceptsAKeylessProviderOnlyForAIWorkers(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: "t-keyless", Namespace: "default"},
@@ -54,6 +55,7 @@ func TestResolveProviderAcceptsAKeylessProviderOnlyForAIWorkers(t *testing.T) {
 }
 
 func TestResolveProviderChecksKeylessFallbackProvidersByTaskType(t *testing.T) {
+	t.Parallel()
 	scheme := newTestScheme()
 	keyed := &corev1alpha1.Provider{
 		ObjectMeta: metav1.ObjectMeta{Name: "primary", Namespace: "default"},

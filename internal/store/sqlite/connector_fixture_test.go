@@ -17,6 +17,7 @@ import (
 )
 
 func TestConnectorCustodySealedByEarlierReleaseOpensUnchanged(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := setupDiskStore(t)
 	fixture, err := os.ReadFile("testdata/connector-custody.sql")

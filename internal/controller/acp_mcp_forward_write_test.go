@@ -40,6 +40,7 @@ func forwardingWriteTask() *corev1alpha1.Task {
 }
 
 func TestForwardingWritesJoinThePlanningInputs(t *testing.T) {
+	t.Parallel()
 	write := harnessv2.MCPForwardWriteToolName("azure-arm")
 	for name, tc := range map[string]struct {
 		tool     *corev1alpha1.Tool
@@ -114,6 +115,7 @@ func TestForwardingWritesJoinThePlanningInputs(t *testing.T) {
 }
 
 func TestForwardingWriteDescriptorIsConsequential(t *testing.T) {
+	t.Parallel()
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalRequired)
 	read, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -138,6 +140,7 @@ func TestForwardingWriteDescriptorIsConsequential(t *testing.T) {
 }
 
 func TestForwardingWriteToolIsCheckedAgainstItsTool(t *testing.T) {
+	t.Parallel()
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalRequired)
 	read, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -164,6 +167,7 @@ func TestForwardingWriteToolIsCheckedAgainstItsTool(t *testing.T) {
 }
 
 func TestConnectionFreezeSkipsForwardingWriteTools(t *testing.T) {
+	t.Parallel()
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalRequired)
 	read, err := customACPMCPToolDescriptor(tool)
 	if err != nil {
@@ -189,6 +193,7 @@ func TestConnectionFreezeSkipsForwardingWriteTools(t *testing.T) {
 }
 
 func TestForwardingWritesPlanOnABuiltInRuntime(t *testing.T) {
+	t.Parallel()
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalRequired)
 	policy := &corev1alpha1.OutboundAccessPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "azure", Namespace: "tenant"},
@@ -263,6 +268,7 @@ func TestForwardingWritesPlanOnABuiltInRuntime(t *testing.T) {
 }
 
 func TestForwardingWritesNeedAReadWriteLink(t *testing.T) {
+	t.Parallel()
 	_, _, linked, task := freezeFixtures(true)
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalRequired)
 	classification := map[string]connectorToolInfo{"azure-arm": {PolicyName: "azure", Provider: "github", Class: corev1alpha1.AgentRuntimeBrokeredToolClassRead}}
@@ -304,6 +310,7 @@ func TestForwardingWritesNeedAReadWriteLink(t *testing.T) {
 }
 
 func TestForwardingWritePreparationFailuresHaveNoEffect(t *testing.T) {
+	t.Parallel()
 	tool := writeForwardingTool(corev1alpha1.HTTPForwardWriteApprovalNone)
 	read, err := customACPMCPToolDescriptor(tool)
 	if err != nil {

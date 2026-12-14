@@ -249,6 +249,7 @@ func eventTypes(receipts []approvalReceipt) []string {
 }
 
 func TestApprovalWebhooksLegacyTaskGetsTerminalOnly(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded)
 	h := newApprovalWebhookHarness(t, task)
 	h.request(approvalWebhookTestUID, "approval-legacy")
@@ -273,6 +274,7 @@ func TestApprovalWebhooksLegacyTaskGetsTerminalOnly(t *testing.T) {
 }
 
 func TestApprovalWebhooksNotifyEachTransitionExactlyOnceAcrossRestarts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		eventType  string
 		resolution string
@@ -330,6 +332,7 @@ func TestApprovalWebhooksNotifyEachTransitionExactlyOnceAcrossRestarts(t *testin
 }
 
 func TestApprovalWebhooksRecordBrokeredExpiryOnceBeforeNotifying(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	expiresAt := approvalWebhookTestNow.Add(10 * time.Minute)
 	h.boundRequest("approval-bound", expiresAt)
@@ -369,6 +372,7 @@ func TestApprovalWebhooksRecordBrokeredExpiryOnceBeforeNotifying(t *testing.T) {
 }
 
 func TestApprovalWebhooksBrokeredDecisionBeforeExpiryWins(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalResolved))
 	expiresAt := approvalWebhookTestNow.Add(time.Minute)
 	h.boundRequest("approval-bound", expiresAt)
@@ -382,6 +386,7 @@ func TestApprovalWebhooksBrokeredDecisionBeforeExpiryWins(t *testing.T) {
 }
 
 func TestApprovalWebhooksIsolateSameNameTasksByUID(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	h.request(approvalWebhookOtherUID, "approval-old")
 	h.decide(approvalWebhookOtherUID, "approval-old", events.ExecutionEventTypeApprovalApproved)
@@ -399,6 +404,7 @@ func TestApprovalWebhooksIsolateSameNameTasksByUID(t *testing.T) {
 }
 
 func TestApprovalWebhooksPayloadCarriesNoFreeText(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.decide(approvalWebhookTestUID, "approval-1", events.ExecutionEventTypeApprovalDeclined)
@@ -429,6 +435,7 @@ func TestApprovalWebhooksPayloadCarriesNoFreeText(t *testing.T) {
 }
 
 func TestApprovalWebhooksSkipUnsafeIdentifiers(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	h.request(approvalWebhookTestUID, "approve me at https://evil.example/?q=1")
 	h.reconcile()
@@ -441,6 +448,7 @@ func TestApprovalWebhooksSkipUnsafeIdentifiers(t *testing.T) {
 }
 
 func TestApprovalWebhooksOptInPerEvent(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalResolved))
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.reconcile()
@@ -452,6 +460,7 @@ func TestApprovalWebhooksOptInPerEvent(t *testing.T) {
 }
 
 func TestApprovalWebhooksRetireNoticesThatAreNoLongerSelected(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...), http.StatusServiceUnavailable)
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.reconcile()
@@ -474,6 +483,7 @@ func TestApprovalWebhooksRetireNoticesThatAreNoLongerSelected(t *testing.T) {
 }
 
 func TestApprovalWebhooksOptOutDuringBackoffRetiresNotices(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...), http.StatusServiceUnavailable)
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.request(approvalWebhookTestUID, "approval-2")
@@ -502,6 +512,7 @@ func TestApprovalWebhooksOptOutDuringBackoffRetiresNotices(t *testing.T) {
 }
 
 func TestApprovalWebhooksProjectionRetiresDeselectedNotices(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...), http.StatusServiceUnavailable)
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.reconcile()
@@ -527,6 +538,7 @@ func TestApprovalWebhooksProjectionRetiresDeselectedNotices(t *testing.T) {
 }
 
 func TestApprovalWebhooksRetryBoundIsShorterThanTerminal(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...), http.StatusBadGateway)
 	h.request(approvalWebhookTestUID, "approval-1")
 	for range 20 {
@@ -543,6 +555,7 @@ func TestApprovalWebhooksRetryBoundIsShorterThanTerminal(t *testing.T) {
 }
 
 func TestApprovalWebhooksOverflowIsVisibleAndKeepsPendingNotices(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskWebhookEventApprovalRequested), http.StatusServiceUnavailable)
 	h.maxAttempts = 100
 	limit := corev1alpha1.MaxTaskApprovalWebhookNotices - 1
@@ -597,6 +610,7 @@ func TestApprovalWebhooksOverflowIsVisibleAndKeepsPendingNotices(t *testing.T) {
 }
 
 func TestApprovalWebhooksPruneOnlySettledNotices(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning, bothApprovalEvents...))
 	total := 2 * corev1alpha1.MaxTaskApprovalWebhookNotices
 	for i := range total {
@@ -615,6 +629,7 @@ func TestApprovalWebhooksPruneOnlySettledNotices(t *testing.T) {
 }
 
 func TestApprovalWebhooksKeepTerminalDeliveryUnchanged(t *testing.T) {
+	t.Parallel()
 	h := newApprovalWebhookHarness(t, newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded, bothApprovalEvents...))
 	h.request(approvalWebhookTestUID, "approval-1")
 	h.reconcile()
@@ -640,6 +655,7 @@ func TestApprovalWebhooksKeepTerminalDeliveryUnchanged(t *testing.T) {
 }
 
 func TestApprovalWebhooksParkedSignOffNotifiesAfterTheTurnSucceeded(t *testing.T) {
+	t.Parallel()
 	task := parkedTestTask(corev1alpha1.TaskWaitKindApproval, corev1alpha1.TaskPhaseSucceeded)
 	task.Spec.WebhookEvents = bothApprovalEvents
 	task.Status.ApprovalWebhooks = &corev1alpha1.TaskApprovalWebhooks{Tracking: true}
@@ -702,6 +718,7 @@ func TestApprovalWebhooksParkedSignOffNotifiesAfterTheTurnSucceeded(t *testing.T
 }
 
 func TestTaskReconcilerDeliversApprovalNoticesForAFinishedTask(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseSucceeded, bothApprovalEvents...)
 	task.Spec.Type = corev1alpha1.TaskTypeContainer
 	task.Finalizers = []string{labels.TaskFinalizer}
@@ -756,6 +773,7 @@ func (s *approvalListFailAfterExpiryStore) ListExecutionEvents(ctx context.Conte
 }
 
 func TestApprovalWebhooksLateSelectionPersistsBoundaryBeforeRecordingExpiry(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning)
 	task.Spec.Type = corev1alpha1.TaskTypeAI
 	h := newApprovalWebhookHarness(t, task)
@@ -799,6 +817,7 @@ func (s *approvalExpiryCleanupStore) AppendExecutionEvent(ctx context.Context, e
 }
 
 func TestApprovalWebhooksExpiryCleanupAfterListRecreatesNothing(t *testing.T) {
+	t.Parallel()
 	const session = "approval-session"
 	for _, cleanup := range []string{"timeline", "session"} {
 		t.Run(cleanup, func(t *testing.T) {
@@ -882,6 +901,7 @@ func (h *approvalWebhookHarness) setWebhookEvents(selected ...corev1alpha1.TaskW
 }
 
 func TestApprovalWebhooksLateSelectionDoesNotReplayHistory(t *testing.T) {
+	t.Parallel()
 	task := newApprovalWebhookTask(corev1alpha1.TaskPhaseRunning)
 	task.Spec.Type = corev1alpha1.TaskTypeAI
 	h := newApprovalWebhookHarness(t, task)
@@ -939,6 +959,7 @@ func TestApprovalWebhooksLateSelectionDoesNotReplayHistory(t *testing.T) {
 }
 
 func TestTaskReconcilerInitializesApprovalTrackingWithStatus(t *testing.T) {
+	t.Parallel()
 	for _, selected := range [][]corev1alpha1.TaskWebhookEvent{nil, bothApprovalEvents} {
 		t.Run(fmt.Sprintf("selected=%d", len(selected)), func(t *testing.T) {
 			task := newApprovalWebhookTask("", selected...)

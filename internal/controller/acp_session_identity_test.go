@@ -24,6 +24,7 @@ import (
 )
 
 func TestACPSessionCreationReusesBoundNativeIdentity(t *testing.T) {
+	t.Parallel()
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart-%t", restart), func(t *testing.T) {
 			ctx := t.Context()
@@ -121,6 +122,7 @@ func (s *failingCleanupIdentityStore) GetSessionCleanupIdentity(context.Context,
 }
 
 func TestACPSessionCreationFailsClosedOnCleanupIdentityReadError(t *testing.T) {
+	t.Parallel()
 	persistence, fence, closeDB := newACPSessionTestStore(t, ":memory:")
 	t.Cleanup(closeDB)
 	readErr := errors.New("cleanup identity unavailable")

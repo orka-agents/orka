@@ -66,6 +66,7 @@ func (f *nativePoolBootFixture) assertRetiredTaskCleanup(t *testing.T, task *cor
 }
 
 func TestRuntimePoolBootScaleDownRetiresTaskWithoutSupervisorBoot(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.startFailedTask(t, "start-failed-turn", "")
@@ -91,6 +92,7 @@ func TestRuntimePoolBootScaleDownRetiresTaskWithoutSupervisorBoot(t *testing.T) 
 }
 
 func TestRuntimePoolBootTerminationRetiresTaskWithoutSupervisorBoot(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.startFailedTask(t, "start-failed-turn", "")
@@ -103,6 +105,7 @@ func TestRuntimePoolBootTerminationRetiresTaskWithoutSupervisorBoot(t *testing.T
 }
 
 func TestRuntimePoolBootRetirementStillRejectsAnotherSupervisorBoot(t *testing.T) {
+	t.Parallel()
 	f := newNativePoolBootFixture(t, false)
 	f.serve(t)
 	task := f.startFailedTask(t, "other-boot-turn", "another-boot")
@@ -123,6 +126,7 @@ func TestRuntimePoolBootRetirementStillRejectsAnotherSupervisorBoot(t *testing.T
 }
 
 func TestRuntimePoolDrainCleanupAcceptsTaskWithoutSupervisorBoot(t *testing.T) {
+	t.Parallel()
 	pool := runtimePoolTestObject(1)
 	supervisor := &fakeRuntimePoolSupervisorClient{}
 	r := runtimePoolTestReconciler(t, runtimePoolTestScheme(t), supervisor, pool)
@@ -162,6 +166,7 @@ func TestRuntimePoolDrainCleanupAcceptsTaskWithoutSupervisorBoot(t *testing.T) {
 }
 
 func TestRuntimePoolTaskBootMatches(t *testing.T) {
+	t.Parallel()
 	const podUID, bootID = "pod-uid", "boot-1"
 	instanceID := runtimePoolRuntimeInstanceID(podUID, bootID)
 	for _, tc := range []struct {

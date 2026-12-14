@@ -23,6 +23,7 @@ import (
 
 //nolint:gocyclo // One end-to-end scenario across the takeover, the hold and its release.
 func TestACPDispatcherSettlesWorkspaceValidationWhenASessionHoldIsAcknowledged(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))

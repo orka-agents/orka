@@ -91,6 +91,7 @@ func settledDeliveryTestTask(epoch int64) corev1alpha1.Task {
 }
 
 func TestDeliveryRecoveryReadsASettledTaskOnlyWhenItChanges(t *testing.T) {
+	t.Parallel()
 	epochs, epoch := settledDeliveryTestEpochs(t)
 	attempts := &countingAttemptStore{attempt: store.PromptAttempt{
 		ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryReadValidated,
@@ -138,6 +139,7 @@ func TestDeliveryRecoveryReadsASettledTaskOnlyWhenItChanges(t *testing.T) {
 }
 
 func TestDeliveryRecoveryVerdictCacheIsBounded(t *testing.T) {
+	t.Parallel()
 	epochs, epoch := settledDeliveryTestEpochs(t)
 	attempts := &countingAttemptStore{attempt: store.PromptAttempt{
 		ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryReadValidated,
@@ -208,6 +210,7 @@ func TestDeliveryRecoveryVerdictCacheIsBounded(t *testing.T) {
 }
 
 func TestACPSettledDeliveryRecoveryCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	t.Parallel()
 	cache := acpSettledDeliveryRecoveryCache{limit: 2}
 	cache.put("a", acpSettledDeliveryRecovery{resourceVersion: "1"})
 	cache.put("b", acpSettledDeliveryRecovery{resourceVersion: "1"})
@@ -234,6 +237,7 @@ func TestACPSettledDeliveryRecoveryCacheEvictsLeastRecentlyUsed(t *testing.T) {
 }
 
 func TestDeliveryRecoveryKeepsReadingAttemptsThatCanStillChange(t *testing.T) {
+	t.Parallel()
 	epochs, epoch := settledDeliveryTestEpochs(t)
 	attempts := &countingAttemptStore{attempt: store.PromptAttempt{
 		ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryNotRequested,
@@ -259,6 +263,7 @@ func TestDeliveryRecoveryKeepsReadingAttemptsThatCanStillChange(t *testing.T) {
 }
 
 func TestACPDeliveryRecoveryVerdictSettled(t *testing.T) {
+	t.Parallel()
 	settled := settledDeliveryTestTask(1)
 	finalizing := settledDeliveryTestTask(1)
 	finalizing.Status.Phase = corev1alpha1.TaskPhaseFinalizing
@@ -290,6 +295,7 @@ func TestACPDeliveryRecoveryVerdictSettled(t *testing.T) {
 }
 
 func TestEffectiveRuntimePoolMaxConcurrentReconciles(t *testing.T) {
+	t.Parallel()
 	limits := func(configured int) (int, error) {
 		return effectiveMaxConcurrentReconciles("runtimepool", configured,
 			DefaultRuntimePoolMaxConcurrentReconciles, MaxRuntimePoolMaxConcurrentReconciles)

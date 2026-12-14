@@ -23,6 +23,7 @@ import (
 )
 
 func TestCompatProxyAgentReferenceDeniedBeforeStateAccess(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{"openai", "anthropic", "responses"} {
 		t.Run(endpoint, func(t *testing.T) {
 			for _, denial := range []struct {
@@ -85,6 +86,7 @@ func TestCompatProxyAgentReferenceDeniedBeforeStateAccess(t *testing.T) {
 }
 
 func TestCompatProxyAgentReferencePreservesExternalProfile(t *testing.T) {
+	t.Parallel()
 	for _, endpoint := range []string{"openai", "anthropic", "responses"} {
 		t.Run(endpoint, func(t *testing.T) {
 			agent, externalRuntime := testExternalRuntimeAuthorizationObjects([]string{"Read"})

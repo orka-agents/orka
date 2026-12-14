@@ -16,6 +16,7 @@ import (
 )
 
 func TestACPExecutionSuccessWaitsWhileStorageIsHeld(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	succeeded := corev1alpha1.TaskExecutionStatus{
 		Attempt: 1, PromptID: "prompt-1", State: corev1alpha1.TaskExecutionStateSucceeded,

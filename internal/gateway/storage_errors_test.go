@@ -21,6 +21,7 @@ func (s *failingAdmissionStore) AdmitGatewayEvent(ctx context.Context, request s
 }
 
 func TestGatewayIngressDoesNotRejectAnEventWhoseAdmissionWasFenced(t *testing.T) {
+	t.Parallel()
 	service, db, _ := newGatewayServiceFixture(t)
 	ctx := context.Background()
 	service.EventStore = &failingAdmissionStore{GatewayEventStore: db, err: store.FencedErrorf("the controller was replaced")}

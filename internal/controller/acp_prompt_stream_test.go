@@ -19,6 +19,7 @@ import (
 const acpPromptStreamTestCancellationTimeout = 10 * time.Millisecond
 
 func TestStreamACPPromptWithCancellationAlreadyCancelled(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newACPPromptStreamTestFixture(t)
 		transport := newACPPromptStreamTestTransport(t, fixture, nil, nil)
@@ -41,6 +42,7 @@ func TestStreamACPPromptWithCancellationAlreadyCancelled(t *testing.T) {
 }
 
 func TestStreamACPPromptWithCancellationBeforeAccepted(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newACPPromptStreamTestFixture(t)
 		transport := newACPPromptStreamTestTransport(t, fixture, nil, nil)
@@ -66,6 +68,7 @@ func TestStreamACPPromptWithCancellationBeforeAccepted(t *testing.T) {
 }
 
 func TestStreamACPPromptWithCancellationBoundsCompletedDrain(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		name := "missing terminal"
 		if terminal {
@@ -111,6 +114,7 @@ func TestStreamACPPromptWithCancellationBoundsCompletedDrain(t *testing.T) {
 }
 
 func TestStreamACPPromptWithCancellationAbortsWithoutCompletedProof(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		terminal    harnessv2.EventType
@@ -177,6 +181,7 @@ func TestStreamACPPromptWithCancellationAbortsWithoutCompletedProof(t *testing.T
 }
 
 func TestStreamACPPromptWithCancellationValidatesCompletedStream(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		trailing   bool

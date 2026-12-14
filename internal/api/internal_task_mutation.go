@@ -51,7 +51,7 @@ func withInternalTaskData(c fiber.Ctx, backing any, taskName string, authorize, 
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrOutcomeUnknown) {
-			return temporaryStorageHTTPError(err)
+			return storageHTTPError(err)
 		}
 		if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
 			return fiberErr
@@ -62,8 +62,8 @@ func withInternalTaskData(c fiber.Ctx, backing any, taskName string, authorize, 
 		if errors.Is(err, store.ErrTaskJobRevoked) {
 			return fiber.NewError(fiber.StatusForbidden, "task Job is no longer active")
 		}
-		if temporary := temporaryStorageHTTPError(err); temporary != nil {
-			return temporary
+		if mapped := storageHTTPError(err); mapped != nil {
+			return mapped
 		}
 		logf.FromContext(ctx).Error(err, "internal task data access failed", "namespace", c.Params("namespace"))
 		return fiber.NewError(fiber.StatusInternalServerError, "task data access failed")

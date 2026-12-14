@@ -140,34 +140,6 @@ func TestLoadSessionContext_ValidFile(t *testing.T) {
 	}
 }
 
-func TestLoadSessionContext_MalformedJSON(t *testing.T) {
-	lines := []string{
-		`{"role":"user","content":"Hello"}`,
-		`{invalid json}`,
-		`{"role":"assistant","content":"Hi"}`,
-	}
-
-	var messages []llm.Message
-	for _, line := range lines {
-		var msg struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		}
-		if err := json.Unmarshal([]byte(line), &msg); err == nil {
-			if msg.Role == roleUser || msg.Role == "assistant" {
-				messages = append(messages, llm.Message{
-					Role:    msg.Role,
-					Content: msg.Content,
-				})
-			}
-		}
-	}
-
-	if len(messages) != 2 {
-		t.Errorf("Expected 2 valid messages, got %d", len(messages))
-	}
-}
-
 func TestLoadSkillsFromVolume_PromptFile(t *testing.T) {
 	skillsDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(skillsDir, "PROMPT.md"), []byte("Primary skill prompt"), 0o644); err != nil {

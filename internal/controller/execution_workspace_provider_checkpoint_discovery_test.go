@@ -18,6 +18,7 @@ import (
 )
 
 func TestExecutionWorkspaceProviderDeletionDiscoversOptionalCheckpointAPI(t *testing.T) {
+	t.Parallel()
 	discoveryErr := errors.New("checkpoint discovery unavailable")
 	checkpointResource := workspacev1alpha1.GroupVersion.WithResource("executionworkspacecheckpoints").GroupResource()
 	for _, test := range []struct {

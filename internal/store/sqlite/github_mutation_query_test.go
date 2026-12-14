@@ -11,6 +11,7 @@ import (
 )
 
 func TestGitHubMutationReadinessLookupUsesIndex(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	query := githubMutationRecordSelectSQL() + ` WHERE 1 = 1 AND operation = ? AND target_sha = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	rows, err := s.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, "readiness_status", "head", 100, 0)
@@ -32,6 +33,7 @@ func TestGitHubMutationReadinessLookupUsesIndex(t *testing.T) {
 }
 
 func TestGitHubMutationReadinessLookupPreservesPagination(t *testing.T) {
+	t.Parallel()
 	s := setupTestStore(t)
 	createdAt := time.Now().UTC().Truncate(time.Second)
 	for _, record := range []store.GitHubMutationRecord{
@@ -60,6 +62,7 @@ func TestGitHubMutationReadinessLookupPreservesPagination(t *testing.T) {
 }
 
 func TestNewDBRequiresCurrentGitHubMutationReadinessIndex(t *testing.T) {
+	t.Parallel()
 	s := setupDiskStore(t)
 	record := &store.GitHubMutationRecord{ID: "saved", MonitorNamespace: "one", MonitorName: "monitor", Operation: "readiness_status", TargetSHA: "head", CreatedAt: time.Now().UTC().Truncate(time.Second)}
 	require.NoError(t, s.CreateGitHubMutationRecord(t.Context(), record))

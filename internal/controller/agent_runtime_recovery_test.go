@@ -232,6 +232,7 @@ func recoveryTerminal(witness agentRuntimeBootWitness) *corev1.ContainerStateTer
 }
 
 func TestAgentRuntimeRecoveryRejectsMultipleBackendAddressesBeforeEnrollment(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	if err := f.r.Get(t.Context(), client.ObjectKeyFromObject(f.pod), f.pod); err != nil {
 		t.Fatal(err)
@@ -267,6 +268,7 @@ func TestAgentRuntimeRecoveryRejectsMultipleBackendAddressesBeforeEnrollment(t *
 }
 
 func TestAgentRuntimeRecoveryEnrollsBeforeConformanceAndReplacesEpoch(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	if !f.runtime.Status.Ready {
@@ -315,6 +317,7 @@ func TestAgentRuntimeRecoveryEnrollsBeforeConformanceAndReplacesEpoch(t *testing
 }
 
 func TestAgentRuntimeRecoveryRejectsChangedPhysicalAuthority(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(*runtimeRecoveryFixture) client.Object
@@ -362,6 +365,7 @@ func TestAgentRuntimeRecoveryRejectsChangedPhysicalAuthority(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryExactContainerTermination(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)
@@ -410,6 +414,7 @@ func TestAgentRuntimeRecoveryExactContainerTermination(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryEffectCrashTailAndIntegrity(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	identity := agentRuntimeRecoveryIdentity(agentRuntimeBootWitnessKind, f.runtime.UID, defaultNS, "test-effect")
 	payload := map[string]string{"identity": "original"}
@@ -443,6 +448,7 @@ func TestAgentRuntimeRecoveryEffectCrashTailAndIntegrity(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryContainerFallbackExcludesRemoteProviders(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)
@@ -463,6 +469,7 @@ func TestAgentRuntimeRecoveryContainerFallbackExcludesRemoteProviders(t *testing
 }
 
 func TestAgentRuntimeRecoveryReplacementRequiresOriginalContainerTermination(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                  string
 		termination, sameContainer, wantReady bool
@@ -499,6 +506,7 @@ func TestAgentRuntimeRecoveryReplacementRequiresOriginalContainerTermination(t *
 }
 
 func TestAgentRuntimeRecoveryResumesWitnessBeforeRetention(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	backend, err := f.r.recoveryBackend(t.Context(), f.runtime)
 	if err != nil {
@@ -530,6 +538,7 @@ func TestAgentRuntimeRecoveryResumesWitnessBeforeRetention(t *testing.T) {
 }
 
 func TestAgentRuntimeRecoveryDeletionRetainsEvidenceUntilExactBootRetires(t *testing.T) {
+	t.Parallel()
 	f := newRuntimeRecoveryFixture(t)
 	f.reconcile(t)
 	witness := f.witness(t)

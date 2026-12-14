@@ -65,6 +65,7 @@ func bindingTestTask() *corev1alpha1.Task {
 }
 
 func TestPersistAgentExecutionBindingRequiresCleanupFinalizerAtCAS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -137,6 +138,7 @@ func newBindingTestReconciler(t *testing.T, objects ...client.Object) (*TaskReco
 }
 
 func TestEnsureAgentExecutionBindingFreezesSnapshotBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := bindingTestTask()
@@ -213,6 +215,7 @@ func TestEnsureAgentExecutionBindingFreezesSnapshotBeforeDispatch(t *testing.T) 
 }
 
 func TestSettleACPClassWorkspaceRequiresFrozenSessionUID(t *testing.T) {
+	t.Parallel()
 	const (
 		boundSessionUID = "bound-session-uid"
 		workspaceName   = "victim-session-workspace"
@@ -297,6 +300,7 @@ func TestSettleACPClassWorkspaceRequiresFrozenSessionUID(t *testing.T) {
 }
 
 func TestResolveAgentExecutionCandidateDigestIsStable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -329,6 +333,7 @@ func TestResolveAgentExecutionCandidateDigestIsStable(t *testing.T) {
 }
 
 func TestEnsureAgentExecutionBindingWaitsForTheLiveAgentGeneration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := bindingTestTask()
@@ -356,6 +361,7 @@ func TestEnsureAgentExecutionBindingWaitsForTheLiveAgentGeneration(t *testing.T)
 }
 
 func TestBoundTaskIsRejudgedAgainstATightenedCeilingBeforeItStarts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		ceiling *corev1alpha1.AgentRuntimeCeiling
@@ -402,6 +408,7 @@ func TestBoundTaskIsRejudgedAgainstATightenedCeilingBeforeItStarts(t *testing.T)
 }
 
 func TestPersistAgentExecutionBindingNeverOverwrites(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -440,6 +447,7 @@ func TestPersistAgentExecutionBindingNeverOverwrites(t *testing.T) {
 }
 
 func TestPersistAgentExecutionBindingRefusesDeletingTask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	task.Finalizers = []string{"orka.ai/cleanup"}
@@ -460,6 +468,7 @@ func TestPersistAgentExecutionBindingRefusesDeletingTask(t *testing.T) {
 }
 
 func TestPersistAgentExecutionBindingRejectsSpecGenerationRace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -490,6 +499,7 @@ func TestPersistAgentExecutionBindingRejectsSpecGenerationRace(t *testing.T) {
 }
 
 func TestResolveCandidateFailsClosedWithoutSnapshotStore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -502,6 +512,7 @@ func TestResolveCandidateFailsClosedWithoutSnapshotStore(t *testing.T) {
 }
 
 func TestVerifyBoundExecutionDetectsDriftAndDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -530,6 +541,7 @@ func TestVerifyBoundExecutionDetectsDriftAndDeletion(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRequiresBindingAndSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -565,6 +577,7 @@ func TestQueueACPRuntimeTaskRequiresBindingAndSnapshot(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskRejectsTaskSpecGenerationRace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -598,6 +611,7 @@ func TestQueueACPRuntimeTaskRejectsTaskSpecGenerationRace(t *testing.T) {
 }
 
 func TestEnsureAgentExecutionBindingUsesUncachedExistingBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	task := bindingTestTask()
 	agent := bindingTestAgent()
@@ -613,6 +627,7 @@ func TestEnsureAgentExecutionBindingUsesUncachedExistingBinding(t *testing.T) {
 }
 
 func TestQueueACPRuntimeTaskUsesFrozenSnapshotAndCurrentImageAfterLiveInputsMutate(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	task := bindingTestTask()

@@ -33,6 +33,7 @@ import (
 
 //nolint:gocyclo // One end-to-end flow: publish, park, resume, and dispatch the continuation.
 func TestParkedPublishedWriteTurnContinuationDispatchesFromTheSessionBaseline(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)

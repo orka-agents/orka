@@ -89,6 +89,7 @@ func (h *ahpTestHarness) mint(body string) AHPTokenResponse {
 }
 
 func TestAHPTokenRoutesMintListAndRevoke(t *testing.T) {
+	t.Parallel()
 	h := newAHPTestHarness(t, ContextTokenAuthorizationConfig{})
 	minted := h.mint(`{"ttl":"2h","description":"laptop"}`)
 	require.True(t, strings.HasPrefix(minted.Token, ahphost.TokenPrefix))
@@ -132,6 +133,7 @@ func TestAHPTokenRoutesMintListAndRevoke(t *testing.T) {
 }
 
 func TestAHPTokenRoutesRefuseANamespaceConnectionsCannotUse(t *testing.T) {
+	t.Parallel()
 	h := newAHPTestHarness(t, ContextTokenAuthorizationConfig{})
 	handlers := NewHandlers(HandlersConfig{AHP: h.host, WatchNamespace: "team"})
 	app := fiber.New()
@@ -152,6 +154,7 @@ func TestAHPTokenRoutesRefuseANamespaceConnectionsCannotUse(t *testing.T) {
 }
 
 func TestAHPTokenRoutesRefuseNonHumanIdentities(t *testing.T) {
+	t.Parallel()
 	h := newAHPTestHarness(t, ContextTokenAuthorizationConfig{})
 	for name, identity := range map[string]*UserInfo{
 		"service account":      {AuthType: AuthTypeTokenReview, Username: "system:serviceaccount:tenant:bot", Namespace: "tenant"},
@@ -179,6 +182,7 @@ func TestAHPTokenRoutesRefuseNonHumanIdentities(t *testing.T) {
 }
 
 func TestAHPTokensRefuseContextTokens(t *testing.T) {
+	t.Parallel()
 	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
 	require.NoError(t, err)
 	h := newAHPTestHarness(t, authz)
@@ -196,6 +200,7 @@ func TestAHPTokensRefuseContextTokens(t *testing.T) {
 }
 
 func TestAHPTokenOwnerCheckFollowsTheCurrentSignInPolicy(t *testing.T) {
+	t.Parallel()
 	oidc := OIDCConfig{Issuer: ahpTestIssuer, Audience: "orka", AllowedSubjects: []string{"alice", "team-*"}, Namespace: "team"}
 	check := AHPTokenOwnerCheck(oidc)
 	oidcOwner := func(issuer, subject string) ahphost.Principal {
@@ -220,6 +225,7 @@ func TestAHPTokenOwnerCheckFollowsTheCurrentSignInPolicy(t *testing.T) {
 }
 
 func TestAHPEndpointServesThroughFiber(t *testing.T) {
+	t.Parallel()
 	h := newAHPTestHarness(t, ContextTokenAuthorizationConfig{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -255,6 +261,7 @@ func TestAHPEndpointServesThroughFiber(t *testing.T) {
 }
 
 func TestAHPTokensRefuseAGitHubSessionByName(t *testing.T) {
+	t.Parallel()
 	h := newAHPTestHarness(t, ContextTokenAuthorizationConfig{})
 	h.identity = &UserInfo{AuthType: AuthTypeGitHubSession, Username: "alice", Subject: "852750", Issuer: "https://github.com"}
 	status, raw := h.do(http.MethodPost, "/api/v1/ahp-tokens", `{"description":"laptop"}`)

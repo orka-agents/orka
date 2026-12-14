@@ -22,6 +22,7 @@ import (
 )
 
 func TestJobBuilderRelaysKeylessProviderSlots(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = corev1alpha1.AddToScheme(scheme)
@@ -103,6 +104,7 @@ func TestJobBuilderRelaysKeylessProviderSlots(t *testing.T) {
 }
 
 func TestJobBuilderReservesTheProviderRelayWithoutKeylessProviders(t *testing.T) {
+	t.Parallel()
 	jb := setupJobBuilder()
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: testTask, Namespace: defaultNS, UID: "uid-task"},
@@ -131,6 +133,7 @@ func TestJobBuilderReservesTheProviderRelayWithoutKeylessProviders(t *testing.T)
 }
 
 func TestJobBuilderKeepsARelayedFallbackKeylessWhenItsProviderChanges(t *testing.T) {
+	t.Parallel()
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = corev1alpha1.AddToScheme(scheme)
