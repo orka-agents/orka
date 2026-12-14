@@ -1986,7 +1986,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if lost {
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorRepairTaskLostError
-			if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, nil, pushMutation, commandID); err != nil {
+			if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {
 				return ingested, err
 			}
 			ingested = true
@@ -2029,7 +2029,10 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task, pushMutation); err != nil {
 			return ingested, err
 		}
-		if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, &task, pushMutation, commandID); err != nil {
+		if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, &task, commandID, pushMutation.ID); err != nil {
+			return ingested, err
+		}
+		if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {
 			return ingested, err
 		}
 		if job.Phase == repositoryMonitorRepairPhaseSucceeded {
@@ -2040,7 +2043,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 	return ingested, nil
 }
 
-func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, pushMutation *store.GitHubMutationRecord, commandID string) error {
+func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, pushMutation *store.GitHubMutationRecord, commandID string) error {
 	pushMutation.CommandEventID = commandID
 	pushMutation.ExternalID = job.PushedSHA
 	pushMutation.GitHubURL = job.Branch
@@ -2050,9 +2053,6 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx conte
 		pushMutation.Status = repositoryMonitorRunPhaseFailed
 	}
 	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, pushMutation); err != nil {
-		return err
-	}
-	if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, job, task, commandID, pushMutation.ID); err != nil {
 		return err
 	}
 	completedAt := time.Now()

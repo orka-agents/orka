@@ -248,6 +248,10 @@ func TestGitHubCommentCommand_SignedCommandQueuesRunWithFrozenContext(t *testing
 	if len(runs) != 1 || runs[0].CommandEventID != command.ID || runs[0].Phase != repositoryMonitorRunPhaseQueued || runs[0].TargetNumber != commentTestIssue {
 		t.Fatalf("runs = %#v, want one queued run for the command", runs)
 	}
+	accepted, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
+	if err != nil || len(accepted) != 1 || !strings.Contains(accepted[0].MetadataJSON, command.ID) {
+		t.Fatalf("command_accepted events = %+v err = %v, want exactly one receipt for the comment command", accepted, err)
+	}
 	metadata := env.workActionMetadata(t, command)
 	text, _ := metadata[controller.RepositoryMonitorCommandContextMetadataKey].(string)
 	want := "keep the public API unchanged\n\nSee  the trace and [link removed]\nshot"
@@ -305,6 +309,10 @@ func TestGitHubCommentCommand_InsufficientPermissionIsRejectedWithoutContext(t *
 	}
 	if _, ok := env.workActionMetadata(t, commands[0])[controller.RepositoryMonitorCommandContextMetadataKey]; ok {
 		t.Fatal("a rejected command must not store its comment text")
+	}
+	rejected, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandRejected, Limit: 10})
+	if err != nil || len(rejected) != 1 || !strings.Contains(rejected[0].MetadataJSON, "spec.triggers.github.comments.requireActorPermission=maintain") {
+		t.Fatalf("command_rejected events = %+v err = %v, want one naming the comment permission minimum", rejected, err)
 	}
 }
 

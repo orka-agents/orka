@@ -53,7 +53,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 	}
 	reason := repositoryMonitorRepairFailureReason(job, task)
 	metadata[eventReasonField] = reason
-	if reason == repositoryMonitorRepairTaskNotSucceededReason && task != nil {
+	if reason == repositoryMonitorRepairTaskNotSucceededReason {
 		metadata["taskPhase"] = string(task.Status.Phase)
 	}
 	summary := fmt.Sprintf("Pull request #%d %s repair failed: %s", job.PRNumber, job.Intent, reason)
@@ -63,12 +63,6 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 func repositoryMonitorRepairFailureReason(job *store.RepairJob, task *corev1alpha1.Task) string {
 	if reason := repositoryMonitorWorkspacePathRejectionReason(task); reason != "" {
 		return reason
-	}
-	if strings.TrimSpace(job.LastError) == repositoryMonitorRepairTaskLostError {
-		return repositoryMonitorRepairTaskLostError
-	}
-	if task == nil {
-		return repositoryMonitorRepairNotCompletedReason
 	}
 	if task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
 		return repositoryMonitorRepairTaskNotSucceededReason
@@ -226,6 +220,15 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 			return fmt.Sprintf("spec.targets.issues.maxPerRun=%d", repositoryMonitorMaxIssuesPerRun(spec))
 		}
 		return fmt.Sprintf("spec.targets.pullRequests.maxPerRun=%d", repositoryMonitorMaxPullRequestsPerRun(spec))
+	case repositoryMonitorSkipReasonSettling:
+		return "spec.repair.settle"
+	case repositoryMonitorSkipReasonTriggerOpen:
+		return "spec.review.trigger=open"
+	case repositoryMonitorSkipReasonReviewBackoff:
+		base, _ := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+		return fmt.Sprintf("spec.review.failedAttemptBackoff=%s", base)
+	case repositoryMonitorSkipReasonReviewFailedRepeatedly:
+		return fmt.Sprintf("spec.review.maxFailedAttempts=%d", repositoryMonitorReviewMaxFailedAttempts(spec))
 	case repositoryMonitorSkipReasonNotIncluded:
 		return "spec.targets.pullRequests.includeLabels"
 	case repositoryMonitorSkipReasonCIOnly:

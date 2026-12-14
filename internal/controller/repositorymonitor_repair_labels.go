@@ -164,8 +164,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted
 	if err != nil || !complete {
 		return false, "", err
 	}
-	gated := reviewing && repositoryMonitorReviewRequestersConfigured(monitor.Spec)
 	strongest := ""
+	gated := reviewing && repositoryMonitorReviewRequestersConfigured(monitor.Spec)
 	for _, request := range requests {
 		if request.actor == "" {
 			continue

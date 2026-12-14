@@ -332,6 +332,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
 						"failedAttempts":    failureState.Failures,
 						"maxFailedAttempts": failureState.MaxAttempts,
+						"occurredAt":        failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
 					}); err != nil {
 						return selected, createdTasks, skipped, err
 					}
