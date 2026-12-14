@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { fireEvent, render, screen } from '@/test/test-utils'
+import { act, fireEvent, render, screen } from '@/test/test-utils'
 
 vi.mock('zustand/middleware', async () => {
   const actual = await vi.importActual('zustand/middleware')
@@ -28,6 +28,7 @@ vi.mock('@tanstack/react-router', async () => {
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { captureHashToken, hasPendingHashToken, takeHashToken } from '@/lib/login-return'
+import lightIcon from '@/assets/favicon-light.svg?inline'
 import { Route } from './__root'
 
 describe('__root route', () => {
@@ -79,6 +80,25 @@ describe('__root route', () => {
     useUIStore.setState({ theme: 'light' })
     render(<RootComponent />)
     expect(document.documentElement.classList.contains('dark')).toBe(false)
+  })
+
+  it('switches the tab icon on the login page and follows the system when selected', () => {
+    mockPathname = '/login'
+    const icon = document.createElement('link')
+    icon.id = 'app-icon'
+    icon.rel = 'icon'
+    document.head.append(icon)
+    const RootComponent = Route.component!
+    try {
+      render(<RootComponent />)
+      expect(icon).toHaveAttribute('href', lightIcon)
+      act(() => useUIStore.getState().setTheme('dark'))
+      expect(icon).toHaveAttribute('href', '/favicon.svg')
+      act(() => useUIStore.getState().setTheme('system'))
+      expect(icon).toHaveAttribute('href', lightIcon)
+    } finally {
+      icon.remove()
+    }
   })
 
   it('renders layout when authenticated', () => {
