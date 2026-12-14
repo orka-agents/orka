@@ -61,6 +61,10 @@ case "$1" in
     done
     group="${name#e2e-images-}"
     echo "download ${group}" >> "${FAKE_LOG}"
+    if [[ -n "${FAKE_DOWNLOAD_HANG:-}" ]]; then
+      echo "$$" >> "${FAKE_DOWNLOAD_HANG}"
+      exec sleep 30
+    fi
     if [[ "${FAKE_DOWNLOAD_FAIL:-}" == "${group}" ]]; then
       exit 1
     fi
@@ -131,5 +135,25 @@ if FAKE_DOWNLOAD_FAIL="${groups[0]}" run; then fail "a download that keeps faili
 [[ "$(grep -c "^download ${groups[0]}\$" "${FAKE_LOG}")" -eq 3 ]] || fail "a failing download must be tried three times"
 
 if FAKE_DOCKER_FAIL="${groups[0]}" run; then fail "a failed docker load must fail the fetch"; fi
+
+jobs_with success "${groups[@]}"
+: > "${FAKE_LOG}"
+rm -rf -- "${fixture_dir:?}/dest" "${fixture_dir:?}/hang-pids"
+FAKE_DOWNLOAD_HANG="${fixture_dir}/hang-pids" bash "${script}" "${fixture_dir}/dest" > "${fixture_dir}/out" 2>&1 &
+fetch_pid=$!
+for _ in $(seq 1 50); do
+  [[ -f "${fixture_dir}/hang-pids" && "$(wc -l < "${fixture_dir}/hang-pids")" -ge "${#groups[@]}" ]] && break
+  sleep 0.2
+done
+[[ -s "${fixture_dir}/hang-pids" ]] || fail "the downloads never started"
+kill -TERM "${fetch_pid}"
+wait "${fetch_pid}" || true
+sleep 1
+while read -r pid; do
+  if kill -0 "${pid}" 2>/dev/null; then
+    kill "${pid}" 2>/dev/null || true
+    fail "a stopped fetch must not leave downloads running"
+  fi
+done < "${fixture_dir}/hang-pids"
 
 echo "ok"
