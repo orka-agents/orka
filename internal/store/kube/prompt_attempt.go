@@ -1450,6 +1450,7 @@ func promptCredentialBindingsToAPI(values []store.PromptCredentialBinding) []cor
 		result = append(result, corev1alpha1.PromptCredentialBinding{
 			Role: string(value.Role), Namespace: value.Namespace, SecretName: value.SecretName,
 			SecretKey: value.SecretKey, SecretUID: value.SecretUID, ResourceVersion: value.ResourceVersion,
+			Scheme: string(value.Scheme), MaterialFingerprint: value.MaterialFingerprint, Authority: value.Authority,
 		})
 	}
 	return result
@@ -1464,6 +1465,8 @@ func promptCredentialBindingsFromAPI(values []corev1alpha1.PromptCredentialBindi
 		result = append(result, store.PromptCredentialBinding{
 			Role: store.PromptCredentialRole(value.Role), Namespace: value.Namespace, SecretName: value.SecretName,
 			SecretKey: value.SecretKey, SecretUID: value.SecretUID, ResourceVersion: value.ResourceVersion,
+			Scheme:              store.PromptCredentialBindingScheme(value.Scheme),
+			MaterialFingerprint: value.MaterialFingerprint, Authority: value.Authority,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Role < result[j].Role })

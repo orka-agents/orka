@@ -44,6 +44,7 @@ import (
 	"github.com/orka-agents/orka/internal/liveevents"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/redact"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -57,6 +58,7 @@ const (
 	transitionFromField = "from"
 	operationField      = "operation"
 	terminalReasonField = "terminalReason"
+	outcomeMarkerField  = "outcomeMarker"
 	attemptIDField      = "attemptID"
 )
 
@@ -128,7 +130,8 @@ type ACPDispatcher struct {
 	Informers                cache.Informers
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
-	ACPProviderProxyEntraIdentity string
+	ACPProviderProxyEntraIdentity     string
+	WorkspaceCredentialFingerprintKey []byte
 
 	wake          chan struct{}
 	wakeOnce      sync.Once
@@ -1350,6 +1353,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil {
 		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 			return deadlineErr
+		}
+		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
+			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
@@ -4052,7 +4058,7 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 		defer cancel()
 		_ = d.releaseRuntimePoolReservation(releaseCtx, *target.reservation)
 	}
-	if err := d.freezeWorkspaceCredentialVersions(ctx, task); err != nil {
+	if err := d.freezeWorkspaceCredentialVersions(ctx, task, attemptID); err != nil {
 		releaseClaim()
 		if blocked, ok := asACPWorkspaceCredentialBlockedError(err); ok {
 			if settleErr := d.settleFrozenWorkspaceCredentialBlocked(ctx, task, attemptID, fence, blocked); settleErr != nil {
@@ -4200,9 +4206,13 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 	if !promptAttemptFreezesCredential(attempt, blocked) {
 		return fmt.Errorf("%w: PromptAttempt does not contain the reported frozen credential binding", store.ErrConflict)
 	}
+	message := acpCredentialBlockedTaskMessage(blocked)
 	if attempt.ExecutionState == store.PromptExecutionFailed {
 		if attempt.TerminalReason != acpCredentialBlockedOperation {
 			return fmt.Errorf("%w: PromptAttempt already failed for reason %q", store.ErrConflict, attempt.TerminalReason)
+		}
+		if attempt.OutcomeMarker != "" {
+			message = attempt.OutcomeMarker
 		}
 	} else {
 		switch attempt.ExecutionState {
@@ -4216,7 +4226,7 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 		digest, digestErr := acpDomainDigest("attempt-transition", map[string]any{
 			"id": attemptID, transitionFromField: attempt.ExecutionState, "to": store.PromptExecutionFailed,
 			operationField: acpCredentialBlockedOperation, versionField: attempt.Version,
-			terminalReasonField: acpCredentialBlockedOperation, "credentialRole": blocked.role,
+			terminalReasonField: acpCredentialBlockedOperation, "credentialRole": blocked.role, outcomeMarkerField: message,
 		})
 		if digestErr != nil {
 			return digestErr
@@ -4227,14 +4237,15 @@ func (d *ACPDispatcher) settleFrozenWorkspaceCredentialBlocked(
 		if _, err := d.Store.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
 			ID: attemptID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 			NewState: store.PromptExecutionFailed, OperationID: operationID,
-			OperationDigest: digest, TerminalReason: acpCredentialBlockedOperation, UpdatedAt: time.Now().UTC(),
+			OperationDigest: digest, TerminalReason: acpCredentialBlockedOperation, OutcomeMarker: message,
+			UpdatedAt: time.Now().UTC(),
 		}); err != nil {
 			return err
 		}
 	}
 	return d.failTaskBeforeSessionBinding(
 		ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed,
-		acpCredentialBlockedExecutionReason, acpCredentialBlockedMessage,
+		acpCredentialBlockedExecutionReason, message,
 	)
 }
 
@@ -7171,7 +7182,7 @@ func (d *ACPDispatcher) transitionAttemptToFailed(
 	}
 	digest, err := acpDomainDigest("attempt-transition", map[string]any{
 		"id": id, transitionFromField: attempt.ExecutionState, "to": target, operationField: operation,
-		versionField: attempt.Version, terminalReasonField: reason, "outcomeMarker": message,
+		versionField: attempt.Version, terminalReasonField: reason, outcomeMarkerField: message,
 	})
 	if err != nil {
 		return err
@@ -7225,7 +7236,7 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 	}
 	digest, err := acpDomainDigest("attempt-transition", map[string]any{
 		"id": id, transitionFromField: attempt.ExecutionState, "to": target, operationField: operation,
-		versionField: attempt.Version, terminalReasonField: reason, "outcomeMarker": message,
+		versionField: attempt.Version, terminalReasonField: reason, outcomeMarkerField: message,
 	})
 	if err != nil {
 		return err
@@ -7337,11 +7348,20 @@ func nowMeta() *metav1.Time {
 	return &now
 }
 
+func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionBaselineMoved)
+	message := boundACPStatusMessage(cause.Error())
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-baseline-moved", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+}
+
 func (d *ACPDispatcher) handleSessionPreparationError(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause error) error {
 	if errors.Is(cause, errSessionAdmissionRollback) || !errors.Is(cause, store.ErrSessionConfigurationMismatch) {
 		return d.requeueReservedTask(ctx, task, acpReservedRetrySessionPreparation, cause)
 	}
-	reason := corev1alpha1.TaskExecutionReason("SessionConfigurationMismatch")
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionConfigurationMismatch)
 	const message = "Session configuration changed; start a new Session or use its original Agent revision"
 	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-configuration-mismatch", reason, message); err != nil {
 		return err

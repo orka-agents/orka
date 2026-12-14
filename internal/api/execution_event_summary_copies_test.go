@@ -102,8 +102,7 @@ func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ name, code, publicCode, prefix string }{
 		{name: "normalized", code: "note\tcode", publicCode: "note\tcode", prefix: "note code: "},
-		{name: "url-removed", code: "?discard=1", prefix: ": "},
-		{name: "whitespace-after-url-removal", code: "notice ?discard=1", publicCode: "notice ", prefix: "notice : "},
+		{name: "trailing-whitespace", code: "notice ", publicCode: "notice ", prefix: "notice : "},
 		{name: "unicode", code: "界", publicCode: "界", prefix: "界: "},
 	} {
 		for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
@@ -129,6 +128,33 @@ func TestExecutionEventSummaryUsesFinalCodePrefix(t *testing.T) {
 				}
 				if got := markerWhitespacePublicDTO(t, rows[1]).ContentText; got != "fixture-value" {
 					t.Errorf("unpublished normalized tail suppressed later output: %q", got)
+				}
+			})
+		}
+	}
+}
+
+func TestExecutionEventSummaryRedactsCodeQueryWithoutShorteningIt(t *testing.T) {
+	t.Parallel()
+	marker := events.ExecutionEventRedactedValue
+	for _, code := range []string{"?discard=1", "notice ?discard=1", "notice#section"} {
+		for _, kind := range []string{"diagnostic", "failed", "outcome-unknown"} {
+			t.Run(code+"/"+kind, func(t *testing.T) {
+				journal, state := newModelHistoryJournal(t, "")
+				for _, wantNew := range []bool{true, false} {
+					appendSummaryCopySource(t, state, 1, kind, code, "fixture message", wantNew)
+				}
+				rows := markerWhitespaceRows(t, journal, 1)
+				first := NewExecutionEventResponse(rows[0])
+				if first.Summary != marker+": "+marker {
+					t.Errorf("summary = %q, want code and message redacted together", first.Summary)
+				}
+				var content struct{ Code string }
+				if err := json.Unmarshal(first.Content, &content); err != nil {
+					t.Fatal(err)
+				}
+				if content.Code != marker {
+					t.Errorf("public code = %q, want %q", content.Code, marker)
 				}
 			})
 		}

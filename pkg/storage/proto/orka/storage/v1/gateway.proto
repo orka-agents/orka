@@ -1,0 +1,719 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/common.proto";
+import "orka/storage/v1/control.proto";
+import "orka/storage/v1/options.proto";
+import "orka/storage/v1/sessions.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// Gateway serves the durable gateway records: ingress events, their claims
+// and Session projections, outbound deliveries, their claims and message
+// budgets, retention maintenance, Task cleanup receipts and Session cleanup
+// candidates. A claim returns at most one record, so its response is unary.
+// ListGatewayEvents and ListGatewayDeliveries return lists the contract does
+// not bound by length or size, and ListGatewayEventsForTasks,
+// ListGatewayTaskCleanupReceipts and ListGatewaySessionCleanupCandidates
+// lists of at most 500, 100 and 100 records it does not bound by size, so all
+// five stream them.
+service Gateway {
+  option (go_interface) = "GatewayEventStore";
+  option (go_interface) = "GatewayDeliveryStore";
+  option (go_interface) = "GatewayTaskCleanupReceiptStore";
+  option (go_interface) = "GatewayTaskCleanupReceiptMaintenanceStore";
+  option (go_interface) = "GatewaySessionCleanupCandidateStore";
+
+  rpc AdmitGatewayEvent(AdmitGatewayEventRequest) returns (AdmitGatewayEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayEvent(GetGatewayEventRequest) returns (GetGatewayEventResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayEventDuplicate(GetGatewayEventDuplicateRequest) returns (GetGatewayEventDuplicateResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayEventForTask(GetGatewayEventForTaskRequest) returns (GetGatewayEventForTaskResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ListGatewayEventsForTasks(ListGatewayEventsForTasksRequest) returns (stream ListGatewayEventsForTasksResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 13;
+  }
+  rpc HasGatewayTaskTombstone(HasGatewayTaskTombstoneRequest) returns (HasGatewayTaskTombstoneResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ListGatewayEvents(ListGatewayEventsRequest) returns (stream ListGatewayEventsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ClaimNextGatewayEvent(ClaimNextGatewayEventRequest) returns (ClaimNextGatewayEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc RenewGatewayEventClaim(RenewGatewayEventClaimRequest) returns (RenewGatewayEventClaimResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc FreezeGatewayEventTaskRuntimeAllowedTools(FreezeGatewayEventTaskRuntimeAllowedToolsRequest) returns (FreezeGatewayEventTaskRuntimeAllowedToolsResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc MarkGatewayEventTaskCreated(MarkGatewayEventTaskCreatedRequest) returns (MarkGatewayEventTaskCreatedResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc RetryGatewayEvent(RetryGatewayEventRequest) returns (RetryGatewayEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc DeferGatewayEventProjection(DeferGatewayEventProjectionRequest) returns (DeferGatewayEventProjectionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc ExpireGatewayEvent(ExpireGatewayEventRequest) returns (ExpireGatewayEventResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc ExpireGatewayEventWithDelivery(ExpireGatewayEventWithDeliveryRequest) returns (ExpireGatewayEventWithDeliveryResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc MarkExpiredGatewayEventDeadLettered(MarkExpiredGatewayEventDeadLetteredRequest) returns (MarkExpiredGatewayEventDeadLetteredResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc ProjectGatewayTerminal(ProjectGatewayTerminalRequest) returns (ProjectGatewayTerminalResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayQueueStats(GetGatewayQueueStatsRequest) returns (GetGatewayQueueStatsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayMessageBudget(GetGatewayMessageBudgetRequest) returns (GetGatewayMessageBudgetResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc EnqueueGatewayMessage(EnqueueGatewayMessageRequest) returns (EnqueueGatewayMessageResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc CreateGatewayDelivery(CreateGatewayDeliveryRequest) returns (CreateGatewayDeliveryResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayDelivery(GetGatewayDeliveryRequest) returns (GetGatewayDeliveryResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ListGatewayDeliveries(ListGatewayDeliveriesRequest) returns (stream ListGatewayDeliveriesResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ClaimNextGatewayDelivery(ClaimNextGatewayDeliveryRequest) returns (ClaimNextGatewayDeliveryResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc MarkGatewayDeliveryDelivered(MarkGatewayDeliveryDeliveredRequest) returns (MarkGatewayDeliveryDeliveredResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc ScheduleGatewayDeliveryRetry(ScheduleGatewayDeliveryRetryRequest) returns (ScheduleGatewayDeliveryRetryResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc MarkGatewayDeliveryTerminal(MarkGatewayDeliveryTerminalRequest) returns (MarkGatewayDeliveryTerminalResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc RetryGatewayDelivery(RetryGatewayDeliveryRequest) returns (RetryGatewayDeliveryResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc MaintainGatewayRecords(MaintainGatewayRecordsRequest) returns (MaintainGatewayRecordsResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc GetGatewayTaskCleanupReceipt(GetGatewayTaskCleanupReceiptRequest) returns (GetGatewayTaskCleanupReceiptResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc ListGatewayTaskCleanupReceipts(ListGatewayTaskCleanupReceiptsRequest) returns (stream ListGatewayTaskCleanupReceiptsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+  rpc DeleteGatewayTaskCleanupReceipt(DeleteGatewayTaskCleanupReceiptRequest) returns (DeleteGatewayTaskCleanupReceiptResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 12;
+  }
+  rpc ListGatewaySessionCleanupCandidates(ListGatewaySessionCleanupCandidatesRequest) returns (stream ListGatewaySessionCleanupCandidatesResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 12;
+  }
+}
+
+message GatewayEvent {
+  string id = 1;
+  string namespace = 2;
+  string namespace_uid = 3;
+  string gateway_uid = 4;
+  int64 gateway_generation = 5;
+  string gateway_name = 6;
+  string binding_name = 7;
+  string binding_uid = 8;
+  int64 binding_generation = 9;
+  string agent_name = 10;
+  string agent_uid = 11;
+  string external_event_id = 12;
+  string protocol_version = 13;
+  string event_type = 14;
+  string state = 15;
+  string state_message = 16;
+  string account_id = 17;
+  string context_id = 18;
+  string thread_id = 19;
+  string sender_id = 20;
+  string sender_display_name = 21;
+  string text = 22;
+  string reply_target = 23;
+  map<string, string> metadata = 24;
+  string session_name = 25;
+  string task_name = 26;
+  string task_uid = 27;
+  repeated string task_allowed_tools = 28;
+  bool task_policy_frozen = 29;
+  string delivery_id = 30;
+  string provider_message_id = 31;
+  string trace_parent = 32;
+  string trace_state = 33;
+  int64 transcript_order = 34;
+  int64 attempt_count = 35;
+  string claim_owner = 36;
+  NullableTime claim_until = 37;
+  google.protobuf.Timestamp next_attempt_at = 38;
+  NullableTime occurred_at = 39;
+  google.protobuf.Timestamp received_at = 40;
+  google.protobuf.Timestamp expires_at = 41;
+  google.protobuf.Timestamp created_at = 42;
+  google.protobuf.Timestamp updated_at = 43;
+  NullableTime completed_at = 44;
+}
+
+message GatewayEventAdmission {
+  GatewayEvent event = 1;
+  bool append_user_message = 2;
+  int64 pending_limit = 3;
+  int64 gateway_record_limit = 4;
+  int64 rejected_record_limit = 5;
+}
+
+message AdmitGatewayEventRequest {
+  GatewayEventAdmission admission = 1;
+}
+
+message AdmitGatewayEventResponse {
+  GatewayEvent event = 1;
+  bool created = 2;
+}
+
+message GetGatewayEventRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetGatewayEventResponse {
+  GatewayEvent event = 1;
+}
+
+message GetGatewayEventDuplicateRequest {
+  GatewayEvent candidate = 1;
+  google.protobuf.Timestamp now = 2;
+}
+
+message GetGatewayEventDuplicateResponse {
+  GatewayEvent event = 1;
+}
+
+message GetGatewayEventForTaskRequest {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message GetGatewayEventForTaskResponse {
+  GatewayEvent event = 1;
+}
+
+// GatewayTaskKey names a Task by namespace, name and UID.
+message GatewayTaskKey {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message ListGatewayEventsForTasksRequest {
+  repeated GatewayTaskKey keys = 1;
+}
+
+message ListGatewayEventsForTasksResponse {
+  repeated GatewayEvent events = 1 [(list) = true];
+}
+
+message HasGatewayTaskTombstoneRequest {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message HasGatewayTaskTombstoneResponse {
+  bool tombstoned = 1;
+}
+
+message GatewayEventFilter {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string gateway_uid = 3;
+  repeated string gateway_uids = 4 [(go_name) = "GatewayUIDs"];
+  string id = 5;
+  string gateway_name = 6;
+  string binding_name = 7;
+  string session_name = 8;
+  string task_name = 9;
+  repeated string states = 10;
+  NullableTime due_before = 11;
+  NullableTime expires_before = 12;
+  bool order_by_next_attempt = 13;
+  bool order_by_expiry = 14;
+  bool session_head_only = 15;
+  bool missing_delivery = 16;
+  NullableTime before_created_at = 17;
+  string before_id = 18;
+  int64 limit = 19;
+}
+
+message ListGatewayEventsRequest {
+  GatewayEventFilter filter = 1;
+}
+
+message ListGatewayEventsResponse {
+  repeated GatewayEvent events = 1 [(list) = true];
+}
+
+message ClaimNextGatewayEventRequest {
+  string namespace = 1;
+  string owner = 2;
+  google.protobuf.Timestamp now = 3;
+  google.protobuf.Duration lease = 4;
+}
+
+message ClaimNextGatewayEventResponse {
+  GatewayEvent event = 1;
+}
+
+message RenewGatewayEventClaimRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  google.protobuf.Timestamp now = 4;
+  google.protobuf.Duration lease = 5;
+}
+
+message RenewGatewayEventClaimResponse {
+  GatewayEvent event = 1;
+}
+
+message FreezeGatewayEventTaskRuntimeAllowedToolsRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  repeated string allowed_tools = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message FreezeGatewayEventTaskRuntimeAllowedToolsResponse {
+  GatewayEvent event = 1;
+}
+
+message MarkGatewayEventTaskCreatedRequest {
+  string namespace = 1;
+  string id = 2;
+  string task_name = 3;
+  string task_uid = 4;
+  string owner = 5;
+  google.protobuf.Timestamp now = 6;
+}
+
+message MarkGatewayEventTaskCreatedResponse {}
+
+message RetryGatewayEventRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  string reason = 4;
+  google.protobuf.Timestamp next_attempt_at = 5;
+}
+
+message RetryGatewayEventResponse {}
+
+message DeferGatewayEventProjectionRequest {
+  string namespace = 1;
+  string id = 2;
+  google.protobuf.Timestamp next_attempt_at = 3;
+}
+
+message DeferGatewayEventProjectionResponse {}
+
+message ExpireGatewayEventRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  string reason = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message ExpireGatewayEventResponse {}
+
+message GatewayDelivery {
+  string id = 1;
+  string idempotency_id = 2;
+  string namespace = 3;
+  string namespace_uid = 4;
+  string gateway_uid = 5;
+  int64 gateway_generation = 6;
+  string gateway_name = 7;
+  string binding_name = 8;
+  string event_id = 9;
+  string task_name = 10;
+  string session_name = 11;
+  string kind = 12;
+  string state = 13;
+  string account_id = 14;
+  string context_id = 15;
+  string thread_id = 16;
+  string reply_target = 17;
+  string text = 18;
+  map<string, string> metadata = 19;
+  int64 attempt_count = 20;
+  int64 max_attempts = 21;
+  int64 manual_retry_count = 22;
+  google.protobuf.Timestamp next_attempt_at = 23;
+  google.protobuf.Timestamp expires_at = 24;
+  string provider_message_id = 25;
+  string trace_parent = 26;
+  string trace_state = 27;
+  string last_error = 28;
+  string claim_owner = 29;
+  NullableTime claim_until = 30;
+  google.protobuf.Timestamp created_at = 31;
+  google.protobuf.Timestamp updated_at = 32;
+  NullableTime delivered_at = 33;
+}
+
+message GatewayExpiryProjection {
+  string event_id = 1;
+  string owner = 2;
+  string reason = 3;
+  GatewayDelivery delivery = 4;
+  google.protobuf.Timestamp completed_at = 5;
+}
+
+message ExpireGatewayEventWithDeliveryRequest {
+  GatewayExpiryProjection projection = 1;
+}
+
+message ExpireGatewayEventWithDeliveryResponse {
+  GatewayDelivery delivery = 1;
+  bool created = 2;
+}
+
+message MarkExpiredGatewayEventDeadLetteredRequest {
+  string namespace = 1;
+  string id = 2;
+  string reason = 3;
+  google.protobuf.Timestamp now = 4;
+}
+
+message MarkExpiredGatewayEventDeadLetteredResponse {}
+
+message GatewayTerminalProjection {
+  string event_id = 1;
+  SessionMessage message = 2;
+  GatewayDelivery delivery = 3;
+  google.protobuf.Timestamp completed_at = 4;
+}
+
+message ProjectGatewayTerminalRequest {
+  GatewayTerminalProjection projection = 1;
+}
+
+message ProjectGatewayTerminalResponse {
+  GatewayDelivery delivery = 1;
+  bool created = 2;
+}
+
+message GetGatewayQueueStatsRequest {
+  string namespace = 1;
+}
+
+message GatewayQueueStats {
+  int64 pending_events = 1;
+  NullableTime oldest_event_received = 2;
+  int64 pending_deliveries = 3;
+  NullableTime oldest_delivery_due = 4;
+}
+
+message GetGatewayQueueStatsResponse {
+  GatewayQueueStats stats = 1;
+}
+
+message GatewayMessageBudgetQuery {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string event_id = 3;
+  string task_name = 4;
+  string task_uid = 5;
+  string request_id = 6;
+}
+
+message GatewayMessageBudget {
+  int64 accepted = 1;
+  bool request_exists = 2;
+}
+
+message GetGatewayMessageBudgetRequest {
+  GatewayMessageBudgetQuery query = 1;
+}
+
+message GetGatewayMessageBudgetResponse {
+  GatewayMessageBudget budget = 1;
+}
+
+message GatewayMessageEnqueue {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string event_id = 3;
+  string task_name = 4;
+  string task_uid = 5;
+  string request_id = 6;
+  string text = 7;
+  bool replay_only = 8;
+  int64 max_messages = 9;
+  int64 max_attempts = 10;
+  google.protobuf.Timestamp now = 11;
+  google.protobuf.Timestamp expires_at = 12;
+}
+
+message EnqueueGatewayMessageRequest {
+  GatewayMessageEnqueue request = 1;
+}
+
+message EnqueueGatewayMessageResponse {
+  GatewayDelivery delivery = 1;
+  bool created = 2;
+}
+
+message CreateGatewayDeliveryRequest {
+  GatewayDelivery delivery = 1;
+}
+
+message CreateGatewayDeliveryResponse {
+  GatewayDelivery stored = 1;
+  bool created = 2;
+  // delivery carries back the defaults the provider wrote into the request's
+  // delivery, as it does in process.
+  GatewayDelivery delivery = 3 [(write_back) = true];
+}
+
+message GetGatewayDeliveryRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetGatewayDeliveryResponse {
+  GatewayDelivery delivery = 1;
+}
+
+message GatewayDeliveryFilter {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string gateway_uid = 3;
+  repeated string gateway_uids = 4 [(go_name) = "GatewayUIDs"];
+  string id = 5;
+  string gateway_name = 6;
+  string binding_name = 7;
+  string event_id = 8;
+  string session_name = 9;
+  string task_name = 10;
+  repeated string states = 11;
+  NullableTime before_created_at = 12;
+  string before_id = 13;
+  int64 limit = 14;
+}
+
+message ListGatewayDeliveriesRequest {
+  GatewayDeliveryFilter filter = 1;
+}
+
+message ListGatewayDeliveriesResponse {
+  repeated GatewayDelivery deliveries = 1 [(list) = true];
+}
+
+message ClaimNextGatewayDeliveryRequest {
+  string namespace = 1;
+  string owner = 2;
+  google.protobuf.Timestamp now = 3;
+  google.protobuf.Duration lease = 4;
+}
+
+message ClaimNextGatewayDeliveryResponse {
+  GatewayDelivery delivery = 1;
+}
+
+message MarkGatewayDeliveryDeliveredRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  string provider_message_id = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message MarkGatewayDeliveryDeliveredResponse {}
+
+message ScheduleGatewayDeliveryRetryRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  string reason = 4;
+  google.protobuf.Timestamp next_attempt_at = 5;
+}
+
+message ScheduleGatewayDeliveryRetryResponse {}
+
+message MarkGatewayDeliveryTerminalRequest {
+  string namespace = 1;
+  string id = 2;
+  string owner = 3;
+  string state = 4;
+  string reason = 5;
+  google.protobuf.Timestamp now = 6;
+}
+
+message MarkGatewayDeliveryTerminalResponse {}
+
+message RetryGatewayDeliveryRequest {
+  string namespace = 1;
+  string id = 2;
+  google.protobuf.Timestamp now = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message RetryGatewayDeliveryResponse {
+  GatewayDelivery delivery = 1;
+}
+
+message MaintainGatewayRecordsRequest {
+  string namespace = 1;
+  google.protobuf.Timestamp now = 2;
+  google.protobuf.Timestamp terminal_cutoff = 3;
+}
+
+message GatewayMaintenanceResult {
+  int64 expired_events = 1;
+  int64 expired_deliveries = 2;
+  int64 deleted_events = 3;
+  int64 deleted_deliveries = 4;
+  int64 upserted_tombstones = 5;
+  int64 deleted_tombstones = 6;
+  int64 deleted_session_messages = 7;
+  int64 deleted_sessions = 8;
+}
+
+message MaintainGatewayRecordsResponse {
+  GatewayMaintenanceResult result = 1;
+}
+
+message GatewayTaskCleanupReceipt {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string gateway_name = 3;
+  string gateway_uid = 4;
+  string binding_name = 5;
+  string binding_uid = 6;
+  string event_id = 7;
+  string task_name = 8;
+  string task_uid = 9;
+  string session_name = 10;
+  google.protobuf.Timestamp compacted_at = 11;
+}
+
+message GetGatewayTaskCleanupReceiptRequest {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message GetGatewayTaskCleanupReceiptResponse {
+  GatewayTaskCleanupReceipt receipt = 1;
+}
+
+message GatewayTaskCleanupReceiptFilter {
+  string namespace = 1;
+  string after_namespace = 2;
+  string after_task_uid = 3;
+  int64 limit = 4;
+}
+
+message ListGatewayTaskCleanupReceiptsRequest {
+  GatewayTaskCleanupReceiptFilter filter = 1;
+}
+
+message ListGatewayTaskCleanupReceiptsResponse {
+  repeated GatewayTaskCleanupReceipt receipts = 1 [(list) = true];
+}
+
+message DeleteGatewayTaskCleanupReceiptRequest {
+  string namespace = 1;
+  string task_name = 2;
+  string task_uid = 3;
+}
+
+message DeleteGatewayTaskCleanupReceiptResponse {}
+
+message GatewaySessionCleanupCandidate {
+  string namespace = 1;
+  string session_name = 2;
+  string session_uid = 3;
+  GatewaySessionCleanupProof proof = 4;
+}
+
+message GatewaySessionCleanupFilter {
+  string namespace = 1;
+  google.protobuf.Timestamp terminal_cutoff = 2;
+  string after_namespace = 3;
+  string after_session_name = 4;
+  int64 limit = 5;
+}
+
+message ListGatewaySessionCleanupCandidatesRequest {
+  GatewaySessionCleanupFilter filter = 1;
+}
+
+message GatewaySessionCleanupPage {
+  repeated GatewaySessionCleanupCandidate candidates = 1 [(list) = true];
+  string next_namespace = 2;
+  string next_session_name = 3;
+  bool complete = 4;
+}
+
+message ListGatewaySessionCleanupCandidatesResponse {
+  GatewaySessionCleanupPage page = 1;
+}

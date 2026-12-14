@@ -77,12 +77,12 @@ type ahpTurn struct {
 	thoughtPart     string
 	streamedText    bool
 	shownPart       string
-	partText        string
+	partText        strings.Builder
 	partOver        bool
 	journalMissed   atomic.Bool
 	lagged          bool
-	lastText        string
-	reply           string
+	lastText        []byte
+	reply           []byte
 	failure         string
 	planCall        string
 	heldTools       map[string]harnessv2.ToolCallUpdate
@@ -276,7 +276,7 @@ func (b *ahpBackend) startTurn(ctx context.Context, principal ahphost.Principal,
 	if note != "" {
 		turn.mu.Lock()
 		turn.text(note)
-		turn.textPart, turn.lastText, turn.reply, turn.streamedText = "", "", "", false
+		turn.textPart, turn.lastText, turn.reply, turn.streamedText = "", nil, nil, false
 		turn.mu.Unlock()
 	}
 	go turn.run(sub)
@@ -599,19 +599,23 @@ func (t *ahpTurn) text(content string) {
 	t.thoughtPart = ""
 	if t.textPart == "" {
 		t.textPart = ahpRandomHex(8)
-		t.lastText, t.partText, t.partOver = "", "", false
+		t.lastText, t.partOver = t.lastText[:0], false
+		t.partText.Reset()
 		t.chat(ahptypes.StateAction{Value: &ahptypes.ChatResponsePartAction{
 			Type: ahptypes.ActionTypeChatResponsePart, TurnId: t.id,
 			Part: ahptypes.ResponsePart{Value: &ahptypes.MarkdownResponsePart{Kind: ahptypes.ResponsePartKindMarkdown, Id: t.textPart}},
 		}})
 	}
-	t.lastText = ahpTail(t.lastText+content, ahpFailureTextMax)
-	if !t.partOver && len(t.partText)+len(content) <= ahpPartCompareMax {
-		t.partText += content
-	} else {
-		t.partText, t.partOver = "", true
+	t.lastText = ahpAppendTail(t.lastText, content, ahpFailureTextMax)
+	if !t.partOver {
+		if t.partText.Len()+len(content) <= ahpPartCompareMax {
+			t.partText.WriteString(content)
+		} else {
+			t.partText.Reset()
+			t.partOver = true
+		}
 	}
-	t.reply = ahpTail(t.reply+content, ahpExchangeMax)
+	t.reply = ahpAppendTail(t.reply, content, ahpExchangeMax)
 	t.streamedText = true
 	t.chat(ahptypes.StateAction{Value: &ahptypes.ChatDeltaAction{Type: ahptypes.ActionTypeChatDelta, TurnId: t.id, PartId: t.textPart, Content: content}})
 }
@@ -868,7 +872,14 @@ func ahpHasText(content []harnessv2.ContentBlock) bool {
 	return false
 }
 
-func ahpTail(text string, limit int) string {
+func ahpAppendTail(tail []byte, content string, limit int) []byte {
+	if len(content) > limit {
+		return append(tail[:0], ahpTail(content, limit)...)
+	}
+	return ahpTail(append(tail, content...), limit)
+}
+
+func ahpTail[T string | []byte](text T, limit int) T {
 	if len(text) <= limit {
 		return text
 	}
@@ -1160,13 +1171,13 @@ func (t *ahpTurn) showStoredAnswer(task *corev1alpha1.Task) {
 		answer := executionevents.RedactExecutionEventText(string(data))
 		newest, known := t.shownPart, !missed
 		if t.streamedText {
-			newest, known = t.partText, !t.partOver && !missed
+			newest, known = t.partText.String(), !t.partOver && !missed
 		}
 		if whole := strings.TrimSpace(answer); whole != "" && known && strings.TrimSpace(newest) == whole {
-			t.reply = ahpTail(whole, ahpExchangeMax)
+			t.reply = ahpAppendTail(t.reply[:0], whole, ahpExchangeMax)
 		} else {
 			if t.lagged || missed {
-				t.textPart, t.reply = "", ""
+				t.textPart, t.reply = "", nil
 			}
 			t.text(answer)
 		}
@@ -1189,7 +1200,7 @@ func (t *ahpTurn) settle(task *corev1alpha1.Task) {
 	duration := t.b.now().Sub(t.startedAt).Milliseconds()
 	published := task.Status.Phase == corev1alpha1.TaskPhaseSucceeded && ahpDeliveryNote(task) != ""
 	t.published = published
-	reply := strings.TrimSpace(t.reply)
+	reply := strings.TrimSpace(string(t.reply))
 	logSessionUpdate(t.b.updateSession(t.ctx, t.principal.UserKey, t.session.Session, func(s *ahpSession) {
 		if n := len(s.History); n > 0 && s.History[n-1].Reply == "" {
 			s.History[n-1].Reply = reply
@@ -1286,7 +1297,7 @@ func (t *ahpTurn) failureMessage(message string) string {
 	}
 	detail := t.failure
 	if detail == "" && message == ahpGenericPromptFailure {
-		detail = strings.TrimSpace(t.lastText)
+		detail = strings.TrimSpace(string(t.lastText))
 	}
 	if detail == "" || strings.Contains(message, detail) {
 		return message

@@ -98,6 +98,26 @@ own, through the API or CLI.
    commit status `orka/<namespace>/<monitor-name>/ready`. Require it in branch protection,
    alongside your CI and approving-review rules.
 
+## Rotate the GitHub webhook secret
+
+Helm mounts the Secret selected by `github.webhook.secretName` and `github.webhook.secretKey`.
+Migrating from environment-variable injection takes one rollout. After that, each running
+replica reloads the mounted key within 10 seconds of the file updating. Kubernetes Secret
+projection adds its own delay before that interval starts.
+
+Update the Kubernetes Secret first. Confirm each controller replica logged
+`GitHub webhook secret rotated` for this update, then switch the sender to the new key
+before the earliest replica's two-minute overlap expires. During that overlap the replica
+accepts both the current and immediately previous key. Another rotation replaces the previous
+key immediately; avoid rotating again until the sender has switched.
+
+If the file is missing, unreadable, or blank, the controller keeps the last valid key without
+extending the overlap. The `orka_github_webhook_secret_reload_failed` metric is `1` until a
+valid read succeeds, and the controller logs transitions into and out of this degraded state.
+If no key has been loaded, the endpoint returns `503`. Non-Helm installations can set
+`ORKA_GITHUB_WEBHOOK_SECRET_FILE` to use the same reload behavior. A configured file never
+falls back to `ORKA_GITHUB_WEBHOOK_SECRET`; existing env-only installations continue to work.
+
 ## Start from a GitHub label
 
 When a labeled issue arrives at `/webhooks/github`, the controller verifies
@@ -297,6 +317,12 @@ orka monitor pr fix orka-main 456 --target-sha '<head-sha>'
 orka monitor pr ready readiness orka-main 456
 orka monitor work-actions list orka-main --kind issue --number 123
 ```
+
+Orka keeps one status comment per issue. If writing it fails, or the controller stops before
+recording the result, later reconciles retry it with a growing backoff for up to 24 hours. A
+retry first looks on the issue for a status comment Orka already wrote, so it updates that
+comment instead of posting a second one. A mutation record that a later write of the same
+comment replaced, or that can no longer be retried, is marked `superseded`.
 
 Start debugging with the workflow timeline:
 

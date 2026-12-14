@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -605,8 +606,8 @@ func (r *Registry) ToLLMTools(names []string) []llm.Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	tools := make([]llm.Tool, 0)
-	for _, name := range names {
+	tools := make([]llm.Tool, 0, len(names))
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
 		if tool, ok := r.tools[name]; ok {
 			tools = append(tools, llm.Tool{
 				Name:        tool.Name(),

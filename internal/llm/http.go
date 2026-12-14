@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const providerResponseHeaderTimeout = 10 * time.Minute
+
 func SharedHTTPClient() *http.Client {
 	return sharedHTTPClient()
 }
@@ -23,7 +25,7 @@ var sharedHTTPClient = sync.OnceValue(func() *http.Client {
 	transport := http.DefaultTransport
 	if standard, ok := transport.(*http.Transport); ok {
 		clone := standard.Clone()
-		clone.ResponseHeaderTimeout = 10 * time.Minute
+		clone.ResponseHeaderTimeout = providerResponseHeaderTimeout
 		transport = clone
 	}
 	return &http.Client{Transport: transport}

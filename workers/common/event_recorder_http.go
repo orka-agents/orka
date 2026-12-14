@@ -81,7 +81,7 @@ func NewHTTPEventRecorder(cfg HTTPEventRecorderConfig) EventRecorder {
 	}
 	client := cfg.Client
 	if client == nil {
-		client = &http.Client{}
+		client = &http.Client{Transport: controllerHTTPTransport()}
 	}
 	now := cfg.Now
 	if now == nil {

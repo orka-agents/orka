@@ -409,7 +409,13 @@ create `code_exec` Jobs: each runs as its own per-run
 ServiceAccount with no token mounted, carries only `code_exec` labels, uses
 only emptyDir and Secret volumes, gets no host namespaces, privilege or
 capabilities, and runs under a `RuntimeDefault` or `Localhost` seccomp
-profile. Keep that policy installed (Helm `workers.ai.identityProtection`
+profile. Model-chosen code never runs inside the AI worker Pod itself: the
+controller sets every `code_exec` setting in AI worker Jobs, so neither Task env
+nor the Agent's Secret can switch it to the `in-process` backend. The AI worker
+runs `code_exec` only with the `kubernetes` backend, and elsewhere a request
+for `in-process` runs with the `kubernetes` backend when a ServiceAccount token
+is at the standard path, at `ORKA_SA_TOKEN_PATH`, or in `ORKA_SA_TOKEN` (see
+[`code_exec` settings](../reference/configuration.md#code-exec)). Keep that policy installed (Helm `workers.ai.identityProtection`
 defaults to `true`; turning it off reopens the path to the controller's
 identity under the default worker profile), and:
 
