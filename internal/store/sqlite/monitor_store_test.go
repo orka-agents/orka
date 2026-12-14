@@ -750,6 +750,17 @@ func TestMonitorWorkflowStoresActionsJobsAndMutations(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].PRNumber != 456 || jobs[0].PatchArtifactID != "patch.json" {
 		t.Fatalf("jobs = %#v, want updated implementation job", jobs)
 	}
+	other := &store.ImplementationJob{ID: "impl-2", MonitorNamespace: "demo", MonitorName: "orka", Repo: "orka-agents/orka", IssueNumber: 124, PlanID: "act-plan", SnapshotDigest: "sha256:issue", Phase: "implementing", Attempt: 1, Branch: "orka/issue-124", TaskName: "task-2"}
+	if err := s.CreateImplementationJob(ctx, other); err != nil {
+		t.Fatalf("CreateImplementationJob() error = %v", err)
+	}
+	filtered, _, err := s.ListImplementationJobs(ctx, store.ImplementationJobFilter{Namespace: "demo", MonitorName: "orka", Phases: []string{"pr_opened", "blocked"}, Limit: 1})
+	if err != nil {
+		t.Fatalf("ListImplementationJobs() error = %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].ID != "impl-1" {
+		t.Fatalf("filtered jobs = %#v, want only the pr_opened job on the first page", filtered)
+	}
 
 	mutation := &store.GitHubMutationRecord{ID: "mut-1", MonitorNamespace: "demo", MonitorName: "orka", Operation: "create_pr", TargetKind: "issue", TargetNumber: 123, Status: "started"}
 	if err := s.CreateGitHubMutationRecord(ctx, mutation); err != nil {

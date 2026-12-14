@@ -64,6 +64,28 @@ const (
 	issuePublicationCleanupSkipped
 )
 
+type issuePublicationActivity struct {
+	loaded       bool
+	activeRefs   map[string]struct{}
+	liveSessions map[string]struct{}
+	liveUIDs     map[string]struct{}
+}
+
+func issuePublicationActivityKey(repositoryID, ref string) string {
+	return strings.ToLower(repositoryID) + "\x00" + ref
+}
+
+func (a *issuePublicationActivity) busy(repositoryID, ref, sessionName, uid string) bool {
+	if _, ok := a.activeRefs[issuePublicationActivityKey(repositoryID, ref)]; ok {
+		return true
+	}
+	if _, ok := a.liveSessions[sessionName]; ok {
+		return true
+	}
+	_, ok := a.liveUIDs[uid]
+	return ok
+}
+
 type issuePublicationCleanupProgress struct {
 	mu       sync.Mutex
 	monitors map[types.UID]*issuePublicationCleanupCursor
@@ -190,7 +212,8 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.
 		progress.generation = monitor.Generation
 		progress.skipped = map[string]struct{}{}
 	}
-	first, err := r.sweepIssuePublicationSessionPage(ctx, monitor, progress, repo, repositoryID, "")
+	activity := &issuePublicationActivity{}
+	first, err := r.sweepIssuePublicationSessionPage(ctx, monitor, progress, activity, repo, repositoryID, "")
 	if err != nil {
 		return err
 	}
@@ -198,7 +221,7 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.
 		progress.cursor = first
 		return nil
 	}
-	next, err := r.sweepIssuePublicationSessionPage(ctx, monitor, progress, repo, repositoryID, progress.cursor)
+	next, err := r.sweepIssuePublicationSessionPage(ctx, monitor, progress, activity, repo, repositoryID, progress.cursor)
 	if err != nil {
 		progress.cursor = ""
 		return err
@@ -207,7 +230,7 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessions(ctx context.
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, progress *issuePublicationCleanupCursor, repo, repositoryID, cursor string) (string, error) {
+func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, progress *issuePublicationCleanupCursor, activity *issuePublicationActivity, repo, repositoryID, cursor string) (string, error) {
 	jobs, next, err := r.Store.ListImplementationJobs(ctx, store.ImplementationJobFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, Phases: []string{repositoryMonitorIssuePhasePROpened, repositoryMonitorIssuePhaseBlocked},
 		Limit: repositoryMonitorIssuePublicationCleanupPageSize, Cursor: cursor,
@@ -216,7 +239,7 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx conte
 		return "", err
 	}
 	for _, job := range jobs {
-		if job.Phase != repositoryMonitorIssuePhasePROpened && (job.Phase != repositoryMonitorIssuePhaseBlocked || job.CompletedAt == nil) {
+		if job.Phase != repositoryMonitorIssuePhasePROpened && job.Phase != repositoryMonitorIssuePhaseBlocked {
 			continue
 		}
 		if _, ok := progress.completed[job.ID]; ok {
@@ -229,7 +252,7 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx conte
 			progress.skipped[job.ID] = struct{}{}
 			continue
 		}
-		outcome, err := r.cleanupIssuePublicationSession(ctx, monitor, job, repositoryID)
+		outcome, err := r.cleanupIssuePublicationSession(ctx, monitor, activity, job, repositoryID)
 		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrNotReady) {
 			log.FromContext(ctx).Error(err, "failed to clean up issue publication Session", "job", job.ID)
 		}
@@ -244,7 +267,7 @@ func (r *RepositoryMonitorReconciler) sweepIssuePublicationSessionPage(ctx conte
 	return next, nil
 }
 
-func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, repositoryID string) (issuePublicationCleanupOutcome, error) {
+func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, activity *issuePublicationActivity, job store.ImplementationJob, repositoryID string) (issuePublicationCleanupOutcome, error) {
 	ref, err := canonicalWorkspaceBranchRef(job.Branch)
 	if err != nil {
 		return issuePublicationCleanupSkipped, nil
@@ -276,19 +299,20 @@ func (r *RepositoryMonitorReconciler) cleanupIssuePublicationSession(ctx context
 	if uid == "" {
 		uid, err = r.issuePublicationClaimSessionUID(ctx, task, repositoryID, ref)
 		if errors.Is(err, store.ErrNotFound) {
-			uid := issuePublicationTaskSessionUID(task)
-			if uid != "" && r.verifyIssuePublicationSessionCleanup(ctx, monitor.Namespace, sessionName, uid) == nil {
-				return issuePublicationCleanupCompleted, nil
+			uid, err = issuePublicationTaskSessionUID(task), nil
+			if uid == "" {
+				return issuePublicationCleanupSkipped, nil
 			}
-			return issuePublicationCleanupPending, nil
 		}
 		if err != nil || uid == "" {
 			return issuePublicationCleanupPending, err
 		}
 	}
-	busy, err := r.issuePublicationSessionBusy(ctx, monitor, job, sessionName, uid, ref)
-	if err != nil || busy {
+	if err := r.loadIssuePublicationActivity(ctx, monitor, activity); err != nil {
 		return issuePublicationCleanupPending, err
+	}
+	if activity.busy(repositoryID, ref, sessionName, uid) {
+		return issuePublicationCleanupPending, nil
 	}
 	return r.cleanupBoundIssuePublicationSession(ctx, monitor.Namespace, sessionName, uid)
 }
@@ -403,19 +427,32 @@ func (r *RepositoryMonitorReconciler) issuePublicationClaimSessionUID(ctx contex
 	return claim.OwnerUID, nil
 }
 
-func (r *RepositoryMonitorReconciler) issuePublicationSessionBusy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job store.ImplementationJob, sessionName, uid, ref string) (bool, error) {
-	filter := store.ImplementationJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: repositoryMonitorIssuePublicationCleanupPageSize}
+func (r *RepositoryMonitorReconciler) loadIssuePublicationActivity(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, activity *issuePublicationActivity) error {
+	if activity.loaded {
+		return nil
+	}
+	refs := map[string]struct{}{}
+	filter := store.ImplementationJobFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, Limit: repositoryMonitorIssuePublicationCleanupPageSize,
+		Phases: []string{
+			repositoryMonitorIssuePhaseImplementationQueued,
+			repositoryMonitorIssuePhaseImplementing,
+			repositoryMonitorIssuePhasePatchReady,
+			repositoryMonitorIssuePhaseMutationQueued,
+			repositoryMonitorIssuePhaseMutatingToPR,
+		},
+	}
 	for {
 		jobs, next, err := r.Store.ListImplementationJobs(ctx, filter)
 		if err != nil {
-			return false, err
+			return err
 		}
 		for _, candidate := range jobs {
-			if !repositoryMonitorImplementationJobActive(candidate.Phase) || !strings.EqualFold(candidate.Repo, job.Repo) {
+			if !repositoryMonitorImplementationJobActive(candidate.Phase) {
 				continue
 			}
-			if candidateRef, err := canonicalWorkspaceBranchRef(candidate.Branch); err == nil && candidateRef == ref {
-				return true, nil
+			if candidateRef, err := canonicalWorkspaceBranchRef(candidate.Branch); err == nil {
+				refs[issuePublicationActivityKey("github.com/"+candidate.Repo, candidateRef)] = struct{}{}
 			}
 		}
 		if next == "" {
@@ -423,23 +460,40 @@ func (r *RepositoryMonitorReconciler) issuePublicationSessionBusy(ctx context.Co
 		}
 		filter.Cursor = next
 	}
+	sessions, uids := map[string]struct{}{}, map[string]struct{}{}
 	reader := r.issuePublicationReader()
 	for cursor := ""; ; {
 		var tasks corev1alpha1.TaskList
 		if err := reader.List(ctx, &tasks, client.InNamespace(monitor.Namespace), client.Limit(repositoryMonitorIssuePublicationCleanupPageSize), client.Continue(cursor)); err != nil {
-			return false, err
+			return err
 		}
 		for i := range tasks.Items {
 			task := &tasks.Items[i]
-			if !task.Status.Phase.IsTerminal() && (taskSessionName(task) == sessionName || issuePublicationTaskSessionUID(task) == uid) {
-				return true, nil
+			if task.Status.Phase.IsTerminal() {
+				continue
+			}
+			name := taskSessionName(task)
+			if name != "" {
+				sessions[name] = struct{}{}
+			}
+			if workspace := task.Spec.Workspace; name == "" && workspace != nil && strings.TrimSpace(workspace.PushBranch) != "" {
+				target, targetErr := workspacePublicationRepository(workspace)
+				pushRef, refErr := canonicalWorkspaceBranchRef(workspace.PushBranch)
+				if targetErr == nil && refErr == nil {
+					refs[issuePublicationActivityKey(target.ID, pushRef)] = struct{}{}
+				}
+			}
+			if uid := issuePublicationTaskSessionUID(task); uid != "" {
+				uids[uid] = struct{}{}
 			}
 		}
 		cursor = tasks.Continue
 		if cursor == "" {
-			return false, nil
+			break
 		}
 	}
+	activity.activeRefs, activity.liveSessions, activity.liveUIDs, activity.loaded = refs, sessions, uids, true
+	return nil
 }
 
 func issuePublicationTaskOwnedByMonitor(task *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) bool {

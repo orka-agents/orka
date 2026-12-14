@@ -362,7 +362,7 @@ func TestRepositoryMonitorTerminalImplementationSessionHandoff(t *testing.T) {
 }
 
 func TestRepositoryMonitorImplementationSweepKeepsLiveSession(t *testing.T) {
-	for _, blocker := range []string{"in-flight job", "blocked without completion", "newer active attempt", "live Task"} {
+	for _, blocker := range []string{"in-flight job", "own Task running", "newer active attempt", "live Task", "sessionless Task pushing the branch"} {
 		t.Run(blocker, func(t *testing.T) {
 			ctx := t.Context()
 			monitor, task, job, publication := issuePublicationCleanupFixture()
@@ -373,8 +373,14 @@ func TestRepositoryMonitorImplementationSweepKeepsLiveSession(t *testing.T) {
 			switch blocker {
 			case "in-flight job":
 				job.Phase = repositoryMonitorIssuePhaseImplementing
-			case "blocked without completion":
-				job.Phase = repositoryMonitorIssuePhaseBlocked
+			case "own Task running":
+				now := time.Now()
+				job.Phase, job.CompletedAt = repositoryMonitorIssuePhaseBlocked, &now
+				task.Status.Phase = corev1alpha1.TaskPhaseRunning
+			case "sessionless Task pushing the branch":
+				now := time.Now()
+				job.Phase, job.CompletedAt = repositoryMonitorIssuePhaseBlocked, &now
+				live.Spec.SessionRef = nil
 			}
 			newer := job
 			newer.ID, newer.TaskName, newer.Phase = "newer-job", "newer-task", repositoryMonitorIssuePhaseImplementationQueued
@@ -385,7 +391,7 @@ func TestRepositoryMonitorImplementationSweepKeepsLiveSession(t *testing.T) {
 				require.NoError(t, state.CreateImplementationJob(ctx, &newer))
 			}
 			kubeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build()
-			if blocker == "live Task" {
+			if blocker == "live Task" || blocker == "sessionless Task pushing the branch" {
 				require.NoError(t, kubeClient.Create(ctx, live))
 			}
 			controls := &issuePublicationCleanupControls{publication: publication, control: &store.SessionControl{
@@ -404,8 +410,13 @@ func TestRepositoryMonitorImplementationSweepKeepsLiveSession(t *testing.T) {
 			case "newer active attempt":
 				newer.Phase = repositoryMonitorIssuePhaseBlocked
 				require.NoError(t, state.UpdateImplementationJob(ctx, &newer))
-			case "live Task":
+			case "live Task", "sessionless Task pushing the branch":
 				require.NoError(t, kubeClient.Delete(ctx, live))
+			case "own Task running":
+				finished := &corev1alpha1.Task{}
+				require.NoError(t, kubeClient.Get(ctx, client.ObjectKeyFromObject(task), finished))
+				finished.Status.Phase = corev1alpha1.TaskPhaseCancelled
+				require.NoError(t, kubeClient.Update(ctx, finished))
 			default:
 				now := time.Now()
 				job.Phase, job.CompletedAt = repositoryMonitorIssuePhaseBlocked, &now
@@ -430,6 +441,59 @@ func (env *issuePublicationHandoffEnv) setAvailability(t *testing.T, ctx context
 		return
 	}
 	t.Fatalf("no RuntimeSessionControl with Session UID %q", uid)
+}
+
+func TestRepositoryMonitorImplementationSweepRetiresSessionsWithoutClaim(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		completedAt bool
+		sessionUID  string
+		deletes     int
+	}{
+		{"failed Task with a Session", true, "implementation-session-uid", 1},
+		{"legacy blocked job without completion time", false, "implementation-session-uid", 1},
+		{"failed Task that never bound a Session", true, "", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			monitor, task, job, publication := issuePublicationCleanupFixture()
+			task.Spec.SessionRef.Name = repositoryMonitorImplementationSessionName(monitor, job.Branch)
+			task.Status.Phase = corev1alpha1.TaskPhaseFailed
+			task.Status.Delivery = nil
+			task.Status.Execution.RuntimeSessionUID = test.sessionUID
+			job.Phase = repositoryMonitorIssuePhaseBlocked
+			if test.completedAt {
+				now := time.Now()
+				job.CompletedAt = &now
+			}
+			state := setupControllerSQLiteStore(t)
+			require.NoError(t, state.CreateImplementationJob(ctx, &job))
+			controls := &issuePublicationCleanupControls{publication: publication, control: &store.SessionControl{
+				Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: publication.SessionUID,
+			}}
+			deletes := 0
+			reconciler := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build(),
+				Store: state, DurableControlStore: controls,
+				SessionDeleter: issuePublicationDeleteFunc(func(context.Context, string, string) error {
+					deletes++
+					return nil
+				}),
+				SessionCleanupCompletions: issuePublicationCompletionFunc(func(_ context.Context, namespace, name string) (*store.SessionCleanupCompletion, error) {
+					return &store.SessionCleanupCompletion{Namespace: namespace, SessionName: name, SessionUID: publication.SessionUID}, nil
+				}),
+			}
+			for range 2 {
+				require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+			}
+			require.Equal(t, test.deletes, deletes)
+			progress := reconciler.issuePublicationCleanup.forMonitor(monitor.UID)
+			if test.deletes > 0 {
+				require.Contains(t, progress.completed, job.ID)
+			} else {
+				require.Contains(t, progress.skipped, job.ID)
+			}
+		})
+	}
 }
 
 func TestRepositoryMonitorRepairSessionAfterImplementationRetirement(t *testing.T) {
@@ -528,6 +592,16 @@ func TestRepositoryMonitorRepairDispatchWaitsForImplementationClaimRelease(t *te
 	require.NoError(t, await(repairSession))
 }
 
+type jobListCountingStore struct {
+	store.RepositoryMonitorStore
+	lists int
+}
+
+func (s *jobListCountingStore) ListImplementationJobs(ctx context.Context, filter store.ImplementationJobFilter) ([]store.ImplementationJob, string, error) {
+	s.lists++
+	return s.RepositoryMonitorStore.ListImplementationJobs(ctx, filter)
+}
+
 func TestRepositoryMonitorIssuePublicationSweepIsBounded(t *testing.T) {
 	ctx := t.Context()
 	monitor, task, job, publication := issuePublicationCleanupFixture()
@@ -543,9 +617,15 @@ func TestRepositoryMonitorIssuePublicationSweepIsBounded(t *testing.T) {
 	controls := &issuePublicationCleanupControls{publication: publication, control: &store.SessionControl{
 		Namespace: task.Namespace, SessionName: task.Spec.SessionRef.Name, SessionUID: publication.SessionUID,
 	}}
-	deletes := 0
-	reconciler := &RepositoryMonitorReconciler{Store: state, DurableControlStore: controls,
-		Client: fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build(),
+	deletes, taskLists := 0, 0
+	counted := &jobListCountingStore{RepositoryMonitorStore: state}
+	reconciler := &RepositoryMonitorReconciler{Store: counted, DurableControlStore: controls,
+		Client: interceptor.NewClient(fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).Build(), interceptor.Funcs{
+			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				taskLists++
+				return c.List(ctx, list, opts...)
+			},
+		}),
 		SessionDeleter: issuePublicationDeleteFunc(func(context.Context, string, string) error {
 			deletes++
 			return nil
@@ -554,24 +634,30 @@ func TestRepositoryMonitorIssuePublicationSweepIsBounded(t *testing.T) {
 			return &store.SessionCleanupCompletion{Namespace: namespace, SessionName: name, SessionUID: publication.SessionUID}, nil
 		}),
 	}
-	require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	sweep := func() {
+		listsBefore, tasksBefore := counted.lists, taskLists
+		require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+		require.LessOrEqual(t, counted.lists-listsBefore, 3, "candidate pages plus one active-job snapshot")
+		require.LessOrEqual(t, taskLists-tasksBefore, 1, "one Task snapshot per sweep")
+	}
+	sweep()
 	require.Equal(t, pageSize, controls.lookups)
 
 	opened := job
 	opened.ID, opened.IssueNumber = "opened-job-new", 999
 	require.NoError(t, state.CreateImplementationJob(ctx, &opened))
-	require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+	sweep()
 	_, cleaned := reconciler.issuePublicationCleanup.forMonitor(monitor.UID).completed[opened.ID]
 	require.True(t, cleaned)
 	require.LessOrEqual(t, controls.lookups, 2*pageSize+1)
 
 	for range 2 {
-		require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+		sweep()
 		require.LessOrEqual(t, controls.lookups, jobs+1)
 	}
 	require.Equal(t, jobs+1, controls.lookups)
 	for range 3 {
-		require.NoError(t, reconciler.sweepIssuePublicationSessions(ctx, monitor))
+		sweep()
 	}
 	require.Equal(t, jobs+1, controls.lookups)
 	require.Equal(t, jobs+1, deletes)
@@ -611,10 +697,24 @@ func (issuePublicationCompletionFunc) HasSessionCleanupIntent(context.Context, s
 	return false, nil
 }
 
-func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	const branch = "orka/issue-31-handoff"
+const handoffRepairTestBranch = "orka/issue-31-handoff"
+
+type handoffRepairFixture struct {
+	monitor             *corev1alpha1.RepositoryMonitor
+	implementation      *corev1alpha1.Task
+	publication         *store.Publication
+	env                 *issuePublicationHandoffEnv
+	reconciler          *RepositoryMonitorReconciler
+	run                 *store.MonitorRun
+	request             ctrl.Request
+	target              publisher.Repository
+	implementationClaim *store.BranchClaim
+	head                string
+}
+
+func newHandoffRepairFixture(t *testing.T, ctx context.Context) *handoffRepairFixture {
+	t.Helper()
+	const branch = handoffRepairTestBranch
 	const repositoryID = "github.com/orka-agents/orka"
 	server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 31, `{"number":31,"title":"Implement #31","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"orka-agents[bot]"},"base":{"ref":"main","sha":"base31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"`+branch+`","sha":"head31","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, "Bearer forge-token")
 	t.Cleanup(server.Close)
@@ -663,6 +763,17 @@ func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t
 	run := &store.MonitorRun{ID: "run-handoff-31", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "github_label_command", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31", CommandEventID: command.ID, Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute)}
 	require.NoError(t, env.state.CreateMonitorRun(ctx, run))
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(monitor)}
+	return &handoffRepairFixture{monitor: monitor, implementation: implementation, publication: publication, env: env, reconciler: reconciler, run: run,
+		request: request, target: target, implementationClaim: implementationClaim, head: head}
+}
+
+func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const branch = handoffRepairTestBranch
+	f := newHandoffRepairFixture(t, ctx)
+	monitor, implementation, publication, env, reconciler, run, request, target, implementationClaim :=
+		f.monitor, f.implementation, f.publication, f.env, f.reconciler, f.run, f.request, f.target, f.implementationClaim
 
 	reconciler.claimHandoffRetryDelay = time.Nanosecond
 	var repairJobs []store.RepairJob
@@ -721,6 +832,23 @@ func TestRepositoryMonitorImplementationPullRequestHandsOffToSameMonitorRepair(t
 	require.Equal(t, implementationClaim.ID, repairClaim.ID)
 	require.Equal(t, repairUID, repairClaim.OwnerUID)
 	assertIssueRepairRejectsMovedHead(t, ctx, env.dispatcher, env.fence, repair, monitor.Spec.Agents.Repairer, repair.Spec.SessionRef.Name, repairUID, observed)
+}
+
+func TestRepositoryMonitorExpiredClaimHandoffNamesTheHoldingSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	f := newHandoffRepairFixture(t, ctx)
+	f.env.setAvailability(t, ctx, f.monitor.Namespace, f.publication.SessionUID, store.SessionReconciliationBlocked)
+	for range repositoryMonitorClaimHandoffMaxWaits {
+		require.NoError(t, f.reconciler.createMonitorEvent(ctx, f.monitor, f.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "repair is waiting for the implementation branch claim", nil))
+	}
+	_, _ = f.reconciler.Reconcile(ctx, f.request)
+	failed, err := f.env.state.GetMonitorRun(ctx, f.monitor.Namespace, f.run.ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseFailed, failed.Phase)
+	require.Contains(t, failed.Error, "["+repositoryMonitorRunFailurePermanent+"] claim_handoff_expired")
+	holder := repositoryMonitorImplementationSessionName(f.monitor, handoffRepairTestBranch)
+	require.Contains(t, failed.Error, "holding Session "+f.monitor.Namespace+"/"+holder+" (implementation job phase "+repositoryMonitorIssuePhasePROpened+")")
 }
 
 type issuePublicationCleanupFences struct {
