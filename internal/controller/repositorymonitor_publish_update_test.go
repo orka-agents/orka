@@ -174,6 +174,65 @@ func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T
 	}
 }
 
+func TestRepositoryMonitorReviewPublishUpdatesSameHeadWhenThreadLookupFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{
+		HeadSHA:        repositoryMonitorTestHeadSHA,
+		FilesBody:      `[{"filename":"main.go","patch":"@@ -9,0 +10,1 @@\n+line10"}]`,
+		CommentsStatus: http.StatusInternalServerError,
+	})
+	t.Cleanup(publishServer.Close)
+	postPassed, postNeedsChanges := true, true
+	monitor := repositoryMonitorReviewIngestTestMonitor("publish-update-lookup")
+	suspend := true
+	monitor.Spec.Suspend = &suspend
+	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: "github-token"}
+	monitor.Spec.Review.Publish = corev1alpha1.RepositoryMonitorReviewPublishSpec{
+		Enabled: true, Mode: repositoryMonitorPublishModeSummaryWithInlineFindings, Event: repositoryMonitorPublishEventComment,
+		PostPassed: &postPassed, PostNeedsChanges: &postNeedsChanges, SameHeadPolicy: repositoryMonitorPublishSameHeadPolicyUpdate,
+		Inline: corev1alpha1.RepositoryMonitorReviewPublishInlineSpec{Enabled: true, MinPriority: repositoryMonitorPublishDefaultInlineMinPriority},
+	}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "github-token", Namespace: "default"}, Data: map[string][]byte{"token": []byte("test-token")}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore, GitHubAPIBaseURL: publishServer.URL}
+	review := func(taskName, verdict string) {
+		t.Helper()
+		if err := cl.Create(ctx, repositoryMonitorReviewIngestTestTask(taskName, monitor.Name, 1, repositoryMonitorTestHeadSHA)); err != nil {
+			t.Fatal(err)
+		}
+		seedRepositoryMonitorQueuedReview(t, ctx, monitorStore, monitor.Name, taskName, repositoryMonitorReviewResultEnvelopeWith(t, 1, repositoryMonitorTestHeadSHA, verdict, func(payload map[string]any) {
+			payload["summary"] = "Review of the head ended with " + verdict + "."
+			priority := "P1"
+			if verdict == repositoryMonitorReviewVerdictPassed {
+				priority = "P3"
+			}
+			payload["findings"] = []map[string]any{{"priority": priority, "confidence": "high", "file": "main.go", "line": 10, "title": "Anchored", "body": "Anchored description.", "recommendation": "Fix it."}}
+		}))
+		if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: monitor.Name}}); err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+	}
+	review("review-first", repositoryMonitorReviewVerdictNeedsChanges)
+	if publishServer.PostCount != 1 || len(publishServer.PostedReview.Comments) != 1 || publishServer.PutCount != 0 {
+		t.Fatalf("first review: posts=%d inline=%d updates=%d, want one inline post and no update", publishServer.PostCount, len(publishServer.PostedReview.Comments), publishServer.PutCount)
+	}
+	review("review-second", repositoryMonitorReviewVerdictPassed)
+	if publishServer.PostCount != 1 || publishServer.PutCount != 1 || !strings.Contains(publishServer.PutBody, "ended with passed") {
+		t.Fatalf("thread lookup failure: posts=%d updates=%d body=%q, want the new verdict published", publishServer.PostCount, publishServer.PutCount, publishServer.PutBody)
+	}
+}
+
 func TestRepositoryMonitorShownReviewReadsEveryPage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

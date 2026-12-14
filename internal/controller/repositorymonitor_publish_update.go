@@ -69,7 +69,7 @@ func (r *RepositoryMonitorReconciler) updatePublishedRepositoryMonitorReview(ctx
 	}
 	links, err := r.repositoryMonitorReviewThreadLinks(ctx, monitor, item, record, reviewID, published.InlineCommentCount > 0, findings, owner, repository, token)
 	if err != nil {
-		return false, nil
+		links = r.repositoryMonitorReviewLinks(owner, repository, record.HeadSHA)
 	}
 	body := repositoryMonitorUpdatedReviewNote + renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, published.ID, findings, links)
 	if len([]byte(body)) > repositoryMonitorReviewBodyMaxBytes {

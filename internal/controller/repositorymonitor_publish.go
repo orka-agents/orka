@@ -783,50 +783,12 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 	}
 	b.WriteString(summary)
 	b.WriteString("\n\n")
-	var open, nonblocking, fixed []repositoryMonitorReviewFinding
-	for _, finding := range findings {
-		if finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive {
-			continue
-		}
-		switch {
-		case !repositoryMonitorFindingOpen(finding):
-			if finding.ResolvedHead == record.HeadSHA {
-				fixed = append(fixed, finding)
-			}
-		case !repositoryMonitorFindingBlocks(monitor.Spec, finding):
-			nonblocking = append(nonblocking, finding)
-		default:
-			open = append(open, finding)
-		}
-	}
-	sections := []struct {
-		title    string
-		findings []repositoryMonitorReviewFinding
-	}{{"To fix", open}, {"Fixed in this commit", fixed}, {"Not blocking", nonblocking}}
+	sections := repositoryMonitorReviewFindingSections(monitor, record, findings)
 	rows := make([][][2]string, len(sections))
 	reserved := 0
 	for index, section := range sections {
 		for _, finding := range section.findings {
-			state := " _(New)_"
-			if !repositoryMonitorFindingOpen(finding) {
-				state = " _(Fixed)_"
-			} else if finding.FirstHead != "" && finding.FirstHead != record.HeadSHA {
-				state = " _(open since " + security.MarkdownCodeSpan(shortRepositoryMonitorHead(finding.FirstHead)) + ")_"
-			}
-			thread := links.threads[finding.ID]
-			var short, full string
-			switch {
-			case thread != "":
-				title := sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Untitled finding")), 240)
-				short = art.priority(finding.Priority, thread) + " " + repositoryMonitorMarkdownLink(repositoryMonitorMarkdownLinkLabel.Replace(title), thread) + state
-				full = short
-			case strings.TrimSpace(finding.AlreadyRaised) != "" && repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL) != "":
-				short = renderRepositoryMonitorAlreadyRaisedFindingLine(art, finding, links.blob) + state
-				full = short
-			default:
-				short = renderRepositoryMonitorFindingTitle(art, finding, links.blob) + state
-				full = renderRepositoryMonitorFindingSummary(art, finding, state, links.blob)
-			}
+			short, full := renderRepositoryMonitorReviewFindingRow(art, record, finding, links)
 			rows[index] = append(rows[index], [2]string{short, full})
 			reserved += len(short) + len("- \n")
 		}
@@ -844,7 +806,7 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 			omitted++
 		}
 	}
-	if len(open) == 0 && len(nonblocking) == 0 {
+	if len(sections[0].findings) == 0 && len(sections[2].findings) == 0 {
 		b.WriteString("No open findings.\n\n")
 	}
 	for index, section := range sections {
@@ -870,6 +832,50 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 	b.WriteString(renderRepositoryMonitorValidationSection(record))
 	b.WriteString(repositoryMonitorReviewMarker(monitor, item.Number, record.HeadSHA, repositoryMonitorReviewRunID(task), record.ID, publishID))
 	return b.String()
+}
+
+type repositoryMonitorReviewFindingSection struct {
+	title    string
+	findings []repositoryMonitorReviewFinding
+}
+
+func repositoryMonitorReviewFindingSections(monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord, findings []repositoryMonitorReviewFinding) []repositoryMonitorReviewFindingSection {
+	var open, nonblocking, fixed []repositoryMonitorReviewFinding
+	for _, finding := range findings {
+		if finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive {
+			continue
+		}
+		switch {
+		case !repositoryMonitorFindingOpen(finding):
+			if finding.ResolvedHead == record.HeadSHA {
+				fixed = append(fixed, finding)
+			}
+		case !repositoryMonitorFindingBlocks(monitor.Spec, finding):
+			nonblocking = append(nonblocking, finding)
+		default:
+			open = append(open, finding)
+		}
+	}
+	return []repositoryMonitorReviewFindingSection{{"To fix", open}, {"Fixed in this commit", fixed}, {"Not blocking", nonblocking}}
+}
+
+func renderRepositoryMonitorReviewFindingRow(art repositoryMonitorCommentArt, record *store.ReviewRecord, finding repositoryMonitorReviewFinding, links repositoryMonitorReviewLinks) (string, string) {
+	state := " _(New)_"
+	if !repositoryMonitorFindingOpen(finding) {
+		state = " _(Fixed)_"
+	} else if finding.FirstHead != "" && finding.FirstHead != record.HeadSHA {
+		state = " _(open since " + security.MarkdownCodeSpan(shortRepositoryMonitorHead(finding.FirstHead)) + ")_"
+	}
+	if thread := links.threads[finding.ID]; thread != "" {
+		title := sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Untitled finding")), 240)
+		line := art.priority(finding.Priority, thread) + " " + repositoryMonitorMarkdownLink(repositoryMonitorMarkdownLinkLabel.Replace(title), thread) + state
+		return line, line
+	}
+	if strings.TrimSpace(finding.AlreadyRaised) != "" && repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL) != "" {
+		line := renderRepositoryMonitorAlreadyRaisedFindingLine(art, finding, links.blob) + state
+		return line, line
+	}
+	return renderRepositoryMonitorFindingTitle(art, finding, links.blob) + state, renderRepositoryMonitorFindingSummary(art, finding, state, links.blob)
 }
 
 func renderRepositoryMonitorValidationSection(record *store.ReviewRecord) string {
@@ -1001,9 +1007,7 @@ func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt,
 		if _, ok := lines[finding.Line]; !ok {
 			continue
 		}
-		if body := renderRepositoryMonitorInlineFinding(art, record, finding, blob...); body != "" {
-			comments = append(comments, repositoryMonitorPullRequestReviewComment{Path: path, Line: finding.Line, Side: "RIGHT", Body: body})
-		}
+		comments = append(comments, repositoryMonitorPullRequestReviewComment{Path: path, Line: finding.Line, Side: "RIGHT", Body: renderRepositoryMonitorInlineFinding(art, record, finding, blob...)})
 	}
 	return comments
 }
@@ -1013,6 +1017,15 @@ func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, recor
 	if finding.ID != "" {
 		marker = fmt.Sprintf("<!-- orka:repo-monitor-inline review=%s finding=%s -->", sanitizeRepositoryMonitorReviewText(record.ID, 160), sanitizeRepositoryMonitorReviewText(finding.ID, 40))
 	}
+	limit := repositoryMonitorReviewInlineMaxRunes - utf8.RuneCountInString(marker)
+	content := renderRepositoryMonitorInlineFindingContent(art, finding, blob...)
+	if len(blob) > 0 && utf8.RuneCountInString(content) > limit {
+		content = renderRepositoryMonitorInlineFindingContent(art, finding)
+	}
+	return boundedString(content, limit) + marker
+}
+
+func renderRepositoryMonitorInlineFindingContent(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, blob ...string) string {
 	var b strings.Builder
 	title := renderRepositoryMonitorMarkdownField(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Orka finding")), 240, blob...)
 	b.WriteString(art.inlineTitle(finding.Priority, title))
@@ -1021,10 +1034,6 @@ func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, recor
 		if text := renderRepositoryMonitorMarkdownField(field.text, repositoryMonitorReviewFindingMaxRunes, blob...); text != "" {
 			b.WriteString(field.prefix + text + "\n\n")
 		}
-	}
-	b.WriteString(marker)
-	if utf8.RuneCountInString(b.String()) > repositoryMonitorReviewInlineMaxRunes {
-		return ""
 	}
 	return b.String()
 }
@@ -1198,23 +1207,31 @@ func repositoryMonitorLinkFileReferences(text, blob string) string {
 	return result.String()
 }
 
+var repositoryMonitorMarkdownContainerPrefix = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+))*`)
+
 func renderRepositoryMonitorMarkdownField(value string, maxRunes int, blobs ...string) string {
 	text := sanitizeRepositoryMonitorPublishedText(value, maxRunes)
 	blob := firstNonEmptyString(blobs...)
 	var result strings.Builder
 	var fence, closing string
+	quoteDepth := 0
 	for index, line := range strings.Split(text, "\n") {
 		if index > 0 {
 			result.WriteByte('\n')
 		}
-		trimmed := strings.TrimLeft(line, " ")
-		indent := len(line) - len(trimmed)
+		prefix := repositoryMonitorMarkdownContainerPrefix.FindString(line)
+		if fence != "" && strings.Count(prefix, ">") != quoteDepth {
+			prefix = ""
+		}
+		content := line[len(prefix):]
+		trimmed := strings.TrimLeft(content, " ")
+		indent := len(content) - len(trimmed)
 		inFence := fence != ""
 		if indent > 3 || trimmed == "" || (trimmed[0] != '`' && trimmed[0] != '~') {
 			if !inFence && indent <= 3 && !strings.HasPrefix(trimmed, "\t") {
-				line = repositoryMonitorLinkFileReferences(line, blob)
+				content = repositoryMonitorLinkFileReferences(content, blob)
 			}
-			result.WriteString(line)
+			result.WriteString(prefix + content)
 			continue
 		}
 		tail := strings.TrimLeft(trimmed, trimmed[:1])
@@ -1225,12 +1242,18 @@ func renderRepositoryMonitorMarkdownField(value string, maxRunes int, blobs ...s
 			}
 		} else if length >= 3 && (trimmed[0] != '`' || !strings.ContainsRune(tail, '`')) {
 			fence = trimmed[:length]
-			closing = line[:indent+length]
+			quoteDepth = strings.Count(prefix, ">")
+			closing = strings.Map(func(r rune) rune {
+				if r == '>' || r == ' ' || r == '\t' {
+					return r
+				}
+				return ' '
+			}, prefix) + content[:indent+length]
 		}
 		if !inFence && fence == "" {
-			line = repositoryMonitorLinkFileReferences(line, blob)
+			content = repositoryMonitorLinkFileReferences(content, blob)
 		}
-		result.WriteString(line)
+		result.WriteString(prefix + content)
 	}
 	if fence != "" {
 		result.WriteString("\n" + closing)
