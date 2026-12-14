@@ -345,6 +345,44 @@ describe('TaskDetail', () => {
     expect(screen.getByText(`--name 'it'\\''s here'`)).toBeInTheDocument()
   })
 
+  it('offers Run again for a failed task and creates a copy', async () => {
+    const user = userEvent.setup()
+    let created: Record<string, unknown> | undefined
+    server.use(
+      http.get('/api/v1/tasks/:id', () =>
+        HttpResponse.json({
+          metadata: { name: 'retry', namespace: 'default', uid: 'uid-retry' },
+          spec: { type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' },
+          status: { phase: 'Failed' },
+        }),
+      ),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        created = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+      }),
+    )
+    render(<TaskDetail taskId="retry" />)
+    await user.click(await screen.findByRole('button', { name: 'Run again' }))
+    await waitFor(() => expect(created).toBeDefined())
+    expect(created).toMatchObject({ type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+  })
+
+  it('hides Run again unless the task failed', async () => {
+    server.use(
+      http.get('/api/v1/tasks/:id', () =>
+        HttpResponse.json({
+          metadata: { name: 'fine', namespace: 'default', uid: 'uid-fine' },
+          spec: { type: 'container', image: 'alpine' },
+          status: { phase: 'Succeeded' },
+        }),
+      ),
+    )
+    render(<TaskDetail taskId="fine" />)
+    await screen.findByRole('button', { name: /Delete/ })
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument()
+  })
+
   it('shows AI config for ai type', async () => {
     server.use(
       http.get('/api/v1/tasks/:id', () =>

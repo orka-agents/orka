@@ -429,6 +429,52 @@ describe('TaskList paging and access', () => {
       { metadata: { name: 'done', namespace: 'default', uid: '3', creationTimestamp: '2026-03-03T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Succeeded', message: 'all good' } },
     ]
 
+    it('offers Run again only on failed rows in Needs you and creates a copy', async () => {
+      const user = userEvent.setup()
+      let created: Record<string, unknown> | undefined
+      const failed = {
+        metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' },
+        spec: { type: 'container', image: 'busybox', command: ['false'] },
+        status: { phase: 'Failed', message: 'Container exited with code 1' },
+      }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [failed, ...items.slice(1)], metadata: {} })),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          created = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+        }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      expect(screen.getAllByRole('button', { name: /^Run again/ })).toHaveLength(1)
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(created).toBeDefined())
+      expect(created).toMatchObject({ type: 'container', image: 'busybox', command: ['false'], namespace: 'default' })
+      expect(String(created?.name)).toMatch(/^broke-again-[a-z0-9]{5}$/)
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('broke-again-'), expect.anything()))
+      expect(navigateMock).not.toHaveBeenCalled()
+    })
+
+    it('shows no Run again button when nothing has failed', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: items.slice(1), metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('busy')
+      expect(screen.queryByRole('button', { name: /^Run again/ })).not.toBeInTheDocument()
+    })
+
+    it('shows the create error and re-enables the button when the copy fails', async () => {
+      const user = userEvent.setup()
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })),
+        http.post('/api/v1/tasks', () => HttpResponse.json({ error: { code: 409, message: 'task already exists' } }, { status: 409 })),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Failed to create task')))
+      expect(screen.getByRole('button', { name: 'Run again broke' })).toBeEnabled()
+    })
+
     it('splits All into sections with counts and shows the reason only under Needs you', async () => {
       server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })))
       render(<TaskList />)

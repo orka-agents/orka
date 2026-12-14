@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen } from '@/test/test-utils'
+import { render, screen, waitFor } from '@/test/test-utils'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { render as rawRender } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -10,10 +11,13 @@ vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
 }))
 
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
     ...actual,
+    useNavigate: () => vi.fn(),
     Link: ({ children, to, params, search, ...props }: any) => (
       <a
         href={String(to).replace('$taskId', params?.taskId ?? '').replace('$monitorId', params?.monitorId ?? '')}
@@ -26,6 +30,7 @@ vi.mock('@tanstack/react-router', async () => {
   }
 })
 
+import { toast } from 'sonner'
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { NeedsYouCard } from './needs-you-card'
@@ -149,6 +154,47 @@ describe('NeedsYouCard', () => {
       ],
     })
 
+    it('run again fetches the full task and creates a copy', async () => {
+      const user = userEvent.setup()
+      let created: Record<string, unknown> | undefined
+      server.use(
+        http.get('/api/v1/attention', () => HttpResponse.json(mixed())),
+        http.get('/api/v1/tasks/broken', () => HttpResponse.json({
+          metadata: { name: 'broken', namespace: 'default', uid: 'u3' },
+          spec: { type: 'container', image: 'busybox', command: ['false'] },
+          status: { phase: 'Failed' },
+        })),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          created = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+        }),
+      )
+      renderWithClient()
+      await user.click(await screen.findByRole('button', { name: 'Run again' }))
+      await waitFor(() => expect(created).toBeDefined())
+      expect(created).toMatchObject({ type: 'container', image: 'busybox', command: ['false'] })
+      expect(created).not.toHaveProperty('sessionRef')
+      expect(String(created?.name)).toMatch(/^broken-again-[a-z0-9]{5}$/)
+    })
+
+    it('run again refuses to copy a task with settings the dashboard cannot copy', async () => {
+      const user = userEvent.setup()
+      let posted = false
+      server.use(
+        http.get('/api/v1/attention', () => HttpResponse.json(mixed())),
+        http.get('/api/v1/tasks/broken', () => HttpResponse.json({
+          metadata: { name: 'broken', namespace: 'default', uid: 'u3' },
+          spec: { type: 'container', image: 'busybox', args: ['--x'] },
+          status: { phase: 'Failed' },
+        })),
+        http.post('/api/v1/tasks', () => { posted = true; return HttpResponse.json({}, { status: 201 }) }),
+      )
+      renderWithClient()
+      await user.click(await screen.findByRole('button', { name: 'Run again' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This task has settings the dashboard cannot copy. Use Fork or recreate it.'))
+      expect(posted).toBe(false)
+    })
+
     it('shows per-kind actions without nesting interactive elements', async () => {
       server.use(http.get('/api/v1/attention', () => HttpResponse.json(mixed())))
       renderWithClient()
@@ -159,7 +205,7 @@ describe('NeedsYouCard', () => {
       expect(reviews[0]).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
       expect(screen.getAllByRole('button', { name: 'Decline' })).toHaveLength(1)
       expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('data-search', JSON.stringify({ tab: 'logs' }))
-      expect(screen.queryByText('Run again')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(1)
       expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/tasks/unsure')
       expect(screen.getByRole('link', { name: 'Sign-off A' })).toHaveAttribute('href', '/tasks/parked')
       for (const a of document.querySelectorAll('a')) expect(a.querySelector('a, button')).toBeNull()

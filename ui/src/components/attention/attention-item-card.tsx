@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useInboxDecision } from '@/hooks/use-attention'
+import { useRunAgain } from '@/hooks/use-run-again'
 import { cn } from '@/lib/utils'
 import { timeAgo } from '@/lib/time'
 import { attentionKindLabels, deadlineText } from '@/lib/attention-lanes'
@@ -52,6 +53,15 @@ function DeclineButton({ item }: { item: AttentionItem }) {
   )
 }
 
+function RunAgainButton({ taskName }: { taskName: string }) {
+  const { runAgainByName, isPending } = useRunAgain()
+  return (
+    <Button size="sm" variant="outline" disabled={isPending} onClick={() => void runAgainByName(taskName)}>
+      {isPending ? 'Starting…' : 'Run again'}
+    </Button>
+  )
+}
+
 function ItemActions({ item }: { item: AttentionItem }) {
   const task = item.task
   if (item.kind === 'approval' && task) {
@@ -66,9 +76,12 @@ function ItemActions({ item }: { item: AttentionItem }) {
   }
   if (item.kind === 'failed' && task) {
     return (
-      <Button asChild size="sm" variant="outline">
-        <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'logs' }}>Logs</Link>
-      </Button>
+      <>
+        <RunAgainButton taskName={task.name} />
+        <Button asChild size="sm" variant="outline">
+          <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'logs' }}>Logs</Link>
+        </Button>
+      </>
     )
   }
   if (task) {

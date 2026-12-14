@@ -31,8 +31,29 @@ import { actionErrorMessage } from './action-error'
 import { isTaskDeleting } from './task-state'
 import { groupTasks, taskGroup, taskReason, finishedRevealLimit, type TaskGroup, type TaskStatusFilter } from '@/lib/task-groups'
 import { TaskStateBadges } from './task-state-badges'
+import { canRunAgain } from '@/lib/run-again'
+import { useRunAgain } from '@/hooks/use-run-again'
 
 const rowsPerReveal = 25
+
+function RunAgainButton({ task }: { task: Task }) {
+  const { runAgain, isPending } = useRunAgain()
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={isPending}
+      aria-label={`Run again ${task.metadata.name}`}
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        void runAgain(task)
+      }}
+    >
+      {isPending ? 'Starting…' : 'Run again'}
+    </Button>
+  )
+}
 
 const groupOrder: TaskGroup[] = ['needsYou', 'inProgress', 'finished']
 const groupTitles: Record<TaskGroup, string> = { needsYou: 'Needs you', inProgress: 'In progress', finished: 'Finished' }
@@ -165,6 +186,8 @@ export function TaskList() {
           {timeAgo(task.metadata.creationTimestamp, { compact: true })}
         </TableCell>
         <TableCell>
+          <span className="flex items-center justify-end gap-1">
+          {showReason && task.status?.phase === 'Failed' && canRunAgain(task) && <RunAgainButton task={task} />}
           <Button
             variant="ghost"
             size="icon"
@@ -179,6 +202,7 @@ export function TaskList() {
           >
             <Trash2 className="h-4 w-4 text-muted-foreground" />
           </Button>
+          </span>
         </TableCell>
       </TableRow>
 

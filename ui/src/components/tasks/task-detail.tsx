@@ -31,12 +31,14 @@ import { useTaskTrace, useTaskApprovals } from '@/hooks/use-execution-events'
 import { useTaskArtifacts } from '@/hooks/use-task-artifacts'
 import { ApiError, isForbiddenError, isNotFoundError } from '@/lib/api-client'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import type { ExecutionEvent, PlanState } from '@/schemas/task'
+import type { ExecutionEvent, PlanState, Task } from '@/schemas/task'
 import { timeAgo } from '@/lib/time'
 import { formatShellCommand } from '@/lib/task-command'
 import { actionErrorMessage } from './action-error'
 import { isTaskCancellable, isTaskCancelling, isTaskDeleting, isWaitingForApproval, nextCancelTarget } from './task-state'
 import { TaskStateBadges } from './task-state-badges'
+import { canRunAgain } from '@/lib/run-again'
+import { useRunAgain } from '@/hooks/use-run-again'
 import { isTaskInFlight, isTaskTerminal } from '@/lib/task-phase'
 
 function latestEventPlan(events: ExecutionEvent[]): PlanState | undefined {
@@ -72,6 +74,15 @@ const MERGED_TABS: Record<string, string> = {
   children: 'overview',
   trace: 'activity',
   timeline: 'activity',
+}
+
+function RunAgainButton({ task }: { task: Task }) {
+  const { runAgain, isPending } = useRunAgain()
+  return (
+    <Button variant="outline" size="sm" disabled={isPending} onClick={() => void runAgain(task)}>
+      {isPending ? 'Starting…' : 'Run again'}
+    </Button>
+  )
 }
 
 function BackToTasks() {
@@ -302,6 +313,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         }
         action={
           <>
+            {task.status?.phase === 'Failed' && canRunAgain(task) && !isTaskDeleting(task) && <RunAgainButton task={task} />}
             {isTaskCancelling(task) ? (
               <Button variant="outline" size="sm" disabled title="Cancellation requested">
                 <CircleStop className="mr-2 h-4 w-4" /> Cancelling…
