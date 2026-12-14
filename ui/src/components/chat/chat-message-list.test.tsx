@@ -21,6 +21,15 @@ beforeEach(() => {
 })
 
 describe('ChatMessageList', () => {
+  it('empty state shows suggestion cards and no cards once messages exist', () => {
+    render(<ChatMessageList />)
+    expect(screen.getByRole('button', { name: /What needs my attention\?/ })).toBeInTheDocument()
+    act(() => {
+      useChatStore.setState({ messages: [{ id: 'm1', role: 'user', content: 'hi' } as ChatMessage] })
+    })
+    expect(screen.queryByRole('button', { name: /What needs my attention\?/ })).not.toBeInTheDocument()
+  })
+
   it('empty state shows welcome text with orca brand mark', () => {
     render(<ChatMessageList />)
     expect(screen.getByRole('heading', { level: 2, name: 'Orka Meta Agent' })).toBeInTheDocument()

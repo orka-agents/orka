@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { ChatMessageList } from './chat-message-list'
 import { ChatInput } from './chat-input'
+import { ChatRecent } from './chat-recent'
 import { useSendMessage, useChatConfig } from '@/hooks/use-chat'
 import { useProviderList } from '@/hooks/use-providers'
 import { useDocumentTitle } from '@/hooks/use-document-title'
@@ -132,42 +133,47 @@ export function ChatPage() {
         )}
       </div>
 
-      <ChatMessageList />
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <ChatRecent onNewChat={handleNewChat} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <ChatMessageList />
 
-      <ChatInput
-        textareaRef={composerRef}
-        onSend={sendMessage}
-        disabled={noProviderSelected}
-        disabledHint={noProviderSelected ? 'Choose a provider before sending.' : undefined}
-        controls={
-          <>
-            <Select value={provider || (hasServerDefault ? SERVER_DEFAULT : '')} onValueChange={handleProviderChange} disabled={isStreaming}>
-              <SelectTrigger className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-auto sm:min-w-40 sm:flex-none" aria-label="Chat provider">
-                <span className="min-w-0 truncate"><SelectValue placeholder="Provider" /></span>
-              </SelectTrigger>
-              <SelectContent>
-                {hasServerDefault && <SelectItem value={SERVER_DEFAULT}>{serverDefaultLabel}</SelectItem>}
-                {providers.map((p) => (
-                  <SelectItem key={p.name} value={p.name}>
-                    {p.name}
-                    {p.type && ` (${p.type})`}
-                    {p.ready === false && ' — not ready'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Input
-              aria-label="Chat model"
-              aria-describedby={modelNeedsProvider ? 'chat-model-hint' : undefined}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder={provider ? providers.find((p) => p.name === provider)?.defaultModel || 'model' : config?.model || 'model (server default)'}
-              disabled={isStreaming || modelNeedsProvider}
-              className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-48 sm:flex-none"
-            />
-          </>
-        }
-      />
+          <ChatInput
+            textareaRef={composerRef}
+            onSend={sendMessage}
+            disabled={noProviderSelected}
+            disabledHint={noProviderSelected ? 'Choose a provider before sending.' : undefined}
+            controls={
+              <>
+                <Select value={provider || (hasServerDefault ? SERVER_DEFAULT : '')} onValueChange={handleProviderChange} disabled={isStreaming}>
+                  <SelectTrigger className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-auto sm:min-w-40 sm:flex-none" aria-label="Chat provider">
+                    <span className="min-w-0 truncate"><SelectValue placeholder="Provider" /></span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {hasServerDefault && <SelectItem value={SERVER_DEFAULT}>{serverDefaultLabel}</SelectItem>}
+                    {providers.map((p) => (
+                      <SelectItem key={p.name} value={p.name}>
+                        {p.name}
+                        {p.type && ` (${p.type})`}
+                        {p.ready === false && ' — not ready'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  aria-label="Chat model"
+                  aria-describedby={modelNeedsProvider ? 'chat-model-hint' : undefined}
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder={provider ? providers.find((p) => p.name === provider)?.defaultModel || 'model' : config?.model || 'model (server default)'}
+                  disabled={isStreaming || modelNeedsProvider}
+                  className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-48 sm:flex-none"
+                />
+              </>
+            }
+          />
+        </div>
+      </div>
     </div>
   )
 }
