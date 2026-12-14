@@ -940,10 +940,10 @@ func (r *RepositoryMonitorReconciler) updateRepositoryMonitorPullRequestBranch(c
 //nolint:gocyclo // Keep task, branch-mutation, and exhausted-command budget accounting together.
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, monitoredRepo string, pr repositoryMonitorPullRequest, currentJobID, intent string) (string, int, int, error) {
 	if monitor == nil || !monitor.Spec.Repair.Enabled {
-		return "repair_disabled", 0, 0, nil
+		return repositoryMonitorRepairDisabledReason, 0, 0, nil
 	}
 	if intent != repositoryMonitorCommandIntentUpdateBranch && (monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "") {
-		return "missing_repairer_agent", 0, 0, nil
+		return repositoryMonitorMissingRepairerAgentReason, 0, 0, nil
 	}
 	if _, reason := repositoryMonitorRepairRepository(monitor, monitoredRepo, pr); reason != "" {
 		return reason, 0, 0, nil
