@@ -12,12 +12,10 @@ import (
 	"errors"
 	"io"
 	"log"
-	"math"
 	"math/rand/v2"
+	"mime"
 	"net/http"
 	"net/http/httptrace"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,15 +29,19 @@ const (
 	upstreamRetryBaseDelay          = 500 * time.Millisecond
 	upstreamRetryMaxBodyBytes       = 4 << 20
 	defaultUpstreamRetryBufferBytes = 32 << 20
+	upstreamRetryStreamProbeBytes   = 1 << 20
+	upstreamRetryStreamProbeChunk   = 32 << 10
+	upstreamRetryStreamProbeTimeout = 10 * time.Second
 )
 
 type upstreamRetry struct {
-	budget *retryBufferBudget
-	window time.Duration
-	base   time.Duration
-	now    func() time.Time
-	sleep  func(context.Context, time.Duration) bool
-	logf   func(string, ...any)
+	budget       *retryBufferBudget
+	window       time.Duration
+	base         time.Duration
+	probeTimeout time.Duration
+	now          func() time.Time
+	sleep        func(context.Context, time.Duration) bool
+	logf         func(string, ...any)
 }
 
 func newUpstreamRetry(enabled bool, bufferBytes int64) *upstreamRetry {
@@ -50,12 +52,13 @@ func newUpstreamRetry(enabled bool, bufferBytes int64) *upstreamRetry {
 		bufferBytes = defaultUpstreamRetryBufferBytes
 	}
 	return &upstreamRetry{
-		budget: &retryBufferBudget{limit: bufferBytes},
-		window: upstreamRetryBudget,
-		base:   upstreamRetryBaseDelay,
-		now:    time.Now,
-		sleep:  sleepContext,
-		logf:   log.Printf,
+		budget:       &retryBufferBudget{limit: bufferBytes},
+		window:       upstreamRetryBudget,
+		base:         upstreamRetryBaseDelay,
+		probeTimeout: upstreamRetryStreamProbeTimeout,
+		now:          time.Now,
+		sleep:        sleepContext,
+		logf:         log.Printf,
 	}
 }
 
@@ -196,7 +199,7 @@ func (p *providerAuthProxy) sendWithRetry(request *http.Request, body *retryable
 		if attempt >= upstreamRetryMaxSends || ctx.Err() != nil {
 			return response, err
 		}
-		status := 0
+		status, reason := 0, ""
 		var delay time.Duration
 		switch {
 		case err != nil:
@@ -206,18 +209,18 @@ func (p *providerAuthProxy) sendWithRetry(request *http.Request, body *retryable
 			delay = u.backoff(attempt)
 		case response.StatusCode == http.StatusTooManyRequests:
 			status = response.StatusCode
-			hint, ok := upstreamRetryAfter(response.Header, u.now())
-			if !ok {
-				hint = u.backoff(attempt)
-			}
-			delay = hint
+			delay = u.hintOrBackoff(response.Header, attempt)
 		default:
-			return response, nil
+			if !u.streamRefused(ctx, response, deadline) {
+				return response, nil
+			}
+			status, reason = response.StatusCode, " stream=rate_limited"
+			delay = u.hintOrBackoff(response.Header, attempt)
 		}
 		if delay >= deadline.Sub(u.now()) {
 			return response, err
 		}
-		u.logf("provider upstream request retry: attempt=%d status=%d delay=%s", attempt+1, status, delay)
+		u.logf("provider upstream request retry: attempt=%d status=%d%s delay=%s", attempt+1, status, reason, delay)
 		slept := u.sleep(ctx, delay)
 		if slept && !u.now().Before(deadline) {
 			return response, err
@@ -236,33 +239,136 @@ func (u *upstreamRetry) backoff(attempt int) time.Duration {
 	return delay + time.Duration(rand.Int64N(int64(delay)/4+1))
 }
 
-func upstreamRetryAfter(header http.Header, now time.Time) (time.Duration, bool) {
-	longest := time.Duration(-1)
-	for _, name := range [...]string{"Retry-After-Ms", "X-Ms-Retry-After-Ms"} {
-		for _, raw := range header.Values(name) {
-			ms, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-			if err != nil || ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
+func (u *upstreamRetry) hintOrBackoff(header http.Header, attempt int) time.Duration {
+	if hint, ok := providerproxy.RetryAfter(header, u.now()); ok {
+		return hint
+	}
+	return u.backoff(attempt)
+}
+
+func (u *upstreamRetry) streamRefused(ctx context.Context, response *http.Response, deadline time.Time) bool {
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices ||
+		!eventStream(response.Header) || providerproxy.HasDisallowedContentEncoding(response.Header) {
+		return false
+	}
+	wait := min(u.probeTimeout, deadline.Sub(u.now()))
+	if wait <= 0 || !u.budget.tryReserve(upstreamRetryStreamProbeChunk) {
+		return false
+	}
+	stream := &heldStream{
+		body:     response.Body,
+		budget:   u.budget,
+		reserved: upstreamRetryStreamProbeChunk,
+		buffer:   make([]byte, upstreamRetryStreamProbeChunk),
+	}
+	response.Body = stream
+	return stream.probe(ctx, wait)
+}
+
+func eventStream(header http.Header) bool {
+	values := header.Values("Content-Type")
+	if len(values) != 1 {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(values[0])
+	return err == nil && mediaType == "text/event-stream"
+}
+
+type heldRead struct {
+	data []byte
+	err  error
+}
+
+type heldStream struct {
+	body     io.ReadCloser
+	budget   *retryBufferBudget
+	reserved int64
+	buffer   []byte
+	chunks   [][]byte
+	held     int
+	pending  chan heldRead
+	err      error
+	once     sync.Once
+}
+
+func (s *heldStream) probe(ctx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	var prelude providerproxy.StreamPrelude
+	for prelude.Verdict() == providerproxy.PreludePending && s.err == nil && s.held < upstreamRetryStreamProbeBytes {
+		if s.pending == nil {
+			s.readAhead(min(len(s.buffer), upstreamRetryStreamProbeBytes-s.held))
+		}
+		select {
+		case result := <-s.pending:
+			s.pending = nil
+			s.err = result.err
+			if len(result.data) == 0 {
 				continue
 			}
-			if ms >= float64(math.MaxInt64/int64(time.Millisecond)) {
-				return math.MaxInt64, true
+			if !s.budget.tryReserve(int64(len(result.data))) {
+				s.chunks = append(s.chunks, result.data)
+				return false
 			}
-			longest = max(longest, time.Duration(math.Ceil(ms))*time.Millisecond)
+			s.reserved += int64(len(result.data))
+			s.chunks = append(s.chunks, bytes.Clone(result.data))
+			s.held += len(result.data)
+			_, _ = prelude.Write(result.data)
+		case <-timer.C:
+			return false
+		case <-ctx.Done():
+			return false
 		}
 	}
-	for _, raw := range header.Values("Retry-After") {
-		value := strings.TrimSpace(raw)
-		if at, err := http.ParseTime(value); err == nil {
-			longest = max(longest, at.Sub(now), 0)
-			continue
+	return prelude.Verdict() == providerproxy.PreludeRateLimited
+}
+
+func (s *heldStream) readAhead(size int) {
+	pending := make(chan heldRead, 1)
+	s.pending = pending
+	go func(body io.Reader, buffer []byte) {
+		n, err := body.Read(buffer)
+		pending <- heldRead{data: buffer[:n], err: err}
+	}(s.body, s.buffer[:size])
+}
+
+func (s *heldStream) Read(p []byte) (int, error) {
+	if len(s.chunks) == 0 && s.pending != nil {
+		result := <-s.pending
+		s.pending = nil
+		if len(result.data) > 0 {
+			s.chunks = append(s.chunks, result.data)
 		}
-		seconds, err := strconv.ParseUint(value, 10, 64)
-		if errors.Is(err, strconv.ErrRange) || (err == nil && seconds >= uint64(math.MaxInt64/int64(time.Second))) {
-			return math.MaxInt64, true
-		}
-		if err == nil {
-			longest = max(longest, time.Duration(seconds)*time.Second)
+		if s.err == nil {
+			s.err = result.err
 		}
 	}
-	return longest, longest >= 0
+	if len(s.chunks) > 0 {
+		n := copy(p, s.chunks[0])
+		s.chunks[0] = s.chunks[0][n:]
+		if len(s.chunks[0]) == 0 {
+			s.chunks[0] = nil
+			s.chunks = s.chunks[1:]
+		}
+		return n, nil
+	}
+	s.done()
+	if s.err != nil {
+		return 0, s.err
+	}
+	return s.body.Read(p)
+}
+
+func (s *heldStream) Close() error {
+	err := s.body.Close()
+	s.chunks = nil
+	s.done()
+	return err
+}
+
+func (s *heldStream) done() {
+	s.once.Do(func() {
+		s.budget.release(s.reserved)
+		s.buffer = nil
+	})
 }

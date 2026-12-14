@@ -646,6 +646,8 @@ func (b *ACPMCPBroker) blockApproval(ctx context.Context, call *acpMCPApprovalCa
 		if err != nil {
 			return nil, false, err
 		}
+	case store.ExternalEffectInFlight, store.ExternalEffectSucceeded, store.ExternalEffectOutcomeUnknown:
+		fallthrough
 	default:
 		return nil, false, store.ErrConflict
 	}

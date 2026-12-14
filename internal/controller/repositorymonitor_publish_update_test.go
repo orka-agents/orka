@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,61 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestRepositoryMonitorReviewCompactionKeepsFallback(t *testing.T) {
+	t.Parallel()
+	const endpoint = "/repos/orka-agents/orka/pulls/1/reviews/123"
+	for _, tc := range []struct {
+		name      string
+		getStatus int
+		putStatus int
+	}{
+		{"lookup fails", http.StatusForbidden, 0},
+		{"update fails", http.StatusOK, http.StatusBadGateway},
+		{"update works", http.StatusOK, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var methods []string
+			var update string
+			transport := controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+				methods = append(methods, req.Method)
+				var status int
+				var body string
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == endpoint+"/comments":
+					status = tc.getStatus
+					body = `[{"id":8,"in_reply_to_id":9,"body":"<!-- orka:repo-monitor-inline review=review-1 finding=f-a -->"},{"id":9,"body":"<!-- orka:repo-monitor-inline review=review-1 finding=f-a -->"}]`
+				case req.Method == http.MethodPut && req.URL.Path == endpoint && tc.putStatus != 0:
+					var payload struct{ Body string }
+					if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+						t.Fatal(err)
+					}
+					update = payload.Body
+					status, body = tc.putStatus, `{"id":123}`
+				default:
+					t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			reconciler := &RepositoryMonitorReconciler{HTTPClient: &http.Client{Transport: transport}}
+			monitor := repositoryMonitorInventoryTestMonitor()
+			item := &store.MonitorItem{Number: 1}
+			record := &store.ReviewRecord{ID: "review-1", HeadSHA: "abcdef1234567890"}
+			findings := []repositoryMonitorReviewFinding{{ID: "f-a", Priority: "P1", Title: "Anchored", Body: "Anchored description"}, {ID: "f-b", Priority: "P1", Title: "Unanchored", Body: "Unanchored description"}}
+			fallback := renderRepositoryMonitorReviewBody(reconciler.commentArt(), monitor, item, nil, record, "publish-1", findings)
+			published := reconciler.compactRepositoryMonitorReview(t.Context(), monitor, item, nil, record, "publish-1", 123, true, findings, fallback, "orka-agents", "orka", "")
+			if tc.putStatus == 0 && strings.Join(methods, ",") != "GET" || tc.putStatus != 0 && strings.Join(methods, ",") != "GET,PUT" {
+				t.Fatalf("unexpected requests: %v", methods)
+			}
+			if tc.putStatus != http.StatusOK && published != fallback || tc.putStatus == http.StatusOK && published != update {
+				t.Fatalf("did not retain the body that was published:\n%s", published)
+			}
+			if tc.putStatus != 0 && (!strings.Contains(update, "#discussion_r9") || strings.Contains(update, "#discussion_r8") || strings.Contains(update, "Anchored description") || !strings.Contains(update, "Unanchored description")) {
+				t.Fatalf("did not compact only the confirmed root:\n%s", update)
+			}
+		})
+	}
+}
 
 func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T) {
 	t.Parallel()
@@ -114,6 +171,65 @@ func TestRepositoryMonitorReviewPublishUpdatesSameHeadVerdictChange(t *testing.T
 				t.Fatalf("after marker recovery: posts=%d updates=%d body=%q, want the recovered review updated", recovered.PostCount, recovered.PutCount, recovered.PutBody)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorReviewPublishUpdatesSameHeadWhenThreadLookupFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	publishServer := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{
+		HeadSHA:        repositoryMonitorTestHeadSHA,
+		FilesBody:      `[{"filename":"main.go","patch":"@@ -9,0 +10,1 @@\n+line10"}]`,
+		CommentsStatus: http.StatusInternalServerError,
+	})
+	t.Cleanup(publishServer.Close)
+	postPassed, postNeedsChanges := true, true
+	monitor := repositoryMonitorReviewIngestTestMonitor("publish-update-lookup")
+	suspend := true
+	monitor.Spec.Suspend = &suspend
+	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: "github-token"}
+	monitor.Spec.Review.Publish = corev1alpha1.RepositoryMonitorReviewPublishSpec{
+		Enabled: true, Mode: repositoryMonitorPublishModeSummaryWithInlineFindings, Event: repositoryMonitorPublishEventComment,
+		PostPassed: &postPassed, PostNeedsChanges: &postNeedsChanges, SameHeadPolicy: repositoryMonitorPublishSameHeadPolicyUpdate,
+		Inline: corev1alpha1.RepositoryMonitorReviewPublishInlineSpec{Enabled: true, MinPriority: repositoryMonitorPublishDefaultInlineMinPriority},
+	}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "github-token", Namespace: "default"}, Data: map[string][]byte{"token": []byte("test-token")}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore, GitHubAPIBaseURL: publishServer.URL}
+	review := func(taskName, verdict string) {
+		t.Helper()
+		if err := cl.Create(ctx, repositoryMonitorReviewIngestTestTask(taskName, monitor.Name, 1, repositoryMonitorTestHeadSHA)); err != nil {
+			t.Fatal(err)
+		}
+		seedRepositoryMonitorQueuedReview(t, ctx, monitorStore, monitor.Name, taskName, repositoryMonitorReviewResultEnvelopeWith(t, 1, repositoryMonitorTestHeadSHA, verdict, func(payload map[string]any) {
+			payload["summary"] = "Review of the head ended with " + verdict + "."
+			priority := "P1"
+			if verdict == repositoryMonitorReviewVerdictPassed {
+				priority = "P3"
+			}
+			payload["findings"] = []map[string]any{{"priority": priority, "confidence": "high", "file": "main.go", "line": 10, "title": "Anchored", "body": "Anchored description.", "recommendation": "Fix it."}}
+		}))
+		if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: monitor.Name}}); err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+	}
+	review("review-first", repositoryMonitorReviewVerdictNeedsChanges)
+	if publishServer.PostCount != 1 || len(publishServer.PostedReview.Comments) != 1 || publishServer.PutCount != 0 {
+		t.Fatalf("first review: posts=%d inline=%d updates=%d, want one inline post and no update", publishServer.PostCount, len(publishServer.PostedReview.Comments), publishServer.PutCount)
+	}
+	review("review-second", repositoryMonitorReviewVerdictPassed)
+	if publishServer.PostCount != 1 || publishServer.PutCount != 1 || !strings.Contains(publishServer.PutBody, "ended with passed") {
+		t.Fatalf("thread lookup failure: posts=%d updates=%d body=%q, want the new verdict published", publishServer.PostCount, publishServer.PutCount, publishServer.PutBody)
 	}
 }
 

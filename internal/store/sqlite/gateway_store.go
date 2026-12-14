@@ -1093,6 +1093,9 @@ func expireGatewayEventTx(
 		if owner == "" || event.ClaimOwner != owner {
 			return store.ErrConflict
 		}
+	case store.GatewayEventCompleted, store.GatewayEventRejected, store.GatewayEventDeadLettered,
+		store.GatewayEventExpired:
+		fallthrough
 	default:
 		return store.ErrConflict
 	}
@@ -1635,6 +1638,9 @@ func (s *Store) MarkGatewayDeliveryTerminal(ctx context.Context, namespace, id, 
 func (s *Store) markGatewayDeliveryTerminalWrite(ctx context.Context, namespace, id, owner string, state store.GatewayDeliveryState, reason string, now time.Time) error {
 	switch state {
 	case store.GatewayDeliveryFailed, store.GatewayDeliveryDeadLettered, store.GatewayDeliveryExpired:
+	case store.GatewayDeliveryPending, store.GatewayDeliverySending, store.GatewayDeliveryDelivered,
+		store.GatewayDeliveryRetryScheduled:
+		fallthrough
 	default:
 		return store.ValidationErrorf("unsupported terminal delivery state %q", state)
 	}

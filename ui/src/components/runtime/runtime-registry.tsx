@@ -9,7 +9,7 @@ import { ApiError, isForbiddenError } from '@/lib/api-client'
 import { useAgentRuntimes, useRuntimePools } from '@/hooks/use-runtimes'
 import type { AgentRuntime, RuntimePool } from '@/schemas/runtime'
 
-function stateClass(state?: string) {
+function stateClass(state = '') {
   switch (state) {
     case 'Serving':
     case 'Accepting':

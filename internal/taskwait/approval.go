@@ -141,9 +141,11 @@ func AcceptsApprovalDecision(task *corev1alpha1.Task, approvalID string) bool {
 		return task.Status.Phase == corev1alpha1.TaskPhaseSucceeded
 	case corev1alpha1.TaskWaitStateWaiting:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskWaitStateResuming, corev1alpha1.TaskWaitStateResumed,
+		corev1alpha1.TaskWaitStateExpired, corev1alpha1.TaskWaitStateCancelled,
+		corev1alpha1.TaskWaitStateAbandoned:
 	}
+	return false
 }
 
 func sessionName(task *corev1alpha1.Task) string {

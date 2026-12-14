@@ -11,12 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-var _ store.OutboxProjectionStore = (*Store)(nil)
 var _ store.OutboxPersistenceStore = (*Store)(nil)
-
-func (s *Store) EnqueueOutboxProjection(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
-	return s.enqueueOutboxProjection(ctx, projection, fence)
-}
 
 func (s *Store) EnqueueOutboxProjectionRecord(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
 	return writeOperation(ctx, s, "EnqueueOutboxProjectionRecord", &fence, func(ctx context.Context) (*store.OutboxProjection, error) {
@@ -61,10 +56,6 @@ func (s *Store) GetOutboxProjection(ctx context.Context, id string) (*store.Outb
 		return nil, err
 	}
 	return &projection, nil
-}
-
-func (s *Store) ClaimOutboxProjections(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
-	return s.claimOutboxProjections(ctx, request)
 }
 
 func (s *Store) ClaimOutboxProjectionRecords(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
@@ -181,11 +172,6 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 	return claimed, nil
 }
 
-//nolint:gocyclo // Completion validates distinct retry, delivery, and dead-letter invariants.
-func (s *Store) CompleteOutboxProjection(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {
-	return s.completeOutboxProjection(ctx, request)
-}
-
 func (s *Store) CompleteOutboxProjectionRecord(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {
 	return writeOperation(ctx, s, "CompleteOutboxProjectionRecord", &request.Fence, func(ctx context.Context) (*store.OutboxProjection, error) {
 		return s.completeOutboxProjection(ctx, request)
@@ -249,6 +235,8 @@ func (s *Store) completeOutboxProjection(ctx context.Context, request store.Comp
 		if request.DeliveryDigest != "" {
 			return nil, store.ValidationErrorf("dead-lettered outbox projection must not set a delivery digest")
 		}
+	case store.OutboxProjectionDelivering:
+		fallthrough
 	default:
 		return nil, store.ValidationErrorf("outbox completion state must be Pending, Delivered, or DeadLetter")
 	}
@@ -441,9 +429,9 @@ func outboxCompletionMatches(projection store.OutboxProjection, request store.Co
 			projection.AvailableAt.Equal(request.AvailableAt)
 	case store.OutboxProjectionDeadLetter:
 		return projection.DeliveryDigest == "" && projection.LastError == request.LastError
-	default:
-		return false
+	case store.OutboxProjectionDelivering:
 	}
+	return false
 }
 
 func getOutboxProjection(ctx context.Context, q controlQueryRower, id string) (store.OutboxProjection, error) {
