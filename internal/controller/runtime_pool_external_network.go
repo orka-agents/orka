@@ -260,7 +260,7 @@ func (r *RuntimePoolReconciler) deleteExternalCoreNetworkPolicies(ctx context.Co
 		policyReconciler.ControllerNamespace, policyReconciler.ControllerAPIPort = frozenTargets[1].Namespace, frozenTargets[1].Port
 	}
 	remaining := false
-	for _, expected := range policyReconciler.runtimePoolNetworkPolicies(cfg) {
+	for _, expected := range append(policyReconciler.runtimePoolNetworkPolicies(cfg), runtimePoolClusterDNSEgressPolicy(cfg)) {
 		policy := &networkingv1.NetworkPolicy{}
 		if err := uncachedReader(r.APIReader, r.Client).Get(ctx, client.ObjectKeyFromObject(&expected), policy); err != nil {
 			if apierrors.IsNotFound(err) {

@@ -40,6 +40,7 @@ func DialOptions() []grpc.DialOption {
 type ClientConfig struct {
 	Dataset        string
 	ServerRevision int
+	Families       []string
 	Bulk           grpc.ClientConnInterface
 	MaxBlobBytes   int64
 	Limits         storagev1.ProviderLimits
@@ -52,6 +53,7 @@ type Client struct {
 	bulkConn       *grpc.ClientConn
 	dataset        string
 	serverRevision int
+	declared       map[string]bool
 	maxBlobBytes   int64
 	limits         storagev1.ProviderLimits
 }
@@ -98,9 +100,16 @@ func NewClient(conn grpc.ClientConnInterface, config ClientConfig) *Client {
 	}
 	direct, _ := conn.(*grpc.ClientConn)
 	bulkDirect, _ := bulk.(*grpc.ClientConn)
+	var declared map[string]bool
+	if config.Families != nil {
+		declared = make(map[string]bool, len(config.Families))
+		for _, family := range config.Families {
+			declared[family] = true
+		}
+	}
 	return &Client{
 		stubs: newClientStubs(conn), bulk: newClientStubs(bulk), conn: direct, bulkConn: bulkDirect,
-		dataset: config.Dataset, serverRevision: revision, maxBlobBytes: maxBlob, limits: config.Limits,
+		dataset: config.Dataset, serverRevision: revision, declared: declared, maxBlobBytes: maxBlob, limits: config.Limits,
 	}
 }
 
@@ -127,11 +136,13 @@ func (c *Client) prepare(ctx context.Context, m *method, req proto.Message, conn
 		return nil, nil, fmt.Errorf("%w: %s was not sent: %w", storagev1.ErrUnavailable, m.name, err)
 	}
 	if m.since > c.serverRevision {
-		return nil, nil, fmt.Errorf("%w: storage server protocol revision %d does not serve %s",
-			storagev1.ErrIncompatible, c.serverRevision, m.name)
+		return nil, nil, UnservedFamilyError{Family: m.family, Method: m.name, ServerRevision: c.serverRevision}
 	}
-	if field, invalid := firstInvalidString(req.ProtoReflect()); invalid {
-		return nil, nil, storagev1.ValidationErrorf("%s request field %s is not valid UTF-8", m.name, field)
+	if c.declared != nil && !c.declared[m.family] {
+		return nil, nil, UnservedFamilyError{Family: m.family, Method: m.name, Undeclared: true}
+	}
+	if field, problem, forbidden := firstForbiddenString(req.ProtoReflect()); forbidden {
+		return nil, nil, storagev1.ValidationErrorf("%s request field %s %s", m.name, field, problem)
 	}
 	if size := proto.Size(req); size > limit {
 		return nil, nil, storagev1.TooLargeError{What: m.name + " request", Size: int64(size), Limit: int64(limit)}
@@ -198,7 +209,7 @@ func (c *Client) upload(ctx context.Context, m *method, request, response proto.
 	open func(context.Context, ...grpc.CallOption) (grpc.ClientStream, error)) error {
 	path := blobPathOf(request.ProtoReflect().Descriptor())
 	data := takeBlob(request.ProtoReflect(), path)
-	what, limit := m.name+" blob", c.maxBlobBytes
+	what, limit := m.name+" blob", blobBound(path, c.maxBlobBytes)
 	if m.contract == storagev1.ArtifactsContract && c.limits.MaxArtifactBytes > 0 && c.limits.MaxArtifactBytes < limit {
 		what, limit = "artifact", c.limits.MaxArtifactBytes
 	}
@@ -246,8 +257,8 @@ func (c *Client) checkServed(m *method, served metadata.MD) error {
 }
 
 func marshalHeader(m *method, what string, message proto.Message) (string, error) {
-	if field, invalid := firstInvalidString(message.ProtoReflect()); invalid {
-		return "", storagev1.ValidationErrorf("%s %s field %s is not valid UTF-8", m.name, what, field)
+	if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+		return "", storagev1.ValidationErrorf("%s %s field %s %s", m.name, what, field, problem)
 	}
 	raw, err := proto.Marshal(message)
 	if err != nil {
@@ -273,8 +284,9 @@ func (c *Client) download(ctx context.Context, m *method, request, response prot
 		return decodeError(ctx, m, err, evidence)
 	}
 	declared, headerErr := parseBlobHeader(header)
-	if headerErr == nil && declared.size > c.maxBlobBytes {
-		return storagev1.TooLargeError{What: m.name + " response blob", Size: declared.size, Limit: c.maxBlobBytes}
+	limit := blobBound(blobPathOf(response.ProtoReflect().Descriptor()), c.maxBlobBytes)
+	if headerErr == nil && declared.size > limit {
+		return storagev1.TooLargeError{What: m.name + " response blob", Size: declared.size, Limit: limit}
 	}
 	if err := stream.RecvMsg(response); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -307,6 +319,10 @@ func (c *Client) responseError(m *method, err error) error {
 		return fmt.Errorf("%w: %s response cannot be decoded: %v", storagev1.ErrOutcomeUnknown, m.name, err)
 	}
 	return fmt.Errorf("%w: %s response cannot be decoded: %v", storagev1.ErrIncompatible, m.name, err)
+}
+
+func missingResult(field string) error {
+	return fmt.Errorf("the response omits %s", field)
 }
 
 func missingWriteBack(param string) error {

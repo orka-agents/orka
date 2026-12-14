@@ -96,6 +96,8 @@ type repositoryMonitorReviewFinding struct {
 	ResolvedHead      string `json:"resolvedHead,omitempty"`
 	OutsideChanges    bool   `json:"outsideChanges,omitempty"`
 	SecuritySensitive bool   `json:"securitySensitive,omitempty"`
+	AlreadyRaised     string `json:"alreadyRaised,omitempty"`
+	AlreadyRaisedURL  string `json:"alreadyRaisedURL,omitempty"`
 }
 
 type repositoryMonitorReviewPreviousFinding struct {
@@ -127,9 +129,25 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		return false, false, nil
 	}
 
-	items, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
-	if err != nil {
-		return false, false, err
+	var items []store.MonitorItem
+	cursor := ""
+	for {
+		page, next, err := r.Store.ListMonitorItems(ctx, store.MonitorItemFilter{
+			Namespace:     monitor.Namespace,
+			MonitorName:   monitor.Name,
+			Kind:          repositoryMonitorPullRequestKind,
+			ReviewVerdict: repositoryMonitorRunPhaseQueued,
+			Limit:         200,
+			Cursor:        cursor,
+		})
+		if err != nil {
+			return false, false, err
+		}
+		items = append(items, page...)
+		if next == "" {
+			break
+		}
+		cursor = next
 	}
 
 	ingested := false
@@ -232,6 +250,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if err != nil {
 		return false, err
 	}
+	repositoryMonitorValidateAlreadyRaisedFindings(review, repositoryMonitorReviewPromptExistingThreadURLs(task.Spec.Prompt))
 	reviewedHead := strings.TrimSpace(review.HeadSHA)
 	ledger := repositoryMonitorMergeFindingLedger(plan, review, reviewedHead, recordID, repositoryMonitorReviewChangedLines(plan, task.Spec.Prompt))
 	findingsJSON, err := repositoryMonitorReviewFindingsJSON(ledger)
@@ -406,6 +425,23 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			}
 			return result, false, fmt.Errorf("load repository validation command binding: %w", bindingErr)
 		}
+		var refusal *tools.RepositoryValidationRefusal
+		if binding == nil {
+			var refusalErr error
+			refusal, refusalErr = tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
+			if refusalErr != nil {
+				return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
+			}
+			result.TaskName = ""
+		}
+		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
+			if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+				return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
+			}
+			result.Status = repositoryMonitorValidationStatusFailed
+			result.Evidence = "The review task no longer matches its stored binding."
+			return result, false, nil
+		}
 		if binding != nil {
 			if !binding.MatchesReview(reviewTask, monitor, result.Image, strings.TrimSpace(reviewTask.Annotations[labels.AnnotationMonitorHeadSHA])) {
 				result.Status = repositoryMonitorValidationStatusFailed
@@ -417,22 +453,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Evidence = "The validation task could not be created after its command was durably bound."
 			return result, false, nil
 		}
-		refusal, refusalErr := tools.FindRepositoryValidationRefusal(ctx, r.Store, reviewTask.Namespace, result.TaskName, string(reviewTask.UID))
-		if refusalErr != nil {
-			return result, false, fmt.Errorf("load repository validation refusal: %w", refusalErr)
-		}
-		result.TaskName = ""
-		if refusal != nil {
-			result.Status = repositoryMonitorValidationStatusRefused
-			result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
+		if refusal == nil {
+			result.Evidence = "The reviewer did not run required validation."
 			return result, false, nil
 		}
-		result.Evidence = "The reviewer did not run required validation."
+		result.Status = repositoryMonitorValidationStatusRefused
+		result.Evidence = repositoryMonitorValidationRefusalEvidence(refusal)
 		return result, false, nil
 	} else if err != nil {
 		return result, false, err
 	}
 	result.TaskName = validationTask.Name
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, reviewTask, monitor); err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			result.Status = repositoryMonitorValidationStatusFailed
+			result.Evidence = "The review task no longer matches its stored binding."
+			return result, false, nil
+		}
+		return result, false, fmt.Errorf("verify repository validation review binding: %w", err)
+	}
 	if err := validateRepositoryMonitorValidationTask(monitor, reviewTask, validationTask, result.Image); err != nil {
 		result.Status = repositoryMonitorValidationStatusFailed
 		result.Evidence = boundRepositoryMonitorValidationEvidence(err.Error())
@@ -476,9 +515,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 	}
 
 	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask, binding.OutputTailBytes)
+	return repositoryMonitorCompletedValidationResult(monitor, validationTask, result), false, nil
+}
+
+func repositoryMonitorCompletedValidationResult(monitor *corev1alpha1.RepositoryMonitor, validationTask *corev1alpha1.Task, result repositoryMonitorValidationResult) repositoryMonitorValidationResult {
 	if validationTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		result.Status = repositoryMonitorValidationStatusPassed
-		return result, false, nil
+		return result
 	}
 	if validationTask.Status.Phase == corev1alpha1.TaskPhaseFailed &&
 		validationTask.Status.ExecutionOutcome != nil &&
@@ -488,10 +531,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 			result.Status = repositoryMonitorValidationStatusEnvFailed
 			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
 		}
-		return result, false, nil
+		return result
 	}
 	result.Status = repositoryMonitorValidationStatusUnavailable
-	return result, false, nil
+	return result
 }
 
 func repositoryMonitorValidationEnvironmentFailure(monitor *corev1alpha1.RepositoryMonitor, outcome *corev1alpha1.TaskWorkloadExecutionOutcome) string {
@@ -799,6 +842,16 @@ func repositoryMonitorReviewRecordMatchesValidationPolicy(monitor *corev1alpha1.
 	return record != nil && strings.TrimSpace(record.ValidationImage) == image
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordMatchesFreshnessPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
+		return false, nil
+	}
+	if record.ValidationStatus != repositoryMonitorValidationStatusEnvFailed {
+		return true, nil
+	}
+	return tools.RepositoryValidationReviewSettingsMatch(ctx, r.Store, monitor, record)
+}
+
 func repositoryMonitorReviewRecordAllowsAutomerge(monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) bool {
 	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
 		return false
@@ -1083,7 +1136,13 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecordToItem(c
 			}
 			marksFresh = !pending
 		}
-		if reason == "" && marksFresh && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
+		if reason == "" && marksFresh {
+			marksFresh, err = r.repositoryMonitorReviewRecordMatchesFreshnessPolicy(ctx, monitor, record)
+			if err != nil {
+				return err
+			}
+		}
+		if reason == "" && marksFresh {
 			item.LastReviewedHeadSHA = record.HeadSHA
 		} else {
 			item.LastReviewedHeadSHA = ""

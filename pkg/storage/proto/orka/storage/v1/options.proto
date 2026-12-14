@@ -64,12 +64,21 @@ extend google.protobuf.FieldOptions {
   // blob marks the bytes field a streaming RPC carries in chunks. A
   // client-streaming RPC has exactly one blob field in its request, and a
   // server-streaming RPC exactly one in its response, either at the top level
-  // or inside singular message fields. A unary RPC has none.
+  // or inside singular message fields, unless it streams lists, whose items
+  // may instead each carry one inside their singular message fields. A unary
+  // RPC has none.
   bool blob = 51035;
-  // list marks the repeated field a server-streaming read splits across its
+  // list marks a repeated field a server-streaming read splits across its
   // response messages, so a list too large for one message still crosses the
-  // wire. The field sits at the top level of the response, which then carries
-  // no blob; every response message after the first carries only the next
-  // part of the list.
+  // wire. The field sits in the response or in a message it holds through
+  // singular message fields outside any oneof, such as the messages of
+  // GetSession's session; the response then carries no blob outside its
+  // lists' items. A response may mark several lists, which cross one after
+  // another in field order. Every response message after the first carries
+  // only the next part of the lists and the singular fields that lead to
+  // them, and an item whose blob does not fit in one message is followed by
+  // messages that each carry only the next part of its blob. A record whose
+  // own field is marked travels whole in a unary message, and a request never
+  // marks a list of its own.
   bool list = 51036;
 }

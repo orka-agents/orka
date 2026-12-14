@@ -15,7 +15,53 @@ import (
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/wire"
 )
+
+func TestStorageFailureMapsAdapterErrors(t *testing.T) {
+	unserved := wire.UnservedFamilyError{Family: "MemoryStore", Method: "GetMemory"}
+	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
+	routes := map[string]struct {
+		err     error
+		status  int
+		message string
+	}{
+		"/unavailable": {storageFailure(fmt.Errorf("get result: %w", store.ErrUnavailable), "failed to get result"),
+			http.StatusServiceUnavailable, "storage is temporarily unavailable"},
+		"/not-ready": {storageFailure(fmt.Errorf("get plan: %w", store.ErrNotReady), "failed to get plan"),
+			http.StatusServiceUnavailable, "storage is temporarily unavailable"},
+		"/unserved": {storageFailure(fmt.Errorf("get memory: %w", unserved), "failed to get memory"),
+			http.StatusNotImplemented, "does not serve the MemoryStore family"},
+		"/unserved-raw": {fmt.Errorf("list findings: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "ListFindings"}),
+			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/unserved-memory": {memoryStoreError("get memory", "memory", unserved),
+			http.StatusNotImplemented, "does not serve the MemoryStore family"},
+		"/outcome-unknown": {storageFailure(fmt.Errorf("save: %w", store.ErrOutcomeUnknown), "failed to save"),
+			http.StatusConflict, "do not retry"},
+		"/other-failure": {storageFailure(errors.New("boom"), "failed to get result: boom"),
+			http.StatusInternalServerError, "failed to get result: boom"},
+		"/other-incompatible": {storageFailure(fmt.Errorf("describe: %w", storagev1.ErrIncompatible), "failed to describe"),
+			http.StatusInternalServerError, "failed to describe"},
+	}
+	for path, test := range routes {
+		app.Get(path, func(fiber.Ctx) error { return test.err })
+	}
+	for path, test := range routes {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, test.status, response.StatusCode, path)
+		require.Contains(t, string(body), test.message, path)
+		if test.status == http.StatusServiceUnavailable {
+			require.Equal(t, serviceUnavailableRetryAfterSeconds, response.Header.Get(fiber.HeaderRetryAfter), path)
+		} else {
+			require.Empty(t, response.Header.Get(fiber.HeaderRetryAfter), path)
+		}
+	}
+}
 
 func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
 	t.Parallel()
@@ -50,6 +96,37 @@ func TestStorageErrorRetryHintsRequireKnownUncommittedOutcome(t *testing.T) {
 		if test.status == http.StatusConflict {
 			require.Contains(t, string(body), "outcome is unknown; do not retry this request", path)
 		}
+	}
+}
+
+func TestStorageFailureAfterCommitNeverAsksForARetry(t *testing.T) {
+	app := fiber.New(fiber.Config{ErrorHandler: customErrorHandler})
+	routes := map[string]struct {
+		err     error
+		status  int
+		message string
+	}{
+		"/unavailable": {fmt.Errorf("update finding: %w", store.ErrUnavailable), http.StatusInternalServerError, "failed to update finding"},
+		"/not-ready":   {fmt.Errorf("update finding: %w", store.ErrNotReady), http.StatusInternalServerError, "failed to update finding"},
+		"/outcome-unknown": {fmt.Errorf("update finding: %w", store.ErrOutcomeUnknown),
+			http.StatusConflict, "do not retry"},
+		"/unserved": {fmt.Errorf("update finding: %w", wire.UnservedFamilyError{Family: "SecurityStore", Method: "UpsertFinding"}),
+			http.StatusNotImplemented, "does not serve the SecurityStore family"},
+		"/failure": {errors.New("boom"), http.StatusInternalServerError, "failed to update finding"},
+	}
+	for path, test := range routes {
+		app.Get(path, func(fiber.Ctx) error { return storageFailureAfterCommit(test.err, "failed to update finding") })
+	}
+	for path, test := range routes {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, test.status, response.StatusCode, path)
+		require.Contains(t, string(body), test.message, path)
+		require.NotContains(t, string(body), "retry the request", path)
+		require.Empty(t, response.Header.Get(fiber.HeaderRetryAfter), path)
 	}
 }
 

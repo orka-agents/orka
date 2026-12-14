@@ -8,6 +8,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -190,6 +191,22 @@ type RepositoryMonitorPullRequestTarget struct {
 	// +listType=set
 	// +optional
 	IncludeLabels []string `json:"includeLabels,omitempty"`
+
+	// Authors optionally restricts pull request inventory to pull requests
+	// opened by one of these GitHub logins, matched case-insensitively. A
+	// "[bot]" suffix names a GitHub App account, and an underscore allows an
+	// enterprise managed user login. Other pull requests get no
+	// review, repair, or readiness status, and a targeted command or event for
+	// one is refused. When includeLabels or repair labels are also set, a pull
+	// request must satisfy both. MaxPerRun counts only pull requests that
+	// pass this filter. It cannot be combined with issue implementation,
+	// whose pull requests are opened by the implementer.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=44
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9]([A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(\[bot\])?$`
+	// +listType=set
+	// +optional
+	Authors []string `json:"authors,omitempty"`
 }
 
 // RepositoryMonitorIssueTarget configures issue monitoring.
@@ -875,6 +892,38 @@ type RepositoryMonitorValidationSpec struct {
 	// +kubebuilder:validation:Maximum=4096
 	// +optional
 	OutputTailBytes *int32 `json:"outputTailBytes,omitempty"`
+
+	// Resources sets CPU and memory for the validation container. Omitted values
+	// keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
+	// +optional
+	Resources *RepositoryMonitorValidationResources `json:"resources,omitempty"`
+
+	// Timeout bounds one validation Task, including its checkout. Default 45m.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('90m')",message="timeout must be between 1m and 90m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// RepositoryMonitorValidationResources sets the CPU and memory of a validation container.
+type RepositoryMonitorValidationResources struct {
+	// Requests are the CPU and memory the validation container reserves.
+	// +optional
+	Requests *RepositoryMonitorValidationResourceList `json:"requests,omitempty"`
+
+	// Limits are the CPU and memory the validation container may use.
+	// +optional
+	Limits *RepositoryMonitorValidationResourceList `json:"limits,omitempty"`
+}
+
+// RepositoryMonitorValidationResourceList holds the resources a validation container may set.
+type RepositoryMonitorValidationResourceList struct {
+	// CPU is the CPU quantity.
+	// +optional
+	CPU *resource.Quantity `json:"cpu,omitempty"`
+
+	// Memory is the memory quantity.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.

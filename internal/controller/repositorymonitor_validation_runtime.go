@@ -162,6 +162,12 @@ func (r *TaskReconciler) repositoryMonitorValidationTask(ctx context.Context, ta
 	if string(parent.UID) != binding.ReviewTaskUID || !binding.MatchesReview(parent, monitor, binding.Image, binding.HeadSHA) {
 		return true, repositoryMonitorValidationConfinementErrorf("immutable validation provenance does not match its review Task")
 	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.RepositoryValidationBindings, parent, monitor); err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			return true, repositoryMonitorValidationConfinementErrorf("review Task no longer matches its durable binding")
+		}
+		return true, fmt.Errorf("verify review Task binding: %w", err)
+	}
 	if err := validateRepositoryMonitorValidationTask(monitor, parent, task, binding.Image); err != nil {
 		return true, repositoryMonitorValidationConfinementErrorf("validation Task no longer matches immutable provenance: %v", err)
 	}

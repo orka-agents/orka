@@ -35,7 +35,20 @@ import (
 var (
 	workspaceDir                  = "/workspace"
 	setupGitCredentialsForGeneral = common.SetupGitCredentials
+	newGeneralEventRecorder       = common.NewHTTPEventRecorderFromEnv
 )
+
+type commandExitError struct {
+	exitErr *exec.ExitError
+}
+
+func (err *commandExitError) Error() string {
+	return fmt.Sprintf("command exited with code %d: %v", err.exitErr.ExitCode(), err.exitErr)
+}
+
+func (err *commandExitError) Unwrap() error {
+	return err.exitErr
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -52,6 +65,9 @@ func generalWorkerExitCode(err error) int {
 	}
 	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
+	}
+	if commandErr, ok := errors.AsType[*commandExitError](err); ok {
+		return commandErr.exitErr.ExitCode()
 	}
 	return 1
 }
@@ -86,7 +102,7 @@ func run() (err error) {
 	baseEnv := workerenv.ParseBaseEnv(os.Getenv)
 	taskName := baseEnv.TaskName
 	taskNamespace := baseEnv.TaskNamespace
-	eventRecorder := common.NewHTTPEventRecorderFromEnv()
+	eventRecorder := newGeneralEventRecorder()
 	defer func() {
 		err = finishGeneralWorkerRun(ctx, eventRecorder, taskName, err)
 	}()
@@ -149,12 +165,7 @@ func run() (err error) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
-			recordGeneralWorkerFailed(
-				eventRecorder,
-				taskName,
-				fmt.Errorf("command exited with code %d: %w", exitErr.ExitCode(), err),
-			)
-			os.Exit(exitErr.ExitCode())
+			return &commandExitError{exitErr: exitErr}
 		}
 		return err
 	}
@@ -304,7 +315,10 @@ func configurePublicationRemote(workDir string) error {
 	if publicationRepo == "" || strings.TrimSpace(os.Getenv(workerenv.PushBranch)) == "" {
 		return nil
 	}
-	command := exec.Command("git", "-C", workDir, "remote", "set-url", "origin", publicationRepo)
+	if strings.HasPrefix(publicationRepo, "-") || strings.ContainsAny(publicationRepo, "\x00\r\n") {
+		return fmt.Errorf("configure publication Git remote: invalid repository value")
+	}
+	command := exec.Command("git", "-C", workDir, "remote", "set-url", "--", "origin", publicationRepo)
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("configure publication Git remote: %w", err)
 	}
