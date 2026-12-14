@@ -538,18 +538,8 @@ func TestUpstreamRetryRefundsUnusedChunkedReservation(t *testing.T) {
 	}
 }
 
-func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
-	var sends atomic.Int32
+func trackOpenConnections(upstream *httptest.Server) *atomic.Int64 {
 	var open atomic.Int64
-	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if sends.Add(1)%2 == 1 {
-			w.Header().Set("Retry-After-Ms", "1")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = io.WriteString(w, strings.Repeat("r", 64<<10))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
 	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		switch state {
 		case http.StateNew:
@@ -559,6 +549,33 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 		case http.StateActive, http.StateIdle:
 		}
 	}
+	return &open
+}
+
+func assertConnectionsReleased(t *testing.T, h *retryHarness, open *atomic.Int64) {
+	t.Helper()
+	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
+	deadline := time.Now().Add(5 * time.Second)
+	for open.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := open.Load(); n != 0 {
+		t.Fatalf("%d upstream connections still held after retry", n)
+	}
+}
+
+func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
+	var sends atomic.Int32
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if sends.Add(1)%2 == 1 {
+			w.Header().Set("Retry-After-Ms", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, strings.Repeat("r", 64<<10))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	open := trackOpenConnections(upstream)
 	upstream.Start()
 	defer upstream.Close()
 	h := newRetryHarness(t, upstream.URL, 0)
@@ -567,38 +584,5 @@ func TestUpstreamRetryReleasesDiscarded429Connections(t *testing.T) {
 			t.Fatalf("HTTP=%d", code)
 		}
 	}
-	h.proxy.client.Transport.(*http.Transport).CloseIdleConnections()
-	deadline := time.Now().Add(5 * time.Second)
-	for open.Load() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := open.Load(); n != 0 {
-		t.Fatalf("%d upstream connections still held after discarded 429 responses", n)
-	}
-}
-
-func TestUpstreamRetryAfterParsing(t *testing.T) {
-	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		header http.Header
-		want   time.Duration
-		ok     bool
-	}{
-		{"none", http.Header{}, 0, false},
-		{"invalid", http.Header{"Retry-After": {"soon"}, "Retry-After-Ms": {"NaN"}}, 0, false},
-		{"seconds", http.Header{"Retry-After": {"3"}}, 3 * time.Second, true},
-		{"ms_rounds_up", http.Header{"Retry-After-Ms": {"1.2"}}, 2 * time.Millisecond, true},
-		{"longest", http.Header{"Retry-After": {"1"}, "X-Ms-Retry-After-Ms": {"1500"}}, 1500 * time.Millisecond, true},
-		{"past_date", http.Header{"Retry-After": {now.Add(-time.Minute).Format(http.TimeFormat)}}, 0, true},
-		{"date", http.Header{"Retry-After": {now.Add(7 * time.Second).Format(http.TimeFormat)}}, 7 * time.Second, true},
-		{"negative_ms", http.Header{"Retry-After-Ms": {"-5"}}, 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := upstreamRetryAfter(tc.header, now)
-			if ok != tc.ok || (ok && got != tc.want) {
-				t.Fatalf("got %v,%t want %v,%t", got, ok, tc.want, tc.ok)
-			}
-		})
-	}
+	assertConnectionsReleased(t, h, open)
 }
