@@ -49,6 +49,7 @@ type ACPMCPAuthenticatedTask struct {
 	AgentUID     string
 	SessionName  string
 	Deadline     time.Time
+	ProviderKind string `json:"-"`
 }
 
 type acpMCPAuthenticatedTaskContextKey struct{}
@@ -579,6 +580,9 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			if toolContext != nil {
 				copy := *toolContext
 				copy.Namespace = request.Namespace
+				if authenticated, ok := ACPMCPAuthenticatedTaskFromContext(ctx); ok {
+					copy.RuntimeProviderKind = authenticated.ProviderKind
+				}
 				copy.TaskUID = string(request.Metadata.TaskUID)
 				copy.ToolCallID = request.Call.CallID
 				copy.OperationID = string(request.Metadata.OperationID)
@@ -943,6 +947,7 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
 		return
 	}
+	credentials.Task.ProviderKind = credentials.RuntimeProfile.ProviderKind
 	outcome.task = &credentials.Task
 	if mismatch := harnessv2.CompareFence(credentials.ExpectedFence, request.Metadata.Fence, true); mismatch != harnessv2.FenceMatch {
 		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorFenceStale, "MCP broker fence is stale")

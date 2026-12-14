@@ -423,8 +423,10 @@ func TestACPMCPBrokerPassesResolvedTaskIdentityToExecutor(t *testing.T) {
 		Prompts: ACPMCPPromptAuthorizerFunc(func(context.Context, harnessv2.MCPBrokerCallRequest) error { return nil }),
 		Executor: ACPMCPToolExecutorFunc(func(ctx context.Context, _ harnessv2.MCPBrokerCallRequest, _ harnessv2.MCPToolDescriptor) (json.RawMessage, error) {
 			got, ok := ACPMCPAuthenticatedTaskFromContext(ctx)
-			if !ok || got != expectedTask {
-				t.Fatalf("executor task identity = %#v, %v; want %#v, true", got, ok, expectedTask)
+			want := expectedTask
+			want.ProviderKind = profile.ProviderKind
+			if !ok || got != want {
+				t.Fatalf("executor task identity = %#v, %v; want %#v, true", got, ok, want)
 			}
 			return json.RawMessage(acpMCPTestOKBody), nil
 		}),
