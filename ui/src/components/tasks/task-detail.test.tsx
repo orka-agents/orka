@@ -851,7 +851,7 @@ describe('TaskDetail', () => {
     render(<TaskDetail taskId="child-task" />)
     const link = await screen.findByRole('link', { name: 'the-parent' })
     expect(link).toHaveAttribute('href', '/tasks/$taskId')
-    expect(link.closest('p')).toHaveTextContent('Child of the-parent')
+    expect(link.parentElement).toHaveTextContent('Child of the-parent')
   })
 
   it('says a fork was forked from its source instead of calling it a child', async () => {
@@ -872,7 +872,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="fork-task" />)
     await screen.findByTestId('fork-provenance')
-    const header = screen.getAllByRole('link', { name: 'source-task' }).map((link) => link.closest('p')).find(Boolean)
+    const header = screen.getAllByRole('link', { name: 'source-task' }).map((link) => link.parentElement).find(Boolean)
     expect(header).toHaveTextContent('Forked from source-task')
     expect(screen.queryByText(/Child of/)).not.toBeInTheDocument()
   })

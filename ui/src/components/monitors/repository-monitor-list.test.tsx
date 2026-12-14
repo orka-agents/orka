@@ -88,9 +88,12 @@ describe('RepositoryMonitorList', () => {
     render(<RepositoryMonitorList />)
 
     expect(screen.getByRole('link', { name: 'repo-monitor' })).toBeInTheDocument()
-    expect(screen.getByText('orka-agents/orka · main · */15 * * * *')).toBeInTheDocument()
-    expect(screen.getByText(/Pending reviews:/)).toHaveTextContent('Pending reviews: 2')
-    expect(screen.getByText(/Active repairs:/)).toHaveTextContent('Active repairs: 1')
+    expect(screen.getByText('orka-agents/orka · main')).toBeInTheDocument()
+    expect(screen.getByText('*/15 * * * *')).toBeInTheDocument()
+    const row = screen.getByRole('row', { name: /repo-monitor/ })
+    expect(row.querySelector('[data-l="Pending reviews"]')).toHaveTextContent('2')
+    expect(row.querySelector('[data-l="Active repairs"]')).toHaveTextContent('1')
+    expect(row.querySelector('[data-l="Open PRs"]')).toHaveTextContent('4')
     expect(screen.getByText('30s ago')).toBeInTheDocument()
   })
 
@@ -102,11 +105,12 @@ describe('RepositoryMonitorList', () => {
 
     render(<RepositoryMonitorList />)
 
-    expect(screen.getByText('orka-agents/orka · main · manual')).toBeInTheDocument()
+    expect(screen.getByText('orka-agents/orka · main')).toBeInTheDocument()
+    expect(screen.getByText('manual')).toBeInTheDocument()
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
   })
 
-  it('titles each card with the monitor name so monitors of one repository stay distinct', () => {
+  it('titles each row with the monitor name so monitors of one repository stay distinct', () => {
     mockUseRepositoryMonitors.mockReturnValue({
       isLoading: false,
       data: {
@@ -121,23 +125,10 @@ describe('RepositoryMonitorList', () => {
 
     expect(screen.getByRole('link', { name: 'orka-main' })).toHaveAttribute('href', '/monitors/$monitorId')
     expect(screen.getByRole('link', { name: 'orka-nightly' })).toBeInTheDocument()
-    expect(screen.getAllByText('orka-agents/orka · main · */15 * * * *')).toHaveLength(2)
+    expect(screen.getAllByText('orka-agents/orka · main')).toHaveLength(2)
   })
 
-  it('keeps the card icon full size beside a long monitor name', () => {
-    const longName = 'orka-pull-request-review-monitor-for-the-main-branch'
-    mockUseRepositoryMonitors.mockReturnValue({
-      isLoading: false,
-      data: { items: [monitor({ metadata: { name: longName, namespace: 'default' } })] },
-    })
-
-    render(<RepositoryMonitorList />)
-
-    const icon = screen.getByRole('link', { name: longName }).parentElement?.querySelector('svg')
-    expect(icon).toHaveClass('h-5', 'w-5', 'shrink-0')
-  })
-
-  it('names the Ready=False reason on an errored monitor card', () => {
+  it('names the Ready=False reason on an errored monitor row', () => {
     const errored = monitor({
       status: {
         phase: 'Error',
@@ -151,7 +142,7 @@ describe('RepositoryMonitorList', () => {
     expect(screen.getByText('InvalidSchedule')).toHaveAttribute('title', 'end of range (61) above maximum (59): 61')
   })
 
-  it('adds no reason to a suspended monitor card', () => {
+  it('adds no reason to a suspended monitor row', () => {
     const suspended = monitor({
       status: {
         phase: 'Suspended',

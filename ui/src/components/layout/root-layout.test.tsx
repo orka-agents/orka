@@ -34,8 +34,9 @@ describe('RootLayout', () => {
 
   it('contains sidebar, header, and main content area', () => {
     render(<RootLayout />)
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
-    expect(screen.getByText('default')).toBeInTheDocument()
+    expect(screen.getByText('Home')).toBeInTheDocument()
+    expect(screen.getByRole('banner')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')
     expect(screen.getByTestId('outlet')).toBeInTheDocument()
   })
 

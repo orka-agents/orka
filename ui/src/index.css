@@ -15,8 +15,13 @@
  */
 
 @theme {
-  /* ---- Neutral ground (light = paper; cards sit on a faint grey page) ---- */
-  --color-background: #fafafa;
+  /* ---- Neutral ground (page and cards share one surface) ---- */
+  --color-background: #ffffff;
+  --color-bar: #fafafa;
+  --color-well: #f3f3f5;
+  --color-mute: #8a8b93;
+  --color-code: #0b0b0c;
+  --color-code-foreground: #f4f4f5;
 
   --color-foreground: #0b0b0c;
   --color-card: #ffffff;
@@ -27,36 +32,36 @@
   /* ---- Interactive: ink. The primary action is the darkest thing on screen. ---- */
   --color-primary: #0b0b0c;
   --color-primary-foreground: #ffffff;
-  --color-secondary: #f0f0f2;
+  --color-secondary: #f3f3f5;
   --color-secondary-foreground: #0b0b0c;
-  --color-muted: #f0f0f2;
-  --color-muted-foreground: #5b5c63;
-  --color-accent: #ececee;
+  --color-muted: #f3f3f5;
+  --color-muted-foreground: #4b4c52;
+  --color-accent: #f3f3f5;
   --color-accent-foreground: #0b0b0c;
-  --color-destructive: #dc2626;
+  --color-destructive: #b91c1c;
   --color-destructive-foreground: #ffffff;
-  --color-border: #e6e6e9;
-  --color-input: #dcdce0;
-  --color-ring: #0b0b0c;
+  --color-border: #d4d4d8;
+  --color-input: #d4d4d8;
+  --color-ring: #0369a1;
 
   /* ---- Phase status tokens (foreground-strength: dots / text / rails) ----
    * Text use: each clears WCAG AA 4.5:1 on card and page backgrounds. */
   --color-status-pending: #b45309;
-  --color-status-running: #0e7490;
-  --color-status-finalizing: #7c3aed;
-  --color-status-succeeded: #047857;
-  --color-status-failed: #be123c;
+  --color-status-running: #0369a1;
+  --color-status-finalizing: #0369a1;
+  --color-status-succeeded: #15803d;
+  --color-status-failed: #b91c1c;
 
   /* ---- Phase status tints (translucent: rails / column fills / soft chips) ---- */
-  --color-status-pending-bg: rgb(245 158 11 / 0.12);
-  --color-status-running-bg: rgb(34 211 238 / 0.12);
-  --color-status-finalizing-bg: rgb(124 58 237 / 0.12);
-  --color-status-succeeded-bg: rgb(16 185 129 / 0.12);
-  --color-status-failed-bg: rgb(244 63 94 / 0.12);
+  --color-status-pending-bg: rgb(180 83 9 / 0.12);
+  --color-status-running-bg: rgb(3 105 161 / 0.12);
+  --color-status-finalizing-bg: rgb(3 105 161 / 0.12);
+  --color-status-succeeded-bg: rgb(21 128 61 / 0.12);
+  --color-status-failed-bg: rgb(185 28 28 / 0.12);
 
   /* ---- Reserved liveness (consumed only in active contexts) ---- */
-  --color-live: #0e7490;
-  --color-live-bg: rgb(34 211 238 / 0.14);
+  --color-live: #0369a1;
+  --color-live-bg: rgb(3 105 161 / 0.14);
 
   /* ---- Task type tokens: greys, so they never compete with phase ---- */
   --color-type-container: #63636b;
@@ -75,6 +80,7 @@
   --shadow-md: 0 4px 12px -4px rgb(0 0 0 / 0.1);
   --shadow-lg: 0 12px 32px -12px rgb(0 0 0 / 0.18);
   --shadow-xl: 0 24px 56px -16px rgb(0 0 0 / 0.24);
+  --shadow-hard: 5px 5px 0 0 #0b0b0c;
 
   /* ---- Motion ---- */
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
@@ -93,42 +99,47 @@
   color-scheme: dark;
 
   --color-background: #09090a;
+  --color-bar: #121214;
+  --color-well: #18181b;
+  --color-mute: #5b5c63;
+  --color-code: #121214;
+  --color-code-foreground: #f4f4f5;
 
   --color-foreground: #f4f4f5;
-  --color-card: #111113;
+  --color-card: #09090a;
   --color-card-foreground: #f4f4f5;
-  --color-popover: #18181b;
+  --color-popover: #09090a;
   --color-popover-foreground: #f4f4f5;
 
   --color-primary: #f4f4f5;
   --color-primary-foreground: #09090a;
-  --color-secondary: #1b1b1e;
+  --color-secondary: #18181b;
   --color-secondary-foreground: #f4f4f5;
-  --color-muted: #1b1b1e;
+  --color-muted: #18181b;
   --color-muted-foreground: #a1a1a9;
-  --color-accent: #222226;
+  --color-accent: #18181b;
   --color-accent-foreground: #f4f4f5;
   --color-destructive: #f87171;
   --color-destructive-foreground: #09090a;
-  --color-border: #232326;
-  --color-input: #2e2e33;
-  --color-ring: #f4f4f5;
+  --color-border: #353539;
+  --color-input: #353539;
+  --color-ring: #4cb8f5;
 
   /* Status: brighter faces so they read on near-black. */
-  --color-status-pending: #f59e0b;
-  --color-status-running: #22d3ee;
-  --color-status-finalizing: #a78bfa;
-  --color-status-succeeded: #34d399;
-  --color-status-failed: #fb7185;
+  --color-status-pending: #f5b544;
+  --color-status-running: #4cb8f5;
+  --color-status-finalizing: #4cb8f5;
+  --color-status-succeeded: #4ade80;
+  --color-status-failed: #f87171;
 
-  --color-status-pending-bg: rgb(245 158 11 / 0.16);
-  --color-status-running-bg: rgb(34 211 238 / 0.16);
-  --color-status-finalizing-bg: rgb(167 139 250 / 0.16);
-  --color-status-succeeded-bg: rgb(52 211 153 / 0.16);
-  --color-status-failed-bg: rgb(251 113 133 / 0.16);
+  --color-status-pending-bg: rgb(245 181 68 / 0.16);
+  --color-status-running-bg: rgb(76 184 245 / 0.16);
+  --color-status-finalizing-bg: rgb(76 184 245 / 0.16);
+  --color-status-succeeded-bg: rgb(74 222 128 / 0.16);
+  --color-status-failed-bg: rgb(248 113 113 / 0.16);
 
-  --color-live: #22d3ee;
-  --color-live-bg: rgb(34 211 238 / 0.18);
+  --color-live: #4cb8f5;
+  --color-live-bg: rgb(76 184 245 / 0.18);
 
   --color-type-container: #a1a1aa;
   --color-type-ai: #d4d4d8;
@@ -140,6 +151,18 @@
   --shadow-md: 0 4px 12px -4px rgb(0 0 0 / 0.6);
   --shadow-lg: 0 12px 32px -12px rgb(0 0 0 / 0.7);
   --shadow-xl: 0 24px 56px -16px rgb(0 0 0 / 0.75);
+  --shadow-hard: 5px 5px 0 0 #f4f4f5;
+}
+
+.bg-code {
+  --color-muted-foreground: #a1a1a9;
+  --color-destructive: #f87171;
+  --color-status-pending: #f5b544;
+  --color-status-running: #4cb8f5;
+  --color-status-finalizing: #4cb8f5;
+  --color-status-succeeded: #4ade80;
+  --color-status-failed: #f87171;
+  --color-live: #4cb8f5;
 }
 
 @layer base {
@@ -214,6 +237,89 @@
 
 @utility animate-freshness {
   animation: orka-freshness 1.2s ease-out;
+}
+
+@keyframes orka-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@utility animate-rise {
+  animation: orka-rise 600ms var(--ease-out-quint) both;
+}
+
+@keyframes orka-sheen {
+  from {
+    background-position: -60% 0;
+  }
+  to {
+    background-position: 160% 0;
+  }
+}
+
+@utility animate-sheen {
+  background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.4), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: orka-sheen 2.2s linear infinite;
+}
+
+@utility label-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+@media (max-width: 700px) {
+  .stack-rows,
+  .stack-rows tbody,
+  .stack-rows tr,
+  .stack-rows td,
+  .stack-rows th[scope="row"] {
+    display: block;
+  }
+  .stack-rows {
+    min-width: 0;
+  }
+  .stack-rows thead {
+    display: none;
+  }
+  .stack-rows tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .stack-rows td,
+  .stack-rows th[scope="row"] {
+    width: auto;
+    max-width: none;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+  }
+  .stack-rows td[data-l] {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .stack-rows td[data-l]::before {
+    content: attr(data-l);
+    flex: none;
+    width: 104px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted-foreground);
+  }
+  .stack-rows td:empty {
+    display: none;
+  }
 }
 
 /*

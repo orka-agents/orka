@@ -18,7 +18,7 @@ export function Distribution({ segments, className }: DistributionProps) {
   return (
     <div className={cn('space-y-2', className)}>
       <div
-        className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
+        className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-well"
         role="img"
         aria-label="Task phase distribution"
       >
@@ -30,7 +30,7 @@ export function Distribution({ segments, className }: DistributionProps) {
               <div
                 key={s.phase}
                 data-testid={`dist-segment-${s.phase}`}
-                className={cn('h-full', phaseStyle(s.phase).dotClass)}
+                className={cn('h-full rounded-full', phaseStyle(s.phase).dotClass)}
                 style={{ width: `${pct}%` }}
                 title={`${phaseStyle(s.phase).label}: ${s.count}`}
               />
@@ -41,10 +41,10 @@ export function Distribution({ segments, className }: DistributionProps) {
         {segments.map((s) => {
           const style = phaseStyle(s.phase)
           return (
-            <span key={s.phase} className="inline-flex items-center gap-1.5 text-xs">
+            <span key={s.phase} className="inline-flex items-center gap-1.5 text-[13px]">
               <span className={cn('size-2 rounded-full', style.dotClass)} aria-hidden="true" />
               <span className="text-muted-foreground">{style.label}</span>
-              <span className="font-medium tabular-nums">{s.count}</span>
+              <span className="font-mono font-semibold tabular-nums">{s.count}</span>
             </span>
           )
         })}

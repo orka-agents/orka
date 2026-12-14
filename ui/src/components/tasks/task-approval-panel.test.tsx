@@ -204,7 +204,7 @@ describe('TaskApprovalPanel', () => {
     server.use(http.get(`${API}/tasks/:id/approvals`, () => HttpResponse.json(listResponse([approval()]))))
     render(<TaskApprovalPanel taskId="tk" />)
     const card = await screen.findByTestId('approval-card')
-    expect(card.querySelector('[data-slot="card-content"]')).not.toHaveClass('pt-6')
+    expect(card).not.toHaveClass('pt-6')
   })
 
   it('confirms a decision in plain words', async () => {

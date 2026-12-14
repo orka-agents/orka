@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { Card, CardContent } from '@/components/ui/card'
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { isForbiddenError } from '@/lib/api-client'
@@ -6,36 +6,29 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useTaskListAll } from '@/hooks/use-tasks'
 import { useAttentionAll } from '@/hooks/use-attention'
 import { phaseStyle } from '@/lib/task-status'
-import { attentionLanes, attentionSourceNotes, groupByAttention, incompleteText, needsYouEmptyText, type AttentionLane, type KanbanView } from '@/lib/attention-lanes'
+import { attentionLanes, attentionSourceNotes, groupByAttention, incompleteText, needsYouEmptyText, type KanbanView } from '@/lib/attention-lanes'
 import { cn } from '@/lib/utils'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
+import { ViewSwitch } from './view-switch'
 import { AttentionItemCard } from '@/components/attention/attention-item-card'
 import { KanbanCard } from './kanban-card'
 import type { Task, TaskPhase } from '@/schemas/task'
 
-const viewOptions: { view: KanbanView; label: string }[] = [
-  { view: 'attention', label: 'Needs you' },
-  { view: 'phase', label: 'By phase' },
+const viewOptions: { value: KanbanView; label: string }[] = [
+  { value: 'attention', label: 'Needs you' },
+  { value: 'phase', label: 'By phase' },
 ]
 
-function ViewToggle({ view }: { view: KanbanView }) {
+function BoardViewSwitch({ view }: { view: KanbanView }) {
+  const navigate = useNavigate()
   return (
-    <nav aria-label="Board view" className="inline-flex rounded-md border bg-card p-0.5 text-sm">
-      {viewOptions.map((option) => (
-        <Link
-          key={option.view}
-          to="/kanban"
-          search={{ view: option.view }}
-          aria-current={option.view === view ? 'page' : undefined}
-          className={cn(
-            'rounded px-3 py-1 font-medium transition-colors',
-            option.view === view ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {option.label}
-        </Link>
-      ))}
-    </nav>
+    <ViewSwitch
+      label="Board view"
+      value={view}
+      options={viewOptions}
+      onChange={(next) => navigate({ to: '/kanban', search: { view: next } })}
+    />
   )
 }
 
@@ -64,16 +57,16 @@ function groupByPhase(tasks: Task[]): Record<string, Task[]> {
   return groups
 }
 
-export function KanbanBoard({ view = 'phase' }: { view?: KanbanView }) {
+export function KanbanBoard({ view = 'attention' }: { view?: KanbanView }) {
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader
         title="Board"
         description={view === 'attention' ? 'What needs a person, what agents are working on, and what is done' : 'Kanban view of task execution'}
-        action={<ViewToggle view={view} />}
+        action={<BoardViewSwitch view={view} />}
       />
       {view === 'attention' ? <AttentionBoard /> : <PhaseBoard />}
-    </div>
+    </Page>
   )
 }
 
@@ -94,16 +87,14 @@ function PhaseBoard() {
       {error ? (
         <Card><CardContent><ListAccessError error={error} resource="tasks" /></CardContent></Card>
       ) : (
-      <div className="flex gap-4 overflow-x-auto pb-4">
+      <div className="flex flex-col gap-4 min-[700px]:flex-row min-[700px]:overflow-x-auto pb-4">
         {columns.map(({ phase, label }) => {
           const style = phaseStyle(phase)
           return (
           <div
             key={phase}
             className={cn(
-              'flex flex-col min-w-[280px] flex-1 rounded-lg border-t-2 px-1 pt-2',
-              style.railClass,
-              style.bgClass,
+              'flex min-w-0 flex-col rounded-[10px] border border-border bg-bar p-2 min-[700px]:min-w-[280px] min-[700px]:flex-1',
             )}
           >
             <div className="flex items-center gap-2 mb-3 px-1">
@@ -114,10 +105,10 @@ function PhaseBoard() {
                   aria-hidden="true"
                 />
               )}
-              <h2 className="font-semibold text-sm">{label}</h2>
+              <h2 className="label-mono text-foreground">{label}</h2>
               <span
                 className={cn(
-                  'inline-flex items-center justify-center rounded-full border bg-card px-2 py-0.5 text-xs font-medium tabular-nums',
+                  'inline-flex items-center justify-center rounded-full border bg-card px-2 py-0.5 font-mono text-xs font-medium tabular-nums',
                   style.textClass,
                 )}
               >
@@ -146,17 +137,11 @@ function PhaseBoard() {
   )
 }
 
-const laneRail: Record<AttentionLane, string> = {
-  needsYou: 'border-status-running bg-status-running/5',
-  working: 'border-status-pending bg-status-pending/5',
-  done: 'border-status-succeeded bg-status-succeeded/5',
-}
-
 function LaneHeader({ label, count, loading }: { label: string; count: number | undefined; loading: boolean }) {
   return (
     <div className="flex items-center gap-2 mb-3 px-1">
-      <h2 className="font-semibold text-sm">{label}</h2>
-      <span className="inline-flex items-center justify-center rounded-full border bg-card px-2 py-0.5 text-xs font-medium tabular-nums">
+      <h2 className="label-mono text-foreground">{label}</h2>
+      <span className="inline-flex items-center justify-center rounded-full border bg-card px-2 py-0.5 font-mono text-xs font-medium tabular-nums">
         {loading ? '…' : count ?? '–'}
       </span>
     </div>
@@ -204,7 +189,7 @@ function AttentionBoard() {
           Agent working and Done use {(data.items ?? []).length.toLocaleString()} loaded tasks in resource-key order. More tasks exist.
         </p>
       )}
-      <div className="flex gap-4 overflow-x-auto pb-4">
+      <div className="grid grid-cols-1 gap-4 pb-4 min-[700px]:grid-cols-3">
         {attentionLanes.map(({ lane, label, description }) => {
           const needsYou = lane === 'needsYou'
           const blocked = needsYou ? Boolean(attentionError) : unsorted
@@ -215,7 +200,7 @@ function AttentionBoard() {
               key={lane}
               aria-label={label}
               aria-busy={loading || undefined}
-              className={cn('flex flex-col min-w-[280px] flex-1 rounded-lg border-t-2 px-1 pt-2', laneRail[lane])}
+              className="flex min-w-0 flex-col rounded-[10px] border border-border bg-bar p-2"
             >
               <LaneHeader label={label} count={count} loading={loading} />
               <p className="px-1 -mt-2 mb-3 text-xs text-muted-foreground">{description}</p>

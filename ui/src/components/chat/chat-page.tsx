@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { PageHeader } from '@/components/layout/page-header'
 import { Plus } from 'lucide-react'
 
 const SERVER_DEFAULT = '__default__'
@@ -92,24 +93,56 @@ export function ChatPage() {
 
   return (
     <div className="-m-4 flex h-[calc(100%+2rem)] flex-col md:-m-6 md:h-[calc(100%+3rem)]">
-      <div className="border-b border-border bg-card px-4 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-sm font-semibold">Chat</h1>
-            {currentSessionId && (
-              <Badge variant="secondary" className="min-w-0 max-w-full justify-start font-mono text-[10px]" title={currentSessionId}>
-                <span className="truncate">{currentSessionId}</span>
-              </Badge>
+      <div className="border-b border-border bg-bar px-4 py-3 md:px-6">
+        <PageHeader
+          title="Chat"
+          meta={(currentSessionId || effectiveModel) && (
+            <>
+              {currentSessionId && (
+                <Badge variant="secondary" className="min-w-0 max-w-full justify-start font-mono text-[11px]" title={currentSessionId}>
+                  <span className="truncate">{currentSessionId}</span>
+                </Badge>
+              )}
+              {effectiveModel && (
+                <Badge variant="outline" className="min-w-0 max-w-full justify-start font-mono text-[11px]" title={effectiveModel}>
+                  <span className="truncate">{effectiveModel}</span>
+                </Badge>
+              )}
+            </>
+          )}
+          action={messages.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={handleNewChat} className="h-7 shrink-0 text-xs">
+              <Plus className="mr-1 h-3 w-3" /> New Chat
+            </Button>
+          )}
+        />
+        {(providersErrorMessage || modelNeedsProvider) && (
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+            {providersErrorMessage && (
+              <p role="alert" className={providersForbidden ? 'text-muted-foreground' : 'text-destructive'}>
+                {providersErrorMessage}
+              </p>
             )}
-            {effectiveModel && (
-              <Badge variant="outline" className="min-w-0 max-w-full justify-start text-[10px]" title={effectiveModel}>
-                <span className="truncate">{effectiveModel}</span>
-              </Badge>
+            {modelNeedsProvider && (
+              <p id="chat-model-hint" className="text-muted-foreground">
+                Choose a provider to override the model.
+              </p>
             )}
           </div>
-          <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:justify-end">
+        )}
+      </div>
+
+      <ChatMessageList />
+
+      <ChatInput
+        textareaRef={composerRef}
+        onSend={sendMessage}
+        disabled={noProviderSelected}
+        disabledHint={noProviderSelected ? 'Choose a provider before sending.' : undefined}
+        controls={
+          <>
             <Select value={provider || (hasServerDefault ? SERVER_DEFAULT : '')} onValueChange={handleProviderChange} disabled={isStreaming}>
-              <SelectTrigger className="h-7 min-w-0 flex-1 text-xs sm:w-auto sm:min-w-40 sm:flex-none" aria-label="Chat provider">
+              <SelectTrigger className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-auto sm:min-w-40 sm:flex-none" aria-label="Chat provider">
                 <span className="min-w-0 truncate"><SelectValue placeholder="Provider" /></span>
               </SelectTrigger>
               <SelectContent>
@@ -130,34 +163,11 @@ export function ChatPage() {
               onChange={(e) => setModel(e.target.value)}
               placeholder={provider ? providers.find((p) => p.name === provider)?.defaultModel || 'model' : config?.model || 'model (server default)'}
               disabled={isStreaming || modelNeedsProvider}
-              className="h-7 min-w-0 flex-1 text-xs sm:w-48 sm:flex-none"
+              className="h-8 min-w-0 flex-1 font-mono text-xs sm:w-48 sm:flex-none"
             />
-            {messages.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={handleNewChat} className="h-7 shrink-0 text-xs">
-                <Plus className="mr-1 h-3 w-3" /> New Chat
-              </Button>
-            )}
-          </div>
-        </div>
-        {(providersErrorMessage || modelNeedsProvider) && (
-          <div className="mt-1 flex flex-wrap justify-end gap-x-4 text-[11px]">
-            {providersErrorMessage && (
-              <p role="alert" className={providersForbidden ? 'text-muted-foreground' : 'text-destructive'}>
-                {providersErrorMessage}
-              </p>
-            )}
-            {modelNeedsProvider && (
-              <p id="chat-model-hint" className="text-muted-foreground">
-                Choose a provider to override the model.
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-
-      <ChatMessageList />
-
-      <ChatInput textareaRef={composerRef} onSend={sendMessage} disabled={noProviderSelected} disabledHint={noProviderSelected ? 'Choose a provider before sending.' : undefined} />
+          </>
+        }
+      />
     </div>
   )
 }

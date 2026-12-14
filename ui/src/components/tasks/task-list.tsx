@@ -16,6 +16,8 @@ import {
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { isForbiddenError } from '@/lib/api-client'
 import { Plus, Trash2 } from 'lucide-react'
+import { Page } from '@/components/layout/page'
+import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/layout/page-header'
 import { TaskStatusBadge } from './task-status-badge'
 import { useTaskListAll, useDeleteTask } from '@/hooks/use-tasks'
@@ -62,8 +64,10 @@ export function TaskList() {
     }
   }
 
+  const showTable = isLoading || (!error && visible.length > 0)
+
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader
         title="Tasks"
         description="Manage your task execution"
@@ -76,115 +80,108 @@ export function TaskList() {
           </Link>
         }
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Filter tasks"
-          placeholder="Filter by name, type, or phase"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="h-9 max-w-sm"
-        />
-        {tasks.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {filter ? `${matching.length} of ${tasks.length} loaded` : `${tasks.length} loaded`}
-            {truncated ? ' · more available' : ''}
-          </span>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Input
+            aria-label="Filter tasks"
+            placeholder="Filter by name, type, or phase"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            className="h-[34px] max-w-sm flex-[0_1_280px] text-[13px]"
+          />
+          {tasks.length > 0 && (
+            <span className="text-[13px] text-muted-foreground sm:ml-auto">
+              {filter ? `${matching.length} of ${tasks.length} loaded` : `${tasks.length} loaded`}
+              {truncated ? ' · more available' : ''}
+            </span>
+          )}
+        </div>
+        {truncated && (
+          <p className="text-sm text-muted-foreground" role="status">
+            Only the first {tasks.length.toLocaleString()} tasks in resource-key order were loaded, so newer tasks may be missing. More tasks exist.
+          </p>
         )}
-      </div>
-      {truncated && (
-        <p className="text-sm text-muted-foreground" role="status">
-          Only the first {tasks.length.toLocaleString()} tasks in resource-key order were loaded, so newer tasks may be missing. More tasks exist.
-        </p>
-      )}
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead className="hidden sm:table-cell">Type</TableHead>
-              <TableHead>Phase</TableHead>
-              <TableHead className="hidden md:table-cell">Namespace</TableHead>
-              <TableHead className="hidden sm:table-cell">Age</TableHead>
-              <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              Array.from({ length: 5 }).map((_, i) => (
-                <TableRow key={i}>
-                  {Array.from({ length: 6 }).map((_, j) => (
-                    <TableCell key={j}><Skeleton className="h-4 w-20" /></TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : error ? (
+        {error && !isLoading && <ListAccessError error={error} resource="tasks" />}
+        {!isLoading && !error && tasks.length === 0 && (
+          <EmptyState headline="No tasks found. Create one to get started." />
+        )}
+        {!isLoading && !error && tasks.length > 0 && visible.length === 0 && (
+          <EmptyState headline={`No loaded tasks match "${filter.trim()}".`} />
+        )}
+        {showTable && (
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={6} className="p-0">
-                  <ListAccessError error={error} resource="tasks" />
-                </TableCell>
+                <TableHead>Name</TableHead>
+                <TableHead>Agent</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Phase</TableHead>
+                <TableHead>Age</TableHead>
+                <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
-            ) : tasks.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                  No tasks found. Create one to get started.
-                </TableCell>
-              </TableRow>
-            ) : visible.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
-                  No loaded tasks match "{filter.trim()}".
-                </TableCell>
-              </TableRow>
-            ) : (
-              visible.map((task: Task) => (
-                <TableRow
-                  key={task.metadata.uid || task.metadata.name}
-                  className="cursor-pointer"
-                  onClick={(e) => {
-                    if ((e.target as HTMLElement).closest('a, button')) return
-                    navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
-                  }}
-                >
-                  <TableCell className="w-full max-w-0">
-                    <Link
-                      to="/tasks/$taskId"
-                      params={{ taskId: task.metadata.name }}
-                      title={task.metadata.name}
-                      className="block truncate font-mono text-sm font-medium hover:underline"
-                    >
-                      {task.metadata.name}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="hidden sm:table-cell">{taskTypeLabel(task.spec.type)}</TableCell>
-                  <TableCell>
-                    <span className="flex flex-wrap items-center gap-1 lg:flex-nowrap">
-                      <TaskStatusBadge phase={task.status?.phase} />
-                      <TaskStateBadges task={task} />
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{task.metadata.namespace}</TableCell>
-                  <TableCell className="hidden sm:table-cell">{timeAgo(task.metadata.creationTimestamp, { compact: true })}</TableCell>
-                  <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Delete task ${task.metadata.name}`}
-                      title={isTaskDeleting(task) ? 'Deletion in progress' : 'Delete task'}
-                      disabled={isTaskDeleting(task)}
+            </TableHeader>
+            <TableBody>
+              {isLoading
+                ? Array.from({ length: 5 }).map((_, i) => (
+                    <TableRow key={i}>
+                      {Array.from({ length: 6 }).map((_, j) => (
+                        <TableCell key={j}><Skeleton className="h-4 w-20" /></TableCell>
+                      ))}
+                    </TableRow>
+                  ))
+                : visible.map((task: Task) => (
+                    <TableRow
+                      key={task.metadata.uid || task.metadata.name}
+                      className="cursor-pointer"
                       onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setPendingDelete(task)
+                        if ((e.target as HTMLElement).closest('a, button')) return
+                        navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
                       }}
                     >
-                      <Trash2 className="h-4 w-4 text-muted-foreground" />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+                      <TableCell className="w-full max-w-0">
+                        <Link
+                          to="/tasks/$taskId"
+                          params={{ taskId: task.metadata.name }}
+                          title={task.metadata.name}
+                          className="block truncate font-mono text-sm font-semibold hover:underline"
+                        >
+                          {task.metadata.name}
+                        </Link>
+                      </TableCell>
+                      <TableCell label="Agent" className="text-muted-foreground">
+                        {task.spec.agentRef?.name ?? '–'}
+                      </TableCell>
+                      <TableCell label="Type" className="text-muted-foreground">{taskTypeLabel(task.spec.type)}</TableCell>
+                      <TableCell label="Phase">
+                        <span className="flex flex-wrap items-center gap-1 lg:flex-nowrap">
+                          <TaskStatusBadge phase={task.status?.phase} />
+                          <TaskStateBadges task={task} />
+                        </span>
+                      </TableCell>
+                      <TableCell label="Age" className="font-mono text-[13px] text-muted-foreground">
+                        {timeAgo(task.metadata.creationTimestamp, { compact: true })}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete task ${task.metadata.name}`}
+                          title={isTaskDeleting(task) ? 'Deletion in progress' : 'Delete task'}
+                          disabled={isTaskDeleting(task)}
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setPendingDelete(task)
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 text-muted-foreground" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+            </TableBody>
+          </Table>
+        )}
       </div>
       {matching.length > visible.length && (
         <div className="flex justify-center">
@@ -211,6 +208,6 @@ export function TaskList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Page>
   )
 }

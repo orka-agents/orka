@@ -129,7 +129,7 @@ describe('ToolDetail', () => {
     expect(screen.getByText(/X-Custom/)).toBeInTheDocument()
 
     expect(screen.getByText('Parameters (JSON Schema)')).toBeInTheDocument()
-    expect(screen.getByText(/query/)).toBeInTheDocument()
+    expect(screen.getAllByText(/query/).length).toBeGreaterThan(0)
 
     expect(screen.getByText('Status')).toBeInTheDocument()
     expect(screen.getByText('Yes')).toBeInTheDocument()

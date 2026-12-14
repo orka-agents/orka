@@ -9,23 +9,39 @@ import { useIsMobile } from '@/hooks/use-media-query'
 import { useChatConfig } from '@/hooks/use-chat'
 import { api, isNotImplementedError } from '@/lib/api-client'
 import { Button } from '@/components/ui/button'
-import { OrcaMark } from '@/components/ui/orca-mark'
+import { NamespacePicker } from './namespace-picker'
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/usage', label: 'Usage', icon: ChartNoAxesCombined },
-  { to: '/chat', label: 'Chat', icon: Sparkles },
-  { to: '/monitors', label: 'Monitors', icon: Radar },
-  { to: '/security', label: 'Security', icon: Shield },
-  { to: '/tasks', label: 'Tasks', icon: ListTodo },
-  { to: '/kanban', label: 'Board', icon: Columns3 },
-  { to: '/approvals', label: 'Approvals', icon: Inbox },
-  { to: '/gateways', label: 'Gateways', icon: RadioTower },
-  { to: '/sessions', label: 'Sessions', icon: MessageSquare },
-  { to: '/runtimes', label: 'Runtimes', icon: Boxes },
-  { to: '/agents', label: 'Agents', icon: Bot },
-  { to: '/tools', label: 'Tools', icon: Wrench },
-  { to: '/settings/connectors', label: 'Connectors', icon: Link2 },
+const HOME_ITEM = { to: '/', label: 'Home', icon: LayoutDashboard } as const
+
+const NAV_GROUPS = [
+  {
+    label: 'Work',
+    items: [
+      { to: '/chat', label: 'Chat', icon: Sparkles },
+      { to: '/tasks', label: 'Tasks', icon: ListTodo },
+      { to: '/kanban', label: 'Board', icon: Columns3 },
+      { to: '/approvals', label: 'Approvals', icon: Inbox },
+    ],
+  },
+  {
+    label: 'Automate',
+    items: [
+      { to: '/monitors', label: 'Monitors', icon: Radar },
+      { to: '/security', label: 'Security', icon: Shield },
+      { to: '/gateways', label: 'Gateways', icon: RadioTower },
+    ],
+  },
+  {
+    label: 'Platform',
+    items: [
+      { to: '/agents', label: 'Agents', icon: Bot },
+      { to: '/tools', label: 'Tools', icon: Wrench },
+      { to: '/runtimes', label: 'Runtimes', icon: Boxes },
+      { to: '/sessions', label: 'Sessions', icon: MessageSquare },
+      { to: '/settings/connectors', label: 'Connectors', icon: Link2 },
+      { to: '/usage', label: 'Usage', icon: ChartNoAxesCombined },
+    ],
+  },
 ] as const
 
 const DemoTourLauncher = import.meta.env.MODE === 'demo'
@@ -43,7 +59,10 @@ export function Sidebar() {
     staleTime: 60 * 1000,
   })
   const connectorsOff = chatConfig?.connectorsEnabled === false || (chatConfigUnavailable && isNotImplementedError(connectorsProbe.error))
-  const navItems = NAV_ITEMS.filter((item) => item.to !== '/settings/connectors' || !connectorsOff)
+  const groups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.to !== '/settings/connectors' || !connectorsOff),
+  }))
   const { sidebarCollapsed: desktopCollapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
   const isMobile = useIsMobile()
 
@@ -54,10 +73,7 @@ export function Sidebar() {
   const sidebarCollapsed = isMobile ? !mobileSidebarOpen : desktopCollapsed
   const overlayOpen = isMobile && mobileSidebarOpen
   const closeOverlay = () => setMobileSidebarOpen(false)
-  const handleToggle = () => {
-    if (isMobile) setMobileSidebarOpen(!mobileSidebarOpen)
-    else toggleSidebar()
-  }
+  const handleToggle = toggleSidebar
 
   const asideRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -94,6 +110,32 @@ export function Sidebar() {
     }
   }, [overlayOpen, setMobileSidebarOpen])
 
+  if (isMobile && !mobileSidebarOpen) return null
+
+  const renderItem = ({ to, label, icon: Icon }: { to: string; label: string; icon: typeof LayoutDashboard }) => {
+    const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
+    return (
+      <Link
+        key={to}
+        to={to}
+        aria-current={isActive ? 'page' : undefined}
+        aria-label={sidebarCollapsed ? label : undefined}
+        title={sidebarCollapsed ? label : undefined}
+        onClick={() => { if (overlayOpen) closeOverlay() }}
+        className={cn(
+          'relative flex h-9 items-center gap-2.5 rounded-md px-2 text-sm transition-colors',
+          isActive
+            ? 'bg-well font-bold text-foreground'
+            : 'font-medium text-muted-foreground hover:bg-well hover:text-foreground',
+          sidebarCollapsed && 'justify-center px-2'
+        )}
+      >
+        <Icon className="h-4 w-4 shrink-0" />
+        {!sidebarCollapsed && <span>{label}</span>}
+      </Link>
+    )
+  }
+
   return (
     <>
     {overlayOpen && (
@@ -110,60 +152,45 @@ export function Sidebar() {
       aria-modal={overlayOpen ? true : undefined}
       aria-label={overlayOpen ? 'Navigation' : undefined}
       className={cn(
-        'flex shrink-0 flex-col border-r border-border bg-card/80 backdrop-blur-md transition-all duration-200',
-        sidebarCollapsed ? 'w-16' : 'w-64 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:bg-card max-md:shadow-xl',
+        'relative flex shrink-0 flex-col border-r border-border bg-bar transition-all duration-200',
+        sidebarCollapsed ? 'w-16' : 'w-64 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl',
       )}
     >
-      <div className="flex h-14 items-center border-b border-border px-4">
-        {!sidebarCollapsed && (
-          <Link to="/" className="flex items-center gap-2 font-semibold text-foreground">
-            <OrcaMark small className="h-6 w-6" />
-            <span>Orka</span>
-          </Link>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={handleToggle}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className={cn('ml-auto h-8 w-8', sidebarCollapsed && 'mx-auto')}
-        >
-          {sidebarCollapsed ? (
-            <PanelLeftOpen className="h-4 w-4" />
-          ) : (
-            <PanelLeftClose className="h-4 w-4" />
-          )}
-        </Button>
-      </div>
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {navItems.map(({ to, label, icon: Icon }) => {
-          const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to)
-          return (
-            <Link
-              key={to}
-              to={to}
-              aria-current={isActive ? 'page' : undefined}
-              aria-label={sidebarCollapsed ? label : undefined}
-              title={sidebarCollapsed ? label : undefined}
-              onClick={() => { if (overlayOpen) closeOverlay() }}
-              className={cn(
-                'relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                isActive
-                  ? 'bg-accent text-foreground'
-                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-                sidebarCollapsed && 'justify-center px-2'
-              )}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!sidebarCollapsed && <span>{label}</span>}
-            </Link>
-          )
-        })}
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3">
+        {renderItem(HOME_ITEM)}
+        {groups.map((group) => (
+          <div key={group.label} className={cn('flex flex-col gap-0.5', sidebarCollapsed && 'mt-2 border-t border-border pt-2')}>
+            {!sidebarCollapsed && (
+              <span className="label-mono px-2 pb-1 pt-3.5 text-muted-foreground">{group.label}</span>
+            )}
+            {group.items.map(renderItem)}
+          </div>
+        ))}
       </nav>
       {DemoTourLauncher && (
         <Suspense fallback={null}>
           <DemoTourLauncher collapsed={sidebarCollapsed} onSelect={() => { if (overlayOpen) closeOverlay() }} />
         </Suspense>
+      )}
+      <div className="border-t border-border p-3">
+        <NamespacePicker compact={sidebarCollapsed} />
+      </div>
+      {!isMobile && (
+        <div className="border-t border-border p-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleToggle}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={cn('h-8 w-8', sidebarCollapsed && 'mx-auto')}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </Button>
+        </div>
       )}
     </aside>
     </>

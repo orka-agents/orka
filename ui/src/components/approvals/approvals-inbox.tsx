@@ -4,10 +4,10 @@ import { toast } from 'sonner'
 import { Inbox } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { isTerminalInboxError, useInboxDecision, usePendingApprovals } from '@/hooks/use-attention'
 import { isNotImplementedError } from '@/lib/api-client'
@@ -18,7 +18,7 @@ import type { AttentionItem } from '@/schemas/attention'
 
 const sourceLabel = { parked: 'Parked sign-off', brokered: 'Brokered tool', worker: 'Agent tool' } as const
 
-function ApprovalRow({ item }: { item: AttentionItem }) {
+function ApprovalRow({ item, first }: { item: AttentionItem; first: boolean }) {
   const decision = useInboxDecision()
   const [settled, setSettled] = useState<string | null>(null)
   const approval = item.approval
@@ -46,9 +46,14 @@ function ApprovalRow({ item }: { item: AttentionItem }) {
   }
 
   return (
-    <li className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+    <li
+      className={cn(
+        'flex flex-col gap-4 rounded-xl border bg-background p-5 sm:flex-row sm:items-center sm:justify-between',
+        first && 'border-2 border-foreground shadow-hard',
+      )}
+    >
       <div className="min-w-0 space-y-1">
-        <p className="text-sm font-medium">{item.summary}</p>
+        <p className="text-base font-semibold leading-snug">{item.summary}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Link to="/tasks/$taskId" params={{ taskId: task.name }} className="font-mono text-foreground underline-offset-2 hover:underline">
             {task.name}
@@ -59,7 +64,7 @@ function ApprovalRow({ item }: { item: AttentionItem }) {
           {due && <span className={cn('tabular-nums', due === 'overdue' && 'text-status-failed')}>{due}</span>}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {settled ? (
           <span className="text-sm text-muted-foreground" role="status">{settled}</span>
         ) : (
@@ -101,7 +106,7 @@ export function ApprovalsInbox() {
   const partial = pages.some((page) => page.sources?.approvals === 'partial')
 
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader title="Approvals" description="Requests from agents waiting on a person, soonest deadline first" />
       {staleError && (
         <p className="text-sm text-status-failed" role="status">
@@ -119,40 +124,36 @@ export function ApprovalsInbox() {
           Showing {items.length.toLocaleString()} of {first.total.toLocaleString()} pending approvals.
         </p>
       )}
-      <Card>
-        <CardContent>
-          {isLoading ? (
-            <div className="space-y-3 py-2">
-              {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}
+      {isLoading ? (
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
+        </div>
+      ) : shownError ? (
+        isNotImplementedError(shownError) ? (
+          <EmptyState icon={Inbox} headline="Approvals are unavailable" hint="Execution event storage is not enabled on this controller." />
+        ) : (
+          <ListAccessError error={shownError} resource="approvals" />
+        )
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={Inbox}
+          headline={partial ? 'No pending approvals you can read' : 'No pending approvals'}
+          hint={partial ? 'Requests on Tasks your token cannot read are not listed.' : 'Requests that need a decision appear here.'}
+        />
+      ) : (
+        <>
+          <ul className="flex flex-col gap-4" aria-label="Pending approvals">
+            {items.map((item, index) => <ApprovalRow key={item.id} item={item} first={index === 0} />)}
+          </ul>
+          {hasNextPage && (
+            <div className="flex justify-center pt-3">
+              <Button variant="outline" size="sm" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
+                {isFetchingNextPage ? 'Loading…' : 'Load more'}
+              </Button>
             </div>
-          ) : shownError ? (
-            isNotImplementedError(shownError) ? (
-              <EmptyState icon={Inbox} headline="Approvals are unavailable" hint="Execution event storage is not enabled on this controller." />
-            ) : (
-              <ListAccessError error={shownError} resource="approvals" />
-            )
-          ) : items.length === 0 ? (
-            <EmptyState
-              icon={Inbox}
-              headline={partial ? 'No pending approvals you can read' : 'No pending approvals'}
-              hint={partial ? 'Requests on Tasks your token cannot read are not listed.' : 'Requests that need a decision appear here.'}
-            />
-          ) : (
-            <>
-              <ul className="divide-y" aria-label="Pending approvals">
-                {items.map((item) => <ApprovalRow key={item.id} item={item} />)}
-              </ul>
-              {hasNextPage && (
-                <div className="flex justify-center pt-3">
-                  <Button variant="outline" size="sm" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
-                    {isFetchingNextPage ? 'Loading…' : 'Load more'}
-                  </Button>
-                </div>
-              )}
-            </>
           )}
-        </CardContent>
-      </Card>
-    </div>
+        </>
+      )}
+    </Page>
   )
 }

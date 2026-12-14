@@ -1,26 +1,52 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Separator } from '@/components/ui/separator'
 import { EmptyState } from '@/components/ui/empty-state'
+import { SectionHeader } from '@/components/ui/section-header'
+import { DefinitionList } from '@/components/ui/definition-list'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
-import { Activity, ArrowLeft, Bot, SearchX, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeft, SearchX, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { useAgent, useAgentSystemPrompt, useDeleteAgent } from '@/hooks/use-agents'
 import { isForbiddenError, isNotFoundError } from '@/lib/api-client'
 import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
 import { agentProviderName, agentReadiness, builtInAgentRuntimeLabel } from '@/lib/agent-runtime'
 import type { AgentSpec } from '@/schemas/agent'
 
-const promptClassName = 'max-h-64 overflow-auto rounded-md bg-muted p-4 text-sm whitespace-pre-wrap'
+const codeClassName = 'max-h-96 overflow-auto rounded-lg bg-code p-5 font-mono text-[13px] leading-[1.65] text-code-foreground whitespace-pre-wrap [overflow-wrap:anywhere]'
 
-function SystemPromptCard({ agentName, prompt }: { agentName: string; prompt: NonNullable<AgentSpec['systemPrompt']> }) {
+function Panel({ title, caption, wide = false, children }: {
+  title: string
+  caption?: React.ReactNode
+  wide?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <section className={cn('flex flex-col gap-3.5', wide ? 'min-w-0 basis-full' : 'min-w-[min(100%,260px)] flex-1')}>
+      <SectionHeader title={title} caption={caption} />
+      {children}
+    </section>
+  )
+}
+
+function Tag({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="whitespace-nowrap rounded-sm border border-border px-2 py-0.5 font-mono text-xs font-medium">{children}</span>
+  )
+}
+
+function TagList({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-wrap gap-1.5">{children}</div>
+}
+
+function SystemPromptPanel({ agentName, prompt }: { agentName: string; prompt: NonNullable<AgentSpec['systemPrompt']> }) {
   const ref = prompt.inline ? null : prompt.configMapRef
   const resolved = useAgentSystemPrompt(agentName, ref)
   let body
   if (!ref) {
-    body = <pre tabIndex={0} role="region" aria-label="System prompt" className={promptClassName}>{prompt.inline || '-'}</pre>
+    body = <pre tabIndex={0} role="region" aria-label="System prompt" className={codeClassName}>{prompt.inline || '-'}</pre>
   } else if (resolved.isPending) {
     body = <Skeleton className="h-24 w-full" />
   } else if (resolved.isError) {
@@ -30,20 +56,18 @@ function SystemPromptCard({ agentName, prompt }: { agentName: string; prompt: No
       </p>
     )
   } else {
-    body = <pre tabIndex={0} role="region" aria-label="System prompt" className={promptClassName}>{resolved.data.content}</pre>
+    body = <pre tabIndex={0} role="region" aria-label="System prompt" className={codeClassName}>{resolved.data.content}</pre>
   }
   return (
-    <Card className="md:col-span-2">
-      <CardHeader><CardTitle>System Prompt</CardTitle></CardHeader>
-      <CardContent className="space-y-3">
-        {ref && (
-          <p className="text-xs text-muted-foreground">
-            From ConfigMap <code className="font-mono">{ref.name}</code>, key <code className="font-mono">{ref.key}</code>
-          </p>
-        )}
-        {body}
-      </CardContent>
-    </Card>
+    <Panel
+      title="System Prompt"
+      wide
+      caption={ref && (
+        <>From ConfigMap <code className="font-mono">{ref.name}</code>, key <code className="font-mono">{ref.key}</code></>
+      )}
+    >
+      {body}
+    </Panel>
   )
 }
 
@@ -55,25 +79,22 @@ function AgentUnavailable({ title, icon, headline, hint, alert = false }: {
   alert?: boolean
 }) {
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader title={title} />
-      <Card>
-        <CardContent>
-          <div role={alert ? 'alert' : undefined}>
-            <EmptyState
-              icon={icon}
-              headline={headline}
-              hint={hint}
-              action={
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/agents"><ArrowLeft className="h-4 w-4" /> Back to agents</Link>
-                </Button>
-              }
-            />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+      <div role={alert ? 'alert' : undefined}>
+        <EmptyState
+          icon={icon}
+          tone={alert ? 'error' : 'default'}
+          headline={headline}
+          hint={hint}
+          action={
+            <Button asChild variant="outline" size="sm">
+              <Link to="/agents"><ArrowLeft className="h-4 w-4" /> Back to agents</Link>
+            </Button>
+          }
+        />
+      </div>
+    </Page>
   )
 }
 
@@ -94,7 +115,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   }
 
   if (isLoading) {
-    return <div className="space-y-4"><Skeleton className="h-8 w-64" /><Skeleton className="h-64 w-full" /></div>
+    return <Page><Skeleton className="h-8 w-64" /><Skeleton className="h-64 w-full" /></Page>
   }
 
   const missing = isNotFoundError(error)
@@ -129,181 +150,157 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const readiness = agentReadiness(agent)
   const runtime = agent.spec.runtime
   const coordination = agent.spec.coordination
+  const model = agent.spec.model
+  const conditions = agent.status?.conditions ?? []
+
+  const modelItems = [
+    ...(providerName ? [{
+      term: 'Provider',
+      mono: true,
+      value: (
+        <>
+          {providerName}
+          {agent.spec.providerRef && <span className="text-muted-foreground"> (Provider resource)</span>}
+        </>
+      ),
+    }] : []),
+    ...(model?.name ? [{ term: 'Model', value: model.name, mono: true }] : []),
+    ...(model?.temperature !== undefined ? [{ term: 'Temperature', value: model.temperature, mono: true }] : []),
+    ...(model?.contextWindow !== undefined ? [{ term: 'Context Window', value: model.contextWindow, mono: true }] : []),
+    ...(model?.maxTokens !== undefined ? [{ term: 'Max Tokens', value: model.maxTokens, mono: true }] : []),
+  ]
+
+  const runtimeItems = runtime ? [
+    ...('type' in runtime ? [
+      { term: 'Source', value: 'Orka-managed RuntimePool' },
+      { term: 'Profile', value: <Badge variant="secondary">{builtInAgentRuntimeLabel(runtime.type)}</Badge> },
+      ...(runtime.contractVersion ? [{ term: 'Contract Version', value: runtime.contractVersion, mono: true }] : []),
+    ] : [
+      { term: 'Source', value: 'External v2 AgentRuntime' },
+      { term: 'Registration', value: <Badge variant="secondary">{runtime.runtimeRef.name}</Badge> },
+    ]),
+    ...(runtime.defaultMaxTurns !== undefined ? [{ term: 'Default Max Turns', value: runtime.defaultMaxTurns, mono: true }] : []),
+    ...(runtime.defaultAllowedTools ? [{
+      term: 'Default Allowed Tools',
+      value: runtime.defaultAllowedTools.length === 0
+        ? 'None'
+        : <TagList>{runtime.defaultAllowedTools.map((tool) => <Tag key={tool}>{tool}</Tag>)}</TagList>,
+    }] : []),
+  ] : []
+
+  const coordinationItems = coordination ? [
+    { term: 'Enabled', value: coordination.enabled ? 'Yes' : 'No' },
+    ...(coordination.maxConcurrentChildren ? [{ term: 'Max Concurrent', value: coordination.maxConcurrentChildren, mono: true }] : []),
+    ...(coordination.maxDepth ? [{ term: 'Max Depth', value: coordination.maxDepth, mono: true }] : []),
+    { term: 'Autonomous', value: coordination.autonomous ? 'Yes' : 'No' },
+    ...(coordination.autonomous ? [{
+      term: 'Max Iterations',
+      value: coordination.maxIterations ? coordination.maxIterations : 'Unlimited',
+      mono: !!coordination.maxIterations,
+    }] : []),
+    ...((coordination.allowedAgents?.length ?? 0) > 0 ? [{
+      term: 'Allowed Agents',
+      value: <TagList>{coordination.allowedAgents!.map((a) => <Tag key={a.name}>{a.name}</Tag>)}</TagList>,
+    }] : []),
+    ...((coordination.approvalRequiredTools?.length ?? 0) > 0 ? [{
+      term: 'Approval Required Tools',
+      value: <TagList>{coordination.approvalRequiredTools!.map((tool) => <Tag key={tool}>{tool}</Tag>)}</TagList>,
+    }] : []),
+  ] : []
+
+  const statusItems = [
+    { term: 'Active Tasks', value: agent.status?.activeTasks ?? 0, mono: true },
+    ...(agent.status?.lastUsed ? [{ term: 'Last Used', value: new Date(agent.status.lastUsed).toLocaleString(), mono: true }] : []),
+  ]
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Button asChild variant="ghost" size="icon">
-          <Link to="/agents" aria-label="Back to agents"><ArrowLeft className="h-4 w-4" /></Link>
-        </Button>
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
-          <Bot className="h-5 w-5 text-primary" />
-        </div>
-        <PageHeader
-          className="flex-1"
-          title={agent.metadata.name}
-          description={agent.metadata.namespace}
-          action={
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleDelete}
-              aria-disabled={deleteAgent.isPending || undefined}
-              className="aria-disabled:opacity-50"
-            >
-              <Trash2 className="mr-2 h-4 w-4" />{deleteAgent.isPending ? 'Deleting...' : 'Delete'}
-            </Button>
-          }
-        />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {(agent.spec.model || providerName) && (
-          <Card>
-            <CardHeader><CardTitle>Model Configuration</CardTitle></CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              {providerName && (
-                <div>
-                  <span className="text-muted-foreground">Provider:</span> {providerName}
-                  {agent.spec.providerRef && <span className="text-muted-foreground"> (Provider resource)</span>}
-                </div>
-              )}
-              {agent.spec.model?.name && <div><span className="text-muted-foreground">Model:</span> {agent.spec.model.name}</div>}
-              {agent.spec.model?.temperature !== undefined && <div><span className="text-muted-foreground">Temperature:</span> {agent.spec.model.temperature}</div>}
-              {agent.spec.model?.contextWindow !== undefined && <div><span className="text-muted-foreground">Context Window:</span> {agent.spec.model.contextWindow}</div>}
-              {agent.spec.model?.maxTokens !== undefined && <div><span className="text-muted-foreground">Max Tokens:</span> {agent.spec.model.maxTokens}</div>}
-            </CardContent>
-          </Card>
-        )}
-
-        {runtime && (
-          <Card>
-            <CardHeader><CardTitle>Agent Runtime</CardTitle></CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              {'type' in runtime ? (
-                <>
-                  <div><span className="text-muted-foreground">Source:</span> Orka-managed RuntimePool</div>
-                  <div><span className="text-muted-foreground">Profile:</span> <Badge variant="secondary">{builtInAgentRuntimeLabel(runtime.type)}</Badge></div>
-                  {runtime.contractVersion && <div><span className="text-muted-foreground">Contract Version:</span> <span className="font-mono">{runtime.contractVersion}</span></div>}
-                </>
-              ) : (
-                <>
-                  <div><span className="text-muted-foreground">Source:</span> External v2 AgentRuntime</div>
-                  <div><span className="text-muted-foreground">Registration:</span> <Badge variant="secondary">{runtime.runtimeRef.name}</Badge></div>
-                </>
-              )}
-              {runtime.defaultMaxTurns !== undefined && <div><span className="text-muted-foreground">Default Max Turns:</span> {runtime.defaultMaxTurns}</div>}
-              {runtime.defaultAllowedTools && (
-                <div>
-                  <span className="text-muted-foreground">Default Allowed Tools:</span>{' '}
-                  {runtime.defaultAllowedTools.length === 0 ? (
-                    'None'
-                  ) : (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {runtime.defaultAllowedTools.map((tool) => <Badge key={tool} variant="outline" className="text-xs">{tool}</Badge>)}
-                    </div>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
-
-        <Card>
-          <CardHeader><CardTitle>Status</CardTitle></CardHeader>
-          <CardContent className="space-y-2 text-sm">
+    <Page>
+      <PageHeader
+        mono
+        title={agent.metadata.name}
+        breadcrumb={
+          <>
+            <Link to="/agents" className="font-medium hover:text-foreground">Agents</Link>
+            <span aria-hidden="true">/</span>
+            <span>Detail</span>
+          </>
+        }
+        meta={
+          <>
             {readiness && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant="secondary"
-                  className={readiness.ready ? 'bg-status-succeeded-bg text-status-succeeded' : 'bg-status-failed-bg text-status-failed'}
-                >
-                  {readiness.ready ? 'Ready' : 'Not ready'}
-                </Badge>
-                {readiness.message && <span className="text-muted-foreground">{readiness.message}</span>}
-              </div>
+              <Badge variant="secondary" className={readiness.ready ? 'text-status-succeeded' : 'text-status-failed'}>
+                {readiness.ready ? 'Ready' : 'Not ready'}
+              </Badge>
             )}
-            <div><span className="text-muted-foreground">Active Tasks:</span> {agent.status?.activeTasks ?? 0}</div>
-            {agent.status?.lastUsed && <div><span className="text-muted-foreground">Last Used:</span> {new Date(agent.status.lastUsed).toLocaleString()}</div>}
-            {(agent.status?.conditions?.length ?? 0) > 0 && (
-              <div className="space-y-1 pt-2">
-                <Separator />
-                <p className="font-medium pt-1">Conditions</p>
-                {agent.status!.conditions!.map((c, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <Badge variant={c.status === 'True' ? 'default' : 'secondary'} className="text-xs">{c.type}</Badge>
-                    <span>{c.status}</span>
-                    {c.message && <span className="text-muted-foreground">— {c.message}</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            <span>{agent.metadata.namespace}</span>
+            <span>Active Tasks: {agent.status?.activeTasks ?? 0}</span>
+            {agent.status?.lastUsed && <span>Last Used: {new Date(agent.status.lastUsed).toLocaleString()}</span>}
+            {readiness?.message && <span>{readiness.message}</span>}
+          </>
+        }
+        action={
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={handleDelete}
+            aria-disabled={deleteAgent.isPending || undefined}
+            className="aria-disabled:opacity-50"
+          >
+            <Trash2 className="mr-2 h-4 w-4" />{deleteAgent.isPending ? 'Deleting...' : 'Delete'}
+          </Button>
+        }
+      />
 
-        {(agent.spec.tools?.length ?? 0) > 0 && (
-          <Card>
-            <CardHeader><CardTitle>Tools</CardTitle></CardHeader>
-            <CardContent>
-              <div className="flex flex-wrap gap-2">
-                {agent.spec.tools!.map(t => (
-                  <Badge key={t.name} variant={t.enabled !== false ? 'default' : 'secondary'} className="text-xs">
-                    {t.name} {t.enabled === false && '(disabled)'}
-                  </Badge>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+      <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
+        {(model || providerName) && (
+          <Panel title="Model Configuration"><DefinitionList items={modelItems} /></Panel>
         )}
-
-        {agent.spec.systemPrompt && <SystemPromptCard agentName={agent.metadata.name} prompt={agent.spec.systemPrompt} />}
-
-        {agent.spec.soul && (
-          <Card className="md:col-span-2">
-            <CardHeader><CardTitle>Soul</CardTitle></CardHeader>
-            <CardContent>
-              <pre tabIndex={0} role="region" aria-label="Soul" className="max-h-64 overflow-auto rounded-md bg-muted p-4 text-sm whitespace-pre-wrap">
-                {agent.spec.soul.inline || `ConfigMap: ${agent.spec.soul.configMapRef?.name}/${agent.spec.soul.configMapRef?.key}`}
-              </pre>
-              {agent.spec.soul.digest && <p className="mt-2 break-all text-xs text-muted-foreground">Expected digest: {agent.spec.soul.digest}</p>}
-            </CardContent>
-          </Card>
+        {runtime && (
+          <Panel title="Agent Runtime"><DefinitionList items={runtimeItems} /></Panel>
         )}
-
         {coordination && (
-          <Card>
-            <CardHeader><CardTitle>Coordination</CardTitle></CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              <div><span className="text-muted-foreground">Enabled:</span> {coordination.enabled ? 'Yes' : 'No'}</div>
-              {coordination.maxConcurrentChildren && <div><span className="text-muted-foreground">Max Concurrent:</span> {coordination.maxConcurrentChildren}</div>}
-              {coordination.maxDepth && <div><span className="text-muted-foreground">Max Depth:</span> {coordination.maxDepth}</div>}
-              <div><span className="text-muted-foreground">Autonomous:</span> {coordination.autonomous ? 'Yes' : 'No'}</div>
-              {coordination.autonomous && (
-                <div>
-                  <span className="text-muted-foreground">Max Iterations:</span>{' '}
-                  {coordination.maxIterations ? coordination.maxIterations : 'Unlimited'}
-                </div>
-              )}
-              {(coordination.allowedAgents?.length ?? 0) > 0 && (
-                <div>
-                  <span className="text-muted-foreground">Allowed Agents:</span>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {coordination.allowedAgents!.map(a => <Badge key={a.name} variant="outline" className="text-xs">{a.name}</Badge>)}
-                  </div>
-                </div>
-              )}
-              {(coordination.approvalRequiredTools?.length ?? 0) > 0 && (
-                <div>
-                  <span className="text-muted-foreground">Approval Required Tools:</span>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {coordination.approvalRequiredTools!.map((tool) => <Badge key={tool} variant="outline" className="text-xs">{tool}</Badge>)}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <Panel title="Coordination"><DefinitionList items={coordinationItems} /></Panel>
+        )}
+        {(agent.spec.tools?.length ?? 0) > 0 && (
+          <Panel title="Tools" caption={agent.spec.tools!.length}>
+            <TagList>
+              {agent.spec.tools!.map((t) => (
+                <Tag key={t.name}>
+                  {t.name} {t.enabled === false && '(disabled)'}
+                </Tag>
+              ))}
+            </TagList>
+          </Panel>
+        )}
+        <Panel title="Status">
+          <DefinitionList items={statusItems} />
+          {conditions.length > 0 && (
+            <div className="flex flex-col gap-2.5">
+              <p className="label-mono text-muted-foreground">Conditions</p>
+              <DefinitionList
+                items={conditions.map((c) => ({
+                  term: <Badge variant={c.status === 'True' ? 'default' : 'secondary'}>{c.type}</Badge>,
+                  value: (
+                    <>
+                      <span>{c.status}</span>
+                      {c.message && <span className="text-muted-foreground"> — {c.message}</span>}
+                    </>
+                  ),
+                }))}
+              />
+            </div>
+          )}
+        </Panel>
+        {agent.spec.systemPrompt && <SystemPromptPanel agentName={agent.metadata.name} prompt={agent.spec.systemPrompt} />}
+        {agent.spec.soul && (
+          <Panel title="Soul" wide>
+            <pre tabIndex={0} role="region" aria-label="Soul" className={codeClassName}>
+              {agent.spec.soul.inline || `ConfigMap: ${agent.spec.soul.configMapRef?.name}/${agent.spec.soul.configMapRef?.key}`}
+            </pre>
+            {agent.spec.soul.digest && <p className="break-all text-xs text-muted-foreground">Expected digest: {agent.spec.soul.digest}</p>}
+          </Panel>
         )}
       </div>
-    </div>
+    </Page>
   )
 }

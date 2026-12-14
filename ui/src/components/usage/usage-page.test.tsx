@@ -63,10 +63,11 @@ describe('UsagePage', () => {
     const user = userEvent.setup()
     render(<UsagePage />)
     const heading = await screen.findByText('Tokens per merged PR')
-    const card = heading.closest('[data-slot="card"]') as HTMLElement
-    expect(within(card).getByText('1,200,000')).toBeInTheDocument()
-    expect(within(card).getByText('800,000')).toBeInTheDocument()
-    expect(within(card).getByText('Price unavailable')).toBeInTheDocument()
+    const headline = heading.closest('[data-slot="usage-headline"]') as HTMLElement
+    expect(within(headline).getByText('1,200,000')).toBeInTheDocument()
+    const strip = document.querySelector('[data-slot="stat-strip"]') as HTMLElement
+    expect(within(strip).getByText('800,000')).toBeInTheDocument()
+    expect(within(strip).getByText('Price unavailable')).toBeInTheDocument()
     expect(screen.getByText(/including unsuccessful work/)).toBeInTheDocument()
     expect(requests).toHaveLength(0)
     expect(screen.queryByText('Models: served-model')).not.toBeInTheDocument()

@@ -99,7 +99,7 @@ describe('AgentDetail', () => {
       http.get('/api/v1/agents/:name', () => HttpResponse.json(fullAgent))
     )
     render(<AgentDetail agentId="test-agent" />)
-    const back = await screen.findByRole('link', { name: 'Back to agents' })
+    const back = await screen.findByRole('link', { name: 'Agents' })
     expect(back).toHaveAttribute('href', '/agents')
     expect(back.querySelector('button')).toBeNull()
     expect(back.closest('button')).toBeNull()
@@ -200,8 +200,8 @@ describe('AgentDetail', () => {
     expect(screen.getByText('40')).toBeInTheDocument()
     expect(screen.getByText('Read')).toBeInTheDocument()
     expect(screen.getByText('Grep')).toBeInTheDocument()
-    expect(screen.getByText('Autonomous:').parentElement).toHaveTextContent('Autonomous: Yes')
-    expect(screen.getByText('Max Iterations:').parentElement).toHaveTextContent('Max Iterations: 7')
+    expect(screen.getByText('Autonomous').nextElementSibling).toHaveTextContent('Yes')
+    expect(screen.getByText('Max Iterations').nextElementSibling).toHaveTextContent('7')
     expect(screen.getByText('deploy_release')).toBeInTheDocument()
   })
 
@@ -361,8 +361,8 @@ describe('AgentDetail', () => {
       })),
     )
     render(<AgentDetail agentId="test-agent" />)
-    const label = await screen.findByText('Max Tokens:')
-    expect(label.parentElement).toHaveTextContent('Max Tokens: 0')
+    const label = await screen.findByText('Max Tokens')
+    expect(label.nextElementSibling).toHaveTextContent('0')
   })
 
   it('renders agent with configMapRef system prompt', async () => {

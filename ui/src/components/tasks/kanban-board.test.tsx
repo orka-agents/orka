@@ -49,7 +49,7 @@ describe('KanbanBoard', () => {
         }),
       ),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => expect(screen.getByText('sched-task')).toBeInTheDocument())
     expect(screen.getByText('cancel-task')).toBeInTheDocument()
     expect(screen.getByText('Scheduled')).toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('KanbanBoard', () => {
         }),
       ),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('pending-task')).toBeInTheDocument()
     })
@@ -97,7 +97,7 @@ describe('KanbanBoard', () => {
   })
 
   it('column headers show correct titles', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Pending')).toBeInTheDocument()
     })
@@ -107,25 +107,20 @@ describe('KanbanBoard', () => {
   })
 
   it('page title is Board', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(screen.getByText('Board')).toBeInTheDocument()
   })
 
-  it('each column has a phase-keyed top rail from the token system', async () => {
-    render(<KanbanBoard />)
+  it('every column is a neutral bar-surface box with a line border', async () => {
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Pending')).toBeInTheDocument()
     })
-    const rails: Record<string, string> = {
-      Pending: 'border-status-pending',
-      Running: 'border-status-running',
-      Succeeded: 'border-status-succeeded',
-      Failed: 'border-status-failed',
-    }
-    for (const [label, railClass] of Object.entries(rails)) {
-      const column = screen.getByText(label).closest('.border-t-2')
+    for (const label of ['Pending', 'Running', 'Succeeded', 'Failed']) {
+      const column = screen.getByText(label).closest('.border')
       expect(column).not.toBeNull()
-      expect(column).toHaveClass(railClass)
+      expect(column).toHaveClass('bg-bar', 'border-border')
+      expect(column!.className).not.toMatch(/status/)
     }
   })
 
@@ -144,7 +139,7 @@ describe('KanbanBoard', () => {
         }),
       ),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     const runningHeader = await screen.findByText('Running')
     const header = runningHeader.parentElement!
     const chip = header.querySelector('span:last-child')!
@@ -158,7 +153,7 @@ describe('KanbanBoard', () => {
   })
 
   it('shows a live pulse indicator ONLY on the Running column (liveness scarcity)', async () => {
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     await waitFor(() => {
       expect(screen.getByText('Running')).toBeInTheDocument()
     })
@@ -190,7 +185,7 @@ describe('KanbanBoard', () => {
         })
       }),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(await screen.findByText('second-page-task')).toBeInTheDocument()
     expect(screen.getByText('first-page-task')).toBeInTheDocument()
     const chip = screen.getByText('Running').parentElement!.querySelector('span:last-child')!
@@ -204,7 +199,7 @@ describe('KanbanBoard', () => {
         HttpResponse.json({ error: { code: 403, message: 'not authorized' } }, { status: 403 }),
       ),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(await screen.findByText('Not authorized to view tasks')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('not authorized')
     expect(screen.queryByText('No pending tasks')).not.toBeInTheDocument()
@@ -218,7 +213,7 @@ describe('KanbanBoard', () => {
       ),
     )
     const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } })
-    rawRender(<QueryClientProvider client={client}><KanbanBoard /></QueryClientProvider>)
+    rawRender(<QueryClientProvider client={client}><KanbanBoard view="phase" /></QueryClientProvider>)
     expect(await screen.findByText('Could not load tasks')).toBeInTheDocument()
     expect(screen.getByText('etcd unavailable')).toBeInTheDocument()
     expect(screen.queryByText('No pending tasks')).not.toBeInTheDocument()
@@ -235,7 +230,7 @@ describe('KanbanBoard', () => {
         })
       }),
     )
-    render(<KanbanBoard />)
+    render(<KanbanBoard view="phase" />)
     expect(await screen.findByText('Column counts use 20 loaded tasks in resource-key order. More tasks exist.')).toBeInTheDocument()
   })
 
@@ -292,9 +287,16 @@ describe('KanbanBoard', () => {
     expect(await screen.findByText(/may be incomplete: too many Tasks were waiting for approval/)).toBeInTheDocument()
   })
 
+  it('opens on the attention lanes by default', async () => {
+    render(<KanbanBoard />)
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Agent working' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Done' })).toBeInTheDocument()
+  })
+
   it('offers both board views', async () => {
     render(<KanbanBoard view="phase" />)
-    const nav = screen.getByRole('navigation', { name: 'Board view' })
+    const nav = screen.getByRole('group', { name: 'Board view' })
     expect(nav).toHaveTextContent('Needs you')
     expect(nav).toHaveTextContent('By phase')
   })

@@ -22,7 +22,7 @@ export function StatusDot({
   const isLive = pulse ?? style.live
 
   return (
-    <span className={cn('inline-flex items-center gap-1.5', className)}>
+    <span className={cn('label-mono inline-flex items-center gap-1.5', className)}>
       <span
         data-testid="status-dot"
         data-phase={style.label}
@@ -36,7 +36,7 @@ export function StatusDot({
       {hideLabel ? (
         <span className="sr-only">{text}</span>
       ) : (
-        <span className={cn('text-xs font-medium', style.textClass)}>{text}</span>
+        <span className={cn('font-medium', style.textClass)}>{text}</span>
       )}
     </span>
   )

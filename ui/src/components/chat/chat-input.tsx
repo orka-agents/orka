@@ -8,9 +8,10 @@ interface ChatInputProps {
   disabled?: boolean
   disabledHint?: string
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>
+  controls?: React.ReactNode
 }
 
-export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef: pageTextareaRef }: ChatInputProps) {
+export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef: pageTextareaRef, controls }: ChatInputProps) {
   const [input, setInput] = useState('')
   const ownTextareaRef = useRef<HTMLTextAreaElement>(null)
   const textareaRef = pageTextareaRef ?? ownTextareaRef
@@ -46,8 +47,8 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
   }
 
   return (
-    <div className="border-t border-border bg-card p-4">
-      <div className="mx-auto flex max-w-3xl items-end gap-2">
+    <div className="px-4 pb-4 pt-2 md:px-6">
+      <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-xl border-2 border-foreground bg-background p-3">
         <textarea
           ref={textareaRef}
           value={input}
@@ -55,8 +56,11 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
           onKeyDown={handleKeyDown}
           placeholder="Message the meta agent..."
           rows={1}
-          className="min-w-0 flex-1 resize-none rounded-xl border border-input bg-background px-4 py-3 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="min-h-9 w-full min-w-0 resize-none bg-transparent px-1 py-1.5 text-sm placeholder:text-muted-foreground focus-visible:outline-none disabled:opacity-50"
         />
+        <div className="flex flex-wrap items-center gap-2">
+        {controls}
+        <span className="hidden flex-1 sm:block" aria-hidden="true" />
         {isStreaming ? (
           <Button
             size="icon"
@@ -65,7 +69,7 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
             disabled={stopRequested}
             aria-label={stopRequested ? 'Stopping and ending chat' : 'Stop and end this chat'}
             title={stopRequested ? 'Stopping…' : 'Stop and end this chat (its history is deleted)'}
-            className="h-10 w-10 shrink-0 rounded-xl"
+            className="h-9 w-9 shrink-0"
           >
             <Square className="h-4 w-4" />
           </Button>
@@ -76,14 +80,15 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
             disabled={!input.trim() || disabled}
             aria-label="Send message"
             title="Send message"
-            className="h-10 w-10 shrink-0 rounded-xl"
+            className="h-9 w-9 shrink-0"
           >
             <Send className="h-4 w-4" />
           </Button>
         )}
+        </div>
       </div>
       {disabled && disabledHint && (
-        <p role="status" className="mx-auto mt-2 max-w-3xl text-xs text-muted-foreground">{disabledHint}</p>
+        <p role="status" className="mx-auto mt-2 max-w-3xl px-1 text-xs text-muted-foreground">{disabledHint}</p>
       )}
     </div>
   )

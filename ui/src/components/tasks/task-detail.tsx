@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Page } from '@/components/layout/page'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -73,55 +74,46 @@ const MERGED_TABS: Record<string, string> = {
   timeline: 'activity',
 }
 
+function BackToTasks() {
+  return (
+    <Button asChild variant="outline" size="sm">
+      <Link to="/tasks">
+        <ArrowLeft className="mr-1 h-4 w-4" /> Back to Tasks
+      </Link>
+    </Button>
+  )
+}
+
 function TaskNotFound({ taskId }: { taskId: string }) {
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader title="Task not found" />
-      <Card>
-        <CardContent>
-          <EmptyState
-            icon={SearchX}
-            headline={`No task named "${taskId}" exists in this namespace.`}
-            hint="It may have been deleted, or it belongs to another namespace."
-            action={
-              <Button asChild variant="outline" size="sm">
-                <Link to="/tasks">
-                  <ArrowLeft className="mr-1 h-4 w-4" /> Back to Tasks
-                </Link>
-              </Button>
-            }
-          />
-        </CardContent>
-      </Card>
-    </div>
+      <EmptyState
+        icon={SearchX}
+        headline={`No task named "${taskId}" exists in this namespace.`}
+        hint="It may have been deleted, or it belongs to another namespace."
+        action={<BackToTasks />}
+      />
+    </Page>
   )
 }
 
 function TaskAccessError({ message, forbidden = true }: { message: string; forbidden?: boolean }) {
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader title="Could not load task" />
-      <Card>
-        <CardContent>
-          <div role="alert">
-            <EmptyState
-              icon={forbidden ? ShieldCheck : AlertTriangle}
-              headline={forbidden ? 'Not authorized to view this task' : 'The task could not be loaded'}
-              hint={forbidden
-                ? `Your token lacks tasks read permission${message ? ` (${message})` : ''}.`
-                : message || 'The task request failed. Try again in a moment.'}
-              action={
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/tasks">
-                    <ArrowLeft className="mr-1 h-4 w-4" /> Back to Tasks
-                  </Link>
-                </Button>
-              }
-            />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+      <div role="alert">
+        <EmptyState
+          icon={forbidden ? ShieldCheck : AlertTriangle}
+          tone="error"
+          headline={forbidden ? 'Not authorized to view this task' : 'The task could not be loaded'}
+          hint={forbidden
+            ? `Your token lacks tasks read permission${message ? ` (${message})` : ''}.`
+            : message || 'The task request failed. Try again in a moment.'}
+          action={<BackToTasks />}
+        />
+      </div>
+    </Page>
   )
 }
 
@@ -256,10 +248,10 @@ export function TaskDetail({ taskId }: { taskId: string }) {
 
   if (isLoading && !taskError) {
     return (
-      <div className="space-y-4">
+      <Page>
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-64 w-full" />
-      </div>
+      </Page>
     )
   }
 
@@ -281,93 +273,98 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const relatedTaskName = forkSourceName || parentTaskName
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-4">
-          <Button asChild variant="ghost" size="icon">
-            <Link to="/tasks" aria-label="Back to tasks">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
-          <PageHeader
-            title={task.metadata.name}
-            description={`${task.metadata.namespace} · ${task.spec.type}`}
-          />
-          <TaskStatusBadge phase={task.status?.phase} />
-          <TaskStateBadges task={task} />
-          <PRStatusBadge receipt={task.status?.delivery?.prReceipt} />
-          {relatedTaskName && (
-            <p className="w-full text-sm text-muted-foreground">
-              {forkSourceName ? 'Forked from' : 'Child of'}{' '}
-              <Link to="/tasks/$taskId" params={{ taskId: relatedTaskName }} className="font-mono text-foreground hover:underline">
-                {relatedTaskName}
-              </Link>
-            </p>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {isTaskCancelling(task) ? (
-            <Button variant="outline" size="sm" disabled title="Cancellation requested">
-              <CircleStop className="mr-2 h-4 w-4" /> Cancelling…
-            </Button>
-          ) : isTaskCancellable(task) && !deleteArmed ? (
-            <Button variant="outline" size="sm" onClick={() => setCancelFor(deleteIdentity)} title="Stop the task and keep its history">
-              <CircleStop className="mr-2 h-4 w-4" /> Cancel task
-            </Button>
-          ) : null}
-          <TaskCancelDialog
-            key={deleteIdentity}
-            taskName={task.metadata.name}
-            taskUID={task.metadata.uid}
-            open={cancelFor === deleteIdentity}
-            onOpenChange={(open) => setCancelFor((current) => nextCancelTarget(current, deleteIdentity, open))}
-          />
-          {isTaskDeleting(task) ? (
-            <Button variant="destructive" size="sm" disabled title="Deletion in progress">
-              <Trash2 className="mr-2 h-4 w-4" /> Deleting…
-            </Button>
-          ) : deleteArmed ? (
-            <span
-              className="flex items-center gap-1"
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && !deleteTask.isPending) {
-                  e.preventDefault()
-                  setConfirmDelete(null)
-                }
-              }}
-            >
+    <Page>
+      <PageHeader
+        mono
+        title={task.metadata.name}
+        breadcrumb={
+          <>
+            <Link to="/tasks" aria-label="Back to tasks" className="font-medium hover:text-foreground">Tasks</Link>
+            <span aria-hidden="true">/</span>
+            <span>Detail</span>
+          </>
+        }
+        meta={
+          <>
+            <TaskStatusBadge phase={task.status?.phase} />
+            <TaskStateBadges task={task} />
+            <PRStatusBadge receipt={task.status?.delivery?.prReceipt} />
+            <span>{`${task.metadata.namespace} · ${task.spec.type}`}</span>
+            {relatedTaskName && (
+              <span>
+                {forkSourceName ? 'Forked from' : 'Child of'}{' '}
+                <Link to="/tasks/$taskId" params={{ taskId: relatedTaskName }} className="font-mono text-foreground hover:underline">
+                  {relatedTaskName}
+                </Link>
+              </span>
+            )}
+          </>
+        }
+        action={
+          <>
+            {isTaskCancelling(task) ? (
+              <Button variant="outline" size="sm" disabled title="Cancellation requested">
+                <CircleStop className="mr-2 h-4 w-4" /> Cancelling…
+              </Button>
+            ) : isTaskCancellable(task) && !deleteArmed ? (
+              <Button variant="outline" size="sm" onClick={() => setCancelFor(deleteIdentity)} title="Stop the task and keep its history">
+                <CircleStop className="mr-2 h-4 w-4" /> Cancel task
+              </Button>
+            ) : null}
+            <TaskCancelDialog
+              key={deleteIdentity}
+              taskName={task.metadata.name}
+              taskUID={task.metadata.uid}
+              open={cancelFor === deleteIdentity}
+              onOpenChange={(open) => setCancelFor((current) => nextCancelTarget(current, deleteIdentity, open))}
+            />
+            {isTaskDeleting(task) ? (
+              <Button variant="destructive" size="sm" disabled title="Deletion in progress">
+                <Trash2 className="mr-2 h-4 w-4" /> Deleting…
+              </Button>
+            ) : deleteArmed ? (
+              <span
+                className="flex items-center gap-1"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && !deleteTask.isPending) {
+                    e.preventDefault()
+                    setConfirmDelete(null)
+                  }
+                }}
+              >
+                <Button
+                  ref={confirmDeleteButtonRef}
+                  variant="destructive"
+                  size="sm"
+                  disabled={deleteTask.isPending}
+                  onClick={() => confirmTaskDelete(task.metadata.name)}
+                >
+                  {deleteTask.isPending ? 'Deleting…' : 'Confirm delete'}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(null)} disabled={deleteTask.isPending}>
+                  Cancel
+                </Button>
+              </span>
+            ) : (
               <Button
-                ref={confirmDeleteButtonRef}
+                ref={deleteButtonRef}
                 variant="destructive"
                 size="sm"
-                disabled={deleteTask.isPending}
-                onClick={() => confirmTaskDelete(task.metadata.name)}
+                onClick={() => setConfirmDelete(deleteIdentity)}
+                title={isTaskTerminal(task.status?.phase) ? 'Delete task' : 'Delete (cancels a running task)'}
               >
-                {deleteTask.isPending ? 'Deleting…' : 'Confirm delete'}
+                <Trash2 className="mr-2 h-4 w-4" /> Delete
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(null)} disabled={deleteTask.isPending}>
-                Cancel
-              </Button>
-            </span>
-          ) : (
-            <Button
-              ref={deleteButtonRef}
-              variant="destructive"
-              size="sm"
-              onClick={() => setConfirmDelete(deleteIdentity)}
-              title={isTaskTerminal(task.status?.phase) ? 'Delete task' : 'Delete (cancels a running task)'}
-            >
-              <Trash2 className="mr-2 h-4 w-4" /> Delete
-            </Button>
-          )}
-        </div>
-      </div>
+            )}
+          </>
+        }
+      />
 
       <TaskSchedulePanel task={task} />
 
       <Tabs value={activeTab} onValueChange={setTab}>
-        <div ref={tabsScrollRef} className="overflow-x-auto pb-1">
-        <TabsList>
+        <div ref={tabsScrollRef} className="overflow-x-auto">
+        <TabsList variant="line" className="w-max min-w-full justify-start gap-2">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
           <TabsTrigger value="approvals">
@@ -375,7 +372,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
             {pendingApprovals > 0 && (
               <>
                 {' '}
-                <span className="rounded-full bg-status-running-bg px-1.5 text-xs tabular-nums text-status-running">
+                <span className="rounded-full bg-status-pending-bg px-1.5 text-xs tabular-nums text-status-pending">
                   <span aria-hidden="true">{pendingApprovals}</span>
                   <span className="sr-only">{pendingApprovals} pending</span>
                 </span>
@@ -621,6 +618,6 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         )}
 
       </Tabs>
-    </div>
+    </Page>
   )
 }

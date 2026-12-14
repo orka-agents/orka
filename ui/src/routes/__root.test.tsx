@@ -81,7 +81,7 @@ describe('__root route', () => {
   it('renders layout when authenticated', () => {
     const RootComponent = Route.component!
     render(<RootComponent />)
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
+    expect(screen.getByText('Home')).toBeInTheDocument()
     expect(screen.getByTestId('outlet')).toBeInTheDocument()
   })
 

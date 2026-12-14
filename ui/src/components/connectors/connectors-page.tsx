@@ -9,9 +9,11 @@ import {
 } from '@/lib/connectors'
 import { useUIStore } from '@/stores/ui'
 import { PageHeader } from '@/components/layout/page-header'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Page } from '@/components/layout/page'
+import { Stat, StatStrip } from '@/components/ui/stat-strip'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ListAccessError } from '@/components/ui/list-access-error'
@@ -215,8 +217,12 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
   const duplicates = extras.filter((c) => providerNames.has(c.provider))
   const duplicated = new Set(duplicates.map((c) => c.provider))
 
+  const statusKinds = (providers.data?.items ?? []).map((p) => connectionStatus(p, byProvider.get(p.name), duplicated.has(p.name)).kind)
+  const countOf = (kind: StatusKind) => statusKinds.filter((k) => k === kind).length
+  const showStats = !providers.isPending && !connections.isPending && !providers.error && !connections.error && statusKinds.length > 0
+
   return (
-    <div className="space-y-6">
+    <Page>
       <PageHeader
         eyebrow="Settings"
         title="Connectors"
@@ -224,7 +230,7 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
       />
       {notice && (
         <div role={notice.tone === 'error' ? 'alert' : 'status'}
-          className={notice.tone === 'error' ? 'flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm' : 'rounded-lg border bg-card p-3 text-sm'}>
+          className={notice.tone === 'error' ? 'flex flex-wrap items-center gap-3 rounded-[10px] border-[1.5px] border-destructive bg-destructive/10 p-3 text-sm' : 'rounded-[10px] border border-border bg-bar p-3 text-sm'}>
           <span>{notice.text}</span>
           {retry && (
             <Button size="sm" variant="outline" disabled={retrying} onClick={retry}>Retry</Button>
@@ -233,6 +239,14 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
             <Button size="sm" variant="outline" onClick={() => setNamespace(failedElsewhere)}>Switch to {failedElsewhere}</Button>
           )}
         </div>
+      )}
+      {showStats && (
+        <StatStrip>
+          <Stat value={countOf('linked')} label="Linked" tone="succeeded" />
+          <Stat value={countOf('reconnect')} label="Needs reconnecting" tone="pending" />
+          <Stat value={countOf('unlinked')} label="Not linked" />
+          <Stat value={countOf('unavailable')} label="Unavailable" className="text-muted-foreground" />
+        </StatStrip>
       )}
       {providers.isPending || connections.isPending ? (
         <div className="space-y-3" data-testid="connectors-loading">
@@ -258,7 +272,7 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
         <EmptyState icon={Unplug} headline="No connector providers"
           hint="An operator adds a ConnectorProvider (for example GitHub) before accounts can be linked." />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-4">
           {providers.data!.items.map((provider) => (
             <ProviderCard key={provider.name} provider={provider} connection={byProvider.get(provider.name)} busy={busy}
               duplicate={duplicated.has(provider.name)}
@@ -277,31 +291,32 @@ function ConnectorsPageContent({ namespace, notice, retry, retrying, failedElsew
           ))}
         </div>
       )}
-    </div>
+    </Page>
   )
 }
 
+const cardClass = 'flex flex-col gap-4 rounded-[10px] border border-border bg-background p-5'
+const toolTagClass = 'rounded-[4px] border border-border px-2 py-0.5 font-mono text-xs whitespace-nowrap'
+
 function RetainedConnectionCard({ connection, busy, duplicate, onDisconnect }: { connection: Connection; busy: boolean; duplicate?: boolean; onDisconnect: (name: string) => void }) {
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-        <div>
-          <CardTitle className="text-base">{connection.provider} · {connection.name}</CardTitle>
-          <p className="text-xs text-muted-foreground">{duplicate ? 'Extra link to this provider' : 'Provider no longer configured'}</p>
-        </div>
+    <article className={cardClass}>
+      <div className="flex flex-col items-start gap-2.5">
+        <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.02em] [overflow-wrap:anywhere]">{connection.provider} · {connection.name}</h2>
         <Badge variant="outline">{connection.deleting ? 'Disconnecting…' : connection.state}</Badge>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        <p className="text-muted-foreground">
-          {duplicate
-            ? 'You hold more than one link to this provider; its tools will not run until the extra links are disconnected.'
-            : connection.message || 'This provider was removed by an operator. The link keeps its tokens until you disconnect it.'}
-        </p>
-        {!connection.deleting && (
+        <p className="text-xs text-muted-foreground">{duplicate ? 'Extra link to this provider' : 'Provider no longer configured'}</p>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {duplicate
+          ? 'You hold more than one link to this provider; its tools will not run until the extra links are disconnected.'
+          : connection.message || 'This provider was removed by an operator. The link keeps its tokens until you disconnect it.'}
+      </p>
+      {!connection.deleting && (
+        <div className="mt-auto flex flex-wrap gap-2 border-t border-border pt-3.5">
           <Button size="sm" variant="destructive" disabled={busy} onClick={() => onDisconnect(connection.name)}>Disconnect</Button>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+    </article>
   )
 }
 
@@ -316,42 +331,58 @@ interface ProviderCardProps {
   onDisconnect: (name: string) => void
 }
 
+function ToolList({ label, tools }: { label: string; tools: string[] }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="label-mono text-muted-foreground">{label}</span>
+      <span className="flex flex-wrap gap-1.5">
+        {tools.map((tool) => <span key={tool} className={toolTagClass}>{tool}</span>)}
+      </span>
+    </div>
+  )
+}
+
 function ProviderCard({ provider, connection, busy, duplicate, onConnect, onChangeMode, onReauthorize, onDisconnect }: ProviderCardProps) {
   const title = provider.displayName || provider.name
   const readTools = provider.tools.filter((t) => t.class === 'read').map((t) => t.name)
   const writeTools = provider.tools.filter((t) => t.class === 'write').map((t) => t.name)
+  const status = connectionStatus(provider, connection, duplicate)
+  const showMessage = Boolean(connection?.message) && !duplicate && (connection?.state !== 'Ready' || !connection?.ready)
   return (
-    <Card data-testid={`connector-${provider.name}`}>
-      <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
-        <div>
-          <CardTitle className="text-base">{title}</CardTitle>
-          <p className="text-xs text-muted-foreground">{provider.name}</p>
+    <article data-testid={`connector-${provider.name}`}
+      className={cn(cardClass, status.kind === 'reconnect' && 'border-[1.5px] border-status-pending')}>
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
+        <h2 className="text-[22px] leading-tight font-extrabold tracking-[-0.02em] [overflow-wrap:anywhere]">{title}</h2>
+        <span className={toolTagClass}>{provider.name}</span>
+        <span className="flex basis-full"><ConnectionBadge status={status} /></span>
+      </div>
+      {showMessage && <p className="rounded-md border border-border bg-well px-3 py-2.5 text-sm text-muted-foreground">{connection?.message}</p>}
+      {(readTools.length > 0 || writeTools.length > 0) && (
+        <div className="flex flex-col gap-3">
+          {readTools.length > 0 && <ToolList label="Reads:" tools={readTools} />}
+          {writeTools.length > 0 && <ToolList label="Writes (ask for approval):" tools={writeTools} />}
         </div>
-        <ConnectionBadge provider={provider} connection={connection} duplicate={duplicate} />
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        {readTools.length > 0 && <p><span className="text-muted-foreground">Reads:</span> {readTools.join(', ')}</p>}
-        {writeTools.length > 0 && <p><span className="text-muted-foreground">Writes (ask for approval):</span> {writeTools.join(', ')}</p>}
-        {provider.agentHost && (
-          <p data-testid={`connector-${provider.name}-agent-host`} className="text-muted-foreground">
-            Linking creates your Copilot environment on Orka. Code running there can read this account&apos;s token, whatever the link&apos;s mode.
-          </p>
-        )}
-        {connection?.message && !duplicate && (connection.state !== 'Ready' || !connection.ready) && <p className="text-muted-foreground">{connection.message}</p>}
+      )}
+      {provider.agentHost && (
+        <p data-testid={`connector-${provider.name}-agent-host`} className="text-sm text-muted-foreground">
+          Linking creates your Copilot environment on Orka. Code running there can read this account&apos;s token, whatever the link&apos;s mode.
+        </p>
+      )}
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-border pt-3.5 empty:hidden">
         {connection?.deleting ? (
-          <p className="text-muted-foreground">Revoking tokens and removing the link.</p>
+          <p className="text-sm text-muted-foreground">Revoking tokens and removing the link.</p>
         ) : connection && duplicate ? (
-          <div className="flex flex-wrap gap-2">
-            <p className="w-full text-muted-foreground">You hold more than one link to this provider; its tools will not run until the extra links are disconnected.</p>
+          <>
+            <p className="w-full text-sm text-muted-foreground">You hold more than one link to this provider; its tools will not run until the extra links are disconnected.</p>
             <Button size="sm" variant="destructive" disabled={busy} onClick={() => onDisconnect(connection.name)}>Disconnect</Button>
-          </div>
+          </>
         ) : connection && !provider.ready ? (
-          <div className="flex flex-wrap gap-2">
-            <p className="w-full text-muted-foreground">The provider is not accepted right now, so this link cannot be used or changed until it is.</p>
+          <>
+            <p className="w-full text-sm text-muted-foreground">The provider is not accepted right now, so this link cannot be used or changed until it is.</p>
             <Button size="sm" variant="destructive" disabled={busy} onClick={() => onDisconnect(connection.name)}>Disconnect</Button>
-          </div>
+          </>
         ) : connection ? (
-          <div className="flex flex-wrap gap-2">
+          <>
             {connection.mode === 'readWrite' ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => onChangeMode(connection.name, 'readOnly')}>Limit to reads</Button>
             ) : writeTools.length > 0 ? (
@@ -361,29 +392,48 @@ function ProviderCard({ provider, connection, busy, duplicate, onConnect, onChan
               <Button size="sm" variant="outline" disabled={busy} onClick={() => onReauthorize(connection.name)}>Reconnect</Button>
             )}
             <Button size="sm" variant="destructive" disabled={busy} onClick={() => onDisconnect(connection.name)}>Disconnect</Button>
-          </div>
+          </>
         ) : (
-          <div className="flex flex-wrap gap-2">
+          <>
             <Button size="sm" disabled={busy || !provider.ready} onClick={() => onConnect('readOnly')}>Connect (read only)</Button>
             {writeTools.length > 0 && (
               <Button size="sm" variant="outline" disabled={busy || !provider.ready} onClick={() => onConnect('readWrite')}>Connect with writes</Button>
             )}
             {!provider.ready && <p className="w-full text-xs text-muted-foreground">This provider is not ready yet; ask an operator.</p>}
-          </div>
+          </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </article>
   )
 }
 
-function ConnectionBadge({ provider, connection, duplicate }: { provider: ConnectorProvider; connection?: Connection; duplicate?: boolean }) {
-  if (!connection) return <Badge variant="outline">{provider.ready ? 'Not linked' : 'Unavailable'}</Badge>
-  if (connection.deleting) return <Badge variant="secondary">Disconnecting…</Badge>
-  if (duplicate) return <Badge variant="secondary">Duplicate links</Badge>
-  if (!provider.ready) return <Badge variant="secondary">Linked · provider unavailable</Badge>
-  if (connection.ready) return <Badge>{connection.mode === 'readWrite' ? 'Linked · read and write' : 'Linked · read only'}</Badge>
-  if (connection.state === 'Ready') return <Badge variant="secondary">Reconnect needed</Badge>
-  return <Badge variant="secondary">{connection.state || 'Pending'}</Badge>
+type StatusKind = 'linked' | 'reconnect' | 'unlinked' | 'unavailable' | 'other'
+
+interface ConnectionStatus {
+  kind: StatusKind
+  label: string
+  variant: 'default' | 'secondary' | 'outline'
+}
+
+function connectionStatus(provider: ConnectorProvider, connection?: Connection, duplicate?: boolean): ConnectionStatus {
+  if (!connection) return provider.ready
+    ? { kind: 'unlinked', label: 'Not linked', variant: 'outline' }
+    : { kind: 'unavailable', label: 'Unavailable', variant: 'outline' }
+  if (connection.deleting) return { kind: 'other', label: 'Disconnecting…', variant: 'secondary' }
+  if (duplicate) return { kind: 'other', label: 'Duplicate links', variant: 'secondary' }
+  if (!provider.ready) return { kind: 'other', label: 'Linked · provider unavailable', variant: 'secondary' }
+  if (connection.ready) return { kind: 'linked', label: connection.mode === 'readWrite' ? 'Linked · read and write' : 'Linked · read only', variant: 'default' }
+  if (connection.state === 'Ready') return { kind: 'reconnect', label: 'Reconnect needed', variant: 'secondary' }
+  return { kind: 'other', label: connection.state || 'Pending', variant: 'secondary' }
+}
+
+function ConnectionBadge({ status }: { status: ConnectionStatus }) {
+  return (
+    <Badge variant={status.variant}
+      className={cn(status.kind === 'linked' && 'text-status-succeeded', status.kind === 'reconnect' && 'text-status-pending')}>
+      {status.label}
+    </Badge>
+  )
 }
 
 function applyConnectionTo(queryClient: QueryClient, namespace: string, connection: Connection) {

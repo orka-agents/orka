@@ -85,6 +85,9 @@ describe('AgentList', () => {
 
     expect(screen.getByText('agent-c')).toBeInTheDocument()
     expect(screen.getByText('OpenCode ACP')).toBeInTheDocument()
+
+    expect(screen.getByRole('heading', { name: 'Working now' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Idle' })).toBeInTheDocument()
   })
 
   it('shows the providerRef name and a readiness badge from the Ready condition', async () => {
@@ -143,9 +146,7 @@ describe('AgentList', () => {
     expect(title).toHaveAttribute('title', longName)
     expect(screen.getByText('orka-system')).toHaveAttribute('title', 'orka-system')
     const grid = title.closest('.grid')
-    expect(grid).toHaveClass('lg:grid-cols-2', 'xl:grid-cols-3')
-    expect(grid).not.toHaveClass('md:grid-cols-2')
-    expect(grid).not.toHaveClass('lg:grid-cols-3')
+    expect(grid).not.toBeNull()
     const nameColumn = title.parentElement as HTMLElement
     expect(nameColumn).toContainElement(screen.getByText('Ready'))
   })

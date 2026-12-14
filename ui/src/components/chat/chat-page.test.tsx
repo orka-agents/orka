@@ -191,9 +191,9 @@ describe('ChatPage', () => {
     render(<ChatPage />)
     const newChat = screen.getByRole('button', { name: /New Chat/ })
     const controls = newChat.parentElement as HTMLElement
-    expect(controls.className).toContain('w-full')
-    expect(controls.className).toContain('sm:w-auto')
-    expect(controls.parentElement!.className).toContain('flex-wrap')
+    expect(controls.className).toContain('flex-wrap')
+    expect(controls.parentElement!.className).toContain('flex-col')
+    expect(controls.parentElement!.className).toContain('sm:flex-row')
     expect(screen.getByRole('textbox', { name: 'Chat model' }).className).not.toMatch(/(^|\s)w-48(\s|$)/)
     expect(screen.getByRole('combobox', { name: 'Chat provider' }).className).not.toMatch(/(^|\s)min-w-40(\s|$)/)
   })

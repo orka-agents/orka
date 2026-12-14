@@ -1,11 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AttentionItemCard } from '@/components/attention/attention-item-card'
 import { useAttention } from '@/hooks/use-attention'
 import { isForbiddenError } from '@/lib/api-client'
-import { attentionKindLabels, attentionSourceNotes, incompleteText, needsYouEmptyText } from '@/lib/attention-lanes'
 import type { AttentionKind } from '@/schemas/attention'
+import { attentionKindLabels, attentionSourceNotes, incompleteText, needsYouEmptyText } from '@/lib/attention-lanes'
 
 const kinds: AttentionKind[] = ['approval', 'outcomeUnknown', 'failed', 'podWaiting', 'monitorBlocked']
 
@@ -18,22 +18,18 @@ export function NeedsYouCard({ limit = 5 }: { limit?: number }) {
   const notes = data ? attentionSourceNotes(data.sources) : undefined
 
   return (
-    <Card aria-labelledby="needs-you-title">
-      <CardHeader className="flex flex-row items-center justify-between gap-2">
-        <CardTitle id="needs-you-title" className="text-sm font-medium">
-          Needs you
-          {data && (
-            <span className="ml-2 inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-xs tabular-nums">
-              {data.total.toLocaleString()}{data.incomplete ? '+' : ''}
-            </span>
-          )}
-        </CardTitle>
-        <div className="flex items-center gap-3 text-sm">
-          <Link to="/approvals" className="text-primary underline">Approvals</Link>
-          <Link to="/kanban" search={{ view: 'attention' }} className="text-primary underline">Board</Link>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <section aria-label="Needs you" id="needs-you" className="flex min-w-0 flex-col gap-4">
+      <SectionHeader
+        title="Needs you"
+        count={data ? `${data.total.toLocaleString()}${data.incomplete ? '+' : ''}` : undefined}
+        caption={
+          <span className="flex items-center gap-4">
+            <Link to="/approvals" className="text-primary underline">Approvals</Link>
+            <Link to="/kanban" search={{ view: 'attention' }} className="text-primary underline">Board</Link>
+          </span>
+        }
+      />
+      <div className="space-y-3">
         {isLoading ? (
           <div className="space-y-2">
             <Skeleton className="h-16 w-full" />
@@ -49,13 +45,11 @@ export function NeedsYouCard({ limit = 5 }: { limit?: number }) {
           </p>
         ) : (
           <>
-            <p className="text-xs text-muted-foreground">
-              {kinds
+            <p className="text-xs text-muted-foreground">{kinds
                 .filter((kind) => (data?.counts[kind] ?? 0) > 0)
                 .map((kind) => `${data?.counts[kind]} ${attentionKindLabels[kind].toLowerCase()}`)
-                .join(' · ')}
-            </p>
-            <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                .join(' · ')}</p>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] gap-4">
               {items.map((item) => <AttentionItemCard key={item.id} item={item} />)}
             </div>
           </>
@@ -74,7 +68,7 @@ export function NeedsYouCard({ limit = 5 }: { limit?: number }) {
           </p>
         )}
         {notes?.monitorsNote && <p className="text-xs text-muted-foreground">{notes.monitorsNote}</p>}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

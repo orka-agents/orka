@@ -73,8 +73,26 @@ describe('TaskList', () => {
     expect(screen.queryByText('Ai')).not.toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByText('Succeeded')).toBeInTheDocument()
-    expect(screen.getByText('default')).toBeInTheDocument()
-    expect(screen.getByText('prod')).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
+  })
+
+  it('shows the agent name for a task with an agent reference and a dash otherwise', async () => {
+    server.use(
+      http.get('/api/v1/tasks', () =>
+        HttpResponse.json({
+          items: [
+            { metadata: { name: 'with-agent', namespace: 'default', uid: 'a1' }, spec: { type: 'agent', agentRef: { name: 'incident-responder' } }, status: { phase: 'Running' } },
+            { metadata: { name: 'no-agent', namespace: 'default', uid: 'a2' }, spec: { type: 'container' }, status: { phase: 'Running' } },
+          ],
+          metadata: {},
+        }),
+      ),
+    )
+    render(<TaskList />)
+    const withAgent = (await screen.findByText('with-agent')).closest('tr')!
+    expect(withAgent.querySelector('td[data-l="Agent"]')).toHaveTextContent('incident-responder')
+    expect(screen.getByText('no-agent').closest('tr')!.querySelector('td[data-l="Agent"]')).toHaveTextContent('–')
+    expect(screen.getByRole('columnheader', { name: 'Agent' })).toBeInTheDocument()
   })
 
   it('New Task button links to /tasks/new', async () => {
@@ -337,9 +355,9 @@ describe('TaskList paging and access', () => {
     const cell = link.closest('td')!
     expect(cell).toHaveClass('w-full', 'max-w-0')
     expect(cell.className).not.toMatch(/\b(sm|md|lg|xl):(w-auto|max-w-none)\b/)
-    const phaseCell = cell.closest('tr')!.querySelectorAll('td')[2]
+    const phaseCell = cell.closest('tr')!.querySelectorAll('td')[3]
     expect(phaseCell.firstElementChild).toHaveClass('flex-wrap', 'lg:flex-nowrap')
-    expect(screen.getByRole('columnheader', { name: 'Age' })).toHaveClass('hidden', 'sm:table-cell')
+    expect(screen.getByRole('columnheader', { name: 'Age' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Delete task ${name}` }).closest('td')).not.toHaveClass('hidden')
   })
 
@@ -360,8 +378,8 @@ describe('TaskList paging and access', () => {
     await screen.findByText('zzz-newest')
     const names = screen.getAllByRole('row').slice(1).map((row) => row.querySelector('a')?.textContent)
     expect(names).toEqual(['zzz-newest', 'mmm-middle', 'aaa-oldest'])
-    expect(screen.getByRole('columnheader', { name: 'Namespace' })).toHaveClass('hidden', 'md:table-cell')
-    expect(screen.getByRole('columnheader', { name: 'Type' })).toHaveClass('hidden', 'sm:table-cell')
+    expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Phase' })).not.toHaveClass('hidden')
   })
