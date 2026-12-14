@@ -115,7 +115,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 			prepared := make(chan preparationObservation, 1)
 			executed := make(chan executionObservation, 1)
 			configureApprovalRegistryPreparation(t, f, source, func(ctx context.Context) error {
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err != nil {
 					return err
 				}
@@ -134,7 +134,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 				if !ok {
 					return errors.New("approved HTTP request has no execution deadline")
 				}
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err != nil {
 					return err
 				}
@@ -163,7 +163,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 			require.False(t, execution.effect.LeaseExpiresAt.Before(execution.deadline.Add(externalEffectLeaseSettlementMargin)))
 
 			f.reopen()
-			receipt, err := f.events.GetExternalEffect(t.Context(), effectID)
+			receipt, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectSucceeded, receipt.State)
 			require.EqualValues(t, 1, receipt.Attempts)
@@ -214,7 +214,7 @@ func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
 				require.True(t, result.IsError)
 				require.Contains(t, string(result.Result), "approval_expired")
 				require.Zero(t, f.count.Load(), "expiry during preparation must prevent HTTP invocation")
-				receipt, err := f.events.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
+				receipt, err := f.effects.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
 				require.NoError(t, err)
 				require.Equal(t, store.ExternalEffectFailed, receipt.State)
 				require.EqualValues(t, 1, receipt.Attempts)
@@ -244,7 +244,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 				}
 				return apierrors.NewServiceUnavailable("simulated Registry preparation read outage")
 			}, func(ctx context.Context) error {
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err == nil {
 					executed <- effect
 				}
@@ -262,7 +262,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 					t.Fatal("Registry preparation did not retry its failed read")
 				}
 			}
-			claimed, err := f.events.GetExternalEffect(t.Context(), effectID)
+			claimed, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectInFlight, claimed.State)
 			require.EqualValues(t, 1, claimed.Attempts)
@@ -285,7 +285,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 			require.Equal(t, claimed.LeaseExpiresAt, execution.LeaseExpiresAt, "read recovery must not renew the claim")
 
 			f.reopen()
-			receipt, err := f.events.GetExternalEffect(t.Context(), effectID)
+			receipt, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectSucceeded, receipt.State)
 			require.EqualValues(t, 1, receipt.Attempts)

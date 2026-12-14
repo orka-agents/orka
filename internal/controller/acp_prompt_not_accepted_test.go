@@ -106,6 +106,19 @@ func TestPromptNotAcceptedDeferredSessionFinalizationAllowsContinuation(t *testi
 	control := ensureACPSessionForTest(t, continuity, fence, "idle-resume-session")
 	const taskUID = "task-idle-resume-session"
 	const promptID = "prompt-idle-resume-session"
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: control.Namespace, Name: "idle-resume-task", UID: types.UID(taskUID)},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent, Prompt: "continue the session", SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName},
+		},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning, Attempts: 1},
+	}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	turn, attempt := openACPSessionTurnForTest(t, continuity, controlStore, fence, control, taskUID, promptID, "continue the session")
 	for _, next := range []store.PromptExecutionState{
 		store.PromptExecutionReserved, store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
@@ -120,24 +133,13 @@ func TestPromptNotAcceptedDeferredSessionFinalizationAllowsContinuation(t *testi
 			t.Fatal(err)
 		}
 	}
-	task := &corev1alpha1.Task{
-		ObjectMeta: metav1.ObjectMeta{Namespace: control.Namespace, Name: "idle-resume-task", UID: types.UID(taskUID)},
-		Spec: corev1alpha1.TaskSpec{
-			Type: corev1alpha1.TaskTypeAgent, Prompt: "continue the session", SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName},
-		},
-		Status: corev1alpha1.TaskStatus{
-			Phase: corev1alpha1.TaskPhaseRunning, Attempts: 1,
-			Execution: &corev1alpha1.TaskExecutionStatus{
-				State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: promptID,
-				RuntimeSessionUID: control.SessionUID, RuntimeSessionGeneration: turn.Lease.Key.LeaseGeneration, RequestDigest: attempt.RequestDigest,
-			},
-		},
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{
+		State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: promptID,
+		RuntimeSessionUID: control.SessionUID, RuntimeSessionGeneration: turn.Lease.Key.LeaseGeneration, RequestDigest: attempt.RequestDigest,
 	}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+	if err := kubeClient.Status().Update(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
 	dispatcher := &ACPDispatcher{Client: kubeClient, Store: controlStore, Sessions: continuity}
 	binding := ACPRuntimeSessionBinding{SessionUID: control.SessionUID, Generation: uint64(turn.Lease.Key.LeaseGeneration)}
 	dispatcher.setRuntimeSessionBinding(binding)
@@ -179,10 +181,10 @@ func TestPromptNotAcceptedDeferredSessionFinalizationAllowsContinuation(t *testi
 	if err != nil || current.Lease != nil {
 		t.Fatalf("Session lease was not released: control=%#v error=%v", current, err)
 	}
-	if _, err := continuity.AcquireMutationLease(ctx, ACPAcquireSessionLeaseRequest{
+	if _, err := continuity.AcquireMutationLease(ctx, acpSessionTestLeaseRequest(ACPAcquireSessionLeaseRequest{
 		Session: *current, Fence: fence, TaskUID: "next-task", Attempt: 1, PromptID: "next-prompt",
 		PromptRequestDigest: acpSessionTestDigest("next-prompt"), AcquiredAt: time.Now().UTC(),
-	}); err != nil {
+	})); err != nil {
 		t.Fatalf("next continuation blocked after resume rejection: %v", err)
 	}
 }
