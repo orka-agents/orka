@@ -2,7 +2,7 @@ import copy
 import json
 from pathlib import Path
 import tempfile
-from threading import Event
+from threading import Barrier, Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -43,6 +43,91 @@ class ScenarioSchedulingTest(unittest.TestCase):
         permissions.assert_called_once_with(None, run)
         self.assertEqual([call.args[0] for call in run.run_case.call_args_list],
                          ["approve", "expire", "decline", "cancel"])
+
+    def test_provider_phases_join_before_controller_crashes_and_authority_cleanup(self):
+        runs = [Mock(), Mock()]
+        barrier = Barrier(2, timeout=5)
+        order = []
+
+        def overlap(phase):
+            barrier.wait()
+            order.append(phase)
+
+        def restart(cluster, epoch):
+            order.append("restart")
+            return epoch + 1, 0
+
+        def pending_evidence(run, task, approval):
+            overlap("prepare")
+            return task
+
+        def verify(run, task, pending, evidence, scenario):
+            self.assertEqual(task, evidence)
+            run.recovered.assert_called_once_with(run.witness, 2, proof_kind="authenticated-drain")
+            overlap("verify")
+
+        def inflight(cluster, providers, epoch):
+            self.assertEqual(epoch, 2)
+            order.append("inflight")
+            return 3
+
+        for run in runs:
+            run.cleanup_tasks.side_effect = lambda: overlap("tasks")
+
+        with patch.object(e2e, "scenarios", lambda work, run: overlap("scenarios")), \
+             patch.object(e2e, "runtime_recovery", lambda cluster, run: overlap("runtime")), \
+             patch.object(e2e, "request_evidence", pending_evidence), patch.object(e2e, "controller_crash", restart), \
+             patch.object(e2e, "recovery_result", verify), patch.object(e2e, "inflight_controller_recovery", inflight), \
+             patch.object(e2e, "cleanup_authority", lambda cluster, run: overlap("authority")):
+            self.assertEqual(e2e.run_providers(None, None, runs, 1), 3)
+        self.assertEqual(order, ["scenarios", "scenarios", "runtime", "runtime", "prepare", "prepare",
+                                 "restart", "verify", "verify", "inflight", "tasks", "tasks", "authority", "authority"])
+
+    def test_failed_runtime_recovery_joins_peer_and_prevents_controller_crash(self):
+        runs = [Mock(), Mock()]
+        started, finished = Event(), Event()
+
+        def recover(_, run):
+            if run is runs[0]:
+                started.set()
+                raise CheckFailed("runtime failed")
+            self.assertTrue(started.wait(5))
+            finished.set()
+
+        with patch.object(e2e, "scenarios"), patch.object(e2e, "runtime_recovery", recover), \
+             patch.object(e2e, "pending_controller_recovery") as pending, \
+             patch.object(e2e, "inflight_controller_recovery") as held:
+            with self.assertRaisesRegex(CheckFailed, "runtime failed"):
+                e2e.run_providers(None, None, runs, 1)
+        self.assertTrue(finished.is_set())
+        pending.assert_not_called()
+        held.assert_not_called()
+        for run in runs:
+            run.cleanup_tasks.assert_not_called()
+
+    def test_held_preparation_failure_prevents_decisions_and_crash(self):
+        runs = [Mock(), Mock()]
+        for run in runs:
+            run.prefix = "test"
+            run.args.simulator_url = "http://fixture"
+        runs[1].pending.side_effect = CheckFailed("missing approval")
+        with patch.object(e2e, "http_json"), patch.object(e2e, "request_evidence"), \
+             patch.object(e2e, "controller_crash") as crash:
+            with self.assertRaisesRegex(CheckFailed, "missing approval"):
+                e2e.inflight_controller_recovery(Mock(), runs, 1)
+        crash.assert_not_called()
+        for run in runs:
+            run.decision.assert_not_called()
+
+    def test_failed_task_cleanup_preserves_both_authorities(self):
+        runs = [Mock(), Mock()]
+        runs[1].cleanup_tasks.side_effect = CheckFailed("missing receipt")
+        with patch.object(e2e, "scenarios"), patch.object(e2e, "runtime_recovery"), \
+             patch.object(e2e, "pending_controller_recovery"), patch.object(e2e, "inflight_controller_recovery"), \
+             patch.object(e2e, "cleanup_authority") as cleanup:
+            with self.assertRaisesRegex(CheckFailed, "missing receipt"):
+                e2e.run_providers(None, None, runs, 1)
+        cleanup.assert_not_called()
 
 
 class RuntimeRecoveryTest(unittest.TestCase):
