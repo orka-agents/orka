@@ -67,6 +67,13 @@ describe('Header', () => {
     expect(screen.getByRole('button', { name: 'Theme: Dark' })).toBeInTheDocument()
   })
 
+  it('shows the notifications bell before the theme menu', () => {
+    render(<Header />)
+    const bell = screen.getByRole('button', { name: 'Notifications' })
+    const theme = screen.getByRole('button', { name: 'Theme: Light' })
+    expect(bell.compareDocumentPosition(theme) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('logout button calls clearToken on auth store', async () => {
     const user = userEvent.setup()
     render(<Header />)

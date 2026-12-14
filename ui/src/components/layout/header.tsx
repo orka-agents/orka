@@ -1,6 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { LogOut, Menu, Monitor, Moon, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { NotificationsBell } from '@/components/layout/notifications'
 import { OrcaMark } from '@/components/ui/orca-mark'
 import {
   DropdownMenu,
@@ -57,6 +58,7 @@ export function Header() {
             Demo<span className="hidden lg:inline"> · optional dashboard, mock data</span>
           </span>
         )}
+        <NotificationsBell />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label={`Theme: ${current.label}`}>

@@ -19,6 +19,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 vi.mock('@/hooks/use-attention', () => ({
   usePendingApprovals: () => ({ data: undefined, isLoading: true }),
+  useAttention: () => ({ data: undefined, isLoading: true }),
 }))
 
 import { useUIStore } from '@/stores/ui'
