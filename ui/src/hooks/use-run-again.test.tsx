@@ -30,8 +30,9 @@ function setup() {
   return { ...renderHook(() => useRunAgain(), { wrapper }), invalidate }
 }
 
+const ref = { name: 'broken', namespace: 'default', uid: 'u1' }
 const source: Task = {
-  metadata: { name: 'broken', namespace: 'default', uid: 'u1' },
+  metadata: ref,
   spec: { type: 'container', image: 'busybox', command: ['false'] },
   status: { phase: 'Failed' },
 }
@@ -77,9 +78,42 @@ describe('useRunAgain', () => {
       }),
     )
     const { result } = setup()
-    await act(async () => { await result.current.runAgainByName('broken') })
+    await act(async () => { await result.current.runAgainFromRef(ref) })
     await waitFor(() => expect(body).toBeDefined())
     expect(body).toMatchObject({ image: 'busybox', command: ['false'] })
+  })
+
+  it.each([
+    { ...source, metadata: { ...ref, uid: 'replacement' } },
+    { ...source, metadata: { ...ref, uid: undefined } },
+    { ...source, metadata: { ...ref, namespace: 'other' } },
+    { ...source, metadata: { ...ref, deletionTimestamp: '2026-12-14T00:00:00Z' } },
+    { ...source, status: { phase: 'Running' } },
+  ])('rejects a stale failed task reference without creating a copy (%#)', async (current) => {
+    const post = vi.fn()
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(current)),
+      http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+    )
+    const { result } = setup()
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    expect(post).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed'))
+  })
+
+  it('stops when the selected namespace changes during the lookup', async () => {
+    const post = vi.fn()
+    server.use(
+      http.get('/api/v1/tasks/broken', () => {
+        useUIStore.setState({ namespace: 'other' })
+        return HttpResponse.json(source)
+      }),
+      http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+    )
+    const { result } = setup()
+    await act(async () => { await result.current.runAgainFromRef(ref) })
+    expect(post).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed'))
   })
 
   it('does not create when the task has uncopyable settings', async () => {
@@ -89,7 +123,7 @@ describe('useRunAgain', () => {
       http.post('/api/v1/tasks', () => { posted = true; return HttpResponse.json({}, { status: 201 }) }),
     )
     const { result } = setup()
-    await act(async () => { await result.current.runAgainByName('broken') })
+    await act(async () => { await result.current.runAgainFromRef(ref) })
     expect(posted).toBe(false)
     expect(toast.error).toHaveBeenCalledWith('This task has settings the dashboard cannot copy. Use Fork or recreate it.')
   })
@@ -101,7 +135,7 @@ describe('useRunAgain', () => {
       http.post('/api/v1/tasks', () => { posted = true; return HttpResponse.json({}, { status: 201 }) }),
     )
     const { result } = setup()
-    await act(async () => { await result.current.runAgainByName('gone') })
+    await act(async () => { await result.current.runAgainFromRef({ ...ref, name: 'gone' }) })
     expect(posted).toBe(false)
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Failed to load task: /))
   })

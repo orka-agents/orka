@@ -6,6 +6,7 @@ import { api } from '@/lib/api-client'
 import { buildRunAgainRequest, canRunAgain } from '@/lib/run-again'
 import { actionErrorMessage } from '@/components/tasks/action-error'
 import { useUIStore } from '@/stores/ui'
+import type { AttentionTaskRef } from '@/schemas/attention'
 import type { Task } from '@/schemas/task'
 import { useCreateTask } from './use-tasks'
 
@@ -40,8 +41,13 @@ export function useRunAgain() {
     [createTask, namespace, navigate],
   )
 
-  const runAgainByName = useCallback(
-    async (name: string) => {
+  const runAgainFromRef = useCallback(
+    async (ref: AttentionTaskRef) => {
+      const { name, uid } = ref
+      if (!uid || ref.namespace !== namespace) {
+        toast.error('This task is unavailable in the current namespace. Refresh and try again.')
+        return undefined
+      }
       setLoadingSource(true)
       let source: Task
       try {
@@ -56,6 +62,17 @@ export function useRunAgain() {
       } finally {
         setLoadingSource(false)
       }
+      if (
+        useUIStore.getState().namespace !== namespace ||
+        source.metadata.namespace !== namespace ||
+        source.metadata.name !== name ||
+        source.metadata.uid !== uid ||
+        source.metadata.deletionTimestamp ||
+        source.status?.phase !== 'Failed'
+      ) {
+        toast.error('The failed task has changed or is no longer available. Refresh and try again.')
+        return undefined
+      }
       if (!canRunAgain(source)) {
         toast.error('This task has settings the dashboard cannot copy. Use Fork or recreate it.')
         return undefined
@@ -65,5 +82,5 @@ export function useRunAgain() {
     [namespace, queryClient, runAgain],
   )
 
-  return { runAgain, runAgainByName, isPending: loadingSource || createTask.isPending }
+  return { runAgain, runAgainFromRef, isPending: loadingSource || createTask.isPending }
 }

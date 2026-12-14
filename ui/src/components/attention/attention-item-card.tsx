@@ -10,7 +10,7 @@ import { useRunAgain } from '@/hooks/use-run-again'
 import { cn } from '@/lib/utils'
 import { timeAgo } from '@/lib/time'
 import { attentionKindLabels, deadlineText } from '@/lib/attention-lanes'
-import type { AttentionItem, AttentionKind } from '@/schemas/attention'
+import type { AttentionItem, AttentionKind, AttentionTaskRef } from '@/schemas/attention'
 
 const kindStyle: Record<AttentionKind, { icon: typeof Hand; rail: string; text: string }> = {
   approval: { icon: Hand, rail: 'border-status-running', text: 'text-status-running' },
@@ -53,10 +53,10 @@ function DeclineButton({ item }: { item: AttentionItem }) {
   )
 }
 
-function RunAgainButton({ taskName }: { taskName: string }) {
-  const { runAgainByName, isPending } = useRunAgain()
+function RunAgainButton({ task }: { task: AttentionTaskRef }) {
+  const { runAgainFromRef, isPending } = useRunAgain()
   return (
-    <Button size="sm" variant="outline" disabled={isPending} onClick={() => void runAgainByName(taskName)}>
+    <Button size="sm" variant="outline" disabled={isPending} onClick={() => void runAgainFromRef(task)}>
       {isPending ? 'Starting…' : 'Run again'}
     </Button>
   )
@@ -68,7 +68,7 @@ function ItemActions({ item }: { item: AttentionItem }) {
     return (
       <>
         <Button asChild size="sm">
-          <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'approvals' }}>Review and approve</Link>
+          <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'approvals', approvalId: item.approval?.id, taskUid: task.uid }}>Review and approve</Link>
         </Button>
         <DeclineButton item={item} />
       </>
@@ -77,7 +77,7 @@ function ItemActions({ item }: { item: AttentionItem }) {
   if (item.kind === 'failed' && task) {
     return (
       <>
-        <RunAgainButton taskName={task.name} />
+        <RunAgainButton task={task} />
         <Button asChild size="sm" variant="outline">
           <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'logs' }}>Logs</Link>
         </Button>

@@ -177,6 +177,24 @@ describe('NeedsYouCard', () => {
       expect(String(created?.name)).toMatch(/^broken-again-[a-z0-9]{5}$/)
     })
 
+    it('never reruns a replacement with the same name as the displayed task', async () => {
+      const user = userEvent.setup()
+      const post = vi.fn()
+      server.use(
+        http.get('/api/v1/attention', () => HttpResponse.json(mixed())),
+        http.get('/api/v1/tasks/broken', () => HttpResponse.json({
+          metadata: { name: 'broken', namespace: 'default', uid: 'new-uid' },
+          spec: { type: 'container', image: 'busybox', command: ['false'] },
+          status: { phase: 'Failed' },
+        })),
+        http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+      )
+      renderWithClient()
+      await user.click(await screen.findByRole('button', { name: 'Run again' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed')))
+      expect(post).not.toHaveBeenCalled()
+    })
+
     it('run again refuses to copy a task with settings the dashboard cannot copy', async () => {
       const user = userEvent.setup()
       let posted = false
@@ -202,7 +220,7 @@ describe('NeedsYouCard', () => {
       const reviews = screen.getAllByRole('link', { name: 'Review and approve' })
       expect(reviews).toHaveLength(2)
       expect(reviews[0]).toHaveAttribute('href', '/tasks/parked')
-      expect(reviews[0]).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
+      expect(reviews[0]).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals', approvalId: 'ap', taskUid: 'u1' }))
       expect(screen.getAllByRole('button', { name: 'Decline' })).toHaveLength(1)
       expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('data-search', JSON.stringify({ tab: 'logs' }))
       expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(1)
