@@ -1107,13 +1107,36 @@ func (s *Store) verifyPromptAttemptTerminalProjectionMarkerKube(ctx context.Cont
 				projection.Payload, task, marker.TaskUID, attempt, finalTurn,
 			)
 		} else {
-			_, validationErr = taskterminal.ValidateRestoredProjection(projection.Payload, task, marker.TaskUID, attempt)
+			validationErr = validatePromptAttemptReclamationProjectionKube(marker, projection.Payload, task, attempt)
 		}
 		if validationErr != nil {
 			return "", validationErr
 		}
 	}
 	return payloadDigest, nil
+}
+
+func validatePromptAttemptReclamationProjectionKube(
+	marker promptAttemptReclamationMarker,
+	payload []byte,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+) error {
+	if marker.ContinuitySession || marker.FinalContinuitySession || task.Spec.SessionRef != nil {
+		_, err := taskterminal.ValidateRestoredProjection(payload, task, marker.TaskUID, attempt)
+		return err
+	}
+	requiresCleanupReceipt, err := taskterminal.ValidateReclamationProjection(payload, task, marker.TaskUID, attempt)
+	if err != nil || !requiresCleanupReceipt {
+		return err
+	}
+	digest, err := taskterminal.RuntimeSessionCleanupDigest(
+		marker.TaskUID, attempt.Key.Attempt, attempt.RuntimeInstanceID, attempt.SessionUID, attempt.SessionLeaseGeneration,
+	)
+	if err != nil || task.Status.Execution.RuntimeSessionCleanupDigest != digest {
+		return store.NotReadyErrorf("final prompt attempt %q has no matching RuntimeSession cleanup receipt", attempt.ID)
+	}
+	return nil
 }
 
 func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery store.PromptAttemptPreSubmissionRecovery) (*store.PromptAttempt, error) {
@@ -1427,6 +1450,7 @@ func promptCredentialBindingsToAPI(values []store.PromptCredentialBinding) []cor
 		result = append(result, corev1alpha1.PromptCredentialBinding{
 			Role: string(value.Role), Namespace: value.Namespace, SecretName: value.SecretName,
 			SecretKey: value.SecretKey, SecretUID: value.SecretUID, ResourceVersion: value.ResourceVersion,
+			Scheme: string(value.Scheme), MaterialFingerprint: value.MaterialFingerprint, Authority: value.Authority,
 		})
 	}
 	return result
@@ -1441,6 +1465,8 @@ func promptCredentialBindingsFromAPI(values []corev1alpha1.PromptCredentialBindi
 		result = append(result, store.PromptCredentialBinding{
 			Role: store.PromptCredentialRole(value.Role), Namespace: value.Namespace, SecretName: value.SecretName,
 			SecretKey: value.SecretKey, SecretUID: value.SecretUID, ResourceVersion: value.ResourceVersion,
+			Scheme:              store.PromptCredentialBindingScheme(value.Scheme),
+			MaterialFingerprint: value.MaterialFingerprint, Authority: value.Authority,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Role < result[j].Role })

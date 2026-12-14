@@ -201,6 +201,20 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 	taskOptions ...func(*corev1alpha1.Task),
 ) *taskScopedCreateConflictFixture {
 	t.Helper()
+	return newTaskScopedCreateConflictFixtureForAgent(t, ctx, name, taskUID, runtimeType, nil, serverFactory, taskOptions...)
+}
+
+func newTaskScopedCreateConflictFixtureForAgent(
+	t *testing.T,
+	ctx context.Context,
+	name string,
+	taskUID types.UID,
+	runtimeType corev1alpha1.AgentRuntimeType,
+	agentOptions []func(*corev1alpha1.Agent),
+	serverFactory func(profile harnessv2.RuntimeProfile, digest harnessv2.ProfileDigest, kubeClient *client.Client) *httptest.Server,
+	taskOptions ...func(*corev1alpha1.Task),
+) *taskScopedCreateConflictFixture {
+	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -231,6 +245,9 @@ func newTaskScopedCreateConflictFixtureForRuntime(
 				Type: runtimeType, ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 			},
 		},
+	}
+	for _, option := range agentOptions {
+		option(agent)
 	}
 	image := "docker.io/example/acp@sha256:" + strings.Repeat("a", 64)
 	images := ACPRuntimeImages{Codex: image, Claude: image}

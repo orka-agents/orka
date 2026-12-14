@@ -117,6 +117,9 @@ const (
 	MaxAgentMaxTurns          int32 = 1000
 	MaxAgentSystemPromptBytes       = 256 << 10
 
+	MinToolOutputTokenLimit int32 = 256
+	MaxToolOutputTokenLimit int32 = 32768
+
 	providerKindCodex     = "codex"
 	providerKindClaude    = "claude"
 	providerKindCopilot   = "copilot"
@@ -135,6 +138,8 @@ type AgentSessionConfiguration struct {
 	MaxTurns        int32  `json:"maxTurns"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
+
+	ToolOutputTokenLimit int32 `json:"toolOutputTokenLimit,omitempty"`
 }
 
 func (c AgentSessionConfiguration) Validate() error {
@@ -153,7 +158,23 @@ func (c AgentSessionConfiguration) Validate() error {
 	if err := validateAgentExecutionControls(c.ProviderKind, c.MaxTurns, c.ReasoningEffort); err != nil {
 		return err
 	}
+	if err := validateToolOutputTokenLimit(c.ProviderKind, c.ToolOutputTokenLimit); err != nil {
+		return err
+	}
 	return validateBoundedString("agent system prompt", c.SystemPrompt, false, MaxAgentSystemPromptBytes)
+}
+
+func validateToolOutputTokenLimit(providerKind string, limit int32) error {
+	if limit == 0 {
+		return nil
+	}
+	if limit < MinToolOutputTokenLimit || limit > MaxToolOutputTokenLimit {
+		return fmt.Errorf("tool output token limit must be in range %d..%d", MinToolOutputTokenLimit, MaxToolOutputTokenLimit)
+	}
+	if providerKind != providerKindCodex {
+		return fmt.Errorf("provider %q does not support a tool output token limit", providerKind)
+	}
+	return nil
 }
 
 func (c AgentSessionConfiguration) ValidateProfile(profile RuntimeProfile) error {

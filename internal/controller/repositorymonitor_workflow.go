@@ -21,6 +21,7 @@ import (
 	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
@@ -211,11 +212,63 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx 
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = time.Now()
 	}
-	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil && !strings.Contains(strings.ToLower(err.Error()), "constraint") {
-		return err
+	if err := r.Store.CreateGitHubMutationRecord(ctx, record); err != nil {
+		if !repositoryMonitorDuplicateCreate(err) {
+			return err
+		}
+		existing, readErr := r.Store.GetGitHubMutationRecord(ctx, record.MonitorNamespace, record.ID)
+		if readErr != nil {
+			if errors.Is(readErr, store.ErrNotFound) {
+				return err
+			}
+			return errors.Join(err, readErr)
+		}
+		if existing == nil || existing.MonitorName != record.MonitorName || existing.Operation != record.Operation ||
+			existing.TargetKind != record.TargetKind || existing.TargetNumber != record.TargetNumber || existing.TargetSHA != record.TargetSHA {
+			return err
+		}
+		if record.Status == repositoryMonitorAutomergeStateStarted && existing.Status != repositoryMonitorRunPhaseSucceeded {
+			if existing.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, existing, time.Now()) {
+				return errors.Join(err, errRepositoryMonitorMutationInFlight)
+			}
+			return err
+		}
+		*record = *existing
+		return nil
 	}
 	metrics.RecordRepositoryMonitorGitHubMutation(record.Operation, record.Status)
 	return nil
+}
+
+func (r *RepositoryMonitorReconciler) beginRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord) (*store.GitHubMutationRecord, bool, error) {
+	existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, mutation.ID)
+	now := time.Now()
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		mutation.Status = repositoryMonitorAutomergeStateStarted
+		mutation.PendingAt = &now
+		if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+			return nil, false, err
+		}
+		return mutation, false, nil
+	case err != nil:
+		return nil, false, err
+	case existing.Status == repositoryMonitorRunPhaseSucceeded:
+		return existing, false, nil
+	case existing.Status == repositoryMonitorAutomergeStateStarted && repositoryMonitorMutationAttemptInFlight(r, existing, now):
+		return nil, false, errors.Join(store.ConflictErrorf("GitHub mutation %s has not settled", mutation.ID), errRepositoryMonitorMutationInFlight)
+	}
+	existing.Status = repositoryMonitorAutomergeStateStarted
+	existing.PendingAt = &now
+	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, existing); err != nil {
+		return nil, false, err
+	}
+	return existing, true, nil
+}
+
+func repositoryMonitorDuplicateCreate(err error) bool {
+	return errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrFenced) &&
+		!errors.Is(err, store.ErrPreconditionFailed) && !errors.Is(err, storagev1.ErrOperationAborted)
 }
 
 func (r *RepositoryMonitorReconciler) updateRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.GitHubMutationRecord) error {

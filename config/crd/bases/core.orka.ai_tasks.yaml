@@ -1784,6 +1784,9 @@ spec:
                     description: Branch is the source branch to check out.
                     maxLength: 255
                     type: string
+                    x-kubernetes-validations:
+                    - message: branch must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   commitAuthorEmail:
                     description: |-
                       CommitAuthorEmail overrides the Git author and committer email on the
@@ -1883,6 +1886,9 @@ spec:
                       Credentials must not be embedded in the URL.
                     maxLength: 2048
                     type: string
+                    x-kubernetes-validations:
+                    - message: gitRepo must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   intent:
                     description: |-
                       Intent declares whether the verified workspace must remain unchanged or may
@@ -1960,6 +1966,9 @@ spec:
                       Credentials must not be embedded in the URL.
                     maxLength: 2048
                     type: string
+                    x-kubernetes-validations:
+                    - message: publicationGitRepo must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   publicationReadCredentialRef:
                     description: |-
                       PublicationReadCredentialRef references the target-repository read
@@ -2042,6 +2051,9 @@ spec:
                       tag to check out.
                     maxLength: 512
                     type: string
+                    x-kubernetes-validations:
+                    - message: ref must not start with '-'
+                      rule: '!self.startsWith(''-'')'
                   rejectBinaryFiles:
                     description: |-
                       RejectBinaryFiles rejects changed file content that is not valid text. It is
@@ -3087,6 +3099,14 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  exitCode:
+                    description: |-
+                      ExitCode is the exit code of the terminated worker container. It is
+                      recorded only for repository validation Tasks whose command executed and failed.
+                    format: int32
+                    maximum: 255
+                    minimum: 0
+                    type: integer
                   message:
                     description: Message contains sanitized execution context.
                     type: string
@@ -3122,6 +3142,14 @@ spec:
                     required:
                     - available
                     type: object
+                  terminationReason:
+                    description: |-
+                      TerminationReason is the kubelet's reason for the worker container's
+                      termination, for example OOMKilled or Error. It is recorded only for
+                      repository validation Tasks whose command executed and failed.
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9]*$
+                    type: string
                 required:
                 - attempt
                 - phase

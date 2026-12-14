@@ -1,0 +1,670 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/common.proto";
+import "orka/storage/v1/control.proto";
+import "orka/storage/v1/options.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// Sessions serves Session records, transcripts, locks, chat turns, fenced
+// writes, souls, lineage, turn records and sealed native session records. A
+// sealed native session's ciphertext can be larger than one message, so
+// GetSealedNativeSession and ReadSessionTurnFinalizationBasis download it,
+// SaveSealedNativeSession, StageSealedNativeSessionImport and
+// CommitSealedSessionTurnFinalization upload it as a blob, and
+// ListSealedNativeSessions streams each listed record's ciphertext with it.
+// GetSession, ListSessions, LoadTranscript and LoadTranscriptThrough return
+// lists the contract does not bound by size, so they stream them.
+service Sessions {
+  option (go_interface) = "SessionStore";
+  option (go_interface) = "SessionTypeReader";
+  option (go_interface) = "SessionCreationReader";
+  option (go_interface) = "SessionTurnCommitter";
+  option (go_interface) = "FencedSessionWriteStore";
+  option (go_interface) = "SessionSoulReader";
+  option (go_interface) = "SessionSoulWriter";
+  option (go_interface) = "SessionLineageStore";
+  option (go_interface) = "SessionTurnRecordStore";
+  option (go_interface) = "SealedNativeSessionStore";
+
+  rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc GetSession(GetSessionRequest) returns (stream GetSessionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc ListSessions(ListSessionsRequest) returns (stream ListSessionsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc ListSessionsPage(ListSessionsPageRequest) returns (ListSessionsPageResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc DeleteSession(DeleteSessionRequest) returns (DeleteSessionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc AcquireLock(AcquireLockRequest) returns (AcquireLockResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc ReleaseLock(ReleaseLockRequest) returns (ReleaseLockResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc IsLocked(IsLockedRequest) returns (IsLockedResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc AppendMessages(AppendMessagesRequest) returns (AppendMessagesResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc LoadTranscript(LoadTranscriptRequest) returns (stream LoadTranscriptResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc LoadTranscriptThrough(LoadTranscriptThroughRequest) returns (stream LoadTranscriptThroughResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc SearchTranscript(SearchTranscriptRequest) returns (SearchTranscriptResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc UpdateTokenCounts(UpdateTokenCountsRequest) returns (UpdateTokenCountsResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc GetSessionType(GetSessionTypeRequest) returns (GetSessionTypeResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc AcquireChatTurn(AcquireChatTurnRequest) returns (AcquireChatTurnResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc ReleaseChatTurn(ReleaseChatTurnRequest) returns (ReleaseChatTurnResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc CommitSessionTurn(CommitSessionTurnRequest) returns (CommitSessionTurnResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc AppendMessagesWithLock(AppendMessagesWithLockRequest) returns (AppendMessagesWithLockResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc UpdateTokenCountsWithLock(UpdateTokenCountsWithLockRequest) returns (UpdateTokenCountsWithLockResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc ReleaseLockWithTokenUsage(ReleaseLockWithTokenUsageRequest) returns (ReleaseLockWithTokenUsageResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc ReadSessionSoul(ReadSessionSoulRequest) returns (ReadSessionSoulResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc EnsureSessionSoulWithLock(EnsureSessionSoulWithLockRequest) returns (EnsureSessionSoulWithLockResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc ProjectSessionLineage(ProjectSessionLineageRequest) returns (ProjectSessionLineageResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 7;
+  }
+  rpc GetSessionLineage(GetSessionLineageRequest) returns (GetSessionLineageResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc GetSessionCreatedAt(GetSessionCreatedAtRequest) returns (GetSessionCreatedAtResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 7;
+  }
+  rpc CreateSessionTurnRecord(CreateSessionTurnRecordRequest) returns (CreateSessionTurnRecordResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
+  }
+  rpc GetSessionTurn(GetSessionTurnRequest) returns (GetSessionTurnResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 8;
+  }
+  rpc ReadSessionTurnFinalizationBasis(ReadSessionTurnFinalizationBasisRequest) returns (stream ReadSessionTurnFinalizationBasisResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 8;
+  }
+  rpc CommitSealedSessionTurnFinalization(stream CommitSealedSessionTurnFinalizationRequest) returns (CommitSealedSessionTurnFinalizationResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
+  }
+  rpc ActivateSessionTurnProjection(ActivateSessionTurnProjectionRequest) returns (ActivateSessionTurnProjectionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 8;
+  }
+  rpc GetSealedNativeSession(GetSealedNativeSessionRequest) returns (stream GetSealedNativeSessionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+  rpc SaveSealedNativeSession(stream SaveSealedNativeSessionRequest) returns (SaveSealedNativeSessionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc StageSealedNativeSessionImport(stream StageSealedNativeSessionImportRequest) returns (StageSealedNativeSessionImportResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 10;
+  }
+  rpc ListSealedNativeSessions(ListSealedNativeSessionsRequest) returns (stream ListSealedNativeSessionsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 10;
+  }
+}
+
+message SessionMessage {
+  string id = 1;
+  int64 order = 2;
+  string role = 3;
+  string content = 4;
+  string name = 5;
+  JSONValue input = 6;
+  JSONValue tool_calls = 7;
+  string tool_call_id = 8;
+  string source_type = 9;
+  string source_ref = 10;
+  map<string, string> metadata = 11;
+  google.protobuf.Timestamp timestamp = 12;
+}
+
+message SessionRecord {
+  string namespace = 1;
+  string name = 2;
+  string session_type = 3;
+  string active_task = 4;
+  string active_task_uid = 5;
+  int64 message_count = 6;
+  int64 input_tokens = 7;
+  int64 output_tokens = 8;
+  bool cancelled = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  repeated SessionMessage messages = 12 [(list) = true];
+}
+
+message CreateSessionRequest {
+  SessionRecord session = 1;
+}
+
+message CreateSessionResponse {}
+
+message GetSessionRequest {
+  string namespace = 1;
+  string name = 2;
+}
+
+message GetSessionResponse {
+  SessionRecord session = 1;
+}
+
+message ListSessionsRequest {
+  string namespace = 1;
+}
+
+message SessionMetadata {
+  string name = 1;
+  string session_type = 2;
+  int64 message_count = 3;
+  int64 input_tokens = 4;
+  int64 output_tokens = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  string active_task = 8;
+  string active_task_uid = 9;
+}
+
+message ListSessionsResponse {
+  repeated SessionMetadata sessions = 1 [(list) = true];
+}
+
+message SessionPageCursor {
+  google.protobuf.Timestamp created_at = 1;
+  string name = 2;
+}
+
+message ListSessionsPageRequest {
+  string namespace = 1;
+  SessionPageCursor after = 2;
+  int64 limit = 3;
+  string exclude_type = 4;
+}
+
+message ListSessionsPageResponse {
+  repeated SessionMetadata items = 1;
+  bool more = 2;
+}
+
+message DeleteSessionRequest {
+  string namespace = 1;
+  string name = 2;
+  google.protobuf.Timestamp now = 3;
+}
+
+message DeleteSessionResponse {}
+
+message AcquireLockRequest {
+  string namespace = 1;
+  string name = 2;
+  string task_name = 3;
+  string task_uid = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message AcquireLockResponse {}
+
+message ReleaseLockRequest {
+  string namespace = 1;
+  string name = 2;
+  string task_name = 3;
+  string task_uid = 4;
+}
+
+message ReleaseLockResponse {}
+
+message IsLockedRequest {
+  string namespace = 1;
+  string name = 2;
+  string current_task = 3;
+  string current_task_uid = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message IsLockedResponse {
+  bool locked = 1;
+}
+
+message AppendMessagesRequest {
+  string namespace = 1;
+  string name = 2;
+  repeated SessionMessage messages = 3;
+}
+
+message AppendMessagesResponse {}
+
+message LoadTranscriptRequest {
+  string namespace = 1;
+  string name = 2;
+  int64 max_messages = 3;
+}
+
+message LoadTranscriptResponse {
+  repeated SessionMessage messages = 1 [(list) = true];
+}
+
+message LoadTranscriptThroughRequest {
+  string namespace = 1;
+  string name = 2;
+  string through_message_id = 3;
+  int64 max_messages = 4;
+}
+
+message LoadTranscriptThroughResponse {
+  repeated SessionMessage messages = 1 [(list) = true];
+}
+
+message TranscriptSearchHistoryBound {
+  string session_name = 1;
+  int64 max_messages = 2;
+  string through_message_id = 3;
+}
+
+message TranscriptSearchFilter {
+  string namespace = 1;
+  string query = 2;
+  string session_name = 3;
+  repeated string session_names = 4;
+  repeated TranscriptSearchHistoryBound history_bounds = 5;
+  string exclude_session_name = 6;
+  repeated string roles = 7;
+  int64 limit = 8;
+  int64 max_snippet_length = 9;
+}
+
+message SearchTranscriptRequest {
+  TranscriptSearchFilter filter = 1;
+}
+
+message TranscriptSearchResult {
+  string session_name = 1;
+  int64 message_id = 2;
+  string stable_message_id = 3;
+  string role = 4;
+  string name = 5;
+  string snippet = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message SearchTranscriptResponse {
+  repeated TranscriptSearchResult results = 1;
+}
+
+message UpdateTokenCountsRequest {
+  string namespace = 1;
+  string name = 2;
+  int64 input_tokens = 3;
+  int64 output_tokens = 4;
+}
+
+message UpdateTokenCountsResponse {}
+
+message GetSessionTypeRequest {
+  string namespace = 1;
+  string name = 2;
+}
+
+message GetSessionTypeResponse {
+  string session_type = 1;
+}
+
+message AcquireChatTurnRequest {
+  SessionRecord session = 1;
+  string turn_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  google.protobuf.Timestamp now = 4;
+}
+
+message AcquireChatTurnResponse {
+  bool created = 1;
+}
+
+message ReleaseChatTurnRequest {
+  string namespace = 1;
+  string name = 2;
+  string turn_id = 3;
+  bool delete_empty_created_session = 4;
+}
+
+message ReleaseChatTurnResponse {}
+
+message CommitSessionTurnRequest {
+  SessionRecord session = 1;
+  string turn_id = 2;
+  int64 expected_message_count = 3;
+  repeated SessionMessage messages = 4;
+  int64 input_tokens = 5;
+  int64 output_tokens = 6;
+  google.protobuf.Timestamp now = 7;
+}
+
+message CommitSessionTurnResponse {}
+
+message AppendMessagesWithLockRequest {
+  SessionOwnerWrite owner = 1;
+  repeated SessionMessage messages = 2;
+}
+
+message AppendMessagesWithLockResponse {}
+
+message UpdateTokenCountsWithLockRequest {
+  SessionOwnerWrite owner = 1;
+  int64 input_tokens = 2;
+  int64 output_tokens = 3;
+}
+
+message UpdateTokenCountsWithLockResponse {}
+
+message ReleaseLockWithTokenUsageRequest {
+  SessionOwnerWrite owner = 1;
+  int64 input_tokens = 2;
+  int64 output_tokens = 3;
+}
+
+message ReleaseLockWithTokenUsageResponse {}
+
+message ReadSessionSoulRequest {
+  string namespace = 1;
+  string name = 2;
+  string task_name = 3;
+  string task_uid = 4;
+}
+
+message SessionSoulState {
+  bool established = 1;
+  string digest = 2;
+  int64 message_count = 3;
+  string first_message_id = 4;
+  string session_type = 5;
+}
+
+message ReadSessionSoulResponse {
+  SessionSoulState state = 1;
+}
+
+message EnsureSessionSoulWithLockRequest {
+  SessionOwnerWrite owner = 1;
+  string digest = 2;
+}
+
+message EnsureSessionSoulWithLockResponse {}
+
+message SessionLineage {
+  string namespace = 1;
+  string session_name = 2;
+  string namespace_uid = 3;
+  string session_uid = 4;
+  string contract_version = 5;
+  int64 lineage_generation = 6;
+  string runtime_identity = 7;
+  string config_digest = 8;
+  int64 version = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message ProjectSessionLineageRequest {
+  SessionLineage lineage = 1;
+}
+
+message ProjectSessionLineageResponse {
+  SessionLineage lineage = 1;
+}
+
+message GetSessionLineageRequest {
+  string namespace = 1;
+  string session_name = 2;
+}
+
+message GetSessionLineageResponse {
+  SessionLineage lineage = 1;
+}
+
+// SessionOwnerWrite names the Session a fenced write changes and the Task
+// that must still hold its lock.
+message SessionOwnerWrite {
+  string namespace = 1;
+  string name = 2;
+  string owner_name = 3;
+  string owner_uid = 4;
+  google.protobuf.Timestamp now = 5;
+}
+
+message GetSessionCreatedAtRequest {
+  string namespace = 1;
+  string name = 2;
+}
+
+message GetSessionCreatedAtResponse {
+  google.protobuf.Timestamp created_at = 1;
+}
+
+// CreateSessionTurnRecordRequest is both the contract record
+// CreateSessionTurnRecord takes and the RPC's request message.
+message CreateSessionTurnRecordRequest {
+  SessionTurn turn = 1;
+  string namespace = 2;
+  string session_name = 3;
+  ControllerEpochFence fence = 4;
+}
+
+message CreateSessionTurnRecordResponse {
+  SessionTurn turn = 1;
+}
+
+message GetSessionTurnRequest {
+  string turn_id = 1 [(go_name) = "turnID"];
+}
+
+message GetSessionTurnResponse {
+  SessionTurn turn = 1;
+}
+
+// SealedNativeSession is a Session's native state as the storage client
+// sealed it. The provider stores the nonce and ciphertext as opaque bytes.
+message SealedNativeSession {
+  string namespace = 1;
+  string session_name = 2;
+  string session_uid = 3;
+  string record_digest = 4;
+  string data_digest = 5;
+  string source_operation_id = 6;
+  int64 runtime_session_generation = 7;
+  int64 message_count = 8;
+  string through_message_id = 9;
+  bytes nonce = 10;
+  bytes ciphertext = 11 [(blob) = true];
+}
+
+message SessionTurnFinalizationBasis {
+  SessionTurn turn = 1;
+  int64 message_count = 2;
+  string last_message_id = 3;
+  SealedNativeSession native_session = 4;
+}
+
+message ReadSessionTurnFinalizationBasisRequest {
+  string turn_id = 1 [(go_name) = "turnID"];
+  string namespace = 2;
+  string session_name = 3;
+}
+
+message ReadSessionTurnFinalizationBasisResponse {
+  SessionTurnFinalizationBasis basis = 1;
+}
+
+message SealedNativeSessionFinalization {
+  SealedNativeSession record = 1;
+  bool carried = 2;
+  string request_digest = 3;
+  int64 expected_message_count = 4;
+  string expected_last_message_id = 5;
+  string expected_record_digest = 6;
+}
+
+message SealedSessionTurnFinalization {
+  SessionTurnKey key = 1;
+  string namespace = 2;
+  string session_name = 3;
+  ControllerEpochFence fence = 4;
+  int64 expected_turn_version = 5;
+  string finalization_digest = 6;
+  string terminal_kind = 7;
+  string terminal_content = 8;
+  bool skip_transcript_append = 9;
+  bool skip_user_prompt_append = 10;
+  string publication_id = 11;
+  PublicationReceipt publication_receipt = 12;
+  OutboxProjection projection = 13;
+  google.protobuf.Timestamp finalized_at = 14;
+  string user_message_id = 15;
+  string terminal_message_id = 16;
+  string native_session_digest = 17;
+  SealedNativeSessionFinalization native_session = 18;
+  int64 input_tokens = 19;
+  int64 output_tokens = 20;
+}
+
+message CommitSealedSessionTurnFinalizationRequest {
+  SealedSessionTurnFinalization finalization = 1;
+}
+
+message CommitSealedSessionTurnFinalizationResponse {
+  SessionTurn turn = 1;
+}
+
+// ActivateSessionTurnProjectionRequest is both the contract record
+// ActivateSessionTurnProjection takes and the RPC's request message.
+message ActivateSessionTurnProjectionRequest {
+  string turn_id = 1;
+  string projection_id = 2;
+  ControllerEpochFence fence = 3;
+  string finalization_digest = 4;
+  string expected_aggregate_kind = 5;
+  string expected_projection_kind = 6;
+  string expected_payload_digest = 7;
+  google.protobuf.Timestamp available_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message ActivateSessionTurnProjectionResponse {
+  OutboxProjection projection = 1;
+}
+
+message GetSealedNativeSessionRequest {
+  string namespace = 1;
+  string session_name = 2;
+  string session_uid = 3;
+}
+
+message GetSealedNativeSessionResponse {
+  SealedNativeSession session = 1;
+}
+
+// SaveSealedNativeSessionRequest is both the contract record
+// SaveSealedNativeSession takes and the RPC's request message.
+message SaveSealedNativeSessionRequest {
+  SealedNativeSession record = 1;
+  string request_digest = 2;
+}
+
+message SaveSealedNativeSessionResponse {}
+
+message NativeSessionImportReceipt {
+  string namespace = 1;
+  string session_name = 2;
+  string operation_id = 3;
+  string request_digest = 4;
+  string data_digest = 5;
+  string provider_session_id = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+// StageSealedNativeSessionImportRequest is both the contract record
+// StageSealedNativeSessionImport takes and the RPC's request message.
+message StageSealedNativeSessionImportRequest {
+  SealedNativeSession record = 1;
+  NativeSessionImportReceipt receipt = 2;
+}
+
+message StageSealedNativeSessionImportResponse {
+  NativeSessionImportReceipt receipt = 1;
+}
+
+message SealedNativeSessionPage {
+  repeated SealedNativeSession sessions = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ListSealedNativeSessionsRequest {
+  string cursor = 1;
+  int64 limit = 2;
+}
+
+message ListSealedNativeSessionsResponse {
+  SealedNativeSessionPage page = 1;
+}

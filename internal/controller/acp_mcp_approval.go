@@ -116,14 +116,14 @@ func acpMCPApprovalRequestDigest(request harnessv2.MCPBrokerCallRequest, descrip
 func (b *ACPMCPBroker) serveApprovedCall(w http.ResponseWriter, ctx context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor, credentials ACPMCPBrokerCredentials) {
 	if b.ApprovalEvents == nil || b.ApprovalSecrets == nil || b.EpochMutations == nil ||
 		credentials.Task.Name == "" || credentials.Task.UID != string(request.Metadata.TaskUID) {
-		writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval storage is unavailable")
+		writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorApprovalStorageUnavailable, "MCP approval storage is unavailable")
 		return
 	}
 	connectionDigest := ""
 	if digester, ok := b.Executor.(acpMCPConnectionDigester); ok {
 		digest, digestErr := digester.ConnectionDigest(withACPMCPAuthenticatedTask(ctx, credentials.Task), request, descriptor)
 		if digestErr != nil {
-			writeACPMCPError(w, http.StatusBadGateway, "MCP tool connection binding is unavailable")
+			writeACPMCPError(w, http.StatusBadGateway, harnessv2.MCPBrokerErrorConnectionBindingUnavailable, "MCP tool connection binding is unavailable")
 			return
 		}
 		connectionDigest = digest
@@ -131,9 +131,9 @@ func (b *ACPMCPBroker) serveApprovedCall(w http.ResponseWriter, ctx context.Cont
 	call, secretUID, err := b.persistApprovalCall(ctx, request, descriptor, credentials.Task, connectionDigest)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			writeACPMCPError(w, http.StatusConflict, "MCP approval call does not match its stored action")
+			writeACPMCPError(w, http.StatusConflict, harnessv2.MCPBrokerErrorApprovalConflict, "MCP approval call does not match its stored action")
 		} else {
-			writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval storage is unavailable")
+			writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorApprovalStorageUnavailable, "MCP approval storage is unavailable")
 		}
 		return
 	}
@@ -147,27 +147,31 @@ func (b *ACPMCPBroker) serveApprovedCall(w http.ResponseWriter, ctx context.Cont
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
-			writeACPMCPError(w, http.StatusConflict, "MCP approval operation conflicts with a previous call")
+			writeACPMCPError(w, http.StatusConflict, harnessv2.MCPBrokerErrorApprovalConflict, "MCP approval operation conflicts with a previous call")
 		} else {
-			writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval storage is unavailable")
+			writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorApprovalStorageUnavailable, "MCP approval storage is unavailable")
 		}
 		return
 	}
 	if effect.State == store.ExternalEffectPending {
 		if err := b.requestToolApproval(ctx, call); err != nil {
-			writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval could not be recorded")
+			writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorApprovalStorageUnavailable, "MCP approval could not be recorded")
 			return
 		}
 	}
 	result, replayed, err := b.waitAndExecuteApproval(ctx, call, secretUID, effect, credentials)
 	if err != nil {
-		writeACPMCPError(w, http.StatusServiceUnavailable, "MCP approval continuation is unavailable; the original call must not be repeated")
+		writeACPMCPError(w, http.StatusServiceUnavailable, harnessv2.MCPBrokerErrorApprovalContinuationLost, "MCP approval continuation is unavailable; the original call must not be repeated")
 		return
 	}
-	writeACPMCPJSON(w, http.StatusOK, harnessv2.MCPBrokerCallResponse{
+	response := harnessv2.MCPBrokerCallResponse{
 		Protocol: harnessv2.ProtocolVersion, CallID: request.Call.CallID,
 		Result: result, IsError: mcpToolResultIsError(result), Replayed: replayed,
-	})
+	}
+	if outcome, ok := w.(*acpMCPBrokerOutcome); ok {
+		outcome.response = &response
+	}
+	writeACPMCPJSON(w, http.StatusOK, response)
 }
 
 func (b *ACPMCPBroker) persistApprovalCall(ctx context.Context, request harnessv2.MCPBrokerCallRequest, descriptor harnessv2.MCPToolDescriptor, task ACPMCPAuthenticatedTask, connectionDigest string) (*acpMCPApprovalCall, types.UID, error) {

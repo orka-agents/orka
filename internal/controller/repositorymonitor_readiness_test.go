@@ -328,7 +328,7 @@ func TestRepositoryMonitorReadinessRefreshQueuesBehindBranchUpdate(t *testing.T)
 	if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item, []repositoryMonitorPullRequest{pr}); err != nil {
 		t.Fatal(err)
 	}
-	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-behind-run"}, "orka-agents", "orka", pr, item)
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-behind-run"}, "orka-agents", "orka", pr, item, false)
 	if err != nil || !handled {
 		t.Fatalf("behind branch update selection: handled=%v err=%v", handled, err)
 	}
@@ -392,7 +392,7 @@ func TestRepositoryMonitorReadinessDirtyConflictDoesNotQueueUpdateBranch(t *test
 	if latest.State != repositoryMonitorStatusFailure {
 		t.Fatalf("conflict readiness=%+v, want failure", latest)
 	}
-	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item)
+	handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{ID: "fresh-conflict-run"}, "orka-agents", "orka", pr, item, false)
 	if err != nil || handled {
 		t.Fatalf("dirty conflict must not queue update-branch: handled=%v err=%v", handled, err)
 	}
@@ -424,7 +424,7 @@ func TestRepositoryMonitorAutomaticAgentRepairRequiresRepairer(t *testing.T) {
 			pr := repositoryMonitorPullRequest{Number: 31, State: "open", HeadSHA: "head", BaseBranch: "main", HeadRepo: "orka-agents/orka", MergeableState: "clean"}
 			item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 			item.LastVerdict, item.LastReviewedHeadSHA, item.LastReviewID = verdict, pr.HeadSHA, "review"
-			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item)
+			handled, err := r.tryRepositoryMonitorAutomaticRepair(t.Context(), monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
 			if err != nil || handled || requests != 0 {
 				t.Fatalf("agent repair without repairer: handled=%v requests=%d err=%v", handled, requests, err)
 			}

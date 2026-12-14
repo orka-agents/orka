@@ -223,7 +223,9 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	}
 	if session != nil && session.VerifiedBaseline != nil {
 		if resolved.BaselineOID != session.VerifiedBaseline.SHA {
-			return preparedACPRuntimeWorkspace{}, fmt.Errorf("session workspace baseline moved from %s to %s", session.VerifiedBaseline.SHA, resolved.BaselineOID)
+			return preparedACPRuntimeWorkspace{}, &sessionBaselineMovedError{
+				message: fmt.Sprintf("session workspace baseline moved from %s to %s", session.VerifiedBaseline.SHA, resolved.BaselineOID),
+			}
 		}
 	}
 	metadata.OperationID = "workspace-prepare-" + task.Status.Execution.PromptID
@@ -350,6 +352,10 @@ func runtimeWorkspaceSourceRef(workspace *corev1alpha1.WorkspaceConfig) (string,
 	return canonical, nil
 }
 
+type sessionBaselineMovedError struct{ message string }
+
+func (e *sessionBaselineMovedError) Error() string { return e.message }
+
 func runtimeWorkspaceForSessionContinuation(workspace *corev1alpha1.WorkspaceConfig, baseline *store.VerifiedBranchBaseline) (*corev1alpha1.WorkspaceConfig, error) {
 	if workspace == nil {
 		return nil, fmt.Errorf("session continuation has a verified branch baseline but Task.spec.workspace is missing")
@@ -410,7 +416,7 @@ func validateSessionExpectedRemoteSHA(workspace *corev1alpha1.WorkspaceConfig, b
 		return err
 	}
 	if expected := strings.TrimSpace(workspace.ExpectedRemoteSHA); expected != "" && expected != baseline.SHA {
-		return fmt.Errorf("workspace expectedRemoteSHA conflicts with the verified session baseline")
+		return &sessionBaselineMovedError{message: "workspace expectedRemoteSHA conflicts with the verified session baseline"}
 	}
 	return nil
 }

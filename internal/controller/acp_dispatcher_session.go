@@ -662,7 +662,7 @@ func (d *ACPDispatcher) quiesceInterruptedTaskSessionPreparation(
 	}
 	if !bound {
 		switch attempt.ExecutionState {
-		case store.PromptExecutionReserved, store.PromptExecutionCancelled:
+		case store.PromptExecutionReserved, store.PromptExecutionCancelled, store.PromptExecutionFailed:
 			return nil, nil
 		case store.PromptExecutionSessionStarting, store.PromptExecutionPlanned:
 			if err := d.requeuePreSubmissionTask(cleanupCtx, task, attemptID, fence, context.DeadlineExceeded); err != nil {

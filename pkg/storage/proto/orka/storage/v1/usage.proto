@@ -3,11 +3,120 @@ syntax = "proto3";
 package orka.storage.v1;
 
 import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/common.proto";
+import "orka/storage/v1/options.proto";
 
 option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
 
-// The usage records. An execution event carries a usage observation, so the
-// record crosses the wire before the Usage service does.
+// Usage serves usage accounting: monitor work, Task rows, counter
+// observations, pull request links and observations, the as-of report and
+// retention. An execution event carries a usage observation, so that record
+// crossed the wire before this service did. LoadUsage, ListUsageTasksInSessions
+// and ListTaskCounterObservations return lists the contract does not bound by
+// size: a report of up to its record limit (none when the limit is zero), a
+// lookup bounded only by the caller's limit whose Task rows hold their whole
+// phase history, and every observation of a Task's counters. So they stream
+// them, and LoadUsage streams the report's lists one after another.
+// ListUsagePullRequestLinks returns at most its limit of small records in one
+// message.
+service Usage {
+  option (go_interface) = "UsageStore";
+  option (go_interface) = "TaskUsageObservationReader";
+
+  rpc RegisterUsageWork(RegisterUsageWorkRequest) returns (RegisterUsageWorkResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc RegisterUsageTask(RegisterUsageTaskRequest) returns (RegisterUsageTaskResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc RecordUsage(RecordUsageRequest) returns (RecordUsageResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc LinkUsagePullRequest(LinkUsagePullRequestRequest) returns (LinkUsagePullRequestResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc RecordUsagePullRequest(RecordUsagePullRequestRequest) returns (RecordUsagePullRequestResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc LoadUsage(LoadUsageRequest) returns (stream LoadUsageResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 9;
+  }
+  rpc ListUsagePullRequestLinks(ListUsagePullRequestLinksRequest) returns (ListUsagePullRequestLinksResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 9;
+  }
+  rpc ListUsageTasksInSessions(ListUsageTasksInSessionsRequest) returns (stream ListUsageTasksInSessionsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 9;
+  }
+  rpc PruneUsage(PruneUsageRequest) returns (PruneUsageResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 9;
+  }
+  rpc ListTaskCounterObservations(ListTaskCounterObservationsRequest) returns (stream ListTaskCounterObservationsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 9;
+  }
+}
+
+message UsageWorkRequest {
+  string id = 1;
+  string namespace = 2;
+  string namespace_uid = 3;
+  string monitor_name = 4;
+  string monitor_uid = 5;
+  string repository = 6;
+  string kind = 7;
+  int64 number = 8;
+  google.protobuf.Timestamp started_at = 9;
+}
+
+message UsageTask {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string task_uid = 3;
+  string task_name = 4;
+  string session_name = 5;
+  string parent_task_uid = 6;
+  string work_id = 7;
+  string repository = 8;
+  int64 pr_number = 9;
+  string phase = 10;
+  string role = 11;
+  string runtime = 12;
+  google.protobuf.Timestamp started_at = 13;
+  repeated UsageTaskPhase phase_history = 14;
+  google.protobuf.Timestamp phase_observed_at = 15;
+  int32 phase_attempt = 16;
+  UsageGatewayOwner gateway_owner = 17;
+  UsageRequester requester = 18;
+  bool ahp_turn = 19;
+}
+
+message UsageRequester {
+  string issuer = 1;
+  string subject = 2;
+}
+
+message UsageGatewayOwner {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string name = 3;
+  string uid = 4;
+}
+
+message UsageTaskPhase {
+  string phase = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  google.protobuf.Timestamp recorded_at = 3;
+  int32 attempt = 4;
+}
 
 message UsageObservation {
   string id = 1;
@@ -29,4 +138,135 @@ message UsageObservation {
   string status = 17;
   bool complete = 18;
   google.protobuf.Timestamp observed_at = 19;
+}
+
+message UsagePRLink {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string work_id = 3;
+  string repository = 4;
+  int64 number = 5;
+  string origin = 6;
+  string evidence_id = 7;
+  google.protobuf.Timestamp linked_at = 8;
+}
+
+message UsagePullRequest {
+  string namespace = 1;
+  string namespace_uid = 2;
+  string repository = 3;
+  int64 number = 4;
+  string github_id = 5 [(go_name) = "GitHubID"];
+  string url = 6;
+  string head_sha = 7;
+  string state = 8;
+  bool ready = 9;
+  string readiness_reason = 10;
+  NullableTime created_at = 11;
+  NullableTime merged_at = 12;
+  NullableTime closed_at = 13;
+  google.protobuf.Timestamp observed_at = 14;
+}
+
+message UsageFilter {
+  repeated string namespaces = 1;
+  map<string, string> namespace_uids = 2 [(go_name) = "NamespaceUIDs"];
+  string work_id = 3;
+  int64 max_records = 4;
+  string repository = 5;
+  string kind = 6;
+  string model = 7;
+  google.protobuf.Timestamp from = 8;
+  google.protobuf.Timestamp until = 9;
+  google.protobuf.Timestamp as_of = 10;
+}
+
+// UsageData is the report LoadUsage returns. Its five lists stream one after
+// another; a record that holds them, such as a UsageData in a unary message,
+// travels whole.
+message UsageData {
+  repeated UsageWorkRequest works = 1 [(list) = true];
+  repeated UsageTask tasks = 2 [(list) = true];
+  repeated UsageObservation observations = 3 [(list) = true];
+  repeated UsagePRLink links = 4 [(list) = true];
+  repeated UsagePullRequest pull_requests = 5 [(list) = true];
+  NullableTime retained_since = 6;
+  map<string, bool> hidden_tasks = 7;
+  map<string, bool> hidden_session_baselines = 8;
+}
+
+message RegisterUsageWorkRequest {
+  UsageWorkRequest work = 1;
+}
+
+message RegisterUsageWorkResponse {}
+
+message RegisterUsageTaskRequest {
+  UsageTask task = 1;
+}
+
+message RegisterUsageTaskResponse {}
+
+message RecordUsageRequest {
+  UsageObservation observation = 1;
+}
+
+message RecordUsageResponse {}
+
+message LinkUsagePullRequestRequest {
+  UsagePRLink link = 1;
+}
+
+message LinkUsagePullRequestResponse {}
+
+message RecordUsagePullRequestRequest {
+  UsagePullRequest pull_request = 1;
+}
+
+message RecordUsagePullRequestResponse {}
+
+message LoadUsageRequest {
+  UsageFilter filter = 1;
+}
+
+message LoadUsageResponse {
+  UsageData data = 1;
+}
+
+message ListUsagePullRequestLinksRequest {
+  string namespace = 1;
+  string monitor_uid = 2;
+  google.protobuf.Timestamp before = 3;
+  int64 limit = 4;
+}
+
+message ListUsagePullRequestLinksResponse {
+  repeated UsagePRLink links = 1;
+}
+
+message ListUsageTasksInSessionsRequest {
+  string namespace = 1;
+  string namespace_uid = 2;
+  repeated string sessions = 3;
+  google.protobuf.Timestamp started_by = 4;
+  int64 limit = 5;
+}
+
+message ListUsageTasksInSessionsResponse {
+  repeated UsageTask tasks = 1 [(list) = true];
+}
+
+message PruneUsageRequest {
+  google.protobuf.Timestamp before = 1;
+}
+
+message PruneUsageResponse {}
+
+message ListTaskCounterObservationsRequest {
+  string namespace = 1;
+  string task_uid = 2;
+}
+
+message ListTaskCounterObservationsResponse {
+  repeated UsageObservation observations = 1 [(list) = true];
 }

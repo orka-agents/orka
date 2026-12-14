@@ -3,6 +3,8 @@ name: Gateway Live E2E
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - ".dockerignore"
       - ".github/workflows/gateway-e2e.yml"
@@ -58,6 +60,7 @@ jobs:
       E2E_GINKGO_TIMEOUT: 70m
       E2E_GINKGO_GRACE_PERIOD: 2m
       E2E_CLEANUP_REPORT_DIR: ${{ github.workspace }}/bin/e2e-cleanup/gateway
+      E2E_IMAGE_BUILD_JOBS: "4"
       KIND_CLUSTER: orka-gateway-e2e-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Clone the code
@@ -65,6 +68,8 @@ jobs:
 
       - name: Free disk space for Docker-heavy E2E
         uses: ./.github/actions/free-disk-space
+        with:
+          background: "true"
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -78,7 +83,22 @@ jobs:
       - name: Verify kind installation
         run: kind version
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Restore Buildx layer cache
+        id: buildx-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-gateway-e2e-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            buildx-gateway-e2e-${{ runner.os }}-
+
       - name: Run Gateway external-v2 and native interim live E2E
+        env:
+          E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
+          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
         run: |
           set -Eeuo pipefail
           . scripts/lib/e2e-cleanup.sh
@@ -120,6 +140,21 @@ jobs:
             echo "::error::Gateway live E2E must run external-v2, native interim, and no-capability specs."
             exit 1
           fi
+
+      - name: Rotate Buildx layer cache
+        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        run: |
+          if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
+            rm -rf "${{ runner.temp }}/buildx-cache"
+            mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
+          fi
+
+      - name: Save Buildx layer cache
+        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-gateway-e2e-${{ runner.os }}-${{ github.sha }}
 
       - name: Upload exact Gateway cleanup evidence
         if: always()

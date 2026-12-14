@@ -187,6 +187,8 @@ type agentExecutionSnapshotConfig struct {
 	MaxTurns        int32  `json:"maxTurns"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
+
+	ToolOutputTokenLimit int32 `json:"toolOutputTokenLimit,omitempty"`
 }
 
 type agentExecutionSnapshotToolPolicy struct {
@@ -382,6 +384,8 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 			MaxTurns:        configuration.MaxTurns,
 			ReasoningEffort: configuration.ReasoningEffort,
 			SystemPrompt:    configuration.SystemPrompt,
+
+			ToolOutputTokenLimit: configuration.ToolOutputTokenLimit,
 		},
 		RuntimeImage:     plan.Image,
 		RuntimeProfile:   plan.Profile,
@@ -930,7 +934,7 @@ func validateAgentExecutionSnapshot(
 		AgentUID: body.Configuration.AgentUID, AgentGeneration: body.Configuration.AgentGeneration,
 		ProviderKind: body.Configuration.ProviderKind, Model: body.Configuration.Model,
 		MaxTurns: body.Configuration.MaxTurns, ReasoningEffort: body.Configuration.ReasoningEffort,
-		SystemPrompt: body.Configuration.SystemPrompt,
+		SystemPrompt: body.Configuration.SystemPrompt, ToolOutputTokenLimit: body.Configuration.ToolOutputTokenLimit,
 	}
 	if configuration.AgentUID != body.Agent.UID || configuration.AgentGeneration != body.Agent.Generation {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, errors.New("execution snapshot configuration Agent identity is inconsistent")

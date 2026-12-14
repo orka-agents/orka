@@ -50,6 +50,7 @@ type proxyConfig struct {
 	MaxResponseBytes      int64
 	ResponseHeaderTimeout time.Duration
 	MaxConcurrentRequests int
+	UpstreamEntra         upstreamEntraConfig
 	UpstreamRetry         bool
 	UpstreamRetryBuffer   int64
 }
@@ -65,6 +66,7 @@ type providerAuthProxy struct {
 	client           *http.Client
 	requestSlots     chan struct{}
 	failureLog       *log.Logger
+	upstreamEntra    *upstreamEntra
 	upstreamRetry    *upstreamRetry
 }
 
@@ -75,6 +77,12 @@ func newProviderAuthProxyWithTokenStore(cfg proxyConfig, tokens *bearerTokenStor
 	}
 	if tokens == nil {
 		return nil, fmt.Errorf("provider auth token store is required")
+	}
+	var entra *upstreamEntra
+	if cfg.UpstreamEntra.enabled() {
+		if entra, err = newUpstreamEntra(cfg.UpstreamEntra, upstream); err != nil {
+			return nil, err
+		}
 	}
 	routeID, err := providerproxy.Codex429EgressID(upstream, normalized.Codex429RetryBaseURL, normalized.Codex429RetryModel)
 	if err != nil {
@@ -110,6 +118,7 @@ func newProviderAuthProxyWithTokenStore(cfg proxyConfig, tokens *bearerTokenStor
 		},
 		requestSlots:  make(chan struct{}, normalized.MaxConcurrentRequests),
 		failureLog:    log.Default(),
+		upstreamEntra: entra,
 		upstreamRetry: newUpstreamRetry(normalized.UpstreamRetry, normalized.UpstreamRetryBuffer),
 	}, nil
 }
@@ -180,20 +189,8 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer providerproxy.ReleaseSlot(p.requestSlots)
-	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {
-		providerproxy.WriteError(w, http.StatusMethodNotAllowed, "provider request method is not allowed")
-		return
-	}
-	if providerproxy.HasUnsafePathSegment(r.URL.Path) {
-		providerproxy.WriteError(w, http.StatusBadRequest, "provider request path is invalid")
-		return
-	}
-	if providerproxy.HasDisallowedContentEncoding(r.Header) {
-		providerproxy.WriteError(w, http.StatusUnsupportedMediaType, "compressed provider requests are forbidden")
-		return
-	}
-	if r.ContentLength > p.maxRequestBytes {
-		providerproxy.WriteError(w, http.StatusRequestEntityTooLarge, "provider request body exceeds limit")
+	if status, message := p.refusedRequest(r); status != 0 {
+		providerproxy.WriteError(w, status, message)
 		return
 	}
 
@@ -231,6 +228,14 @@ func (p *providerAuthProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	upstreamRequest.ContentLength = contentLength
 	providerproxy.CopyRequestHeaders(upstreamRequest.Header, r.Header)
 	upstreamRequest.Header.Set("Accept-Encoding", "identity")
+	if p.upstreamEntra != nil {
+		if err := p.upstreamEntra.authenticate(ctx, upstreamRequest); err != nil {
+			_ = body.Close()
+			log.Printf("provider upstream authentication failed: %v", err)
+			providerproxy.WriteError(w, http.StatusServiceUnavailable, "provider upstream authentication is unavailable")
+			return
+		}
+	}
 
 	response, err := p.sendWithRetry(upstreamRequest, retryBody)
 	retryBody.release()
@@ -386,6 +391,22 @@ func loggableContentEncodings(values []string) []string {
 		}
 	}
 	return names
+}
+
+func (p *providerAuthProxy) refusedRequest(r *http.Request) (int, string) {
+	switch {
+	case r.Method == http.MethodConnect || r.Method == http.MethodTrace:
+		return http.StatusMethodNotAllowed, "provider request method is not allowed"
+	case providerproxy.HasUnsafePathSegment(r.URL.Path):
+		return http.StatusBadRequest, "provider request path is invalid"
+	case p.upstreamEntra != nil && !entraPermitsOperation(r.Method, r.URL.Path):
+		return http.StatusForbidden, "provider request path or method is not allowed"
+	case providerproxy.HasDisallowedContentEncoding(r.Header):
+		return http.StatusUnsupportedMediaType, "compressed provider requests are forbidden"
+	case r.ContentLength > p.maxRequestBytes:
+		return http.StatusRequestEntityTooLarge, "provider request body exceeds limit"
+	}
+	return 0, ""
 }
 
 func (p *providerAuthProxy) requestBody(r *http.Request, target *url.URL) (io.ReadCloser, string, *retryableBody, error) {
