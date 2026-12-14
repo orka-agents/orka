@@ -19,7 +19,6 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
-	"github.com/orka-agents/orka/internal/taskwait"
 )
 
 func (r *TaskReconciler) continuationLinkPending(ctx context.Context, task *corev1alpha1.Task) (bool, bool, error) {
@@ -50,9 +49,11 @@ func (r *TaskReconciler) continuationLinkPending(ctx context.Context, task *core
 		return false, true, nil
 	case corev1alpha1.TaskWaitStateResuming:
 		return true, false, nil
-	default:
-		return false, true, nil
+	case corev1alpha1.TaskWaitStateRequested, corev1alpha1.TaskWaitStateWaiting,
+		corev1alpha1.TaskWaitStateExpired, corev1alpha1.TaskWaitStateCancelled,
+		corev1alpha1.TaskWaitStateAbandoned:
 	}
+	return false, true, nil
 }
 
 const acpContinuationUnlinkedReason corev1alpha1.TaskExecutionReason = "ContinuationUnlinked"
@@ -66,7 +67,7 @@ func (r *TaskReconciler) cancelUnlinkedContinuation(ctx context.Context, task *c
 			return client.IgnoreNotFound(err)
 		}
 		if current.UID != task.UID || (current.Status.Execution != nil && !taskExecutionStateTerminal(current.Status.Execution.State)) ||
-			taskwait.TerminalPhase(current.Status.Phase) {
+			current.Status.Phase.IsTerminal() {
 			return nil
 		}
 		now := metav1.Now()

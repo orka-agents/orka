@@ -198,7 +198,7 @@ const securityRoutes: RequestHandler[] = [
   http.get(api('/security/repositories/:name'), ({ request, params }) => {
     settle()
     const record = inDemoNamespace(request) ? findScan(String(params.name)) : undefined
-    return record ? HttpResponse.json(viewScan(record.resource)) : notFound(`repository scan ${params.name}`)
+    return record ? HttpResponse.json(viewScan(record.resource)) : notFound(`repository scan ${String(params.name)}`)
   }),
 
   http.get(api('/security/repositories/:name/threat-model'), ({ request, params }) => {

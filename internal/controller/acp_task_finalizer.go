@@ -220,9 +220,7 @@ func (r *TaskReconciler) acpTaskHasUnsettledExternalEffects(
 		if !storekube.ExternalEffectReferencesTask(effect, string(acpTaskControlUID(task)), related) {
 			continue
 		}
-		switch store.ExternalEffectState(effect.Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effect.Status.State).IsTerminal() {
 			return true, nil
 		}
 	}
@@ -630,9 +628,7 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 		if !storekube.ExternalEffectReferencesTask(effect, string(acpTaskControlUID(task)), relatedEffects) {
 			continue
 		}
-		switch store.ExternalEffectState(effect.Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effect.Status.State).IsTerminal() {
 			return nil, false, nil
 		}
 	}

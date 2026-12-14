@@ -26,3 +26,15 @@ func TestTaskPhaseIsTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskPhaseIsActiveOrUnset(t *testing.T) {
+	for phase, want := range map[TaskPhase]bool{
+		"": true, TaskPhasePending: true, TaskPhaseRunning: true, TaskPhaseFinalizing: true,
+		TaskPhaseScheduled: false, TaskPhaseSucceeded: false, TaskPhaseFailed: false, TaskPhaseCancelled: false,
+		"Unknown": false,
+	} {
+		if got := phase.IsActiveOrUnset(); got != want {
+			t.Errorf("TaskPhase(%q).IsActiveOrUnset() = %v, want %v", phase, got, want)
+		}
+	}
+}

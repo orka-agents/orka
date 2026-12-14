@@ -189,6 +189,7 @@ func tightenCodeExecAppArmor(value, operatorValue string, allowedProfiles []stri
 			return "", false
 		}
 		return "localhost/" + profile, true
+	case codeExecAppArmorInvalid, codeExecAppArmorUnset:
 	}
 	return "", false
 }

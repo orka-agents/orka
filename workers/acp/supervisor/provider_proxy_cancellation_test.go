@@ -128,7 +128,7 @@ func TestProviderProxyCancellationHoldsPreHeaderErrorAfterImmediateRevocation(t 
 		t.Fatalf("released transport response = %+v, want HTTP 502", result)
 	}
 	waitProviderProxyIdle(t, session)
-	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatal("pre-header local cancellation became upstream failure evidence")
 	}
 }
@@ -193,7 +193,7 @@ func TestProviderProxyCancellationStreamTermination(t *testing.T) {
 			default:
 			}
 			waitProviderProxyIdle(t, session)
-			if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed != test.wantFailure {
+			if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed != test.wantFailure {
 				t.Fatalf("upstream failure = %v, want %v", failed, test.wantFailure)
 			}
 		})
