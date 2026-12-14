@@ -42,7 +42,6 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
-	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/taskmeta"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -766,7 +765,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
 				sandboxMode := repositoryMonitorValidationSandboxWorkerMode
-				if strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
+				if usesEnvtestSandbox(task) {
 					sandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
 				}
 				wrapped := make([]string, 0, 1+len(container.Command)+len(container.Args))

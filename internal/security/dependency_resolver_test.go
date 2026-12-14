@@ -397,3 +397,42 @@ func TestCargoResolverScriptSymlinkGuardAllowsWorkerArtifactsLinkOnly(t *testing
 		})
 	}
 }
+
+func TestDependencyBundleIdentity(t *testing.T) {
+	key := func(image string) string {
+		return ComputeDependencyBundleKey("tenant", "scan", "revision", "pkg", DependencyEcosystemGoMod, "https://mirror.example", image)
+	}
+	if key("first") == key("second") {
+		t.Fatal("different resolver images must not reuse a bundle")
+	}
+	if key("first") == "sha256:d7e488541a00e712d9cf1012e6c1e4522b99f26b423ca60ed55f875aa8b42d59" {
+		t.Fatal("pre-vendoring bundle key must not be reused")
+	}
+}
+
+func TestCargoResolverPublishesEmptyVendorDirectory(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	for name, contents := range map[string]string{
+		"Cargo.toml": "[package]\nname = \"empty\"\nversion = \"0.1.0\"\n",
+		"Cargo.lock": "version = 3\n",
+		"cargo":      "#!/bin/sh\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := BuildHookFreeDependencyResolverScript(DependencyEcosystemCargoHome, "sparse+https://mirror.example/", "bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", strings.ReplaceAll(script, DependencyBundleMountPath, root))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("empty bundle publication: %v: %s", err, out)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "bundle/cargo/vendor")); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty vendor directory: %v, %v", entries, err)
+	}
+}

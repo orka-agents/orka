@@ -2274,7 +2274,7 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 		if !task.Status.Phase.IsTerminal() {
 			continue
 		}
-		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) {
+		if task.Status.Phase == corev1alpha1.TaskPhaseCancelled && !isScanPipelineStage(stage) && stage != security.StageValidation {
 			continue
 		}
 		if stage == security.StagePatchVerify || stage == security.StagePoCVerify || stage == security.StageDependencyResolve {
@@ -5849,6 +5849,10 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	if taskScanRunID != "" && taskScanRunID != strings.TrimSpace(finding.ScanRunID) {
 		return nil
 	}
+	if task.Status.Phase == corev1alpha1.TaskPhaseCancelled &&
+		(finding.ValidationStatus != findingValidationStatusPending || !isOwnedValidationRetryTask(scan, task, finding)) {
+		return nil
+	}
 	var canonical *store.Finding
 	if finding.DuplicateOf != "" {
 		canonical, err = r.canonicalFindingForUpdate(ctx, scan, finding)
@@ -5871,7 +5875,11 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 	} else if retried {
 		return nil
 	}
-	recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
+	if task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		recordValidationError(finding, "automatic validation retry was cancelled")
+	} else {
+		recordValidationError(finding, r.pipelineTaskSummary(ctx, task, "validation task failed"))
+	}
 	if err := r.persistValidatedFinding(ctx, finding, canonical); err != nil {
 		return err
 	}
@@ -5982,20 +5990,16 @@ func (r *RepositoryScanReconciler) retryValidationTaskIfEligible(ctx context.Con
 	if !validAttempt || attempt != securityValidationInitialAttempt {
 		return false, nil
 	}
-	if finding.ValidationStatus == findingValidationStatusError || hasTerminalValidationOutcome(finding) {
-		retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
-		var existing corev1alpha1.Task
-		if err := r.Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing); err == nil {
-			if isOwnedValidationRetryTask(scan, &existing, finding) {
-				return true, nil
-			}
-			return false, nil
-		} else if !apierrors.IsNotFound(err) {
-			return false, err
-		}
-		return false, nil
+	retryName := security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, securityValidationRetryAttempt)
+	var existing corev1alpha1.Task
+	err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: scan.Namespace, Name: retryName}, &existing)
+	if err == nil {
+		return isOwnedValidationRetryTask(scan, &existing, finding), nil
 	}
-	if finding.ValidationStatus != findingValidationStatusPending && finding.ValidationStatus != "" {
+	if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	if (finding.ValidationStatus != findingValidationStatusPending && finding.ValidationStatus != "") || hasTerminalValidationOutcome(finding) {
 		return false, nil
 	}
 	targetScan, err := repositoryScanWithFrozenWorkspaceTarget(scan, effectiveWorkspace(task))
@@ -6019,7 +6023,11 @@ func isOwnedValidationRetryTask(scan *corev1alpha1.RepositoryScan, task *corev1a
 	if !validAttempt || attempt != securityValidationRetryAttempt {
 		return false
 	}
-	return task.Labels[labels.LabelSecurityTarget] == labels.SelectorValue(scan.Name) &&
+	return task.Name == security.AutoValidationRetryTaskName(scan.Name, finding.ID, finding.ScanRunID, attempt) &&
+		task.Spec.Type == corev1alpha1.TaskTypeAgent &&
+		task.Labels[labels.LabelCreatedBy] == repositorySecurityTaskCreator &&
+		validationTaskBindingProblem(task, finding) == "" &&
+		task.Labels[labels.LabelSecurityTarget] == labels.SelectorValue(scan.Name) &&
 		task.Labels[labels.LabelSecurityScanID] == finding.ScanRunID &&
 		task.Labels[labels.LabelSecurityStage] == security.StageValidation &&
 		task.Labels[labels.LabelSecurityFindingID] == finding.ID

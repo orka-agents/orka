@@ -171,6 +171,57 @@ severity and confidence its validator assigns, which the validator calibrates ag
 Validated findings rank above unvalidated findings of the same severity. Missing runtime reproduction alone does not fail a
 finding that its source supports.
 
+Orka retries a failed automatic validation or an unreadable validation result once. Both
+attempts count as one finding toward the run limit. Cancelling the retry ends a pending
+validation with an error.
+
+## Patch verification
+
+Operators register test environments in the Helm value `controller.verificationProfileCatalog`
+or the equivalent JSON array in `ORKA_VERIFICATION_PROFILE_CATALOG`. The catalog starts
+empty. Replace each placeholder with the digest of the image you built and approved.
+
+```yaml
+controller:
+  verificationProfileCatalog:
+    - name: go-v1
+      language: go
+      harness: go-test
+      image: ghcr.io/orka-agents/orka/verify-go@sha256:<digest>
+      command: go test -json -mod=vendor ./...
+    - name: go-envtest-v1
+      language: go
+      harness: go-test
+      backend: envtest_k8s_job
+      image: ghcr.io/orka-agents/orka/verify-go-envtest@sha256:<digest>
+      command: go test -json -mod=vendor ./...
+    - name: rust-v1
+      language: rust
+      harness: cargo-test
+      image: ghcr.io/orka-agents/orka/verify-rust@sha256:<digest>
+      command: cargo test --offline
+```
+
+Select one catalog entry in the `RepositoryScan`. Omit the explicit `image` and
+`command` when using a profile.
+
+```yaml
+spec:
+  patchVerification:
+    profile: go-v1
+    requireFailBeforePass: true
+```
+
+These examples assume dependencies are available offline. The Go commands use vendored
+modules. For envtest, use a namespace with enforced NetworkPolicies and keep other
+egress grants off verification Pods throughout execution.
+
+With `requireFailBeforePass`, the controller needs evidence of a failing test on the
+base revision and a passing run on the patched revision. Missing output from Go or
+pytest leaves the result inconclusive. The verification artifact records this as
+`unavailable`. A passing suite establishes the command outcome. Individual test coverage
+can differ between revisions.
+
 ## Cross-component review
 
 Package-sized slices cannot see a vulnerability whose attacker-controlled source, failing

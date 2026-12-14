@@ -289,6 +289,11 @@ func patchVerifyBaseCommandExitedNonZeroWithOutput(task *corev1alpha1.Task, harn
 func patchVerifyStatusForClassification(classification string) string {
 	switch classification {
 	case security.VerificationFailureClassMissingDeps,
+		security.VerificationFailureClassTimeout,
+		security.VerificationFailureClassOOMKilled,
+		security.VerificationFailureClassZeroTests,
+		security.VerificationFailureClassSetupFailed,
+		security.VerificationFailureClassInfraFailed,
 		security.VerificationFailureClassUnavailable:
 		return patchVerifyStatusUnavail
 	default:
@@ -705,7 +710,7 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationBasePhase(
 	if baseTask.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		passed := baseAssessment.Classification == security.VerificationFailureClassPassed
 		basePassed := &passed
-		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusFailed, baseCommit, patchedCommit)
+		failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusForClassification(baseAssessment.Classification), baseCommit, patchedCommit)
 		failedVerification.BaseTaskName = baseTask.Name
 		failedVerification.BasePassed = basePassed
 		failedVerification.BaseEvidence = baseEvidence

@@ -9643,6 +9643,7 @@ func TestIngestValidationTaskRetriesInitialAutoValidationOnce(t *testing.T) {
 			Message: "prompt failed",
 		},
 	}
+	initialTask.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryScanTestObjects(scan, agent, initialTask)...).Build()
 	securityStore := setupControllerSQLiteStore(t)
 	if err := securityStore.UpsertFinding(ctx, finding); err != nil {
@@ -9676,13 +9677,16 @@ func TestIngestValidationTaskRetriesInitialAutoValidationOnce(t *testing.T) {
 		t.Fatalf("validationTaskCountForScanRun() = %d, %v, want 1 distinct finding", count, err)
 	}
 
+	retryTask.CreationTimestamp = metav1.Now()
 	retryTask.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "prompt failed again"}
 	if err := cl.Update(ctx, retryTask); err != nil {
 		t.Fatalf("Update(retryTask) error = %v", err)
 	}
-	if err := reconciler.ingestValidationTask(ctx, scan, retryTask); err != nil {
-		t.Fatalf("ingestValidationTask(retry failed) error = %v", err)
+	scan.Spec.ValidationAgentRef = &corev1alpha1.AgentReference{Name: "removed-agent"}
+	if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
+		t.Fatalf("existing retry must not depend on the current agent: %v", err)
 	}
+	scan.Spec.ValidationAgentRef = nil
 	afterRetry, err := securityStore.GetFinding(ctx, defaultNS, finding.ID)
 	if err != nil {
 		t.Fatalf("GetFinding() error = %v", err)
@@ -9809,6 +9813,23 @@ func TestRetryValidationTaskFreezesSubPathAndValidatesExistingRetryOwnership(t *
 	}
 	if retryTask.Spec.Workspace == nil || retryTask.Spec.Workspace.SubPath != "services/original" {
 		t.Fatalf("retry workspace = %#v, want frozen subPath services/original", retryTask.Spec.Workspace)
+	}
+
+	retryTask.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	if err := cl.Update(ctx, retryTask); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := reconciler.ingestOwnedTasks(ctx, scan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancelled, err := securityStore.GetFinding(ctx, defaultNS, finding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.ValidationStatus != findingValidationStatusError || !strings.Contains(cancelled.ValidationJSON, "cancelled") {
+		t.Fatalf("cancelled retry did not settle: %s %s", cancelled.ValidationStatus, cancelled.ValidationJSON)
 	}
 
 	squattedFinding := &storepkg.Finding{

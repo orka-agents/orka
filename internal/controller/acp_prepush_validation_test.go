@@ -113,9 +113,11 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 	for _, tc := range []struct {
 		name      string
 		phase     corev1alpha1.TaskPhase
+		output    string
 		wantError bool
 	}{
-		{name: "succeeds", phase: corev1alpha1.TaskPhaseSucceeded, wantError: false},
+		{name: "succeeds", phase: corev1alpha1.TaskPhaseSucceeded, output: "ok  example.com/pkg  0.01s"},
+		{name: "empty output", phase: corev1alpha1.TaskPhaseSucceeded, wantError: true},
 		{name: "fails before push", phase: corev1alpha1.TaskPhaseFailed, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -158,9 +160,12 @@ func TestValidateSecurityPatchDeltaBeforePublicationBlocksOnFailureAndAllowsOnSu
 				},
 				Status: corev1alpha1.TaskStatus{Phase: tc.phase, Message: "tests failed"},
 			}
+			results := &stubPrePushResultStore{}
+			saveVerificationOutput(t, results, preExistingVerify, tc.output)
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, patchTask, preExistingVerify).Build()
 			recorder := &stubArtifactReservationRecorder{}
 			dispatcher := &ACPDispatcher{
+				ResultStore:              results,
 				Client:                   cl,
 				APIReader:                cl,
 				ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)),
@@ -550,8 +555,8 @@ func TestValidateSecurityPatchDeltaBeforePublicationDependencyResolution(t *test
 		},
 	}
 
-	baseBundleDigest := security.ComputeDependencyBundleKey(scan.Namespace, scan.Name, baseSHA, "pkg", depSpec.Ecosystem, depSpec.MirrorURL)
-	patchedBundleDigest := security.ComputeDependencyBundleKey(scan.Namespace, scan.Name, baseSHA+"+"+deltaDigest, "pkg", depSpec.Ecosystem, depSpec.MirrorURL)
+	baseBundleDigest := security.ComputeDependencyBundleKey(scan.Namespace, scan.Name, baseSHA, "pkg", depSpec.Ecosystem, depSpec.MirrorURL, depSpec.ResolverImage)
+	patchedBundleDigest := security.ComputeDependencyBundleKey(scan.Namespace, scan.Name, baseSHA+"+"+deltaDigest, "pkg", depSpec.Ecosystem, depSpec.MirrorURL, depSpec.ResolverImage)
 	if baseBundleDigest == patchedBundleDigest {
 		t.Fatalf("expected distinct baseline and delta dependency bundle digests, got %q", baseBundleDigest)
 	}

@@ -128,6 +128,7 @@ func buildDesiredDependencyResolverTaskWithSubPath(
 		subPath,
 		spec.Ecosystem,
 		spec.MirrorURL,
+		spec.ResolverImage,
 	)
 	subDir := security.DependencyBundleSubDir(bundleDigest)
 	script, err := security.BuildHookFreeDependencyResolverScript(spec.Ecosystem, spec.MirrorURL, subDir)

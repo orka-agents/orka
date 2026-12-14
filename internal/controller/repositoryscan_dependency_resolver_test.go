@@ -108,6 +108,8 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 	assertOfflineVerifyJobRejectsTamperedBundleBindings(t, verifyJob, patchedTask, scan, depSpec, patchedSHA, digest)
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	reconciler.ResultStore = &stubPrePushResultStore{}
+	saveVerificationOutput(t, reconciler.ResultStore, patchedTask, "{\"Action\":\"run\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}\n{\"Action\":\"pass\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}")
 	if err := k8sClient.Update(ctx, patchedTask); err != nil {
 		t.Fatal(err)
 	}

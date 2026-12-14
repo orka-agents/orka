@@ -158,6 +158,7 @@ func pocDependencyResolutionDigestKey(spec *corev1alpha1.RepositoryScanDependenc
 		timeout = spec.Timeout.Duration.String()
 	}
 	return strings.Join([]string{
+		security.DependencyBundleVersion,
 		strings.ToLower(strings.TrimSpace(spec.Ecosystem)),
 		strings.TrimSpace(spec.MirrorURL),
 		strings.TrimSpace(spec.ResolverImage),
@@ -788,8 +789,7 @@ func pocPodSpecMatchesTask(spec corev1.PodSpec, task *corev1alpha1.Task) bool {
 		return false
 	}
 	wantSandboxMode := repositoryMonitorValidationSandboxWorkerMode
-	if (isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)) &&
-		strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob {
+	if usesEnvtestSandbox(task) {
 		wantSandboxMode = repositoryMonitorValidationLoopbackSandboxWorkerMode
 	}
 	wantCommand := []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
