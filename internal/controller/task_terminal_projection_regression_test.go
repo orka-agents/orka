@@ -20,6 +20,7 @@ import (
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/store/sqlite"
 	storetest "github.com/orka-agents/orka/internal/store/storetest"
 )
 
@@ -45,8 +46,9 @@ func retainedSessionTaskForTerminalEvent(t *testing.T, phase corev1alpha1.TaskPh
 			},
 		},
 	}
-	r := newUnitReconciler(newTestScheme(), task)
-	r.DurableControlStore = r.ResultStore.(store.DurableControlStore)
+	cluster := newControlTestCluster(t)
+	r := newUnitReconcilerOnCluster(newTestScheme(), cluster.objects, task)
+	r.DurableControlStore = cluster.controlStore(t, r.ResultStore.(*sqlite.Store))
 	if err := r.ResultStore.SaveResult(context.Background(), task.Namespace, task.Name, []byte("retained result")); err != nil {
 		t.Fatal(err)
 	}

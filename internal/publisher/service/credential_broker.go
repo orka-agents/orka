@@ -41,6 +41,8 @@ func (r CredentialMaterialRequest) Validate() error {
 		if r.Reference.Kind == CredentialSSHSigningKey || r.Reference.Role == CredentialRoleCommitSign {
 			expected = CredentialSSHSigningKey
 		}
+	case OperationWorkspaceResolve, OperationWorkspacePrepare, OperationPublicationPreflight,
+		OperationPublicationPublish, OperationPublicationVerify, OperationPublicationReclaim:
 	}
 	if err := validateCredentialReference(&r.Reference, expected); err != nil {
 		return err
@@ -70,6 +72,7 @@ func (r CredentialMaterialRequest) Validate() error {
 		}
 	case OperationPullRequestReconcile:
 		allowed = r.Reference.Role == CredentialRoleForge
+	case OperationPublicationReclaim:
 	}
 	if !allowed {
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference role is invalid for the parent operation", 400, false, nil)

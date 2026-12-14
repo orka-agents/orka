@@ -625,9 +625,10 @@ func restoredTaskExecutionIsTerminal(task *corev1alpha1.Task) bool {
 		case store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
 			store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
 			return task.Status.Phase == corev1alpha1.TaskPhaseFailed
-		default:
-			return false
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying:
 		}
+		return false
 	case corev1alpha1.TaskExecutionStateCancelled:
 		return execution.Outcome == corev1alpha1.TaskExecutionOutcomeCancelled &&
 			task.Status.Phase == corev1alpha1.TaskPhaseCancelled
@@ -637,6 +638,12 @@ func restoredTaskExecutionIsTerminal(task *corev1alpha1.Task) bool {
 	case corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		return execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown &&
 			task.Status.Phase == corev1alpha1.TaskPhaseFailed
+	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+		corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+		corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling:
+		fallthrough
 	default:
 		return false
 	}
@@ -1034,9 +1041,7 @@ func (s *Store) verifyPromptAttemptPublicationsAndEffectsKube(ctx context.Contex
 		if !ExternalEffectReferencesTask(effect, marker.TaskUID, relatedEffects) {
 			continue
 		}
-		switch store.ExternalEffectState(effect.Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effect.Status.State).IsTerminal() {
 			return store.NotReadyErrorf("external effect %q is not terminal", effect.Spec.ID)
 		}
 	}

@@ -7,12 +7,15 @@ MIT License - see LICENSE file for details.
 package tools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/orka-agents/orka/internal/workerenv"
 
@@ -198,6 +201,40 @@ func linkedGitHubToken(ctx context.Context, toolName string) (string, error) {
 		return "", fmt.Errorf("the linked account bound for %s returned no credential", toolName)
 	}
 	return credential.AccessToken, nil
+}
+
+const githubAcceptJSON = "application/vnd.github+json"
+
+var githubHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+func newGitHubRequest(ctx context.Context, method, endpoint, token, accept string, payload []byte) (*http.Request, error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", accept)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	return req, nil
+}
+
+func githubDo(ctx context.Context, httpClient *http.Client, method, endpoint, token, accept string, payload []byte) (*http.Response, error) {
+	req, err := newGitHubRequest(ctx, method, endpoint, token, accept, payload)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
+	}
+	return resp, nil
 }
 
 const githubResponseLimit int64 = 1 << 20

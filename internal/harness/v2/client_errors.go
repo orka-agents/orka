@@ -150,7 +150,7 @@ func classificationCode(class RequestClassification) ErrorCode {
 		return ErrorCodeAlreadyAccepted
 	case RequestClassificationSettled:
 		return ErrorCodeSettled
-	default:
-		return ErrorCodeInvalidRequest
+	case RequestClassificationFresh, RequestClassificationDuplicate:
 	}
+	return ErrorCodeInvalidRequest
 }

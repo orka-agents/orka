@@ -76,6 +76,7 @@ const (
 	repositoryMonitorReasonGitSecretInvalid           = "GitSecretInvalid"
 	repositoryMonitorReasonLegacyValidationCommands   = "LegacyValidationCommandsUnsupported"
 	repositoryMonitorReasonValidationImageInvalid     = "InvalidValidationImage"
+	repositoryMonitorReasonValidationSettingsInvalid  = "ValidationSettingsInvalid"
 	repositoryMonitorReasonInvalidSchedule            = "InvalidSchedule"
 	repositoryMonitorReasonRunFailed                  = "RunFailed"
 )
@@ -162,10 +163,13 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
 	}
-	if err == nil && !state.suspended {
-		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+	if err == nil {
+		next, due, wakeErr := r.repositoryMonitorWakeupRequeue(ctx, monitor, state.suspended)
 		if wakeErr != nil {
 			return result, wakeErr
+		}
+		if due && result.RequeueAfter != 0 {
+			next = 0
 		}
 		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
 			result.RequeueAfter = next
@@ -245,6 +249,16 @@ func ParseRepositoryMonitorSchedule(monitor *corev1alpha1.RepositoryMonitor) (cr
 
 const repositoryMonitorReasonUnsupportedReviewerAgent = "UnsupportedReviewerAgent"
 
+func repositoryMonitorValidationSpecProblem(spec corev1alpha1.RepositoryMonitorValidationSpec) (string, string) {
+	if image := spec.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
+		return repositoryMonitorReasonValidationImageInvalid, "spec.validation.image must be a valid digest-pinned OCI image reference with sha256"
+	}
+	if err := tools.ValidateRepositoryValidationSettings(spec); err != nil {
+		return repositoryMonitorReasonValidationSettingsInvalid, err.Error()
+	}
+	return "", ""
+}
+
 func (r *RepositoryMonitorReconciler) validateRepositoryMonitorSpec(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (string, string, bool, time.Duration, error) {
 	owner, repository, err := security.ParseGitHubRepositoryURL(monitor.Spec.RepoURL)
 	if err != nil {
@@ -260,9 +274,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorSpec(ctx context.
 		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonLegacyValidationCommands, message)
 		return "", "", true, 0, updateErr
 	}
-	if image := monitor.Spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
-		message := "spec.validation.image must be a valid digest-pinned OCI image reference with sha256"
-		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonValidationImageInvalid, message)
+	if reason, message := repositoryMonitorValidationSpecProblem(monitor.Spec.Validation); reason != "" {
+		updateErr := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, reason, message)
 		return "", "", true, 0, updateErr
 	}
 	if repositoryMonitorPullRequestsEnabled(monitor.Spec) && (monitor.Spec.Agents.Reviewer == nil || strings.TrimSpace(monitor.Spec.Agents.Reviewer.Name) == "") {
@@ -393,6 +406,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorReviewerAgent(ctx
 		if err := ValidateOpenCodeAgentSpec(agent); err != nil {
 			return repositoryMonitorReasonUnsupportedReviewerAgent, fmt.Sprintf("spec.agents.reviewer %q has an invalid OpenCode configuration: %v", reviewer.Name, err), nil
 		}
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return repositoryMonitorReasonUnsupportedReviewerAgent, fmt.Sprintf("spec.agents.reviewer %q runtime %q is not supported for read-only repository monitor reviews; use claude, codex, or opencode", reviewer.Name, agent.Spec.Runtime.Type), nil
 	}
@@ -432,9 +447,9 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorImplementerAgent(
 		return "", "", nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q cannot use copilot because its runtime credential can mutate GitHub; use codex or claude", ref.Name), nil
-	default:
-		return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type), nil
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type), nil
 }
 
 func (r *RepositoryMonitorReconciler) validateRepositoryMonitorIssueReadOnlyAgents(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (string, string, error) {
@@ -482,6 +497,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorIssueReadOnlyAgen
 			return "Unsupported" + reasonPrefix + "Agent", fmt.Sprintf("%s %q has an invalid OpenCode configuration: %v", field, ref.Name, err), nil
 		}
 	case corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCodex:
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return "Unsupported" + reasonPrefix + "Agent", fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use claude, codex, or opencode", field, ref.Name, agent.Spec.Runtime.Type), nil
 	}
@@ -560,6 +577,13 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	if processedRun != nil {
 		if err := r.updateStatusAfterMonitorRun(ctx, monitor, processedRun); err != nil {
 			return ctrl.Result{}, err
+		}
+		dormant, err := store.MonitorRunIsDormantWakeup(ctx, r.Store, *processedRun, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if dormant {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
@@ -850,7 +874,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		if deferred {
 			return &run, delay, nil
 		}
-		processErr = repositoryMonitorClaimHandoffExpired(processErr)
+		processErr = r.repositoryMonitorClaimHandoffExpired(ctx, monitor, processErr)
 	}
 	if processErr != nil {
 		failureState := repositoryMonitorRunFailureState(processErr)
@@ -879,15 +903,8 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 			failureState = repositoryMonitorRunFailurePermanent
 			processErr = fmt.Errorf("retry_attempts_exhausted: %w", processErr)
 		}
-		run.Phase = repositoryMonitorRunPhaseFailed
-		run.Error = fmt.Sprintf("[%s] %s", failureState, processErr.Error())
-		logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, processErr)
-		if err := r.Store.UpdateMonitorRun(ctx, &run); err != nil {
+		if err := r.persistRepositoryMonitorRunFailure(ctx, monitor, &run, failureState, processErr); err != nil {
 			return nil, 0, err
-		}
-		metrics.RecordRepositoryMonitorBlock(failureState)
-		if eventErr := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(processErr.Error(), "repository monitor run failed"), map[string]any{stateField: failureState}); eventErr != nil {
-			return nil, 0, eventErr
 		}
 		return &run, 0, nil
 	}
@@ -905,6 +922,17 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		return nil, 0, err
 	}
 	return &run, 0, nil
+}
+
+func (r *RepositoryMonitorReconciler) persistRepositoryMonitorRunFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, failureState string, cause error) error {
+	run.Phase = repositoryMonitorRunPhaseFailed
+	run.Error = fmt.Sprintf("[%s] %s", failureState, cause.Error())
+	logRepositoryMonitorRunFailure(ctx, monitor.Name, run.ID, failureState, cause)
+	if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
+		return err
+	}
+	metrics.RecordRepositoryMonitorBlock(failureState)
+	return r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(cause.Error(), "repository monitor run failed"), map[string]any{stateField: failureState})
 }
 
 func (r *RepositoryMonitorReconciler) failStaleRunningMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (*store.MonitorRun, time.Duration, error) {

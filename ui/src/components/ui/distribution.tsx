@@ -3,7 +3,7 @@ import { phaseStyle } from '@/lib/task-status'
 import type { TaskPhase } from '@/schemas/task'
 
 interface DistributionSegment {
-  phase: TaskPhase | string
+  phase: TaskPhase
   count: number
 }
 

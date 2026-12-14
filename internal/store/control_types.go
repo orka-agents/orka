@@ -117,9 +117,11 @@ func IsTerminalPromptExecutionState(state PromptExecutionState) bool {
 	switch state {
 	case PromptExecutionSucceeded, PromptExecutionFailed, PromptExecutionCancelled, PromptExecutionOutcomeUnknown:
 		return true
-	default:
-		return false
+	case PromptExecutionQueued, PromptExecutionReserved, PromptExecutionSessionStarting,
+		PromptExecutionPlanned, PromptExecutionSubmitting, PromptExecutionSubmittedUnknown,
+		PromptExecutionAccepted, PromptExecutionRunning, PromptExecutionSettling:
 	}
+	return false
 }
 
 func ValidatePromptExecutionTransition(from, to PromptExecutionState) error {
@@ -199,9 +201,10 @@ func IsTerminalPromptDeliveryState(state PromptDeliveryState) bool {
 		PromptDeliveryReadOnlyWorkspaceModified, PromptDeliveryConflict,
 		PromptDeliveryCredentialBlocked, PromptDeliveryPublicationOutcomeUnknown:
 		return true
-	default:
-		return false
+	case PromptDeliveryValidating, PromptDeliveryPreparing, PromptDeliveryPrepared,
+		PromptDeliveryPublishing, PromptDeliveryVerifying:
 	}
+	return false
 }
 
 func ValidatePromptDeliveryTransition(from, to PromptDeliveryState) error {
@@ -706,6 +709,15 @@ const (
 	ExternalEffectFailed         ExternalEffectState = "Failed"
 	ExternalEffectOutcomeUnknown ExternalEffectState = "OutcomeUnknown"
 )
+
+func (s ExternalEffectState) IsTerminal() bool {
+	switch s {
+	case ExternalEffectSucceeded, ExternalEffectFailed, ExternalEffectOutcomeUnknown:
+		return true
+	case ExternalEffectPending, ExternalEffectInFlight:
+	}
+	return false
+}
 
 type ExternalEffectIdentity struct {
 	Kind        string `json:"kind"`

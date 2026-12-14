@@ -230,7 +230,7 @@ async function readJSON<T>(request: Request): Promise<T | undefined> {
   }
 }
 
-const byMonitor = <T extends { monitorName: string }>(collection: T[], request: Request) => {
+const byMonitor = (collection: { monitorName: string }[], request: Request) => {
   settle()
   if (!inDemoNamespace(request)) return list([])
   const name = query(request, 'name')
@@ -266,7 +266,7 @@ export const monitorHandlers: RequestHandler[] = [
   http.get(api('/monitors/repositories/:name'), ({ request, params }) => {
     settle()
     const monitor = inDemoNamespace(request) ? findMonitor(String(params.name)) : undefined
-    return monitor ? HttpResponse.json(viewMonitor(monitor)) : notFound(`repository monitor ${params.name}`)
+    return monitor ? HttpResponse.json(viewMonitor(monitor)) : notFound(`repository monitor ${String(params.name)}`)
   }),
 
   http.get(api('/monitors/repositories/:name/runs'), ({ request, params }) => {
@@ -276,7 +276,7 @@ export const monitorHandlers: RequestHandler[] = [
 
   http.post(api('/monitors/repositories/:name/runs'), ({ request, params }) => {
     const monitor = inDemoNamespace(request) ? findMonitor(String(params.name)) : undefined
-    if (!monitor) return notFound(`repository monitor ${params.name}`)
+    if (!monitor) return notFound(`repository monitor ${String(params.name)}`)
     if (monitor.spec.suspend) return apiError(409, 'repository monitor is suspended')
     if (runs.some((r) => r.run.monitorName === params.name && viewMonitorRun(r).phase === 'running')) {
       return apiError(409, 'a run is already in progress for this monitor')
@@ -293,7 +293,7 @@ export const monitorHandlers: RequestHandler[] = [
 
   http.post(api('/monitors/repositories/:name/commands'), async ({ request, params }) => {
     const monitor = inDemoNamespace(request) ? findMonitor(String(params.name)) : undefined
-    if (!monitor) return notFound(`repository monitor ${params.name}`)
+    if (!monitor) return notFound(`repository monitor ${String(params.name)}`)
     const body = await readJSON<{ kind?: string; number?: number; intent?: string; targetSHA?: string }>(request)
     const kind = body?.kind
     const intent = body?.intent ?? ''
