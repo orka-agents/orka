@@ -23,7 +23,7 @@ Symbols and paths are as of `main` at `3c5110e`. Paths without a directory are i
 - **It settles Orka's findings through a checklist.** An incremental review gets a numbered list of finding IDs and must mark each `fixed` or `open` in `previousFindings` (`repositoryMonitorReviewPreviousFindingsInstruction`). A same-head review may mark none fixed. A full review carries only open security-sensitive findings (`repositoryMonitorFindingCarriesIntoFullReview`); every other open finding leaves the ledger without being marked fixed (#1683).
 - **The controller resolves Orka's threads, only at the reviewed head.** After publishing, `markRepositoryMonitorFixedFindingThreads` looks up each fixed finding's comment by its marker in this monitor's publish records, adds a Fixed badge and resolves the thread, but only while the live head still equals the reviewed head (`repositoryMonitorPullRequestThreadsMarkable`). A moved head ends the attempt as a success, so it is never retried. Other failures are retried for an hour.
 - **Repairs answer other authors' threads through a JSON claim.** The repair prompt asks for an `addressedThreads` object in the final response, read from the first matching JSON object anywhere in the output. The controller posts a templated reply after a verified push, and resolves only when `resolveBots` or `resolveOnFix` allows it and the live head still equals the pushed commit (`replyExternalReviewThreadsAfterRepair`). A thread declined without a push gets no reply.
-- **Refused writes are silent.** A forge credential that can't resolve conversations leaves an INFO log line and a failed mutation record (#1490).
+- **Refused writes are silent.** A refused resolution, such as GitHub's refusal on a pull request from a fork, leaves an INFO log line and a failed mutation record (#1490).
 
 So a thread stays open after its fix lands whenever a push lands before the controller marks it, a full review drops its finding, or the forge refuses. On #1625 and #1717, six of Orka's finding threads got the Fixed badge, and people resolved every one by hand. A branch rule that requires resolved conversations then blocks the merge until someone does.
 
@@ -40,7 +40,7 @@ Orka is a general platform, and installations trust different authors. One wants
 Monitor agents get goal-level instructions, the trusted conversation as context, and brokered tools, and they judge for themselves which threads are settled and what to say. Controller code keeps only the safety and trust boundaries:
 
 - **No credential in the agent.** The forge credential stays in the controller, which performs every GitHub write.
-- **Write scope.** The operator's level, the Task's own pull request, and only threads the Task was shown.
+- **Write scope.** The operator's level, the Task's own pull request, and only threads the Task was shown. A resolve also needs the thread's trusted comments unchanged since then.
 - **Text safety.** The existing sanitizer, secret check, mention and embed neutralizers, and length bounds.
 - **Caps** per Task and per thread.
 - **The mutation ledger and audit.** Every action is a `GitHubMutationRecord` carrying the agent's reason, and every outcome is a monitor event.
@@ -101,15 +101,16 @@ Both are brokered built-in tools, registered beside `run_validation` (`RegisterB
 
 1. **Binding.** The Task's UID matches the caller; the monitor controls the Task; the Task carries the monitor's created-by label; and a `review_thread_tools_bound` monitor event, written when the controller created the Task, holds the Task's spec digest, the tools it was granted, its frozen scope, its cap and its anchor kind. The tool must be one it was granted, and a review Task must also list it in `spec.agentRuntime.allowedTools`. A Task that copies an owner reference has no such event. This is `run_validation`'s pattern (`RunValidationTool.validateParent`, the `validation_review_bound` event).
 2. **Scope.** The thread is in the Task's frozen thread set (section 5), and its class is within the narrower of the frozen scope and the monitor's current one. The prompt is immutable, so the controller recomputes what the Task was shown, as `alreadyRaised` validation does. A repair Task can't resolve an Orka finding thread (section 6).
-3. **Text.** `sanitizeRepositoryMonitorReviewText`, then a refusal for anything `security.LooksLikeSecret` matches, then `neutralizeRepositoryMonitorMentions` and `security.NeutralizeMarkdownEmbeds`.
+3. **Text.** A refusal for anything `redactRepositoryMonitorReviewText` would redact, checked on the agent's text before the sanitizer runs, since the sanitizer turns secret-shaped text into `[REDACTED]`; then `sanitizeRepositoryMonitorReviewText`, `neutralizeRepositoryMonitorMentions` and `security.NeutralizeMarkdownEmbeds`.
 4. **Caps.** At most `maxActionsPerTask` actions per Task, and at most one resolve and one reply per thread. A repeated call with the same text returns the same record; a call with different text is refused.
 
 **The controller applies staged actions.** It applies a review Task's actions after it accepts and publishes that review. A pass whose publication is deferred to a later exhaustive pass applies its actions with that publication. It applies a repair Task's actions only after its validated push ([ADR 0038](0038-repository-monitor-repair-validation.md)), or after a repair Task that succeeded with no change to push. Every other end supersedes them: a failed, cancelled or interrupted Task, ADR 0038's `repair_validation_failed` or `repair_validation_unavailable`, and a refused publication. Each action applies only when all of these hold on live reads:
 
 - The pull request passes the live checks that gate thread marking today, except head equality: open, on the expected base, not a draft unless drafts are included, no blocked label, and in review scope (`repositoryMonitorPullRequestThreadsMarkable`).
-- The live head is the anchor or descends from it (`fetchRepositoryMonitorCompare` reports `identical` or `ahead`). The anchor is the reviewed head, the commit a repair pushed, or, for a repair that succeeded with no change, the head it started from.
+- The live head is the anchor or descends from it (`fetchRepositoryMonitorCompare` reports `identical` or `ahead`). The anchor is the reviewed head, the commit a repair pushed, or, for a repair that succeeded with no change, the head it started from. A review's resolve can therefore apply at a later head than the one reviewed; the next review sees the resolved thread in `discussion` and can raise the concern again as a new finding.
 - The thread's class, derived again from live reads and the monitor's current spec, is in scope. A permission lookup that fails defers the action to a retry. Authority to write is never taken from a cache.
-- This monitor hasn't resolved the thread before, through these operations or the legacy ones, and seen it reopened since. A reopened thread is never resolved again.
+- For a resolve, the thread's revision, built from its trusted comments other than Orka's own as in ADR 0064's "Thread revisions ignore the prompt budget", still equals the revision recorded with the thread in the Task's input, as `externalReviewThreads` records one today. Otherwise the resolve is refused, since resolving would hide a comment added or edited after the Task's input was built and drop the thread from repair intake; the next Task sees the new comment.
+- For a resolve, this monitor hasn't resolved the thread before, through these operations or the legacy ones, and seen it reopened since. A reopened thread is never resolved again; replies to it still apply.
 - Neither the pull request's latest accepted review nor its open findings are security-sensitive, unless the monitor posts security-sensitive reviews.
 
 **What applying does:**
@@ -119,7 +120,7 @@ Both are brokered built-in tools, registered beside `run_validation` (`RegisterB
 - **Reply:** the body is posted as a reply.
 - Every reply is recorded as Orka-owned (`owned_external_review_reply`), so thread intake ignores it and it never counts as feedback or starts a repair. A repair's applied actions also acknowledge the thread's revision, as today (ADR 0064, "Handled threads are acknowledged by revision").
 
-Each outcome updates the record to `succeeded`, `failed`, `refused:<reason>` or `superseded` and emits a monitor event. Failed actions retry in the mutation retry pass within its 24-hour horizon. A forge refusal also sets the monitor's `ReviewThreadsWritable` condition to False and emits a warning event that names the pull request and the forge's error. A review that is rejected, stale or security-sensitive supersedes its staged actions, as does every repair end listed above other than a validated push or a success with no change.
+Each outcome updates the record to `succeeded`, `failed`, `refused:<reason>` or `superseded` and emits a monitor event. Failed actions retry in the mutation retry pass within its 24-hour horizon. A forge refusal also sets the monitor's `ReviewThreadsWritable` condition to False and emits a warning event that names the pull request and the forge's error. A review that is rejected or stale supersedes its staged actions, as does a security-sensitive one unless the monitor posts security-sensitive reviews, and as does every repair end listed above other than a validated push or a success with no change.
 
 ### 5. The conversation as context
 
@@ -129,9 +130,9 @@ A Task bound with a tool acts only on threads it was shown, its frozen thread se
 
 - the pull request description, sanitized and cut to 4 KiB;
 - Orka's open findings, each with its ID and, when it has one, its thread, within the 64 KiB bound the open-findings listing has today;
-- the trusted threads: Orka's own, found from publish records, and those of allowed bots and permitted people. Each carries its trusted replies (ADR 0064, "External threads are trust-gated per comment"), newest kept; its resolved and outdated state; its path and lines; `changedSinceOpened`, which says whether the thread's file changed between the commit it was opened on and this head, or `unknown`; and `mayResolve` and `mayReply`, from the scope, the repair rule and the reopen rule. An Orka finding thread also carries its finding's ID and ledger status.
+- the trusted threads: Orka's own, found from publish records, and those of allowed bots and permitted people. Each carries its trusted replies (ADR 0064, "External threads are trust-gated per comment"), newest kept; its resolved and outdated state; its path and lines; `changedSinceOpened`, which says whether the thread's file changed between the commit it was opened on and this head, or `unknown`; its revision; `mayReply`, from the scope; and `mayResolve`, from the scope, the repair rule and the reopen rule. An Orka finding thread also carries its finding's ID and ledger status.
 
-Trimming drops the oldest replies first, then resolved threads, and never an open finding. Open findings past the listing's bound are left out, as today, and stay open (ADR 0064, "Only findings shown to the reviewer can be marked fixed"). This is the input half of #1680.
+Open findings past the listing's 64 KiB bound are left out of `discussion`, as today, and stay open (ADR 0064, "Only findings shown to the reviewer can be marked fixed"). Trimming to the 96 KiB cap drops the oldest replies first, then resolved threads, then cuts each remaining thread's root to 500 runes as `existingThreads` does, then drops the oldest unresolved threads. It never drops an open finding that `discussion` holds, or that finding's thread. A dropped thread is outside the frozen thread set, so the Task can't act on it. This is the input half of #1680.
 
 A finding's `alreadyRaised` may name only an unresolved thread in the frozen `discussion` that Orka didn't open, validated as today (`repositoryMonitorValidateAlreadyRaisedFindings`). A new finding therefore never links to a resolved thread or to one of Orka's own and loses its inline comment.
 
@@ -166,9 +167,9 @@ The repair prompt replaces the `addressedThreads` sentence with, in substance:
 
 The review result keeps its JSON for new findings, the verdict, security and tests. Its schema describes `previousFindings` as the place for findings without a thread, not as steps to follow.
 
-### 9. The forge permission, and refusals that show
+### 9. Where the forge refuses, and refusals that show
 
-Resolving a conversation needs repository write access on the forge credential. A GitHub App installation token with `pull_requests: write` and `contents: read` can edit Orka's comments but is refused `resolveReviewThread` (#1490). The `forgeCredentialRef` documentation states the permission. There is no reconcile-time check, since the forge offers no side-effect-free one.
+Resolution needs no forge permission beyond today's. A GitHub App installation token with `pull_requests: write` and `contents: read` resolves review threads on pull requests whose head branch is in the monitored repository. On a pull request from a fork where the App isn't installed, GitHub refuses `resolveReviewThread` with "Resource not accessible by integration" (#1490), while replies still post. No permission on the App's token changes that, so it is a limitation to surface, not a setting to grant. The `forgeCredentialRef` documentation states it. There is no reconcile-time check, since the forge offers no side-effect-free one.
 
 On every monitor, on today's paths as well as the new one, a refused thread write emits a warning event and sets `ReviewThreadsWritable` to False (slice 1). It is a condition on the monitor, not a readiness gate. Replies still post where only resolution is refused.
 
@@ -217,7 +218,7 @@ Binding is per Task, recorded by the binding event rather than read from the mon
 
 ## Consequences
 
-- Wherever the forge credential may resolve conversations, a thread the reviewer judges settled is resolved even after a later push, and on full and same-head reviews as well.
+- Except on pull requests from forks (section 9), a thread the reviewer judges settled is resolved even after a later push, and on full and same-head reviews as well.
 - Reviewers and repairers read the conversation: the description, replies and resolved threads.
 - A refused resolution shows as a warning event and a condition, on every monitor.
 - Thread writes follow the agent's judgment within the operator's level. A wrong resolution is undone by reopening the thread, after which Orka never resolves it again, and every action keeps its reason in the ledger.
@@ -232,7 +233,6 @@ Binding is per Task, recorded by the binding event rather than read from the mon
 - **Without `spec.reviewThreads`,** prompts, tools, thread mutations and ledger rules are unchanged. The one change on every monitor is slice 1's warning event and `ReviewThreadsWritable` condition when a thread write is refused.
 - **To opt in:**
   - clear `repair.externalComments.resolveBots`, `resolveOnFix` and `replyOnFix`;
-  - give the forge credential repository write access (#1490). Without it, replies post and resolutions fail visibly;
   - allow both tools in the ceilings of the review and repair Agents, where they have ceilings;
   - make sure no Tool has either name (Breaking, below).
 - **The closest levels to today's fields** are below. The scope matches; what happens inside it is now the agent's judgment.
@@ -256,9 +256,9 @@ Binding is per Task, recorded by the binding event rather than read from the mon
 ## Known limitations and decided questions
 
 - **The agent learns of a failed or refused apply** only from the next review's `discussion`, where the thread is still open.
-- **The repairer's public text** relies on the reviewer's security classification, because repair results carry no security flag of their own. Applying is held while the pull request's review or open findings are security-sensitive, but a repair on a head with neither could still describe a weakness, as today's templated notes can. The proposed ADR 0082 records the same gap.
+- **The repairer's public text** relies on the reviewer's security classification, because repair results carry no security flag of their own. Applying is held while the pull request's review or open findings are security-sensitive, on monitors that don't post security-sensitive reviews, but a repair on a head with neither could still describe a weakness, as today's templated notes can. The proposed ADR 0082 records the same gap.
 - **Steering by trusted text.** A trusted author's comment can steer the agent's actions within the level. Scope, caps, the reopen rule and the ledger bound it, and a person can reopen any thread.
-- **The exact GitHub App permission.** GitHub lets accounts with repository write access resolve conversations. Slice 1 confirms which App permission that is before the documentation names it.
+- **Pull requests from forks.** GitHub refuses thread resolution there when the App isn't installed on the fork (section 9). A resolve is refused and shows as a warning event, replies still post, and a person resolves the thread.
 
 Decided questions:
 
@@ -267,6 +267,6 @@ Decided questions:
 
 ## Slices
 
-- [ ] Slice 1, every monitor: on today's paths, a refused thread write emits a warning event and sets `ReviewThreadsWritable`, and the `forgeCredentialRef` documentation states the permission. Closes #1490.
+- [ ] Slice 1, every monitor: on today's paths, a refused thread write emits a warning event and sets `ReviewThreadsWritable`, and the `forgeCredentialRef` documentation states that GitHub refuses resolution on pull requests from forks. Closes #1490.
 - [ ] Slice 2, review Tasks: `spec.reviewThreads` and its CEL rules, `discussion` with the larger prefix reserve and the `alreadyRaised` rule, both tools, the binding, staging and apply, the ledger and plan changes, the review prompt and the reserved names. After this record is accepted.
 - [ ] Slice 3, repair Tasks: injecting the tools and recording them in the binding event, Orka's finding threads in the repair input, applying after a validated push or a success with no change, retiring `addressedThreads` and its retry replay for bound Tasks, and the repair prompt. After slice 2.
