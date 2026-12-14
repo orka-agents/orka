@@ -805,6 +805,8 @@ func newUsageWorkflowGitHub(t *testing.T) *usageWorkflowGitHub {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/collaborators/fixture-user/permission"):
 			body = map[string]any{"permission": "write"}
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			body = map[string]any{"login": "orka-fixture-bot"}
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+usageWorkflowRepo+"/issues/77":
 			body = map[string]any{"number": 77, "title": "Implement fixture", "body": "Add the fixture change.", "state": "open",
 				"html_url":   "https://github.com/" + usageWorkflowRepo + "/issues/77",
