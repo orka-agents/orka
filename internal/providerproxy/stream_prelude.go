@@ -270,9 +270,6 @@ func (s *errorSignals) object(raw json.RawMessage) {
 	if isJSONNull(raw) {
 		return
 	}
-	if _, ok := jsonString(raw); ok {
-		return
-	}
 	fields, ok := decodeUniqueObject(raw)
 	if !ok {
 		s.invalid = true

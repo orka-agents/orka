@@ -46,6 +46,8 @@ func TestStreamPreludeClassification(t *testing.T) {
 		{"insufficient quota", "event: error\ndata: {\"error\":{\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}\n\n", PreludeEnded, PreludeEnded, 0},
 		{"message text only", "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"rate_limit_exceeded: retry later\"}}\n\n", PreludeEnded, PreludeEnded, 0},
 		{"string error", "event: error\ndata: {\"error\":\"rate_limit_exceeded\"}\n\n", PreludeEnded, PreludeEnded, 0},
+		{"string error beside a top-level code", "data: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"error\":\"quota\"}\n\n", PreludeEnded, PreludeEnded, 0},
+		{"string error beside a nested code", "data: {\"type\":\"response.failed\",\"error\":\"quota\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"},\"output\":[]}}\n\n", PreludeEnded, PreludeEnded, 0},
 		{"conflicting codes", "data: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"error\":{\"code\":\"server_error\"}}\n\n", PreludeEnded, PreludeEnded, 0},
 		{"conflicting types", "data: {\"type\":\"response.failed\",\"error\":{\"type\":\"rate_limit_error\"},\"response\":{\"error\":{\"type\":\"server_error\"}}}\n\n", PreludeEnded, PreludeEnded, 0},
 		{"event name disagrees with data type", "event: response.created\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"x\"}\n\nevent: error\ndata: {\"error\":{\"code\":\"rate_limit_exceeded\"}}\n\n", PreludeEnded, PreludeEnded, 0},

@@ -277,8 +277,11 @@ whether the stream is such a refusal:
 - If the first event other than `response.created` or `response.in_progress`
   is an `error` or `response.failed` event whose structured error code is
   `rate_limit_exceeded` or `429`, or whose error type is `rate_limit_error`,
-  the proxy closes that response, waits as it would for a 429, and resends.
-  The runtime never receives the refused stream. The proxy takes the hint
+  the proxy waits as it would for a 429, then closes that response and
+  resends. Until then it keeps the refused response open, with its held bytes
+  counted against `bufferBytes`, so it can still relay it unchanged if the
+  wait ends past the retry window. The runtime never receives the refused
+  stream. The proxy takes the hint
   from the response headers only, never from the error message, so it
   usually waits the backoff.
 - Anything else ends the hold, and the proxy relays the held bytes and the
