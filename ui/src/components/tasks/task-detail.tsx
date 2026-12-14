@@ -592,8 +592,15 @@ export function TaskDetail({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="approvals">
+          {(search.approvalId !== undefined || search.taskUid !== undefined) && (
+            <Button variant="outline" size="sm" className="mb-4" onClick={() => setTab('approvals')}>
+              Show all task approvals
+            </Button>
+          )}
           <TaskApprovalPanel
             taskId={taskId}
+            approvalId={search.approvalId}
+            expectedTaskUid={search.taskUid}
             taskPhase={task.status?.phase}
             taskUid={task.metadata.uid}
             parkedApprovalId={parkedApprovalId}

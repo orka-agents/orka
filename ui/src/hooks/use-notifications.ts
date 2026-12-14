@@ -70,7 +70,9 @@ export function useNotificationAlerts(items: AttentionItem[], loaded: boolean, u
     for (const item of fresh) {
       if (item.kind !== 'approval' || !item.task) continue
       const taskName = item.task.name
-      const open = () => navigate({ to: '/tasks/$taskId', params: { taskId: taskName }, search: { tab: 'approvals' } })
+      const open = () => item.approval
+        ? navigate({ to: '/approvals', search: { review: item.id } })
+        : navigate({ to: '/tasks/$taskId', params: { taskId: taskName }, search: { tab: 'approvals' } })
       const title = notificationTitle(item)
       const detail = notificationDetail(item)
       if (inTab) toast(title, { description: detail, action: { label: 'Review', onClick: open } })

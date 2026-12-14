@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', async () => {
   return {
     ...actual,
     Link: ({ children, to, params, search, ...props }: any) => (
-      <a href={`${to}|${params?.taskId ?? ''}|${search?.tab ?? ''}`} {...props}>{children}</a>
+      <a href={`${to}|${params?.taskId ?? ''}|${search?.tab ?? search?.review ?? ''}`} {...props}>{children}</a>
     ),
     useNavigate: () => vi.fn(),
   }
@@ -30,7 +30,7 @@ function attention(items: unknown[]) {
   return { namespace: 'default', generatedAt: '2026-12-10T10:00:00Z', items, total: items.length, counts: {}, incomplete: false, sources: { approvals: 'included', monitors: 'included' }, metadata: {} }
 }
 
-const approval = { id: 'ap1', kind: 'approval', rank: 1, since: '2026-12-10T10:00:00Z', summary: 'Roll back checkout', task: { namespace: 'default', name: 'incident-1', uid: 'u1' } }
+const approval = { id: 'ap1', approval: { id: 'r1' }, kind: 'approval', rank: 1, since: '2026-12-10T10:00:00Z', summary: 'Roll back checkout', task: { namespace: 'default', name: 'incident-1', uid: 'u1' } }
 const failed = { id: 'f1', kind: 'failed', rank: 2, since: '2026-12-10T08:00:00Z', summary: 'Ran past the timeout', task: { namespace: 'default', name: 'deps-bump', uid: 'u2' } }
 
 describe('NotificationsBell', () => {
@@ -63,7 +63,7 @@ describe('NotificationsBell', () => {
     const rows = within(dialog).getAllByRole('listitem')
     expect(rows[0]).toHaveTextContent('incident-1 is waiting for your approval')
     expect(rows[1]).toHaveTextContent('deps-bump failed')
-    expect(within(rows[0]).getByRole('link', { name: 'Review incident-1' })).toHaveAttribute('href', '/tasks/$taskId|incident-1|approvals')
+    expect(within(rows[0]).getByRole('link', { name: 'Review incident-1' })).toHaveAttribute('href', '/approvals||ap1')
 
     await user.click(within(rows[1]).getByRole('link', { name: /deps-bump failed/ }))
     expect(useNotificationsStore.getState().readIds).toEqual(['f1'])

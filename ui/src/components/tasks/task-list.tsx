@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { ListAccessError } from '@/components/ui/list-access-error'
 import { isForbiddenError } from '@/lib/api-client'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Search, Trash2 } from 'lucide-react'
 import { Page } from '@/components/layout/page'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/layout/page-header'
@@ -42,6 +42,7 @@ function RunAgainButton({ task }: { task: Task }) {
     <Button
       variant="outline"
       size="sm"
+      className="@max-3xl:h-11"
       disabled={isPending}
       aria-label={`Run again ${task.metadata.name}`}
       onClick={(e) => {
@@ -70,20 +71,20 @@ const statusOptionLabels: Record<TaskStatusFilter, string> = {
   finished: 'Finished',
 }
 
-function TasksTable({ children }: { children: ReactNode }) {
+function TasksTable({ children, label }: { children: ReactNode; label: string }) {
   return (
-    <Table>
-      <TableHeader>
+    <Table aria-label={label} className="table-fixed @max-3xl:block">
+      <TableHeader className="@max-3xl:sr-only @max-3xl:block!">
         <TableRow>
-          <TableHead>Task</TableHead>
-          <TableHead>Agent</TableHead>
-          <TableHead>Type</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Age</TableHead>
-          <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
+          <TableHead className="pl-0">Task</TableHead>
+          <TableHead className="w-[16%]">Agent</TableHead>
+          <TableHead className="w-22">Type</TableHead>
+          <TableHead className="w-44">Status</TableHead>
+          <TableHead className="w-16">Age</TableHead>
+          <TableHead className="w-38"><span className="sr-only">Actions</span></TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>{children}</TableBody>
+      <TableBody className="@max-3xl:block">{children}</TableBody>
     </Table>
   )
 }
@@ -147,106 +148,112 @@ export function TaskList() {
   }
 
   function renderRow(task: Task, showReason: boolean) {
+    const reason = showReason ? taskReason(task) : undefined
+    const agent = task.spec.agentRef?.name
     return (
-
       <TableRow
         key={task.metadata.uid || task.metadata.name}
-        className="cursor-pointer"
+        className="cursor-pointer focus-within:bg-bar @max-3xl:grid! @max-3xl:grid-cols-[auto_minmax(0,1fr)_auto_auto] @max-3xl:items-center @max-3xl:gap-x-2 @max-3xl:gap-y-1 @max-3xl:py-3 @max-3xl:[&>td]:min-w-0 @max-3xl:[&>td]:p-0! @max-3xl:[&>td]:before:hidden!"
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('a, button')) return
           navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
         }}
       >
-        <TableCell className="w-full max-w-0">
+        <TableCell className="w-full max-w-0 pl-0 @max-3xl:col-span-3 @max-3xl:max-w-full">
           <Link
             to="/tasks/$taskId"
             params={{ taskId: task.metadata.name }}
             title={task.metadata.name}
-            className="block truncate font-mono text-sm font-semibold hover:underline"
+            className="block truncate rounded-sm font-mono text-sm font-semibold underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
             {task.metadata.name}
           </Link>
-          {showReason && taskReason(task) && (
-            <span className="block truncate text-[13px] text-muted-foreground" title={taskReason(task)}>
-              {taskReason(task)}
+          {reason && (
+            <span className="mt-0.5 line-clamp-2 text-[13px] whitespace-normal text-muted-foreground [overflow-wrap:anywhere]" title={reason}>
+              {reason}
             </span>
           )}
         </TableCell>
-        <TableCell label="Agent" className="text-muted-foreground">
-          {task.spec.agentRef?.name ?? '–'}
+        <TableCell label="Agent" className="text-muted-foreground @max-3xl:col-start-2 @max-3xl:row-start-2">
+          <span className="block truncate" title={agent}>{agent ?? '–'}</span>
         </TableCell>
-        <TableCell label="Type" className="text-muted-foreground">{taskTypeLabel(task.spec.type)}</TableCell>
-        <TableCell label="Status">
-          <span className="flex flex-wrap items-center gap-1 lg:flex-nowrap">
+        <TableCell label="Type" className="text-muted-foreground @max-3xl:col-start-1 @max-3xl:row-start-2">{taskTypeLabel(task.spec.type)}</TableCell>
+        <TableCell label="Status" className="@max-3xl:col-span-2 @max-3xl:row-start-3">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 lg:flex-nowrap @3xl:flex-col @3xl:items-start">
             <TaskStatusBadge phase={task.status?.phase} />
             <TaskStateBadges task={task} />
           </span>
         </TableCell>
-        <TableCell label="Age" className="font-mono text-[13px] text-muted-foreground">
+        <TableCell label="Age" className="font-mono text-[13px] text-muted-foreground @max-3xl:col-start-4 @max-3xl:row-start-1 @max-3xl:justify-self-end @max-3xl:self-start">
           {timeAgo(task.metadata.creationTimestamp, { compact: true })}
         </TableCell>
-        <TableCell>
+        <TableCell className="pr-0 @max-3xl:col-span-2 @max-3xl:col-start-3 @max-3xl:row-span-2 @max-3xl:row-start-2">
           <span className="flex items-center justify-end gap-1">
-          {showReason && task.status?.phase === 'Failed' && canRunAgain(task) && <RunAgainButton task={task} />}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Delete task ${task.metadata.name}`}
-            title={isTaskDeleting(task) ? 'Deletion in progress' : 'Delete task'}
-            disabled={isTaskDeleting(task)}
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              setPendingDelete(task)
-            }}
-          >
-            <Trash2 className="h-4 w-4 text-muted-foreground" />
-          </Button>
+            {showReason && task.status?.phase === 'Failed' && canRunAgain(task) && <RunAgainButton task={task} />}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-destructive focus-visible:text-destructive @max-3xl:size-11"
+              aria-label={`Delete task ${task.metadata.name}`}
+              title={isTaskDeleting(task) ? 'Deletion in progress' : 'Delete task'}
+              disabled={isTaskDeleting(task)}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                setPendingDelete(task)
+              }}
+            >
+              <Trash2 className="size-4" />
+            </Button>
           </span>
         </TableCell>
       </TableRow>
-
     )
   }
 
   const showTable = isLoading || (!error && shownTotal > 0)
 
   return (
-    <Page>
+    <Page className="@container">
       <PageHeader
         title="Tasks"
         description="Everything handed to an agent, a model or a container in this namespace."
         action={
-          <Link to="/tasks/new">
-            <Button>
-              <Plus className="mr-2 h-4 w-4" />
+          <Button asChild className="h-10 @max-lg:h-11">
+            <Link to="/tasks/new">
+              <Plus className="size-4" aria-hidden="true" />
               New task
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         }
       />
-      <div className="flex flex-col gap-4">
-        {tasks.length > 0 && (
-          <Segmented
-            label="Filter tasks by status"
-            value={statusFilter}
-            options={statusOptions.map((option) => ({ value: option.value, label: `${option.label} ${counts[option.value]}` }))}
-            onChange={(value) => {
-              setStatusFilter(value)
-              setShownCount(rowsPerReveal)
-            }}
-          />
-        )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Input
-            aria-label="Filter tasks"
-            placeholder="Filter by name, agent or type"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            className="h-[34px] max-w-sm flex-[0_1_280px] text-[13px]"
-          />
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           {tasks.length > 0 && (
-            <span className="text-[13px] text-muted-foreground sm:ml-auto">
+            <Segmented
+              label="Filter tasks by status"
+              value={statusFilter}
+              options={statusOptions.map((option) => ({ value: option.value, label: `${option.label} ${counts[option.value]}` }))}
+              className="tabular-nums *:px-3 @max-4xl:w-full @max-4xl:*:flex-auto @max-lg:grid @max-lg:grid-cols-2 @max-lg:*:h-11 @max-lg:*:px-2"
+              onChange={(value) => {
+                setStatusFilter(value)
+                setShownCount(rowsPerReveal)
+              }}
+            />
+          )}
+          <div className="relative min-w-0 flex-[1_1_260px] @max-lg:basis-full">
+            <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="Filter tasks"
+              placeholder="Filter by name, agent or type"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              className="h-10 pl-9 @max-lg:h-11"
+            />
+          </div>
+          {tasks.length > 0 && (
+            <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
               {filter || statusFilter !== 'all' ? `${matching.length} of ${tasks.length} loaded` : `${tasks.length} loaded`}
               {truncated ? ' · more available' : ''}
             </span>
@@ -265,12 +272,16 @@ export function TaskList() {
           <EmptyState headline={filter.trim() ? `No loaded tasks match "${filter.trim()}".` : `No loaded tasks are in "${statusOptionLabels[statusFilter]}".`} />
         )}
         {showTable && isLoading && (
-          <TasksTable>
+          <TasksTable label="Loading tasks">
             {Array.from({ length: 5 }).map((_, i) => (
-              <TableRow key={i}>
-                {Array.from({ length: 6 }).map((_, j) => (
-                  <TableCell key={j}><Skeleton className="h-4 w-20" /></TableCell>
-                ))}
+              <TableRow key={i} className="@max-3xl:block">
+                <TableCell colSpan={6} className="px-0 @max-3xl:block">
+                  <div className="flex flex-col gap-2 @3xl:flex-row @3xl:items-center @3xl:gap-6">
+                    <Skeleton className="h-4 w-2/3 @3xl:w-1/3" />
+                    <Skeleton className="h-4 w-1/3 @3xl:w-1/4" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                </TableCell>
               </TableRow>
             ))}
           </TasksTable>
@@ -278,11 +289,11 @@ export function TaskList() {
         {showTable && !isLoading && (
           <>
             {sections.map((section) => (
-              <section key={section.group} aria-label={section.title} className="flex flex-col gap-3">
+              <section key={section.group} aria-label={section.title}>
                 {grouped && <SectionHeader title={section.title} count={section.total} />}
-                <TasksTable>{section.rows.map((task) => renderRow(task, section.group === 'needsYou'))}</TasksTable>
+                <TasksTable label={section.title}>{section.rows.map((task) => renderRow(task, section.group === 'needsYou'))}</TasksTable>
                 {section.group === 'finished' && section.older > 0 && (
-                  <div className="flex justify-center">
+                  <div className="mt-3 flex justify-center">
                     <Button variant="outline" onClick={() => setFinishedExpanded(true)}>
                       Show {section.older} older tasks
                     </Button>

@@ -50,15 +50,15 @@ function ApprovalCard({
   taskId,
   taskTerminal,
   parkedApprovalId,
-  onConflict,
+  taskUid,
 }: {
   approval: Approval
   taskId: string
   taskTerminal?: boolean
   parkedApprovalId?: string
-  onConflict?: () => void
+  taskUid?: string
 }) {
-  const decide = useDecideApproval(taskId)
+  const decide = useDecideApproval(taskId, taskUid)
   const [reason, setReason] = useState('')
   const [conflict, setConflict] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -79,10 +79,9 @@ function ApprovalCard({
       toast.success(`Decision recorded: ${statusStyle(updated.status).label}`)
       headingRef.current?.focus()
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
         setConflict(err.message || 'This approval was already decided.')
         toast.error('Approval already decided')
-        onConflict?.()
         headingRef.current?.focus()
       } else {
         const message = err instanceof Error ? err.message : 'Unknown error'
@@ -213,11 +212,15 @@ export function TaskApprovalPanel({
   taskId,
   taskPhase,
   taskUid,
+  approvalId,
+  expectedTaskUid,
   parkedApprovalId,
 }: {
   taskId: string
   taskPhase?: TaskPhase
   taskUid?: string
+  approvalId?: string
+  expectedTaskUid?: string
   parkedApprovalId?: string
 }) {
   const taskRunning = isTaskInFlight(taskPhase)
@@ -230,8 +233,6 @@ export function TaskApprovalPanel({
     taskTerminal && !parkedApprovalId,
     taskUid,
   )
-  const approvals = data?.approvals ?? []
-  const pending = approvals.filter((a) => a.status === 'pending')
 
   if (isLoading) {
     return (
@@ -263,6 +264,20 @@ export function TaskApprovalPanel({
     )
   }
 
+  const targeted = approvalId !== undefined || expectedTaskUid !== undefined
+  const all = data?.approvals ?? []
+  const approvals = targeted ? all.filter((approval) => approval.id === approvalId) : all
+  const replaced = data?.taskUID && taskUid && data.taskUID !== taskUid
+  if (replaced || (targeted && (!approvalId || !expectedTaskUid || expectedTaskUid !== taskUid || !approvals.length))) {
+    return (
+      <EmptyState
+        icon={ShieldCheck}
+        headline="Request unavailable"
+        hint="This approval no longer belongs to the current task or is unavailable in this namespace."
+      />
+    )
+  }
+  const pending = approvals.filter((a) => a.status === 'pending')
   if (approvals.length === 0) {
     return (
                 <EmptyState
@@ -288,12 +303,12 @@ export function TaskApprovalPanel({
       />
       {approvals.map((approval) => (
         <ApprovalCard
-          key={approval.id}
+          key={JSON.stringify([taskUid ?? data?.taskUID, approval.id])}
           approval={approval}
           taskId={taskId}
           taskTerminal={taskTerminal}
           parkedApprovalId={parkedApprovalId}
-          onConflict={() => refetch()}
+          taskUid={taskUid ?? data?.taskUID}
         />
       ))}
     </div>

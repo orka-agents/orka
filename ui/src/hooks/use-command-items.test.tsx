@@ -36,6 +36,7 @@ describe('useCommandItems', () => {
     expect(labels).toContain('Go to Board')
     expect(labels).toContain('New task')
     expect(labels).toContain('Theme: Dark')
+    expect(labels).toContain('Go to Operations')
     expect(labels).not.toContain('Take the tour')
   })
 

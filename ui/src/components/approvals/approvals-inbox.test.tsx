@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@/test/test-utils'
+import { act, render, screen, waitFor, within } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { render as rawRender } from '@testing-library/react'
@@ -62,6 +62,15 @@ describe('ApprovalsInbox', () => {
   beforeEach(() => {
     useUIStore.setState({ sidebarCollapsed: false, theme: 'light', namespace: 'default' })
     useAuthStore.setState({ token: 'test-token' })
+    server.use(http.get('/api/v1/tasks/:id/approvals', ({ params }) => HttpResponse.json({
+      namespace: 'default', taskName: params.id, taskUID: `uid-${params.id}`,
+      approvals: [{ id: `ap-${params.id}`, status: 'pending' }],
+    })))
+    server.use(http.get('/api/v1/tasks/:id', ({ params }) => HttpResponse.json({
+      metadata: { name: params.id, namespace: 'default', uid: `uid-${params.id}` },
+      spec: { type: 'ai', agentRef: { name: 'reviewer' } },
+      status: { phase: 'Running' },
+    })))
   })
 
   it('shows decision controls only as the capability hints allow', async () => {
@@ -75,16 +84,110 @@ describe('ApprovalsInbox', () => {
     const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
 
-    const review = within(rows[0]).getByRole('link', { name: 'Review and approve' })
+    const user = userEvent.setup()
+    const review = screen.getByRole('link', { name: 'Review and approve' })
     expect(review).toHaveAttribute('href', '/tasks/both')
-    expect(review).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
-    expect(within(rows[0]).getByRole('button', { name: 'Decline' })).toBeInTheDocument()
+    expect(review).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals', approvalId: 'ap-both', taskUid: 'uid-both' }))
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
-    expect(within(rows[1]).queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
-    expect(within(rows[1]).getByRole('button', { name: 'Decline' })).toBeInTheDocument()
+    await user.click(within(rows[1]).getByRole('button'))
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
-    expect(within(rows[2]).queryByRole('button')).not.toBeInTheDocument()
-    expect(within(rows[2]).getByRole('link', { name: 'Open Task' })).toHaveAttribute('href', '/tasks/unknown')
+    await user.click(within(rows[2]).getByRole('button'))
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Task' })).toHaveAttribute('href', '/tasks/unknown')
+  })
+
+  it('preselects an exact request, displays its context and supports keyboard review', async () => {
+    const target = approvalItem('second', true, true)
+    respond([approvalItem('first', true, false), target])
+    server.use(http.get('/api/v1/tasks/second/approvals', () => HttpResponse.json({
+      namespace: 'default', taskName: 'second', approvals: [
+        { id: 'other', action: 'Unrelated request', status: 'pending' },
+        { id: 'ap-second', action: 'Publish the report', status: 'pending', riskSummary: 'Visible to the team.', targetArgsPreview: { channel: 'releases' } },
+      ],
+    })))
+    render(<ApprovalsInbox review={target.id} />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('heading', { name: 'Publish the report' })).toBeVisible()
+    expect(screen.getByText('Visible to the team.')).toBeVisible()
+    await user.click(screen.getByText('Proposed inputs'))
+    expect(screen.getByText(/"channel": "releases"/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/second')
+    const queue = within(screen.getByRole('list', { name: 'Pending approvals' }))
+    const selected = queue.getByRole('button', { pressed: true })
+    selected.focus()
+    await user.keyboard('{ArrowUp}')
+    expect(queue.getByRole('button', { pressed: true })).toHaveFocus()
+    expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/first')
+    expect(screen.queryByText('Proposed inputs')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Next approval' }))
+    expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/second')
+  })
+
+  it('never switches a missing targeted request to an unrelated decision', async () => {
+    respond([approvalItem('first', true, true)])
+    const { unmount } = render(<ApprovalsInbox review="missing" />)
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /tool-first/ }))
+    expect(screen.getByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/first')
+    unmount()
+    respond([])
+    render(<ApprovalsInbox review="missing" />)
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+  })
+
+  it('removes decision controls when the targeted request drops out of the queue', async () => {
+    const target = approvalItem('target', true, true)
+    const other = approvalItem('first', true, true)
+    respond([other, target])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    rawRender(<QueryClientProvider client={client}><ApprovalsInbox review={target.id} /></QueryClientProvider>)
+    expect(await screen.findByRole('link', { name: 'Review and approve' })).toHaveAttribute('href', '/tasks/target')
+    respond([other])
+    await act(async () => { await client.refetchQueries({ queryKey: ['approvals'] }) })
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+  })
+
+  it('shows the single request deadline and hides paging controls', async () => {
+    respond([approvalItem('only', true, true)])
+    render(<ApprovalsInbox />)
+    expect(await screen.findByText('Decision window')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Next approval' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'only' })).toHaveAttribute('href', '/tasks/only')
+  })
+
+  it('does not offer a decision on a replacement task with the same name', async () => {
+    const target = approvalItem('reused', true, true)
+    respond([target])
+    server.use(http.get('/api/v1/tasks/reused', () => HttpResponse.json({
+      metadata: { name: 'reused', namespace: 'default', uid: 'newer-task' },
+      spec: { type: 'ai' },
+      status: { phase: 'Running' },
+    })))
+    render(<ApprovalsInbox review={target.id} />)
+    expect(await screen.findByText('Request unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { taskUID: 'uid-new', approvals: [{ id: 'ap-old', status: 'pending' }] },
+    { taskUID: 'uid-old', approvals: [{ id: 'other', status: 'pending' }] },
+  ])('hides stale actions when the approval list no longer contains the exact request ($taskUID)', async (response) => {
+    respond([approvalItem('old', true, true)])
+    server.use(http.get('/api/v1/tasks/old/approvals', () => HttpResponse.json({
+      namespace: 'default', taskName: 'old', ...response,
+    })))
+    render(<ApprovalsInbox />)
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
   })
 
   it('declines through the per-Task decision route fenced to the Task UID', async () => {
@@ -170,11 +273,14 @@ describe('ApprovalsInbox', () => {
         })
       }),
     )
-    render(<ApprovalsInbox />)
+    render(<ApprovalsInbox review={approvalItem('second', false, true).id} />)
     expect(await screen.findByText('Approval requested for tool-first')).toBeInTheDocument()
+    expect(screen.getByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
     expect(screen.getByText('Showing 1 of 2 pending approvals.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    expect(await screen.findByText('Approval requested for tool-second')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Approval requested for tool-second' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open Task' })).toHaveAttribute('href', '/tasks/second')
     expect(seen).toContain('page-2')
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Showing 1 of 2/)).not.toBeInTheDocument()
@@ -190,7 +296,7 @@ describe('ApprovalsInbox', () => {
     expect(await screen.findByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
     server.use(http.get('/api/v1/approvals', () => HttpResponse.json({ error: { code: status, message: 'gone' } }, { status })))
-    await client.refetchQueries({ queryKey: ['approvals'] })
+    await act(async () => { await client.refetchQueries({ queryKey: ['approvals'] }) })
 
     expect(await screen.findByText(headline)).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Pending approvals' })).not.toBeInTheDocument()
@@ -205,7 +311,7 @@ describe('ApprovalsInbox', () => {
     expect(await screen.findByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
     server.use(http.get('/api/v1/approvals', () => HttpResponse.json({ error: { code: 500, message: 'store timeout' } }, { status: 500 })))
-    await client.refetchQueries({ queryKey: ['approvals'] })
+    await act(async () => { await client.refetchQueries({ queryKey: ['approvals'] }) })
 
     expect(await screen.findByText(/Couldn't refresh approvals \(store timeout\)/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()

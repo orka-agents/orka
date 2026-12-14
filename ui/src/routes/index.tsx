@@ -1,6 +1,15 @@
+import { lazy, Suspense } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { Overview } from '@/components/dashboard/overview'
+import { TideOverview } from '@/components/dashboard/tide'
+import { OperationsOverview } from '@/components/dashboard/operations'
+import { design } from '@/demo/design'
+
+const FocusPreview = design === 'focus'
+  ? lazy(() => import('@/components/dashboard/focus').then((m) => ({ default: m.FocusOverview })))
+  : null
 
 export const Route = createFileRoute('/')({
-  component: Overview,
+  component: FocusPreview
+    ? () => <Suspense><FocusPreview /></Suspense>
+    : design === 'operations' ? OperationsOverview : TideOverview,
 })

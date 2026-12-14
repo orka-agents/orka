@@ -33,6 +33,7 @@ describe('Sidebar', () => {
   it('renders every nav item under its group', () => {
     render(<Sidebar />)
     expect(screen.getByText('Home')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Operations' })).toHaveAttribute('href', '/operations')
     expect(screen.getByText('Work')).toBeInTheDocument()
     expect(screen.getByText('Automate')).toBeInTheDocument()
     expect(screen.getByText('Platform')).toBeInTheDocument()
@@ -99,15 +100,6 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('title', 'Home')
   })
 
-  it('toggle button collapses sidebar', async () => {
-    const user = userEvent.setup()
-    render(<Sidebar />)
-    expect(screen.getByText('Home')).toBeInTheDocument()
-    const toggleButton = screen.getByRole('button', { name: /collapse sidebar/i })
-    await user.click(toggleButton)
-    expect(useUIStore.getState().sidebarCollapsed).toBe(true)
-  })
-
   it('is hidden below the md breakpoint until opened as an overlay drawer', async () => {
     const original = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -171,13 +163,6 @@ describe('Sidebar', () => {
     expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')
   })
 
-  it('collapse toggle exposes an accessible name reflecting its state', () => {
-    useUIStore.setState({ sidebarCollapsed: true })
-    render(<Sidebar />)
-    expect(
-      screen.getByRole('button', { name: /expand sidebar/i }),
-    ).toBeInTheDocument()
-  })
   describe('counts', () => {
     const task = (name: string, phase: string) => ({ metadata: { name, namespace: 'default' }, spec: { type: 'agent' }, status: { phase } })
     const approval = (id: string) => ({ id })

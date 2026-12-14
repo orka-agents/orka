@@ -34,7 +34,7 @@ export function NamespacePicker({ compact = false, taskCount = null }: { compact
   if (typing) {
     return (
       <form
-        className={cn('relative flex items-center gap-2', compact && 'absolute bottom-2 left-full z-50 ml-2')}
+        className={cn('flex items-center', compact ? 'absolute bottom-3 left-full z-50 ml-2' : 'relative')}
         onSubmit={(event) => {
           event.preventDefault()
           if (!isKubernetesNamespace(typed)) return
@@ -65,7 +65,7 @@ export function NamespacePicker({ compact = false, taskCount = null }: { compact
           <span
             id="namespace-name-error"
             role="alert"
-            className="absolute left-0 top-full mt-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs text-destructive shadow-sm sm:static sm:mt-0 sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none"
+            className="absolute bottom-full left-0 z-10 mb-1 w-full rounded-md border border-border bg-card px-2 py-1 text-xs text-destructive shadow-sm"
           >
             Use a lowercase DNS-1123 label
           </span>
@@ -82,9 +82,10 @@ export function NamespacePicker({ compact = false, taskCount = null }: { compact
       <SelectTrigger
         ref={triggerRef}
         aria-label="Namespace"
+        title={namespace}
         className={cn(
-          'h-auto w-full rounded-lg bg-card px-3 py-2.5 text-left',
-          compact && 'size-10 justify-center p-0 [&>svg]:hidden',
+          'w-full rounded-lg border border-border bg-card px-3 py-2 text-left hover:bg-well data-[size=default]:h-auto',
+          compact && 'size-10 justify-center p-0 data-[size=default]:h-10 [&>svg]:hidden',
         )}
       >
         {compact ? (
@@ -94,9 +95,9 @@ export function NamespacePicker({ compact = false, taskCount = null }: { compact
           </>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex items-center gap-2 font-mono text-[13px] font-semibold">
+            <span className="flex min-w-0 items-center gap-2 font-mono text-[13px] font-semibold">
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-succeeded" />
-              <SelectValue placeholder="Namespace" />
+              <span className="truncate"><SelectValue placeholder="Namespace" /></span>
             </span>
             <span className="text-xs text-muted-foreground">
               {taskCount ? `Namespace · ${taskCount.count}${taskCount.truncated ? '+' : ''} ${taskCount.count === 1 && !taskCount.truncated ? 'task' : 'tasks'}` : 'Namespace'}

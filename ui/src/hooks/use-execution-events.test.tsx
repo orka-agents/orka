@@ -20,10 +20,9 @@ vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
 }))
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
-  })
+function createWrapper(queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+})) {
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
@@ -392,6 +391,18 @@ describe('use-execution-events hooks', () => {
     await result.current.mutateAsync({ approvalId: 'ap-1', decision: 'approve', reason: 'ok' })
     expect(capturedPath).toBe('/api/v1/tasks/tk/approvals/ap-1/decision')
     expect(capturedBody).toEqual({ decision: 'approve', reason: 'ok' })
+  })
+
+  it.each([200, 409])('refreshes approval and attention queries after a decision returning %i', async (status) => {
+    const client = new QueryClient()
+    const keys = [['approvals', 'pending', 'default'], ['attention', 'all', 'default'], ['taskApprovals', 'tk', 'default', 'uid']]
+    for (const key of keys) client.setQueryData(key, {})
+    server.use(http.post(`${API}/tasks/:id/approvals/:approvalID/decision`, () => HttpResponse.json({}, { status })))
+    const { result } = renderHook(() => useDecideApproval('tk', 'uid'), { wrapper: createWrapper(client) })
+    result.current.mutate({ approvalId: 'ap-1', decision: 'approve' })
+    await waitFor(() => expect(result.current.isSuccess || result.current.isError).toBe(true))
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    client.clear()
   })
 
   it('useForkTask posts afterSeq and returns the new task name', async () => {

@@ -11,7 +11,7 @@ vi.mock('zustand/middleware', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const mockNavigate = vi.fn()
-const mockSearch: { current: { tab?: string } } = { current: { tab: 'spec' } }
+const mockSearch: { current: { tab?: string; approvalId?: string; taskUid?: string } } = { current: { tab: 'spec' } }
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
@@ -677,6 +677,37 @@ describe('TaskDetail', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('button', { name: /confirm delete/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^delete/i })).toHaveFocus()
+  })
+
+  it('reviews only the linked request and submits its decision for the same task UID', async () => {
+    mockSearch.current = { tab: 'approvals', taskUid: 'uid-gated', approvalId: 'second' }
+    let decision: URL | undefined
+    server.use(
+      http.get('/api/v1/tasks/gated', () => HttpResponse.json({
+        metadata: { name: 'gated', namespace: 'default', uid: 'uid-gated' },
+        spec: { type: 'agent', agentRef: { name: 'a' } },
+        status: { phase: 'Running' },
+      })),
+      http.get('/api/v1/tasks/gated/approvals', () => HttpResponse.json({
+        namespace: 'default', taskName: 'gated', taskUID: 'uid-gated',
+        approvals: [
+          { id: 'first', action: 'Different request', status: 'pending' },
+          { id: 'second', action: 'Selected request', status: 'pending' },
+        ],
+      })),
+      http.post('/api/v1/tasks/gated/approvals/:id/decision', ({ request }) => {
+        decision = new URL(request.url)
+        return HttpResponse.json({ id: 'second', status: 'approved' })
+      }),
+    )
+    render(<TaskDetail taskId="gated" />)
+    expect(await screen.findByRole('heading', { name: 'Selected request' })).toBeVisible()
+    expect(screen.queryByText('Different request')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(decision?.pathname).toBe('/api/v1/tasks/gated/approvals/second/decision'))
+    expect(decision?.searchParams.get('uid')).toBe('uid-gated')
+    await userEvent.click(screen.getByRole('button', { name: 'Show all task approvals' }))
+    expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ search: { tab: 'approvals' } }))
   })
 
   it('counts pending approvals on the Approvals tab while the task waits', async () => {

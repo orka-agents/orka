@@ -38,11 +38,11 @@ export function RootLayout() {
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={pageInert} data-testid="page-content">
-          <main className={cn(
+          <main key={section} className={cn(
             'relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 md:p-6',
             tabBarVisible && 'pb-[calc(5rem+env(safe-area-inset-bottom))]',
           )}>
-            <div key={section} className="h-full animate-page-enter">
+            <div className="h-full animate-page-enter">
               <Outlet />
             </div>
           </main>

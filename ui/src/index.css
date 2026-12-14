@@ -179,6 +179,19 @@
     letter-spacing: -0.02em;
     text-wrap: balance;
   }
+  :where(
+    a[href], button, summary, select,
+    input:is([type="button"], [type="submit"], [type="reset"], [type="radio"], [type="checkbox"]),
+    [role="button"], [role="link"], [role="tab"], [role="switch"], [role="radio"],
+    [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]
+  ):not(:disabled, [aria-disabled="true"], [data-disabled]),
+  input:not(:disabled)::file-selector-button {
+    cursor: pointer;
+  }
+  :where(button, input, select, textarea):disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
   ::selection {
     background: var(--color-foreground);
     color: var(--color-background);

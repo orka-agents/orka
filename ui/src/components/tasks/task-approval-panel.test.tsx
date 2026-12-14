@@ -44,6 +44,21 @@ describe('TaskApprovalPanel', () => {
     expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()
   })
 
+  it.each([
+    { approvalId: 'missing', expectedTaskUid: 'current', taskUID: 'current' },
+    { approvalId: 'ap-1', expectedTaskUid: 'replaced', taskUID: 'current' },
+    { approvalId: 'ap-1', expectedTaskUid: 'current', taskUID: 'new' },
+    { approvalId: 'ap-1', expectedTaskUid: undefined, taskUID: 'current' },
+    { approvalId: undefined, expectedTaskUid: 'current', taskUID: 'current' },
+  ])('does not substitute another request for $approvalId on $expectedTaskUid (list UID $taskUID)', async ({ approvalId, expectedTaskUid, taskUID }) => {
+    server.use(http.get(`${API}/tasks/:id/approvals`, () =>
+      HttpResponse.json({ ...listResponse([approval()]), taskUID }),
+    ))
+    render(<TaskApprovalPanel taskId="tk" taskUid="current" expectedTaskUid={expectedTaskUid} approvalId={approvalId} />)
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByTestId('approval-card')).not.toBeInTheDocument()
+  })
+
   it('breaks a long approval ID instead of overflowing the card', async () => {
     const id = 'a'.repeat(64)
     server.use(

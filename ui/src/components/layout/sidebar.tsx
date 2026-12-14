@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, ListTodo, MessageSquare, Bot, Wrench, Sparkles, Columns3, Shield, Radar, Boxes, RadioTower, PanelLeftClose, PanelLeftOpen, ChartNoAxesCombined, Link2, Inbox } from 'lucide-react'
+import { Activity, LayoutDashboard, ListTodo, MessageSquare, Bot, Wrench, Sparkles, Columns3, Shield, Radar, Boxes, RadioTower, ChartNoAxesCombined, Link2, Inbox } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { useUIStore } from '@/stores/ui'
@@ -9,7 +9,6 @@ import { useIsMobile } from '@/hooks/use-media-query'
 import { useChatConfig } from '@/hooks/use-chat'
 import { useNavCounts, type NavCount, type NavCounts } from '@/hooks/use-nav-counts'
 import { api, isNotImplementedError } from '@/lib/api-client'
-import { Button } from '@/components/ui/button'
 import { NamespacePicker } from './namespace-picker'
 
 const HOME_ITEM = { to: '/', label: 'Home', icon: LayoutDashboard } as const
@@ -96,7 +95,7 @@ export function Sidebar() {
     items: group.items.filter((item) => item.to !== '/settings/connectors' || !connectorsOff),
   }))
   const counts = useNavCounts()
-  const { sidebarCollapsed: desktopCollapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
+  const { sidebarCollapsed: desktopCollapsed, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
   const isMobile = useIsMobile()
 
   useEffect(() => {
@@ -106,7 +105,6 @@ export function Sidebar() {
   const sidebarCollapsed = isMobile ? !mobileSidebarOpen : desktopCollapsed
   const overlayOpen = isMobile && mobileSidebarOpen
   const closeOverlay = () => setMobileSidebarOpen(false)
-  const handleToggle = toggleSidebar
 
   const asideRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -158,20 +156,20 @@ export function Sidebar() {
         title={sidebarCollapsed ? label : undefined}
         onClick={() => { if (overlayOpen) closeOverlay() }}
         className={cn(
-          'relative flex h-9 items-center gap-2.5 rounded-md px-2 text-sm transition-colors',
+          'relative flex h-9 shrink-0 items-center gap-3 md:h-[clamp(1.75rem,calc(4.8vh-0.6rem),2.25rem)] rounded-md px-3 text-[13.5px] transition-colors max-md:h-11',
           isActive
             ? 'bg-well font-bold text-foreground'
             : 'font-medium text-muted-foreground hover:bg-well hover:text-foreground',
           sidebarCollapsed && 'justify-center px-2'
         )}
       >
-        <Icon className="h-4 w-4 shrink-0" />
+        <Icon className="size-[17px] shrink-0" strokeWidth={isActive ? 2.1 : 1.7} />
         {!sidebarCollapsed && <span>{label}</span>}
         {showBadge && (
           <span
             aria-hidden="true"
             className={cn(
-              'ml-auto font-mono text-xs font-medium',
+              'ml-auto font-mono text-[11.5px] font-medium tabular-nums',
               badge.tone === 'live' && 'text-status-running',
               badge.tone === 'attention' && 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-pending px-1.5 font-bold text-background',
             )}
@@ -194,21 +192,23 @@ export function Sidebar() {
       />
     )}
     <aside
+      id="main-sidebar"
       ref={asideRef}
       role={overlayOpen ? 'dialog' : undefined}
       aria-modal={overlayOpen ? true : undefined}
       aria-label={overlayOpen ? 'Navigation' : undefined}
       className={cn(
-        'relative flex shrink-0 flex-col border-r border-border bg-bar transition-all duration-200',
-        sidebarCollapsed ? 'w-16' : 'w-64 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl',
+        'relative flex shrink-0 flex-col border-r border-border/75 bg-bar transition-[width] duration-200 motion-reduce:transition-none',
+        sidebarCollapsed ? 'w-16' : 'w-56 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl',
       )}
     >
-      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3">
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2 md:gap-[clamp(0px,calc(2vh-1rem),2px)]">
         {renderItem(HOME_ITEM)}
+        {renderItem({ to: '/operations', label: 'Operations', icon: Activity })}
         {groups.map((group) => (
-          <div key={group.label} className={cn('flex flex-col gap-0.5', sidebarCollapsed && 'mt-2 border-t border-border pt-2')}>
+          <div key={group.label} className={cn('flex shrink-0 flex-col md:gap-[clamp(0px,calc(2vh-1rem),2px)]', sidebarCollapsed && 'mt-2 border-t border-border pt-2')}>
             {!sidebarCollapsed && (
-              <span className="label-mono px-2 pb-1 pt-3.5 text-muted-foreground">{group.label}</span>
+              <span className="label-mono px-3 pb-1 pt-4 font-medium md:pt-[clamp(0.375rem,calc(6vh-2.5rem),1rem)] text-muted-foreground">{group.label}</span>
             )}
             {group.items.map(renderItem)}
           </div>
@@ -219,26 +219,9 @@ export function Sidebar() {
           <DemoTourLauncher collapsed={sidebarCollapsed} onSelect={() => { if (overlayOpen) closeOverlay() }} />
         </Suspense>
       )}
-      <div className="border-t border-border p-3">
+      <div className="shrink-0 border-t border-border p-3">
         <NamespacePicker compact={sidebarCollapsed} taskCount={counts.tasks} />
       </div>
-      {!isMobile && (
-        <div className="border-t border-border p-3">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleToggle}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={cn('h-8 w-8', sidebarCollapsed && 'mx-auto')}
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </Button>
-        </div>
-      )}
     </aside>
     </>
   )

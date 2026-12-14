@@ -35,7 +35,7 @@ const shortcuts = [
   { label: 'Run a command', type: 'container' },
 ] as const
 
-function HandOff() {
+export function HandOff() {
   const navigate = useNavigate()
   const setDraft = useChatStore((s) => s.setDraft)
   const [text, setText] = useState('')
@@ -60,15 +60,15 @@ function HandOff() {
           id="home-hand-off"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Describe what you want done, and Orka picks the agent"
+          placeholder="Describe a task…"
           autoComplete="off"
-          className="h-10 min-w-0 flex-1 truncate bg-transparent text-base text-code outline-none placeholder:text-muted-foreground"
+          className="h-10 min-w-0 flex-1 truncate bg-transparent text-base text-code outline-none placeholder:text-code/60"
         />
         <button
           type="submit"
           className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md bg-code px-4 text-sm font-semibold text-code-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          Hand it off
+          <span className="max-[480px]:sr-only">Hand it off</span>
           <ArrowRight className="size-4" aria-hidden="true" />
         </button>
       </form>
@@ -79,7 +79,7 @@ function HandOff() {
             key={shortcut.type}
             to="/tasks/new"
             search={{ type: shortcut.type }}
-            className="inline-flex h-7 items-center rounded-full border border-border bg-code/55 px-3 font-medium text-code-foreground outline-none hover:bg-code focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="inline-flex h-9 items-center rounded-full border border-border bg-code/55 px-3 font-medium text-code-foreground outline-none hover:bg-code focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             {shortcut.label}
           </Link>

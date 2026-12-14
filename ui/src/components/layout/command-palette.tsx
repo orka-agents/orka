@@ -84,7 +84,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
                       onMouseMove={() => setActive(flat.indexOf(item))}
                       onClick={item.onSelect}
                       className={cn(
-                        'flex cursor-default items-center justify-between gap-3 border-t border-border px-4 py-2 text-sm first:border-t-0',
+                        'flex items-center justify-between gap-3 border-t border-border px-4 py-2 text-sm first:border-t-0',
                         selected && 'bg-well',
                       )}
                     >

@@ -49,7 +49,7 @@ export function NotFoundPage() {
       hint="The address may be mistyped, or the page may have moved."
       action={
         <Button asChild>
-          <Link to="/">Go to Dashboard</Link>
+          <Link to="/">Go to Home</Link>
         </Button>
       }
     />

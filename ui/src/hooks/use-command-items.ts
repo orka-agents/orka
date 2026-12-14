@@ -25,6 +25,7 @@ export interface CommandGroup {
 
 const PAGES = [
   { to: '/', label: 'Home' },
+  { to: '/operations', label: 'Operations' },
   { to: '/chat', label: 'Chat' },
   { to: '/tasks', label: 'Tasks' },
   { to: '/kanban', label: 'Board' },

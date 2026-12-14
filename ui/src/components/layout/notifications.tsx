@@ -18,6 +18,9 @@ const kindIcon = {
 const rowFocus = 'rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 function NotificationTarget({ item, className, onOpen, children }: { item: AttentionItem; className?: string; onOpen: () => void; children: React.ReactNode }) {
+  if (item.kind === 'approval' && item.approval) {
+    return <Link to="/approvals" search={{ review: item.id }} className={className} onClick={onOpen}>{children}</Link>
+  }
   if (item.task) {
     return (
       <Link
@@ -67,15 +70,11 @@ function NotificationRow({ item, unread, onOpen }: { item: AttentionItem; unread
         {item.kind === 'approval' && item.task && (
           <div className="pt-1.5">
             <Button asChild size="sm">
-              <Link
-                to="/tasks/$taskId"
-                params={{ taskId: item.task.name }}
-                search={{ tab: 'approvals' }}
-                onClick={onOpen}
-                aria-label={`Review ${item.task.name}`}
-              >
-                Review
-              </Link>
+              {item.approval ? (
+                <Link to="/approvals" search={{ review: item.id }} onClick={onOpen} aria-label={`Review ${item.task.name}`}>Review</Link>
+              ) : (
+                <Link to="/tasks/$taskId" params={{ taskId: item.task.name }} search={{ tab: 'approvals' }} onClick={onOpen} aria-label={`Review ${item.task.name}`}>Review</Link>
+              )}
             </Button>
           </div>
         )}
