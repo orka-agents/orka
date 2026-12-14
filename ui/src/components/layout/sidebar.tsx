@@ -57,8 +57,9 @@ function plainBadge(count: NavCount | null, noun: string): NavBadge | null {
 }
 
 function liveBadge(counts: NavCounts): NavBadge | null {
-  if (!counts.liveTasks) return null
-  const text = `${counts.liveTasks}${counts.tasks?.truncated ? '+' : ''}`
+  const truncated = Boolean(counts.tasks?.truncated)
+  if (counts.liveTasks === null || (counts.liveTasks === 0 && !truncated)) return null
+  const text = `${counts.liveTasks}${truncated ? '+' : ''}`
   return { text: `${text} live`, description: `${text} running`, tone: 'live' }
 }
 

@@ -194,6 +194,12 @@ describe('Sidebar', () => {
       expect(await screen.findByText('Namespace · 2+ tasks')).toBeInTheDocument()
     })
 
+    it('shows 0+ live when the first page is truncated and holds no live task', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [task('a', 'Succeeded')], metadata: { continue: 'more' } })))
+      render(<Sidebar />)
+      expect(await screen.findByRole('link', { name: 'Tasks, 0+ running' })).toHaveTextContent('0+ live')
+    })
+
     it('shows no live or approval badge at zero and plain zero totals once loaded', async () => {
       render(<Sidebar />)
       expect(await screen.findByRole('link', { name: 'Agents, 0 total' })).toBeInTheDocument()
