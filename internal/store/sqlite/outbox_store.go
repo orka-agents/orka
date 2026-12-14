@@ -249,6 +249,8 @@ func (s *Store) completeOutboxProjection(ctx context.Context, request store.Comp
 		if request.DeliveryDigest != "" {
 			return nil, store.ValidationErrorf("dead-lettered outbox projection must not set a delivery digest")
 		}
+	case store.OutboxProjectionDelivering:
+		fallthrough
 	default:
 		return nil, store.ValidationErrorf("outbox completion state must be Pending, Delivered, or DeadLetter")
 	}
@@ -441,9 +443,9 @@ func outboxCompletionMatches(projection store.OutboxProjection, request store.Co
 			projection.AvailableAt.Equal(request.AvailableAt)
 	case store.OutboxProjectionDeadLetter:
 		return projection.DeliveryDigest == "" && projection.LastError == request.LastError
-	default:
-		return false
+	case store.OutboxProjectionDelivering:
 	}
+	return false
 }
 
 func getOutboxProjection(ctx context.Context, q controlQueryRower, id string) (store.OutboxProjection, error) {

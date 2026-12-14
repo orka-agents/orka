@@ -677,15 +677,6 @@ func (s mcpTaskState) pending() int {
 	return count
 }
 
-func mcpTaskTerminal(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
-		return true
-	default:
-	}
-	return false
-}
-
 func (s mcpTaskState) status() string {
 	switch s.response.Status.Phase {
 	case corev1alpha1.TaskPhaseSucceeded:
@@ -694,7 +685,8 @@ func (s mcpTaskState) status() string {
 		return mcpStatusFailed
 	case corev1alpha1.TaskPhaseCancelled:
 		return mcpStatusCancelled
-	default:
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseScheduled:
 	}
 	if !s.response.DeletionTimestamp.IsZero() {
 		return mcpStatusCancelled
@@ -766,7 +758,7 @@ func (m *mcpServer) loadTaskState(c fiber.Ctx, namespace, name string) (mcpTaskS
 	if err := m.restJSON(c, fiber.MethodGet, mcpTaskPath(name), mcpNamespaceQuery(namespace), nil, &state.response); err != nil {
 		return state, err
 	}
-	if mcpTaskTerminal(state.response.Status.Phase) {
+	if state.response.Status.Phase.IsTerminal() {
 		return state, nil
 	}
 	listed, err := m.listApprovals(c, state.response.Namespace, name)
@@ -843,6 +835,8 @@ func (m *mcpServer) createTask(call *mcpCall, raw json.RawMessage) (mcpTaskState
 			return mcpTaskState{}, err
 		}
 		taskType = corev1alpha1.TaskType(summarizeMCPAgent(agent).TaskType)
+	case corev1alpha1.TaskTypeContainer:
+		fallthrough
 	default:
 		return mcpTaskState{}, mcpArgumentError("taskType must be agent or ai")
 	}

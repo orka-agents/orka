@@ -39,9 +39,9 @@ func ValidExternalEffectTransition(from, to ExternalEffectState) bool {
 	case ExternalEffectInFlight:
 		return to == ExternalEffectInFlight || to == ExternalEffectSucceeded ||
 			to == ExternalEffectFailed || to == ExternalEffectOutcomeUnknown
-	default:
-		return false
+	case ExternalEffectSucceeded, ExternalEffectFailed, ExternalEffectOutcomeUnknown:
 	}
+	return false
 }
 
 func ValidatePullRequestIntent(intent PullRequestIntent, generation int64) error {
@@ -124,6 +124,8 @@ func ValidatePublicationTransitionReceipts(publication Publication, transition P
 		} else if transition.PreparedReceipt != nil || transition.PublishReceipt != nil || transition.VerificationReceipt != nil {
 			return ValidationErrorf("preparation DeliveryConflict transition must not include receipts")
 		}
+	case PublicationPreparing, PublicationCredentialBlocked, PublicationPreparationFailed:
+		fallthrough
 	default:
 		if transition.PreparedReceipt != nil || transition.PublishReceipt != nil || transition.VerificationReceipt != nil {
 			return ValidationErrorf("%s transition must not include receipts", transition.NewState)
@@ -138,7 +140,8 @@ func ValidatePublicationTransitionReceipts(publication Publication, transition P
 		if strings.TrimSpace(transition.TerminalReason) == "" {
 			return ValidationErrorf("terminal publication state %s requires a reason", transition.NewState)
 		}
-	default:
+	case PublicationPreparing, PublicationPrepared, PublicationPublishing, PublicationVerifying,
+		PublicationVerifiedExact, PublicationDeliveredSuperseded, PublicationCancelledBeforePublish:
 	}
 	return nil
 }
@@ -242,6 +245,9 @@ func ValidateVerificationReceipt(publication Publication, transition Publication
 		if receipt.ObservedRemote.Absent || receipt.ObservedRemote.SHA != "" || receipt.DescendantProofDigest != "" {
 			return ValidationErrorf("PublicationOutcomeUnknown must not invent a remote observation or descendant proof")
 		}
+	case PublicationPreparing, PublicationPrepared, PublicationPublishing, PublicationVerifying,
+		PublicationCancelledBeforePublish, PublicationCredentialBlocked, PublicationPreparationFailed:
+		fallthrough
 	default:
 		return ValidationErrorf("unsupported verification outcome %q", receipt.Outcome)
 	}

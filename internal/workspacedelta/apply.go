@@ -111,7 +111,7 @@ func ApplyToDirectoryWithResult(targetRoot string, artifact []byte, opts ApplyOp
 				GitMode: "120000",
 				Content: []byte(change.Target),
 			})
-		default:
+		case EntryDirectory:
 		}
 	}
 	if len(parsed.deletions) > 0 || len(parsed.manifest.Entries) > 0 {

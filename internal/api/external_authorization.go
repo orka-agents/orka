@@ -451,7 +451,7 @@ func (h *Handlers) externalRequestNamespace(c fiber.Ctx, policy apiRoutePolicy) 
 			if bodyNamespace != "" {
 				explicit = bodyNamespace
 			}
-		default:
+		case apiQueryNamespace, apiClusterScoped, apiUsageTeamNamespaces:
 		}
 	}
 	if policy.trimStoreID && explicit != strings.TrimSpace(explicit) {
@@ -489,6 +489,9 @@ func bindExternalNamespace(c fiber.Ctx, source apiNamespaceSource) (string, stri
 			return "", "", fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 		}
 		return "", manifest.Metadata.Namespace, nil
+	case apiQueryNamespace, apiBodyNamespace, apiQueryThenBodyNamespace, apiBodyThenQueryNamespace,
+		apiClusterScoped, apiUsageTeamNamespaces:
+		fallthrough
 	default:
 		if err := c.Bind().JSON(&flat); err != nil {
 			return "", "", fiber.NewError(fiber.StatusBadRequest, "invalid request body")

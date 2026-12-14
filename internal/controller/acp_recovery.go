@@ -73,9 +73,13 @@ func acpTaskUsesRestoredSourceIdentity(task *corev1alpha1.Task) bool {
 		return task.Status.Execution.Outcome == corev1alpha1.TaskExecutionOutcomeCancelled
 	case corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		return task.Status.Execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
-	default:
-		return false
+	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+		corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+		corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling:
 	}
+	return false
 }
 
 func acpTaskHasUnvalidatedSourceIdentity(task *corev1alpha1.Task) bool {
@@ -328,44 +332,13 @@ func (d *ACPDispatcher) settleRestoredTaskExecution(
 			settlement.outcome = corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
 			settlement.message = acpRestorePostWriteMessage
 		} else {
-			settlement.state, settlement.outcome = restoredTerminalExecutionState(attempt.ExecutionState)
+			settlement.state, settlement.outcome, _ = taskterminal.Execution(attempt.ExecutionState)
 			settlement.message = acpRestoreTerminalPreservedMessage
 		}
 	default:
 		return settlement, fmt.Errorf("%w: restored Task source PromptAttempt has unsupported state %q", store.ErrConflict, attempt.ExecutionState)
 	}
 	return settlement, nil
-}
-
-func restoredTerminalExecutionState(state store.PromptExecutionState) (corev1alpha1.TaskExecutionState, corev1alpha1.TaskExecutionOutcome) {
-	switch state {
-	case store.PromptExecutionSucceeded:
-		return corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded
-	case store.PromptExecutionCancelled:
-		return corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionOutcomeCancelled
-	case store.PromptExecutionOutcomeUnknown:
-		return corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
-	default:
-		return corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed
-	}
-}
-
-func restoredTaskPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
-	switch state {
-	case corev1alpha1.TaskExecutionStateCancelled:
-		return corev1alpha1.TaskPhaseCancelled
-	case corev1alpha1.TaskExecutionStateSucceeded:
-		switch delivery {
-		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
-			store.PromptDeliveryVerifiedExact, store.PromptDeliveryDeliveredSuperseded:
-			return corev1alpha1.TaskPhaseSucceeded
-		case store.PromptDeliveryCancelledBeforePublish:
-			return corev1alpha1.TaskPhaseCancelled
-		default:
-		}
-	default:
-	}
-	return corev1alpha1.TaskPhaseFailed
 }
 
 func restoredTerminalDeliveryStatus(task *corev1alpha1.Task, state store.PromptDeliveryState) (*corev1alpha1.TaskDeliveryStatus, error) {
@@ -447,7 +420,7 @@ func (d *ACPDispatcher) ensureRestoredTaskTerminalProjection(
 	execution := *task.Status.Execution
 	execution.State = state
 	execution.Outcome = outcome
-	phase := restoredTaskPhase(state, attempt.DeliveryState)
+	phase := taskterminal.Phase(state, attempt.DeliveryState)
 	projectionMessage := message
 	if attempt.TerminalReason == acpRestoreIdentityChangedReason {
 		execution.Reason = corev1alpha1.TaskExecutionReason(acpRestoreIdentityChangedReason)
@@ -557,6 +530,11 @@ func (d *ACPDispatcher) settleRestoredTerminalDelivery(
 						return nil, err
 					}
 					publicationState = store.PublicationOutcomeUnknown
+				case store.PublicationVerifiedExact, store.PublicationDeliveredSuperseded,
+					store.PublicationCancelledBeforePublish, store.PublicationDeliveryConflict,
+					store.PublicationCredentialBlocked, store.PublicationPreparationFailed,
+					store.PublicationOutcomeUnknown:
+					fallthrough
 				default:
 					return nil, fmt.Errorf("%w: unsupported restored Publication state %q", store.ErrConflict, publication.State)
 				}
@@ -577,6 +555,12 @@ func (d *ACPDispatcher) settleRestoredTerminalDelivery(
 		}
 	case store.PromptDeliveryPrepared:
 	case store.PromptDeliveryPreparing, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying:
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+		store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("%w: unsupported restored delivery state %q", store.ErrConflict, attempt.DeliveryState)
 	}
@@ -622,7 +606,7 @@ func (d *ACPDispatcher) patchRestoredTaskTerminal(
 		}
 		base := latest.DeepCopy()
 		now := metav1.Now()
-		latest.Status.Phase = restoredTaskPhase(state, deliveryState)
+		latest.Status.Phase = taskterminal.Phase(state, deliveryState)
 		latest.Status.Message = message
 		latest.Status.Execution.State = state
 		latest.Status.Execution.Outcome = outcome
@@ -717,7 +701,10 @@ func (d *ACPDispatcher) deletingTaskRecoverable(ctx context.Context, task *corev
 		}
 		bound, err := promptAttemptSessionBound(attempt)
 		return err == nil && !bound, err
-	default:
+	case store.PromptExecutionSubmitting, store.PromptExecutionSubmittedUnknown,
+		store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling,
+		store.PromptExecutionSucceeded, store.PromptExecutionFailed, store.PromptExecutionCancelled,
+		store.PromptExecutionOutcomeUnknown:
 	}
 	return task.Spec.SessionRef == nil && store.IsTerminalPromptExecutionState(attempt.ExecutionState) &&
 		store.IsTerminalPromptDeliveryState(attempt.DeliveryState), nil
@@ -735,9 +722,13 @@ func acpTaskExecutionBeforeSubmission(state corev1alpha1.TaskExecutionState) boo
 	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
 		corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling, corev1alpha1.TaskExecutionStateSucceeded,
+		corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionStateCancelled,
+		corev1alpha1.TaskExecutionStateOutcomeUnknown:
 	}
+	return false
 }
 
 //nolint:gocyclo // Stale-task recovery handles each persisted lifecycle phase under one fence.
@@ -1042,6 +1033,11 @@ func (d *ACPDispatcher) reconcileRestoredJournaledPromptTerminal(
 	switch attempt.ExecutionState {
 	case store.PromptExecutionAccepted, store.PromptExecutionRunning, store.PromptExecutionSettling,
 		store.PromptExecutionSucceeded:
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionFailed, store.PromptExecutionCancelled,
+		store.PromptExecutionOutcomeUnknown:
+		fallthrough
 	default:
 		return attempt, nil
 	}
@@ -1116,6 +1112,9 @@ func (d *ACPDispatcher) reconcileRestoredJournaledPromptTerminal(
 		); err != nil {
 			return nil, err
 		}
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		if err := d.transitionAttemptToFailed(
 			ctx, attempt.ID, fence, "recover-restored-journal-terminal-failed", acpPromptFailedReason, acpPromptFailedMessage,
@@ -1196,6 +1195,11 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 			return true, err
 		}
 	case store.PromptExecutionSettling:
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionSucceeded, store.PromptExecutionFailed,
+		store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -2153,6 +2157,11 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	case harnessv2.RuntimeSessionStateFinalizing, harnessv2.RuntimeSessionStateIdle, harnessv2.RuntimeSessionStatePoisoned:
 	case harnessv2.RuntimeSessionStateDeleting:
 		return false, nil
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStatePromptRunning,
+		harnessv2.RuntimeSessionStatePreparingPublication, harnessv2.RuntimeSessionStatePublishing,
+		harnessv2.RuntimeSessionStateVerifying, harnessv2.RuntimeSessionStateCancelling,
+		harnessv2.RuntimeSessionStateDeleted:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -2274,6 +2283,11 @@ func recoveredTerminalExecutionReasonMessage(
 		outcome = corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
 		defaultReason = "RuntimeLost"
 		defaultMessage = "prompt outcome is unknown"
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionSucceeded:
+		fallthrough
 	default:
 		return "", "", fmt.Errorf("unsupported terminal recovery state %s", attempt.ExecutionState)
 	}
@@ -2625,15 +2639,7 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 			string(delivery.Outcome) != string(attempt.DeliveryState) {
 			return fmt.Errorf("%w: recovered Session delivery does not match the authoritative terminal attempt", store.ErrConflict)
 		}
-		phase := corev1alpha1.TaskPhaseFailed
-		switch attempt.DeliveryState {
-		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
-			store.PromptDeliveryVerifiedExact, store.PromptDeliveryDeliveredSuperseded:
-			phase = corev1alpha1.TaskPhaseSucceeded
-		case store.PromptDeliveryCancelledBeforePublish:
-			phase = corev1alpha1.TaskPhaseCancelled
-		default:
-		}
+		phase := taskterminal.Phase(corev1alpha1.TaskExecutionStateSucceeded, attempt.DeliveryState)
 		result, resultErr := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
 		if resultErr != nil {
 			return resultErr
@@ -2650,7 +2656,10 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 			}
 		}
 		finalizeErr = d.finalizeTaskSessionResult(ctx, task, fence, session, string(result), publicationID, phase, *delivery)
-	default:
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
 	}
 	if finalizeErr == nil {
 		session.finalized = true
@@ -2680,6 +2689,13 @@ func (d *ACPDispatcher) settleRecoveredWorkspaceValidation(
 			return err
 		}
 	case store.PromptDeliveryConflict:
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+		store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked,
+		store.PromptDeliveryPublicationOutcomeUnknown:
+		fallthrough
 	default:
 		return nil
 	}
@@ -2844,9 +2860,18 @@ func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task
 				return d.completeSuccessWithDelivery(ctx, task, result.Status, "ACP publication settled from the durable attempt record after the live settlement was interrupted")
 			case corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish:
 				return d.cancelTaskAfterExecution(ctx, task, result.Status, "publication cancelled before push during recovery")
-			default:
-				return d.failTaskForDelivery(ctx, task, result.Status, "ACP publication recovery reached a terminal delivery failure")
+			case corev1alpha1.TaskDeliveryOutcomeNotRequested, corev1alpha1.TaskDeliveryOutcomeReadValidated,
+				corev1alpha1.TaskDeliveryOutcomeNoChange, corev1alpha1.TaskDeliveryOutcomeReadOnlyWorkspaceModified,
+				corev1alpha1.TaskDeliveryOutcomeDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
+				corev1alpha1.TaskDeliveryOutcomePublicationOutcomeUnknown:
 			}
+			return d.failTaskForDelivery(ctx, task, result.Status, "ACP publication recovery reached a terminal delivery failure")
+		case store.PromptDeliveryNotRequested, store.PromptDeliveryVerifiedExact,
+			store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+			store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+			store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
+			fallthrough
 		default:
 			return fmt.Errorf("unsupported nonterminal delivery state %s during recovery", attempt.DeliveryState)
 		}
@@ -2890,6 +2915,11 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 			status.Message = task.Status.Delivery.Message
 		}
 		return &status, nil
+	case store.PromptDeliveryNotRequested, store.PromptDeliveryValidating, store.PromptDeliveryPreparing,
+		store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+		store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
+		store.PromptDeliveryReadOnlyWorkspaceModified:
+		fallthrough
 	default:
 		if task.Status.Delivery != nil && store.PromptDeliveryState(task.Status.Delivery.State) == attempt.DeliveryState {
 			return task.Status.Delivery.DeepCopy(), nil
@@ -2913,6 +2943,11 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 			return d.completeSuccessWithDelivery(ctx, task, *status, "ACP task settled from the durable attempt record after the live settlement was interrupted")
 		case store.PromptDeliveryCancelledBeforePublish:
 			return d.cancelTaskAfterExecution(ctx, task, *status, "publication cancelled before push during recovery")
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+			store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
+			fallthrough
 		default:
 			message := "ACP delivery failed"
 			if detail := strings.TrimSpace(status.Message); detail != "" {

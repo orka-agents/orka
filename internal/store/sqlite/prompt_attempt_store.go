@@ -610,9 +610,7 @@ func verifyPromptAttemptPublicationsAndEffectsSQLite(ctx context.Context, tx *sq
 		if _, related := relatedEffects[aggregateID]; !related {
 			continue
 		}
-		switch state {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !state.IsTerminal() {
 			_ = effectRows.Close()
 			return store.NotReadyErrorf("external effect %q is not terminal", id)
 		}

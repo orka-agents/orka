@@ -295,9 +295,9 @@ func (h *Handlers) validateRepositoryMonitorImplementerAgent(c fiber.Ctx, namesp
 		return nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q cannot use copilot because its runtime credential can mutate GitHub; use codex or claude", ref.Name))
-	default:
-		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
 }
 
 func (h *Handlers) validateRepositoryMonitorReadOnlyAgents(c fiber.Ctx, namespace string, spec corev1alpha1.RepositoryMonitorSpec) error {
@@ -377,6 +377,8 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		if role != monitorRoleReviewer {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 		}
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 	}

@@ -2290,6 +2290,8 @@ func (s *Server) buildTerminalEventLocked(
 	case acp.PromptOutcomeOutcomeUnknown:
 		event.Type = harnessv2.EventOutcomeUnknown
 		event.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: "acp_settlement_unproven", Message: "ACP prompt outcome could not be proven", Retryable: false}
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		event.Type = harnessv2.EventFailed
 		code, message := "acp_prompt_failed", "ACP prompt failed"
@@ -2449,9 +2451,9 @@ func failedEventStopReason(reason acp.StopReason) harnessv2.ACPStopReason {
 	switch reason {
 	case acp.StopReasonEndTurn, acp.StopReasonCancelled:
 		return harnessv2.ACPStopReasonRefusal
-	default:
-		return harnessv2.ACPStopReason(reason)
+	case acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal:
 	}
+	return harnessv2.ACPStopReason(reason)
 }
 
 func serializedEventWithinLimit(event harnessv2.Event, limit int) bool {
@@ -2470,6 +2472,9 @@ func promptResultFromSettlement(settlement harnessv2.PromptSettlement) acp.Promp
 		result.StopReason = acp.StopReasonCancelled
 	case harnessv2.EventOutcomeUnknown:
 		result.Outcome = acp.PromptOutcomeOutcomeUnknown
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		result.Outcome = acp.PromptOutcomeFailed
 		if result.StopReason == "" {
@@ -2511,6 +2516,12 @@ func recordPromptSettlementLocked(state *sessionState, prompt *promptState, sett
 			return settlement
 		}
 	case harnessv2.RuntimeSessionStatePromptRunning, harnessv2.RuntimeSessionStateCancelling:
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStateValidating,
+		harnessv2.RuntimeSessionStatePreparingPublication, harnessv2.RuntimeSessionStatePublicationPrepared,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateFinalizing, harnessv2.RuntimeSessionStatePoisoned,
+		harnessv2.RuntimeSessionStateDeleting, harnessv2.RuntimeSessionStateDeleted:
+		fallthrough
 	default:
 		return settlement
 	}
@@ -2737,6 +2748,8 @@ func settlementFromResult(result acp.PromptResult, at time.Time) harnessv2.Promp
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = harnessv2.EventCancelled, harnessv2.PromptOutcomeCancelled, harnessv2.ACPStopReasonCancelled
 	case acp.PromptOutcomeOutcomeUnknown:
 		settlement.TerminalEvent, settlement.Outcome = harnessv2.EventOutcomeUnknown, harnessv2.PromptOutcomeUnknown
+	case acp.PromptOutcomeFailed:
+		fallthrough
 	default:
 		mapping := harnessv2.MapACPStopReason(harnessv2.ACPStopReason(result.StopReason), true)
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = mapping.EventType, mapping.Outcome, harnessv2.ACPStopReason(result.StopReason)

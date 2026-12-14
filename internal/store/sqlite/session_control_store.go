@@ -947,9 +947,12 @@ func validatePromptAttemptForFinalization(attempt store.PromptAttempt, request s
 		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
 			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked, store.PromptDeliveryConflict:
 			return nil
-		default:
-			return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+			store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryCancelledBeforePublish,
+			store.PromptDeliveryPublicationOutcomeUnknown:
 		}
+		return store.ConflictErrorf("prompt attempt delivery state %s requires a matching publication receipt", attempt.DeliveryState)
 	}
 	return nil
 }
@@ -968,9 +971,10 @@ func promptDeliveryStateForPublication(state store.PublicationState) (store.Prom
 		return store.PromptDeliveryCredentialBlocked, nil
 	case store.PublicationOutcomeUnknown:
 		return store.PromptDeliveryPublicationOutcomeUnknown, nil
-	default:
-		return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying:
 	}
+	return "", store.ValidationErrorf("publication state %s cannot finalize a session turn", state)
 }
 
 func finalizationPublicationBaseline(publication store.Publication) (*store.VerifiedBranchBaseline, bool, error) {
@@ -989,9 +993,11 @@ func finalizationPublicationBaseline(publication store.Publication) (*store.Veri
 		return nil, true, nil
 	case store.PublicationDeliveryConflict:
 		return nil, true, nil
-	default:
-		return nil, false, nil
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed:
 	}
+	return nil, false, nil
 }
 
 func finalizeBranchClaimTx(ctx context.Context, tx *sql.Tx, publication store.Publication, baseline *store.VerifiedBranchBaseline, availability store.SessionAvailability, blockReason, operationDigest string, fence store.ControllerEpochFence, updatedAt time.Time) error {

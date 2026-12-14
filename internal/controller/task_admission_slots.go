@@ -145,7 +145,8 @@ func taskAdmittedByWork(task *corev1alpha1.Task) bool {
 	switch task.Status.Phase {
 	case corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
 		return true
-	default:
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed,
+		corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 	}
 	return task.Status.AgentExecutionBinding != nil || strings.TrimSpace(task.Status.JobName) != "" || task.Status.Execution != nil
 }

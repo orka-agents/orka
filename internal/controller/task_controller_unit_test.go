@@ -1444,7 +1444,8 @@ func TestEnforceHistoryLimits_DefaultLimits(t *testing.T) {
 			succeeded++
 		case corev1alpha1.TaskPhaseFailed:
 			failed++
-		default:
+		case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+			corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 		}
 	}
 	if succeeded != 3 {
@@ -1508,7 +1509,8 @@ func TestEnforceHistoryLimits_CustomLimits(t *testing.T) {
 			succeeded++
 		case corev1alpha1.TaskPhaseFailed:
 			failed++
-		default:
+		case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+			corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 		}
 	}
 	if succeeded != 1 {

@@ -49,7 +49,7 @@ func marshalOptionalControlJSON(value any) ([]byte, error) {
 		if reflected.IsNil() {
 			return nil, nil
 		}
-	default:
+
 	}
 	data, err := json.Marshal(value)
 	if err != nil {

@@ -41,6 +41,19 @@ const (
 	approvalTestAuthKey  = "api_key"
 )
 
+func TestApprovalBatchProceedsExplicitly(t *testing.T) {
+	for _, gate := range []*approvalGate{nil, {required: map[string]struct{}{gatedDispatchTool: {}}}} {
+		calls := []llm.ToolCall{{Name: "ungated", Arguments: json.RawMessage(`{}`)}}
+		decision, err := processApprovalBatch(t.Context(), calls, gate, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := decision.(approvalBatchProceed); !ok {
+			t.Fatalf("ungated batch returned %T, want approvalBatchProceed", decision)
+		}
+	}
+}
+
 func TestApprovalGatePrescansBatchBeforeExecutingGatedTool(t *testing.T) {
 	for _, tt := range []struct {
 		name  string

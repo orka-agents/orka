@@ -259,9 +259,7 @@ func (o *KubernetesACPUpgradeDrainBarrierObserver) ObserveACPUpgradeDrainBarrier
 		if emptyRuntimePoolBootEvidenceReservation(&effects.Items[i]) {
 			continue
 		}
-		switch store.ExternalEffectState(effects.Items[i].Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effects.Items[i].Status.State).IsTerminal() {
 			snapshot.NonterminalExternalEffects++
 		}
 	}

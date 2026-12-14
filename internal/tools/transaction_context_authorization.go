@@ -671,7 +671,7 @@ func childTransactionEffectiveRuntimePolicy(child *corev1alpha1.Task, agent *cor
 			)
 			allowedTools = acp.BuiltInRuntimeEffectiveAllowedTools(allowedTools, disallowedTools, allowBash)
 			allowBash = acp.BuiltInRuntimeEffectiveAllowBash(allowedTools, disallowedTools, allowBash)
-		default:
+		case corev1alpha1.AgentRuntimeOpencode:
 		}
 		return allowedTools, allowBash
 	}

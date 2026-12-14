@@ -670,6 +670,8 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			result, err := executor.Execute(execCtx, tool, request.Call.Arguments)
 			return result, customToolNoEffectError(err)
 		}
+	case harnessv2.MCPToolSourceProviderNative:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("MCP tool %q is not broker-executable", descriptor.Name)
 	}

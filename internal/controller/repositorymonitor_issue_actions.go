@@ -1704,9 +1704,10 @@ func repositoryMonitorACPDeliveryFailureReason(task *corev1alpha1.Task) string {
 		return "superseded"
 	case corev1alpha1.TaskDeliveryOutcomeVerifiedExact:
 		return "invalid_receipt"
-	default:
-		return "not_verified"
+	case corev1alpha1.TaskDeliveryOutcomeNotRequested, corev1alpha1.TaskDeliveryOutcomeReadValidated,
+		corev1alpha1.TaskDeliveryOutcomeReadOnlyWorkspaceModified:
 	}
+	return "not_verified"
 }
 
 func repositoryMonitorTaskRequiresACPDeliveryReceipt(task *corev1alpha1.Task) bool {

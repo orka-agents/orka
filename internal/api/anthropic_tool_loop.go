@@ -134,6 +134,8 @@ func validateToolLoopCompletion(resp *llm.CompletionResponse, options ...toolLoo
 			return fmt.Errorf("LLM returned %s completion outcome with truncated tool calls (stop reason %q)", outcome, reason)
 		}
 		return fmt.Errorf("LLM returned %s completion outcome with stop reason %q", outcome, reason)
+	case llm.CompletionOutcomeFailed, llm.CompletionOutcomeUnknown:
+		fallthrough
 	default:
 		reason := ""
 		if resp != nil {

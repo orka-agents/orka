@@ -156,6 +156,9 @@ func requestConsolidation(
 		}
 		switch outcome := llm.NormalizeCompletionOutcome(resp); outcome {
 		case llm.CompletionOutcomeCompleted, llm.CompletionOutcomeToolCalls:
+		case llm.CompletionOutcomeIncomplete, llm.CompletionOutcomeRefused, llm.CompletionOutcomeFailed,
+			llm.CompletionOutcomeUnknown:
+			fallthrough
 		default:
 			return memoryconsolidation.Submission{}, fmt.Errorf("memory consolidation model call: %w",
 				completionOutcomeError(outcome, resp.StopReason))

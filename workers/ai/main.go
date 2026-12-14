@@ -1466,6 +1466,7 @@ func executeAgentLoopWithEvents(
 			return "", approvalErr
 		}
 		switch approvalDecision := approvalDecision.(type) {
+		case approvalBatchProceed:
 		case approvalBatchParked:
 			stepSpan.End()
 			return approvalDecision.result, nil
@@ -1473,6 +1474,9 @@ func executeAgentLoopWithEvents(
 			messages = append(messages, approvalDecision.toolResults...)
 			stepSpan.End()
 			continue
+		default:
+			stepSpan.End()
+			return "", errors.New("invalid approval batch decision")
 		}
 
 		for _, tc := range resp.ToolCalls {

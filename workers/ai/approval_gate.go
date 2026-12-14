@@ -67,10 +67,13 @@ type approvalGate struct {
 //sumtype:decl
 type approvalBatchDecision interface{ approvalBatchDecision() }
 
+type approvalBatchProceed struct{}
+
 type approvalBatchParked struct{ result string }
 
 type approvalBatchRejected struct{ toolResults []llm.Message }
 
+func (approvalBatchProceed) approvalBatchDecision()  {}
 func (approvalBatchParked) approvalBatchDecision()   {}
 func (approvalBatchRejected) approvalBatchDecision() {}
 
@@ -194,7 +197,7 @@ func (g *approvalGate) preScan(
 	customTools map[string]*corev1alpha1.Tool,
 ) (approvalBatchDecision, error) {
 	if g == nil || (!g.enabled() && len(g.resolved) == 0 && !g.blockingOverflow) {
-		return nil, nil
+		return approvalBatchProceed{}, nil
 	}
 	for _, call := range calls {
 		toolName := strings.TrimSpace(call.Name)
@@ -246,7 +249,7 @@ func (g *approvalGate) preScan(
 			target.ApprovalID,
 		)}, nil
 	}
-	return nil, nil
+	return approvalBatchProceed{}, nil
 }
 
 func (g *approvalGate) targetForCall(
@@ -886,7 +889,7 @@ func handleExplicitRequestApprovalBatch(
 			continue
 		}
 		if _, ok := allowedToolCalls["request_approval"]; !ok {
-			return nil, nil
+			return approvalBatchProceed{}, nil
 		}
 		if gate != nil && len(gate.resolved) > 0 {
 			matchingCall := call
@@ -918,7 +921,7 @@ func handleExplicitRequestApprovalBatch(
 		}
 		return approvalBatchParked{result}, nil
 	}
-	return nil, nil
+	return approvalBatchProceed{}, nil
 }
 
 func blockingApprovalOverflowBatchToolResults(
@@ -1116,7 +1119,8 @@ func processApprovalBatch(
 	eventRecorder common.EventRecorder,
 	baseToolCtx *tools.ToolContext,
 ) (approvalBatchDecision, error) {
-	if decision, err := gate.preScan(ctx, calls, allowedToolCalls, customTools); err != nil || decision != nil {
+	decision, err := gate.preScan(ctx, calls, allowedToolCalls, customTools)
+	if _, proceed := decision.(approvalBatchProceed); err != nil || !proceed {
 		return decision, err
 	}
 	return handleExplicitRequestApprovalBatch(

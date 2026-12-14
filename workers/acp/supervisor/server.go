@@ -1503,7 +1503,7 @@ func writeClassificationError(w http.ResponseWriter, classification harnessv2.Cl
 		code = harnessv2.ErrorCodeSettled
 	case harnessv2.RequestClassificationDuplicate:
 		status = http.StatusConflict
-	default:
+	case harnessv2.RequestClassificationFresh:
 	}
 	if status == 0 {
 		status = http.StatusConflict
@@ -1615,9 +1615,13 @@ func isDrainCleanupState(state *sessionState) bool {
 		return true
 	case harnessv2.RuntimeSessionStateFinalizing:
 		return state.publicationFinalization != nil
-	default:
-		return false
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStatePromptRunning,
+		harnessv2.RuntimeSessionStateValidating, harnessv2.RuntimeSessionStatePreparingPublication,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateCancelling, harnessv2.RuntimeSessionStateDeleting,
+		harnessv2.RuntimeSessionStateDeleted:
 	}
+	return false
 }
 
 func (s *Server) cleanupDrainedSession(sessionID harnessv2.RuntimeSessionID, state *sessionState) {

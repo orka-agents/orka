@@ -173,7 +173,7 @@ func (p *promptGenAI) observeTool(update *harnessv2.ToolCallUpdate, name string,
 		p.recordToolLocked(update.ToolCallID, tool, at, "")
 	case harnessv2.ToolCallStatusFailed:
 		p.recordToolLocked(update.ToolCallID, tool, at, genAIErrorTypeTool)
-	default:
+	case harnessv2.ToolCallStatusPending, harnessv2.ToolCallStatusInProgress:
 	}
 }
 
@@ -293,6 +293,9 @@ func (p *promptGenAI) finishSettlement(settlement harnessv2.PromptSettlement) {
 		result.Outcome = acp.PromptOutcomeCancelled
 	case harnessv2.EventOutcomeUnknown:
 		result.Outcome = acp.PromptOutcomeOutcomeUnknown
+	case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
+		harnessv2.EventFailed:
+		fallthrough
 	default:
 		result.Outcome = acp.PromptOutcomeFailed
 	}
