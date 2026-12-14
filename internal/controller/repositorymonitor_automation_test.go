@@ -141,6 +141,29 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if _, err := reconciler.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, _, err := reconciler.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "backoff-inventory", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31"}, "orka-agents", "orka"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pr-fix"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.List(ctx, &tasks); err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tasks.Items {
+		if tk.Name != task.Name && strings.HasPrefix(tk.Name, "monrepair-") {
+			t.Fatalf("repair Task %s created during backoff", tk.Name)
+		}
+	}
+	pastFailure := time.Now().Add(-5 * time.Minute)
+	jobs, _, err = monitorStore.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: "default", MonitorName: "pr-fix", PRNumber: 31, Limit: 10})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("ListRepairJobs(after fail) = %#v, err=%v", jobs, err)
+	}
+	jobs[0].CompletedAt = &pastFailure
+	if err := monitorStore.UpdateRepairJob(ctx, &jobs[0]); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, _, err := reconciler.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "retry-inventory", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: "head31"}, "orka-agents", "orka"); err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +174,17 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err != nil || len(commands) != 2 {
 		t.Fatalf("retry commands=%+v err=%v", commands, err)
 	}
-	if err := cl.List(ctx, &tasks); err != nil || len(tasks.Items) != 2 {
-		t.Fatalf("retry tasks=%d err=%v", len(tasks.Items), err)
+	if err := cl.List(ctx, &tasks); err != nil {
+		t.Fatal(err)
+	}
+	repairTasks := 0
+	for _, tk := range tasks.Items {
+		if strings.HasPrefix(tk.Name, "monrepair-") {
+			repairTasks++
+		}
+	}
+	if repairTasks != 2 {
+		t.Fatalf("retry repair tasks=%d, want 2", repairTasks)
 	}
 }
 

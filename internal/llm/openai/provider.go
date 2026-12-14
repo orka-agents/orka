@@ -439,7 +439,7 @@ func appendResponsesInputText(items responses.ResponseInputParam, content string
 
 func convertResponsesTools(tools []llm.Tool) []responses.ToolUnionParam {
 	rTools := make([]responses.ToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		params := rawToolParameters(tool.Parameters)
 
 		strict := false
@@ -863,11 +863,11 @@ func streamResponsesEvents(stream responseStream, providerName string, send stre
 		evt := stream.Current()
 		if queue != nil && (evt.Type == eventTypeResponseCompleted || evt.Type == eventTypeResponseIncomplete) {
 			queue.terminal(func(send streamSender) {
-				handleResponsesStreamEvent(evt, tracker, providerName, send)
+				handleResponsesStreamEvent(&evt, tracker, providerName, send)
 			})
 			return
 		}
-		if !handleResponsesStreamEvent(evt, tracker, providerName, send) {
+		if !handleResponsesStreamEvent(&evt, tracker, providerName, send) {
 			return
 		}
 	}
@@ -878,14 +878,14 @@ func streamResponsesEvents(stream responseStream, providerName string, send stre
 	send(llm.StreamChunk{Done: true})
 }
 
-func handleResponsesStreamEvent(evt responses.ResponseStreamEventUnion, tracker *responseFuncCallTracker, providerName string, send streamSender) bool {
+func handleResponsesStreamEvent(evt *responses.ResponseStreamEventUnion, tracker *responseFuncCallTracker, providerName string, send streamSender) bool {
 	var outputIndex *int64
 	if tracker.ordered {
 		if responsesEventHasRefusal(evt) {
 			send(llm.StreamChunk{Done: true, StopReason: stopReasonRefusal})
 			return false
 		}
-		if err := tracker.prepareEvent(&evt); err != nil {
+		if err := tracker.prepareEvent(evt); err != nil {
 			return failResponsesStream(send, err)
 		}
 		var err error
@@ -902,18 +902,18 @@ func handleResponsesStreamEvent(evt responses.ResponseStreamEventUnion, tracker 
 	case eventTypeResponseOutputTextDelta:
 		return handleResponseTextDelta(evt, send, outputIndex)
 	case eventTypeResponseFunctionCallArgumentsDelta:
-		return handleResponseFunctionCallArgumentsDelta(evt, tracker, send)
+		return handleResponseFunctionCallArgumentsDelta(*evt, tracker, send)
 	case eventTypeResponseFunctionCallArgumentsDone:
-		return handleResponseFunctionCallArgumentsDone(evt, tracker, send)
+		return handleResponseFunctionCallArgumentsDone(*evt, tracker, send)
 	case eventTypeResponseOutputItemAdded:
-		return handleResponseOutputItem(evt, tracker, send, false, outputIndex)
+		return handleResponseOutputItem(*evt, tracker, send, false, outputIndex)
 	case eventTypeResponseOutputItemDone:
-		return handleResponseOutputItem(evt, tracker, send, true, outputIndex)
+		return handleResponseOutputItem(*evt, tracker, send, true, outputIndex)
 	case eventTypeResponseCompleted:
-		return handleResponseCompleted(evt, tracker, providerName, send)
+		return handleResponseCompleted(*evt, tracker, providerName, send)
 	case "response.failed":
 		stopReason := normalizeResponsesIncompleteStopReason(evt.Type, evt.Response.IncompleteDetails.Reason)
-		send(responseTerminalChunk(evt, stopReason, providerName))
+		send(responseTerminalChunk(*evt, stopReason, providerName))
 		return false
 	case eventTypeResponseIncomplete:
 		stopReason := normalizeResponsesIncompleteStopReason(evt.Type, evt.Response.IncompleteDetails.Reason)
@@ -924,11 +924,11 @@ func handleResponsesStreamEvent(evt responses.ResponseStreamEventUnion, tracker 
 			hasCalls := len(tracker.byItemID) > 0 || len(tracker.byCallID) > 0 || len(tracker.byOutputIndex) > 0
 			if stopReason != stopReasonLength || hasCalls {
 				stopReason = eventTypeResponseIncomplete
-			} else if !tracker.outputOrder.completeMessages(evt, send) {
+			} else if !tracker.outputOrder.completeMessages(*evt, send) {
 				return false
 			}
 		}
-		send(responseTerminalChunk(evt, stopReason, providerName))
+		send(responseTerminalChunk(*evt, stopReason, providerName))
 		return false
 	case "error":
 		send(llm.StreamChunk{Error: &llm.ProviderError{Provider: "openai", Message: evt.Message}, Done: true})
@@ -938,7 +938,7 @@ func handleResponsesStreamEvent(evt responses.ResponseStreamEventUnion, tracker 
 	}
 }
 
-func handleResponseTextDelta(evt responses.ResponseStreamEventUnion, send streamSender, outputIndex *int64) bool {
+func handleResponseTextDelta(evt *responses.ResponseStreamEventUnion, send streamSender, outputIndex *int64) bool {
 	if evt.Delta == "" {
 		return true
 	}
@@ -1157,7 +1157,7 @@ func convertMessages(messages []llm.Message, systemPrompt string) []openai.ChatC
 
 func convertChatTools(tools []llm.Tool) []openai.ChatCompletionToolUnionParam {
 	cTools := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
-	for _, tool := range tools {
+	for _, tool := range llm.CanonicalizeTools(tools) {
 		params := rawToolParameters(tool.Parameters)
 		strict := false
 		if tool.Strict != nil {

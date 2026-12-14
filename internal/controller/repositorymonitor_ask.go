@@ -65,6 +65,13 @@ type errRepositoryMonitorAskTarget struct{ reason string }
 
 func (e *errRepositoryMonitorAskTarget) Error() string { return e.reason }
 
+func repositoryMonitorAskPullRequestScopeReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest) string {
+	if !repositoryMonitorPullRequestAuthorAdmitted(spec, pr) {
+		return "pull request author is not selected"
+	}
+	return "pull request is not in the monitor's scope"
+}
+
 func (r *RepositoryMonitorReconciler) listAcceptedRepositoryMonitorAsksOldestFirst(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) ([]store.CommandEvent, error) {
 	var commands []store.CommandEvent
 	cursor := ""
@@ -463,7 +470,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskTarget(ctx context.Con
 		case pr.Draft && !monitor.Spec.Targets.PullRequests.IncludeDrafts:
 			return nil, &errRepositoryMonitorAskTarget{reason: "draft pull requests are not monitored"}
 		case !repositoryMonitorPullRequestIncluded(monitor.Spec, *pr):
-			return nil, &errRepositoryMonitorAskTarget{reason: "pull request is not in the monitor's scope"}
+			return nil, &errRepositoryMonitorAskTarget{reason: repositoryMonitorAskPullRequestScopeReason(monitor.Spec, *pr)}
 		case strings.TrimSpace(pr.HeadSHA) == "":
 			return nil, &errRepositoryMonitorAskTarget{reason: "pull request has no head commit"}
 		}
@@ -669,7 +676,7 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil {
 		return false, err
 	}
-	body := renderRepositoryMonitorAskReply(command, owner, repository, action.TargetSHA, answer, truncated)
+	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
 	mutation, err = r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{
 		ID: repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
 		TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: action.TargetSHA, Reason: repositoryMonitorAskReplyReason,
@@ -715,16 +722,21 @@ func repositoryMonitorAskAnswer(raw string) (string, bool) {
 	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
 }
 
-func renderRepositoryMonitorAskReply(command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
+func renderRepositoryMonitorAskReply(art repositoryMonitorCommentArt, command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {
 	fence := strings.Repeat("`", max(3, repositoryMonitorLongestBacktickRun(answer)+1))
 	var b strings.Builder
 	b.WriteString(repositoryMonitorAskReplyMarkerPrefix + command.ID + " -->\n")
-	b.WriteString("**Repository monitor answer**")
-	if commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository); commentURL != "" {
+	b.WriteString("**Orka's answer**")
+	commentURL := repositoryMonitorAskCommentURL(command.CommentURL, owner, repository)
+	button := art.button(repositoryMonitorButtonQuestion, commentURL)
+	if commentURL != "" && button == "" {
 		b.WriteString(" to " + commentURL)
 	}
 	if isRepositoryMonitorCommitSHA(targetSHA) {
 		b.WriteString(", read at commit `" + targetSHA + "`")
+	}
+	if button != "" {
+		b.WriteString(" " + button)
 	}
 	b.WriteString("\n\n" + fence + "text\n" + answer + "\n" + fence + "\n")
 	if truncated {

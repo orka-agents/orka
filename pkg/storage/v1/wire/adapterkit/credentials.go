@@ -31,6 +31,7 @@ type credentialStore struct {
 	certificate atomic.Pointer[tls.Certificate]
 	tokens      atomic.Pointer[[][]byte]
 	clientCAs   atomic.Pointer[x509.CertPool]
+	reviewer    *tokenReviewer
 
 	mu        sync.Mutex
 	loadedSum map[string][sha256.Size]byte
@@ -48,6 +49,17 @@ func loadCredentials(config *Config, metrics *metrics) (*credentialStore, error)
 		if len(*c.tokens.Load()) == 0 {
 			return nil, fmt.Errorf("load bearer tokens: %s holds no file named token*", config.BearerTokenDir)
 		}
+	}
+	if config.ServiceAccountTokens != nil {
+		reviewer, err := newTokenReviewer(*config.ServiceAccountTokens, inCluster, metrics, config.Logger)
+		if err != nil {
+			return nil, fmt.Errorf("configure ServiceAccount token review: %w", err)
+		}
+		c.reviewer = reviewer
+		if err := c.reloadKubernetesCAs(); err != nil {
+			return nil, fmt.Errorf("load the Kubernetes API server's CA bundle: %w", err)
+		}
+		metrics.enableTokenReview()
 	}
 	if config.ClientCAFile != "" {
 		if err := c.reloadClientCAs(); err != nil {
@@ -80,6 +92,9 @@ func (c *credentialStore) reload(ctx context.Context) {
 	check("certificate", c.reloadCertificate)
 	if c.config.BearerTokenDir != "" {
 		check("bearer-tokens", c.reloadTokens)
+	}
+	if c.reviewer != nil {
+		check("kubernetes-ca", c.reloadKubernetesCAs)
 	}
 	if c.config.ClientCAFile != "" {
 		check("client-ca", c.reloadClientCAs)
@@ -199,6 +214,25 @@ func (c *credentialStore) reloadClientCAs() error {
 	return nil
 }
 
+func (c *credentialStore) reloadKubernetesCAs() error {
+	bundle, err := os.ReadFile(c.reviewer.caFile)
+	if err != nil {
+		return c.failed("kubernetes-ca", err)
+	}
+	sum, changed := c.changed("kubernetes-ca", bundle)
+	if !changed {
+		return nil
+	}
+	pool, err := parseCABundle(bundle)
+	if err != nil {
+		return c.failed("kubernetes-ca", err)
+	}
+	c.reviewer.useRootCAs(pool)
+	c.loaded("kubernetes-ca", sum)
+	c.metrics.credentialReload("kubernetes-ca", true)
+	return nil
+}
+
 func parseCABundle(bundle []byte) (*x509.CertPool, error) {
 	pool := x509.NewCertPool()
 	parsed := 0
@@ -252,6 +286,28 @@ func (c *credentialStore) serverTLS() *tls.Config {
 }
 
 func (c *credentialStore) Authenticate(ctx context.Context, _ string, header metadata.MD) error {
+	if err := c.authenticateLocally(ctx, header); err != nil {
+		return err
+	}
+	if c.reviewer != nil {
+		if err := c.reviewer.authenticate(ctx, header); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *credentialStore) AuthenticateWithoutWaiting(ctx context.Context, _ string, header metadata.MD) (bool, error) {
+	if err := c.authenticateLocally(ctx, header); err != nil {
+		return true, err
+	}
+	if c.reviewer != nil {
+		return c.reviewer.authenticateWithoutWaiting(header)
+	}
+	return true, nil
+}
+
+func (c *credentialStore) authenticateLocally(ctx context.Context, header metadata.MD) error {
 	if c.config.BearerTokenDir != "" {
 		if err := c.authenticateBearer(header); err != nil {
 			return err

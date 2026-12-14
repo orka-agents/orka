@@ -542,3 +542,24 @@ func isPrefix(prefix, messages []Message) bool {
 	}
 	return true
 }
+
+func BenchmarkTruncateMessages(b *testing.B) {
+	const exchanges = 256
+	messages := make([]Message, 1, 1+2*exchanges)
+	messages[0] = Message{Role: "user", Content: "Review this project."}
+	for i := range exchanges {
+		call := ToolCall{Name: "read_file", Arguments: fmt.Appendf(nil, `{"path":"src/file%03d.go"}`, i)}
+		messages = append(messages, Message{Role: "assistant", ToolCalls: []ToolCall{call}}, Message{Role: "tool", Content: strings.Repeat("x", 2048)})
+	}
+	for _, budget := range []int{32768, 98304} {
+		b.Run(fmt.Sprintf("budget=%d", budget), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				got := TruncateMessages(messages, budget)
+				if len(got) >= len(messages) || got[1].Role != "system" || got[len(got)-1].Content != messages[len(messages)-1].Content {
+					b.Fatal("missing most recent result")
+				}
+			}
+		})
+	}
+}

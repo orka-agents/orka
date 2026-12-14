@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	stdruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -650,11 +651,6 @@ func TestRepositoryMonitorEvidenceWithholdsPEMBlocks(t *testing.T) {
 
 func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
 	const smallSize = 64 << 10
-	measure := func(input string) time.Duration {
-		start := time.Now()
-		_, _ = repositoryMonitorEvidenceSanitizedLines(input, len(input))
-		return time.Since(start)
-	}
 	for _, tc := range []struct {
 		name  string
 		block string
@@ -670,7 +666,10 @@ func TestRepositoryMonitorEvidenceSanitizerStaysFast(t *testing.T) {
 			large := strings.Repeat(tc.block, 4*repeats)
 			var smallMin, largeMin time.Duration
 			for pair := range 3 {
-				smallElapsed, largeElapsed := measure(small), measure(large)
+				stdruntime.GC()
+				smallElapsed := measureRepositoryMonitorEvidenceSanitizer(t, small)
+				stdruntime.GC()
+				largeElapsed := measureRepositoryMonitorEvidenceSanitizer(t, large)
 				if pair == 0 || smallElapsed < smallMin {
 					smallMin = smallElapsed
 				}

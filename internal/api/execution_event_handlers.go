@@ -61,11 +61,11 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 	}
 	listed, err := h.executionEventStore.ListExecutionEvents(c.Context(), filter)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
 	latestSeq, err := h.executionEventStore.GetLatestExecutionEventSeq(c.Context(), namespace, events.ExecutionEventStreamTypeTask, taskName)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
 	}
 
 	success = true
@@ -349,7 +349,7 @@ func (h *Handlers) ListSessionEvents(c fiber.Ctx) error {
 		Limit:       query.limit,
 	})
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list session execution events: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to list session execution events: %v", err))
 	}
 
 	success = true
@@ -585,7 +585,7 @@ func (h *Handlers) ensureSessionReadable(c fiber.Ctx, namespace, sessionName str
 		if errors.Is(err, store.ErrNotFound) {
 			return fiber.NewError(fiber.StatusNotFound, "session not found")
 		}
-		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get session type: %v", err))
+		return storageFailure(err, fmt.Sprintf("failed to get session type: %v", err))
 	}
 	if sessionType == store.SessionTypeGateway {
 		return fiber.NewError(fiber.StatusNotFound, "session not found")

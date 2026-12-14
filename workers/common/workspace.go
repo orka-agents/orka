@@ -68,7 +68,7 @@ func PrepareWorkspace(workDir string) error {
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: controllerHTTPTransport()}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to fetch prior task result: %w", err)
