@@ -52,7 +52,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPreflight(
 		return repositoryMonitorPreflightResult{
 			Allowed:      false,
 			FailureClass: repairFailureClassPreflightPermissionDenied,
-			Reason:       "repair_disabled",
+			Reason:       repositoryMonitorRepairDisabledReason,
 			Detail:       "repository monitor repair is disabled",
 			Retryable:    false,
 		}, 0, 0, nil
@@ -62,7 +62,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPreflight(
 		return repositoryMonitorPreflightResult{
 			Allowed:      false,
 			FailureClass: repairFailureClassPreflightPermissionDenied,
-			Reason:       "missing_repairer_agent",
+			Reason:       repositoryMonitorMissingRepairerAgentReason,
 			Detail:       "spec.agents.repairer is not configured",
 			Retryable:    false,
 		}, 0, 0, nil

@@ -370,7 +370,7 @@ func (r *RepositoryMonitorReconciler) holdRepositoryMonitorSettling(ctx context.
 		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventItemSkipped, summary, map[string]any{
 			eventReasonField: repositoryMonitorSkipReasonSettling,
 			repositoryMonitorSettleEventDeadlineField: state.deadline.UTC().Format(time.RFC3339),
-			"occurredAt": repositoryMonitorShortHash(previousID + "|" + summary + "|" + state.deadline.UTC().Format(time.RFC3339)),
+			repositoryMonitorEventOccurredAtField:     repositoryMonitorShortHash(previousID + "|" + summary + "|" + state.deadline.UTC().Format(time.RFC3339)),
 		}); err != nil {
 			return err
 		}

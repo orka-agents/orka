@@ -329,10 +329,10 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 				if !announced {
 					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failures), map[string]any{
-						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
-						"failedAttempts":    failureState.Failures,
-						"maxFailedAttempts": failureState.MaxAttempts,
-						"occurredAt":        failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
+						eventReasonField:                      repositoryMonitorSkipReasonReviewFailedRepeatedly,
+						"failedAttempts":                      failureState.Failures,
+						"maxFailedAttempts":                   failureState.MaxAttempts,
+						repositoryMonitorEventOccurredAtField: failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
 					}); err != nil {
 						return selected, createdTasks, skipped, err
 					}

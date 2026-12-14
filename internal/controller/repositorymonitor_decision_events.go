@@ -22,6 +22,9 @@ const (
 	repositoryMonitorRepairDeliveryFailedReason   = "repair_delivery_failed"
 	repositoryMonitorUpdateBranchBaseMissing      = "update_branch_base_missing"
 	repositoryMonitorRepairNotCompletedReason     = "repair_not_completed"
+	repositoryMonitorRepairDisabledReason         = "repair_disabled"
+	repositoryMonitorMissingRepairerAgentReason   = "missing_repairer_agent"
+	repositoryMonitorEventOccurredAtField         = "occurredAt"
 
 	repositoryMonitorEventMutationIDField   = "mutationID"
 	repositoryMonitorEventPermissionField   = "permission"
@@ -191,9 +194,9 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 		return repositoryMonitorAgentPolicy(actionKind)
 	}
 	switch reason {
-	case "repair_disabled":
+	case repositoryMonitorRepairDisabledReason:
 		return "spec.repair.enabled=false"
-	case "missing_repairer_agent":
+	case repositoryMonitorMissingRepairerAgentReason:
 		return "spec.agents.repairer"
 	case repositoryMonitorForkPRNotWritableReason:
 		if !spec.Repair.AllowForkPullRequests {
