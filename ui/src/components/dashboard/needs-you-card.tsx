@@ -50,7 +50,7 @@ export function NeedsYouCard({ limit = 5 }: { limit?: number }) {
                 .map((kind) => `${data?.counts[kind]} ${attentionKindLabels[kind].toLowerCase()}`)
                 .join(' · ')}</p>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] gap-4">
-              {items.map((item) => <AttentionItemCard key={item.id} item={item} />)}
+              {items.map((item) => <AttentionItemCard key={item.id} item={item} actions />)}
             </div>
           </>
         )}

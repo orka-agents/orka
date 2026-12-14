@@ -137,4 +137,67 @@ describe('NeedsYouCard', () => {
     expect(screen.getByText(/^Some approvals could not be checked/)).toHaveAttribute('role', 'status')
     expect(screen.queryByText(/execution event storage/)).not.toBeInTheDocument()
   })
+  describe('actions', () => {
+    const now = () => new Date().toISOString()
+    const mixed = () => attention({
+      total: 4, counts: { approval: 2, failed: 1, outcomeUnknown: 1 },
+      items: [
+        { id: 'a', kind: 'approval', rank: 1, since: now(), summary: 'Sign-off A', task: { namespace: 'default', name: 'parked', uid: 'u1', phase: 'Succeeded' }, approval: { id: 'ap', source: 'parked', canApprove: true, canDecline: true } },
+        { id: 'b', kind: 'approval', rank: 1, since: now(), summary: 'Sign-off B', task: { namespace: 'default', name: 'viewonly', uid: 'u2', phase: 'Succeeded' }, approval: { id: 'bp', source: 'parked', canApprove: true, canDecline: false } },
+        { id: 'f', kind: 'failed', rank: 3, since: now(), summary: 'Task failed', task: { namespace: 'default', name: 'broken', uid: 'u3', phase: 'Failed' } },
+        { id: 'o', kind: 'outcomeUnknown', rank: 2, since: now(), summary: 'Outcome unknown', task: { namespace: 'default', name: 'unsure', uid: 'u4', phase: 'Running' } },
+      ],
+    })
+
+    it('shows per-kind actions without nesting interactive elements', async () => {
+      server.use(http.get('/api/v1/attention', () => HttpResponse.json(mixed())))
+      renderWithClient()
+      expect(await screen.findByText('Sign-off A')).toBeInTheDocument()
+      const reviews = screen.getAllByRole('link', { name: 'Review and approve' })
+      expect(reviews).toHaveLength(2)
+      expect(reviews[0]).toHaveAttribute('href', '/tasks/parked')
+      expect(reviews[0]).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
+      expect(screen.getAllByRole('button', { name: 'Decline' })).toHaveLength(1)
+      expect(screen.getByRole('link', { name: 'Logs' })).toHaveAttribute('data-search', JSON.stringify({ tab: 'logs' }))
+      expect(screen.queryByText('Run again')).not.toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/tasks/unsure')
+      expect(screen.getByRole('link', { name: 'Sign-off A' })).toHaveAttribute('href', '/tasks/parked')
+      for (const a of document.querySelectorAll('a')) expect(a.querySelector('a, button')).toBeNull()
+    })
+
+    it('declines through the decision endpoint and shows the result', async () => {
+      let body: unknown
+      server.use(
+        http.get('/api/v1/attention', () => HttpResponse.json(mixed())),
+        http.post('/api/v1/tasks/parked/approvals/ap/decision', async ({ request }) => {
+          body = await request.json()
+          return HttpResponse.json({ id: 'ap', status: 'declined' })
+        }),
+      )
+      const { default: userEvent } = await import('@testing-library/user-event')
+      renderWithClient()
+      await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+      expect(await screen.findByText('Declined')).toBeInTheDocument()
+      expect(body).toMatchObject({ decision: 'decline' })
+    })
+
+    it('treats a 409 as already decided', async () => {
+      server.use(
+        http.get('/api/v1/attention', () => HttpResponse.json(mixed())),
+        http.post('/api/v1/tasks/parked/approvals/ap/decision', () => HttpResponse.json({ error: { code: 409, message: 'done' } }, { status: 409 })),
+      )
+      const { default: userEvent } = await import('@testing-library/user-event')
+      renderWithClient()
+      await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+      expect(await screen.findByText('Already decided')).toBeInTheDocument()
+    })
+
+    it('opens a monitor item from its Open button', async () => {
+      server.use(http.get('/api/v1/attention', () => HttpResponse.json(attention({
+        items: [{ id: 'm', kind: 'monitorBlocked', rank: 5, since: now(), summary: 'Blocked review', monitor: { name: 'repo', actionID: 'x' } }],
+      }))))
+      renderWithClient()
+      expect(await screen.findByRole('link', { name: 'Open' })).toHaveAttribute('href', '/monitors/repo')
+    })
+  })
 })
