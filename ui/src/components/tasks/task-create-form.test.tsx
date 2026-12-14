@@ -1384,4 +1384,9 @@ describe('TaskCreateForm', () => {
     fireEvent.click(await screen.findByRole('option', { name: /solo-agent/ }))
     expect(await screen.findByText('1 tool')).toBeInTheDocument()
   })
+
+  it('starts on the type given by initialType', () => {
+    render(<TaskCreateForm initialType="ai" />)
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent(/AI/i)
+  })
 })

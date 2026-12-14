@@ -12,6 +12,9 @@ interface ChatState {
   activeNamespace: string
   selections: Record<string, ChatSelection>
   turnEpoch: number
+  draft: string
+  setDraft: (draft: string) => void
+  takeDraft: () => string
   setProvider: (provider: string) => void
   setModel: (model: string) => void
   selectNamespace: (namespace: string) => void
@@ -81,7 +84,15 @@ export const useChatStore = create<ChatState>()(
   model: '',
   activeNamespace: '',
   turnEpoch: 0,
+  draft: '',
   selections: {},
+
+  setDraft: (draft) => set({ draft }),
+  takeDraft: () => {
+    const draft = useChatStore.getState().draft
+    if (draft) set({ draft: '' })
+    return draft
+  },
 
   setProvider: (provider) =>
     set((state) => ({
@@ -122,6 +133,7 @@ export const useChatStore = create<ChatState>()(
       provider: '',
       model: '',
       selections: {},
+      draft: '',
       turnEpoch: state.turnEpoch + 1,
     })),
 

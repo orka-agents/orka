@@ -1,7 +1,11 @@
+import { useState, type FormEvent } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ArrowRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatsCards } from './stats-cards'
 import { attentionKindLabels } from '@/lib/attention-lanes'
 import { useUIStore } from '@/stores/ui'
+import { useChatStore } from '@/stores/chat'
 import type { AttentionKind, AttentionResponse } from '@/schemas/attention'
 import type { Task } from '@/schemas/task'
 import type { LoadProblem } from '@/lib/load-problem'
@@ -23,6 +27,66 @@ function attentionHeadline(total: number): string {
   if (total === 1) return 'One thing needs you.'
   const word = total < numberWords.length ? `${numberWords[total][0].toUpperCase()}${numberWords[total].slice(1)}` : total.toLocaleString()
   return `${word} things need you.`
+}
+
+const shortcuts = [
+  { label: 'Ask a model', type: 'ai' },
+  { label: 'Run a coding agent', type: 'agent' },
+  { label: 'Run a command', type: 'container' },
+] as const
+
+function HandOff() {
+  const navigate = useNavigate()
+  const setDraft = useChatStore((s) => s.setDraft)
+  const [text, setText] = useState('')
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const trimmed = text.trim()
+    if (!trimmed) return
+    setDraft(trimmed)
+    setText('')
+    void navigate({ to: '/chat' })
+  }
+
+  return (
+    <div data-slot="home-hero-handoff" className="flex max-w-[720px] min-w-0 flex-col gap-3">
+      <form
+        onSubmit={submit}
+        className="flex min-w-0 items-center gap-2 rounded-lg bg-code-foreground p-1.5 pl-3.5 text-code focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
+      >
+        <label htmlFor="home-hand-off" className="sr-only">Describe what you want done</label>
+        <input
+          id="home-hand-off"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Describe what you want done, and Orka picks the agent"
+          autoComplete="off"
+          className="h-10 min-w-0 flex-1 truncate bg-transparent text-base text-code outline-none placeholder:text-muted-foreground"
+        />
+        <button
+          type="submit"
+          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md bg-code px-4 text-sm font-semibold text-code-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          Hand it off
+          <ArrowRight className="size-4" aria-hidden="true" />
+        </button>
+      </form>
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="label-mono text-muted-foreground">Or start with</span>
+        {shortcuts.map((shortcut) => (
+          <Link
+            key={shortcut.type}
+            to="/tasks/new"
+            search={{ type: shortcut.type }}
+            className="inline-flex h-7 items-center rounded-full border border-border bg-code/55 px-3 font-medium text-code-foreground outline-none hover:bg-code focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            {shortcut.label}
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 interface HomeHeroProps {
@@ -73,6 +137,7 @@ export function HomeHero({ attention, attentionLoading, tasks, tasksTruncated, t
         )}
         {counts && <p className="max-w-[46ch] text-base text-muted-foreground">{counts}</p>}
       </div>
+      <HandOff />
       <StatsCards
         tasks={tasks}
         tasksTruncated={tasksTruncated}

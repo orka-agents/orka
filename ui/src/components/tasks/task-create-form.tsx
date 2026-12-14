@@ -72,7 +72,7 @@ function FormGroup({ label, children }: { label: string; children: React.ReactNo
   )
 }
 
-export function TaskCreateForm() {
+export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' | 'container' } = {}) {
   const navigate = useNavigate()
   const createTask = useCreateTask()
   const agentsQuery = useAgentListAll()
@@ -80,7 +80,7 @@ export function TaskCreateForm() {
   const namespace = useUIStore((s) => s.namespace)
 
   const [name, setName] = useState('')
-  const [type, setType] = useState<string>('container')
+  const [type, setType] = useState<string>(initialType ?? 'container')
   const [image, setImage] = useState('')
   const [command, setCommand] = useState('')
   const [provider, setProvider] = useState('')

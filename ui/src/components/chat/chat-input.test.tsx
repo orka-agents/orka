@@ -6,7 +6,7 @@ vi.mock('zustand/middleware', async () => {
 })
 
 import { act } from 'react'
-import { render, screen, fireEvent } from '@/test/test-utils'
+import { render, screen, fireEvent, waitFor } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { ChatInput } from './chat-input'
 import { useChatStore } from '@/stores/chat'
@@ -142,5 +142,16 @@ describe('ChatInput', () => {
     Object.defineProperty(textarea, 'scrollHeight', { value: 500, configurable: true })
     fireEvent.change(textarea, { target: { value: 'lots of text' } })
     expect(textarea.style.height).toBe('200px')
+  })
+
+  it('reads a draft once into the focused composer without sending', async () => {
+    const onSend = vi.fn()
+    act(() => useChatStore.getState().setDraft('from home'))
+    render(<ChatInput onSend={onSend} />)
+    const box = screen.getByPlaceholderText('Message the meta agent...') as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe('from home'))
+    expect(box).toHaveFocus()
+    expect(useChatStore.getState().draft).toBe('')
+    expect(onSend).not.toHaveBeenCalled()
   })
 })

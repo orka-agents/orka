@@ -20,6 +20,23 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
   const requestStop = useChatStore((s) => s.requestStop)
 
   useEffect(() => {
+    const consume = () => {
+      const taken = useChatStore.getState().takeDraft()
+      if (!taken) return
+      setInput(taken)
+      const el = textareaRef.current
+      if (el) {
+        el.focus()
+        el.setSelectionRange(taken.length, taken.length)
+      }
+    }
+    queueMicrotask(consume)
+    return useChatStore.subscribe((state, prev) => {
+      if (state.draft && state.draft !== prev.draft) consume()
+    })
+  }, [textareaRef])
+
+  useEffect(() => {
     const el = textareaRef.current
     if (el) {
       el.style.height = 'auto'
