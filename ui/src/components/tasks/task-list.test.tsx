@@ -29,6 +29,10 @@ import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { TaskList } from './task-list'
 
+function dataRows() {
+  return screen.getAllByRole('row').filter((row) => row.querySelector('td'))
+}
+
 describe('TaskList', () => {
   beforeEach(() => {
     useUIStore.setState({ sidebarCollapsed: false, theme: 'light', namespace: 'default' })
@@ -285,8 +289,9 @@ describe('TaskList paging and access', () => {
     )
     render(<TaskList />)
     await screen.findByText('zeta-task')
-    const names = screen.getAllByRole('row').slice(1).map((row) => row.querySelector('a')?.textContent)
-    expect(names).toEqual(['zeta-task', 'alpha-task'])
+    const names = dataRows().map((row) => row.querySelector('a')?.textContent)
+    expect(names).toEqual(expect.arrayContaining(['zeta-task', 'alpha-task']))
+    expect(names).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/More tasks exist/)).not.toBeInTheDocument()
   })
@@ -307,7 +312,9 @@ describe('TaskList paging and access', () => {
     const user = userEvent.setup()
     render(<TaskList />)
     await screen.findByText('task-29')
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 25)
+    expect(dataRows()).toHaveLength(10)
+    await user.click(screen.getByRole('button', { name: 'Show 15 older tasks' }))
+    expect(dataRows()).toHaveLength(25)
     expect(screen.queryByText('task-00')).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('Filter tasks'), 'task-00')
     expect(screen.getByText('task-00')).toBeInTheDocument()
@@ -315,7 +322,7 @@ describe('TaskList paging and access', () => {
     await user.clear(screen.getByLabelText('Filter tasks'))
 
     await user.click(screen.getByRole('button', { name: 'Show more (5 remaining)' }))
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 30)
+    expect(dataRows()).toHaveLength(30)
     expect(screen.getByText('task-00')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
   })
@@ -376,12 +383,12 @@ describe('TaskList paging and access', () => {
     )
     render(<TaskList />)
     await screen.findByText('zzz-newest')
-    const names = screen.getAllByRole('row').slice(1).map((row) => row.querySelector('a')?.textContent)
-    expect(names).toEqual(['zzz-newest', 'mmm-middle', 'aaa-oldest'])
+    const names = dataRows().map((row) => row.querySelector('a')?.textContent)
+    expect(names).toEqual(['mmm-middle', 'zzz-newest', 'aaa-oldest'])
     expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Phase' })).not.toHaveClass('hidden')
+    expect(screen.getAllByRole('columnheader', { name: 'Type' })[0]).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader', { name: 'Actions' })[0]).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader', { name: 'Phase' })[0]).not.toHaveClass('hidden')
   })
 
   it('filtering by "ai" does not match Container tasks', async () => {
@@ -413,5 +420,68 @@ describe('TaskList paging and access', () => {
     render(<TaskList />)
     await waitFor(() => expect(screen.getByText('Not authorized to view tasks')).toBeInTheDocument())
     expect(screen.queryByText(/No tasks found/)).not.toBeInTheDocument()
+  })
+
+  describe('status filter and groups', () => {
+    const items = [
+      { metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Container exited with code 1' } },
+      { metadata: { name: 'busy', namespace: 'default', uid: '2', creationTimestamp: '2026-03-02T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Running', message: 'working hard' } },
+      { metadata: { name: 'done', namespace: 'default', uid: '3', creationTimestamp: '2026-03-03T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Succeeded', message: 'all good' } },
+    ]
+
+    it('splits All into sections with counts and shows the reason only under Needs you', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('broke')
+      expect(screen.getByRole('heading', { name: 'Needs you' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'In progress' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Finished' })).toBeInTheDocument()
+      expect(screen.getAllByRole('table')).toHaveLength(3)
+      expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
+      expect(screen.queryByText('working hard')).not.toBeInTheDocument()
+      expect(screen.queryByText('all good')).not.toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'Needs you 1' })).toBeInTheDocument()
+    })
+
+    it('shows one table without a header for a chosen option and combines with the text filter', async () => {
+      const user = userEvent.setup()
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('radio', { name: 'In progress 1' }))
+      expect(screen.getAllByRole('table')).toHaveLength(1)
+      expect(screen.queryByRole('heading', { name: 'In progress' })).not.toBeInTheDocument()
+      expect(dataRows().map((row) => row.querySelector('a')?.textContent)).toEqual(['busy'])
+      await user.type(screen.getByLabelText('Filter tasks'), 'zzz')
+      expect(screen.getByText('No loaded tasks match "zzz".')).toBeInTheDocument()
+    })
+
+    it('says so when a chosen group is empty', async () => {
+      const user = userEvent.setup()
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [items[2]], metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('done')
+      expect(screen.queryByRole('heading', { name: 'Needs you' })).not.toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Needs you 0' }))
+      expect(screen.getByText('No loaded tasks are in "Needs you".')).toBeInTheDocument()
+    })
+
+    it('caps Finished at the newest ten until older tasks are revealed', async () => {
+      const user = userEvent.setup()
+      const many = Array.from({ length: 12 }, (_, i) => ({
+        metadata: { name: `old-${String(i).padStart(2, '0')}`, namespace: 'default', uid: `u${i}`, creationTimestamp: new Date(Date.parse('2026-01-01T00:00:00Z') + i * 60_000).toISOString() },
+        spec: { type: 'container' },
+        status: { phase: 'Succeeded' },
+      }))
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: many, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('old-11')
+      expect(dataRows()).toHaveLength(10)
+      expect(screen.queryByText('old-00')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Show 2 older tasks' }))
+      expect(dataRows()).toHaveLength(12)
+      expect(screen.getByText('old-00')).toBeInTheDocument()
+    })
   })
 })
