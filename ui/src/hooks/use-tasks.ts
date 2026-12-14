@@ -28,6 +28,23 @@ export function useTaskListAll(pageLimit = '100', refetchInterval: number | fals
   return { ...query, error, isLoading: query.isLoading && !error }
 }
 
+export function useTaskListFirstPage(pageLimit = '100', refetchInterval: number | false = 60000) {
+  const namespace = useUIStore((s) => s.namespace)
+  const token = useAuthStore((s) => s.token)
+  const query = useQuery({
+    queryKey: ['tasks', 'first-page', namespace, pageLimit],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      const page = await fetchTaskListPage(namespace, pageLimit)
+      return { items: page.items, truncated: Boolean(page.metadata?.continue) }
+    },
+    retry: retryUnlessForbidden,
+    refetchInterval: pollUnlessForbidden(refetchInterval),
+  })
+  const error = useStickyQueryError(query)
+  return { ...query, error, isLoading: query.isLoading && !error }
+}
+
 export function useTask(id: string, refetchInterval: number | false = 5000) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({

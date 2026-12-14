@@ -53,4 +53,24 @@ describe('useNavCounts', () => {
     await waitFor(() => expect(result.current.tools).toEqual({ count: 1, truncated: true }))
     expect(result.current.agents).toBeNull()
   })
+
+  it('reads only the first page of tasks and flags a truncated count', async () => {
+    const requests: string[] = []
+    server.use(http.get('/api/v1/tasks', ({ request }) => {
+      requests.push(new URL(request.url).search)
+      return HttpResponse.json({
+        items: [
+          { metadata: { name: 'a', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Running' } },
+          { metadata: { name: 'b', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Succeeded' } },
+        ],
+        metadata: { continue: 'page-2' },
+      })
+    }))
+    const { result } = renderHook(() => useNavCounts(), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.tasks).toEqual({ count: 2, truncated: true }))
+    expect(result.current.liveTasks).toBe(1)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toContain('limit=100')
+    expect(requests[0]).not.toContain('continue')
+  })
 })

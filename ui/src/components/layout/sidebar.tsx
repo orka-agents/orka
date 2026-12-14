@@ -56,10 +56,16 @@ function plainBadge(count: NavCount | null, noun: string): NavBadge | null {
   return { text, description: `${text} ${noun}`, tone: 'plain' }
 }
 
+function liveBadge(counts: NavCounts): NavBadge | null {
+  if (!counts.liveTasks) return null
+  const text = `${counts.liveTasks}${counts.tasks?.truncated ? '+' : ''}`
+  return { text: `${text} live`, description: `${text} running`, tone: 'live' }
+}
+
 function navBadge(to: string, counts: NavCounts): NavBadge | null {
   switch (to) {
     case '/tasks':
-      return counts.liveTasks ? { text: `${counts.liveTasks} live`, description: `${counts.liveTasks} running`, tone: 'live' } : null
+      return liveBadge(counts)
     case '/approvals':
       return counts.approvals && counts.approvals.count > 0
         ? { text: String(counts.approvals.count), description: `${counts.approvals.count} pending`, tone: 'attention' }

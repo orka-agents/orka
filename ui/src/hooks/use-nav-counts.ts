@@ -2,7 +2,7 @@ import { isLiveTask } from '@/lib/runtime-activity'
 import { useAgentList } from './use-agents'
 import { usePendingApprovals } from './use-attention'
 import { useSessionListPages } from './use-sessions'
-import { useTaskListAll } from './use-tasks'
+import { useTaskListFirstPage } from './use-tasks'
 import { useToolList } from './use-tools'
 
 export interface NavCount {
@@ -30,7 +30,7 @@ function plainCount({ data, isError }: PlainList): NavCount | null {
 }
 
 export function useNavCounts(): NavCounts {
-  const tasks = useTaskListAll('100', 10000)
+  const tasks = useTaskListFirstPage('100', 60000)
   const approvals = usePendingApprovals()
   const agents = useAgentList()
   const tools = useToolList()
