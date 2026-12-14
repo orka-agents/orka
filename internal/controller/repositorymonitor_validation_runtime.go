@@ -162,6 +162,12 @@ func (r *TaskReconciler) repositoryMonitorValidationTask(ctx context.Context, ta
 	if string(parent.UID) != binding.ReviewTaskUID || !binding.MatchesReview(parent, monitor, binding.Image, binding.HeadSHA) {
 		return true, repositoryMonitorValidationConfinementErrorf("immutable validation provenance does not match its review Task")
 	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.RepositoryValidationBindings, parent, monitor); err != nil {
+		if tools.IsRepositoryValidationCommandBindingInvalid(err) {
+			return true, repositoryMonitorValidationConfinementErrorf("review Task no longer matches its durable binding")
+		}
+		return true, fmt.Errorf("verify review Task binding: %w", err)
+	}
 	if err := validateRepositoryMonitorValidationTask(monitor, parent, task, binding.Image); err != nil {
 		return true, repositoryMonitorValidationConfinementErrorf("validation Task no longer matches immutable provenance: %v", err)
 	}
@@ -571,13 +577,13 @@ func (r *TaskReconciler) repositoryMonitorValidationPod(ctx context.Context, tas
 	return matched, nil
 }
 
-func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (bool, error) {
+func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (*taskWorkloadTermination, error) {
 	pod, err := r.repositoryMonitorValidationPod(ctx, task, job)
 	if err != nil || pod == nil {
-		return false, err
+		return nil, err
 	}
 	if repositoryMonitorValidationPodDisrupted(pod) {
-		return false, nil
+		return nil, nil
 	}
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
@@ -589,11 +595,11 @@ func (r *TaskReconciler) repositoryMonitorValidationCommandFailed(ctx context.Co
 			terminated = status.LastTerminationState.Terminated
 		}
 		if terminated == nil || terminated.ExitCode == 0 || !repositoryMonitorValidationTerminationExecuted(terminated) {
-			return false, nil
+			return nil, nil
 		}
-		return true, nil
+		return newTaskWorkloadTermination(terminated), nil
 	}
-	return false, nil
+	return nil, nil
 }
 
 func repositoryMonitorValidationPodDisrupted(pod *corev1.Pod) bool {

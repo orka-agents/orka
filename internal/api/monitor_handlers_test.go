@@ -330,6 +330,51 @@ func TestRepositoryMonitorHandlersRejectMutableValidationImage(t *testing.T) {
 	require.Equal(t, http.StatusCreated, resp.StatusCode, readRespBody(t, resp))
 }
 
+func TestCreateMonitorRejectsInvalidValidationSettings(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		validation string
+		want       string
+	}{
+		{
+			name:       "memory request above its limit",
+			validation: `{"image":"` + monitorTestValidationImage + `","resources":{"requests":{"memory":"4Gi"},"limits":{"memory":"2Gi"}}}`,
+			want:       "spec.validation.resources.requests.memory",
+		},
+		{
+			name:       "timeout above the maximum",
+			validation: `{"image":"` + monitorTestValidationImage + `","timeout":"2h"}`,
+			want:       "spec.validation.timeout",
+		},
+		{
+			name:       "cpu limit above the maximum",
+			validation: `{"image":"` + monitorTestValidationImage + `","resources":{"limits":{"cpu":"33"}}}`,
+			want:       "spec.validation.resources.limits.cpu",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+			body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"validation":%s,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL, tt.validation)
+			req := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			require.Contains(t, readRespBody(t, resp), tt.want)
+		})
+	}
+
+	app, _ := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+	valid := `{"image":"` + monitorTestValidationImage + `","resources":{"limits":{"cpu":"4","memory":"8Gi"}},"timeout":"60m"}`
+	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"validation":%s,"agents":{"reviewer":{"name":"reviewer"}}}}`, monitorTestRepoURL, valid)
+	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, readRespBody(t, resp))
+}
+
 func TestRepositoryMonitorHandlersRejectLegacyValidationCommands(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -1315,6 +1360,39 @@ func TestCreateRepositoryMonitorCommandEventRejectsIssueOutsideLabelScope(t *tes
 	require.NoError(t, err)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	require.Contains(t, readRespBody(t, resp), "outside issue label scope")
+}
+
+func TestCreateRepositoryMonitorCommandEventResumesAnUninventoriedStoppedIssue(t *testing.T) {
+	t.Parallel()
+	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true,"includeLabels":["orka"]}},"agents":{}}}`, monitorTestRepoURL)
+	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp, err := app.Test(createReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	require.NoError(t, handlers.repositoryMonitorStore.UpsertMonitorItem(t.Context(), &store.MonitorItem{
+		MonitorNamespace: "demo",
+		MonitorName:      "repo-monitor",
+		Kind:             repositoryMonitorTargetKindIssue,
+		ItemKey:          "12",
+		Number:           12,
+		WorkflowPhase:    "blocked",
+		SkipReason:       "stopped_by_command",
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"implement"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, readRespBody(t, resp), "command target must be open")
+
+	req = httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":12,"intent":"resume"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = app.Test(req)
+	require.NoError(t, err)
+	require.Less(t, resp.StatusCode, http.StatusBadRequest, readRespBody(t, resp))
 }
 
 func TestCreateRepositoryMonitorCommandEventRejectsClosedTarget(t *testing.T) {

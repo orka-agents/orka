@@ -43,6 +43,7 @@ type ProviderCapabilities struct {
 	SupportsImages                bool     `json:"supportsImages,omitempty"`
 	SupportsAudio                 bool     `json:"supportsAudio,omitempty"`
 	SupportsEmbeddedResources     bool     `json:"supportsEmbeddedResources,omitempty"`
+	SupportsToolOutputTokenLimit  bool     `json:"supportsToolOutputTokenLimit,omitempty"`
 }
 
 func (c ProviderCapabilities) Validate() error {

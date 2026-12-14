@@ -52,7 +52,7 @@ GitHub webhooks use HMAC verification instead of bearer-token authentication.
 |----------|--------|-------------|
 | `/webhooks/github` | POST | Accept GitHub `issues` / `pull_request` label triggers and pull request events for exact-head repository monitor runs |
 
-The controller requires `ORKA_GITHUB_WEBHOOK_SECRET` and verifies the `X-Hub-Signature-256` header. The `orka:implement` issue label queues the managed repository workflow; configured pause-label changes queue fresh reconciliation. Pull request events can also queue exact-head `RepositoryMonitor` runs when a matching monitor has `spec.review.exactEventEnabled: true`. See [Issue-to-PR automation](../guides/issue-to-pr-automation.md#start-from-a-github-label) for configuration and webhook behavior.
+The controller verifies the `X-Hub-Signature-256` header using the key from `ORKA_GITHUB_WEBHOOK_SECRET_FILE` when configured, or `ORKA_GITHUB_WEBHOOK_SECRET` otherwise. The endpoint returns `503` when it has no valid signing key and `401` when a signature does not match. The `orka:implement` issue label queues the managed repository workflow; configured pause-label changes queue fresh reconciliation. Pull request events can also queue exact-head `RepositoryMonitor` runs when a matching monitor has `spec.review.exactEventEnabled: true`. See [Issue-to-PR automation](../guides/issue-to-pr-automation.md#start-from-a-github-label) for configuration and webhook behavior.
 
 ## Tasks
 

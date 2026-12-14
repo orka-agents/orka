@@ -82,7 +82,9 @@ func connectorTestToolWithSchema(name string, class corev1alpha1.AgentRuntimeBro
 	if parameters != "" {
 		spec.Parameters = &apiextensionsv1.JSON{Raw: []byte(parameters)}
 	}
-	return &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec}
+	return &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec, Status: corev1alpha1.ToolStatus{
+		Conditions: []metav1.Condition{{Type: corev1alpha1.ToolConditionAvailable, Status: metav1.ConditionTrue, Reason: "EndpointReachable"}},
+	}}
 }
 
 type connectorToolAppOptions struct {
@@ -1013,6 +1015,31 @@ func TestExecuteConnectorToolRechecksTheToolAtTheSendBoundary(t *testing.T) {
 	}
 }
 
+type toolInvalidatingResolver struct{ client client.Client }
+
+func (r *toolInvalidatingResolver) Resolve(ctx context.Context, req outboundaccess.ResolveRequest) (outboundaccess.Resolution, error) {
+	tool := &corev1alpha1.Tool{}
+	if err := r.client.Get(ctx, client.ObjectKey{Namespace: "default", Name: req.Tool.Name}, tool); err == nil {
+		tool.Status.Conditions[0].Status = metav1.ConditionFalse
+		tool.Status.Conditions[0].Reason = corev1alpha1.ToolReasonInvalidConfiguration
+		if r.client.Status().Update(ctx, tool) != nil {
+			_ = r.client.Update(ctx, tool)
+		}
+	}
+	return outboundaccess.Resolution{Adapter: outboundaccess.AdapterConnection, CredentialHeader: "Authorization", CredentialValue: "Bearer gho_person"}, nil
+}
+
+func TestExecuteConnectorToolRechecksToolValidationAtTheSendBoundary(t *testing.T) {
+	resolver := &toolInvalidatingResolver{}
+	h := newConnectorToolHarness(t, resolver, true, connectorToolAppOptions{mode: "readWrite", approvalRequired: []string{"gh_write"}})
+	resolver.client = h.client
+	seedApproval(t, h.events, "ap-1", `{"q":"x"}`, true)
+	status, body := postConnectorTool(t, h.app, "gh_write", `{"arguments":{"q":"x"},"approvalId":"ap-1"}`)
+	if status != http.StatusConflict || !strings.Contains(body, "has not passed validation") {
+		t.Fatalf("status = %d %s, want a refusal before any provider request", status, body)
+	}
+}
+
 type policyWithdrawingResolver struct{ client client.Client }
 
 func (r *policyWithdrawingResolver) Resolve(ctx context.Context, req outboundaccess.ResolveRequest) (outboundaccess.Resolution, error) {
@@ -1122,5 +1149,36 @@ func TestExecuteConnectorToolReportsAnUnreplayableReceipt(t *testing.T) {
 	})
 	if err != nil || len(claims) != 1 {
 		t.Fatalf("claim/release events = %d err = %v, want the claim kept spent", len(claims), err)
+	}
+}
+
+func TestLoadConnectorBackedToolRefusesToolWithoutCurrentValidation(t *testing.T) {
+	policy := &corev1alpha1.OutboundAccessPolicy{ObjectMeta: metav1.ObjectMeta{Name: "github-conn", Namespace: "default"}, Spec: connectorTestPolicySpec()}
+	tool := connectorTestTool("gh_search", corev1alpha1.AgentRuntimeBrokeredToolClassRead, "github-conn")
+	tool.Generation = 2
+	tool.Status.Conditions[0].ObservedGeneration = 2
+	tool.Status.Conditions[0].Status = metav1.ConditionFalse
+	tool.Status.Conditions[0].Reason = corev1alpha1.ToolReasonInvalidConfiguration
+	reader := fake.NewClientBuilder().WithScheme(internalCallerAuthScheme(t)).WithObjects(policy, tool).Build()
+
+	_, _, err := loadConnectorBackedTool(context.Background(), reader, "default", "gh_search")
+	var fiberErr *fiber.Error
+	if !errors.As(err, &fiberErr) || fiberErr.Code != fiber.StatusConflict {
+		t.Fatalf("loadConnectorBackedTool() error = %v, want 409", err)
+	}
+}
+
+func TestConnectorToolStillReadyRefusesADifferentGeneration(t *testing.T) {
+	checked := connectorTestTool("gh_search", corev1alpha1.AgentRuntimeBrokeredToolClassRead, "github-conn")
+	checked.Generation = 1
+	live := checked.DeepCopy()
+	live.Generation = 2
+	live.Status.Conditions[0].ObservedGeneration = 2
+	reader := fake.NewClientBuilder().WithScheme(internalCallerAuthScheme(t)).WithObjects(live).Build()
+
+	err := connectorToolStillReady(context.Background(), reader, checked)
+	var fiberErr *fiber.Error
+	if !errors.As(err, &fiberErr) || fiberErr.Code != fiber.StatusConflict {
+		t.Fatalf("connectorToolStillReady() error = %v, want 409 for a changed Tool", err)
 	}
 }

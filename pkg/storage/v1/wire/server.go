@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -21,10 +22,16 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/tap"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type Authenticator interface {
 	Authenticate(ctx context.Context, fullMethod string, header metadata.MD) error
+}
+
+type TapAuthenticator interface {
+	Authenticator
+	AuthenticateWithoutWaiting(ctx context.Context, fullMethod string, header metadata.MD) (decided bool, err error)
 }
 
 type Limits struct {
@@ -46,14 +53,15 @@ type CallObserver interface {
 }
 
 type ServerConfig struct {
-	State         storagev1.StateProvider
-	Artifacts     storagev1.ArtifactProvider
-	Info          ServerInfo
-	Authenticator Authenticator
-	Logger        *slog.Logger
-	Limits        Limits
-	MaxBlobBytes  int64
-	Observer      CallObserver
+	State             storagev1.StateProvider
+	Artifacts         storagev1.ArtifactProvider
+	Info              ServerInfo
+	Authenticator     Authenticator
+	Logger            *slog.Logger
+	Limits            Limits
+	MaxBlobBytes      int64
+	Observer          CallObserver
+	DescriptionMaxAge time.Duration
 }
 
 type Server struct {
@@ -67,21 +75,30 @@ type Server struct {
 	maxDuration   map[storagev1.CallClass]time.Duration
 	admission     map[storagev1.CallClass]chan struct{}
 	maxBlobBytes  int64
+	sameProvider  bool
+	maxAge        time.Duration
 
 	datasetID     atomic.Pointer[string]
+	described     atomic.Pointer[description]
 	artifactLimit atomic.Int64
 	describeSeq   atomic.Uint64
 	publishMu     sync.Mutex
 	published     uint64
+	failed        uint64
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
 	if config.State == nil && config.Artifacts == nil {
 		return nil, errors.New("storage server requires a state or artifacts provider")
 	}
+	families, err := implementedFamilies(config.State, config.Artifacts)
+	if err != nil {
+		return nil, err
+	}
 	info := config.Info
 	info.ProtocolRevision = ProtocolRevision
 	info.LibraryVersion = libraryVersion()
+	info.Families = families
 	logger := config.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -102,6 +119,7 @@ func NewServer(config ServerConfig) (*Server, error) {
 		state: config.State, artifacts: config.Artifacts, info: info, authenticator: config.Authenticator,
 		logger: logger, observer: config.Observer, maxDuration: map[storagev1.CallClass]time.Duration{},
 		admission: map[storagev1.CallClass]chan struct{}{}, maxBlobBytes: maxBlob,
+		sameProvider: sameProvider(config.State, config.Artifacts), maxAge: config.DescriptionMaxAge,
 	}
 	s.dataset = datasetProvider{server: s}
 	for class, limit := range config.Limits.MaxConcurrent {
@@ -151,8 +169,38 @@ func (s *Server) DatasetID() string {
 	return ""
 }
 
+func sameProvider(state storagev1.StateProvider, artifacts storagev1.ArtifactProvider) bool {
+	if state == nil || artifacts == nil {
+		return false
+	}
+	kind := reflect.TypeOf(state)
+	return kind.Kind() == reflect.Pointer && kind == reflect.TypeOf(artifacts) && any(state) == any(artifacts)
+}
+
+type description struct {
+	dataset string
+	at      time.Time
+}
+
+func (s *Server) freshDescriptionOf(dataset string) bool {
+	described := s.described.Load()
+	return s.maxAge > 0 && described != nil && described.dataset == dataset && time.Since(described.at) < s.maxAge
+}
+
 func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
+	info, _, err := s.describeNumbered(ctx)
+	return info, err
+}
+
+func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, uint64, error) {
 	seq := s.describeSeq.Add(1)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.expire(seq)
+			panic(recovered)
+		}
+	}()
+	started := time.Now()
 	var info storagev1.ProviderInfo
 	var err error
 	if s.state != nil {
@@ -161,21 +209,23 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 		info, err = s.artifacts.Describe(ctx)
 	}
 	if err != nil {
-		return storagev1.ProviderInfo{}, err
+		s.expireUnlessEnded(ctx, seq, err)
+		return storagev1.ProviderInfo{}, seq, err
 	}
 	if info.DatasetID == "" {
-		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID")
-		return storagev1.ProviderInfo{}, errors.New("the storage provider reports no dataset ID")
+		s.publish(ctx, seq, "", 0, "the storage provider reports no dataset ID", started)
+		return storagev1.ProviderInfo{}, seq, errors.New("the storage provider reports no dataset ID")
 	}
 	reported := info.Contracts
-	if s.state != nil && s.artifacts != nil {
+	if s.state != nil && s.artifacts != nil && !s.sameProvider {
 		artifacts, err := s.artifacts.Describe(ctx)
 		if err != nil {
-			return storagev1.ProviderInfo{}, err
+			s.expire(seq)
+			return storagev1.ProviderInfo{}, seq, err
 		}
 		if artifacts.DatasetID != info.DatasetID {
-			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets")
-			return storagev1.ProviderInfo{}, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
+			s.publish(ctx, seq, "", 0, "the state and artifacts providers serve different datasets", started)
+			return storagev1.ProviderInfo{}, seq, fmt.Errorf("the state provider serves dataset %q and the artifacts provider %q",
 				info.DatasetID, artifacts.DatasetID)
 		}
 		info.Limits.MaxArtifactBytes = artifacts.Limits.MaxArtifactBytes
@@ -198,17 +248,44 @@ func (s *Server) describe(ctx context.Context) (storagev1.ProviderInfo, error) {
 	} else {
 		info.Limits.MaxArtifactBytes = min(max(info.Limits.MaxArtifactBytes, storagev1.MaxArtifactBytes), s.maxBlobBytes)
 	}
-	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "")
-	return info, nil
+	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started)
+	return info, seq, nil
 }
 
-func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string) {
+func (s *Server) expire(seq uint64) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
+	s.failed = max(s.failed, seq)
 	if seq < s.published {
 		return
 	}
 	s.published = seq
+	s.described.Store(nil)
+}
+
+func (s *Server) expireUnlessEnded(ctx context.Context, seq uint64, err error) {
+	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+		s.expire(seq)
+	}
+}
+
+func (s *Server) failedSince(seq uint64) bool {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	return s.failed > seq
+}
+
+func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time) {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	if dataset == "" {
+		s.failed = max(s.failed, seq)
+	}
+	if seq < s.published {
+		return
+	}
+	s.published = seq
+	s.described.Store(nil)
 	if dataset == "" {
 		if previous := s.datasetID.Swap(nil); previous != nil {
 			s.logger.ErrorContext(ctx, "storage server no longer has a serving dataset", "previous", *previous, "reason", reason)
@@ -221,6 +298,7 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	if previous := s.datasetID.Swap(&dataset); previous != nil && *previous != dataset {
 		s.logger.WarnContext(ctx, "storage provider now serves another dataset", "previous", *previous, "dataset", dataset)
 	}
+	s.described.Store(&description{dataset: dataset, at: started})
 }
 
 type datasetProvider struct {
@@ -309,24 +387,60 @@ func (s *Server) tap(ctx context.Context, info *tap.Info) (context.Context, erro
 	if s.authenticator == nil {
 		return ctx, nil
 	}
+	if local, ok := s.authenticator.(TapAuthenticator); ok {
+		decided, err := local.AuthenticateWithoutWaiting(ctx, info.FullMethodName, info.Header)
+		if err != nil {
+			return ctx, s.refuseAuthentication(ctx, info.FullMethodName, err)
+		}
+		if !decided {
+			return context.WithValue(ctx, tapDeferred{}, s), nil
+		}
+		return context.WithValue(ctx, tapAuthenticated{}, s), nil
+	}
 	if err := s.authenticator.Authenticate(ctx, info.FullMethodName, info.Header); err != nil {
-		call := CallInfo{Method: unknownName, Code: codes.Unauthenticated, Reason: ReasonUnauthenticated}
-		if m := methodByFullName(info.FullMethodName); m != nil {
-			call.Method, call.Kind, call.Class = m.name, m.kind, m.class
-		}
-		s.logger.DebugContext(ctx, "storage authentication failed", "method", call.Method)
-		if s.observer != nil {
-			s.observer.ObserveCall(call)
-		}
-		return ctx, unauthenticatedStatus()
+		return ctx, s.refuseAuthentication(ctx, info.FullMethodName, err)
 	}
 	return context.WithValue(ctx, tapAuthenticated{}, s), nil
 }
 
-type tapAuthenticated struct{}
+func (s *Server) authenticateCall(ctx context.Context, fullMethod string) error {
+	if s.authenticator == nil || s.markedByTap(ctx, tapAuthenticated{}) {
+		return nil
+	}
+	if !s.markedByTap(ctx, tapDeferred{}) {
+		return unauthenticatedStatus()
+	}
+	header, _ := metadata.FromIncomingContext(ctx)
+	if err := s.authenticator.Authenticate(ctx, fullMethod, header); err != nil {
+		return s.refuseAuthentication(ctx, fullMethod, err)
+	}
+	return nil
+}
 
-func (s *Server) authenticatedByTap(ctx context.Context) bool {
-	marked, _ := ctx.Value(tapAuthenticated{}).(*Server)
+func (s *Server) refuseAuthentication(ctx context.Context, fullMethod string, err error) error {
+	call := CallInfo{Method: unknownName, Code: codes.Unauthenticated, Reason: ReasonUnauthenticated}
+	refusal := unauthenticatedStatus()
+	if errors.Is(err, storagev1.ErrUnavailable) {
+		call.Code, call.Reason = codes.Unavailable, ReasonUnavailable
+		refusal = errorStatus(codes.Unavailable, ReasonUnavailable, "storage authentication is unavailable", nil)
+	}
+	if m := methodByFullName(fullMethod); m != nil {
+		call.Method, call.Kind, call.Class = m.name, m.kind, m.class
+	}
+	s.logger.DebugContext(ctx, "storage authentication failed", "method", call.Method, "code", call.Code.String())
+	if s.observer != nil {
+		s.observer.ObserveCall(call)
+	}
+	return refusal
+}
+
+type (
+	tapAuthenticated struct{}
+	tapDeferred      struct{}
+)
+
+func (s *Server) markedByTap(ctx context.Context, mark any) bool {
+	marked, _ := ctx.Value(mark).(*Server)
 	return marked == s
 }
 
@@ -343,8 +457,8 @@ func (s *Server) intercept(ctx context.Context, req any, info *grpc.UnaryServerI
 	if m == nil {
 		return nil, unknownMethodStatus()
 	}
-	if s.authenticator != nil && !s.authenticatedByTap(ctx) {
-		return nil, unauthenticatedStatus()
+	if err := s.authenticateCall(ctx, info.FullMethod); err != nil {
+		return nil, err
 	}
 	started := time.Now()
 	defer func() {
@@ -368,11 +482,19 @@ func (s *Server) intercept(ctx context.Context, req any, info *grpc.UnaryServerI
 	}
 	defer release()
 	ctx = callCtx
-	if message, ok := req.(proto.Message); ok && hasUnknownFields(message.ProtoReflect()) {
-		if isDescribe {
-			_ = grpc.SetHeader(ctx, s.responseHeader(served))
+	if message, ok := req.(proto.Message); ok {
+		if hasUnknownFields(message.ProtoReflect()) {
+			if isDescribe {
+				_ = grpc.SetHeader(ctx, s.responseHeader(served))
+			}
+			return nil, unsupportedFieldStatus()
 		}
-		return nil, unsupportedFieldStatus()
+		if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+			if isDescribe {
+				_ = grpc.SetHeader(ctx, s.responseHeader(served))
+			}
+			return nil, validationStatus("the request field " + field + " " + problem)
+		}
 	}
 	ctx = context.WithValue(ctx, interceptedCall{}, s)
 	resp, err = handler(ctx, req)
@@ -405,8 +527,8 @@ func (s *Server) interceptStream(srv any, stream grpc.ServerStream, info *grpc.S
 		return unknownMethodStatus()
 	}
 	ctx := stream.Context()
-	if s.authenticator != nil && !s.authenticatedByTap(ctx) {
-		return unauthenticatedStatus()
+	if err := s.authenticateCall(ctx, info.FullMethod); err != nil {
+		return err
 	}
 	started := time.Now()
 	defer func() {
@@ -445,6 +567,9 @@ func (s *Server) interceptStream(srv any, stream grpc.ServerStream, info *grpc.S
 }
 
 func (s *Server) headerError(ctx context.Context, m *method, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
 	correlation := newCorrelationID()
 	s.logger.ErrorContext(ctx, "storage response headers cannot be set", "method", m.name, "correlation", correlation,
 		"error", err)
@@ -467,8 +592,13 @@ func (s *checkedStream) RecvMsg(message any) error {
 	if err := withinCall(s.ctx, func() error { return s.ServerStream.RecvMsg(message) }); err != nil {
 		return streamError(s.ctx, err)
 	}
-	if decoded, ok := message.(proto.Message); ok && hasUnknownFields(decoded.ProtoReflect()) {
-		return unsupportedFieldStatus()
+	if decoded, ok := message.(proto.Message); ok {
+		if hasUnknownFields(decoded.ProtoReflect()) {
+			return unsupportedFieldStatus()
+		}
+		if field, problem, forbidden := firstForbiddenString(decoded.ProtoReflect()); forbidden {
+			return validationStatus("the request field " + field + " " + problem)
+		}
 	}
 	if !s.headerSent {
 		header, _ := metadata.FromIncomingContext(s.ctx)
@@ -624,8 +754,8 @@ func decodeHeader(header metadata.MD, key, what string, message proto.Message) (
 		return false, errorStatus(codes.InvalidArgument, ReasonUnsupportedField,
 			"the "+what+" carries a field this storage server does not know", nil)
 	}
-	if field, invalid := firstInvalidString(message.ProtoReflect()); invalid {
-		return false, validationStatus("the " + what + " field " + field + " is not valid UTF-8")
+	if field, problem, forbidden := firstForbiddenString(message.ProtoReflect()); forbidden {
+		return false, validationStatus("the " + what + " field " + field + " " + problem)
 	}
 	return true, nil
 }
@@ -655,14 +785,17 @@ func (s *Server) servingDataset(ctx context.Context, m *method, header metadata.
 	if known != "" && m.kind == storagev1.MethodWrite && (len(named) != 1 || named[0] == known) {
 		return known, nil
 	}
+	if m.kind == storagev1.MethodRead && len(named) == 1 && s.freshDescriptionOf(named[0]) {
+		return named[0], nil
+	}
 	if omitted {
 		return "", nil
 	}
-	info, err := s.describe(ctx)
+	info, seq, err := s.describeNumbered(ctx)
 	if err != nil {
 		return "", err
 	}
-	if current := s.DatasetID(); current != info.DatasetID {
+	if current := s.DatasetID(); current != info.DatasetID || s.failedSince(seq) {
 		return "", errors.New("a newer description of the storage providers superseded this one")
 	}
 	return info.DatasetID, nil
@@ -717,7 +850,7 @@ func (s *Server) libraryDescribe(resp *storagepb.DescribeResponse, _ storagev1.P
 	resp.Server = serverInfoToWire(s.info)
 }
 
-func (s *Server) blobLimit(m *method) int64 {
+func (s *Server) blobLimit(m *method, path []protoreflect.FieldDescriptor) int64 {
 	if m.contract == storagev1.ArtifactsContract {
 		limit := s.artifactLimit.Load()
 		if limit <= 0 {
@@ -725,7 +858,7 @@ func (s *Server) blobLimit(m *method) int64 {
 		}
 		return min(limit, s.maxBlobBytes)
 	}
-	return s.maxBlobBytes
+	return blobBound(path, s.maxBlobBytes)
 }
 
 func (s *Server) receiveUpload(stream grpc.ServerStream, m *method, request proto.Message) error {
@@ -735,7 +868,7 @@ func (s *Server) receiveUpload(stream grpc.ServerStream, m *method, request prot
 	if err != nil {
 		return blobValidationStatus(err)
 	}
-	if limit := s.blobLimit(m); declared.size > limit {
+	if limit := s.blobLimit(m, blobPathOf(request.ProtoReflect().Descriptor())); declared.size > limit {
 		encoded, _ := contractStatus(storagev1.TooLargeError{What: m.name + " blob", Size: declared.size, Limit: limit})
 		return encoded
 	}
