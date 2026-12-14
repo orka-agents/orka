@@ -2009,21 +2009,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 						}
 					}
 				}
-				var planState *store.PlanState
-				if event.Update != nil && event.Update.Plan != nil {
-					projection := journalState.ProjectPlanUpdate(*event.Update.Plan)
-					planState = &store.PlanState{
-						TaskName: task.Name, Namespace: task.Namespace, Iteration: int(task.Status.Iteration),
-						Summary: projection.Summary, ProgressPct: projection.ProgressPct,
-						GoalComplete: projection.GoalComplete, PlanDocument: projection.Document,
-					}
-				}
-				var journalErr error
-				if planState == nil {
-					_, _, journalErr = journalState.AppendUpdateIfNew(ctx, event)
-				} else {
-					_, _, journalErr = journalState.AppendPlanUpdateIfNew(ctx, event, planState)
-				}
+				_, _, journalErr := journalState.AppendUpdateWithPlanIfNew(ctx, event, int(task.Status.Iteration))
 				if persistenceErr := acpUpdatePersistenceError(journalErr); persistenceErr != nil {
 					return persistenceErr
 				}

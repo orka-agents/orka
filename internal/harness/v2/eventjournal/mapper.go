@@ -992,6 +992,25 @@ func logicalFieldSuffix(value string) string {
 	return string(runes[len(runes)-maxLogicalFieldBoundaryRunes:])
 }
 
+func validateMappedUpdate(event harnessv2.Event, mapCtx MapContext) error {
+	if err := mapCtx.validate(); err != nil {
+		return err
+	}
+	if event.Protocol != harnessv2.ProtocolVersion {
+		return fmt.Errorf("unsupported protocol %q", event.Protocol)
+	}
+	if event.Type != harnessv2.EventUpdate || event.Update == nil {
+		return fmt.Errorf("harness v2 update event is required")
+	}
+	if err := event.Identity.Validate(); err != nil {
+		return fmt.Errorf("invalid update identity: %w", err)
+	}
+	if err := event.Update.Validate(); err != nil {
+		return fmt.Errorf("invalid update payload: %w", err)
+	}
+	return nil
+}
+
 type mapUpdateOptions struct {
 	toolContentText                  *string
 	toolContentTruncated             bool
@@ -1012,23 +1031,10 @@ const (
 
 //nolint:gocyclo // Each update kind maps in one explicit switch, easier to audit together.
 func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOptions) (*store.ExecutionEvent, error) {
-	if err := mapCtx.validate(); err != nil {
+	if err := validateMappedUpdate(event, mapCtx); err != nil {
 		return nil, err
 	}
 	mapCtx = mapCtx.normalized()
-	if event.Protocol != harnessv2.ProtocolVersion {
-		return nil, fmt.Errorf("unsupported protocol %q", event.Protocol)
-	}
-	if event.Type != harnessv2.EventUpdate || event.Update == nil {
-		return nil, fmt.Errorf("harness v2 update event is required")
-	}
-	if err := event.Identity.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid update identity: %w", err)
-	}
-	if err := event.Update.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid update payload: %w", err)
-	}
-
 	content := map[string]any{
 		mappedHarnessV2ContentKey:  mappedUpdateIdentity(event),
 		mappedUpdateKindContentKey: event.Update.Kind,
@@ -1067,9 +1073,11 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			mapped.Summary = toolCallSummary(metadataFree)
 			content["metadataOmitted"] = "streamed_metadata_pending_completion_redaction"
 		} else {
-			projection, _ := projectToolUpdate(*tool, nil, false, options.toolContentText, options.toolContentTruncated)
+			var projection toolProjection
 			if options.toolProjection != nil {
 				projection = *options.toolProjection
+			} else {
+				projection, _ = projectToolUpdate(*tool, nil, false, options.toolContentText, options.toolContentTruncated)
 			}
 			redactedTool := *tool
 			redactedTool.Title = projection.title
@@ -1102,9 +1110,11 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			content["contentOmitted"] = toolContentMultipleBlocksOmittedReason
 		}
 	case harnessv2.UpdatePlan:
-		projection := ProjectPlanUpdate(*event.Update.Plan)
+		var projection PlanProjection
 		if options.planProjection != nil {
 			projection = *options.planProjection
+		} else {
+			projection = ProjectPlanUpdate(*event.Update.Plan)
 		}
 		mapped.Type = executionevents.ExecutionEventTypePlanUpdated
 		mapped.Summary = projection.Summary
@@ -1125,9 +1135,11 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 		mapUsageUpdate(event.Update.Usage, mapCtx, mapped, content)
 	case harnessv2.UpdateDiagnostic:
 		diagnostic := event.Update.Diagnostic
-		projection, _ := projectDiagnosticUpdate(*diagnostic, nil, false)
+		var projection diagnosticProjection
 		if options.diagnosticProjection != nil {
 			projection = *options.diagnosticProjection
+		} else {
+			projection, _ = projectDiagnosticUpdate(*diagnostic, nil, false)
 		}
 		mapped.Type = executionevents.ExecutionEventTypeAgentRuntimeCommandStarted
 		mapped.Severity = executionevents.ExecutionEventSeverityError
