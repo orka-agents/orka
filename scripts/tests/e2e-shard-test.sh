@@ -22,11 +22,13 @@ for shard in "${shards[@]}"; do
   focus="$(sed -n 's/^E2E_GINKGO_FOCUS_FILE=//p' <<<"${env_output}")"
   skip="$(sed -n 's/^E2E_GINKGO_SKIP_FILE=//p' <<<"${env_output}")"
   if [[ "${shard}" == agent-lifecycle ]]; then
-    [[ /agent_runtime_codex_test.go =~ ${focus} && ! /agent_runtime_lifecycle_test.go =~ ${focus} ]] ||
-      fail "agent-lifecycle must select only the Codex lifecycle container"
+    [[ /agent_runtime_codex_test.go =~ ${focus} && /ahp_host_test.go =~ ${focus} &&
+       /native_session_migration_test.go =~ ${focus} && ! /agent_runtime_lifecycle_test.go =~ ${focus} ]] ||
+      fail "agent-lifecycle must select Codex, AHP and native migration"
   elif [[ "${shard}" == agent-rest ]]; then
-    [[ /agent_runtime_codex_test.go =~ ${skip} && ! /agent_runtime_lifecycle_test.go =~ ${skip} ]] ||
-      fail "agent-rest must keep the adapter lifecycle container and skip Codex"
+    [[ /agent_runtime_codex_test.go =~ ${skip} && /ahp_host_test.go =~ ${skip} &&
+       /native_session_migration_test.go =~ ${skip} && ! /agent_runtime_lifecycle_test.go =~ ${skip} ]] ||
+      fail "agent-rest must keep the adapter lifecycle container and skip all lifecycle files"
   fi
   if [[ -n "${focus}" && -n "${skip}" ]]; then
     fail "${shard} sets both a focus and a skip pattern"
