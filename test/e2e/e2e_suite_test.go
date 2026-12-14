@@ -46,6 +46,7 @@ var (
 	gatewayNativeWorkerImage     = "ghcr.io/orka-agents/orka/gateway-e2e-worker:e2e"
 	harnessV2FixtureImage        = "ghcr.io/orka-agents/orka/harness-v2-e2e-fixture:e2e"
 	gatewayE2EEnvVar             = "E2E_GATEWAY"
+	e2ePrebuiltImagesEnvVar      = "E2E_PREBUILT_IMAGES"
 	managerRef                   string
 	aiWorkerRef                  string
 	generalWorkerRef             string
@@ -330,7 +331,9 @@ var _ = BeforeSuite(func() {
 			`{"name":"ORKA_ACP_WORKSPACE_DISPATCH_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_TOOLBOXES_ENABLED","value":"true"},`+
 			`{"name":"ORKA_ACP_TOOLBOX_ALLOWED_REGISTRIES","value":"`+e2eRegistryAddress+"/"+repositoryConfigSkillRegistryPath+`"},`+
-			`{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"}],`+
+			`{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"},`+
+			`{"name":"ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS","value":"i-understand-tokens-may-leave-the-cluster"},`+
+			`{"name":"ORKA_CONNECTOR_CALLBACK_BASE_URL","value":"http://localhost:18080"}],`+
 			`"volumeMounts":[{"name":"e2e-workspace-webhook-tls",`+
 			`"mountPath":"/tmp/k8s-webhook-server/serving-certs","readOnly":true}]}],`+
 			`"volumes":[{"name":"e2e-workspace-webhook-tls","secret":{"secretName":"orka-admission-tls"}}]}}}}`,
@@ -694,6 +697,13 @@ func e2eImageBuilds() []e2eImageBuild {
 }
 
 func buildE2EImages(builds []e2eImageBuild) {
+	if e2eFlagEnabled(e2ePrebuiltImagesEnvVar) {
+		for _, build := range builds {
+			_, err := utils.Run(exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", build.image))
+			ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Prebuilt image %s is not loaded into Docker", build.image)
+		}
+		return
+	}
 	jobs := 3
 	if value := strings.TrimSpace(os.Getenv("E2E_IMAGE_BUILD_JOBS")); value != "" {
 		parsed, err := strconv.Atoi(value)

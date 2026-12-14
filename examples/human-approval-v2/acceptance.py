@@ -390,7 +390,7 @@ class Acceptance:
         require(len(matches) == 1, "original approval must have exactly one durable action record")
         return matches[0]
 
-    def run_case(self, scenario):
+    def run_case(self, scenario, *, after_independent=None):
         name = self.create(scenario)
         original = self.pending(name)
         pending_since = time.monotonic()
@@ -403,6 +403,8 @@ class Acceptance:
             require(finished["status"]["execution"]["outcome"] == "Succeeded", "independent Task did not succeed during review")
             self.counts(other, 1, 0)
             require(self.approval(other) is None, "automatic inventory lookup required approval")
+            if after_independent is not None:
+                after_independent()
             while time.monotonic() - pending_since < self.args.hold_seconds:
                 self.still_pending(name, original)
                 time.sleep(1)

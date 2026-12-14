@@ -90,7 +90,7 @@ func newStatusCmd() *cobra.Command {
 
 			fmt.Println()
 
-			agents, err := c.ListAgents(ctx, client.ListOptions{})
+			agents, err := c.ListAgents(ctx, "")
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  Agents:  ✗ Error (%v)\n", err)
 			} else {

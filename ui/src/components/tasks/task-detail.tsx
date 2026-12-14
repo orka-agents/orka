@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Page } from '@/components/layout/page'
@@ -30,7 +31,6 @@ import { useTask, useDeleteTask, useTaskEvents } from '@/hooks/use-tasks'
 import { useTaskTrace, useTaskApprovals } from '@/hooks/use-execution-events'
 import { useTaskArtifacts } from '@/hooks/use-task-artifacts'
 import { ApiError, isForbiddenError, isNotFoundError } from '@/lib/api-client'
-import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { ExecutionEvent, PlanState, Task } from '@/schemas/task'
 import { timeAgo } from '@/lib/time'
 import { formatShellCommand } from '@/lib/task-command'
@@ -152,7 +152,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const hasPlanHistory = Boolean(plan) || (task?.status?.iteration ?? 0) > 0 ||
     taskEvents.some((event) => event.type === 'PlanUpdated')
   const deleteTask = useDeleteTask()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const search = useSearch({ from: '/tasks/$taskId' })
   const [tabState, setTabState] = useState<{ override: string | null; seen?: string }>({ override: null })
   if (tabState.seen !== search.tab) setTabState({ override: null, seen: search.tab })
@@ -164,7 +164,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const activityView = rawTab === 'timeline' ? 'events' : 'trace'
   const setTab = (tab: string) => {
     setTabState({ override: tab, seen: search.tab })
-    navigate({ to: '/tasks/$taskId', params: { taskId }, search: { tab }, replace: true })
+    void navigate({ to: '/tasks/$taskId', params: { taskId }, search: { tab }, replace: true })
   }
   const [cancelFor, setCancelFor] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
@@ -188,7 +188,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
     try {
       await deleteTask.mutateAsync(name)
       toast.success(`Task ${name} deleted`)
-      navigate({ to: '/tasks' })
+      void navigate({ to: '/tasks' })
     } catch (err) {
       setConfirmDelete(null)
       toast.error(actionErrorMessage('Failed to delete task', err))
@@ -212,14 +212,13 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const approvalRefetchInterval = following ? 5000 : undefined
   const waitingForApproval = task !== undefined && !taskUnavailable && isWaitingForApproval(task)
   const parkedApprovalId = task !== undefined && !taskUnavailable ? activeParkedApprovalId(task) : undefined
-  const { data: approvalsResp } = useTaskApprovals(
-    taskId,
-    overviewActive || waitingForApproval || parkedApprovalId !== undefined,
-    approvalRefetchInterval,
-    taskInFlight || parkedApprovalId !== undefined,
-    taskTerminal && !parkedApprovalId,
-    task?.metadata.uid,
-  )
+  const { data: approvalsResp } = useTaskApprovals(taskId, {
+    enabled: overviewActive || waitingForApproval || parkedApprovalId !== undefined,
+    pollIntervalMs: approvalRefetchInterval,
+    taskRunning: taskInFlight || parkedApprovalId !== undefined,
+    taskTerminal: taskTerminal && !parkedApprovalId,
+    taskUid: task?.metadata.uid,
+  })
   const pendingApprovals = (approvalsResp?.approvals ?? []).filter(
     (a) => a.status === 'pending' && (!taskTerminal || a.id === parkedApprovalId),
   ).length
@@ -236,11 +235,11 @@ export function TaskDetail({ taskId }: { taskId: string }) {
     const key = `${task.metadata.uid}/${task.status?.phase ?? ''}`
     if (overviewActive && terminalTraceRefetchKey.current !== key) {
       terminalTraceRefetchKey.current = key
-      refetchTrace()
+      void refetchTrace()
     }
     if ((overviewActive || resultActive) && terminalArtifactRefetchKey.current !== key) {
       terminalArtifactRefetchKey.current = key
-      refetchArtifacts()
+      void refetchArtifacts()
     }
   }, [refetchArtifacts, refetchTrace, overviewActive, resultActive, task?.metadata.uid, task?.status?.phase, taskTerminal])
 

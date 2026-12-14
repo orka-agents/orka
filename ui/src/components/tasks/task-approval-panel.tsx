@@ -225,14 +225,12 @@ export function TaskApprovalPanel({
 }) {
   const taskRunning = isTaskInFlight(taskPhase)
   const taskTerminal = isTaskTerminal(taskPhase)
-  const { data, isLoading, error, refetch } = useTaskApprovals(
-    taskId,
-    true,
-    5000,
-    taskRunning || parkedApprovalId !== undefined,
-    taskTerminal && !parkedApprovalId,
+  const { data, isLoading, error, refetch } = useTaskApprovals(taskId, {
+    pollIntervalMs: 5000,
+    taskRunning: taskRunning || parkedApprovalId !== undefined,
+    taskTerminal: taskTerminal && !parkedApprovalId,
     taskUid,
-  )
+  })
 
   if (isLoading) {
     return (
@@ -246,21 +244,21 @@ export function TaskApprovalPanel({
   if (error) {
     const notImplemented = error instanceof ApiError && error.status === 501
     return (
-                <EmptyState
-            icon={ShieldCheck}
-            headline={
-              notImplemented
-                ? 'Execution event storage is not enabled on this server.'
-                : 'Failed to load approvals.'
-            }
-            action={
-              !notImplemented && (
-                <Button variant="outline" size="sm" onClick={() => refetch()}>
-                  <RefreshCw className="mr-1 h-3 w-3" /> Retry
-                </Button>
-              )
-            }
-          />
+      <EmptyState
+        icon={ShieldCheck}
+        headline={
+          notImplemented
+            ? 'Execution event storage is not enabled on this server.'
+            : 'Failed to load approvals.'
+        }
+        action={
+          !notImplemented && (
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              <RefreshCw className="mr-1 h-3 w-3" /> Retry
+            </Button>
+          )
+        }
+      />
     )
   }
 
@@ -280,11 +278,11 @@ export function TaskApprovalPanel({
   const pending = approvals.filter((a) => a.status === 'pending')
   if (approvals.length === 0) {
     return (
-                <EmptyState
-            icon={ShieldCheck}
-            headline="No approvals requested."
-            hint="High-risk actions that require human approval will appear here."
-          />
+      <EmptyState
+        icon={ShieldCheck}
+        headline="No approvals requested."
+        hint="High-risk actions that require human approval will appear here."
+      />
     )
   }
 

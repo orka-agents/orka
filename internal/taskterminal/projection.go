@@ -149,7 +149,7 @@ func validateProjectionEvidence(
 	if task.Status.Execution.RequestDigest != "" && projection.Execution.RequestDigest != task.Status.Execution.RequestDigest {
 		return nil, conflict("restored terminal projection request digest does not match its Task")
 	}
-	wantState, wantOutcome, ok := terminalExecution(attempt.ExecutionState)
+	wantState, wantOutcome, ok := Execution(attempt.ExecutionState)
 	if !ok || projection.Execution.State != wantState || projection.Execution.Outcome != wantOutcome {
 		return nil, conflict("restored terminal projection execution outcome does not match its source attempt")
 	}
@@ -158,7 +158,7 @@ func validateProjectionEvidence(
 		string(projection.Delivery.Outcome) != string(attempt.DeliveryState) {
 		return nil, conflict("restored terminal projection delivery outcome does not match its source attempt")
 	}
-	if projection.Phase != terminalPhase(wantState, attempt.DeliveryState) {
+	if projection.Phase != Phase(wantState, attempt.DeliveryState) {
 		return nil, conflict("restored terminal projection phase does not match its terminal outcome")
 	}
 	if task.Status.Delivery == nil || !equalDeliveryEvidence(task, projection.Delivery, task.Status.Delivery) {
@@ -238,7 +238,7 @@ func decodeProjection(payload []byte) (*Projection, error) {
 	return projection, nil
 }
 
-func terminalExecution(state store.PromptExecutionState) (corev1alpha1.TaskExecutionState, corev1alpha1.TaskExecutionOutcome, bool) {
+func Execution(state store.PromptExecutionState) (corev1alpha1.TaskExecutionState, corev1alpha1.TaskExecutionOutcome, bool) {
 	switch state {
 	case store.PromptExecutionSucceeded:
 		return corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, true
@@ -248,12 +248,15 @@ func terminalExecution(state store.PromptExecutionState) (corev1alpha1.TaskExecu
 		return corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionOutcomeCancelled, true
 	case store.PromptExecutionOutcomeUnknown:
 		return corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, true
-	default:
-		return "", "", false
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
 	}
+	return "", "", false
 }
 
-func terminalPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
+func Phase(state corev1alpha1.TaskExecutionState, delivery store.PromptDeliveryState) corev1alpha1.TaskPhase {
 	if state == corev1alpha1.TaskExecutionStateCancelled {
 		return corev1alpha1.TaskPhaseCancelled
 	}
@@ -264,6 +267,10 @@ func terminalPhase(state corev1alpha1.TaskExecutionState, delivery store.PromptD
 			return corev1alpha1.TaskPhaseSucceeded
 		case store.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+			store.PromptDeliveryPublishing, store.PromptDeliveryVerifying,
+			store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+			store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
 		}
 	}
 	return corev1alpha1.TaskPhaseFailed

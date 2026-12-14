@@ -56,7 +56,7 @@ func settledDeliveryTestEpochs(t *testing.T) (*ControllerEpochManager, int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	epochs := NewControllerEpochManager(sqlite.NewStore(db, "test"), "delivery-recovery-cache")
+	epochs := NewControllerEpochManager(newControlTestStore(t, sqlite.NewStore(db, "test")), "delivery-recovery-cache")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()

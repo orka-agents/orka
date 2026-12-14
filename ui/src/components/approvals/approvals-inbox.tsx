@@ -29,7 +29,7 @@ function RequestReview({ item }: { item: RequestItem }) {
   const approval = item.approval
   const task = item.task
   const taskQuery = useTask(task.name, 15000)
-  const details = useTaskApprovals(task.name, true, 15000, false, false, task.uid)
+  const details = useTaskApprovals(task.name, { pollIntervalMs: 15000, taskUid: task.uid })
   const current = taskQuery.error ? undefined : taskQuery.data
   const requests = details.error ? undefined : details.data
   const pending = requests?.approvals.find((entry) => entry.id === approval.id && entry.status === 'pending')

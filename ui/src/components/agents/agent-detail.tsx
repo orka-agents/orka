@@ -1,4 +1,5 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
+import { Link } from '@tanstack/react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -101,14 +102,14 @@ function AgentUnavailable({ title, icon, headline, hint, alert = false }: {
 export function AgentDetail({ agentId }: { agentId: string }) {
   const { data: agent, isLoading, error } = useAgent(agentId)
   const deleteAgent = useDeleteAgent()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
 
   const handleDelete = async () => {
     if (deleteAgent.isPending || !confirm(`Delete agent "${agentId}"?`)) return
     try {
       await deleteAgent.mutateAsync(agentId)
       toast.success('Agent deleted')
-      navigate({ to: '/agents' })
+      void navigate({ to: '/agents' })
     } catch (err) {
       toast.error(`Failed to delete agent: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }
@@ -152,6 +153,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const coordination = agent.spec.coordination
   const model = agent.spec.model
   const conditions = agent.status?.conditions ?? []
+  const tools = agent.spec.tools ?? []
 
   const modelItems = [
     ...(providerName ? [{
@@ -198,13 +200,13 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       value: coordination.maxIterations ? coordination.maxIterations : 'Unlimited',
       mono: !!coordination.maxIterations,
     }] : []),
-    ...((coordination.allowedAgents?.length ?? 0) > 0 ? [{
+    ...(coordination.allowedAgents?.length ? [{
       term: 'Allowed agents',
-      value: <TagList>{coordination.allowedAgents!.map((a) => <Tag key={a.name}>{a.name}</Tag>)}</TagList>,
+      value: <TagList>{coordination.allowedAgents.map((a) => <Tag key={a.name}>{a.name}</Tag>)}</TagList>,
     }] : []),
-    ...((coordination.approvalRequiredTools?.length ?? 0) > 0 ? [{
+    ...(coordination.approvalRequiredTools?.length ? [{
       term: 'Approval Required Tools',
-      value: <TagList>{coordination.approvalRequiredTools!.map((tool) => <Tag key={tool}>{tool}</Tag>)}</TagList>,
+      value: <TagList>{coordination.approvalRequiredTools.map((tool) => <Tag key={tool}>{tool}</Tag>)}</TagList>,
     }] : []),
   ] : []
 
@@ -261,10 +263,10 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         {coordination && (
           <Panel title="Coordination"><DefinitionList items={coordinationItems} /></Panel>
         )}
-        {(agent.spec.tools?.length ?? 0) > 0 && (
-          <Panel title="Tools" caption={agent.spec.tools!.length}>
+        {tools.length > 0 && (
+          <Panel title="Tools" caption={tools.length}>
             <TagList>
-              {agent.spec.tools!.map((t) => (
+              {tools.map((t) => (
                 <Tag key={t.name}>
                   {t.name} {t.enabled === false && '(disabled)'}
                 </Tag>

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { http, HttpResponse, delay } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { act, render, screen, waitFor } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { server } from '@/test/mocks/server'
@@ -234,12 +234,13 @@ describe('TaskApprovalPanel', () => {
   })
 
   it('blocks repeat decisions while one is in flight without dropping focus', async () => {
+    const decision = Promise.withResolvers<void>()
     let posts = 0
     server.use(
       http.get(`${API}/tasks/:id/approvals`, () => HttpResponse.json(listResponse([approval()]))),
       http.post(`${API}/tasks/:id/approvals/:approvalID/decision`, async () => {
         posts += 1
-        await delay(100)
+        await decision.promise
         return HttpResponse.json(approval({ status: 'approved' }))
       }),
     )
@@ -253,6 +254,7 @@ describe('TaskApprovalPanel', () => {
     expect(approveBtn).toHaveFocus()
     await user.click(approveBtn)
     await user.click(screen.getByRole('button', { name: 'Decline' }))
+    decision.resolve()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Decision recorded: Approved'))
     expect(posts).toBe(1)
   })

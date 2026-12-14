@@ -74,7 +74,7 @@ function Actions({ item }: { item: AttentionItem }) {
 }
 
 function Request({ item, task }: { item: AttentionItem; task?: Task }) {
-  const approvals = useTaskApprovals(item.task?.name ?? '', !!item.approval, 15000, false, false, item.task?.uid)
+  const approvals = useTaskApprovals(item.task?.name ?? '', { enabled: !!item.approval, pollIntervalMs: 15000, taskUid: item.task?.uid })
   const approval = item.approval && !approvals.error
     ? approvals.data?.approvals.find((entry) => entry.id === item.approval?.id && entry.status === 'pending')
     : undefined

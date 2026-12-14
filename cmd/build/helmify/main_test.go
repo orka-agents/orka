@@ -1666,3 +1666,63 @@ func TestStaticChartAuthRolloutNoncesTargetOnlyCredentialConsumers(t *testing.T)
 		}
 	}
 }
+
+func TestStaticChartRepositoryMonitorCommentAssetBaseURL(t *testing.T) {
+	t.Parallel()
+	const flag = "--repository-monitor-comment-asset-base-url="
+	const key = "controller.repositoryMonitorCommentAssetBaseURL"
+	const spaced = "https://assets.example.com/orka bot #v1"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", nil, `- "` + flag + `https://orka-agents.github.io/orka/bot/v1"` + "\n"},
+		{"text labels", []string{"--set-string", key + "="}, `- "` + flag + `"` + "\n"},
+		{"quoted", []string{"--set-string", key + "=" + spaced}, `- "` + flag + spaced + `"` + "\n"},
+		{"controller default", []string{"--set", key + "=null"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rendered := requireHelmRender(t, append([]string{"--show-only", "templates/deployment.yaml"}, tt.args...)...)
+			count := strings.Count(rendered, flag)
+			if tt.want == "" && count != 0 || tt.want != "" && (count != 1 || !strings.Contains(rendered, tt.want)) {
+				t.Fatalf("rendered controller must carry %q exactly once (count %d)", tt.want, count)
+			}
+		})
+	}
+}
+
+func TestStaticChartAIWorkerCodeExecEnv(t *testing.T) {
+	t.Parallel()
+	rendered := requireHelmRender(t, "--show-only", "templates/deployment.yaml")
+	if strings.Contains(rendered, "ORKA_CODE_EXEC_") || strings.Contains(rendered, "code-exec-allowed-runtime-classes") {
+		t.Fatalf("no code_exec settings must render by default:\n%s", rendered)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME=gvisor")
+	want := "- name: \"ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME\"\n              value: \"gvisor\"\n"
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("workers.ai.codeExecEnv must render as controller env:\n%s", rendered)
+	}
+	output, err := helmTemplateStaticChart(t, "--set", "workers.ai.codeExecEnv.OTHER_SETTING=x")
+	if err == nil || !strings.Contains(output, "must start with ORKA_CODE_EXEC_") {
+		t.Fatalf("a non code_exec key must be rejected, err=%v:\n%s", err, output)
+	}
+	output, err = helmTemplateStaticChart(t, "--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_LOCAL_MEMORY_KB=1048576")
+	if err == nil || !strings.Contains(output, "must be a string") {
+		t.Fatalf("a non-string code_exec value must be rejected, err=%v:\n%s", err, output)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecAllowedRuntimeClasses={gvisor,kata}",
+		"--set", "workers.ai.codeExecAllowedAppArmorProfiles={strict}")
+	if !strings.Contains(rendered, "- \"--ai-worker-code-exec-allowed-runtime-classes=gvisor,kata\"\n") ||
+		!strings.Contains(rendered, "- \"--ai-worker-code-exec-allowed-apparmor-profiles=strict\"\n") {
+		t.Fatalf("the code_exec allowlists must render as controller flags:\n%s", rendered)
+	}
+	rendered = requireHelmRender(t, "--show-only", "templates/deployment.yaml",
+		"--set", "workers.ai.codeExecEnv.ORKA_CODE_EXEC_K8S_IMAGE=null")
+	if strings.Contains(rendered, "ORKA_CODE_EXEC_K8S_IMAGE") {
+		t.Fatalf("a null code_exec value must render nothing:\n%s", rendered)
+	}
+}

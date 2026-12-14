@@ -268,6 +268,19 @@ describe('AgentDetail', () => {
     vi.mocked(window.confirm).mockRestore()
   })
 
+  it('reports a failed redirect separately after a successful delete', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mockNavigate.mockRejectedValueOnce(new Error('navigation failed'))
+    server.use(http.get('/api/v1/agents/:name', () => HttpResponse.json(fullAgent)))
+    render(<AgentDetail agentId="test-agent" />)
+    await user.click(await screen.findByRole('button', { name: /delete/i }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not open the requested page. Try again.'))
+    expect(toast.success).toHaveBeenCalledWith('Agent deleted')
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    confirm.mockRestore()
+  })
+
   it('delete cancelled does nothing', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(false)

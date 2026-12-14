@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
@@ -93,7 +94,7 @@ export function TaskList() {
   const { data, isLoading, error: listError } = useTaskListAll('100', 10000)
   const error = listError && (isForbiddenError(listError) || !data) ? listError : null
   const deleteTask = useDeleteTask()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const [filter, setFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>('all')
   const [finishedExpanded, setFinishedExpanded] = useState(false)
@@ -156,7 +157,7 @@ export function TaskList() {
         className="cursor-pointer focus-within:bg-bar @max-3xl:grid! @max-3xl:grid-cols-[auto_minmax(0,1fr)_auto_auto] @max-3xl:items-center @max-3xl:gap-x-2 @max-3xl:gap-y-1 @max-3xl:py-3 @max-3xl:[&>td]:min-w-0 @max-3xl:[&>td]:p-0! @max-3xl:[&>td]:before:hidden!"
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('a, button')) return
-          navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
+          void navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
         }}
       >
         <TableCell className="w-full max-w-0 pl-0 @max-3xl:col-span-3 @max-3xl:max-w-full">

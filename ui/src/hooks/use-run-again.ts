@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { toast } from 'sonner'
 import { api } from '@/lib/api-client'
 import { buildRunAgainRequest, canRunAgain } from '@/lib/run-again'
@@ -12,7 +12,7 @@ import { useCreateTask } from './use-tasks'
 export function useRunAgain() {
   const createTask = useCreateTask()
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const [loadingSource, setLoadingSource] = useState(false)
 
@@ -25,7 +25,7 @@ export function useRunAgain() {
           toast.success(`Started ${createdName}`, {
             action: {
               label: 'Open',
-              onClick: () => navigate({ to: '/tasks/$taskId', params: { taskId: createdName } }),
+              onClick: () => void navigate({ to: '/tasks/$taskId', params: { taskId: createdName } }),
             },
           })
         } else {

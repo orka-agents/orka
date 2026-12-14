@@ -248,6 +248,9 @@ func reconcileAndGetRemoteMCPTool(t *testing.T, r *ToolReconciler, tool *corev1a
 func assertNonRemoteToolAvailability(t *testing.T, tool *corev1alpha1.Tool, available bool, errMsg string) {
 	t.Helper()
 	status, reason := metav1.ConditionFalse, "EndpointUnreachable"
+	if errMsg != "" {
+		reason = corev1alpha1.ToolReasonInvalidConfiguration
+	}
 	if available {
 		status, reason = metav1.ConditionTrue, "EndpointReachable"
 	}

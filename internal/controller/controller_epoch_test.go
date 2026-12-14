@@ -26,12 +26,7 @@ import (
 )
 
 func TestControllerEpochManagerCreatesAndAdvances(t *testing.T) {
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore, _ := newKubernetesControllerEpochAuthority(t)
 
 	first := NewControllerEpochManager(controlStore, "controller-a")
 	ctx1, cancel1 := context.WithCancel(context.Background())
@@ -67,18 +62,14 @@ func TestControllerEpochManagerCreatesAndAdvances(t *testing.T) {
 }
 
 func TestControllerEpochManagerAdvancesStorageBeforeReadiness(t *testing.T) {
-	authorityDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "authority.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = authorityDB.Close() })
+	epochs, _ := newKubernetesControllerEpochAuthority(t)
 	mirrorDB, err := sqlite.NewDB(filepath.Join(t.TempDir(), "mirror.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mirrorDB.Close() })
 	authority := installationEpochStore{
-		ControllerEpochStore: sqlite.NewStore(authorityDB, "authority"), memoryStorageRecords: newMemoryStorageRecords(),
+		ControllerEpochStore: epochs, memoryStorageRecords: newMemoryStorageRecords(),
 		installationID: "installation-a",
 	}
 	mirror := sqlite.NewStore(mirrorDB, "mirror")

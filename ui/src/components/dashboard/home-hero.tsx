@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useState, type SubmitEvent } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { ArrowRight } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatsCards } from './stats-cards'
@@ -36,11 +37,11 @@ const shortcuts = [
 ] as const
 
 export function HandOff() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const setDraft = useChatStore((s) => s.setDraft)
   const [text, setText] = useState('')
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     const trimmed = text.trim()
     if (!trimmed) return

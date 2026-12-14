@@ -11,13 +11,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -104,9 +107,22 @@ type CodeExecResult struct {
 	TimedOut        bool   `json:"timed_out,omitempty"`
 	OutputTruncated bool   `json:"output_truncated,omitempty"`
 	ErrorTruncated  bool   `json:"error_truncated,omitempty"`
+	Notice          string `json:"notice,omitempty"`
 }
 
 type InProcessCodeExecutor struct{}
+
+var codeExecServiceAccountTokenFile = workerenv.ServiceAccountTokenFile
+
+var codeExecWorkerMode atomic.Bool
+
+func UseCodeExecWorkerMode() {
+	codeExecWorkerMode.Store(true)
+}
+
+func CodeExecWorkerModeEnabled() bool {
+	return codeExecWorkerMode.Load()
+}
 
 type unsupportedCodeExecutor struct {
 	backend string
@@ -390,6 +406,14 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 
 	tenant, provider, providerType := codeExecScopeFromContext(ctx)
 	backend := t.resolveCodeExecBackend(provider, providerType, tenant)
+	notice := ""
+	if backend == codeExecBackendInProcess {
+		if reason := inProcessCodeExecUnavailableReason(); reason != "" {
+			log.FromContext(ctx).Info("in-process code_exec unavailable; using the kubernetes backend", "reason", reason)
+			notice = "ran with the kubernetes backend because in-process code_exec is unavailable: " + reason
+			backend = codeExecBackendKubernetes
+		}
+	}
 	executor := t.executor
 	if executor == nil || normalizeCodeExecBackend(t.backend) != backend {
 		executor, backend = newCodeExecutorFromBackend(backend)
@@ -421,6 +445,7 @@ func (t *CodeExecTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	}
 
 	result := executor.Execute(ctx, execReq)
+	result.Notice = notice
 
 	output, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -476,6 +501,11 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 		auditCodeExec(ctx, req, result, time.Since(start))
 	}()
 
+	if reason := inProcessCodeExecUnavailableReason(); reason != "" {
+		result.Error = "in-process code_exec refused: " + reason
+		return result
+	}
+
 	switch req.Language {
 	case codeLanguagePython, python3BinaryName:
 		result = e.executePython(ctx, req)
@@ -488,6 +518,32 @@ func (e *InProcessCodeExecutor) Execute(ctx context.Context, req CodeExecutionRe
 	}
 
 	return result
+}
+
+func inProcessCodeExecUnavailableReason() string {
+	if CodeExecWorkerModeEnabled() {
+		return "AI workers run code_exec only with the kubernetes backend"
+	}
+	if source := inProcessCodeExecServiceAccountTokenSource(); source != "" {
+		return fmt.Sprintf("a Kubernetes ServiceAccount token is available to this process (%s)", source)
+	}
+	return ""
+}
+
+func inProcessCodeExecServiceAccountTokenSource() string {
+	if strings.TrimSpace(os.Getenv(workerenv.ServiceAccountToken)) != "" {
+		return workerenv.ServiceAccountToken
+	}
+	paths := []string{codeExecServiceAccountTokenFile}
+	if path := strings.TrimSpace(os.Getenv(workerenv.ServiceAccountTokenPath)); path != "" {
+		paths = append(paths, path)
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return path
+		}
+	}
+	return ""
 }
 
 func (e *unsupportedCodeExecutor) Execute(ctx context.Context, req CodeExecutionRequest) CodeExecResult {
@@ -698,6 +754,9 @@ func codeExecScopedEnvValue(name, provider, tenant string) (string, string) {
 }
 
 func codeExecScopedEnvNames(name, provider, tenant string) []string {
+	if CodeExecWorkerModeEnabled() {
+		return nil
+	}
 	provider = codeExecScopeSuffix(provider)
 	tenant = codeExecScopeSuffix(tenant)
 	names := make([]string, 0, 3)

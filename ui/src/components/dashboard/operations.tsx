@@ -31,7 +31,7 @@ function Workload({ tasks, now, truncated }: { tasks: Task[]; now: number; trunc
     { label: truncated ? 'Loaded' : 'Total tasks', value: tasks.length.toLocaleString() },
     { label: 'Succeeded', value: succeeded.toLocaleString(), tone: 'text-status-succeeded' },
     { label: 'Failed', value: failed.toLocaleString(), tone: failed ? 'text-status-failed' : undefined },
-    { label: 'Success rate', value: results ? Math.round(succeeded / results * 100) + '%' : '—', title: 'Succeeded as a share of successful and failed tasks' },
+    { label: 'Success rate', value: results ? `${Math.round(succeeded / results * 100)}%` : '—', title: 'Succeeded as a share of successful and failed tasks' },
   ]
   return (
     <section className="@container dark overflow-hidden rounded-xl border bg-code text-code-foreground" aria-label="Task activity">

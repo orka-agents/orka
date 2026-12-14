@@ -69,13 +69,17 @@ export function useTaskTrace(
   })
 }
 
+export interface TaskApprovalsOptions {
+  enabled?: boolean
+  pollIntervalMs?: number
+  taskRunning?: boolean
+  taskTerminal?: boolean
+  taskUid?: string
+}
+
 export function useTaskApprovals(
   taskId: string,
-  enabled = true,
-  pollIntervalMs?: number,
-  taskRunning = false,
-  taskTerminal = false,
-  taskUid?: string,
+  { enabled = true, pollIntervalMs, taskRunning = false, taskTerminal = false, taskUid }: TaskApprovalsOptions = {},
 ) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
@@ -119,12 +123,12 @@ export function useDecideApproval(taskId: string, taskUid?: string) {
         taskUid ? { namespace, uid: taskUid } : { namespace },
       ),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['approvals'] })
-      queryClient.invalidateQueries({ queryKey: ['attention'] })
-      queryClient.invalidateQueries({ queryKey: ['taskApprovals', taskId, namespace] })
-      queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
-      queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })
-      queryClient.invalidateQueries({ queryKey: ['taskTrace', taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      void queryClient.invalidateQueries({ queryKey: ['attention'] })
+      void queryClient.invalidateQueries({ queryKey: ['taskApprovals', taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['taskTrace', taskId, namespace] })
     },
   })
 }
@@ -145,10 +149,10 @@ export function useForkTask(taskId: string) {
         idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
-      queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })
-      queryClient.invalidateQueries({ queryKey: ['taskTrace', taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['taskTrace', taskId, namespace] })
     },
   })
 }

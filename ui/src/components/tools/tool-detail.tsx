@@ -11,8 +11,13 @@ import { Activity, ArrowLeft, SearchX, ShieldCheck, type LucideIcon } from 'luci
 import { PageHeader } from '@/components/layout/page-header'
 import { useTool } from '@/hooks/use-tools'
 import { isForbiddenError, isNotFoundError } from '@/lib/api-client'
+import type { Tool } from '@/schemas/tool'
 
 const codeClassName = 'max-h-96 overflow-auto rounded-lg bg-code p-5 font-mono text-[13px] leading-[1.65] text-code-foreground whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+function parameterValue(value: unknown) {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
 
 function Panel({ title, caption, wide = false, children }: {
   title: string
@@ -42,9 +47,9 @@ function parameterRows(schema: unknown): ParameterRow[] {
   const requiredNames = Array.isArray(required) ? required : []
   return Object.entries(properties as Record<string, unknown>).map(([name, raw]) => {
     const prop = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-    const enumValues = Array.isArray(prop.enum) ? prop.enum.map(String).join(' | ') : ''
+    const enumValues = Array.isArray(prop.enum) ? prop.enum.map(parameterValue).join(' | ') : ''
     const type = enumValues || (Array.isArray(prop.type) ? prop.type.join(' | ') : typeof prop.type === 'string' ? prop.type : '-')
-    const rule = requiredNames.includes(name) ? 'Required' : prop.default !== undefined ? `Default ${String(prop.default)}` : 'Optional'
+    const rule = requiredNames.includes(name) ? 'Required' : prop.default !== undefined ? `Default ${parameterValue(prop.default)}` : 'Optional'
     return { name, type, rule, description: typeof prop.description === 'string' ? prop.description : '-' }
   })
 }
@@ -77,6 +82,64 @@ function ToolUnavailable({ title, icon, headline, hint, alert = false }: {
         />
       </div>
     </Page>
+  )
+}
+
+function CustomToolSections({ tool }: { tool: Tool }) {
+  const httpConfig = tool.spec.http
+  const mcpConfig = tool.spec.mcp
+  const status = tool.status
+  const actor = status?.actor
+  const ref = (r?: { namespace?: string; name?: string }) => [r?.namespace, r?.name].filter(Boolean).join('/') || 'default'
+
+  const httpItems = httpConfig ? [
+    ...(httpConfig.url ? [{ term: 'URL:', value: httpConfig.url, mono: true }] : []),
+    { term: 'Method:', value: httpConfig.method ?? 'POST', mono: true },
+    ...(httpConfig.timeout ? [{ term: 'Timeout:', value: httpConfig.timeout, mono: true }] : []),
+    ...(httpConfig.authInject ? [{ term: 'Auth inject:', value: httpConfig.authInject, mono: true }] : []),
+  ] : []
+
+  const mcpItems = mcpConfig ? [
+    { term: 'Path:', value: mcpConfig.path ?? '/mcp', mono: true },
+    ...(tool.status?.endpoint ? [{ term: 'Endpoint:', value: tool.status.endpoint, mono: true }] : []),
+    ...(mcpConfig.substrateActor?.templateRef ? [{ term: 'Template:', value: ref(mcpConfig.substrateActor.templateRef), mono: true }] : []),
+    ...(mcpConfig.substrateActor?.poolRef ? [{ term: 'Pool:', value: ref(mcpConfig.substrateActor.poolRef), mono: true }] : []),
+    ...(actor?.actorID ? [{ term: 'Actor ID:', value: actor.actorID, mono: true }] : []),
+    ...(actor?.routeHost ? [{ term: 'Route Host:', value: actor.routeHost, mono: true }] : []),
+    ...(actor?.poolRef ? [{ term: 'Assigned Pool:', value: ref(actor.poolRef), mono: true }] : []),
+  ] : []
+
+  const statusItems = status ? [
+    { term: 'Available:', value: status.available ? 'Yes' : 'No' },
+    ...(status.lastCheck ? [{ term: 'Last check:', value: new Date(status.lastCheck).toLocaleString(), mono: true }] : []),
+    ...(status.error ? [{ term: 'Error:', value: <span className="text-status-failed">{status.error}</span> }] : []),
+  ] : []
+
+  return (
+    <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
+      {httpConfig && (
+        <Panel title="HTTP configuration">
+          <DefinitionList items={httpItems} />
+          {httpConfig.headers && Object.keys(httpConfig.headers).length > 0 && (
+            <div className="flex flex-col gap-2">
+              <p className="label-mono text-muted-foreground">Headers:</p>
+              <pre tabIndex={0} role="region" aria-label="HTTP headers" className={codeClassName}>{JSON.stringify(httpConfig.headers, null, 2)}</pre>
+            </div>
+          )}
+        </Panel>
+      )}
+      {mcpConfig && (
+        <Panel title="MCP Actor Configuration"><DefinitionList items={mcpItems} /></Panel>
+      )}
+      {!httpConfig && !mcpConfig && (
+        <Panel title="Configuration">
+          <DefinitionList items={[{ term: 'Backend:', value: 'Not configured' }]} />
+        </Panel>
+      )}
+      {status && (
+        <Panel title="Status"><DefinitionList items={statusItems} /></Panel>
+      )}
+    </div>
   )
 }
 
@@ -115,43 +178,15 @@ export function ToolDetail({ toolName }: { toolName: string }) {
     )
   }
 
-  const isBuiltin = 'builtin' in tool && (tool as Record<string, unknown>).builtin === true
-  const httpConfig = !isBuiltin ? tool.spec?.http : undefined
-  const mcpConfig = !isBuiltin ? tool.spec?.mcp : undefined
-  const actor = !isBuiltin ? tool.status?.actor : undefined
-  const rawParameters = isBuiltin ? (tool as Record<string, unknown>).parameters : tool.spec?.parameters
+  const isBuiltin = 'builtin' in tool
+  const status = isBuiltin ? undefined : tool.status
+  const rawParameters = isBuiltin ? tool.parameters : tool.spec.parameters
   const parameters =
-    rawParameters && typeof rawParameters === 'object' && Object.keys(rawParameters as object).length > 0
+    rawParameters && typeof rawParameters === 'object' && Object.keys(rawParameters).length > 0
       ? rawParameters
       : undefined
   const rows = parameterRows(parameters)
-  const ref = (r?: { namespace?: string; name?: string }) => [r?.namespace, r?.name].filter(Boolean).join('/') || 'default'
-
-  const httpItems = httpConfig ? [
-    ...(httpConfig.url ? [{ term: 'URL:', value: httpConfig.url, mono: true }] : []),
-    { term: 'Method:', value: httpConfig.method ?? 'POST', mono: true },
-    ...(httpConfig.timeout ? [{ term: 'Timeout:', value: httpConfig.timeout, mono: true }] : []),
-    ...(httpConfig.authInject ? [{ term: 'Auth inject:', value: httpConfig.authInject, mono: true }] : []),
-  ] : []
-
-  const mcpItems = mcpConfig ? [
-    { term: 'Path:', value: mcpConfig.path ?? '/mcp', mono: true },
-    ...(tool.status?.endpoint ? [{ term: 'Endpoint:', value: tool.status.endpoint, mono: true }] : []),
-    ...(mcpConfig.substrateActor?.templateRef ? [{ term: 'Template:', value: ref(mcpConfig.substrateActor.templateRef), mono: true }] : []),
-    ...(mcpConfig.substrateActor?.poolRef ? [{ term: 'Pool:', value: ref(mcpConfig.substrateActor.poolRef), mono: true }] : []),
-    ...(actor?.actorID ? [{ term: 'Actor ID:', value: actor.actorID, mono: true }] : []),
-    ...(actor?.routeHost ? [{ term: 'Route Host:', value: actor.routeHost, mono: true }] : []),
-    ...(actor?.poolRef ? [{ term: 'Assigned Pool:', value: ref(actor.poolRef), mono: true }] : []),
-  ] : []
-
-  const status = !isBuiltin ? tool.status : undefined
-  const statusItems = status ? [
-    { term: 'Available:', value: status.available ? 'Yes' : 'No' },
-    ...(status.lastCheck ? [{ term: 'Last check:', value: new Date(status.lastCheck).toLocaleString(), mono: true }] : []),
-    ...(status.error ? [{ term: 'Error:', value: <span className="text-status-failed">{status.error}</span> }] : []),
-  ] : []
-
-  const title = isBuiltin ? (tool as Record<string, unknown>).name as string : tool.metadata?.name ?? toolName
+  const title = isBuiltin ? tool.name : tool.metadata.name
 
   return (
     <Page>
@@ -174,41 +209,16 @@ export function ToolDetail({ toolName }: { toolName: string }) {
               </span>
             )}
             <Tag>{isBuiltin ? 'Built-in' : 'Custom'}</Tag>
-            {!isBuiltin && tool.metadata?.namespace && <span>{tool.metadata.namespace}</span>}
+            {!isBuiltin && tool.metadata.namespace && <span>{tool.metadata.namespace}</span>}
           </>
         }
       />
 
       <p className="-mt-2 max-w-[70ch] text-[17px] leading-normal">
-        {isBuiltin ? (tool as Record<string, unknown>).description as string : tool.spec?.description}
+        {isBuiltin ? tool.description : tool.spec.description}
       </p>
 
-      {!isBuiltin && tool.spec && (
-        <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
-          {httpConfig && (
-            <Panel title="HTTP configuration">
-              <DefinitionList items={httpItems} />
-              {httpConfig.headers && Object.keys(httpConfig.headers).length > 0 && (
-                <div className="flex flex-col gap-2">
-                  <p className="label-mono text-muted-foreground">Headers:</p>
-                  <pre tabIndex={0} role="region" aria-label="HTTP headers" className={codeClassName}>{JSON.stringify(httpConfig.headers, null, 2)}</pre>
-                </div>
-              )}
-            </Panel>
-          )}
-          {mcpConfig && (
-            <Panel title="MCP Actor Configuration"><DefinitionList items={mcpItems} /></Panel>
-          )}
-          {!httpConfig && !mcpConfig && (
-            <Panel title="Configuration">
-              <DefinitionList items={[{ term: 'Backend:', value: 'Not configured' }]} />
-            </Panel>
-          )}
-          {status && (
-            <Panel title="Status"><DefinitionList items={statusItems} /></Panel>
-          )}
-        </div>
-      )}
+      {!isBuiltin && <CustomToolSections tool={tool} />}
 
       {parameters !== undefined && (
         <Panel title="Parameters (JSON Schema)" caption={rows.length > 0 ? rows.length : undefined} wide>

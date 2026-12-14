@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { ChevronDown, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -26,7 +26,7 @@ const SEARCH_LABEL = 'Search tasks, agents and commands'
 
 function isApplePlatform() {
   if (typeof navigator === 'undefined') return false
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+  return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 }
 
 function ThemeSwitch() {
@@ -71,7 +71,6 @@ export function Header() {
   const toggleSidebar = useUIStore((s) => s.toggleSidebar)
   const sidebarLabel = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   const setMobileSidebarOpen = useUIStore((s) => s.setMobileSidebarOpen)
-  const navigate = useNavigate()
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -82,11 +81,6 @@ export function Header() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
-
-  const handleLogout = () => {
-    clearToken()
-    navigate({ to: '/login' })
-  }
 
   return (
     <header className="z-20 flex h-14 shrink-0 items-center justify-between border-b border-border/80 bg-background px-2 sm:px-4 md:h-16 md:px-6">
@@ -145,7 +139,7 @@ export function Header() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={handleLogout}
+          onClick={clearToken}
           className="sm:ml-1"
           aria-label="Log out"
         >

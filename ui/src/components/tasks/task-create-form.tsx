@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card } from '@/components/ui/card'
@@ -73,7 +74,7 @@ function FormGroup({ label, children }: { label: string; children: React.ReactNo
 }
 
 export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' | 'container' } = {}) {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const createTask = useCreateTask()
   const agentsQuery = useAgentListAll()
   const agentsData = agentsQuery.error ? undefined : agentsQuery.data
@@ -173,7 +174,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
   const priorityIssue = priorityError(priority)
   const timeoutIssue = timeoutError(timeout)
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
     if (submittingRef.current) return
     submittingRef.current = true
@@ -328,12 +329,11 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
           { label: 'Publication branch', value: pushBranch },
           { label: 'Pull request base branch', value: prBaseBranch },
         ]) {
-          if (field.value.trim()) {
-            const branchError = workspacePublicationBranchError(field.value.trim())
-            if (branchError) {
-              toast.error(`${field.label} is invalid: ${branchError}`)
-              return false
-            }
+          const value = field.value.trim()
+          const branchError = value ? workspacePublicationBranchError(value) : undefined
+          if (branchError) {
+            toast.error(`${field.label} is invalid: ${branchError}`)
+            return false
           }
         }
       }
@@ -409,9 +409,9 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
       toast.success('Task created')
       const createdName = created?.metadata?.name
       if (createdName) {
-        navigate({ to: '/tasks/$taskId', params: { taskId: createdName } })
+        void navigate({ to: '/tasks/$taskId', params: { taskId: createdName } })
       } else {
-        navigate({ to: '/tasks' })
+        void navigate({ to: '/tasks' })
       }
       return true
     } catch (err) {
@@ -540,7 +540,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                       {selectedAIAgent.spec.providerRef?.name && <span>Provider CRD {selectedAIAgent.spec.providerRef.name}</span>}
                       {selectedAIAgent.spec.model?.provider && <span>{selectedAIAgent.spec.model.provider}</span>}
                       {selectedAIAgent.spec.model?.name && <span>{selectedAIAgent.spec.model.name}</span>}
-                      {(selectedAIAgent.spec.tools?.length ?? 0) > 0 && <span>{countLabel(selectedAIAgent.spec.tools!.length, 'tool')}</span>}
+                      {selectedAIAgent.spec.tools?.length ? <span>{countLabel(selectedAIAgent.spec.tools.length, 'tool')}</span> : null}
                     </div>
                   </div>
                 )}
@@ -635,7 +635,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                       {selectedAgent.spec.model?.provider && <span>{selectedAgent.spec.model.provider}</span>}
                       {selectedAgent.spec.model?.name && <span>{selectedAgent.spec.model.name}</span>}
                       {selectedAgent.spec.coordination?.enabled && <Badge variant="outline">Coordination</Badge>}
-                      {(selectedAgent.spec.tools?.length ?? 0) > 0 && <span>{countLabel(selectedAgent.spec.tools!.length, 'tool')}</span>}
+                      {selectedAgent.spec.tools?.length ? <span>{countLabel(selectedAgent.spec.tools.length, 'tool')}</span> : null}
                     </div>
                   </div>
                 )}
@@ -848,7 +848,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
               <Button type="submit" disabled={createTask.isPending}>
                 {createTask.isPending ? 'Creating...' : 'Create task'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => navigate({ to: '/tasks' })}>
+              <Button type="button" variant="outline" onClick={() => void navigate({ to: '/tasks' })}>
                 Cancel
               </Button>
             </div>

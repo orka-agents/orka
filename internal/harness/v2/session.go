@@ -526,6 +526,9 @@ func (r CreateRuntimeSessionResponse) ValidateFor(request CreateRuntimeSessionRe
 	}
 	switch r.Classification.Class {
 	case RequestClassificationFresh, RequestClassificationDuplicate:
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("session create response classification %q is invalid", r.Classification.Class)
 	}
@@ -662,6 +665,9 @@ func (r FinalizeRuntimeSessionPublicationResponse) ValidateFor(request FinalizeR
 	}
 	switch r.Classification.Class {
 	case RequestClassificationFresh, RequestClassificationDuplicate:
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("publication finalization response classification %q is invalid", r.Classification.Class)
 	}
@@ -742,6 +748,9 @@ func (r DeleteRuntimeSessionResponse) ValidateFor(request DeleteRuntimeSessionRe
 		if r.Classification.Phase != OperationPhaseDeleted {
 			return fmt.Errorf("duplicate delete response must replay deleted phase, got %q", r.Classification.Phase)
 		}
+	case RequestClassificationAlreadyAccepted, RequestClassificationSettled,
+		RequestClassificationDigestConflict, RequestClassificationStaleFence, RequestClassificationExpired:
+		fallthrough
 	default:
 		return fmt.Errorf("delete response classification %q is invalid", r.Classification.Class)
 	}

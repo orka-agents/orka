@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { toast } from 'sonner'
 import { useAttention } from '@/hooks/use-attention'
 import { useUIStore } from '@/stores/ui'
@@ -48,7 +48,7 @@ export function useNotifications() {
 }
 
 export function useNotificationAlerts(items: AttentionItem[], loaded: boolean, unreadCount: number) {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const inTab = useNotificationsStore((s) => s.inTab)
   const desktop = useNotificationsStore((s) => s.desktop)
@@ -65,14 +65,19 @@ export function useNotificationAlerts(items: AttentionItem[], loaded: boolean, u
       seen.current = new Set(items.map((item) => item.id))
       return
     }
-    const fresh = items.filter((item) => !seen.current!.has(item.id))
-    for (const item of fresh) seen.current.add(item.id)
+    const previous = seen.current
+    const fresh = items.filter((item) => !previous.has(item.id))
+    for (const item of fresh) previous.add(item.id)
     for (const item of fresh) {
       if (item.kind !== 'approval' || !item.task) continue
       const taskName = item.task.name
-      const open = () => item.approval
-        ? navigate({ to: '/approvals', search: { review: item.id } })
-        : navigate({ to: '/tasks/$taskId', params: { taskId: taskName }, search: { tab: 'approvals' } })
+      const open = () => {
+        if (item.approval) {
+          void navigate({ to: '/approvals', search: { review: item.id } })
+        } else {
+          void navigate({ to: '/tasks/$taskId', params: { taskId: taskName }, search: { tab: 'approvals' } })
+        }
+      }
       const title = notificationTitle(item)
       const detail = notificationDetail(item)
       if (inTab) toast(title, { description: detail, action: { label: 'Review', onClick: open } })

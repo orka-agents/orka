@@ -226,7 +226,7 @@ describe('use-execution-events hooks', () => {
         })
       }),
     )
-    const { result } = renderHook(() => useTaskApprovals('tk', true, 50), { wrapper: createWrapper() })
+    const { result } = renderHook(() => useTaskApprovals('tk', { pollIntervalMs: 50 }), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     const afterFirst = calls
     await new Promise((r) => setTimeout(r, 250))
@@ -242,7 +242,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 50, true),
+      () => useTaskApprovals('tk', { pollIntervalMs: 50, taskRunning: true }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -261,7 +261,7 @@ describe('use-execution-events hooks', () => {
         })
       }),
     )
-    const { result } = renderHook(() => useTaskApprovals('tk', true, 50), { wrapper: createWrapper() })
+    const { result } = renderHook(() => useTaskApprovals('tk', { pollIntervalMs: 50 }), { wrapper: createWrapper() })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     await waitFor(() => expect(calls).toBeGreaterThan(1), { timeout: 1000 })
   })
@@ -279,7 +279,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 50, false, true),
+      () => useTaskApprovals('tk', { pollIntervalMs: 50, taskTerminal: true }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -309,7 +309,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 20, false, true, 'uid-v2'),
+      () => useTaskApprovals('tk', { pollIntervalMs: 20, taskTerminal: true, taskUid: 'uid-v2' }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -335,7 +335,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result, rerender } = renderHook(
-      ({ terminal }) => useTaskApprovals('tk', true, 20, !terminal, terminal, 'uid-v2'),
+      ({ terminal }) => useTaskApprovals('tk', { pollIntervalMs: 20, taskRunning: !terminal, taskTerminal: terminal, taskUid: 'uid-v2' }),
       { wrapper: createWrapper(), initialProps: { terminal: false } },
     )
     await waitFor(() => expect(result.current.data?.approvals[0].executionOutcome).toBe('running'))
@@ -363,7 +363,7 @@ describe('use-execution-events hooks', () => {
       }),
     )
     const { result } = renderHook(
-      () => useTaskApprovals('tk', true, 20, false, true, 'uid-unsupported'),
+      () => useTaskApprovals('tk', { pollIntervalMs: 20, taskTerminal: true, taskUid: 'uid-unsupported' }),
       { wrapper: createWrapper() },
     )
     await waitFor(() => expect(result.current.error).toBeTruthy())

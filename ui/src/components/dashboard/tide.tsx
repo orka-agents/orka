@@ -95,7 +95,7 @@ function Banner({ data }: { data?: AttentionResponse }) {
 }
 
 function AttentionRow({ item, task }: { item: AttentionItem; task?: Task }) {
-  const query = useTaskApprovals(item.task?.name ?? '', !!item.approval, 30000, false, false, item.task?.uid)
+  const query = useTaskApprovals(item.task?.name ?? '', { enabled: !!item.approval, pollIntervalMs: 30000, taskUid: item.task?.uid })
   const action = !query.error && query.data?.approvals.find((a) => a.id === item.approval?.id && a.status === 'pending')?.action
   const approval = item.kind === 'approval'
   const failure = item.kind === 'failed'

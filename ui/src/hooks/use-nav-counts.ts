@@ -54,7 +54,7 @@ export function useNavCounts(): NavCounts {
     agents: plainCount(agents),
     tools: plainCount(tools),
     sessions: sessionPages
-      ? { count: sessionPages.reduce((sum, page) => sum + page.items.length, 0), truncated: Boolean(sessions.hasNextPage) }
+      ? { count: sessionPages.reduce((sum, page) => sum + page.items.length, 0), truncated: sessions.hasNextPage }
       : null,
   }
 }

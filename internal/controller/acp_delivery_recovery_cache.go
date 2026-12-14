@@ -31,9 +31,12 @@ func acpDeliveryRecoveryVerdictSettled(task *corev1alpha1.Task, attempt *store.P
 		return deliveryFinal
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
 		return deliveryFinal || !cleanupPending
-	default:
-		return false
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
 	}
+	return false
 }
 
 const acpSettledDeliveryRecoveryCacheSize = 16384
