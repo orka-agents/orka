@@ -488,12 +488,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorWakeupRequeue(ctx context
 			if suspended && run.Trigger == repositoryMonitorRunTriggerSettle {
 				continue
 			}
-			dormant, err := store.MonitorRunIsDormantWakeup(ctx, r.Store, run, now)
+			wakeup, err := store.MonitorRunIsWakeup(ctx, r.Store, run)
 			if err != nil {
 				return 0, err
 			}
-			if dormant {
-				return max(time.Until(run.StartedAt), time.Second), nil
+			if wakeup {
+				return max(run.StartedAt.Sub(now), time.Second), nil
 			}
 		}
 		if next == "" {

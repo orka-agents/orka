@@ -16,7 +16,14 @@ type monitorWakeupEventLister interface {
 }
 
 func MonitorRunIsDormantWakeup(ctx context.Context, events monitorWakeupEventLister, run MonitorRun, now time.Time) (bool, error) {
-	if run.Phase != "queued" || !run.StartedAt.After(now) {
+	if !run.StartedAt.After(now) {
+		return false, nil
+	}
+	return MonitorRunIsWakeup(ctx, events, run)
+}
+
+func MonitorRunIsWakeup(ctx context.Context, events monitorWakeupEventLister, run MonitorRun) (bool, error) {
+	if run.Phase != "queued" {
 		return false, nil
 	}
 	if run.Trigger == "settle" {
