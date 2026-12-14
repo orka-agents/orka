@@ -29,7 +29,6 @@ func TestCopyInfoSharesNothing(t *testing.T) {
 			}
 		case reflect.Map, reflect.Interface, reflect.Func, reflect.Chan:
 			t.Fatalf("ProviderInfo.%s is a %s; teach copyInfo to copy it and this test to check it", name, field.Kind())
-
 		}
 	}
 	copied := reflect.ValueOf(copyInfo(info))
@@ -38,7 +37,6 @@ func TestCopyInfoSharesNothing(t *testing.T) {
 		case reflect.Slice, reflect.Pointer:
 			require.NotEqualf(t, value.Field(i).Pointer(), copied.Field(i).Pointer(),
 				"copyInfo shares ProviderInfo.%s with the provider's report", value.Type().Field(i).Name)
-
 		}
 	}
 }
@@ -54,7 +52,6 @@ func requireNoReferences(t *testing.T, path string, typ reflect.Type) {
 			}
 		case reflect.Slice, reflect.Pointer, reflect.Map, reflect.Interface, reflect.Func, reflect.Chan:
 			t.Fatalf("ProviderInfo.%s is a %s; teach copyInfo to copy it", fieldPath, field.Type.Kind())
-
 		}
 	}
 }

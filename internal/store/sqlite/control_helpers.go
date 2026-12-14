@@ -49,7 +49,6 @@ func marshalOptionalControlJSON(value any) ([]byte, error) {
 		if reflected.IsNil() {
 			return nil, nil
 		}
-
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -87,5 +86,3 @@ func nullTimeValue(value *time.Time) any {
 	}
 	return value.UTC()
 }
-
-var _ store.DurableControlStore = (*Store)(nil)

@@ -51,7 +51,6 @@ func DiagnoseSubstrate(ctx context.Context, cfg SubstrateConfig, templateName st
 			reason = "selected native Atespace does not exist"
 		case codes.Unimplemented:
 			reason = "server does not implement the supported native ateapi.Control protocol"
-
 		}
 		check("control-api", false, reason)
 		return report

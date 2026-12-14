@@ -169,7 +169,6 @@ func (g *generator) typeString(t reflect.Type) (string, error) {
 		if t.NumMethod() == 0 {
 			return "any", nil
 		}
-
 	}
 	return "", fmt.Errorf("unsupported parameter type %s", t)
 }
