@@ -87,14 +87,6 @@ func repositoryMonitorPullRequestBodyClosesIssue(body string, issueNumber int64)
 	return pattern.MatchString(body)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubBaseURL() string {
-	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
-	if baseURL == "" {
-		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
-	}
-	return baseURL
-}
-
 func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGet(ctx context.Context, token, endpoint string, into any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

@@ -79,7 +79,7 @@ func TestRepositoryMonitorReviewRoundsSkipUnfinishedExhaustivePasses(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupControllerSQLiteStore(t)
-			monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "unfinished", Namespace: "default"}}
+			monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "unfinished", Namespace: "default", UID: types.UID("uid-unfinished")}}
 			monitor.Spec.Review.Exhaustive = true
 			passTask := repositoryMonitorReviewIngestTestTask("h2-pass-1-task", monitor.Name, 6, "h2")
 			r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(passTask).Build(), Scheme: scheme, Store: db}
@@ -228,7 +228,7 @@ func TestRepositoryMonitorRoundsToPassRecordsEachPullRequestOnce(t *testing.T) {
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "first-pass", Namespace: "default"}}
+	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "first-pass", Namespace: "default", UID: types.UID("uid-first-pass")}}
 	pendingTask := repositoryMonitorReviewIngestTestTask("pass-1-task", monitor.Name, 4, "h2")
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pendingTask).Build()
 	r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db}

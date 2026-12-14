@@ -146,10 +146,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckReportedCI(ctx conte
 	}
 	failed = append(failed, status.failed...)
 	if len(failed) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, pending: pending, incomplete: status.incomplete || status.reason == repositoryMonitorCIChecksIncomplete}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, pending: pending, statusPending: status.statusPending, incomplete: status.incomplete || status.reason == repositoryMonitorCIChecksIncomplete}, nil
 	}
 	if len(pending) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending, pending: pending, statusPending: status.statusPending}, nil
 	}
 	if status.reason == "ci_checks_missing" && considered > 0 {
 		return repositoryMonitorCIResult{passed: true}, nil
@@ -171,8 +171,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 	if err != nil {
 		return repositoryMonitorCIResult{}, err
 	}
-	considered, pending, incomplete := 0, false, false
-	var failed []repositoryMonitorCIFailure
+	considered, incomplete := 0, false
+	var failed, pending []repositoryMonitorCIFailure
 	for page := 1; ; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/commits/%s/status?per_page=100&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha), page)
 		var response struct {
@@ -190,7 +190,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 			switch status.State {
 			case repositoryMonitorStatusSuccess:
 			case repositoryMonitorStatusPending:
-				pending = true
+				pending = append(pending, repositoryMonitorCIFailure{name: status.Context, source: repositoryMonitorCIFailureSourceStatus, id: status.ID, conclusion: status.State, description: status.Description, url: status.TargetURL})
 			default:
 				failed = append(failed, repositoryMonitorCIFailure{name: status.Context, source: repositoryMonitorCIFailureSourceStatus, id: status.ID, conclusion: status.State, description: status.Description, url: status.TargetURL})
 			}
@@ -201,13 +201,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 		}
 	}
 	if len(failed) > 0 {
-		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, incomplete: incomplete}, nil
+		return repositoryMonitorCIResult{reason: repositoryMonitorCINotGreen, failed: failed, statusPending: pending, incomplete: incomplete}, nil
 	}
 	if incomplete {
 		return repositoryMonitorCIResult{reason: repositoryMonitorCIChecksIncomplete}, nil
 	}
-	if pending {
-		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending}, nil
+	if len(pending) > 0 {
+		return repositoryMonitorCIResult{reason: repositoryMonitorAutomergeReasonCIPending, statusPending: pending}, nil
 	}
 	if considered == 0 {
 		return repositoryMonitorCIResult{reason: "ci_checks_missing"}, nil
@@ -216,12 +216,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCheckCommitStatus(ctx con
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx context.Context, endpoint, token string, out any) error {
+	_, err := r.fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx, endpoint, token, "application/vnd.github+json", out)
+	return err
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSONWithHeaders(ctx context.Context, endpoint, token, accept string, out any) (http.Header, error) {
+	data, header, err := r.fetchRepositoryMonitorAuthorizedBody(ctx, endpoint, token, accept, repositoryMonitorGitHubResponseLimit)
+	if err != nil {
+		return nil, err
+	}
+	return header, json.Unmarshal(data, out)
+}
+
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedBody(ctx context.Context, endpoint, token, accept string, limit int64) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	req.Header.Set("Authorization", strings.Join([]string{bearerAuthScheme, token}, " "))
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	httpClient := r.HTTPClient
 	if httpClient == nil {
@@ -229,15 +242,19 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorAuthorizedJSON(ctx c
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	data, err := io.ReadAll(io.LimitReader(resp.Body, repositoryMonitorGitHubResponseLimit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data)}
+		return nil, nil, &repositoryMonitorGitHubAPIError{Operation: "automerge gate", StatusCode: resp.StatusCode, Body: string(data), RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header)}
 	}
-	return json.Unmarshal(data, out)
+	return data, resp.Header, nil
+}
+
+func repositoryMonitorGitHubHeadersRateLimited(header http.Header) bool {
+	return strings.TrimSpace(header.Get("X-RateLimit-Remaining")) == "0" || strings.TrimSpace(header.Get("Retry-After")) != ""
 }

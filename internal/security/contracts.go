@@ -308,12 +308,19 @@ type DroppedFindingDiagnostic struct {
 	Layer  string `json:"layer"`
 }
 
+type PatchReattackCheck struct {
+	Variant string `json:"variant"`
+	Outcome string `json:"outcome"`
+	Note    string `json:"note,omitempty"`
+}
+
 type PatchSummaryArtifact struct {
 	SchemaVersion          int                          `json:"schemaVersion"`
 	FindingID              string                       `json:"findingId"`
 	Summary                string                       `json:"summary"`
 	ChangedFiles           []string                     `json:"changedFiles"`
 	TestsRun               []PatchTestRun               `json:"testsRun,omitempty"`
+	ReattackChecks         []PatchReattackCheck         `json:"reattackChecks,omitempty"`
 	ControllerVerification *PatchControllerVerification `json:"controllerVerification,omitempty"`
 	Risk                   string                       `json:"risk"`
 }

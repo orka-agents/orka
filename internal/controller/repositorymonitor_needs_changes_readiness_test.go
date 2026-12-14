@@ -90,7 +90,7 @@ func TestRepositoryMonitorNeedsChangesReadinessReflectsRepairEligibility(t *test
 			if tc.conflicted {
 				body = strings.Replace(body, `"mergeable_state":"clean"`, `"mergeable_state":"dirty"`, 1)
 			}
-			server := newRepositoryMonitorSinglePullRequestServerWithBodyAndAuth(t, 1, body, "Bearer forge-token")
+			server := newUnstartedRepositoryMonitorSinglePullRequestServer(t, 1, body, "Bearer forge-token")
 			t.Cleanup(server.Close)
 			original := server.Config.Handler
 			var statuses []repositoryMonitorCommitStatus
@@ -119,6 +119,7 @@ func TestRepositoryMonitorNeedsChangesReadinessReflectsRepairEligibility(t *test
 					original.ServeHTTP(w, req)
 				}
 			})
+			server.Start()
 			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
 			require.NoError(t, db.CreateMonitorRun(t.Context(), &store.MonitorRun{
 				ID: "inventory", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,

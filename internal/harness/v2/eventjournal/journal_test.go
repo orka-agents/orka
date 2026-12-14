@@ -603,6 +603,82 @@ func TestJournalFailsClosedAcrossSessionTaskTurns(t *testing.T) {
 	}
 }
 
+func TestJournalPreservesCanonicalToolKindAcrossSessionTaskTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eventStore := storetest.NewFakeExecutionEventStore()
+	mapCtx := testMapContext()
+	firstState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := testJournalSecretPrefix
+	suffix := strings.Repeat("b", 24)
+	first := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdatePlan,
+		Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{
+			Content: prefix, Status: harnessv2.PlanEntryInProgress,
+		}}},
+	})
+	if appended, isNew, err := firstState.AppendUpdateIfNew(ctx, first); err != nil || !isNew || appended == nil ||
+		!strings.Contains(appended.ContentText, prefix) {
+		t.Fatalf("first Task did not publish the first fragment: new=%t err=%v", isNew, err)
+	}
+
+	mapCtx.TaskName = testJournalSecondTaskName
+	mapCtx.StreamID = testJournalSecondTaskName
+	secondState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !secondState.logicalFieldHistorySaturated {
+		t.Fatal("continued session journal did not enter fail-closed redaction mode")
+	}
+	second := testUpdateEvent(2, first.Identity.Timestamp.Add(time.Millisecond), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdateToolCallUpdate,
+		ToolCall: &harnessv2.ToolCallUpdate{
+			ToolCallID: "call-second-turn", Title: suffix, Kind: "execute", Status: harnessv2.ToolCallStatusCompleted,
+			Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: suffix}},
+		},
+	})
+	second.Identity.TaskUID = "task-uid-2"
+	second.Identity.PromptID = "prompt-2"
+	if _, isNew, err := secondState.AppendUpdateIfNew(ctx, second); err != nil || !isNew {
+		t.Fatalf("append second Task tool event: new=%t err=%v", isNew, err)
+	}
+	listed, err := eventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
+		Namespace: mapCtx.Namespace, StreamType: store.ExecutionEventStreamTypeTask, StreamID: mapCtx.StreamID, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Type != executionevents.ExecutionEventTypeToolCallCompleted {
+		t.Fatal("expected one persisted completed tool event in the second Task")
+	}
+	persisted := listed[0]
+	var content struct {
+		Title    string `json:"title"`
+		ToolKind string `json:"toolKind"`
+	}
+	if err := json.Unmarshal(persisted.Content, &content); err != nil {
+		t.Fatal(err)
+	}
+	if content.ToolKind != "execute" || persisted.ToolName != "execute" {
+		t.Fatalf("persisted toolKind = %q, toolName = %q, want both execute", content.ToolKind, persisted.ToolName)
+	}
+	redacted := executionevents.ExecutionEventRedactedValue
+	if content.Title != redacted || persisted.Summary != redacted || persisted.ContentText != redacted {
+		t.Fatal("persisted title, summary and output must remain redacted")
+	}
+	encoded, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), suffix) {
+		t.Fatal("persisted event contains the second credential fragment")
+	}
+}
+
 func TestJournalFailsClosedAcrossNonJournalSessionText(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

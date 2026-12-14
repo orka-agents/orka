@@ -463,7 +463,7 @@ func TestServerChecksTheRequestDataset(t *testing.T) {
 	require.Empty(t, provider.callsTo("SavePlan"))
 }
 
-func TestServerRechecksTheDatasetBeforeEachRead(t *testing.T) {
+func TestServerRechecksTheDatasetBeforeEachReadByDefault(t *testing.T) {
 	provider := newRecordingProvider()
 	conn := wiretest.Dial(t, wire.ServerConfig{State: provider})
 	client := wire.NewClient(conn, wire.ClientConfig{Dataset: testDataset})
@@ -627,6 +627,38 @@ func TestFailedAuthenticationIsUnauthenticated(t *testing.T) {
 	require.ErrorIs(t, err, storagev1.ErrUnauthenticated)
 	require.False(t, errors.Is(err, storagev1.ErrOutcomeUnknown), "an unauthenticated write committed nothing")
 	require.Empty(t, provider.callsTo("SavePlan"))
+}
+
+type undecided struct{}
+
+func (undecided) Authenticate(_ context.Context, _ string, header metadata.MD) error {
+	return fmt.Errorf("%w: token %q could not be verified", storagev1.ErrUnavailable, header.Get("authorization"))
+}
+
+func TestUndecidedAuthenticationIsUnavailable(t *testing.T) {
+	provider := newRecordingProvider()
+	observer := observedCalls{calls: make(chan wire.CallInfo, 8)}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	server, err := wire.NewServer(wire.ServerConfig{State: provider, Authenticator: undecided{}, Observer: observer, Logger: logger})
+	require.NoError(t, err)
+	client := wire.NewClient(serveInsecure(t, server), wire.ClientConfig{Dataset: testDataset})
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer secret-credential-value")
+
+	err = client.SavePlan(ctx, "n", "t", &storagev1.PlanState{})
+	require.ErrorIs(t, err, storagev1.ErrUnavailable)
+	require.NotErrorIs(t, err, storagev1.ErrOutcomeUnknown, "a write refused before its request was read committed nothing")
+	require.NotErrorIs(t, err, storagev1.ErrUnauthenticated)
+	require.NotContains(t, err.Error(), "secret-credential-value")
+	_, err = client.GetPlan(ctx, "n", "t")
+	require.ErrorIs(t, err, storagev1.ErrUnavailable)
+	require.Empty(t, provider.calls, "the provider never ran")
+
+	call := <-observer.calls
+	require.Equal(t, "SavePlan", call.Method)
+	require.Equal(t, codes.Unavailable, call.Code)
+	require.Equal(t, wire.ReasonUnavailable, call.Reason)
+	require.NotContains(t, logs.String(), "secret-credential-value")
 }
 
 type leakyAuthenticator struct{}

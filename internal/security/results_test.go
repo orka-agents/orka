@@ -611,3 +611,125 @@ func TestValidateFindingsV2StructuredThreatModelFields(t *testing.T) {
 		t.Fatalf("ValidateFindingsV2(placeholder attacker) = accepted:%d dropped:%#v, want placeholder drop", len(res.Accepted), res.Dropped)
 	}
 }
+
+func TestParseValidationResultAttackTraceCounterevidenceAndGitHistory(t *testing.T) {
+	t.Parallel()
+	expected := AgentResultBinding{
+		RepositoryScan: "orka",
+		ScanID:         "scan_1",
+		PolicyDigest:   "sha256:policy",
+	}
+	finding := &store.Finding{
+		ID:       "finding_1",
+		FilePath: "internal/api/handler.go",
+		Line:     42,
+		Evidence: []store.FindingEvidenceRef{{
+			Kind:      fileLocationKind,
+			Path:      "internal/api/handler.go",
+			StartLine: 30,
+			EndLine:   60,
+		}},
+	}
+	validEnvelope := ValidationResultEnvelope{
+		SchemaVersion:  AgentResultSchemaVersion,
+		Kind:           AgentResultKindValidation,
+		RepositoryScan: expected.RepositoryScan,
+		ScanID:         expected.ScanID,
+		FindingID:      finding.ID,
+		PolicyDigest:   expected.PolicyDigest,
+		Validation: ValidationArtifact{
+			Version:   1,
+			FindingID: finding.ID,
+			Status:    validationStatusValidated,
+			Summary:   "Confirmed unauthenticated handler reaches privileged store write.",
+			AttackTrace: &ValidationAttackTrace{
+				EntryPoint: "POST /api/v1/admin/reset",
+				Hops: []ValidationTraceHop{
+					{Role: "entry", Path: "internal/api/router.go", Line: 18, Symbol: "registerRoutes", Note: "route registered without auth middleware"},
+					{Role: "sink", Path: "internal/api/handler.go", Line: 42, Symbol: "resetState", Note: "writes directly to store"},
+				},
+				Sink: "store.ResetAll",
+			},
+			CounterevidenceChecks: []string{
+				"Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group.",
+			},
+			GitHistoryCheck: &ValidationGitHistoryCheck{
+				Verdict:   GitHistoryVerdictPresent,
+				CommitSHA: "0123456789abcdef0123456789abcdef01234567",
+				Summary:   "No recent commit added auth middleware to /api/v1/admin/reset.",
+			},
+		},
+	}
+
+	expectation := ValidationResultExpectation{
+		Binding: expected,
+		Finding: finding,
+	}
+
+	got, err := ParseValidationResult(mustMarshalSecurityResult(t, validEnvelope), expectation)
+	if err != nil {
+		t.Fatalf("ParseValidationResult(valid) error = %v", err)
+	}
+	if got.AttackTrace == nil || len(got.AttackTrace.Hops) != 2 || got.AttackTrace.Sink != "store.ResetAll" {
+		t.Fatalf("AttackTrace = %#v, want populated 2-hop trace", got.AttackTrace)
+	}
+	if len(got.CounterevidenceChecks) != 1 {
+		t.Fatalf("CounterevidenceChecks = %#v, want 1 entry", got.CounterevidenceChecks)
+	}
+	if got.GitHistoryCheck == nil || got.GitHistoryCheck.Verdict != GitHistoryVerdictPresent {
+		t.Fatalf("GitHistoryCheck = %#v, want verdict=present", got.GitHistoryCheck)
+	}
+
+	badPath := validEnvelope
+	badPath.Validation.AttackTrace = &ValidationAttackTrace{
+		EntryPoint: "POST /api/v1/admin/reset",
+		Hops:       []ValidationTraceHop{{Path: "../etc/passwd", Line: 1}},
+		Sink:       "store.ResetAll",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, badPath), expectation); err == nil || !strings.Contains(err.Error(), "safe repo-relative path") {
+		t.Fatalf("ParseValidationResult(bad hop path) error = %v, want safe path error", err)
+	}
+
+	contradictory := validEnvelope
+	contradictory.Validation.GitHistoryCheck = &ValidationGitHistoryCheck{
+		Verdict: GitHistoryVerdictAlreadyFixed,
+		Summary: "Fixed in recent commit.",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, contradictory), expectation); err == nil || !strings.Contains(err.Error(), "cannot be combined with status=validated") {
+		t.Fatalf("ParseValidationResult(already_fixed+validated) error = %v, want contradiction error", err)
+	}
+
+	alreadyFixedFailed := contradictory
+	alreadyFixedFailed.Validation.Status = validationStatusFailed
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, alreadyFixedFailed), expectation); err != nil {
+		t.Fatalf("ParseValidationResult(already_fixed+failed) error = %v, want nil", err)
+	}
+
+	badVerdict := validEnvelope
+	badVerdict.Validation.GitHistoryCheck = &ValidationGitHistoryCheck{Verdict: "bogus"}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, badVerdict), expectation); err == nil || !strings.Contains(err.Error(), "unsupported validation.git_history_check.verdict") {
+		t.Fatalf("ParseValidationResult(bad verdict) error = %v, want unsupported verdict error", err)
+	}
+
+	nulPath := validEnvelope
+	nulPath.Validation.AttackTrace = &ValidationAttackTrace{
+		EntryPoint: "POST /api/v1/admin/reset",
+		Hops:       []ValidationTraceHop{{Path: "internal/\x00handler.go", Line: 1}},
+		Sink:       "store.ResetAll",
+	}
+	if _, err := ParseValidationResult(mustMarshalSecurityResult(t, nulPath), expectation); err == nil || !strings.Contains(err.Error(), "is not valid text") {
+		t.Fatalf("ParseValidationResult(nul hop path) error = %v, want invalid text error", err)
+	}
+
+	for _, malformed := range []string{`{"guard":"none"}`, `42`, `[{"guard":"none"}]`, `[null]`, `["checked guard", null]`} {
+		rawBad := strings.Replace(
+			string(mustMarshalSecurityResult(t, validEnvelope)),
+			`"counterevidence_checked":["Checked router middleware chain in internal/api/router.go:10-25; route is outside auth group."]`,
+			`"counterevidence_checked":`+malformed,
+			1,
+		)
+		if _, err := ParseValidationResult([]byte(rawBad), expectation); err == nil || !strings.Contains(err.Error(), "validation.counterevidence_checked must be a list of strings") {
+			t.Fatalf("ParseValidationResult(malformed counterevidence_checked=%s) error = %v, want list-of-strings error", malformed, err)
+		}
+	}
+}

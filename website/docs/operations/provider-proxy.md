@@ -56,7 +56,9 @@ request succeeds through it before connecting Orka.
 proxy can resend a direct, streaming Codex inference POST to the exact `/v1/responses`
 endpoint if the auth proxy confirms **HTTP 429** from that route before
 anything is relayed to Codex. Unqualified requests still report the failure;
-they are not replayed or subject to the retry timeout. The original send
+the session proxy does not replay them or apply the retry timeout. With
+[auth proxy retries](#retrying-in-the-auth-proxy-for-a-pass-through-upstream)
+enabled, the auth proxy may resend them instead. The original send
 counts toward a maximum of three. Once a qualified 429 is observed, backoff,
 retry response headers, and reading the final HTTP error body share a
 30-second budget from the first send. If a retry returns 503 and its body
@@ -84,7 +86,8 @@ settles the prompt before Codex acknowledges cancellation, the result is
 compaction, query-bearing requests and tools) and other runtimes do not use
 this policy. No Task, ACP prompt or tool is retried.
 
-The session proxy is the only retry owner in this Orka path. The Codex
+Unless auth proxy retries are enabled, the session proxy is the only retry
+owner in this Orka path. The Codex
 profile disables native HTTP retries, stream reconnects and unbounded
 connection retries; the ACP adapter submits the turn to Codex, and the Orka
 auth proxy forwards the nonempty inference POST without a rewindable body.
@@ -187,6 +190,76 @@ usage nor the model's context window tells a session how much deployment
 capacity remains. Preventing a burst requires bounded, cancellable admission
 before each physical model send, against the same operator-allocated deployment
 budget across callers and replicas. This is not a feature of Vekil v0.14.14.
+
+### Retrying in the auth proxy for a pass-through upstream
+
+Some upstreams relay the provider's own response status unchanged: the
+provider endpoint itself, or a credential proxy that neither retries nor
+rewrites streams. For these, the auth proxy sees the provider's status as the
+provider sent it, so it can retry on its own instead of through a qualified
+Codex route:
+
+```yaml
+providerProxy:
+  upstreamRetry:
+    enabled: true
+    bufferBytes: 33554432
+```
+
+With it enabled, the auth proxy resends a request in two cases, both before it
+has relayed any response header or byte to the runtime:
+
+- The upstream answered with HTTP **429**.
+- The connection failed before the proxy finished trying to write the
+  request, for example when the dial or TLS handshake failed. The provider
+  can't have received it.
+
+It never resends:
+
+- once writing the request has ended, even if it failed partway or no
+  response arrived;
+- after a 200 response has started streaming, including a stream that later
+  reports a rate limit;
+- for any other status.
+
+Each request gets at most three sends. The proxy waits for the longest
+`Retry-After`, `Retry-After-Ms` or `X-Ms-Retry-After-Ms` hint, or a jittered
+backoff from 500 ms when there is none. Retries stop 60 seconds after the
+first send. If a hint would wait past that, the proxy relays the 429 at once
+with its original headers and body, and if a wait ends past it, the proxy
+relays the last 429 instead of sending again. That leaves the last send at least a
+minute of the runtime's two-minute response-header timeout. A request whose
+headers come only after a long non-streaming generation may still time out
+downstream after a late retry. It logs one line per retry with the
+attempt, status and delay, and never the request.
+
+To resend a request, the proxy keeps its body in memory until the response
+starts. It doesn't hold a body larger than 4 MiB, and `bufferBytes` (default
+32 MiB, a quarter of the default memory limit) caps the total held across all
+in-flight requests. A chunked body found to be larger keeps its first 4 MiB
+counted until it has been sent. A request that doesn't fit streams through as
+before, without a retry. Raise `bufferBytes` together with
+`providerProxy.resources.limits.memory`.
+
+A request waiting to retry keeps its slot under `--max-concurrent-requests`
+(`ORKA_PROVIDER_AUTH_PROXY_MAX_CONCURRENT_REQUESTS`, default 32). While the
+provider is throttling, waiting requests can fill every slot, and the proxy
+then answers new requests with its own 429 without sending them. Size the
+limit for the number of concurrent sessions you expect to be throttled.
+
+Requests that carry a qualified Codex challenge are never retried here, so
+the session proxy stays their only retry owner.
+
+The option is off by default for two reasons:
+
+- A gateway upstream can report HTTP 429 after it has accepted the request
+  (see [Vekil and Azure/Foundry](#vekil-and-azurefoundry)). Resending that
+  request repeats work the model already did.
+- Clients that keep their own retries would multiply the sends for each
+  request. Built-in Codex runtimes disable theirs; other runtimes may not.
+
+To turn it off, set `providerProxy.upstreamRetry.enabled: false`, or drop the
+`--upstream-retry` flag (`ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY`).
 
 ## Example: Vekil on the same cluster
 
