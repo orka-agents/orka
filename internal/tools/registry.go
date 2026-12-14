@@ -86,6 +86,7 @@ type ToolContext struct {
 	WatchNamespace               string
 	EnforceNamespaceIsolation    bool
 	Brokered                     bool
+	RuntimeProviderKind          string
 	TaskProvenanceProtected      bool
 	ExternalEffects              store.ExternalEffectStore
 	ExecutionEvents              store.DeduplicatingExecutionEventStore

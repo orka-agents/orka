@@ -103,7 +103,9 @@ func TestACPMCPBrokerHTTPDelegationPreservesTraceContext(t *testing.T) {
 				Effects: effects,
 				Executor: controller.RegistryACPMCPToolExecutor{Registry: registry, ContextFactory: func(ctx context.Context, call harnessv2.MCPBrokerCallRequest) (*tools.ToolContext, error) {
 					task, ok := controller.ACPMCPAuthenticatedTaskFromContext(ctx)
-					if !ok || task != credentials.Task {
+					wantTask := credentials.Task
+					wantTask.ProviderKind = profile.ProviderKind
+					if !ok || task != wantTask {
 						return nil, fmt.Errorf("broker lost authenticated Task identity")
 					}
 					brokerContexts <- captureContext(ctx)
