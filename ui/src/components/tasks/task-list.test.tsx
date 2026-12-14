@@ -101,7 +101,7 @@ describe('TaskList', () => {
 
   it('New Task button links to /tasks/new', async () => {
     render(<TaskList />)
-    const link = screen.getByText('New Task').closest('a')
+    const link = screen.getByText('New task').closest('a')
     expect(link).toHaveAttribute('href', '/tasks/new')
   })
 
@@ -368,7 +368,7 @@ describe('TaskList paging and access', () => {
     expect(screen.getByRole('button', { name: `Delete task ${name}` }).closest('td')).not.toHaveClass('hidden')
   })
 
-  it('lists loaded tasks newest first and keeps Name and Phase visible on narrow screens', async () => {
+  it('lists loaded tasks newest first and keeps Task and Status visible on narrow screens', async () => {
     server.use(
       http.get('/api/v1/tasks', () =>
         HttpResponse.json({
@@ -388,7 +388,7 @@ describe('TaskList paging and access', () => {
     expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
     expect(screen.getAllByRole('columnheader', { name: 'Type' })[0]).toBeInTheDocument()
     expect(screen.getAllByRole('columnheader', { name: 'Actions' })[0]).toBeInTheDocument()
-    expect(screen.getAllByRole('columnheader', { name: 'Phase' })[0]).not.toHaveClass('hidden')
+    expect(screen.getAllByRole('columnheader', { name: 'Status' })[0]).not.toHaveClass('hidden')
   })
 
   it('filtering by "ai" does not match Container tasks', async () => {

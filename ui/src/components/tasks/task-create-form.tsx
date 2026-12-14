@@ -431,8 +431,8 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
             <span>New</span>
           </>
         }
-        title="Create Task"
-        description="Create a new task for execution"
+        title="Create task"
+        description="Create a new task for execution."
       />
       <Card className="gap-0 p-5 min-[700px]:p-7">
           <form onSubmit={handleSubmit} className="flex flex-col gap-7">
@@ -445,7 +445,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={() => visitField('name')}
-                  placeholder="my-task"
+                  placeholder="e.g. nightly-report"
                   required
                   aria-invalid={fieldError('name', nameError) ? true : undefined}
                   aria-describedby={fieldError('name', nameError) ? 'task-name-error' : undefined}
@@ -472,7 +472,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
               <FormGroup label="Container">
                 <div className="space-y-2">
                   <label htmlFor="task-image" className="text-[13px] font-semibold">Image</label>
-                  <Input id="task-image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="alpine:latest" required />
+                  <Input id="task-image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="e.g. alpine:3.20" required />
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="task-command" className="text-[13px] font-semibold">Command</label>
@@ -480,7 +480,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                     id="task-command"
                     value={command}
                     onChange={(e) => setCommand(e.target.value)}
-                    placeholder="echo hello"
+                    placeholder={'sh -c "echo hello world"'}
                     aria-invalid={commandError ? true : undefined}
                     aria-describedby="task-command-help"
                   />
@@ -599,7 +599,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                     className="flex min-h-32 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Enter your prompt..."
+                    placeholder="What should the model do?"
                     required
                   />
                 </div>
@@ -609,7 +609,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
             {type === 'agent' && (
               <FormGroup label="Agent">
                 <div className="space-y-2">
-                  <label htmlFor="agent-ref" className="text-[13px] font-semibold">Agent Reference</label>
+                  <label htmlFor="agent-ref" className="text-[13px] font-semibold">Agent reference</label>
                   <Select value={agentRef} onValueChange={setAgentRef} disabled={dispatchableAgents.length === 0}>
                     <SelectTrigger id="agent-ref" className="max-w-full">
                       <span className="min-w-0 truncate"><SelectValue placeholder="Select an agent" /></span>
@@ -647,7 +647,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
                     className="flex min-h-32 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Enter your prompt..."
+                    placeholder="What should the agent do?"
                     required
                   />
                 </div>
@@ -661,7 +661,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
               aria-expanded={showAdvanced}
               aria-controls="task-advanced-options"
             >
-              {showAdvanced ? '▼' : '▶'} Advanced Options
+              {showAdvanced ? '▼' : '▶'} Advanced options
             </button>
 
             {showAdvanced && (
@@ -846,7 +846,7 @@ export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' |
 
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={createTask.isPending}>
-                {createTask.isPending ? 'Creating...' : 'Create Task'}
+                {createTask.isPending ? 'Creating...' : 'Create task'}
               </Button>
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/tasks' })}>
                 Cancel

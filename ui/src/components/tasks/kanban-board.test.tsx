@@ -234,7 +234,7 @@ describe('KanbanBoard', () => {
     expect(await screen.findByText('Column counts use 20 loaded tasks in resource-key order. More tasks exist.')).toBeInTheDocument()
   })
 
-  it('attention view groups Tasks into Needs you, Agent working and Done', async () => {
+  it('attention view groups Tasks into Needs you, Agents working and Done', async () => {
     const now = new Date().toISOString()
     server.use(
       http.get('/api/v1/tasks', () =>
@@ -264,7 +264,7 @@ describe('KanbanBoard', () => {
     render(<KanbanBoard view="attention" />)
     const needsYou = await screen.findByRole('region', { name: 'Needs you' })
     await waitFor(() => expect(needsYou).toHaveTextContent('Approval requested for github'))
-    const working = screen.getByRole('region', { name: 'Agent working' })
+    const working = screen.getByRole('region', { name: 'Agents working' })
     const done = screen.getByRole('region', { name: 'Done' })
     await waitFor(() => expect(working).toHaveTextContent('busy'))
     expect(working).toHaveTextContent('capacity')
@@ -290,14 +290,14 @@ describe('KanbanBoard', () => {
   it('opens on the attention lanes by default', async () => {
     render(<KanbanBoard />)
     expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Agent working' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Agents working' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Done' })).toBeInTheDocument()
   })
 
   it('offers both board views', async () => {
     render(<KanbanBoard view="phase" />)
     const nav = screen.getByRole('group', { name: 'Board view' })
-    expect(nav).toHaveTextContent('Needs you')
+    expect(nav).toHaveTextContent('By who acts next')
     expect(nav).toHaveTextContent('By phase')
   })
 
@@ -372,7 +372,7 @@ describe('KanbanBoard', () => {
       }),
     )
     render(<KanbanBoard view="attention" />)
-    expect(await screen.findByText(/Agent working and Done may include Tasks that need you/)).toBeInTheDocument()
+    expect(await screen.findByText(/Agents working and Done may include Tasks that need you/)).toBeInTheDocument()
     expect(page).toBe(10)
   })
 
@@ -407,7 +407,7 @@ describe('KanbanBoard', () => {
       server.use(tasks(), http.get('/api/v1/attention', async () => { await delay('infinite'); return ranking() }))
       render(<KanbanBoard view="attention" />)
       const done = await screen.findByRole('region', { name: 'Done' })
-      const working = screen.getByRole('region', { name: 'Agent working' })
+      const working = screen.getByRole('region', { name: 'Agents working' })
       await waitFor(() => expect(tasksServed).toBe(true))
       await new Promise((r) => setTimeout(r, 50))
       for (const lane of [done, working]) {
@@ -425,7 +425,7 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Could not load attention items'))
-      for (const name of ['Agent working', 'Done']) {
+      for (const name of ['Agents working', 'Done']) {
         const lane = screen.getByRole('region', { name })
         expect(lane).toHaveTextContent('Not sorted: the attention ranking could not be loaded')
         expect(lane).not.toHaveTextContent('parked-signoff')
@@ -439,14 +439,14 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Agent sign-off requested'))
-      await waitFor(() => expect(screen.getByRole('region', { name: 'Agent working' })).toHaveTextContent('busy'))
+      await waitFor(() => expect(screen.getByRole('region', { name: 'Agents working' })).toHaveTextContent('busy'))
 
       server.use(http.get('/api/v1/attention', () => HttpResponse.json({ error: { code: 403, message: 'denied' } }, { status: 403 })))
       await client.refetchQueries({ queryKey: ['attention'] })
 
       await waitFor(() => expect(needsYou).toHaveTextContent('Not authorized to view attention items'))
       expect(needsYou).not.toHaveTextContent('Agent sign-off requested')
-      expect(screen.getByRole('region', { name: 'Agent working' })).not.toHaveTextContent('busy')
+      expect(screen.getByRole('region', { name: 'Agents working' })).not.toHaveTextContent('busy')
       expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Not sorted')
     })
 
@@ -456,14 +456,14 @@ describe('KanbanBoard', () => {
       rawRender(<QueryClientProvider client={client}><KanbanBoard view="attention" /></QueryClientProvider>)
       const needsYou = await screen.findByRole('region', { name: 'Needs you' })
       await waitFor(() => expect(needsYou).toHaveTextContent('Agent sign-off requested'))
-      await waitFor(() => expect(screen.getByRole('region', { name: 'Agent working' })).toHaveTextContent('busy'))
+      await waitFor(() => expect(screen.getByRole('region', { name: 'Agents working' })).toHaveTextContent('busy'))
 
       server.use(http.get('/api/v1/attention', () => HttpResponse.json({ error: { code: 500, message: 'scan failed' } }, { status: 500 })))
       await client.refetchQueries({ queryKey: ['attention'] })
 
       expect(await screen.findByText(/Couldn't refresh the attention ranking \(scan failed\)/)).toBeInTheDocument()
       expect(needsYou).toHaveTextContent('Agent sign-off requested')
-      for (const name of ['Agent working', 'Done']) {
+      for (const name of ['Agents working', 'Done']) {
         const lane = screen.getByRole('region', { name })
         expect(lane).toHaveTextContent('Not sorted')
         expect(lane).not.toHaveTextContent('busy')
@@ -510,7 +510,7 @@ describe('KanbanBoard', () => {
         )
         const { unmount } = render(<KanbanBoard view="attention" />)
         const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-        const working = screen.getByRole('region', { name: 'Agent working' })
+        const working = screen.getByRole('region', { name: 'Agents working' })
         const done = screen.getByRole('region', { name: 'Done' })
         await waitFor(() => expect(working).toHaveTextContent('busy'))
         for (const name of ['parked-signoff', 'worker-wait']) {

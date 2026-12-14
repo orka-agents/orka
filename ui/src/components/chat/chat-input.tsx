@@ -71,7 +71,7 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Message the meta agent..."
+          placeholder="Describe what you want done"
           rows={1}
           className="min-h-9 w-full min-w-0 resize-none bg-transparent px-1 py-1.5 text-sm placeholder:text-muted-foreground focus-visible:outline-none disabled:opacity-50"
         />

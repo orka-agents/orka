@@ -31,6 +31,13 @@ describe('matchesTaskFilter', () => {
     expect(matchesTaskFilter(task('chain-repair', 'container', 'Failed'), 'ai')).toBe(true)
   })
 
+  it('matches the agent name', () => {
+    const reviewed = { ...task('pr-1482', 'agent', 'Running'), spec: { type: 'agent' as const, agentRef: { name: 'code-reviewer' } } }
+    expect(matchesTaskFilter(reviewed, 'reviewer')).toBe(true)
+    expect(matchesTaskFilter(reviewed, 'bug-fixer')).toBe(false)
+    expect(matchesTaskFilter(container, 'reviewer')).toBe(false)
+  })
+
   it('requires every term to match', () => {
     expect(matchesTaskFilter(container, 'container running')).toBe(true)
     expect(matchesTaskFilter(container, 'container failed')).toBe(false)

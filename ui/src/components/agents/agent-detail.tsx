@@ -60,7 +60,7 @@ function SystemPromptPanel({ agentName, prompt }: { agentName: string; prompt: N
   }
   return (
     <Panel
-      title="System Prompt"
+      title="System prompt"
       wide
       caption={ref && (
         <>From ConfigMap <code className="font-mono">{ref.name}</code>, key <code className="font-mono">{ref.key}</code></>
@@ -166,8 +166,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     }] : []),
     ...(model?.name ? [{ term: 'Model', value: model.name, mono: true }] : []),
     ...(model?.temperature !== undefined ? [{ term: 'Temperature', value: model.temperature, mono: true }] : []),
-    ...(model?.contextWindow !== undefined ? [{ term: 'Context Window', value: model.contextWindow, mono: true }] : []),
-    ...(model?.maxTokens !== undefined ? [{ term: 'Max Tokens', value: model.maxTokens, mono: true }] : []),
+    ...(model?.contextWindow !== undefined ? [{ term: 'Context window', value: model.contextWindow, mono: true }] : []),
+    ...(model?.maxTokens !== undefined ? [{ term: 'Max tokens', value: model.maxTokens, mono: true }] : []),
   ]
 
   const runtimeItems = runtime ? [
@@ -190,16 +190,16 @@ export function AgentDetail({ agentId }: { agentId: string }) {
 
   const coordinationItems = coordination ? [
     { term: 'Enabled', value: coordination.enabled ? 'Yes' : 'No' },
-    ...(coordination.maxConcurrentChildren ? [{ term: 'Max Concurrent', value: coordination.maxConcurrentChildren, mono: true }] : []),
-    ...(coordination.maxDepth ? [{ term: 'Max Depth', value: coordination.maxDepth, mono: true }] : []),
+    ...(coordination.maxConcurrentChildren ? [{ term: 'Max concurrent', value: coordination.maxConcurrentChildren, mono: true }] : []),
+    ...(coordination.maxDepth ? [{ term: 'Max depth', value: coordination.maxDepth, mono: true }] : []),
     { term: 'Autonomous', value: coordination.autonomous ? 'Yes' : 'No' },
     ...(coordination.autonomous ? [{
-      term: 'Max Iterations',
+      term: 'Max iterations',
       value: coordination.maxIterations ? coordination.maxIterations : 'Unlimited',
       mono: !!coordination.maxIterations,
     }] : []),
     ...((coordination.allowedAgents?.length ?? 0) > 0 ? [{
-      term: 'Allowed Agents',
+      term: 'Allowed agents',
       value: <TagList>{coordination.allowedAgents!.map((a) => <Tag key={a.name}>{a.name}</Tag>)}</TagList>,
     }] : []),
     ...((coordination.approvalRequiredTools?.length ?? 0) > 0 ? [{
@@ -209,8 +209,8 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   ] : []
 
   const statusItems = [
-    { term: 'Active Tasks', value: agent.status?.activeTasks ?? 0, mono: true },
-    ...(agent.status?.lastUsed ? [{ term: 'Last Used', value: new Date(agent.status.lastUsed).toLocaleString(), mono: true }] : []),
+    { term: 'Active tasks', value: agent.status?.activeTasks ?? 0, mono: true },
+    ...(agent.status?.lastUsed ? [{ term: 'Last used', value: new Date(agent.status.lastUsed).toLocaleString(), mono: true }] : []),
   ]
 
   return (
@@ -253,7 +253,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
 
       <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
         {(model || providerName) && (
-          <Panel title="Model Configuration"><DefinitionList items={modelItems} /></Panel>
+          <Panel title="Model configuration"><DefinitionList items={modelItems} /></Panel>
         )}
         {runtime && (
           <Panel title="Agent Runtime"><DefinitionList items={runtimeItems} /></Panel>

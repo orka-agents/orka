@@ -182,7 +182,7 @@ export function RepositoryMonitorCreateForm() {
             <span>New</span>
           </>
         }
-        title="New Repository Monitor"
+        title="New repository monitor"
         description={`Create GitHub pull request review automation in the ${namespace} namespace.`}
       />
 
@@ -206,7 +206,7 @@ export function RepositoryMonitorCreateForm() {
                   id="monitor-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="example-app"
+                  placeholder="e.g. checkout-service"
                   aria-invalid={formError.includes('Monitor name')}
                 />
                 <p className="text-[13px] text-muted-foreground">Lowercase Kubernetes resource name.</p>
@@ -223,7 +223,7 @@ export function RepositoryMonitorCreateForm() {
                 id="monitor-repo-url"
                 value={repoURL}
                 onChange={(event) => setRepoURL(event.target.value)}
-                placeholder="https://github.com/org/repo"
+                placeholder="https://github.com/owner/repo"
                 aria-invalid={formError.includes('Repository URL') || formError.includes('GitHub repository URL')}
               />
               <p className="text-[13px] text-muted-foreground">
@@ -245,13 +245,13 @@ export function RepositoryMonitorCreateForm() {
 
             <FormGroup label="Review">
               <div className="space-y-2">
-                <label htmlFor="monitor-reviewer-agent" className="text-[13px] font-semibold">Reviewer Agent name</label>
+                <label htmlFor="monitor-reviewer-agent" className="text-[13px] font-semibold">Reviewer agent name</label>
                 <Input
                   id="monitor-reviewer-agent"
                   list="monitor-reviewer-agent-options"
                   value={reviewerAgentName}
                   onChange={(event) => setReviewerAgentName(event.target.value)}
-                  placeholder={agentsLoading ? 'Loading agents...' : 'repo-reviewer'}
+                  placeholder={agentsLoading ? 'Loading agents...' : 'e.g. code-reviewer'}
                   aria-invalid={formError.includes('Reviewer Agent')}
                 />
                 <datalist id="monitor-reviewer-agent-options">
@@ -292,7 +292,7 @@ export function RepositoryMonitorCreateForm() {
                   id="monitor-schedule"
                   value={schedule}
                   onChange={(event) => setSchedule(event.target.value)}
-                  placeholder="*/30 * * * *"
+                  placeholder="*/15 * * * *"
                   aria-invalid={formError.startsWith('Schedule')}
                 />
                 <p className="text-[13px] text-muted-foreground">Leave empty for manual runs only.</p>
@@ -341,7 +341,7 @@ export function RepositoryMonitorCreateForm() {
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/monitors' })}>Cancel</Button>
               <Button type="submit" disabled={createMonitor.isPending}>
-                {createMonitor.isPending ? 'Creating...' : 'Create Monitor'}
+                {createMonitor.isPending ? 'Creating...' : 'Create monitor'}
               </Button>
             </div>
           </form>

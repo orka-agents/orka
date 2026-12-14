@@ -131,7 +131,7 @@ export function ToolDetail({ toolName }: { toolName: string }) {
     ...(httpConfig.url ? [{ term: 'URL:', value: httpConfig.url, mono: true }] : []),
     { term: 'Method:', value: httpConfig.method ?? 'POST', mono: true },
     ...(httpConfig.timeout ? [{ term: 'Timeout:', value: httpConfig.timeout, mono: true }] : []),
-    ...(httpConfig.authInject ? [{ term: 'Auth Inject:', value: httpConfig.authInject, mono: true }] : []),
+    ...(httpConfig.authInject ? [{ term: 'Auth inject:', value: httpConfig.authInject, mono: true }] : []),
   ] : []
 
   const mcpItems = mcpConfig ? [
@@ -147,7 +147,7 @@ export function ToolDetail({ toolName }: { toolName: string }) {
   const status = !isBuiltin ? tool.status : undefined
   const statusItems = status ? [
     { term: 'Available:', value: status.available ? 'Yes' : 'No' },
-    ...(status.lastCheck ? [{ term: 'Last Check:', value: new Date(status.lastCheck).toLocaleString(), mono: true }] : []),
+    ...(status.lastCheck ? [{ term: 'Last check:', value: new Date(status.lastCheck).toLocaleString(), mono: true }] : []),
     ...(status.error ? [{ term: 'Error:', value: <span className="text-status-failed">{status.error}</span> }] : []),
   ] : []
 
@@ -186,7 +186,7 @@ export function ToolDetail({ toolName }: { toolName: string }) {
       {!isBuiltin && tool.spec && (
         <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
           {httpConfig && (
-            <Panel title="HTTP Configuration">
+            <Panel title="HTTP configuration">
               <DefinitionList items={httpItems} />
               {httpConfig.headers && Object.keys(httpConfig.headers).length > 0 && (
                 <div className="flex flex-col gap-2">

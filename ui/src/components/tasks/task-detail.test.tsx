@@ -267,7 +267,7 @@ describe('TaskDetail', () => {
       ),
     )
     render(<TaskDetail taskId="ai-agent-task" />)
-    await waitFor(() => expect(screen.getByText('AI Config')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('AI config')).toBeInTheDocument())
     const link = screen.getByRole('link', { name: 'native-agent' })
     expect(link).toHaveAttribute('href', expect.stringContaining('/agents/'))
     expect(screen.getAllByText('Agent default')).toHaveLength(2)
@@ -285,7 +285,7 @@ describe('TaskDetail', () => {
       ),
     )
     render(<TaskDetail taskId="ai-xns-task" />)
-    await waitFor(() => expect(screen.getByText('AI Config')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('AI config')).toBeInTheDocument())
     expect(screen.queryByRole('link', { name: 'shared-agent' })).not.toBeInTheDocument()
     expect(screen.getByText('platform/shared-agent')).toBeInTheDocument()
   })
@@ -324,7 +324,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="ct" />)
     await waitFor(() => {
-      expect(screen.getByText('Container Config')).toBeInTheDocument()
+      expect(screen.getByText('Container config')).toBeInTheDocument()
     })
     expect(screen.getByText('nginx:latest')).toBeInTheDocument()
     expect(screen.getByText('echo hello')).toBeInTheDocument()
@@ -395,7 +395,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="ai-task" />)
     await waitFor(() => {
-      expect(screen.getByText('AI Config')).toBeInTheDocument()
+      expect(screen.getByText('AI config')).toBeInTheDocument()
     })
     expect(screen.getByText('anthropic')).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet-4-20250514')).toBeInTheDocument()
@@ -414,7 +414,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="agent-task" />)
     await waitFor(() => {
-      expect(screen.getByText('Agent Config')).toBeInTheDocument()
+      expect(screen.getByText('Agent config')).toBeInTheDocument()
     })
     expect(screen.getByText('my-agent')).toBeInTheDocument()
     expect(screen.getByText('Do something')).toBeInTheDocument()
@@ -1108,7 +1108,7 @@ describe('TaskDetail', () => {
     await waitFor(() => expect(screen.getByText('completed-agent')).toBeInTheDocument())
     const planTab = await screen.findByRole('tab', { name: /plan/i })
     await userEvent.click(planTab)
-    expect(await screen.findByText('Agent Plan')).toBeInTheDocument()
+    expect(await screen.findByText('Agent plan')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: /goal progress/i })).toHaveAttribute('aria-valuenow', '50')
     expect(screen.getByText('Plan document')).toBeInTheDocument()
     const document = screen.getByText((_, element) => element?.tagName.toLowerCase() === 'pre')

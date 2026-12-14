@@ -31,8 +31,8 @@ export function GatewayPage() {
     <Page>
       <PageHeader
         eyebrow="External conversation plane"
-        title="Gateway switchboard"
-        description="Follow normalized messages from durable admission through Session-ordered Tasks to idempotent adapter delivery."
+        title="Gateways"
+        description="Where outside conversations come in. Follow a message from admission, through its session queue and task, to the reply the adapter delivers."
       />
 
       <SignalRail
@@ -192,10 +192,10 @@ function SignalRail({ visibleEvents, queuedOnPage, tasksOnPage, pendingDeliverie
   pendingDeliveriesOnPage: number
 }) {
   const stages = [
-    { label: 'Ingress records loaded', value: visibleEvents, note: 'event page' },
-    { label: 'Queue records loaded', value: queuedOnPage, note: 'event page' },
-    { label: 'Task records loaded', value: tasksOnPage, note: 'event page' },
-    { label: 'Pending deliveries loaded', value: pendingDeliveriesOnPage, note: 'delivery page' },
+    { label: 'Ingress', value: visibleEvents, note: 'messages admitted' },
+    { label: 'Queue', value: queuedOnPage, note: 'waiting in session order' },
+    { label: 'Tasks', value: tasksOnPage, note: 'being worked on' },
+    { label: 'Delivery', value: pendingDeliveriesOnPage, note: 'reply still pending' },
   ]
   return (
     <section className="flex flex-col gap-2">
@@ -205,16 +205,14 @@ function SignalRail({ visibleEvents, queuedOnPage, tasksOnPage, pendingDeliverie
             key={label}
             className="flex-[1_1_170px]"
             value={value}
-            label={`${String(index + 1).padStart(2, '0')} · ${note}`}
-            note={label}
+            label={`${String(index + 1).padStart(2, '0')} · ${label}`}
+            note={note}
             tone={index === stages.length - 1 && value > 0 ? 'pending' : 'default'}
           />
         ))}
       </StatStrip>
       <p className="text-[13px] text-muted-foreground">
-        <span className="font-medium text-foreground">Current ledger page sample</span>
-        {' · '}
-        Each value reflects only its loaded page (up to 100 records), not namespace totals.
+        Counts cover the loaded ledger page (up to 100 records), not the whole namespace.
       </p>
     </section>
   )

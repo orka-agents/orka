@@ -10,7 +10,7 @@ export function RecommendedFindings({ repositoryName }: { repositoryName: string
 
   return (
     <section className="flex min-w-0 flex-col gap-3.5">
-      <SectionHeader title="Recommended Findings" />
+      <SectionHeader title="Recommended findings" />
       {error && (isForbiddenError(error) || !data) ? (
         <ListAccessError error={error} resource="recommended findings" />
       ) : isLoading ? (

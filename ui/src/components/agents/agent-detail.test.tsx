@@ -122,7 +122,7 @@ describe('AgentDetail', () => {
     )
     render(<AgentDetail agentId="test-agent" />)
     await waitFor(() => {
-      expect(screen.getByText('Model Configuration')).toBeInTheDocument()
+      expect(screen.getByText('Model configuration')).toBeInTheDocument()
     })
     expect(screen.getByText('anthropic')).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet-4-20250514')).toBeInTheDocument()
@@ -165,7 +165,7 @@ describe('AgentDetail', () => {
       })),
     )
     render(<AgentDetail agentId="ref-agent" />)
-    await waitFor(() => expect(screen.getByText('Model Configuration')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Model configuration')).toBeInTheDocument())
     expect(screen.getByText('anthropic-prod')).toBeInTheDocument()
     expect(screen.getByText('(Provider resource)')).toBeInTheDocument()
     expect(screen.getByText('Not ready')).toBeInTheDocument()
@@ -201,7 +201,7 @@ describe('AgentDetail', () => {
     expect(screen.getByText('Read')).toBeInTheDocument()
     expect(screen.getByText('Grep')).toBeInTheDocument()
     expect(screen.getByText('Autonomous').nextElementSibling).toHaveTextContent('Yes')
-    expect(screen.getByText('Max Iterations').nextElementSibling).toHaveTextContent('7')
+    expect(screen.getByText('Max iterations').nextElementSibling).toHaveTextContent('7')
     expect(screen.getByText('deploy_release')).toBeInTheDocument()
   })
 
@@ -223,7 +223,7 @@ describe('AgentDetail', () => {
     )
     render(<AgentDetail agentId="test-agent" />)
     await waitFor(() => {
-      expect(screen.getByText('System Prompt')).toBeInTheDocument()
+      expect(screen.getByText('System prompt')).toBeInTheDocument()
     })
     expect(screen.getByText('You are a helpful agent.')).toBeInTheDocument()
   })
@@ -361,7 +361,7 @@ describe('AgentDetail', () => {
       })),
     )
     render(<AgentDetail agentId="test-agent" />)
-    const label = await screen.findByText('Max Tokens')
+    const label = await screen.findByText('Max tokens')
     expect(label.nextElementSibling).toHaveTextContent('0')
   })
 

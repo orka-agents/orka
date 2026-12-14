@@ -144,10 +144,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
         <TabsContent value="overview" className="flex flex-col gap-8">
           <StatStrip>
             <Stat value={session.messageCount ?? '0'} label="Messages" />
-            <Stat value={session.inputTokens ?? '0'} label="Input Tokens" />
-            <Stat value={session.outputTokens ?? '0'} label="Output Tokens" />
+            <Stat value={session.inputTokens ?? '0'} label="Input tokens" />
+            <Stat value={session.outputTokens ?? '0'} label="Output tokens" />
             <div data-slot="stat" className="flex min-w-0 flex-[2_1_240px] flex-col gap-2 border-l border-border px-5 py-[18px]">
-              <span className="label-mono text-muted-foreground">Active Task</span>
+              <span className="label-mono text-muted-foreground">Active task</span>
               <span className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">{session.activeTask || '-'}</span>
             </div>
           </StatStrip>

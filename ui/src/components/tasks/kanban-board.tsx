@@ -16,7 +16,7 @@ import { KanbanCard } from './kanban-card'
 import type { Task, TaskPhase } from '@/schemas/task'
 
 const viewOptions: { value: KanbanView; label: string }[] = [
-  { value: 'attention', label: 'Needs you' },
+  { value: 'attention', label: 'By who acts next' },
   { value: 'phase', label: 'By phase' },
 ]
 
@@ -167,7 +167,7 @@ function AttentionBoard() {
     <>
       {attentionStale && (
         <p className="text-sm text-status-failed" role="status">
-          Couldn't refresh the attention ranking ({attentionStale instanceof Error ? attentionStale.message : 'request failed'}). Needs you shows the last loaded items; Agent working and Done are not sorted until it loads.
+          Couldn't refresh the attention ranking ({attentionStale instanceof Error ? attentionStale.message : 'request failed'}). Needs you shows the last loaded items; Agents working and Done are not sorted until it loads.
         </p>
       )}
       {ranking?.incomplete && (
@@ -180,13 +180,13 @@ function AttentionBoard() {
       )}
       {ranking?.truncated && (
         <p className="text-sm text-status-failed" role="status">
-          Needs you shows the first {items.length.toLocaleString()} of {ranking.total.toLocaleString()} items. Agent working and Done may include Tasks that need you.
+          Needs you shows the first {items.length.toLocaleString()} of {ranking.total.toLocaleString()} items. Agents working and Done may include Tasks that need you.
         </p>
       )}
       {notes?.monitorsNote && <p className="text-sm text-muted-foreground">{notes.monitorsNote}</p>}
       {data?.truncated && (
         <p className="text-sm text-muted-foreground" role="status">
-          Agent working and Done use {(data.items ?? []).length.toLocaleString()} loaded tasks in resource-key order. More tasks exist.
+          Agents working and Done use {(data.items ?? []).length.toLocaleString()} loaded tasks in resource-key order. More tasks exist.
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 pb-4 min-[700px]:grid-cols-3">

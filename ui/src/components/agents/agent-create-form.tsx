@@ -196,8 +196,8 @@ export function AgentCreateForm() {
             <span>New</span>
           </>
         }
-        title="Create Agent"
-        description="Configure a native AI agent or an ACP runtime profile"
+        title="Create agent"
+        description="Configure a native AI agent or an ACP runtime profile."
       />
       <Card className="gap-0 p-5 min-[700px]:p-7">
           <form onSubmit={handleSubmit} className="flex flex-col gap-7">
@@ -205,7 +205,7 @@ export function AgentCreateForm() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <label htmlFor="agent-name" className="text-[13px] font-semibold">Name</label>
-                <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-agent" required />
+                <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. release-captain" required />
               </div>
               <div className="space-y-2">
                 <label htmlFor="agent-mode" className="text-[13px] font-semibold">Mode</label>
@@ -284,14 +284,14 @@ export function AgentCreateForm() {
                     <p className="text-[13px] text-muted-foreground">Leave empty to use the model&apos;s default. Claude Opus 4.7 and later models don&apos;t accept a temperature, so Orka doesn&apos;t send one.</p>
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="agent-max-tokens" className="text-[13px] font-semibold">Max Tokens</label>
+                    <label htmlFor="agent-max-tokens" className="text-[13px] font-semibold">Max tokens</label>
                     <Input id="agent-max-tokens" type="number" min="1" step="1" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="agent-secret-ref" className="text-[13px] font-semibold">Secret Reference</label>
-                  <SecretNameField id="agent-secret-ref" value={secretRef} onChange={setSecretRef} placeholder="Select a secret..." />
-                  <p className="text-[13px] text-muted-foreground">Kubernetes Secret containing native AI provider credentials</p>
+                  <label htmlFor="agent-secret-ref" className="text-[13px] font-semibold">Secret reference</label>
+                  <SecretNameField id="agent-secret-ref" value={secretRef} onChange={setSecretRef} placeholder="Select a secret…" />
+                  <p className="text-[13px] text-muted-foreground">Kubernetes Secret containing native AI provider credentials.</p>
                 </div>
               </FormGroup>
             )}
@@ -396,13 +396,13 @@ export function AgentCreateForm() {
             {(mode === 'ai' || runtimeSource === 'built-in') && (
               <FormGroup label="Behaviour">
               <div className="space-y-2">
-                <label htmlFor="agent-system-prompt" className="text-[13px] font-semibold">System Prompt</label>
+                <label htmlFor="agent-system-prompt" className="text-[13px] font-semibold">System prompt</label>
                 <textarea
                   id="agent-system-prompt"
                   className="flex min-h-24 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   value={systemPrompt}
                   onChange={(e) => setSystemPrompt(e.target.value)}
-                  placeholder="Optional system prompt..."
+                  placeholder="What this agent does and how it should work"
                 />
               </div>
               <div className="space-y-2">
@@ -416,7 +416,7 @@ export function AgentCreateForm() {
 
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={createAgent.isPending}>
-                {createAgent.isPending ? 'Creating...' : 'Create Agent'}
+                {createAgent.isPending ? 'Creating...' : 'Create agent'}
               </Button>
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/agents' })}>
                 Cancel

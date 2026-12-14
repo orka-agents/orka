@@ -45,11 +45,11 @@ export function SessionList() {
   const heads = (
     <TableHeader>
       <TableRow>
-        <TableHead>Name</TableHead>
+        <TableHead>Session</TableHead>
         <TableHead>Namespace</TableHead>
         <TableHead>Messages</TableHead>
-        <TableHead>Tokens (in/out)</TableHead>
-        <TableHead>Active Task</TableHead>
+        <TableHead>Tokens</TableHead>
+        <TableHead>Active task</TableHead>
         <TableHead>Age</TableHead>
         <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
       </TableRow>
@@ -58,7 +58,7 @@ export function SessionList() {
 
   return (
     <Page>
-      <PageHeader title="Sessions" description="View conversation sessions" />
+      <PageHeader title="Sessions" description="Conversations that keep their history between tasks, from chat, gateways and pull requests." />
       {isLoading ? (
         <div className="flex flex-col">
           <div className="border-b-2 border-foreground pb-2.5"><Skeleton className="h-[22px] w-40" /></div>
@@ -105,8 +105,8 @@ export function SessionList() {
                     </TableCell>
                     <TableCell label="Namespace" className="font-mono text-[13px] text-muted-foreground">{session.namespace}</TableCell>
                     <TableCell label="Messages" className="font-mono">{session.messageCount ?? '0'}</TableCell>
-                    <TableCell label="Tokens (in/out)" className="font-mono text-[13px]">{session.inputTokens ?? '0'} / {session.outputTokens ?? '0'}</TableCell>
-                    <TableCell label="Active Task">
+                    <TableCell label="Tokens" className="font-mono text-[13px]">{session.inputTokens ?? '0'} / {session.outputTokens ?? '0'}</TableCell>
+                    <TableCell label="Active task">
                       {session.activeTask ? (
                         <Badge variant="secondary">{session.activeTask}</Badge>
                       ) : '-'}

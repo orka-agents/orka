@@ -75,10 +75,10 @@ function TasksTable({ children }: { children: ReactNode }) {
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>Name</TableHead>
+          <TableHead>Task</TableHead>
           <TableHead>Agent</TableHead>
           <TableHead>Type</TableHead>
-          <TableHead>Phase</TableHead>
+          <TableHead>Status</TableHead>
           <TableHead>Age</TableHead>
           <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
         </TableRow>
@@ -176,7 +176,7 @@ export function TaskList() {
           {task.spec.agentRef?.name ?? '–'}
         </TableCell>
         <TableCell label="Type" className="text-muted-foreground">{taskTypeLabel(task.spec.type)}</TableCell>
-        <TableCell label="Phase">
+        <TableCell label="Status">
           <span className="flex flex-wrap items-center gap-1 lg:flex-nowrap">
             <TaskStatusBadge phase={task.status?.phase} />
             <TaskStateBadges task={task} />
@@ -215,12 +215,12 @@ export function TaskList() {
     <Page>
       <PageHeader
         title="Tasks"
-        description="Manage your task execution"
+        description="Everything handed to an agent, a model or a container in this namespace."
         action={
           <Link to="/tasks/new">
             <Button>
               <Plus className="mr-2 h-4 w-4" />
-              New Task
+              New task
             </Button>
           </Link>
         }
@@ -240,7 +240,7 @@ export function TaskList() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Input
             aria-label="Filter tasks"
-            placeholder="Filter by name, type, or phase"
+            placeholder="Filter by name, agent or type"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             className="h-[34px] max-w-sm flex-[0_1_280px] text-[13px]"

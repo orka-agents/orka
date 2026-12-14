@@ -28,13 +28,13 @@ export function RepositoryMonitorList() {
   return (
     <Page>
       <PageHeader
-        title="Repository Monitors"
-        description="Maintainer automation state for pull requests, repairs, and audit trails"
+        title="Monitors"
+        description="Orka watches these repositories on a schedule, reviews new pull requests and repairs the ones that break."
         action={
           <Link to="/monitors/create/new">
             <Button>
               <Plus className="mr-2 h-4 w-4" />
-              New Monitor
+              New monitor
             </Button>
           </Link>
         }
@@ -42,9 +42,9 @@ export function RepositoryMonitorList() {
 
       {!isLoading && !error && monitors.length > 0 && (
         <StatStrip>
-          <Stat value={total((m) => m.status?.pendingReviews)} label="Pending reviews" />
+          <Stat value={total((m) => m.status?.pendingReviews)} label="Reviews pending" />
           <Stat value={total((m) => m.status?.activeRepairs)} label="Active repairs" />
-          <Stat value={total((m) => m.status?.openPullRequests)} label="Open PRs" />
+          <Stat value={total((m) => m.status?.openPullRequests)} label="Open pull requests" />
           <Stat value={`${ready} / ${monitors.length}`} label="Monitors ready" />
         </StatStrip>
       )}
@@ -68,10 +68,10 @@ export function RepositoryMonitorList() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Monitor</TableHead>
-              <TableHead>Schedule</TableHead>
-              <TableHead>Pending reviews</TableHead>
-              <TableHead>Active repairs</TableHead>
+              <TableHead>Repository</TableHead>
+              <TableHead>Checks</TableHead>
+              <TableHead>Reviews</TableHead>
+              <TableHead>Repairs</TableHead>
               <TableHead>Open PRs</TableHead>
               <TableHead>Last run</TableHead>
               <TableHead>Status</TableHead>
@@ -122,9 +122,9 @@ function RepositoryMonitorRow({ monitor }: { monitor: RepositoryMonitor }) {
           {problem && <span className="text-[13px] font-medium text-status-failed" title={problem.message}>{problem.reason}</span>}
         </div>
       </TableCell>
-      <TableCell label="Schedule" className="font-mono text-[13px] text-muted-foreground">{monitor.spec.schedule || 'manual'}</TableCell>
-      <TableCell label="Pending reviews" className="font-mono">{status?.pendingReviews ?? 0}</TableCell>
-      <TableCell label="Active repairs" className="font-mono">{status?.activeRepairs ?? 0}</TableCell>
+      <TableCell label="Checks" className="font-mono text-[13px] text-muted-foreground">{monitor.spec.schedule || 'manual'}</TableCell>
+      <TableCell label="Reviews" className="font-mono">{status?.pendingReviews ?? 0}</TableCell>
+      <TableCell label="Repairs" className="font-mono">{status?.activeRepairs ?? 0}</TableCell>
       <TableCell label="Open PRs" className="font-mono">{status?.openPullRequests ?? 0}</TableCell>
       <TableCell label="Last run" className="font-mono text-[13px] text-muted-foreground">
         {timeAgo(status?.lastRunTime ?? status?.lastSuccessfulRunTime, { empty: 'Never' })}

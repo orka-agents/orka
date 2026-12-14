@@ -183,14 +183,14 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
 
       <StatStrip>
         <Stat value={status?.openPullRequests ?? 0} label="Open PRs" />
-        <Stat value={status?.openIssues ?? 0} label="Open Issues" />
-        <Stat value={status?.pendingReviews ?? 0} label="Pending Reviews" />
-        <Stat value={status?.pendingIssueActions ?? 0} label="Pending Issue Actions" />
+        <Stat value={status?.openIssues ?? 0} label="Open issues" />
+        <Stat value={status?.pendingReviews ?? 0} label="Pending reviews" />
+        <Stat value={status?.pendingIssueActions ?? 0} label="Issue actions pending" />
         <Stat value={(status?.blockedItems ?? 0) + (status?.blockedIssues ?? 0)} label="Blocked" />
-        <Stat value={status?.mergeReadyItems ?? 0} label="Merge Ready" />
+        <Stat value={status?.mergeReadyItems ?? 0} label="Merge ready" />
       </StatStrip>
 
-      <Section title="PR Queue" count={items.data ? prItems.length : undefined}>
+      <Section title="PR queue" count={items.data ? prItems.length : undefined}>
         {items.error && (isForbiddenError(items.error) || !items.data) ? (
           <ListAccessError error={items.error} resource="pull requests" />
         ) : prItems.length === 0 ? (
@@ -246,7 +246,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="Issue Inventory" count={issueItems.data ? issues.length : undefined}>
+      <Section title="Issue inventory" count={issueItems.data ? issues.length : undefined}>
         {issueItems.error && (isForbiddenError(issueItems.error) || !issueItems.data) ? (
           <ListAccessError error={issueItems.error} resource="issues" />
         ) : issues.length === 0 ? (
@@ -294,7 +294,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="GitHub Publishing">
+      <Section title="GitHub publishing">
         <DefinitionList
           items={[
             { term: 'Status', value: <Badge variant={publish?.enabled ? 'default' : 'outline'}>{publish?.enabled ? 'enabled' : 'disabled'}</Badge> },
@@ -347,7 +347,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="Workflow Timeline" count={workActions.data ? workRows.length : undefined}>
+      <Section title="Workflow timeline" count={workActions.data ? workRows.length : undefined}>
         {workActions.error && (isForbiddenError(workActions.error) || !workActions.data) ? (
           <ListAccessError error={workActions.error} resource="work actions" />
         ) : workRows.length === 0 ? (
@@ -371,7 +371,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="Implementation Jobs" count={implementationJobs.data ? jobRows.length : undefined}>
+      <Section title="Implementation jobs" count={implementationJobs.data ? jobRows.length : undefined}>
         {implementationJobs.error && (isForbiddenError(implementationJobs.error) || !implementationJobs.data) ? (
           <ListAccessError error={implementationJobs.error} resource="implementation jobs" />
         ) : jobRows.length === 0 ? (
@@ -395,7 +395,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="GitHub Mutations" count={mutations.data ? mutationRows.length : undefined}>
+      <Section title="GitHub mutations" count={mutations.data ? mutationRows.length : undefined}>
         {mutations.error && (isForbiddenError(mutations.error) || !mutations.data) ? (
           <ListAccessError error={mutations.error} resource="mutations" />
         ) : mutationRows.length === 0 ? (
@@ -417,7 +417,7 @@ function RepositoryMonitorDetailContent({ monitorName, monitor }: { monitorName:
         )}
       </Section>
 
-      <Section title="Recent Runs" count={runs.data ? runRows.length : undefined}>
+      <Section title="Recent runs" count={runs.data ? runRows.length : undefined}>
         {runs.error && (isForbiddenError(runs.error) || !runs.data) ? (
           <ListAccessError error={runs.error} resource="monitor runs" />
         ) : runs.isLoading ? (

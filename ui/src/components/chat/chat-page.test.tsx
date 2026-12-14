@@ -101,7 +101,7 @@ describe('ChatPage', () => {
       expect(useChatStore.getState().currentSessionId).toBeNull()
       expect(useChatStore.getState().turnEpoch).toBe(epoch + 1)
       expect(screen.queryByRole('button', { name: /New Chat/ })).not.toBeInTheDocument()
-      expect(screen.getByPlaceholderText('Message the meta agent...')).toHaveFocus()
+      expect(screen.getByPlaceholderText('Describe what you want done')).toHaveFocus()
     } finally {
       confirmSpy.mockRestore()
     }
@@ -149,7 +149,7 @@ describe('ChatPage', () => {
       expect(useChatStore.getState().currentSessionId).toBeNull()
       expect(useChatStore.getState().isStreaming).toBe(false)
       expect(useChatStore.getState().turnEpoch).toBe(epoch + 1)
-      expect(screen.getByPlaceholderText('Message the meta agent...')).toHaveFocus()
+      expect(screen.getByPlaceholderText('Describe what you want done')).toHaveFocus()
     } finally {
       confirmSpy.mockRestore()
     }

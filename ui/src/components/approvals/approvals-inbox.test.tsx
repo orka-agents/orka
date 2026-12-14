@@ -75,12 +75,12 @@ describe('ApprovalsInbox', () => {
     const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
 
-    const review = within(rows[0]).getByRole('link', { name: 'Review to approve' })
+    const review = within(rows[0]).getByRole('link', { name: 'Review and approve' })
     expect(review).toHaveAttribute('href', '/tasks/both')
     expect(review).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
     expect(within(rows[0]).getByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
-    expect(within(rows[1]).queryByRole('link', { name: 'Review to approve' })).not.toBeInTheDocument()
+    expect(within(rows[1]).queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
     expect(within(rows[1]).getByRole('button', { name: 'Decline' })).toBeInTheDocument()
 
     expect(within(rows[2]).queryByRole('button')).not.toBeInTheDocument()
@@ -195,7 +195,7 @@ describe('ApprovalsInbox', () => {
     expect(await screen.findByText(headline)).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Pending approvals' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Review to approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review and approve' })).not.toBeInTheDocument()
   })
 
   it('keeps the last loaded rows with a stale note when a refresh fails transiently', async () => {

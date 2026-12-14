@@ -107,8 +107,8 @@ export function RepositoryCreateForm() {
             <span>New</span>
           </>
         }
-        title="New Security Repository"
-        description="Register a GitHub repository for threat modeling and code scanning"
+        title="New security repository"
+        description="Register a GitHub repository for threat modeling and code scanning."
       />
 
       <Card className="gap-0 p-5 min-[700px]:p-7">
@@ -117,7 +117,7 @@ export function RepositoryCreateForm() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <label htmlFor="security-repo-name" className="text-[13px] font-semibold">Name</label>
-                <Input id="security-repo-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="payments-api" required />
+                <Input id="security-repo-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. checkout-service" required />
               </div>
               <div className="space-y-2">
                 <label htmlFor="security-repo-branch" className="text-[13px] font-semibold">Branch</label>
@@ -126,8 +126,8 @@ export function RepositoryCreateForm() {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="security-repo-url" className="text-[13px] font-semibold">GitHub Repository URL</label>
-              <Input id="security-repo-url" value={repoURL} onChange={(event) => setRepoURL(event.target.value)} placeholder="https://github.com/org/repo" required />
+              <label htmlFor="security-repo-url" className="text-[13px] font-semibold">GitHub repository URL</label>
+              <Input id="security-repo-url" value={repoURL} onChange={(event) => setRepoURL(event.target.value)} placeholder="https://github.com/owner/repo" required />
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -150,7 +150,7 @@ export function RepositoryCreateForm() {
             <FormGroup label="Agents">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-analysis-agent" className="text-[13px] font-semibold">Analysis Agent</label>
+                <label htmlFor="security-analysis-agent" className="text-[13px] font-semibold">Analysis agent</label>
                 <Select disabled={agentsLoading || noAgentsInNamespace} value={analysisAgentRef} onValueChange={setAnalysisAgentRef}>
                   <SelectTrigger id="security-analysis-agent" className="w-full max-w-full">
                     <span className="min-w-0 truncate"><SelectValue placeholder={agentsLoading ? 'Loading agents...' : 'Select analysis agent'} /></span>
@@ -163,7 +163,7 @@ export function RepositoryCreateForm() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <label htmlFor="security-patch-agent" className="text-[13px] font-semibold">Patch Agent</label>
+                <label htmlFor="security-patch-agent" className="text-[13px] font-semibold">Patch agent</label>
                 <Select disabled={agentsLoading || noAgentsInNamespace} value={patchAgentRef} onValueChange={(value) => setPatchAgentRef(value === noPatchAgent ? '' : value)}>
                   <SelectTrigger id="security-patch-agent" className="w-full max-w-full">
                     <span className="min-w-0 truncate"><SelectValue placeholder="Optional patch agent" /></span>
@@ -210,7 +210,7 @@ export function RepositoryCreateForm() {
             <FormGroup label="Scanning">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-validation-mode" className="text-[13px] font-semibold">Validation Mode</label>
+                <label htmlFor="security-validation-mode" className="text-[13px] font-semibold">Validation mode</label>
                 <Select value={validationMode} onValueChange={setValidationMode}>
                   <SelectTrigger id="security-validation-mode"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -237,7 +237,7 @@ export function RepositoryCreateForm() {
 
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/security' })}>Cancel</Button>
-              <Button type="submit" disabled={createRepository.isPending || noAgentsInNamespace}>Register Repository</Button>
+              <Button type="submit" disabled={createRepository.isPending || noAgentsInNamespace}>Register repository</Button>
             </div>
           </form>
       </Card>

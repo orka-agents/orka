@@ -72,7 +72,7 @@ function ApprovalRow({ item, first }: { item: AttentionItem; first: boolean }) {
             {approval.canApprove === true && (
               <Button asChild size="sm">
                 <Link to="/tasks/$taskId" params={{ taskId: task.name }} search={{ tab: 'approvals' }}>
-                  Review to approve
+                  Review and approve
                 </Link>
               </Button>
             )}
@@ -107,7 +107,7 @@ export function ApprovalsInbox() {
 
   return (
     <Page>
-      <PageHeader title="Approvals" description="Requests from agents waiting on a person, soonest deadline first" />
+      <PageHeader title="Approvals" description="Agents stop here when an action needs a person. Soonest deadline first." />
       {staleError && (
         <p className="text-sm text-status-failed" role="status">
           Couldn't refresh approvals ({staleError instanceof Error ? staleError.message : 'request failed'}). Showing the last loaded list.

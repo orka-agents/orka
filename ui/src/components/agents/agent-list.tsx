@@ -95,10 +95,10 @@ export function AgentList() {
     <Page>
       <PageHeader
         title="Agents"
-        description="Registered AI agent configurations"
+        description="Who can be handed work: the model each one uses, how it runs and what it may touch."
         action={
           <Link to="/agents/new">
-            <Button><Plus className="mr-2 h-4 w-4" />New Agent</Button>
+            <Button><Plus className="mr-2 h-4 w-4" />New agent</Button>
           </Link>
         }
       />

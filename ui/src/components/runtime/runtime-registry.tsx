@@ -216,8 +216,8 @@ export function RuntimeRegistry() {
   return (
     <Page>
       <PageHeader
-        title="Runtime fabric"
-        description="ACP runtime capacity, admission, exact-instance fencing, and external runtime registrations"
+        title="Runtimes"
+        description="The pools that host agent sessions: how full each one is, whether it is taking new work, and which exact instance is serving."
       />
       <Tabs defaultValue="pools" className="gap-6">
         <TabsList>

@@ -128,7 +128,7 @@ describe('SessionList', () => {
 
   it('renders table headers', () => {
     render(<SessionList />)
-    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Session' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Namespace' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Messages' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument()

@@ -96,7 +96,7 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
             <Badge variant={repo.status?.phase === 'Ready' ? 'default' : 'secondary'}>{repo.status?.phase || 'Pending'}</Badge>
             <span className="font-mono">{repositoryDisplayName(repo.spec, repo.spec.repoURL)}</span>
             <span>Branch: {repo.spec.branch || 'main'}</span>
-            <span>Last Successful Scan: {timeAgo(repo.status?.lastSuccessfulScanAt, { empty: 'Never' })}</span>
+            <span>Last successful scan: {timeAgo(repo.status?.lastSuccessfulScanAt, { empty: 'Never' })}</span>
           </>
         }
         action={
@@ -111,7 +111,7 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
             }}
             disabled={runScan.isPending}
           >
-            Scan Now
+            Scan now
           </Button>
         }
       />
@@ -122,7 +122,7 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
         <Stat
           className={tile}
           value={repo.status?.findingCounts?.total ?? 0}
-          label="Open Findings"
+          label="Open findings"
           note={
             <span className="flex flex-col gap-2">
               <SeverityBar counts={repo.status?.findingCounts} />
@@ -132,13 +132,13 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
             </span>
           }
         />
-        <Stat className={tile} value={repo.status?.threatModelVersion ?? 0} label="Threat Model Version" />
-        <Stat className={tile} value={sliceCount} label="Review Slices" note="Deterministic repository review units" />
-        <Stat className={tile} value={acceptedCount} label="Accepted Output" note="Latest scan v2 findings accepted" />
+        <Stat className={tile} value={repo.status?.threatModelVersion ?? 0} label="Threat model version" />
+        <Stat className={tile} value={sliceCount} label="Review slices" note="Deterministic repository review units" />
+        <Stat className={tile} value={acceptedCount} label="Accepted output" note="Latest scan v2 findings accepted" />
         <Stat
           className={tile}
           value={droppedCount}
-          label="Dropped Output"
+          label="Dropped output"
           note={
             <>
               Rejected model findings with diagnostics
@@ -154,7 +154,7 @@ function RepositoryDetailContent({ repositoryName, repo }: { repositoryName: str
 
       {latestDropped.length > 0 && (
         <section className="flex min-w-0 flex-col gap-3.5">
-          <SectionHeader title="Scan Quality Diagnostics" />
+          <SectionHeader title="Scan quality diagnostics" />
           <p className="text-sm text-muted-foreground">Latest scan dropped findings by validation, filter, or cap layer. Samples are sanitized server-side.</p>
           <div className="grid gap-3 md:grid-cols-3">
             {latestDropped.slice(0, 6).map((item) => (

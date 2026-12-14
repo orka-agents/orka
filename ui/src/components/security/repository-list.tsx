@@ -32,10 +32,10 @@ export function RepositoryList() {
     <Page>
       <PageHeader
         title="Security"
-        description="Repository security scans, threat models, and findings"
+        description="Scans, threat models and findings for each repository. Worst first."
         action={
           <Link to="/security/new">
-            <Button><Plus className="mr-2 h-4 w-4" />New Repository</Button>
+            <Button><Plus className="mr-2 h-4 w-4" />Add repository</Button>
           </Link>
         }
       />
@@ -58,7 +58,7 @@ export function RepositoryList() {
           <TableHeader>
             <TableRow>
               <TableHead>Repository</TableHead>
-              <TableHead>Open findings</TableHead>
+              <TableHead>Open</TableHead>
               <TableHead>By severity</TableHead>
               <TableHead>Scan</TableHead>
               <TableHead className="w-12"><span className="sr-only">Actions</span></TableHead>
@@ -103,7 +103,7 @@ function RepositoryRow({ repo }: { repo: RepositoryScan }) {
         <p className="mt-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{repo.spec.repoURL} · {repo.spec.branch || 'main'}</p>
         {problem && <p className="mt-1 text-sm font-medium text-status-failed" title={problem.message}>{problem.reason}</p>}
       </TableCell>
-      <TableCell label="Open findings" className="font-mono text-lg font-semibold">{repo.status?.findingCounts?.total ?? 0}</TableCell>
+      <TableCell label="Open" className="font-mono text-lg font-semibold">{repo.status?.findingCounts?.total ?? 0}</TableCell>
       <TableCell label="By severity" className="min-w-[200px] whitespace-normal">
         <div className="flex flex-col gap-2">
           <SeverityBar counts={repo.status?.findingCounts} />
@@ -127,7 +127,7 @@ function RepositoryRow({ repo }: { repo: RepositoryScan }) {
           </Button>
           <Button variant="secondary" size="sm" onClick={scanNow} disabled={runScan.isPending}>
             <RefreshCcw className="mr-2 h-4 w-4" />
-            Scan Now
+            Scan now
           </Button>
         </div>
       </TableCell>

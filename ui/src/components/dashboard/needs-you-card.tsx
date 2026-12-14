@@ -24,8 +24,8 @@ export function NeedsYouCard({ limit = 5 }: { limit?: number }) {
         count={data ? `${data.total.toLocaleString()}${data.incomplete ? '+' : ''}` : undefined}
         caption={
           <span className="flex items-center gap-4">
-            <Link to="/approvals" className="text-primary underline">Approvals</Link>
-            <Link to="/kanban" search={{ view: 'attention' }} className="text-primary underline">Board</Link>
+            <Link to="/approvals" className="text-primary underline">All approvals</Link>
+            <Link to="/kanban" search={{ view: 'attention' }} className="text-primary underline">Attention board</Link>
           </span>
         }
       />

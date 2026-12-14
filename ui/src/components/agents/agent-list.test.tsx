@@ -174,9 +174,9 @@ describe('AgentList', () => {
     expect(screen.getByText('production')).toBeInTheDocument()
   })
 
-  it('"New Agent" button links to /agents/new', () => {
+  it('"New agent" button links to /agents/new', () => {
     render(<AgentList />)
-    const link = screen.getByText('New Agent').closest('a')
+    const link = screen.getByText('New agent').closest('a')
     expect(link).toHaveAttribute('href', '/agents/new')
   })
 })

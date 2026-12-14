@@ -22,7 +22,7 @@ function ToolTable({ title, tools }: { title: string; tools: ToolItem[] }) {
           <TableRow>
             <TableHead>Name</TableHead>
             <TableHead>Namespace</TableHead>
-            <TableHead>Description</TableHead>
+            <TableHead>What it does</TableHead>
             <TableHead>Status</TableHead>
           </TableRow>
         </TableHeader>
@@ -36,7 +36,7 @@ function ToolTable({ title, tools }: { title: string; tools: ToolItem[] }) {
               </TableCell>
               <TableCell label="Namespace" className="font-mono text-[13px] text-muted-foreground">{tool.namespace ?? '-'}</TableCell>
               <TableCell
-                label="Description"
+                label="What it does"
                 className="max-w-48 truncate text-muted-foreground xl:max-w-xs"
                 title={tool.description}
               >
@@ -67,7 +67,7 @@ export function ToolList() {
 
   return (
     <Page>
-      <PageHeader title="Tools" description="Available tools for AI agents" />
+      <PageHeader title="Tools" description="What agents are allowed to call. Built-in tools ship with Orka; custom tools belong to a namespace." />
       {error ? (
         <ListAccessError error={error} resource="tools" />
       ) : isLoading ? (
@@ -78,7 +78,7 @@ export function ToolList() {
               <TableRow>
                 <TableHead>Name</TableHead>
                 <TableHead>Namespace</TableHead>
-                <TableHead>Description</TableHead>
+                <TableHead>What it does</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>

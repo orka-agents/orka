@@ -55,7 +55,7 @@ export function GatewayDetail({ name }: { name: string }) {
         eyebrow={item.spec.gatewayClassName}
         title={item.metadata.name}
         description="Adapter readiness, semantic bindings, Session queue, and delivery history."
-        breadcrumb={<Link to="/gateways" className="font-medium hover:text-foreground">Back to switchboard</Link>}
+        breadcrumb={<Link to="/gateways" className="font-medium hover:text-foreground">Back to Gateways</Link>}
         meta={<GatewayStatusBadge state={ready ? 'Ready' : 'NotReady'} />}
       />
 

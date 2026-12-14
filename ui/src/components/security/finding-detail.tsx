@@ -180,7 +180,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
               }}
               disabled={validateFinding.isPending || finding.validationStatus === 'pending'}
             >
-              {finding.validationStatus === 'pending' ? 'Validation Running' : 'Validate / Reproduce'}
+              {finding.validationStatus === 'pending' ? 'Validation running' : 'Validate / Reproduce'}
             </Button>
             <Button
               onClick={async () => {
@@ -193,7 +193,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
               }}
               disabled={generatePatch.isPending}
             >
-              Generate Patch
+              Generate patch
             </Button>
             <Button
               variant="secondary"
@@ -283,7 +283,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
 
               {parsedValidation && Array.isArray(parsedValidation.validation_steps) && parsedValidation.validation_steps.length > 0 && (
                 <div>
-                  <div className="label-mono text-muted-foreground">Validation Steps</div>
+                  <div className="label-mono text-muted-foreground">Validation steps</div>
                   <div className="mt-1 flex flex-col gap-2">
                     {parsedValidation.validation_steps.map((step, index) => (
                       <div key={`${String(step)}-${index}`}>{String(step)}</div>
@@ -294,7 +294,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
 
               {parsedValidation && typeof parsedValidation.attack_path_analysis === 'string' && (
                 <div>
-                  <div className="label-mono text-muted-foreground">Attack-Path Analysis</div>
+                  <div className="label-mono text-muted-foreground">Attack-path analysis</div>
                   <p className="mt-1 whitespace-pre-wrap">{parsedValidation.attack_path_analysis}</p>
                 </div>
               )}
@@ -340,7 +340,7 @@ function FindingDetailContent({ findingId, finding }: { findingId: string; findi
           </Panel>
         )}
 
-        <Panel title="Patch Proposals" count={patchItems.length > 0 ? patchItems.length : undefined}>
+        <Panel title="Patch proposals" count={patchItems.length > 0 ? patchItems.length : undefined}>
           {patches.isLoading ? (
             <Skeleton className="h-24 w-full" />
           ) : patchItems.length === 0 ? (

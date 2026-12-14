@@ -62,21 +62,21 @@ function UsagePageContent({ namespace }: { namespace: string }) {
     <Page>
       <PageHeader title="Usage and PR outcomes" description="Follow recorded model usage from the original issue through review and merge." />
       <form onSubmit={apply} className="flex flex-wrap items-end gap-3 rounded-[10px] border border-border bg-bar p-4">
-        <label className={fieldLabelClass}><span className={fieldTextClass}>Requests started from</span>
-          <Input aria-label="Requests started from" type="date" required value={draft.from} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'usage-range-error' : undefined} onChange={(e) => { setRangeError(null); setDraft({ ...draft, from: e.target.value }) }} />
+        <label className={fieldLabelClass}><span className={fieldTextClass}>Started from</span>
+          <Input aria-label="Started from" type="date" required value={draft.from} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'usage-range-error' : undefined} onChange={(e) => { setRangeError(null); setDraft({ ...draft, from: e.target.value }) }} />
         </label>
-        <label className={fieldLabelClass}><span className={fieldTextClass}>Started before, exclusive</span>
-          <Input aria-label="Started before, exclusive" type="date" required value={draft.until} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'usage-range-error' : undefined} onChange={(e) => { setRangeError(null); setDraft({ ...draft, until: e.target.value }) }} />
+        <label className={fieldLabelClass}><span className={fieldTextClass}>Before</span>
+          <Input aria-label="Before" type="date" required value={draft.until} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'usage-range-error' : undefined} onChange={(e) => { setRangeError(null); setDraft({ ...draft, until: e.target.value }) }} />
         </label>
         <label className={fieldLabelClass}><span className={fieldTextClass}>Team namespace</span>
           <Input aria-label="Team namespace" aria-describedby="usage-team-scope" placeholder={namespace || 'Current namespace'} value={draft.teams} onChange={(e) => setDraft({ ...draft, teams: e.target.value })} />
           <span id="usage-team-scope" className="block text-xs text-muted-foreground normal-case">Use this server's team namespace.</span>
         </label>
         <label className={fieldLabelClass}><span className={fieldTextClass}>Repository</span>
-          <Input aria-label="Repository" placeholder="owner/repository" value={draft.repository} onChange={(e) => setDraft({ ...draft, repository: e.target.value })} />
+          <Input aria-label="Repository" placeholder="Any" value={draft.repository} onChange={(e) => setDraft({ ...draft, repository: e.target.value })} />
         </label>
-        <label className={fieldLabelClass}><span className={fieldTextClass}>Model used by the request</span>
-          <Input aria-label="Model used by the request" placeholder="All models" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
+        <label className={fieldLabelClass}><span className={fieldTextClass}>Model</span>
+          <Input aria-label="Model" placeholder="Any" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
         </label>
         <label className={fieldLabelClass}><span className={fieldTextClass}>Work type</span>
           <select aria-label="Work type" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} className="flex h-9 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">

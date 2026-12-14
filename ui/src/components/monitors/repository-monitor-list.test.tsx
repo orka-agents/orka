@@ -75,7 +75,7 @@ describe('RepositoryMonitorList', () => {
     render(<RepositoryMonitorList />)
 
     expect(screen.getByText('No repository monitors configured.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /New Monitor/i })).toHaveAttribute('href', '/monitors/create/new')
+    expect(screen.getByRole('link', { name: /New monitor/i })).toHaveAttribute('href', '/monitors/create/new')
     expect(screen.getByRole('link', { name: /Create repository monitor/i })).toHaveAttribute('href', '/monitors/create/new')
   })
 
@@ -91,8 +91,8 @@ describe('RepositoryMonitorList', () => {
     expect(screen.getByText('orka-agents/orka · main')).toBeInTheDocument()
     expect(screen.getByText('*/15 * * * *')).toBeInTheDocument()
     const row = screen.getByRole('row', { name: /repo-monitor/ })
-    expect(row.querySelector('[data-l="Pending reviews"]')).toHaveTextContent('2')
-    expect(row.querySelector('[data-l="Active repairs"]')).toHaveTextContent('1')
+    expect(row.querySelector('[data-l="Reviews"]')).toHaveTextContent('2')
+    expect(row.querySelector('[data-l="Repairs"]')).toHaveTextContent('1')
     expect(row.querySelector('[data-l="Open PRs"]')).toHaveTextContent('4')
     expect(screen.getByText('30s ago')).toBeInTheDocument()
   })

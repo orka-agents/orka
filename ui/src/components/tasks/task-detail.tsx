@@ -492,7 +492,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           {task.spec.type === 'container' && (
             <Card>
               <CardHeader>
-                <CardTitle>Container Config</CardTitle>
+                <CardTitle>Container config</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <div>
@@ -518,7 +518,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           {task.spec.type === 'ai' && (task.spec.ai || task.spec.agentRef) && (
             <Card>
               <CardHeader>
-                <CardTitle>AI Config</CardTitle>
+                <CardTitle>AI config</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 {task.spec.agentRef && (
@@ -562,7 +562,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           {task.spec.type === 'agent' && task.spec.agentRef && (
             <Card>
               <CardHeader>
-                <CardTitle>Agent Config</CardTitle>
+                <CardTitle>Agent config</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <div>
@@ -608,7 +608,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
           <TabsContent value="plan">
             <Card>
               <CardHeader>
-                <CardTitle>Agent Plan</CardTitle>
+                <CardTitle>Agent plan</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="space-y-4">

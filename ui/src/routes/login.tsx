@@ -110,11 +110,11 @@ function LoginPage() {
                   <p className="text-sm text-destructive">{error}</p>
                 )}
                 <Button type="submit" className="w-full" disabled={!tokenInput.trim() || isValidating}>
-                  {isValidating ? 'Validating…' : 'Sign In'}
+                  {isValidating ? 'Validating…' : 'Sign in'}
                 </Button>
               </form>
               <div className="space-y-3 border-t-2 border-foreground pt-4">
-                <p className="label-mono text-muted-foreground">How to get a token:</p>
+                <p className="label-mono text-muted-foreground">How to get a token</p>
                 <div className="rounded-md bg-code p-3">
                   <code className="font-mono text-xs break-all text-code-foreground select-all">
                     kubectl create token default -n default

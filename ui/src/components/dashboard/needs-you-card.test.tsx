@@ -83,7 +83,7 @@ describe('NeedsYouCard', () => {
     expect(screen.getByRole('link', { name: /Agent sign-off requested/ })).toHaveAttribute('data-search', JSON.stringify({ tab: 'approvals' }))
     expect(screen.getByRole('link', { name: /Monitor review blocked/ })).toHaveAttribute('href', '/monitors/repo')
     expect(screen.getByText(/may be incomplete/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Board' })).toHaveAttribute('data-search', JSON.stringify({ view: 'attention' }))
+    expect(screen.getByRole('link', { name: 'Attention board' })).toHaveAttribute('data-search', JSON.stringify({ view: 'attention' }))
   })
 
   it('says when nothing needs attention and when the caller cannot list tasks', async () => {
