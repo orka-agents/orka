@@ -137,6 +137,8 @@ func TestRepositoryMonitorRepairStartsNewSessionWhenHeadMoved(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, names[0], reused.Spec.SessionRef.Name)
 	require.True(t, h.sessionExists(names[0]), "a repair of an unmoved head keeps its Session")
+	reused.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	require.NoError(t, h.env.kubeClient.Update(h.ctx, reused))
 
 	moved, err := h.createRepair(headB)
 	require.NoError(t, err)
@@ -148,6 +150,8 @@ func TestRepositoryMonitorRepairStartsNewSessionWhenHeadMoved(t *testing.T) {
 	require.False(t, h.sessionExists(names[0]), "the Session that held the old head is retired")
 
 	h.seedSession(names[1], "session-1", headB)
+	moved.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	require.NoError(t, h.env.kubeClient.Update(h.ctx, moved))
 	again, err := h.createRepair(headC)
 	require.NoError(t, err)
 	require.Equal(t, names[2], again.Spec.SessionRef.Name)
@@ -380,6 +384,14 @@ func (c repairSessionLaggingTaskCache) Get(ctx context.Context, key client.Objec
 		return apierrors.NewNotFound(corev1alpha1.GroupVersion.WithResource("tasks").GroupResource(), key.Name)
 	}
 	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func (c repairSessionLaggingTaskCache) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if tasks, ok := list.(*corev1alpha1.TaskList); ok {
+		tasks.Items = nil
+		return nil
+	}
+	return c.Client.List(ctx, list, opts...)
 }
 
 func TestRepositoryMonitorRepairKeepsSessionOfATaskTheCacheHasNotSeen(t *testing.T) {

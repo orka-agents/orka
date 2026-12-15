@@ -2319,6 +2319,20 @@ func TestSessionRuntimeGenerationCommit(t *testing.T) {
 	}
 }
 
+func TestSessionLineageRuntimeIdentityConflictsAreConfigurationMismatches(t *testing.T) {
+	t.Parallel()
+	claim := testSessionLineageClaim(&controlstore.SessionControl{Namespace: "tenant-a", SessionName: "session", SessionUID: "session-uid"})
+	existing, err := resolveSessionLineage(nil, *claim, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.RuntimeIdentity = "runtimeRef:external-uid"
+	lineage, err := resolveSessionLineage(existing, *claim, testNow)
+	if lineage != nil || !errors.Is(err, controlstore.ErrConflict) || !errors.Is(err, controlstore.ErrSessionConfigurationMismatch) {
+		t.Fatalf("runtime identity change returned lineage %v and error %v, want a Session configuration conflict", lineage, err)
+	}
+}
+
 func TestSessionLineageStatusCASRecoversAfterLeaseWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

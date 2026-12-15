@@ -60,20 +60,33 @@ func (r *TaskReconciler) ExpectedSessionLineage(ctx context.Context, probe *core
 	if task.Generation < 1 {
 		task.Generation = 1
 	}
+	agent = withEffectiveBuiltInContract(agent, r.Mode)
+	plan := r.planAgentExecution(ctx, task, agent)
+	if plan.transientError != nil {
+		return ACPSessionLineageExpectation{}, plan.transientError
+	}
+	if plan.path == agentExecutionPathRejected {
+		return ACPSessionLineageExpectation{}, errors.New(plan.rejectionReason)
+	}
+	if err := validatePlannedRuntimeRefAgentTaskRestrictions(task, agent, plan); err != nil {
+		return ACPSessionLineageExpectation{}, err
+	}
+	if err := r.checkBuiltInRuntimeServedByProviderProxy(agent, plan.path); err != nil {
+		return ACPSessionLineageExpectation{}, err
+	}
 	candidate, err := r.resolveAgentExecutionCandidate(ctx, task, agent)
 	if err != nil {
 		return ACPSessionLineageExpectation{}, err
 	}
+
 	body, err := decodeAgentExecutionSnapshot(candidate.snapshotBody)
 	if err != nil {
 		return ACPSessionLineageExpectation{}, err
 	}
-	if body.Backend != string(corev1alpha1.AgentExecutionBackendRuntimePool) {
-		return ACPSessionLineageExpectation{}, errors.New("a Session lineage can be resolved up front only for RuntimePool execution")
-	}
+
 	configDigest, err := acpSessionLineageConfigDigestFromSnapshot(body)
 	if err != nil {
 		return ACPSessionLineageExpectation{}, err
 	}
-	return ACPSessionLineageExpectation{RuntimeIdentity: body.RuntimeType, ConfigDigest: configDigest}, nil
+	return ACPSessionLineageExpectation{RuntimeIdentity: agentExecutionRuntimeIdentity(&candidate.binding), ConfigDigest: configDigest}, nil
 }

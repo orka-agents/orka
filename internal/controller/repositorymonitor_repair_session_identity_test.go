@@ -5,11 +5,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
@@ -144,4 +146,124 @@ func TestRepositoryMonitorRepairKeepsAfterFailureRetirementWhenIdentityLooksUnch
 	require.NoError(t, err)
 	require.Equal(t, names[1], task.Spec.SessionRef.Name)
 	require.False(t, h.sessionExists(names[0]))
+}
+
+func TestRepositoryMonitorRepairWaitsForQueuedTaskBeforeRotating(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	h := newRepairSessionHarness(t)
+	names := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)
+	h.seedSession(names[0], "session-0", head)
+	queued, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, names[0], queued.Spec.SessionRef.Name)
+	h.seedLineage(names[0], &repairSessionIdentityStub{expected: ACPSessionLineageExpectation{RuntimeIdentity: "claude", ConfigDigest: repairSessionNewDigest}})
+	h.reconciler.Client = repairSessionLaggingTaskCache{Client: h.env.kubeClient}
+	h.reconciler.APIReader = h.env.kubeClient
+
+	_, err = h.createRepair(head)
+	require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+	require.ErrorContains(t, err, queued.Name)
+	require.True(t, h.sessionExists(names[0]))
+
+	queued.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	require.NoError(t, h.env.kubeClient.Update(h.ctx, queued))
+	task, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, names[1], task.Spec.SessionRef.Name)
+	require.False(t, h.sessionExists(names[0]))
+}
+
+func TestRepositoryMonitorRepairKeepsLastSessionWhenSuccessorNamesAreExhausted(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	h := newRepairSessionHarness(t)
+	names := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)
+	last := names[len(names)-1]
+	h.seedSession(last, "last-session", head)
+	completions := make(map[string]*store.SessionCleanupCompletion, len(names)-1)
+	for _, name := range names[:len(names)-1] {
+		completions[name] = &store.SessionCleanupCompletion{SessionUID: name + "-uid"}
+	}
+	h.reconciler.SessionCleanupCompletions = &issuePublicationCleanupFences{completions: completions}
+	stub := &repairSessionIdentityStub{expected: ACPSessionLineageExpectation{RuntimeIdentity: "claude", ConfigDigest: repairSessionNewDigest}}
+	h.seedLineage(last, stub)
+
+	_, err := h.createRepair(head)
+	require.ErrorIs(t, err, store.ErrConflict)
+	require.ErrorContains(t, err, "no successor")
+	require.True(t, h.sessionExists(last))
+
+	stub.expected = ACPSessionLineageExpectation{RuntimeIdentity: repairSessionRuntime, ConfigDigest: repairSessionConfigDigest}
+	task, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, last, task.Spec.SessionRef.Name)
+}
+
+func TestRepositoryMonitorRepairRotatesForClaimedIdentityBoundRepairer(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	h := newRepairSessionHarness(t)
+	names := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)
+	h.seedSession(names[0], "session-0", head)
+	h.seedLineage(names[0], nil)
+	agent := bindingTestAgent()
+	agent.Name = h.monitor.Spec.Agents.Repairer.Name
+	identity := identityBoundTestAgent(agent.Name, testClaimGrantedAt.Add(-time.Minute))
+	agent.Spec.Identity = identity.Spec.Identity
+	agent.Spec.Runtime.Ceiling = &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{}}
+	claimedAgent(agent)
+	h.monitor.CreationTimestamp = metav1.NewTime(testClaimGrantedAt.Add(time.Minute))
+	binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace(), h.monitor)
+	binder.Identity = testIdentityConfig()
+	h.reconciler.SessionIdentity = binder
+
+	task, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, names[1], task.Spec.SessionRef.Name)
+	require.False(t, h.sessionExists(names[0]))
+}
+
+func TestRepositoryMonitorRepairKeepsSessionWhenEntraProxyCannotServeNewRepairer(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	h := newRepairSessionHarness(t)
+	names := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)
+	h.seedSession(names[0], "session-0", head)
+	h.seedLineage(names[0], nil)
+	agent := bindingTestAgent()
+	agent.Name = h.monitor.Spec.Agents.Repairer.Name
+	agent.Spec.Runtime.Type = corev1alpha1.AgentRuntimeClaude
+	binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace())
+	binder.ACPRuntimeImages.Claude = "docker.io/example/claude@sha256:" + strings.Repeat("a", 64)
+	binder.ACPProviderProxyEntraIdentity = "models"
+	h.reconciler.SessionIdentity = binder
+
+	task, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, names[0], task.Spec.SessionRef.Name)
+	require.True(t, h.sessionExists(names[0]))
+
+	binder.ACPProviderProxyEntraIdentity = ""
+	expected, err := binder.ExpectedSessionLineage(h.ctx, task)
+	require.NoError(t, err)
+	require.Equal(t, "claude", expected.RuntimeIdentity)
+}
+
+func TestExpectedSessionLineageUsesExternalRuntimeUIDAndProfile(t *testing.T) {
+	fixture := newExternalACPDispatchFixtureWithOptions(t, "new-runtime", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
+		profileTransform: func(profile *harnessv2.RuntimeProfile) {
+			profile.WorkspaceIntent = harnessv2.WorkspaceIntentWrite
+		},
+		supportsPublicationFinalization: true,
+	})
+	probe := bindingTestTask()
+	probe.Spec.AgentRef.Name = fixture.agent.Name
+	probe.Spec.Workspace.Intent = corev1alpha1.WorkspaceIntentWrite
+	probe.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "repair-session", Create: true}
+	_, err := fixture.reconciler.ExpectedSessionLineage(t.Context(), probe)
+	require.ErrorContains(t, err, "allowedTools")
+	probe.Spec.AgentRuntime = &corev1alpha1.AgentRuntimeSpec{AllowedTools: []string{}}
+	expected, err := fixture.reconciler.ExpectedSessionLineage(t.Context(), probe)
+	require.NoError(t, err)
+	require.Equal(t, "runtimeRef:"+string(fixture.runtime.UID), expected.RuntimeIdentity)
+	require.Equal(t, fixture.runtime.Spec.Capabilities.Profile.Digest, expected.ConfigDigest)
+	require.False(t, expected.matches(repairSessionRuntime, expected.ConfigDigest))
+	require.False(t, expected.matches("runtimeRef:old-runtime-uid", expected.ConfigDigest))
 }
