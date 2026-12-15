@@ -56,6 +56,7 @@ type externalACPDispatchFixture struct {
 	deleteCalls    *atomic.Int32
 	deleteRequests chan harnessv2.DeleteRuntimeSessionRequest
 	mcpPolicy      corev1alpha1.AgentRuntimeMCPPolicySpec
+	stopEpochs     func()
 }
 
 type externalACPDispatchFixtureOptions struct {
@@ -404,12 +405,13 @@ func newExternalACPDispatchFixtureWithOptions(
 	epochCtx, cancelEpoch := context.WithCancel(ctx)
 	epochDone := make(chan error, 1)
 	go func() { epochDone <- epochs.Start(epochCtx) }()
-	t.Cleanup(func() {
+	stopEpochs := sync.OnceFunc(func() {
 		cancelEpoch()
 		if err := <-epochDone; err != nil {
 			t.Errorf("stop external dispatch epoch manager: %v", err)
 		}
 	})
+	t.Cleanup(stopEpochs)
 	fence, err := epochs.CurrentFence(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +446,7 @@ func newExternalACPDispatchFixtureWithOptions(
 		ctx: ctx, client: kubeClient, controlStore: controlStore, persistence: persistence, epochs: epochs,
 		reconciler: reconciler, dispatcher: dispatcher,
 		agent: agent, runtime: externalRuntime, createCalls: createCalls, createRequests: createRequests, mcpPolicy: policy,
-		deleteCalls: deleteCalls, deleteRequests: deleteRequests,
+		deleteCalls: deleteCalls, deleteRequests: deleteRequests, stopEpochs: stopEpochs,
 	}
 }
 

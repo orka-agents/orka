@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -2303,220 +2302,148 @@ func markRestoredACPRecoveryTaskDeleting(
 }
 
 func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "preserved-bindings.db"))
+	var replaced atomic.Bool
+	var replacementEpoch atomic.Int64
+	fixture := newExternalACPDispatchFixtureWithOptions(t, "external-v2", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
+		statusTransform: func(status *harnessv2.StatusResponse) {
+			if replaced.Load() {
+				status.Fence.ControllerEpoch = uint64(replacementEpoch.Load())
+				status.Fence.SupervisorBootID = preservedBindingsReplacementBootID
+			}
+		},
+	})
+	queued := fixture.queueTask(t, "preserved-bindings", types.UID("preserved-bindings-uid"), "retry the same task-scoped prompt", nil)
+	key := client.ObjectKeyFromObject(queued)
+	attemptID, err := promptAttemptIDFromTask(queued)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
-	oldEpochs, stopOld := startACPRecoveryEpochManager(t, ctx, controlStore, "preserved-bindings-old")
-	stopOld = sync.OnceFunc(stopOld)
-	defer stopOld()
-	oldFence, err := oldEpochs.CurrentFence(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	failingReader := &failAgentRuntimeReadWhileTaskSubmitting{Reader: fixture.client, taskKey: key}
+	fixture.dispatcher.APIReader = failingReader
+	boundary := preservedBindingsBoundaries{t: t, fixture: fixture, key: key, attemptID: attemptID}
 
-	prompt := newACPPromptStreamTestFixture(t)
-	prompt.fence.ControllerEpoch = uint64(oldFence.Epoch)
-	prompt.fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(taskRuntimeSessionUID(prompt.task))
-	prompt.request.Metadata.Fence = prompt.fence
-	prompt.request.MCPAuthorization.RuntimeSessionUID = prompt.fence.RuntimeSessionUID
-	if err := sealMutation(&prompt.request.Metadata.RequestDigest, prompt.request); err != nil {
-		t.Fatal(err)
-	}
-	dispatcher, attemptID := seedPreservedBindingsSubmission(t, ctx, controlStore, oldEpochs, oldFence, prompt)
-	key := client.ObjectKeyFromObject(prompt.task)
+	fixture.dispatch(t, queued)
+	first := <-fixture.createRequests
 	bound := attemptRuntimeBinding{
-		RuntimeInstanceID: string(prompt.fence.RuntimeInstanceID), SessionUID: string(prompt.fence.RuntimeSessionUID),
-		SessionGeneration: int64(prompt.fence.RuntimeSessionGeneration),
+		RuntimeInstanceID: string(first.Metadata.Fence.RuntimeInstanceID), SessionUID: string(first.Metadata.Fence.RuntimeSessionUID),
+		SessionGeneration: int64(first.Metadata.Fence.RuntimeSessionGeneration),
 	}
-	load := func(boundary string, state store.PromptExecutionState, taskEpoch, attemptEpoch int64, taskBinding attemptRuntimeBinding) (*corev1alpha1.Task, *store.PromptAttempt) {
-		t.Helper()
-		return assertPreservedBindingsBoundary(t, ctx, dispatcher, key, attemptID, boundary, state, taskEpoch, attemptEpoch, taskBinding, bound)
+	oldFence, err := fixture.epochs.CurrentFence(fixture.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requeued := boundary.assert("after zero-write requeue", corev1alpha1.TaskPhasePending, store.PromptExecutionReserved,
+		oldFence.Epoch, oldFence.Epoch, bound, bound)
+	if got, want := requeued.Status.Execution.Message, "runtime prompt submission was not sent and will be retried"; got != want {
+		t.Fatalf("zero-write requeue message = %q, want %q", got, want)
+	}
+	if failingReader.failures.Load() != 1 || fixture.createCalls.Load() != 1 || fixture.deleteCalls.Load() != 0 {
+		t.Fatalf("runtime calls after zero-write requeue = injected failures:%d create:%d delete:%d, want 1/1/0",
+			failingReader.failures.Load(), fixture.createCalls.Load(), fixture.deleteCalls.Load())
 	}
 
-	submitting, _ := load("before requeue", store.PromptExecutionSubmitting, oldFence.Epoch, oldFence.Epoch, bound)
-	runtimeClient, replacement := newPreservedBindingsRecoveryRuntime(t, prompt.fence)
-	requeuePreservedBindingsSubmission(t, ctx, dispatcher, runtimeClient, submitting, attemptID, oldFence, prompt)
-	load("after zero-write requeue", store.PromptExecutionReserved, oldFence.Epoch, oldFence.Epoch, bound)
-
-	stopOld()
-	newEpochs, stopNew := startACPRecoveryEpochManager(t, ctx, controlStore, "preserved-bindings-new")
+	fixture.stopEpochs()
+	newEpochs, stopNew := startACPRecoveryEpochManager(t, fixture.ctx, fixture.controlStore, "preserved-bindings-successor", fixture.persistence)
 	defer stopNew()
-	newFence, err := newEpochs.CurrentFence(ctx)
+	newFence, err := newEpochs.CurrentFence(fixture.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if newFence.Epoch <= oldFence.Epoch {
 		t.Fatalf("takeover epoch = %d, want greater than %d", newFence.Epoch, oldFence.Epoch)
 	}
-	dispatcher.Epochs = newEpochs
-	if err := dispatcher.recoverStaleAttempts(ctx); err != nil {
+	successor := archivedSessionRecoveryDispatcher(fixture, fixture.controlStore, newFence.Epoch)
+	successor.Epochs = newEpochs
+	successor.PromptLeases = fixture.dispatcher.PromptLeases
+	if err := successor.recoverStaleAttempts(fixture.ctx); err != nil {
 		t.Fatal(err)
 	}
-	reserved, attempt := load("after epoch takeover", store.PromptExecutionReserved, newFence.Epoch, oldFence.Epoch, attemptRuntimeBinding{})
+	reserved := boundary.assert("after epoch takeover", corev1alpha1.TaskPhasePending, store.PromptExecutionReserved,
+		newFence.Epoch, oldFence.Epoch, attemptRuntimeBinding{}, bound)
 
-	replacement.Fence.ControllerEpoch = uint64(newFence.Epoch)
-	replacement.Fence.RuntimeInstanceID = "replacement-instance"
-	replacement.Fence.SupervisorBootID = "replacement-boot"
-	status, err := runtimeClient.Status(ctx)
-	if err != nil {
+	runtimeObject := &corev1alpha1.AgentRuntime{}
+	if err := fixture.client.Get(fixture.ctx, client.ObjectKeyFromObject(fixture.runtime), runtimeObject); err != nil {
 		t.Fatal(err)
 	}
-	if status.Fence != replacement.Fence {
-		t.Fatalf("replacement reported fence %+v, want %+v", status.Fence, replacement.Fence)
+	runtimeObject.Status.ObservedCapabilities.ControllerEpoch = newFence.Epoch
+	runtimeObject.Status.ObservedCapabilities.SupervisorBootID = preservedBindingsReplacementBootID
+	if err := fixture.client.Status().Update(fixture.ctx, runtimeObject); err != nil {
+		t.Fatal(err)
 	}
-	held, err := dispatcher.settleRetainedTaskScopedRuntimeSession(ctx, runtimeClient, reserved, attempt, status.Fence)
-	if held || err != nil {
-		t.Fatalf("replacement settlement = held:%v err:%v; takeover cleared the Task tuple, so there is no retained session to hold it", held, err)
+	replacementEpoch.Store(newFence.Epoch)
+	replaced.Store(true)
+
+	dispatchQueuedTask(fixture.ctx, t, successor, reserved.DeepCopy())
+	completed := boundary.assert("after replacement dispatch", corev1alpha1.TaskPhaseSucceeded, store.PromptExecutionSucceeded,
+		newFence.Epoch, newFence.Epoch, bound, bound)
+	if completed.Status.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeSucceeded {
+		t.Fatalf("replacement dispatch outcome = %q, want %q", completed.Status.Execution.Outcome, corev1alpha1.TaskExecutionOutcomeSucceeded)
 	}
-	load("after replacement settlement", store.PromptExecutionReserved, newFence.Epoch, oldFence.Epoch, attemptRuntimeBinding{})
-	projectionID := standaloneTaskTerminalProjectionID(reserved, reserved.Status.Execution.Attempt)
-	if _, err := controlStore.GetOutboxProjection(ctx, projectionID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("nonterminal recovery unexpectedly produced a terminal projection: %v", err)
+	if fixture.createCalls.Load() != 1 || fixture.deleteCalls.Load() != 1 {
+		t.Fatalf("runtime calls after replacement dispatch = create:%d delete:%d, want the preserved session reused and retired once",
+			fixture.createCalls.Load(), fixture.deleteCalls.Load())
+	}
+	projection, err := fixture.controlStore.GetOutboxProjection(fixture.ctx, standaloneTaskTerminalProjectionID(completed, completed.Status.Execution.Attempt))
+	if err != nil {
+		t.Fatalf("terminal projection after replacement dispatch: %v", err)
+	}
+	var payload taskTerminalProjection
+	if err := json.Unmarshal(projection.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	projected := attemptRuntimeBinding{
+		RuntimeInstanceID: payload.Execution.RuntimeInstanceID, SessionUID: payload.Execution.RuntimeSessionUID,
+		SessionGeneration: payload.Execution.RuntimeSessionGeneration,
+	}
+	if payload.TaskUID != string(completed.UID) || payload.Phase != corev1alpha1.TaskPhaseSucceeded ||
+		payload.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeSucceeded || projected != bound {
+		t.Fatalf("terminal projection = task %q phase %s outcome %q runtime %+v, want the preserved binding %+v",
+			payload.TaskUID, payload.Phase, payload.Execution.Outcome, projected, bound)
 	}
 }
 
-func seedPreservedBindingsSubmission(
-	t *testing.T, ctx context.Context, controlStore *sqlite.Store, epochs *ControllerEpochManager,
-	fence store.ControllerEpochFence, prompt acpPromptStreamTestFixture,
-) (*ACPDispatcher, string) {
-	t.Helper()
-	task := prompt.task
-	task.Spec = corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "test prompt"}
-	task.Status.Phase = corev1alpha1.TaskPhasePending
-	task.Status.AgentExecutionBinding = testACPExecuteBindingForDispatcher()
-	task.Status.AgentExecutionBinding.Task.UID = task.UID
-	execution := task.Status.Execution
-	task.Status.Attempts = execution.Attempt
-	execution.State = corev1alpha1.TaskExecutionStateSubmitting
-	execution.ControllerEpoch = fence.Epoch
-	execution.RuntimePoolName = "pool"
-	execution.RuntimePoolUID = string(prompt.fence.RuntimePoolUID)
-	execution.RuntimeInstanceID = string(prompt.fence.RuntimeInstanceID)
-	execution.RuntimeSessionUID = string(prompt.fence.RuntimeSessionUID)
-	execution.RuntimeSessionGeneration = int64(prompt.fence.RuntimeSessionGeneration)
-	execution.RequestDigest = testControlDigestForDispatcher("preserved-bindings")
-	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
-		Key: store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: int64(execution.Attempt), PromptID: execution.PromptID},
-		RequestDigest: execution.RequestDigest,
-	}), fence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
-	dispatcher := &ACPDispatcher{Client: kubeClient, APIReader: kubeClient, Store: controlStore, Epochs: epochs}
-	from := attempt.ExecutionState
-	for _, next := range []store.PromptExecutionState{
-		store.PromptExecutionReserved, store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
-	} {
-		var binding *attemptRuntimeBinding
-		if next == store.PromptExecutionPlanned {
-			binding = &attemptRuntimeBinding{RuntimeInstanceID: execution.RuntimeInstanceID, SessionUID: execution.RuntimeSessionUID, SessionGeneration: execution.RuntimeSessionGeneration}
-		}
-		if err := dispatcher.transitionAttempt(ctx, attempt.ID, fence, from, next, "seed-"+string(next), binding); err != nil {
-			t.Fatal(err)
-		}
-		from = next
-	}
-	return dispatcher, attempt.ID
+const preservedBindingsReplacementBootID = "preserved-bindings-replacement-boot"
+
+type preservedBindingsBoundaries struct {
+	t         *testing.T
+	fixture   *externalACPDispatchFixture
+	key       client.ObjectKey
+	attemptID string
 }
 
-func assertPreservedBindingsBoundary(
-	t *testing.T, ctx context.Context, dispatcher *ACPDispatcher, key client.ObjectKey, attemptID, boundary string,
-	state store.PromptExecutionState, taskEpoch, attemptEpoch int64, taskBinding, attemptBinding attemptRuntimeBinding,
-) (*corev1alpha1.Task, *store.PromptAttempt) {
-	t.Helper()
+func (b preservedBindingsBoundaries) assert(
+	name string, phase corev1alpha1.TaskPhase, state store.PromptExecutionState,
+	taskEpoch, attemptEpoch int64, taskBinding, attemptBinding attemptRuntimeBinding,
+) *corev1alpha1.Task {
+	b.t.Helper()
 	task := &corev1alpha1.Task{}
-	if err := dispatcher.Client.Get(ctx, key, task); err != nil {
-		t.Fatalf("%s: reload Task: %v", boundary, err)
+	if err := b.fixture.client.Get(b.fixture.ctx, b.key, task); err != nil {
+		b.t.Fatalf("%s: reload Task: %v", name, err)
 	}
-	attempt, err := dispatcher.Store.GetPromptAttempt(ctx, attemptID)
+	attempt, err := b.fixture.controlStore.GetPromptAttempt(b.fixture.ctx, b.attemptID)
 	if err != nil {
-		t.Fatalf("%s: reload attempt: %v", boundary, err)
+		b.t.Fatalf("%s: reload PromptAttempt: %v", name, err)
 	}
 	execution := task.Status.Execution
-	if execution == nil || task.Status.Phase.IsTerminal() {
-		t.Fatalf("%s: expected nonterminal Task execution, got %#v", boundary, task.Status)
+	if execution == nil {
+		b.t.Fatalf("%s: Task has no execution status: %#v", name, task.Status)
 	}
-	actualTaskBinding := attemptRuntimeBinding{
+	actualTask := attemptRuntimeBinding{
 		RuntimeInstanceID: execution.RuntimeInstanceID, SessionUID: execution.RuntimeSessionUID, SessionGeneration: execution.RuntimeSessionGeneration,
 	}
-	if execution.State != corev1alpha1.TaskExecutionState(state) || execution.ControllerEpoch != taskEpoch || actualTaskBinding != taskBinding {
-		t.Fatalf("%s: Task = %s, epoch %d, %+v; want %s, epoch %d, %+v", boundary, execution.State, execution.ControllerEpoch, actualTaskBinding, state, taskEpoch, taskBinding)
+	if task.Status.Phase != phase || execution.State != corev1alpha1.TaskExecutionState(state) ||
+		execution.ControllerEpoch != taskEpoch || actualTask != taskBinding {
+		b.t.Fatalf("%s: Task = %s/%s, epoch %d, %+v; want %s/%s, epoch %d, %+v",
+			name, task.Status.Phase, execution.State, execution.ControllerEpoch, actualTask, phase, state, taskEpoch, taskBinding)
 	}
-	actualAttemptBinding := attemptRuntimeBinding{
+	actualAttempt := attemptRuntimeBinding{
 		RuntimeInstanceID: attempt.RuntimeInstanceID, SessionUID: attempt.SessionUID, SessionGeneration: attempt.SessionLeaseGeneration,
 	}
-	if attempt.ExecutionState != state || attempt.ControllerEpoch != attemptEpoch || actualAttemptBinding != attemptBinding {
-		t.Fatalf("%s: attempt = %s, epoch %d, %+v; want %s, epoch %d, %+v", boundary, attempt.ExecutionState, attempt.ControllerEpoch, actualAttemptBinding, state, attemptEpoch, attemptBinding)
+	if attempt.ExecutionState != state || attempt.ControllerEpoch != attemptEpoch || actualAttempt != attemptBinding {
+		b.t.Fatalf("%s: PromptAttempt = %s, epoch %d, %+v; want %s, epoch %d, %+v",
+			name, attempt.ExecutionState, attempt.ControllerEpoch, actualAttempt, state, attemptEpoch, attemptBinding)
 	}
-	return task, attempt
-}
-
-func newPreservedBindingsRecoveryRuntime(t *testing.T, fence harnessv2.Fence) (*harnessv2.Client, *harnessv2.StatusResponse) {
-	t.Helper()
-	fence.RuntimeSessionUID = ""
-	fence.RuntimeSessionGeneration = 0
-	status := &harnessv2.StatusResponse{
-		Protocol: harnessv2.ProtocolVersion, Fence: fence, Lifecycle: harnessv2.SupervisorLifecycleReady,
-		Drain: harnessv2.DrainStatus{AcceptingNewSessions: true}, Timestamp: time.Now().UTC(),
-	}
-	transport := permissionResolutionRetryTransport(func(request *http.Request) (*http.Response, error) {
-		if request.Method != http.MethodGet || request.URL.Path != harnessv2.StatusPath {
-			t.Errorf("unexpected runtime request: %s %s", request.Method, request.URL.Path)
-			return nil, errors.New("unexpected runtime request")
-		}
-		payload, err := json.Marshal(status)
-		if err != nil {
-			return nil, err
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-			Body: io.NopCloser(strings.NewReader(string(payload))),
-		}, nil
-	})
-	runtimeClient, err := harnessv2.NewClient("http://recovery-runtime.invalid",
-		harnessv2.WithHTTPClient(&http.Client{Transport: transport}),
-		harnessv2.WithControllerBearerToken(strings.Repeat("<controller-token>", 2)),
-		harnessv2.WithOperationCapabilitySecret([]byte(strings.Repeat("<fixture>", 4))),
-		harnessv2.WithStatusCapabilityBinding(harnessv2.StatusCapabilityBinding{RuntimeProfileDigest: fence.RuntimeProfileDigest}),
-		harnessv2.WithBeforeMutation(func(context.Context, string) error {
-			return harnessv2.MarkPreMutationRetryable(errors.New("runtime authority check temporarily unavailable"))
-		}),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runtimeClient, status
-}
-
-func requeuePreservedBindingsSubmission(
-	t *testing.T, ctx context.Context, dispatcher *ACPDispatcher, runtimeClient *harnessv2.Client,
-	task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, prompt acpPromptStreamTestFixture,
-) {
-	t.Helper()
-	summary, cancellation, err := streamACPPromptWithCancellation(
-		ctx, runtimeClient, harnessv2.RuntimeSessionID(runtimeSessionID(prompt.fence)), prompt.request, task, prompt.fence,
-		acpPromptCancellationTimeout, func(event harnessv2.Event) error {
-			t.Errorf("unexpected prompt event before zero-write requeue: %s", event.Type)
-			return errors.New("unexpected prompt event")
-		},
-	)
-	if cancellation != nil || !retryableUnsentPromptCanRequeue(false, summary, runtimeContextError(ctx), err) {
-		t.Fatalf("prompt submission did not prove retryable non-acceptance: summary=%+v err=%v", summary, err)
-	}
-	if err := dispatcher.requeueProvenNotAcceptedPromptAdmission(ctx, task, attemptID, fence, err, nil, true); err != nil {
-		t.Fatal(err)
-	}
+	return task
 }
 
 //nolint:gocyclo // This intentionally exercises the full production recovery boundary in one scenario.
