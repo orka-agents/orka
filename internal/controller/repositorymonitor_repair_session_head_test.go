@@ -30,6 +30,7 @@ type repairSessionControls struct {
 	store.DurableControlStore
 	baselines map[string]*store.VerifiedBranchBaseline
 	leased    map[string]bool
+	lineages  map[string]*store.SessionLineage
 }
 
 func (s *repairSessionControls) GetSessionControl(ctx context.Context, namespace, name string) (*store.SessionControl, error) {
@@ -43,6 +44,9 @@ func (s *repairSessionControls) GetSessionControl(ctx context.Context, namespace
 	}
 	if s.leased[name] {
 		overlay.Lease = &store.SessionMutationLease{}
+	}
+	if lineage := s.lineages[name]; lineage != nil {
+		overlay.Lineage = lineage
 	}
 	return &overlay, nil
 }
@@ -70,6 +74,7 @@ func newRepairSessionHarness(t *testing.T) *repairSessionHarness {
 		DurableControlStore: env.controls,
 		baselines:           map[string]*store.VerifiedBranchBaseline{},
 		leased:              map[string]bool{},
+		lineages:            map[string]*store.SessionLineage{},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)

@@ -91,6 +91,7 @@ type RepositoryMonitorReconciler struct {
 	DurableControlStore       store.DurableControlStore
 	SessionDeleter            repositoryMonitorSessionDeleter
 	SessionCleanupCompletions repositoryMonitorSessionCleanupCompletions
+	SessionIdentity           repositoryMonitorSessionIdentityResolver
 	issuePublicationCleanup   issuePublicationCleanupProgress
 	claimHandoffRetryDelay    time.Duration
 	claimHandoffDeferred      sync.Map

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -1397,6 +1398,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx co
 			return true, nil
 		}
 	}
+	if r.repositoryMonitorRepairSessionIdentityChanged(ctx, monitor, pr, headOwner, headRepository, control) {
+		return true, nil
+	}
 	tasks := &corev1alpha1.TaskList{}
 	if err := r.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingLabels{
 		labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
@@ -2187,4 +2191,34 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 		}
 		cursor = next
 	}
+}
+
+type repositoryMonitorSessionIdentityResolver interface {
+	ExpectedSessionLineage(ctx context.Context, probe *corev1alpha1.Task) (ACPSessionLineageExpectation, error)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChanged(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) bool {
+	if r.SessionIdentity == nil || control.Lineage == nil || monitor.Spec.Agents.Repairer == nil {
+		return false
+	}
+	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
+	repairer := *monitor.Spec.Agents.Repairer
+	probe := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: monitor.Namespace, Name: "repair-session-identity"},
+		Spec: corev1alpha1.TaskSpec{
+			Type:     corev1alpha1.TaskTypeAgent,
+			AgentRef: &repairer,
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: repositoryURL, Branch: pr.HeadBranch, Ref: pr.HeadSHA,
+				PublicationGitRepo: repositoryURL, PushBranch: pr.HeadBranch, ExpectedRemoteSHA: pr.HeadSHA,
+			},
+			SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName, Create: true},
+		},
+	}
+	expected, err := r.SessionIdentity.ExpectedSessionLineage(ctx, probe)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity could not be resolved up front; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
+	}
+	return !expected.matches(control.Lineage.RuntimeIdentity, control.Lineage.ConfigDigest)
 }
