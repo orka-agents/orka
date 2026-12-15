@@ -1090,7 +1090,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobBudget(ctx conte
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx context.Context, namespace string, job *store.RepairJob, task *corev1alpha1.Task) (repairJobBudget, error) {
-	if job.Phase == repositoryMonitorRepairPhaseFailed && job.LastError == repairbudget.PreStartFailureReason {
+	if job.Phase == repositoryMonitorRepairPhaseFailed &&
+		(job.LastError == repairbudget.PreStartFailureReason || repairbudget.InfrastructureFailureClass(job.LastError) != "") {
 		return repairJobExempt, nil
 	}
 	mutation, err := r.Store.GetGitHubMutationRecord(ctx, namespace, repositoryMonitorRepairPushMutationID(job.ID))
@@ -1107,6 +1108,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx
 		return repairJobCharged, nil
 	}
 	reason, _ := repairbudget.ClassifyPreStartFailure(task.Status)
+	if reason == "" {
+		if class := repairbudget.ClassifyInfrastructureFailure(task.Status); class != "" {
+			reason = repairbudget.InfrastructureFailureReason(class)
+		}
+	}
 	if reason == "" {
 		return repairJobCharged, nil
 	}
@@ -2067,15 +2073,27 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFail
 		return nil
 	}
 	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)
+	eventType, eventSuffix, metadataJSON := reason, "pre-start-failed", ""
 	if reason == "" {
-		return nil
+		class := repairbudget.ClassifyInfrastructureFailure(task.Status)
+		if class == "" {
+			return nil
+		}
+		reason = repairbudget.InfrastructureFailureReason(class)
+		eventType, eventSuffix = repositoryMonitorRepairInfrastructureFailureEvent, "infrastructure-failed"
+		diagnostic = "repair Task failed on infrastructure (" + class + ") and does not use repair budget"
+		encoded, err := json.Marshal(map[string]any{repositoryMonitorEventFieldFailureClass: class})
+		if err != nil {
+			return err
+		}
+		metadataJSON = string(encoded)
 	}
 	job.LastError = reason
 	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID: "mevt-" + job.ID + "-pre-start-failed", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		ID: "mevt-" + job.ID + "-" + eventSuffix, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 		RunID: task.Annotations[labels.AnnotationMonitorRunID], ItemKind: repositoryMonitorPullRequestKind,
-		ItemNumber: job.PRNumber, ItemSHA: job.HeadSHA, EventType: reason, Actor: controllerNameValue,
-		Summary: fmt.Sprintf("Repair Task %s: %s", task.Name, diagnostic),
+		ItemNumber: job.PRNumber, ItemSHA: job.HeadSHA, EventType: eventType, Actor: controllerNameValue,
+		Summary: fmt.Sprintf("Repair Task %s: %s", task.Name, diagnostic), MetadataJSON: metadataJSON,
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return nil

@@ -118,3 +118,69 @@ func TestClassifyPreStartFailureSessionConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyInfrastructureFailure(t *testing.T) {
+	failed := func(reason string, edit func(*corev1alpha1.TaskStatus)) corev1alpha1.TaskStatus {
+		status := corev1alpha1.TaskStatus{
+			Phase: corev1alpha1.TaskPhaseFailed, Attempts: 1,
+			Execution: &corev1alpha1.TaskExecutionStatus{
+				State: corev1alpha1.TaskExecutionStateFailed, Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
+				Attempt: 1, Reason: corev1alpha1.TaskExecutionReason(reason), Message: "private details",
+			},
+			Delivery: &corev1alpha1.TaskDeliveryStatus{
+				State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
+			},
+		}
+		if edit != nil {
+			edit(&status)
+		}
+		return status
+	}
+	tests := []struct {
+		name   string
+		status corev1alpha1.TaskStatus
+		want   string
+	}{
+		{name: "runtime lost", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+			s.Execution.State, s.Execution.Outcome = corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
+		}), want: InfrastructureClassRuntimeLost},
+		{name: "workspace failed", status: failed("WorkspaceFailed", nil), want: InfrastructureClassWorkspaceFailed},
+		{name: "credential blocked", status: failed("CredentialBlocked", nil), want: InfrastructureClassCredentialBlocked},
+		{name: "identity unavailable", status: failed("IdentityUnavailable", nil), want: InfrastructureClassIdentityUnavailable},
+		{name: "credential blocked delivery", status: failed("", func(s *corev1alpha1.TaskStatus) {
+			s.Delivery = &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStateCredentialBlocked, Outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked}
+		}), want: InfrastructureClassCredentialBlocked},
+		{name: "prompt failed has no class", status: failed("PromptFailed", nil)},
+		{name: "unknown reason", status: failed("SomethingNew", nil)},
+		{name: "empty reason", status: failed("", nil)},
+		{name: "no execution", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) { s.Execution = nil })},
+		{name: "not failed", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) { s.Phase = corev1alpha1.TaskPhaseSucceeded })},
+		{name: "cancelled execution", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) { s.Execution.State = corev1alpha1.TaskExecutionStateCancelled })},
+		{name: "publication unknown", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+			s.Delivery = &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown, Outcome: corev1alpha1.TaskDeliveryOutcomePublicationOutcomeUnknown}
+		})},
+		{name: "delivered", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+			s.Delivery = &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStateVerifiedExact, Outcome: corev1alpha1.TaskDeliveryOutcomeVerifiedExact}
+		})},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ClassifyInfrastructureFailure(test.status); got != test.want {
+				t.Fatalf("ClassifyInfrastructureFailure = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestInfrastructureFailureClassRoundTrip(t *testing.T) {
+	for _, class := range []string{InfrastructureClassRuntimeLost, InfrastructureClassWorkspaceFailed, InfrastructureClassCredentialBlocked, InfrastructureClassIdentityUnavailable} {
+		if got := InfrastructureFailureClass(InfrastructureFailureReason(class)); got != class {
+			t.Fatalf("round trip %q = %q", class, got)
+		}
+	}
+	for _, lastError := range []string{"", "task ended in phase Failed", PreStartFailureReason, InfrastructureFailureReasonPrefix, InfrastructureFailureReasonPrefix + "unknown"} {
+		if got := InfrastructureFailureClass(lastError); got != "" {
+			t.Fatalf("InfrastructureFailureClass(%q) = %q, want empty", lastError, got)
+		}
+	}
+}
