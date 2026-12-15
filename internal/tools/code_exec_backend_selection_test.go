@@ -334,3 +334,33 @@ func TestCodeExecKubernetesDefaultImages(t *testing.T) {
 		t.Fatalf("generic override = %q, want the generic env override", got)
 	}
 }
+
+func TestCodeExecKubernetesScopedImagePrecedence(t *testing.T) {
+	setScopedCodeExecEnv(t, codeExecKubernetesNodeImageEnv, "")
+	setScopedCodeExecEnv(t, codeExecKubernetesImageEnv, "")
+
+	const (
+		providerSuffix = "_PROVIDER_PROVIDER_A"
+		tenantSuffix   = "_TENANT_TENANT_A"
+	)
+	for _, override := range []struct {
+		env string
+		tag string
+	}{
+		{codeExecKubernetesNodeImageEnv, "node"},
+		{codeExecKubernetesNodeImageEnv + providerSuffix, "node-provider"},
+		{codeExecKubernetesNodeImageEnv + tenantSuffix, "node-tenant"},
+		{codeExecKubernetesNodeImageEnv + providerSuffix + tenantSuffix, "node-provider-tenant"},
+		{codeExecKubernetesImageEnv, "generic"},
+		{codeExecKubernetesImageEnv + providerSuffix, "generic-provider"},
+		{codeExecKubernetesImageEnv + tenantSuffix, "generic-tenant"},
+		{codeExecKubernetesImageEnv + providerSuffix + tenantSuffix, "generic-provider-tenant"},
+	} {
+		want := "registry.example.test/code-exec:" + override.tag
+		t.Setenv(override.env, want)
+		got, err := codeExecKubernetesImageForScope(codeLanguageNode, scopedSelectionProvider, scopedSelectionTenant)
+		if err != nil || got != want {
+			t.Fatalf("after setting %s: image = %q, error = %v; want %q", override.env, got, err, want)
+		}
+	}
+}
