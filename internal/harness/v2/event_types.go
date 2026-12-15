@@ -155,6 +155,8 @@ type UpdateKind string
 
 const LiveUpdatesHeader = "X-Orka-Live-Updates"
 
+const ProviderRateLimitHeader = "X-Orka-Provider-Rate-Limit"
+
 const (
 	UpdateAssistantMessageChunk UpdateKind = "assistant_message_chunk"
 	UpdateAssistantThoughtChunk UpdateKind = "assistant_thought_chunk"
@@ -544,6 +546,10 @@ type FailedEvent struct {
 }
 
 const MaxFailedRetryAfterSeconds int64 = 3600
+
+const ProviderBackoffMinRetryAfterSeconds int64 = 30
+
+const ProviderRateLimitedCode = "provider_rate_limited"
 
 func (e FailedEvent) Validate() error {
 	if e.StopReason == ACPStopReasonEndTurn || e.StopReason == ACPStopReasonCancelled {

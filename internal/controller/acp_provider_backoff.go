@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -23,9 +24,9 @@ import (
 )
 
 const (
-	acpProviderRateLimitCode = "provider_rate_limited"
+	acpProviderRateLimitCode = harnessv2.ProviderRateLimitedCode
 
-	acpProviderBackoffMinRetryAfter = 30 * time.Second
+	acpProviderBackoffMinRetryAfter = time.Duration(harnessv2.ProviderBackoffMinRetryAfterSeconds) * time.Second
 	acpProviderBackoffMaxRetryAfter = time.Duration(harnessv2.MaxFailedRetryAfterSeconds) * time.Second
 	acpProviderBackoffMaxEntries    = 256
 )
@@ -73,20 +74,24 @@ func (b *acpProviderBackoff) start(key string, retryAfter time.Duration, now tim
 }
 
 func (b *acpProviderBackoff) blocked(key string, now time.Time) bool {
+	return !b.deadline(key, now).IsZero()
+}
+
+func (b *acpProviderBackoff) deadline(key string, now time.Time) time.Time {
 	if key == "" {
-		return false
+		return time.Time{}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	deadline, ok := b.until[key]
 	if !ok {
-		return false
+		return time.Time{}
 	}
 	if !deadline.After(now) {
 		delete(b.until, key)
-		return false
+		return time.Time{}
 	}
-	return true
+	return deadline
 }
 
 func acpPromptFailureClassification(terminal harnessv2.Event) (corev1alpha1.TaskExecutionReason, string, time.Duration) {
@@ -139,25 +144,54 @@ func (d *ACPDispatcher) startProviderBackoff(ctx context.Context, task *corev1al
 	)
 }
 
-func (d *ACPDispatcher) providerBackoffPoolKeys(ctx context.Context, blocked map[string]time.Time) map[types.NamespacedName]string {
-	if len(blocked) == 0 {
-		return nil
+var errACPProviderBackoff = errors.New("ACP provider is rate limited")
+
+func (d *ACPDispatcher) reconcileProviderWaits(ctx context.Context, queued []*corev1alpha1.Task) map[types.NamespacedName]bool {
+	active := len(d.providerBackoff.active(time.Now())) > 0
+	type poolLookup struct {
+		provider string
+		err      error
 	}
-	var pools corev1alpha1.RuntimePoolList
-	if err := d.Client.List(ctx, &pools); err != nil {
-		logf.FromContext(ctx).Error(err, "list RuntimePools for the provider rate-limit backoff")
-		return nil
-	}
-	keys := make(map[types.NamespacedName]string, len(pools.Items))
-	for i := range pools.Items {
-		pool := &pools.Items[i]
-		if key := acpProviderBackoffKey(pool); key != "" {
-			if _, held := blocked[key]; held {
-				keys[types.NamespacedName{Namespace: pool.Namespace, Name: pool.Name}] = key
+	pools := make(map[types.NamespacedName]poolLookup)
+	unresolved := make(map[types.NamespacedName]bool)
+	for _, task := range queued {
+		poolName := strings.TrimSpace(task.Status.Execution.RuntimePoolName)
+		waiting := task.Status.Execution.Reason == corev1alpha1.TaskExecutionReasonWaitingForProvider
+		if poolName == "" || (!active && !waiting) {
+			continue
+		}
+		poolKey := types.NamespacedName{Namespace: task.Namespace, Name: poolName}
+		lookup, found := pools[poolKey]
+		if !found {
+			pool := &corev1alpha1.RuntimePool{}
+			lookup.err = d.Client.Get(ctx, poolKey, pool)
+			lookup.provider = acpProviderBackoffKey(pool)
+			pools[poolKey] = lookup
+			if lookup.err != nil {
+				unresolved[poolKey] = true
+				logf.FromContext(ctx).Error(lookup.err, "resolve RuntimePool for provider rate-limit backoff", "pool", poolKey)
+			}
+		}
+		if lookup.err != nil {
+			continue
+		}
+		if deadline := d.providerBackoff.deadline(lookup.provider, time.Now()); !deadline.IsZero() {
+			d.holdForProviderBackoff(ctx, task, lookup.provider, deadline)
+		} else if waiting {
+			if err := d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
+				if acpProviderWaitState(status.State) && status.Reason == corev1alpha1.TaskExecutionReasonWaitingForProvider {
+					status.Reason, status.Message = "", ""
+				}
+			}); err != nil {
+				logf.FromContext(ctx).Error(err, "clear the provider rate-limit hold", "task", task.Name)
 			}
 		}
 	}
-	return keys
+	return unresolved
+}
+
+func acpProviderWaitState(state corev1alpha1.TaskExecutionState) bool {
+	return state == corev1alpha1.TaskExecutionStateQueued || state == corev1alpha1.TaskExecutionStateReserved
 }
 
 func (d *ACPDispatcher) holdForProviderBackoff(
@@ -169,30 +203,46 @@ func (d *ACPDispatcher) holdForProviderBackoff(
 	if task.Status.Execution != nil && task.Status.Execution.Reason == corev1alpha1.TaskExecutionReasonWaitingForProvider {
 		return
 	}
+	changed := false
+	if err := d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
+		changed = acpProviderWaitState(status.State) && status.Reason != corev1alpha1.TaskExecutionReasonWaitingForProvider
+		if changed {
+			status.Reason = corev1alpha1.TaskExecutionReasonWaitingForProvider
+			status.Message = acpProviderRateLimitHoldMessage
+		}
+	}); err != nil {
+		logf.FromContext(ctx).Error(err, "record the provider rate-limit hold on the ACP task", "namespace", task.Namespace, "task", task.Name)
+		return
+	}
+	if !changed {
+		return
+	}
 	provider, _, _ := strings.Cut(key, "/")
 	metrics.ACPProviderRateLimitHeldTasksTotal.WithLabelValues(provider).Inc()
 	logf.FromContext(ctx).Info(
 		"ACP task held until the provider rate limit clears",
 		"namespace", task.Namespace, "task", task.Name, "provider", key, "until", deadline.UTC().Format(time.RFC3339),
 	)
-	if err := d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
-		if status.State != corev1alpha1.TaskExecutionStateQueued {
-			return
-		}
-		status.Reason = corev1alpha1.TaskExecutionReasonWaitingForProvider
-		status.Message = acpProviderRateLimitHoldMessage
-	}); err != nil {
-		logf.FromContext(ctx).Error(err, "record the provider rate-limit hold on the ACP task", "namespace", task.Namespace, "task", task.Name)
-	}
+
 }
 
 const acpProviderRateLimitHoldMessage = "waiting for the provider rate limit to clear"
 
 func evidenceFailedEvent(evidence *v2eventjournal.PromptTerminalEvidence) harnessv2.Event {
 	event := harnessv2.Event{Type: evidence.TerminalEvent}
-	if evidence.TerminalEvent == harnessv2.EventFailed && evidence.FailureCode == acpProviderRateLimitCode {
+	if evidence.TerminalEvent == harnessv2.EventFailed && evidence.ProviderRateLimited {
 		event.Failed = &harnessv2.FailedEvent{
-			Code: evidence.FailureCode, RetryAfterSeconds: evidence.FailureRetryAfterSeconds,
+			Code: acpProviderRateLimitCode, RetryAfterSeconds: evidence.FailureRetryAfterSeconds,
+		}
+	}
+	return event
+}
+
+func failedSettlementEvent(settlement harnessv2.PromptSettlement) harnessv2.Event {
+	event := harnessv2.Event{Type: settlement.TerminalEvent}
+	if settlement.TerminalEvent == harnessv2.EventFailed && settlement.ProviderRateLimit != nil {
+		event.Failed = &harnessv2.FailedEvent{
+			Code: acpProviderRateLimitCode, RetryAfterSeconds: settlement.ProviderRateLimit.RetryAfterSeconds,
 		}
 	}
 	return event

@@ -78,6 +78,22 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 			wantRetry:   60,
 		},
 		{
+			name: "fractional hint below the hold threshold",
+			response: func() *http.Response {
+				return eventStreamResponse(rateLimitCreated+rateLimitFailed, http.Header{"Retry-After-Ms": {"29500"}})
+			},
+			wantMessage: "provider rate limited the final inference request inside its HTTP 200 response stream (retry after 29.5s): ",
+			wantRetry:   29,
+		},
+		{
+			name: "hint at the hold threshold",
+			response: func() *http.Response {
+				return eventStreamResponse(rateLimitCreated+rateLimitFailed, http.Header{"Retry-After-Ms": {"30000"}})
+			},
+			wantMessage: "provider rate limited the final inference request inside its HTTP 200 response stream (retry after 30s): ",
+			wantRetry:   30,
+		},
+		{
 			name: "HTTP 429 with Retry-After",
 			response: func() *http.Response {
 				return &http.Response{
@@ -127,6 +143,7 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newUpstreamFailureFixture(t)
+			fixture.prompt.providerRateLimitHints = true
 			fixture.relayInference(t, tc.response())
 			terminal, settledResult := fixture.settleCompleted(t)
 			if terminal.Type != harnessv2.EventFailed || terminal.Failed == nil ||
@@ -146,6 +163,15 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 				t.Fatalf("rate-limited settled result = %#v", settledResult)
 			}
 		})
+	}
+}
+
+func TestProviderRateLimitTerminalOmitsHintForOlderController(t *testing.T) {
+	fixture := newUpstreamFailureFixture(t)
+	fixture.relayInference(t, eventStreamResponse(rateLimitCreated+rateLimitFailed, http.Header{"Retry-After": {"60"}}))
+	terminal, _ := fixture.settleCompleted(t)
+	if terminal.Failed == nil || terminal.Failed.Code != providerRateLimitedCode || terminal.Failed.RetryAfterSeconds != 0 {
+		t.Fatalf("legacy terminal = %#v", terminal.Failed)
 	}
 }
 

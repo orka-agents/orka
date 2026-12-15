@@ -328,6 +328,7 @@ type promptState struct {
 	permissionRequestIDs     map[harnessv2.PermissionRequestID]struct{}
 	toolCallNames            map[string]string
 	live                     bool
+	providerRateLimitHints   bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream

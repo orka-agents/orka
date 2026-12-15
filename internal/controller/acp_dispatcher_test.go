@@ -1247,7 +1247,7 @@ func TestPromptUpdatePersistenceFailureCancelsAndFailsWithoutRuntimeLost(t *test
 	if err := dispatcher.handlePromptStreamError(
 		ctx, nil, runtimeClient, "runtime-session-1", task.DeepCopy(), attempt.ID, fence, runtimeFence,
 		nil, true, harnessv2.RequestWriteEvidence{}, nil,
-		acpUpdatePersistenceError(errors.New("event store unavailable")), nil,
+		acpUpdatePersistenceError(errors.New("event store unavailable")), nil, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1472,7 +1472,7 @@ func TestPromptStreamErrorReusesCancellationResult(t *testing.T) {
 			if err := fixture.dispatcher.handlePromptStreamError(
 				fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
 				fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{},
-				context.Canceled, streamErr, cancellation,
+				context.Canceled, streamErr, cancellation, nil,
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -1490,6 +1490,31 @@ func TestPromptStreamErrorReusesCancellationResult(t *testing.T) {
 	}
 }
 
+func TestPromptCancellationSettlementKeepsProviderBackoff(t *testing.T) {
+	fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{
+		TerminalEvent: harnessv2.EventFailed, Outcome: harnessv2.PromptOutcomeFailed,
+		StopReason: harnessv2.ACPStopReasonRefusal, SettledAt: time.Now().UTC(),
+		ProviderRateLimit: &harnessv2.ProviderRateLimit{RetryAfterSeconds: 60},
+	})
+	pool := providerBackoffPool("pool", "codex", "gpt-5")
+	if err := fixture.dispatcher.handlePromptStreamError(
+		fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
+		fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{},
+		context.Canceled, context.Canceled, nil, pool,
+	); err != nil {
+		t.Fatal(err)
+	}
+	completed := &corev1alpha1.Task{}
+	if err := fixture.dispatcher.Client.Get(fixture.ctx, client.ObjectKeyFromObject(fixture.task), completed); err != nil {
+		t.Fatal(err)
+	}
+	if completed.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonProviderRateLimited ||
+		!fixture.dispatcher.providerBackoff.blocked(acpProviderBackoffKey(pool), time.Now()) {
+		t.Fatalf("provider rate limit lost: %#v", completed.Status.Execution)
+	}
+	fixture.assertTerminalLifecycle(t, harnessv2.EventFailed, true)
+}
+
 func TestPromptStreamFailureClosesLifecycleBeforeOutcomeUnknown(t *testing.T) {
 	fixture := newPromptStreamLifecycleFixture(t, harnessv2.PromptSettlement{
 		TerminalEvent: harnessv2.EventCancelled, Outcome: harnessv2.PromptOutcomeCancelled,
@@ -1498,7 +1523,7 @@ func TestPromptStreamFailureClosesLifecycleBeforeOutcomeUnknown(t *testing.T) {
 	if err := fixture.dispatcher.handlePromptStreamError(
 		fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
 		fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{}, nil,
-		errors.New("stream disconnected"), nil,
+		errors.New("stream disconnected"), nil, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1552,7 +1577,7 @@ func TestPromptTimeoutPersistsProvenCancellationSettlement(t *testing.T) {
 			if err := fixture.dispatcher.handlePromptStreamError(
 				fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
 				fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{},
-				context.DeadlineExceeded, context.DeadlineExceeded, nil,
+				context.DeadlineExceeded, context.DeadlineExceeded, nil, nil,
 			); err != nil {
 				t.Fatal(err)
 			}

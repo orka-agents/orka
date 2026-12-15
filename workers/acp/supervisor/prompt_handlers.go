@@ -158,16 +158,17 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	redactor := s.sessionCredentialRedactor(state)
 	prompt := &promptState{
-		request:              request,
-		operation:            operationRecord(request.Metadata, harnessv2.OperationPhaseRecorded, "", now),
-		lease:                request.Lease,
-		startedAt:            now,
-		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
-		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
-		redactor:             redactor,
-		assistantRedaction:   redactor.stream(),
-		thoughtRedaction:     redactor.stream(),
-		rawInputs:            make(map[string]string),
+		request:                request,
+		operation:              operationRecord(request.Metadata, harnessv2.OperationPhaseRecorded, "", now),
+		lease:                  request.Lease,
+		startedAt:              now,
+		permissionRequestIDs:   make(map[harnessv2.PermissionRequestID]struct{}),
+		live:                   r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		providerRateLimitHints: r.Header.Get(harnessv2.ProviderRateLimitHeader) == "1",
+		redactor:               redactor,
+		assistantRedaction:     redactor.stream(),
+		thoughtRedaction:       redactor.stream(),
+		rawInputs:              make(map[string]string),
 	}
 	state.prompt = prompt
 	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
@@ -1041,6 +1042,7 @@ func (s *Server) handleCancelPrompt(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if inferenceFailure != nil && prompt.settlement == nil {
 		result.Outcome, result.StopReason = acp.PromptOutcomeFailed, acp.StopReasonRefusal
+		result.Err = inferenceFailure
 		settlement = settlementFromResult(result, settlement.SettledAt)
 		prompt.cancelInferenceFailure = inferenceFailure
 	}
@@ -1053,7 +1055,7 @@ func (s *Server) handleCancelPrompt(w http.ResponseWriter, r *http.Request) {
 	replay.cancellation = &response
 	close(replay.done)
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, filterCancellationProviderRateLimit(r, response))
 }
 
 func reserveOperationReplayLocked(
@@ -1140,12 +1142,20 @@ func writeCancellationOperationReplay(
 	writeOperationReplay(w, r, replay, classification,
 		func(replay *operationReplay) *harnessv2.CancelPromptResponse { return replay.cancellation },
 		func(response *harnessv2.CancelPromptResponse) {
+			*response = filterCancellationProviderRateLimit(r, *response)
 			response.Classification = harnessv2.Classification{
 				Class:         harnessv2.RequestClassificationSettled,
 				Phase:         harnessv2.OperationPhaseSettled,
 				TerminalEvent: response.Settlement.TerminalEvent,
 			}
 		})
+}
+
+func filterCancellationProviderRateLimit(request *http.Request, response harnessv2.CancelPromptResponse) harnessv2.CancelPromptResponse {
+	if request.Header.Get(harnessv2.ProviderRateLimitHeader) != "1" {
+		response.Settlement.ProviderRateLimit = nil
+	}
+	return response
 }
 
 func (s *Server) handleFinalizeSessionPublication(w http.ResponseWriter, r *http.Request) {
@@ -2302,7 +2312,9 @@ func (s *Server) buildTerminalEventLocked(
 		} else if upstreamFailure, ok := errors.AsType[*providerUpstreamFailureError](result.Err); ok {
 			code = upstreamFailure.code()
 			message = promptStreamErrorDetail(upstreamFailure)
-			retryAfterSeconds = upstreamFailure.retryAfterSeconds()
+			if prompt.providerRateLimitHints {
+				retryAfterSeconds = upstreamFailure.retryAfterSeconds()
+			}
 		} else if drainFailure, ok := errors.AsType[*providerDrainTimeoutError](result.Err); ok {
 			code = providerUpstreamErrorCode
 			message = drainFailure.Error()
@@ -2380,7 +2392,7 @@ func providerTurnLimitResult(state *sessionState, prompt *promptState, result ac
 
 const (
 	providerUpstreamErrorCode = "provider_upstream_error"
-	providerRateLimitedCode   = "provider_rate_limited"
+	providerRateLimitedCode   = harnessv2.ProviderRateLimitedCode
 )
 
 type providerUpstreamFailureError struct {
@@ -2421,6 +2433,9 @@ func (e providerUpstreamFailureError) retryAfterSeconds() int64 {
 		return 0
 	}
 	seconds := int64((e.RateLimit.retryAfter + time.Second - 1) / time.Second)
+	if e.RateLimit.retryAfter < time.Duration(harnessv2.ProviderBackoffMinRetryAfterSeconds)*time.Second {
+		seconds = min(seconds, harnessv2.ProviderBackoffMinRetryAfterSeconds-1)
+	}
 	return min(max(seconds, 0), harnessv2.MaxFailedRetryAfterSeconds)
 }
 
@@ -2586,6 +2601,7 @@ func recordPromptAdmissionLocked(state *sessionState, prompt *promptState) {
 	at := prompt.acceptedAt
 	if prompt.settlement != nil {
 		settlement := *prompt.settlement
+		settlement.ProviderRateLimit = nil
 		response.Settlement = &settlement
 		response.Classification = harnessv2.Classification{
 			Class: harnessv2.RequestClassificationSettled, Phase: harnessv2.OperationPhaseSettled, TerminalEvent: settlement.TerminalEvent,
@@ -2797,6 +2813,10 @@ func settlementFromResult(result acp.PromptResult, at time.Time) harnessv2.Promp
 	default:
 		mapping := harnessv2.MapACPStopReason(harnessv2.ACPStopReason(result.StopReason), true)
 		settlement.TerminalEvent, settlement.Outcome, settlement.StopReason = mapping.EventType, mapping.Outcome, harnessv2.ACPStopReason(result.StopReason)
+		if upstreamFailure, ok := errors.AsType[*providerUpstreamFailureError](result.Err); ok &&
+			settlement.TerminalEvent == harnessv2.EventFailed && upstreamFailure.RateLimit.limited {
+			settlement.ProviderRateLimit = &harnessv2.ProviderRateLimit{RetryAfterSeconds: upstreamFailure.retryAfterSeconds()}
+		}
 	}
 	return settlement
 }

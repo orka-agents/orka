@@ -2,13 +2,16 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -23,6 +26,9 @@ func rateLimitedTerminal(retryAfterSeconds int64) harnessv2.Event {
 			Message: "provider rate limited the final inference request", RetryAfterSeconds: retryAfterSeconds,
 		},
 	}
+	reserved := limited.DeepCopy()
+	reserved.Name, reserved.UID = "reserved", "reserved-uid"
+	reserved.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 }
 
 func TestACPPromptFailureClassification(t *testing.T) {
@@ -191,39 +197,56 @@ func TestACPDispatcherHoldsQueuedTasksDuringProviderBackoff(t *testing.T) {
 	}
 	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(limited, pools[0], pools[1]).Build()
+		WithObjects(limited, reserved, pools[0], pools[1]).Build()
 	epochs := NewControllerEpochManager(nil, "provider-backoff-test")
 	epochs.current = &store.ControllerEpoch{Name: store.DefaultControllerEpochName, Epoch: 1, HolderID: "provider-backoff-test"}
 	close(epochs.ready)
 	dispatcher := &ACPDispatcher{
 		Client: kubeClient, APIReader: kubeClient, Epochs: epochs, IdlePoolTTL: time.Minute,
-		active: make(map[types.UID]struct{}), sem: make(chan struct{}, 4),
+		active: make(map[types.UID]struct{}), sem: make(chan struct{}, 1),
 	}
+	dispatcher.sem <- struct{}{}
 	now := time.Now()
-	dispatcher.providerBackoff.start("codex/gpt-5", time.Minute, now)
-	if err := dispatcher.dispatchOnce(context.Background()); err != nil {
-		t.Fatal(err)
+	for _, wantWaiting := range []bool{true, false, true} {
+		if wantWaiting {
+			dispatcher.providerBackoff.start("codex/gpt-5", time.Minute, now)
+		} else {
+			dispatcher.providerBackoff.blocked("codex/gpt-5", now.Add(2*time.Minute))
+		}
+		if err := dispatcher.dispatchOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, task := range []*corev1alpha1.Task{limited, reserved} {
+			current := &corev1alpha1.Task{}
+			if err := kubeClient.Get(t.Context(), client.ObjectKeyFromObject(task), current); err != nil {
+				t.Fatal(err)
+			}
+			waiting := current.Status.Execution.Reason == corev1alpha1.TaskExecutionReasonWaitingForProvider
+			if waiting != wantWaiting || current.Status.Execution.State != task.Status.Execution.State {
+				t.Fatalf("%s execution = %#v, want waiting=%t without changing state", task.Name, current.Status.Execution, wantWaiting)
+			}
+		}
 	}
-	held := &corev1alpha1.Task{}
-	if err := kubeClient.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "limited"}, held); err != nil {
-		t.Fatal(err)
-	}
-	if held.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForProvider ||
-		held.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued {
-		t.Fatalf("held Task execution = %#v", held.Status.Execution)
-	}
-	dispatcher.mu.Lock()
-	activeCount := len(dispatcher.active)
-	dispatcher.mu.Unlock()
-	if activeCount != 0 {
-		t.Fatalf("held Task was dispatched: %d active", activeCount)
-	}
+}
 
-	keys := dispatcher.providerBackoffPoolKeys(context.Background(), dispatcher.providerBackoff.active(now))
-	if len(keys) != 1 || keys[types.NamespacedName{Namespace: "default", Name: "limited-pool"}] != "codex/gpt-5" {
-		t.Fatalf("held pool keys = %v, want only the limited pool", keys)
+func TestACPProviderHoldStartsDuringPoolResolution(t *testing.T) {
+	dispatcher, kubeClient, pool, task, _ := newRuntimePoolReservationTestFixture(t)
+	pool.Spec.Runtime.Profile = providerBackoffPool("pool", "codex", "gpt-5").Spec.Runtime.Profile
+	if err := kubeClient.Update(t.Context(), pool); err != nil {
+		t.Fatal(err)
 	}
-	if keys := dispatcher.providerBackoffPoolKeys(context.Background(), dispatcher.providerBackoff.active(now.Add(2*time.Minute))); len(keys) != 0 {
-		t.Fatalf("pool keys held after the backoff expired: %v", keys)
+	if len(dispatcher.reconcileProviderWaits(t.Context(), []*corev1alpha1.Task{task})) != 0 {
+		t.Fatal("pool lookup was deferred before a hold started")
+	}
+	dispatcher.Client = interceptor.NewClient(kubeClient.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, kube client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, isPool := obj.(*corev1alpha1.RuntimePool); isPool {
+				dispatcher.providerBackoff.start("codex/gpt-5", time.Minute, time.Now())
+			}
+			return kube.Get(ctx, key, obj, opts...)
+		},
+	})
+	if _, reservation, err := dispatcher.claimRuntimePoolReservation(t.Context(), task, pool.Name, store.ControllerEpochFence{Epoch: 1}, 1); !errors.Is(err, errACPProviderBackoff) || reservation != nil {
+		t.Fatalf("reservation = %v, err = %v; want a live provider hold", reservation, err)
 	}
 }

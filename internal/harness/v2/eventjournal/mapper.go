@@ -1510,6 +1510,9 @@ func mapPromptLifecycleWithHistory(
 		if event.Failed.RetryAfterSeconds > 0 {
 			content["retryAfterSeconds"] = event.Failed.RetryAfterSeconds
 		}
+		if event.Failed.Code == harnessv2.ProviderRateLimitedCode {
+			content["providerRateLimited"] = true
+		}
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = compactSummary(fields[0] + ": " + fields[1])
@@ -1647,6 +1650,10 @@ func mapPromptSettlement(
 		"settledAt":                    settlement.SettledAt.UTC(),
 		mappedControllerSynthesizedKey: true,
 		"settlementProven":             true,
+	}
+	if limit := settlement.ProviderRateLimit; limit != nil {
+		content["providerRateLimited"] = true
+		content["retryAfterSeconds"] = limit.RetryAfterSeconds
 	}
 	if cancellationReason != "" {
 		content["cancellationReason"] = cancellationReason

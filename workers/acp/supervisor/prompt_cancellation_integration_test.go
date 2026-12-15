@@ -179,7 +179,9 @@ func TestCodexCancelReceivesEndTurnFirst(t *testing.T) {
 				}
 			}
 			cancellation := testLateCancellation(t, create.Metadata.Fence)
-			cancelling := serveMutationAsync(server.Handler(), mutationHTTPRequest(t, http.MethodPut, path+"/cancel", cancellation, cfg))
+			cancelRequest := mutationHTTPRequest(t, http.MethodPut, path+"/cancel", cancellation, cfg)
+			cancelRequest.Header.Set(harnessv2.ProviderRateLimitHeader, "1")
+			cancelling := serveMutationAsync(server.Handler(), cancelRequest)
 			var proof harnessv2.CancelPromptResponse
 			decodeResponse(t, awaitRecorder(t, cancelling, "cancel handler did not settle before the child"), &proof)
 			if err := proof.Validate(); err != nil || !proof.SettlementProven || proof.Settlement.TerminalEvent != harnessv2.EventFailed {
@@ -204,6 +206,9 @@ func TestCodexCancelReceivesEndTurnFirst(t *testing.T) {
 			wantCode := providerUpstreamErrorCode
 			if finalStatus == http.StatusTooManyRequests {
 				wantCode = providerRateLimitedCode
+			}
+			if (proof.Settlement.ProviderRateLimit != nil) != (finalStatus == http.StatusTooManyRequests) {
+				t.Fatalf("unexpected provider classification in receipt for %s: %#v", status, proof.Settlement.ProviderRateLimit)
 			}
 			if f := event.Failed; event.Type != proof.Settlement.TerminalEvent || f == nil || f.Code != wantCode ||
 				f.StopReason != harnessv2.ACPStopReasonRefusal || f.Retryable || !strings.Contains(f.Message, status) || !strings.Contains(f.Message, detail) {

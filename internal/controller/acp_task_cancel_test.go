@@ -33,7 +33,7 @@ func TestPromptCancelRequestedSendsUserRequestedAndEndsCancelled(t *testing.T) {
 	if err := fixture.dispatcher.handlePromptStreamError(
 		fixture.ctx, nil, fixture.runtimeClient, "runtime-session-1", fixture.task.DeepCopy(), fixture.attemptID,
 		fixture.fence, fixture.runtimeFence, fixture.journalState, true, harnessv2.RequestWriteEvidence{},
-		errACPTaskCancelRequested, context.Canceled, nil,
+		errACPTaskCancelRequested, context.Canceled, nil, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
