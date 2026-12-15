@@ -286,6 +286,8 @@ func validateAgentRuntimeReasoningEffort(runtimeCfg *corev1alpha1.AgentCLIRuntim
 		}
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fmt.Errorf("copilot runtime does not support defaultReasoningEffort")
+	case corev1alpha1.AgentRuntimeOpencode:
+		fallthrough
 	default:
 		if runtimeCfg.RuntimeRef != nil {
 			return fmt.Errorf("runtimeRef custom runtimes do not support defaultReasoningEffort")

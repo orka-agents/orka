@@ -49,6 +49,7 @@ type ACPMCPAuthenticatedTask struct {
 	AgentUID     string
 	SessionName  string
 	Deadline     time.Time
+	ProviderKind string `json:"-"`
 }
 
 type acpMCPAuthenticatedTaskContextKey struct{}
@@ -579,6 +580,9 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			if toolContext != nil {
 				copy := *toolContext
 				copy.Namespace = request.Namespace
+				if authenticated, ok := ACPMCPAuthenticatedTaskFromContext(ctx); ok {
+					copy.RuntimeProviderKind = authenticated.ProviderKind
+				}
 				copy.TaskUID = string(request.Metadata.TaskUID)
 				copy.ToolCallID = request.Call.CallID
 				copy.OperationID = string(request.Metadata.OperationID)
@@ -664,9 +668,14 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 			execCtx := workerexecutor.WithToolCallID(callCtx, request.Call.CallID)
 			execCtx = workerexecutor.WithToolIdempotencyKey(execCtx, string(request.Metadata.OperationID))
 			execCtx = workerexecutor.WithAgentUID(execCtx, authenticated.AgentUID)
+			if readyErr := e.liveCustomToolReady(callCtx, tool); readyErr != nil {
+				return "", customToolNoEffectError(readyErr)
+			}
 			result, err := executor.Execute(execCtx, tool, request.Call.Arguments)
 			return result, customToolNoEffectError(err)
 		}
+	case harnessv2.MCPToolSourceProviderNative:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("MCP tool %q is not broker-executable", descriptor.Name)
 	}
@@ -674,6 +683,17 @@ func (e RegistryACPMCPToolExecutor) prepareACPMCPTool(
 		result, err := execute(callCtx)
 		return acpMCPToolExecutionResult(callCtx, descriptor, result, err)
 	}, nil
+}
+
+func (e RegistryACPMCPToolExecutor) liveCustomToolReady(ctx context.Context, prepared *corev1alpha1.Tool) error {
+	live := &corev1alpha1.Tool{}
+	if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(prepared), live); err != nil {
+		return fmt.Errorf("re-read custom MCP tool %q: %w", prepared.Name, err)
+	}
+	if live.UID != prepared.UID || live.Generation != prepared.Generation || live.DeletionTimestamp != nil {
+		return fmt.Errorf("custom MCP tool %q changed after prompt authorization", prepared.Name)
+	}
+	return workerexecutor.CheckToolReady(live)
 }
 
 func customToolNoEffectError(err error) error {
@@ -929,6 +949,7 @@ func (b *ACPMCPBroker) ServeHTTP(responseWriter http.ResponseWriter, r *http.Req
 		writeACPMCPError(w, http.StatusUnauthorized, harnessv2.MCPBrokerErrorAuthenticationFailed, "MCP broker authentication failed")
 		return
 	}
+	credentials.Task.ProviderKind = credentials.RuntimeProfile.ProviderKind
 	outcome.task = &credentials.Task
 	if mismatch := harnessv2.CompareFence(credentials.ExpectedFence, request.Metadata.Fence, true); mismatch != harnessv2.FenceMatch {
 		writeACPMCPError(w, http.StatusGone, harnessv2.MCPBrokerErrorFenceStale, "MCP broker fence is stale")

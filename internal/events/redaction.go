@@ -23,6 +23,7 @@ const (
 )
 
 var (
+	executionEventKeyReplacer           = strings.NewReplacer("-", "", "_", "", ".", "", " ", "")
 	executionEventAuthorizationHeaderRe = regexp.MustCompile(`(?i)\b(authorization\s*:\s*)[^\r\n]+`)
 	executionEventTransactionHeaderRe   = regexp.MustCompile(`(?i)\b((?:txn-token|transaction-token)\s*:\s*)[A-Za-z0-9._~+/=-]+`)
 	executionEventCookieHeaderRe        = regexp.MustCompile(`(?i)\b((?:cookie|set-cookie)\s*:\s*)[^\r\n]+`)
@@ -309,8 +310,7 @@ func IsSensitiveExecutionEventKey(key string) bool {
 }
 
 func normalizeExecutionEventKey(key string) string {
-	normalized := strings.ToLower(key)
-	return strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(normalized)
+	return executionEventKeyReplacer.Replace(strings.ToLower(key))
 }
 
 func isExecutionEventTokenUsageKey(normalized string) bool {

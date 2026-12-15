@@ -123,7 +123,7 @@ func TestACPMCPBrokerRouteRunsOnHandlerOwnedContext(t *testing.T) {
 			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "default", UID: "task-uid"}}
 			request, profile := newACPMCPTracingRequest(t, task, brokerProbeTool{})
 			request.Call.Arguments = json.RawMessage(`{}`)
-			effects := newSQLiteExecutionEventStoreForTest(t)
+			effects := newTestControlStore(t, newSQLiteExecutionEventStoreForTest(t))
 			epoch, err := effects.CompareAndSwapControllerEpoch(t.Context(), store.ControllerEpochCAS{
 				NewEpoch: 1, HolderID: "controller", RequestDigest: store.CanonicalBytesDigest([]byte("handler-context-epoch")),
 			})

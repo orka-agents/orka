@@ -9,6 +9,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,23 +22,46 @@ import (
 	"github.com/orka-agents/orka/internal/tools"
 )
 
+type responsesTextDelta struct {
+	ContentIndex   int    `json:"content_index"`
+	Delta          string `json:"delta"`
+	ItemID         string `json:"item_id"`
+	Logprobs       [0]any `json:"logprobs"`
+	OutputIndex    int    `json:"output_index"`
+	SequenceNumber int    `json:"sequence_number"`
+	Type           string `json:"type"`
+}
+
 type responsesStreamWriter struct {
-	writer    *bufio.Writer
-	response  *ResponsesResponse
-	sequence  int
-	textIndex int
-	calls     map[string]bool
+	writer     *bufio.Writer
+	response   *ResponsesResponse
+	sequence   int
+	textIndex  int
+	textBuffer strings.Builder
+	delta      responsesTextDelta
+	frame      bytes.Buffer
+	encoder    *json.Encoder
+	calls      map[string]bool
 }
 
 func (s *responsesStreamWriter) event(kind string, fields map[string]any) error {
 	fields[apiFieldType] = kind
 	fields["sequence_number"] = s.sequence
+	return s.writeEvent("event: "+kind+"\ndata: ", fields)
+}
+
+func (s *responsesStreamWriter) writeEvent(header string, fields any) error {
 	s.sequence++
-	data, err := json.Marshal(fields)
-	if err != nil {
+	if s.encoder == nil {
+		s.encoder = json.NewEncoder(&s.frame)
+	}
+	s.frame.Reset()
+	s.frame.WriteString(header)
+	if err := s.encoder.Encode(fields); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(s.writer, "event: %s\ndata: %s\n\n", kind, data); err != nil {
+	s.frame.WriteByte('\n')
+	if _, err := s.writer.Write(s.frame.Bytes()); err != nil {
 		return err
 	}
 	return s.writer.Flush()
@@ -60,8 +84,12 @@ func (s *responsesStreamWriter) text(delta string) error {
 		}
 	}
 	item := &s.response.Output[s.textIndex]
-	item.Content[0].Text += delta
-	return s.event("response.output_text.delta", map[string]any{"item_id": item.ID, "output_index": s.textIndex, "content_index": 0, "delta": delta, "logprobs": []any{}})
+	s.textBuffer.WriteString(delta)
+	const kind = "response.output_text.delta"
+	s.delta = responsesTextDelta{
+		Type: kind, SequenceNumber: s.sequence, ItemID: item.ID, OutputIndex: s.textIndex, Delta: delta,
+	}
+	return s.writeEvent("event: "+kind+"\ndata: ", &s.delta)
 }
 
 func (s *responsesStreamWriter) finishText(status string) error {
@@ -70,6 +98,7 @@ func (s *responsesStreamWriter) finishText(status string) error {
 	}
 	item := &s.response.Output[s.textIndex]
 	item.Status = status
+	item.Content[0].Text = s.textBuffer.String()
 	fields := map[string]any{"item_id": item.ID, "output_index": s.textIndex, "content_index": 0, oaiContentTypeText: item.Content[0].Text, "logprobs": []any{}}
 	if err := s.event("response.output_text.done", fields); err != nil {
 		return err
@@ -81,6 +110,7 @@ func (s *responsesStreamWriter) finishText(status string) error {
 		return err
 	}
 	s.textIndex = -1
+	s.textBuffer.Reset()
 	return nil
 }
 
