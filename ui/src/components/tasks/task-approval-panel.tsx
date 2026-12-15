@@ -217,14 +217,12 @@ export function TaskApprovalPanel({
 }) {
   const taskRunning = isTaskInFlight(taskPhase)
   const taskTerminal = isTaskTerminal(taskPhase)
-  const { data, isLoading, error, refetch } = useTaskApprovals(
-    taskId,
-    true,
-    5000,
-    taskRunning || parkedApprovalId !== undefined,
-    taskTerminal && !parkedApprovalId,
+  const { data, isLoading, error, refetch } = useTaskApprovals(taskId, {
+    pollIntervalMs: 5000,
+    taskRunning: taskRunning || parkedApprovalId !== undefined,
+    taskTerminal: taskTerminal && !parkedApprovalId,
     taskUid,
-  )
+  })
   const approvals = data?.approvals ?? []
   const pending = approvals.filter((a) => a.status === 'pending')
 

@@ -13,8 +13,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-
-	"github.com/orka-agents/orka/internal/cli/client"
 )
 
 const (
@@ -43,9 +41,7 @@ func newAgentListCmd() *cobra.Command {
 		Short: "List agents",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := newClientFromCmd(cmd)
-			agents, err := c.ListAgents(context.Background(), client.ListOptions{
-				Namespace: c.Namespace,
-			})
+			agents, err := c.ListAgents(context.Background(), c.Namespace)
 			if err != nil {
 				return err
 			}
@@ -110,9 +106,7 @@ func newAgentGetCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			agent, err := c.GetAgent(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			agent, err := c.GetAgent(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -164,9 +158,7 @@ func newAgentDeleteCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			if err := c.DeleteAgent(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			}); err != nil {
+			if err := c.DeleteAgent(context.Background(), args[0]); err != nil {
 				return err
 			}
 			fmt.Printf("Agent deleted: %s\n", args[0])

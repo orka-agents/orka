@@ -419,6 +419,10 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			terminalReason = "publication remote state conflicts with the durable BranchClaim"
 		case store.PublicationOutcomeUnknown:
 			terminalReason = "publication remote outcome could not be independently observed"
+		case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+			store.PublicationVerifying, store.PublicationVerifiedExact, store.PublicationDeliveredSuperseded,
+			store.PublicationCancelledBeforePublish, store.PublicationCredentialBlocked,
+			store.PublicationPreparationFailed:
 		}
 	} else {
 		terminalReason = "publication remote outcome could not be independently observed"
@@ -557,9 +561,12 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		return result, nil
 	case store.PublicationDeliveryConflict:
 		return result, &acpDeliveryError{state: status.State, outcome: status.Outcome, reason: "DeliveryConflict", message: "publication remote verification found a conflicting branch state"}
-	default:
-		return result, &acpDeliveryError{state: status.State, outcome: status.Outcome, reason: "PublicationOutcomeUnknown", message: "publication outcome remains unknown after bounded verification"}
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed,
+		store.PublicationOutcomeUnknown:
 	}
+	return result, &acpDeliveryError{state: status.State, outcome: status.Outcome, reason: "PublicationOutcomeUnknown", message: "publication outcome remains unknown after bounded verification"}
 }
 
 func canonicalWorkspaceBranchRef(branch string) (string, error) {
@@ -622,6 +629,14 @@ func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID 
 		target = store.PromptDeliveryCredentialBlocked
 	case corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 		target = store.PromptDeliveryPublicationOutcomeUnknown
+	case corev1alpha1.TaskDeliveryStateNotRequested, corev1alpha1.TaskDeliveryStateValidating,
+		corev1alpha1.TaskDeliveryStatePreparing, corev1alpha1.TaskDeliveryStatePrepared,
+		corev1alpha1.TaskDeliveryStatePublishing, corev1alpha1.TaskDeliveryStateVerifying,
+		corev1alpha1.TaskDeliveryStateVerifiedExact, corev1alpha1.TaskDeliveryStateDeliveredSuperseded,
+		corev1alpha1.TaskDeliveryStateReadValidated, corev1alpha1.TaskDeliveryStateNoChange,
+		corev1alpha1.TaskDeliveryStateCancelledBeforePublish,
+		corev1alpha1.TaskDeliveryStateReadOnlyWorkspaceModified,
+		corev1alpha1.TaskDeliveryStateDeliveryConflict:
 	}
 	if err := store.ValidatePromptDeliveryTransition(attempt.DeliveryState, target); err != nil {
 		return err
@@ -1180,9 +1195,7 @@ func (d *ACPDispatcher) ensurePublicationExternalEffectsSettled(
 		if err != nil {
 			return err
 		}
-		switch effect.State {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !effect.State.IsTerminal() {
 			return fmt.Errorf("publication %s external effect %s has not settled", publication.ID, effect.ID)
 		}
 	}
@@ -1244,6 +1257,9 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationOutcomeUnknown:
+		fallthrough
 	default:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown, corev1alpha1.TaskDeliveryOutcomePublicationOutcomeUnknown
 	}
@@ -1275,9 +1291,10 @@ func promptDeliveryForPublication(state store.PublicationState) store.PromptDeli
 		return store.PromptDeliveryConflict
 	case store.PublicationCredentialBlocked:
 		return store.PromptDeliveryCredentialBlocked
-	default:
-		return store.PromptDeliveryPublicationOutcomeUnknown
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationOutcomeUnknown:
 	}
+	return store.PromptDeliveryPublicationOutcomeUnknown
 }
 
 func publisherBranchClaim(claim store.BranchClaim) publisher.BranchClaim {
@@ -1461,77 +1478,11 @@ func terminalProjectionExecution(
 }
 
 func (d *ACPDispatcher) completeSuccessWithDelivery(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
-	execution := terminalProjectionExecution(task,
-		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
-	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
-		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseSucceeded, Message: message, Execution: execution, Delivery: &status,
-	}); err != nil {
-		return err
-	}
-	status = taskDeliveryStatusForKubernetes(task, status)
-	key := clientObjectKey(task)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &corev1alpha1.Task{}
-		if err := d.Client.Get(ctx, key, latest); err != nil {
-			return err
-		}
-		base := latest.DeepCopy()
-		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseSucceeded
-		latest.Status.Message = message
-		if latest.Status.CompletionTime == nil {
-			latest.Status.CompletionTime = &now
-		}
-		if latest.Status.Execution == nil {
-			latest.Status.Execution = &corev1alpha1.TaskExecutionStatus{}
-		}
-		latest.Status.Execution.State = corev1alpha1.TaskExecutionStateSucceeded
-		latest.Status.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeSucceeded
-		latest.Status.Execution.LastTransitionTime = &now
-		status.LastTransitionTime = &now
-		latest.Status.Delivery = &status
-		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-		})
-	})
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseSucceeded, status, message)
 }
 
 func (d *ACPDispatcher) failTaskForDelivery(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
-	execution := terminalProjectionExecution(task,
-		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
-	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
-		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseFailed, Message: message, Execution: execution, Delivery: &status,
-	}); err != nil {
-		return err
-	}
-	status = taskDeliveryStatusForKubernetes(task, status)
-	key := clientObjectKey(task)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest := &corev1alpha1.Task{}
-		if err := d.Client.Get(ctx, key, latest); err != nil {
-			return err
-		}
-		base := latest.DeepCopy()
-		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseFailed
-		latest.Status.Message = message
-		if latest.Status.CompletionTime == nil {
-			latest.Status.CompletionTime = &now
-		}
-		if latest.Status.Execution == nil {
-			latest.Status.Execution = &corev1alpha1.TaskExecutionStatus{}
-		}
-		latest.Status.Execution.State = corev1alpha1.TaskExecutionStateSucceeded
-		latest.Status.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeSucceeded
-		latest.Status.Execution.LastTransitionTime = &now
-		status.LastTransitionTime = &now
-		latest.Status.Delivery = &status
-		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-		})
-	})
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseFailed, status, message)
 }
 
 func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *corev1alpha1.Task, status corev1alpha1.TaskDeliveryStatus, message string) error {
@@ -1539,11 +1490,15 @@ func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *core
 		message = requested
 	}
 	message = cancelledBeforePublishMessage(status, message)
+	return d.settleTaskAfterExecution(ctx, task, corev1alpha1.TaskPhaseCancelled, status, message)
+}
+
+func (d *ACPDispatcher) settleTaskAfterExecution(ctx context.Context, task *corev1alpha1.Task, phase corev1alpha1.TaskPhase, status corev1alpha1.TaskDeliveryStatus, message string) error {
 	execution := terminalProjectionExecution(task,
 		corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionOutcomeSucceeded, "", "")
 	if err := d.enqueueStandaloneTaskProjection(ctx, task, taskTerminalProjection{
 		Namespace: task.Namespace, Task: task.Name, TaskUID: string(task.UID), Attempt: execution.Attempt,
-		Phase: corev1alpha1.TaskPhaseCancelled, Message: message, Execution: execution, Delivery: &status,
+		Phase: phase, Message: message, Execution: execution, Delivery: &status,
 	}); err != nil {
 		return err
 	}
@@ -1556,7 +1511,7 @@ func (d *ACPDispatcher) cancelTaskAfterExecution(ctx context.Context, task *core
 		}
 		base := latest.DeepCopy()
 		now := metav1.Now()
-		latest.Status.Phase = corev1alpha1.TaskPhaseCancelled
+		latest.Status.Phase = phase
 		latest.Status.Message = message
 		if latest.Status.CompletionTime == nil {
 			latest.Status.CompletionTime = &now

@@ -14,8 +14,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-
-	"github.com/orka-agents/orka/internal/cli/client"
 )
 
 func newTaskArtifactsCmd() *cobra.Command {
@@ -25,9 +23,7 @@ func newTaskArtifactsCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			artifacts, err := c.ListArtifacts(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			artifacts, err := c.ListArtifacts(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -75,9 +71,7 @@ func newTaskDownloadCmd() *cobra.Command {
 			if len(args) > 1 {
 				filename = args[1]
 			} else {
-				artifacts, err := c.ListArtifacts(ctx, taskName, client.GetOptions{
-					Namespace: c.Namespace,
-				})
+				artifacts, err := c.ListArtifacts(ctx, taskName)
 				if err != nil {
 					return err
 				}
@@ -95,9 +89,7 @@ func newTaskDownloadCmd() *cobra.Command {
 				}
 			}
 
-			data, _, err := c.DownloadArtifact(ctx, taskName, filename, client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			data, _, err := c.DownloadArtifact(ctx, taskName, filename)
 			if err != nil {
 				return err
 			}

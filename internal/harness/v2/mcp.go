@@ -215,10 +215,22 @@ type MCPApprovalPolicy struct {
 }
 
 const (
-	MCPApprovalWaitTimeout      = 10 * time.Minute
-	MCPApprovalExecutionTimeout = 4 * time.Minute
-	MCPApprovalCallTimeout      = 15 * time.Minute
+	MCPApprovalWaitTimeout         = 10 * time.Minute
+	MCPApprovalExecutionTimeout    = 4 * time.Minute
+	MCPApprovalCallTimeout         = 15 * time.Minute
+	MCPBrokeredWaitTimeout         = 10 * time.Minute
+	MCPBrokeredWaitFallbackTimeout = 30 * time.Second
+	MCPBrokeredWaitClientTimeout   = MCPBrokeredWaitTimeout + time.Minute
 )
+
+func BrokeredWaitTimeoutFor(providerKind string) time.Duration {
+	switch providerKind {
+	case "codex", "claude", "opencode", "agentkit":
+		return MCPBrokeredWaitTimeout
+	default:
+		return MCPBrokeredWaitFallbackTimeout
+	}
+}
 
 func (p MCPApprovalPolicy) Validate(toolPolicy MCPToolPolicy) error {
 	if len(p.RequiredTools) > MaxMCPTools {

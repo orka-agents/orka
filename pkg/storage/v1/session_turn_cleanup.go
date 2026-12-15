@@ -74,9 +74,9 @@ func (r *SessionTurnCleanupReceipt) Validate(namespace, sessionName, turnID stri
 			return ConflictErrorf("dead-letter Session cleanup receipt contains delivery proof")
 		}
 		return nil
-	default:
-		return ConflictErrorf("Session cleanup receipt projection is not terminal")
+	case OutboxProjectionPending, OutboxProjectionDelivering:
 	}
+	return ConflictErrorf("Session cleanup receipt projection is not terminal")
 }
 
 func (r *SessionTurnCleanupReceipt) validateTerminalProjection() error {

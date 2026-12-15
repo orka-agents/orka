@@ -77,9 +77,9 @@ func approvalWebhookEventType(transition corev1alpha1.TaskApprovalWebhookTransit
 		return string(corev1alpha1.TaskWebhookEventApprovalRequested)
 	case corev1alpha1.TaskApprovalWebhookResolved:
 		return string(corev1alpha1.TaskWebhookEventApprovalResolved)
-	default:
-		return approvalWebhookEventOverflow
+	case corev1alpha1.TaskApprovalWebhookOverflow:
 	}
+	return approvalWebhookEventOverflow
 }
 
 type approvalWebhookSelection map[string]bool

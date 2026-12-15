@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/store"
@@ -111,7 +112,7 @@ func (t *WaitForTasksTool) Parameters() json.RawMessage {
 	if t.maxWait > 0 {
 		timeoutDefault = t.maxWait.String()
 		timeoutDescription = fmt.Sprintf(
-			"Max wait duration (default and maximum: %s). Longer waits are clamped. Repeat for the same tasks while completed is false.",
+			"Max wait duration (default and maximum: %s; a runtime whose MCP tool-call timeout is not raised clamps waits to 30s). Longer waits are clamped. The call returns as soon as every task is terminal, so prefer one long wait over repeated short polls. Repeat for the same tasks while completed is false.",
 			timeoutDefault,
 		)
 	}
@@ -133,6 +134,31 @@ func (t *WaitForTasksTool) Parameters() json.RawMessage {
 	}`, timeoutDescription, timeoutDefault))
 }
 
+func (t *WaitForTasksTool) resolveTimeout(toolCtx *ToolContext, requested string) (time.Duration, error) {
+	limit := t.maxWait
+	if limit > 0 {
+		providerKind := ""
+		if toolCtx != nil {
+			providerKind = toolCtx.RuntimeProviderKind
+		}
+		limit = min(limit, harnessv2.BrokeredWaitTimeoutFor(providerKind))
+	}
+	if requested == "" {
+		requested = "10m"
+		if limit > 0 {
+			requested = limit.String()
+		}
+	}
+	timeout, err := time.ParseDuration(requested)
+	if err != nil {
+		return 0, fmt.Errorf("invalid timeout %q: %w", requested, err)
+	}
+	if limit > 0 {
+		timeout = min(timeout, limit)
+	}
+	return timeout, nil
+}
+
 //nolint:gocyclo // Task observation, timeout, cancellation, and result assembly share one wait loop.
 func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var waitArgs WaitForTasksArgs
@@ -144,19 +170,10 @@ func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (s
 		return "", fmt.Errorf("at least one task name is required")
 	}
 
-	timeoutStr := waitArgs.Timeout
-	if timeoutStr == "" {
-		timeoutStr = "10m"
-		if t.maxWait > 0 {
-			timeoutStr = t.maxWait.String()
-		}
-	}
-	timeout, err := time.ParseDuration(timeoutStr)
+	toolCtx := GetToolContext(ctx)
+	timeout, err := t.resolveTimeout(toolCtx, waitArgs.Timeout)
 	if err != nil {
-		return "", fmt.Errorf("invalid timeout %q: %w", timeoutStr, err)
-	}
-	if t.maxWait > 0 {
-		timeout = min(timeout, t.maxWait)
+		return "", err
 	}
 	if ctxDeadline, ok := ctx.Deadline(); ok {
 		if remaining := time.Until(ctxDeadline) - waitForTasksDeadlineGrace; remaining < timeout {
@@ -165,7 +182,6 @@ func (t *WaitForTasksTool) Execute(ctx context.Context, args json.RawMessage) (s
 	}
 
 	ns := ""
-	toolCtx := GetToolContext(ctx)
 	brokered := toolCtx != nil && toolCtx.Brokered
 	if toolCtx != nil {
 		ns = strings.TrimSpace(toolCtx.Namespace)

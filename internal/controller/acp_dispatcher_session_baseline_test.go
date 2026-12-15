@@ -17,13 +17,13 @@ import (
 )
 
 type sessionBaselineOverlay struct {
-	*sealedTestStore
+	store.SessionControlStore
 	name     string
 	baseline *store.VerifiedBranchBaseline
 }
 
 func (o sessionBaselineOverlay) GetSessionControl(ctx context.Context, namespace, name string) (*store.SessionControl, error) {
-	control, err := o.sealedTestStore.GetSessionControl(ctx, namespace, name)
+	control, err := o.SessionControlStore.GetSessionControl(ctx, namespace, name)
 	if err != nil || name != o.name {
 		return control, err
 	}
@@ -53,11 +53,12 @@ func TestACPDispatcherFailsMovedSessionBaselineBeforeRuntimeWithoutChargingRepai
 	defer fixture.stop()
 	persistence := fixture.dispatcher.ResultStore.(*sealedTestStore)
 	fixture.dispatcher.EventStore = persistence
-	overlay := sessionBaselineOverlay{sealedTestStore: persistence, name: sessionName, baseline: &store.VerifiedBranchBaseline{
+	overlay := sessionBaselineOverlay{SessionControlStore: fixture.controlStore, name: sessionName, baseline: &store.VerifiedBranchBaseline{
 		RepositoryID: "github.com/orka-agents/orka", Ref: "refs/heads/" + branch, SHA: baselineSHA,
 	}}
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: overlay, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
+		SessionControls: overlay, Transcripts: persistence, Publications: fixture.controlStore, BranchClaims: fixture.controlStore,
+		Lineages: fixture.controlStore,
 	})
 	require.NoError(t, err)
 	fixture.dispatcher.Sessions = continuity
@@ -78,7 +79,7 @@ func TestACPDispatcherFailsMovedSessionBaselineBeforeRuntimeWithoutChargingRepai
 	require.Equal(t, corev1alpha1.TaskExecutionReason(repairbudget.ReasonSessionBaselineMoved), current.Status.Execution.Reason, "message: %s", current.Status.Execution.Message)
 	reason, _ := repairbudget.ClassifyPreStartFailure(current.Status)
 	require.Equal(t, repairbudget.PreStartFailureReason, reason, "status: %#v", current.Status)
-	attempt, err := persistence.GetPromptAttempt(ctx, fixture.attemptID)
+	attempt, err := fixture.controlStore.GetPromptAttempt(ctx, fixture.attemptID)
 	require.NoError(t, err)
 	require.Equal(t, store.PromptExecutionFailed, attempt.ExecutionState)
 	require.Equal(t, repairbudget.ReasonSessionBaselineMoved, attempt.TerminalReason)

@@ -223,6 +223,8 @@ func (r *ResponsesResponse) setOutcome(completion *llm.CompletionResponse) error
 		}
 		r.Status = responsesStatusIncomplete
 		r.IncompleteDetails = &responsesIncomplete{Reason: reason}
+	case llm.CompletionOutcomeFailed, llm.CompletionOutcomeUnknown:
+		fallthrough
 	default:
 		return fmt.Errorf("invalid completion outcome")
 	}
