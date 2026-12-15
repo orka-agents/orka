@@ -494,6 +494,9 @@ func codexSessionProjection(
 	if limit := request.AgentConfiguration.ToolOutputTokenLimit; limit != 0 {
 		config["tool_output_token_limit"] = limit
 	}
+	if limit := request.AgentConfiguration.AutoCompactTokenLimit; limit != 0 {
+		config["model_auto_compact_token_limit"] = limit
+	}
 	if ask {
 		config["features"] = map[string]any{"unified_exec_tty": false}
 	}

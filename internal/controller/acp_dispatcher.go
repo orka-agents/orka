@@ -1128,6 +1128,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if bound.configuration.ToolOutputTokenLimit != 0 && !capabilities.Provider.SupportsToolOutputTokenLimit {
 			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor does not support the Agent tool output token limit"))
 		}
+		if bound.configuration.AutoCompactTokenLimit != 0 && !capabilities.Provider.SupportsAutoCompactTokenLimit {
+			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor does not support the Agent auto compact token limit"))
+		}
 	}
 	turnTimings.mark(acpTurnStepRuntimeClient)
 	if bound.mcpConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !nativePermissionAskSupported {

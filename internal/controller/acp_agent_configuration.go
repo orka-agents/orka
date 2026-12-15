@@ -97,6 +97,8 @@ func buildACPAgentSessionConfiguration(
 		SystemPrompt:    systemPrompt,
 
 		ToolOutputTokenLimit: effectiveACPToolOutputTokenLimit(agent),
+
+		AutoCompactTokenLimit: effectiveACPAutoCompactTokenLimit(agent),
 	}
 	if err := configuration.Validate(); err != nil {
 		return harnessv2.AgentSessionConfiguration{}, permanentACPAgentConfiguration(fmt.Errorf("ACP Agent session configuration: %w", err))
@@ -190,6 +192,15 @@ func validateACPAgentModelControls(runtimeCfg *corev1alpha1.AgentCLIRuntime, mod
 			return fmt.Errorf("built-in ACP runtime %q does not support spec.model.toolOutputTokenLimit", runtimeCfg.Type)
 		}
 	}
+	if model.AutoCompactTokenLimit != nil {
+		limit := *model.AutoCompactTokenLimit
+		if limit < harnessv2.MinAutoCompactTokenLimit || limit > harnessv2.MaxAutoCompactTokenLimit {
+			return fmt.Errorf("spec.model.autoCompactTokenLimit must be in range %d..%d", harnessv2.MinAutoCompactTokenLimit, harnessv2.MaxAutoCompactTokenLimit)
+		}
+		if !acp.BuiltInRuntimeSupportsAutoCompactTokenLimit(string(runtimeCfg.Type)) {
+			return fmt.Errorf("built-in ACP runtime %q does not support spec.model.autoCompactTokenLimit", runtimeCfg.Type)
+		}
+	}
 	return nil
 }
 
@@ -216,6 +227,13 @@ func effectiveACPToolOutputTokenLimit(agent *corev1alpha1.Agent) int32 {
 		return 0
 	}
 	return *agent.Spec.Model.ToolOutputTokenLimit
+}
+
+func effectiveACPAutoCompactTokenLimit(agent *corev1alpha1.Agent) int32 {
+	if agent == nil || agent.Spec.Model == nil || agent.Spec.Model.AutoCompactTokenLimit == nil {
+		return 0
+	}
+	return *agent.Spec.Model.AutoCompactTokenLimit
 }
 
 func validateACPProviderNativePolicy(provider string, intent corev1alpha1.WorkspaceIntent, allowed, disallowed []string, allowBash bool) error {
@@ -279,6 +297,9 @@ func validateACPProviderSystemPrompt(provider string, configuration harnessv2.Ag
 		}
 		if configuration.ToolOutputTokenLimit != 0 {
 			projected["tool_output_token_limit"] = configuration.ToolOutputTokenLimit
+		}
+		if configuration.AutoCompactTokenLimit != 0 {
+			projected["model_auto_compact_token_limit"] = configuration.AutoCompactTokenLimit
 		}
 		encoded, err := json.Marshal(projected)
 		if err != nil {

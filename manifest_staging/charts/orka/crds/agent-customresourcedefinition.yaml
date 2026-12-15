@@ -1209,6 +1209,16 @@ spec:
                   Model defines the LLM model configuration
                   Provider field is optional if providerRef is set
                 properties:
+                  autoCompactTokenLimit:
+                    description: |-
+                      AutoCompactTokenLimit is the context size in tokens at which a built-in
+                      ACP runtime compacts its conversation history. Only runtimes that
+                      advertise supportsAutoCompactTokenLimit accept it. Unset keeps the
+                      runtime default.
+                    format: int32
+                    maximum: 1000000
+                    minimum: 16384
+                    type: integer
                   contextWindow:
                     description: |-
                       ContextWindow is the reviewed model context capacity in tokens. Built-in
