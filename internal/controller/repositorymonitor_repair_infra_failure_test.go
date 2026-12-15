@@ -2,6 +2,9 @@ package controller
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,9 +12,11 @@ import (
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 type repairInfraFixture struct {
@@ -333,4 +338,50 @@ func TestRepositoryMonitorForgedInfrastructureReasonDoesNotExemptUnknownClass(t 
 	require.NoError(t, f.db.CreateRepairJob(f.ctx, job))
 	_, _, countHead := f.policy()
 	require.Equal(t, 1, countHead)
+}
+
+func TestRepositoryMonitorAutomaticRepairRetriesAfterInfrastructureFailureBackoff(t *testing.T) {
+	ctx := context.Background()
+	db := setupControllerSQLiteStore(t)
+	monitor, secret := repositoryMonitorInventoryTestObjects("retry-infra-repair")
+	monitor.Spec.Repair.Enabled = true
+	agent := &corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "repairer", Namespace: monitor.Namespace, UID: "repairer-uid", Generation: 1}}
+	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: agent.Name}
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret, agent).Build(), Store: db}
+	r.HTTPClient = &http.Client{Transport: controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
+		body := `{"total_count":0,"statuses":[]}`
+		if strings.HasSuffix(req.URL.Path, "/check-runs") {
+			body = `{"total_count":1,"check_runs":[{"id":1,"name":"tests","status":"completed","conclusion":"failure"}]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head", State: "open", HeadRepo: "orka-agents/orka"}
+	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
+	filter := store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: repositoryMonitorCommandAccepted}
+	seen := map[string]struct{}{}
+	for attempt := 1; attempt <= 3; attempt++ {
+		handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
+		require.NoError(t, err)
+		require.True(t, handled, "attempt %d must schedule a repair", attempt)
+		commands, _, err := db.ListCommandEvents(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, commands, 1, "attempt %d", attempt)
+		command := commands[0]
+		require.NotContains(t, seen, command.ID, "attempt %d reused the command of an earlier attempt", attempt)
+		seen[command.ID] = struct{}{}
+
+		command.Status = repositoryMonitorCommandProcessed
+		require.NoError(t, db.UpdateCommandEvent(ctx, &command))
+		failedAt := time.Now().Add(-time.Duration(4-attempt) * 3 * time.Hour)
+		require.NoError(t, db.CreateRepairJob(ctx, &store.RepairJob{
+			ID: "repair-" + repositoryMonitorShortHash(command.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+			PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: command.Intent, Phase: repositoryMonitorRepairPhaseFailed,
+			TaskName: "lost-runtime", LastError: repairbudget.InfrastructureFailureReason(repairbudget.InfrastructureClassRuntimeLost),
+			CreatedAt: failedAt, UpdatedAt: failedAt, CompletedAt: &failedAt,
+		}))
+		item.RepairState = repositoryMonitorRepairPhaseFailed
+	}
 }
