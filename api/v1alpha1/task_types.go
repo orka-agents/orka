@@ -37,13 +37,22 @@ const (
 	TaskPhaseCancelled  TaskPhase = "Cancelled"
 )
 
+func (p TaskPhase) IsActiveOrUnset() bool {
+	switch p {
+	case "", TaskPhasePending, TaskPhaseRunning, TaskPhaseFinalizing:
+		return true
+	case TaskPhaseScheduled, TaskPhaseSucceeded, TaskPhaseFailed, TaskPhaseCancelled:
+	}
+	return false
+}
+
 func (p TaskPhase) IsTerminal() bool {
 	switch p {
 	case TaskPhaseSucceeded, TaskPhaseFailed, TaskPhaseCancelled:
 		return true
-	default:
-		return false
+	case TaskPhasePending, TaskPhaseRunning, TaskPhaseFinalizing, TaskPhaseScheduled:
 	}
+	return false
 }
 
 // ConcurrencyPolicy describes how the controller will handle concurrent scheduled runs.
@@ -1181,6 +1190,7 @@ type WorkspaceConfig struct {
 	// GitRepo is the source repository URL cloned by the clean-room workspace boundary.
 	// Credentials must not be embedded in the URL.
 	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('-')",message="gitRepo must not start with '-'"
 	// +optional
 	GitRepo string `json:"gitRepo,omitempty"`
 
@@ -1192,11 +1202,13 @@ type WorkspaceConfig struct {
 
 	// Branch is the source branch to check out.
 	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('-')",message="branch must not start with '-'"
 	// +optional
 	Branch string `json:"branch,omitempty"`
 
 	// Ref is a specific source git ref, commit SHA, or tag to check out.
 	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('-')",message="ref must not start with '-'"
 	// +optional
 	Ref string `json:"ref,omitempty"`
 
@@ -1208,6 +1220,7 @@ type WorkspaceConfig struct {
 	// PublicationGitRepo is the repository URL whose branch receives an exact CAS publication.
 	// Credentials must not be embedded in the URL.
 	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('-')",message="publicationGitRepo must not start with '-'"
 	// +optional
 	PublicationGitRepo string `json:"publicationGitRepo,omitempty"`
 

@@ -25,7 +25,7 @@ function stepMarker(index: number, current: number, phase?: string): { mark: str
   return { mark: String(index + 1), className: 'bg-muted text-muted-foreground' }
 }
 
-function statusClass(value?: string) {
+function statusClass(value = '') {
   switch (value) {
     case 'Succeeded':
     case 'VerifiedExact':

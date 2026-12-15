@@ -188,11 +188,6 @@ func newACPQueuePlanningFailureFixtureForRuntime(t *testing.T, runtimeType corev
 	pool := runtimePoolForImageRotationTest(
 		task.Namespace, types.UID("73ab20fa-2e2b-4f46-a410-ae4ed9c57751"), plan,
 	)
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task, pool).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +197,13 @@ func newACPQueuePlanningFailureFixtureForRuntime(t *testing.T, runtimeType corev
 			t.Errorf("close durable control database: %v", err)
 		}
 	})
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task, pool).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

@@ -142,6 +142,11 @@ func (d *ACPDispatcher) releaseSettledTaskStorageHold(ctx context.Context, lates
 		if err != nil || !found {
 			return false, err
 		}
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionFailed, store.PromptExecutionCancelled:
+		fallthrough
 	default:
 		return false, nil
 	}
@@ -392,9 +397,13 @@ func resultLossSettlesWithoutOtherRecords(state store.PromptDeliveryState) bool 
 	switch state {
 	case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange:
 		return true
-	default:
-		return false
+	case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+		store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryConflict,
+		store.PromptDeliveryCredentialBlocked, store.PromptDeliveryPublicationOutcomeUnknown:
 	}
+	return false
 }
 
 func taskBehindRecoveryEpoch(task *corev1alpha1.Task, fence store.ControllerEpochFence) bool {

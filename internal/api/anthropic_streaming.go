@@ -82,12 +82,13 @@ func (h *AnthropicCompatHandler) handleStreamingMessages( //nolint:gocyclo
 			}
 
 			compReq := &llm.CompletionRequest{
-				Model:        model,
-				Messages:     sent,
-				SystemPrompt: capturedReq.SystemPrompt,
-				Tools:        capturedReq.Tools,
-				MaxTokens:    capturedReq.MaxTokens,
-				Temperature:  capturedReq.Temperature,
+				Model:              model,
+				Messages:           sent,
+				SystemPrompt:       capturedReq.SystemPrompt,
+				SystemPromptStable: capturedReq.SystemPromptStable,
+				Tools:              capturedReq.Tools,
+				MaxTokens:          capturedReq.MaxTokens,
+				Temperature:        capturedReq.Temperature,
 			}
 
 			resp, streamErr := completeViaStream(streamCtx, capturedProvider, compReq)

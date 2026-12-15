@@ -340,6 +340,7 @@ func applyApprovalDispatchTool(name, dispatchURL string) {
 		}
 	}`, name, namespace, dispatchURL)
 	applyManifest(manifest)
+	waitForToolValidated(name)
 }
 
 func applyManifest(manifest string) {

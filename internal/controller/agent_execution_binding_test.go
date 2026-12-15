@@ -117,19 +117,19 @@ func bindingTestNamespace() *corev1.Namespace {
 	}}
 }
 
-func newBindingTestReconciler(t *testing.T, objects ...client.Object) (*TaskReconciler, *sealedTestStore) {
+func newBindingTestReconciler(t *testing.T, objects ...client.Object) (*TaskReconciler, *sealedControlTestStore) {
 	t.Helper()
 	scheme := bindingTestScheme(t)
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).
-		WithIndex(&corev1alpha1.Task{}, acpTaskSessionNameField, acpTaskSessionNameTestIndex).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(objects...).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "binding.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	snapshotStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	snapshotStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(snapshotStore.objects).
+		WithIndex(&corev1alpha1.Task{}, acpTaskSessionNameField, acpTaskSessionNameTestIndex).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(objects...).Build()
 	return &TaskReconciler{
 		Client: kubeClient, Scheme: scheme, Recorder: record.NewFakeRecorder(10),
 		AgentExecutionSnapshots: snapshotStore,

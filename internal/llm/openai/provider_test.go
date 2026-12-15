@@ -2776,3 +2776,155 @@ func TestProviderChatHistoryOrigins(t *testing.T) {
 		}
 	}
 }
+
+type repeatedTextStream struct {
+	event     responses.ResponseStreamEventUnion
+	remaining int
+}
+
+func (s *repeatedTextStream) Next() bool {
+	s.remaining--
+	return s.remaining >= 0
+}
+
+func (s *repeatedTextStream) Current() responses.ResponseStreamEventUnion { return s.event }
+func (s *repeatedTextStream) Err() error                                  { return nil }
+
+func BenchmarkOrderedResponsesText(b *testing.B) {
+	var stream repeatedTextStream
+	if err := json.Unmarshal([]byte(`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"word"}`), &stream.event); err != nil {
+		b.Fatal(err)
+	}
+	for _, count := range []int{128, 4096} {
+		b.Run(fmt.Sprintf("%d", count), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				stream.remaining = count
+				received := 0
+				streamResponsesEvents(&stream, testProviderOpenAI, func(chunk llm.StreamChunk) bool {
+					if chunk.Error != nil {
+						b.Fatal(chunk.Error)
+					}
+					received += len(chunk.Content)
+					return true
+				}, true)
+				if received != count*len(stream.event.Delta) {
+					b.Fatalf("received %d bytes", received)
+				}
+			}
+		})
+	}
+}
+
+type eventListStream struct {
+	events []responses.ResponseStreamEventUnion
+	next   int
+}
+
+func (s *eventListStream) Next() bool {
+	s.next++
+	return s.next <= len(s.events)
+}
+
+func (s *eventListStream) Current() responses.ResponseStreamEventUnion { return s.events[s.next-1] }
+func (s *eventListStream) Err() error                                  { return nil }
+
+func orderedResponsesChunks(t *testing.T, events ...string) []llm.StreamChunk {
+	t.Helper()
+	stream := &eventListStream{}
+	for _, raw := range events {
+		var evt responses.ResponseStreamEventUnion
+		if err := json.Unmarshal([]byte(raw), &evt); err != nil {
+			t.Fatal(err)
+		}
+		stream.events = append(stream.events, evt)
+	}
+	var chunks []llm.StreamChunk
+	streamResponsesEvents(stream, testProviderOpenAI, func(chunk llm.StreamChunk) bool {
+		chunks = append(chunks, chunk)
+		return true
+	}, true)
+	return chunks
+}
+
+func TestOrderedResponsesTextIsDeliveredInOrderAndOncePerIndex(t *testing.T) {
+	t.Parallel()
+	delta := func(index int, id, text string) string {
+		return fmt.Sprintf(`{"type":"response.output_text.delta","item_id":%q,"output_index":%d,"content_index":0,"delta":%q}`, id, index, text)
+	}
+	done := func(index int, id, text string) string {
+		return fmt.Sprintf(`{"type":"response.output_text.done","item_id":%q,"output_index":%d,"content_index":0,"text":%q}`, id, index, text)
+	}
+	item := func(index int, id, text string) string {
+		return fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":{"type":"message","id":%q,"role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}}`, index, id, text)
+	}
+	chunks := orderedResponsesChunks(t,
+		delta(1, "msg_b", "second "),
+		delta(0, "msg_a", "first "),
+		delta(1, "msg_b", "part"),
+		delta(0, "msg_a", "part"),
+		done(0, "msg_a", "first part"),
+		done(1, "msg_b", "second part"),
+		item(0, "msg_a", "first part"),
+		item(1, "msg_b", "second part"),
+	)
+	var content strings.Builder
+	for _, chunk := range chunks {
+		if chunk.Error != nil {
+			t.Fatal(chunk.Error)
+		}
+		content.WriteString(chunk.Content)
+	}
+	if content.String() != "first partsecond part" {
+		t.Fatalf("unexpected content %q", content.String())
+	}
+}
+
+func TestOrderedResponsesRejectsOutputAfterItsItemCompleted(t *testing.T) {
+	t.Parallel()
+	chunks := orderedResponsesChunks(t,
+		`{"type":"response.output_text.delta","item_id":"msg_a","output_index":0,"content_index":0,"delta":"first"}`,
+		`{"type":"response.output_text.done","item_id":"msg_a","output_index":0,"content_index":0,"text":"first"}`,
+		`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_a","role":"assistant","status":"completed","content":[{"type":"output_text","text":"first"}]}}`,
+		`{"type":"response.output_text.delta","item_id":"msg_a","output_index":0,"content_index":0,"delta":"late"}`,
+	)
+	last := chunks[len(chunks)-1]
+	if last.Error == nil || !last.Done {
+		t.Fatalf("expected a terminal error, got %#v", last)
+	}
+	for _, chunk := range chunks {
+		if strings.Contains(chunk.Content, "late") {
+			t.Fatalf("late output was delivered: %#v", chunk)
+		}
+	}
+}
+
+func TestOrderedResponsesRejectsTextChangedAfterItsPartCompleted(t *testing.T) {
+	t.Parallel()
+	chunks := orderedResponsesChunks(t,
+		`{"type":"response.output_text.delta","item_id":"msg_a","output_index":0,"content_index":0,"delta":"first"}`,
+		`{"type":"response.output_text.done","item_id":"msg_a","output_index":0,"content_index":0,"text":"first"}`,
+		`{"type":"response.output_text.done","item_id":"msg_a","output_index":0,"content_index":0,"text":"first and more"}`,
+	)
+	last := chunks[len(chunks)-1]
+	if last.Error == nil || !last.Done {
+		t.Fatalf("expected a terminal error, got %#v", last)
+	}
+}
+
+func TestOrderedResponseSenderRejectsAChunkForACompletedIndex(t *testing.T) {
+	t.Parallel()
+	var sent []llm.StreamChunk
+	sender := &orderedResponseSender{
+		send:    func(chunk llm.StreamChunk) bool { sent = append(sent, chunk); return true },
+		pending: map[int64][]llm.StreamChunk{},
+		next:    1,
+	}
+	index := int64(0)
+	if sender.chunk(llm.StreamChunk{Content: "late", OutputIndex: &index}) {
+		t.Fatal("expected the chunk to be rejected")
+	}
+	if len(sent) != 1 || sent[0].Error == nil || !sent[0].Done || sent[0].Content != "" {
+		t.Fatalf("unexpected chunks %#v", sent)
+	}
+}

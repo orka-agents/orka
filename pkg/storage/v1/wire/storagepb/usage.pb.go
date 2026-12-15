@@ -22,6 +22,490 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type UsageWorkRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid  string                 `protobuf:"bytes,3,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	MonitorName   string                 `protobuf:"bytes,4,opt,name=monitor_name,json=monitorName,proto3" json:"monitor_name,omitempty"`
+	MonitorUid    string                 `protobuf:"bytes,5,opt,name=monitor_uid,json=monitorUid,proto3" json:"monitor_uid,omitempty"`
+	Repository    string                 `protobuf:"bytes,6,opt,name=repository,proto3" json:"repository,omitempty"`
+	Kind          string                 `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
+	Number        int64                  `protobuf:"varint,8,opt,name=number,proto3" json:"number,omitempty"`
+	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageWorkRequest) Reset() {
+	*x = UsageWorkRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageWorkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageWorkRequest) ProtoMessage() {}
+
+func (x *UsageWorkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageWorkRequest.ProtoReflect.Descriptor instead.
+func (*UsageWorkRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *UsageWorkRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetMonitorName() string {
+	if x != nil {
+		return x.MonitorName
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetMonitorUid() string {
+	if x != nil {
+		return x.MonitorUid
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *UsageWorkRequest) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *UsageWorkRequest) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+type UsageTask struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Namespace       string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid    string                 `protobuf:"bytes,2,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	TaskUid         string                 `protobuf:"bytes,3,opt,name=task_uid,json=taskUid,proto3" json:"task_uid,omitempty"`
+	TaskName        string                 `protobuf:"bytes,4,opt,name=task_name,json=taskName,proto3" json:"task_name,omitempty"`
+	SessionName     string                 `protobuf:"bytes,5,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	ParentTaskUid   string                 `protobuf:"bytes,6,opt,name=parent_task_uid,json=parentTaskUid,proto3" json:"parent_task_uid,omitempty"`
+	WorkId          string                 `protobuf:"bytes,7,opt,name=work_id,json=workId,proto3" json:"work_id,omitempty"`
+	Repository      string                 `protobuf:"bytes,8,opt,name=repository,proto3" json:"repository,omitempty"`
+	PrNumber        int64                  `protobuf:"varint,9,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
+	Phase           string                 `protobuf:"bytes,10,opt,name=phase,proto3" json:"phase,omitempty"`
+	Role            string                 `protobuf:"bytes,11,opt,name=role,proto3" json:"role,omitempty"`
+	Runtime         string                 `protobuf:"bytes,12,opt,name=runtime,proto3" json:"runtime,omitempty"`
+	StartedAt       *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	PhaseHistory    []*UsageTaskPhase      `protobuf:"bytes,14,rep,name=phase_history,json=phaseHistory,proto3" json:"phase_history,omitempty"`
+	PhaseObservedAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=phase_observed_at,json=phaseObservedAt,proto3" json:"phase_observed_at,omitempty"`
+	PhaseAttempt    int32                  `protobuf:"varint,16,opt,name=phase_attempt,json=phaseAttempt,proto3" json:"phase_attempt,omitempty"`
+	GatewayOwner    *UsageGatewayOwner     `protobuf:"bytes,17,opt,name=gateway_owner,json=gatewayOwner,proto3" json:"gateway_owner,omitempty"`
+	Requester       *UsageRequester        `protobuf:"bytes,18,opt,name=requester,proto3" json:"requester,omitempty"`
+	AhpTurn         bool                   `protobuf:"varint,19,opt,name=ahp_turn,json=ahpTurn,proto3" json:"ahp_turn,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UsageTask) Reset() {
+	*x = UsageTask{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageTask) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageTask) ProtoMessage() {}
+
+func (x *UsageTask) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageTask.ProtoReflect.Descriptor instead.
+func (*UsageTask) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *UsageTask) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *UsageTask) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *UsageTask) GetTaskUid() string {
+	if x != nil {
+		return x.TaskUid
+	}
+	return ""
+}
+
+func (x *UsageTask) GetTaskName() string {
+	if x != nil {
+		return x.TaskName
+	}
+	return ""
+}
+
+func (x *UsageTask) GetSessionName() string {
+	if x != nil {
+		return x.SessionName
+	}
+	return ""
+}
+
+func (x *UsageTask) GetParentTaskUid() string {
+	if x != nil {
+		return x.ParentTaskUid
+	}
+	return ""
+}
+
+func (x *UsageTask) GetWorkId() string {
+	if x != nil {
+		return x.WorkId
+	}
+	return ""
+}
+
+func (x *UsageTask) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *UsageTask) GetPrNumber() int64 {
+	if x != nil {
+		return x.PrNumber
+	}
+	return 0
+}
+
+func (x *UsageTask) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *UsageTask) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *UsageTask) GetRuntime() string {
+	if x != nil {
+		return x.Runtime
+	}
+	return ""
+}
+
+func (x *UsageTask) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *UsageTask) GetPhaseHistory() []*UsageTaskPhase {
+	if x != nil {
+		return x.PhaseHistory
+	}
+	return nil
+}
+
+func (x *UsageTask) GetPhaseObservedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.PhaseObservedAt
+	}
+	return nil
+}
+
+func (x *UsageTask) GetPhaseAttempt() int32 {
+	if x != nil {
+		return x.PhaseAttempt
+	}
+	return 0
+}
+
+func (x *UsageTask) GetGatewayOwner() *UsageGatewayOwner {
+	if x != nil {
+		return x.GatewayOwner
+	}
+	return nil
+}
+
+func (x *UsageTask) GetRequester() *UsageRequester {
+	if x != nil {
+		return x.Requester
+	}
+	return nil
+}
+
+func (x *UsageTask) GetAhpTurn() bool {
+	if x != nil {
+		return x.AhpTurn
+	}
+	return false
+}
+
+type UsageRequester struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Issuer        string                 `protobuf:"bytes,1,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	Subject       string                 `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageRequester) Reset() {
+	*x = UsageRequester{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageRequester) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageRequester) ProtoMessage() {}
+
+func (x *UsageRequester) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageRequester.ProtoReflect.Descriptor instead.
+func (*UsageRequester) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *UsageRequester) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+func (x *UsageRequester) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+type UsageGatewayOwner struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid  string                 `protobuf:"bytes,2,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Uid           string                 `protobuf:"bytes,4,opt,name=uid,proto3" json:"uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageGatewayOwner) Reset() {
+	*x = UsageGatewayOwner{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageGatewayOwner) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageGatewayOwner) ProtoMessage() {}
+
+func (x *UsageGatewayOwner) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageGatewayOwner.ProtoReflect.Descriptor instead.
+func (*UsageGatewayOwner) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *UsageGatewayOwner) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *UsageGatewayOwner) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *UsageGatewayOwner) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UsageGatewayOwner) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+type UsageTaskPhase struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Phase         string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
+	ObservedAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	RecordedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=recorded_at,json=recordedAt,proto3" json:"recorded_at,omitempty"`
+	Attempt       int32                  `protobuf:"varint,4,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageTaskPhase) Reset() {
+	*x = UsageTaskPhase{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageTaskPhase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageTaskPhase) ProtoMessage() {}
+
+func (x *UsageTaskPhase) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageTaskPhase.ProtoReflect.Descriptor instead.
+func (*UsageTaskPhase) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *UsageTaskPhase) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *UsageTaskPhase) GetObservedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObservedAt
+	}
+	return nil
+}
+
+func (x *UsageTaskPhase) GetRecordedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RecordedAt
+	}
+	return nil
+}
+
+func (x *UsageTaskPhase) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
 type UsageObservation struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	Id                    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -49,7 +533,7 @@ type UsageObservation struct {
 
 func (x *UsageObservation) Reset() {
 	*x = UsageObservation{}
-	mi := &file_orka_storage_v1_usage_proto_msgTypes[0]
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -61,7 +545,7 @@ func (x *UsageObservation) String() string {
 func (*UsageObservation) ProtoMessage() {}
 
 func (x *UsageObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_orka_storage_v1_usage_proto_msgTypes[0]
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74,7 +558,7 @@ func (x *UsageObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageObservation.ProtoReflect.Descriptor instead.
 func (*UsageObservation) Descriptor() ([]byte, []int) {
-	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{0}
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *UsageObservation) GetId() string {
@@ -210,11 +694,1427 @@ func (x *UsageObservation) GetObservedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+type UsagePRLink struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid  string                 `protobuf:"bytes,2,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	WorkId        string                 `protobuf:"bytes,3,opt,name=work_id,json=workId,proto3" json:"work_id,omitempty"`
+	Repository    string                 `protobuf:"bytes,4,opt,name=repository,proto3" json:"repository,omitempty"`
+	Number        int64                  `protobuf:"varint,5,opt,name=number,proto3" json:"number,omitempty"`
+	Origin        string                 `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
+	EvidenceId    string                 `protobuf:"bytes,7,opt,name=evidence_id,json=evidenceId,proto3" json:"evidence_id,omitempty"`
+	LinkedAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=linked_at,json=linkedAt,proto3" json:"linked_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsagePRLink) Reset() {
+	*x = UsagePRLink{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsagePRLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsagePRLink) ProtoMessage() {}
+
+func (x *UsagePRLink) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsagePRLink.ProtoReflect.Descriptor instead.
+func (*UsagePRLink) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *UsagePRLink) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetWorkId() string {
+	if x != nil {
+		return x.WorkId
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *UsagePRLink) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetEvidenceId() string {
+	if x != nil {
+		return x.EvidenceId
+	}
+	return ""
+}
+
+func (x *UsagePRLink) GetLinkedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LinkedAt
+	}
+	return nil
+}
+
+type UsagePullRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Namespace       string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid    string                 `protobuf:"bytes,2,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	Repository      string                 `protobuf:"bytes,3,opt,name=repository,proto3" json:"repository,omitempty"`
+	Number          int64                  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
+	GithubId        string                 `protobuf:"bytes,5,opt,name=github_id,json=githubId,proto3" json:"github_id,omitempty"`
+	Url             string                 `protobuf:"bytes,6,opt,name=url,proto3" json:"url,omitempty"`
+	HeadSha         string                 `protobuf:"bytes,7,opt,name=head_sha,json=headSha,proto3" json:"head_sha,omitempty"`
+	State           string                 `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
+	Ready           bool                   `protobuf:"varint,9,opt,name=ready,proto3" json:"ready,omitempty"`
+	ReadinessReason string                 `protobuf:"bytes,10,opt,name=readiness_reason,json=readinessReason,proto3" json:"readiness_reason,omitempty"`
+	CreatedAt       *NullableTime          `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	MergedAt        *NullableTime          `protobuf:"bytes,12,opt,name=merged_at,json=mergedAt,proto3" json:"merged_at,omitempty"`
+	ClosedAt        *NullableTime          `protobuf:"bytes,13,opt,name=closed_at,json=closedAt,proto3" json:"closed_at,omitempty"`
+	ObservedAt      *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *UsagePullRequest) Reset() {
+	*x = UsagePullRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsagePullRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsagePullRequest) ProtoMessage() {}
+
+func (x *UsagePullRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsagePullRequest.ProtoReflect.Descriptor instead.
+func (*UsagePullRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *UsagePullRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *UsagePullRequest) GetGithubId() string {
+	if x != nil {
+		return x.GithubId
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetHeadSha() string {
+	if x != nil {
+		return x.HeadSha
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *UsagePullRequest) GetReadinessReason() string {
+	if x != nil {
+		return x.ReadinessReason
+	}
+	return ""
+}
+
+func (x *UsagePullRequest) GetCreatedAt() *NullableTime {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *UsagePullRequest) GetMergedAt() *NullableTime {
+	if x != nil {
+		return x.MergedAt
+	}
+	return nil
+}
+
+func (x *UsagePullRequest) GetClosedAt() *NullableTime {
+	if x != nil {
+		return x.ClosedAt
+	}
+	return nil
+}
+
+func (x *UsagePullRequest) GetObservedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ObservedAt
+	}
+	return nil
+}
+
+type UsageFilter struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespaces    []string               `protobuf:"bytes,1,rep,name=namespaces,proto3" json:"namespaces,omitempty"`
+	NamespaceUids map[string]string      `protobuf:"bytes,2,rep,name=namespace_uids,json=namespaceUids,proto3" json:"namespace_uids,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	WorkId        string                 `protobuf:"bytes,3,opt,name=work_id,json=workId,proto3" json:"work_id,omitempty"`
+	MaxRecords    int64                  `protobuf:"varint,4,opt,name=max_records,json=maxRecords,proto3" json:"max_records,omitempty"`
+	Repository    string                 `protobuf:"bytes,5,opt,name=repository,proto3" json:"repository,omitempty"`
+	Kind          string                 `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
+	Model         string                 `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
+	From          *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=from,proto3" json:"from,omitempty"`
+	Until         *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=until,proto3" json:"until,omitempty"`
+	AsOf          *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UsageFilter) Reset() {
+	*x = UsageFilter{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageFilter) ProtoMessage() {}
+
+func (x *UsageFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageFilter.ProtoReflect.Descriptor instead.
+func (*UsageFilter) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *UsageFilter) GetNamespaces() []string {
+	if x != nil {
+		return x.Namespaces
+	}
+	return nil
+}
+
+func (x *UsageFilter) GetNamespaceUids() map[string]string {
+	if x != nil {
+		return x.NamespaceUids
+	}
+	return nil
+}
+
+func (x *UsageFilter) GetWorkId() string {
+	if x != nil {
+		return x.WorkId
+	}
+	return ""
+}
+
+func (x *UsageFilter) GetMaxRecords() int64 {
+	if x != nil {
+		return x.MaxRecords
+	}
+	return 0
+}
+
+func (x *UsageFilter) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *UsageFilter) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *UsageFilter) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *UsageFilter) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *UsageFilter) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+func (x *UsageFilter) GetAsOf() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AsOf
+	}
+	return nil
+}
+
+// UsageData is the report LoadUsage returns. Its five lists stream one after
+// another; a record that holds them, such as a UsageData in a unary message,
+// travels whole.
+type UsageData struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Works                  []*UsageWorkRequest    `protobuf:"bytes,1,rep,name=works,proto3" json:"works,omitempty"`
+	Tasks                  []*UsageTask           `protobuf:"bytes,2,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	Observations           []*UsageObservation    `protobuf:"bytes,3,rep,name=observations,proto3" json:"observations,omitempty"`
+	Links                  []*UsagePRLink         `protobuf:"bytes,4,rep,name=links,proto3" json:"links,omitempty"`
+	PullRequests           []*UsagePullRequest    `protobuf:"bytes,5,rep,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
+	RetainedSince          *NullableTime          `protobuf:"bytes,6,opt,name=retained_since,json=retainedSince,proto3" json:"retained_since,omitempty"`
+	HiddenTasks            map[string]bool        `protobuf:"bytes,7,rep,name=hidden_tasks,json=hiddenTasks,proto3" json:"hidden_tasks,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	HiddenSessionBaselines map[string]bool        `protobuf:"bytes,8,rep,name=hidden_session_baselines,json=hiddenSessionBaselines,proto3" json:"hidden_session_baselines,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *UsageData) Reset() {
+	*x = UsageData{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UsageData) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UsageData) ProtoMessage() {}
+
+func (x *UsageData) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UsageData.ProtoReflect.Descriptor instead.
+func (*UsageData) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *UsageData) GetWorks() []*UsageWorkRequest {
+	if x != nil {
+		return x.Works
+	}
+	return nil
+}
+
+func (x *UsageData) GetTasks() []*UsageTask {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *UsageData) GetObservations() []*UsageObservation {
+	if x != nil {
+		return x.Observations
+	}
+	return nil
+}
+
+func (x *UsageData) GetLinks() []*UsagePRLink {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
+func (x *UsageData) GetPullRequests() []*UsagePullRequest {
+	if x != nil {
+		return x.PullRequests
+	}
+	return nil
+}
+
+func (x *UsageData) GetRetainedSince() *NullableTime {
+	if x != nil {
+		return x.RetainedSince
+	}
+	return nil
+}
+
+func (x *UsageData) GetHiddenTasks() map[string]bool {
+	if x != nil {
+		return x.HiddenTasks
+	}
+	return nil
+}
+
+func (x *UsageData) GetHiddenSessionBaselines() map[string]bool {
+	if x != nil {
+		return x.HiddenSessionBaselines
+	}
+	return nil
+}
+
+type RegisterUsageWorkRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Work          *UsageWorkRequest      `protobuf:"bytes,1,opt,name=work,proto3" json:"work,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterUsageWorkRequest) Reset() {
+	*x = RegisterUsageWorkRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterUsageWorkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterUsageWorkRequest) ProtoMessage() {}
+
+func (x *RegisterUsageWorkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterUsageWorkRequest.ProtoReflect.Descriptor instead.
+func (*RegisterUsageWorkRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RegisterUsageWorkRequest) GetWork() *UsageWorkRequest {
+	if x != nil {
+		return x.Work
+	}
+	return nil
+}
+
+type RegisterUsageWorkResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterUsageWorkResponse) Reset() {
+	*x = RegisterUsageWorkResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterUsageWorkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterUsageWorkResponse) ProtoMessage() {}
+
+func (x *RegisterUsageWorkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterUsageWorkResponse.ProtoReflect.Descriptor instead.
+func (*RegisterUsageWorkResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{11}
+}
+
+type RegisterUsageTaskRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Task          *UsageTask             `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterUsageTaskRequest) Reset() {
+	*x = RegisterUsageTaskRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterUsageTaskRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterUsageTaskRequest) ProtoMessage() {}
+
+func (x *RegisterUsageTaskRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterUsageTaskRequest.ProtoReflect.Descriptor instead.
+func (*RegisterUsageTaskRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RegisterUsageTaskRequest) GetTask() *UsageTask {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+type RegisterUsageTaskResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterUsageTaskResponse) Reset() {
+	*x = RegisterUsageTaskResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterUsageTaskResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterUsageTaskResponse) ProtoMessage() {}
+
+func (x *RegisterUsageTaskResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterUsageTaskResponse.ProtoReflect.Descriptor instead.
+func (*RegisterUsageTaskResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{13}
+}
+
+type RecordUsageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Observation   *UsageObservation      `protobuf:"bytes,1,opt,name=observation,proto3" json:"observation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordUsageRequest) Reset() {
+	*x = RecordUsageRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordUsageRequest) ProtoMessage() {}
+
+func (x *RecordUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordUsageRequest.ProtoReflect.Descriptor instead.
+func (*RecordUsageRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *RecordUsageRequest) GetObservation() *UsageObservation {
+	if x != nil {
+		return x.Observation
+	}
+	return nil
+}
+
+type RecordUsageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordUsageResponse) Reset() {
+	*x = RecordUsageResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordUsageResponse) ProtoMessage() {}
+
+func (x *RecordUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordUsageResponse.ProtoReflect.Descriptor instead.
+func (*RecordUsageResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{15}
+}
+
+type LinkUsagePullRequestRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Link          *UsagePRLink           `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkUsagePullRequestRequest) Reset() {
+	*x = LinkUsagePullRequestRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkUsagePullRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkUsagePullRequestRequest) ProtoMessage() {}
+
+func (x *LinkUsagePullRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkUsagePullRequestRequest.ProtoReflect.Descriptor instead.
+func (*LinkUsagePullRequestRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *LinkUsagePullRequestRequest) GetLink() *UsagePRLink {
+	if x != nil {
+		return x.Link
+	}
+	return nil
+}
+
+type LinkUsagePullRequestResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkUsagePullRequestResponse) Reset() {
+	*x = LinkUsagePullRequestResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkUsagePullRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkUsagePullRequestResponse) ProtoMessage() {}
+
+func (x *LinkUsagePullRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkUsagePullRequestResponse.ProtoReflect.Descriptor instead.
+func (*LinkUsagePullRequestResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{17}
+}
+
+type RecordUsagePullRequestRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PullRequest   *UsagePullRequest      `protobuf:"bytes,1,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordUsagePullRequestRequest) Reset() {
+	*x = RecordUsagePullRequestRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordUsagePullRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordUsagePullRequestRequest) ProtoMessage() {}
+
+func (x *RecordUsagePullRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordUsagePullRequestRequest.ProtoReflect.Descriptor instead.
+func (*RecordUsagePullRequestRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RecordUsagePullRequestRequest) GetPullRequest() *UsagePullRequest {
+	if x != nil {
+		return x.PullRequest
+	}
+	return nil
+}
+
+type RecordUsagePullRequestResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordUsagePullRequestResponse) Reset() {
+	*x = RecordUsagePullRequestResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordUsagePullRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordUsagePullRequestResponse) ProtoMessage() {}
+
+func (x *RecordUsagePullRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordUsagePullRequestResponse.ProtoReflect.Descriptor instead.
+func (*RecordUsagePullRequestResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{19}
+}
+
+type LoadUsageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Filter        *UsageFilter           `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadUsageRequest) Reset() {
+	*x = LoadUsageRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadUsageRequest) ProtoMessage() {}
+
+func (x *LoadUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadUsageRequest.ProtoReflect.Descriptor instead.
+func (*LoadUsageRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *LoadUsageRequest) GetFilter() *UsageFilter {
+	if x != nil {
+		return x.Filter
+	}
+	return nil
+}
+
+type LoadUsageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          *UsageData             `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadUsageResponse) Reset() {
+	*x = LoadUsageResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadUsageResponse) ProtoMessage() {}
+
+func (x *LoadUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadUsageResponse.ProtoReflect.Descriptor instead.
+func (*LoadUsageResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *LoadUsageResponse) GetData() *UsageData {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type ListUsagePullRequestLinksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	MonitorUid    string                 `protobuf:"bytes,2,opt,name=monitor_uid,json=monitorUid,proto3" json:"monitor_uid,omitempty"`
+	Before        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=before,proto3" json:"before,omitempty"`
+	Limit         int64                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListUsagePullRequestLinksRequest) Reset() {
+	*x = ListUsagePullRequestLinksRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListUsagePullRequestLinksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListUsagePullRequestLinksRequest) ProtoMessage() {}
+
+func (x *ListUsagePullRequestLinksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListUsagePullRequestLinksRequest.ProtoReflect.Descriptor instead.
+func (*ListUsagePullRequestLinksRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ListUsagePullRequestLinksRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *ListUsagePullRequestLinksRequest) GetMonitorUid() string {
+	if x != nil {
+		return x.MonitorUid
+	}
+	return ""
+}
+
+func (x *ListUsagePullRequestLinksRequest) GetBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Before
+	}
+	return nil
+}
+
+func (x *ListUsagePullRequestLinksRequest) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListUsagePullRequestLinksResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Links         []*UsagePRLink         `protobuf:"bytes,1,rep,name=links,proto3" json:"links,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListUsagePullRequestLinksResponse) Reset() {
+	*x = ListUsagePullRequestLinksResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListUsagePullRequestLinksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListUsagePullRequestLinksResponse) ProtoMessage() {}
+
+func (x *ListUsagePullRequestLinksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListUsagePullRequestLinksResponse.ProtoReflect.Descriptor instead.
+func (*ListUsagePullRequestLinksResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ListUsagePullRequestLinksResponse) GetLinks() []*UsagePRLink {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
+type ListUsageTasksInSessionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	NamespaceUid  string                 `protobuf:"bytes,2,opt,name=namespace_uid,json=namespaceUid,proto3" json:"namespace_uid,omitempty"`
+	Sessions      []string               `protobuf:"bytes,3,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	StartedBy     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started_by,json=startedBy,proto3" json:"started_by,omitempty"`
+	Limit         int64                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListUsageTasksInSessionsRequest) Reset() {
+	*x = ListUsageTasksInSessionsRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListUsageTasksInSessionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListUsageTasksInSessionsRequest) ProtoMessage() {}
+
+func (x *ListUsageTasksInSessionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListUsageTasksInSessionsRequest.ProtoReflect.Descriptor instead.
+func (*ListUsageTasksInSessionsRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ListUsageTasksInSessionsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *ListUsageTasksInSessionsRequest) GetNamespaceUid() string {
+	if x != nil {
+		return x.NamespaceUid
+	}
+	return ""
+}
+
+func (x *ListUsageTasksInSessionsRequest) GetSessions() []string {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *ListUsageTasksInSessionsRequest) GetStartedBy() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedBy
+	}
+	return nil
+}
+
+func (x *ListUsageTasksInSessionsRequest) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListUsageTasksInSessionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tasks         []*UsageTask           `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListUsageTasksInSessionsResponse) Reset() {
+	*x = ListUsageTasksInSessionsResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListUsageTasksInSessionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListUsageTasksInSessionsResponse) ProtoMessage() {}
+
+func (x *ListUsageTasksInSessionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListUsageTasksInSessionsResponse.ProtoReflect.Descriptor instead.
+func (*ListUsageTasksInSessionsResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ListUsageTasksInSessionsResponse) GetTasks() []*UsageTask {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+type PruneUsageRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Before        *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PruneUsageRequest) Reset() {
+	*x = PruneUsageRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PruneUsageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PruneUsageRequest) ProtoMessage() {}
+
+func (x *PruneUsageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PruneUsageRequest.ProtoReflect.Descriptor instead.
+func (*PruneUsageRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *PruneUsageRequest) GetBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Before
+	}
+	return nil
+}
+
+type PruneUsageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PruneUsageResponse) Reset() {
+	*x = PruneUsageResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PruneUsageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PruneUsageResponse) ProtoMessage() {}
+
+func (x *PruneUsageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PruneUsageResponse.ProtoReflect.Descriptor instead.
+func (*PruneUsageResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{27}
+}
+
+type ListTaskCounterObservationsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	TaskUid       string                 `protobuf:"bytes,2,opt,name=task_uid,json=taskUid,proto3" json:"task_uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskCounterObservationsRequest) Reset() {
+	*x = ListTaskCounterObservationsRequest{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskCounterObservationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskCounterObservationsRequest) ProtoMessage() {}
+
+func (x *ListTaskCounterObservationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskCounterObservationsRequest.ProtoReflect.Descriptor instead.
+func (*ListTaskCounterObservationsRequest) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListTaskCounterObservationsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *ListTaskCounterObservationsRequest) GetTaskUid() string {
+	if x != nil {
+		return x.TaskUid
+	}
+	return ""
+}
+
+type ListTaskCounterObservationsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Observations  []*UsageObservation    `protobuf:"bytes,1,rep,name=observations,proto3" json:"observations,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTaskCounterObservationsResponse) Reset() {
+	*x = ListTaskCounterObservationsResponse{}
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTaskCounterObservationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTaskCounterObservationsResponse) ProtoMessage() {}
+
+func (x *ListTaskCounterObservationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orka_storage_v1_usage_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTaskCounterObservationsResponse.ProtoReflect.Descriptor instead.
+func (*ListTaskCounterObservationsResponse) Descriptor() ([]byte, []int) {
+	return file_orka_storage_v1_usage_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ListTaskCounterObservationsResponse) GetObservations() []*UsageObservation {
+	if x != nil {
+		return x.Observations
+	}
+	return nil
+}
+
 var File_orka_storage_v1_usage_proto protoreflect.FileDescriptor
 
 const file_orka_storage_v1_usage_proto_rawDesc = "" +
 	"\n" +
-	"\x1borka/storage/v1/usage.proto\x12\x0forka.storage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xec\x05\n" +
+	"\x1borka/storage/v1/usage.proto\x12\x0forka.storage.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1corka/storage/v1/common.proto\x1a\x1dorka/storage/v1/options.proto\"\xb0\x02\n" +
+	"\x10UsageWorkRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x03 \x01(\tR\fnamespaceUid\x12!\n" +
+	"\fmonitor_name\x18\x04 \x01(\tR\vmonitorName\x12\x1f\n" +
+	"\vmonitor_uid\x18\x05 \x01(\tR\n" +
+	"monitorUid\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x06 \x01(\tR\n" +
+	"repository\x12\x12\n" +
+	"\x04kind\x18\a \x01(\tR\x04kind\x12\x16\n" +
+	"\x06number\x18\b \x01(\x03R\x06number\x129\n" +
+	"\n" +
+	"started_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"\xfc\x05\n" +
+	"\tUsageTask\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x19\n" +
+	"\btask_uid\x18\x03 \x01(\tR\ataskUid\x12\x1b\n" +
+	"\ttask_name\x18\x04 \x01(\tR\btaskName\x12!\n" +
+	"\fsession_name\x18\x05 \x01(\tR\vsessionName\x12&\n" +
+	"\x0fparent_task_uid\x18\x06 \x01(\tR\rparentTaskUid\x12\x17\n" +
+	"\awork_id\x18\a \x01(\tR\x06workId\x12\x1e\n" +
+	"\n" +
+	"repository\x18\b \x01(\tR\n" +
+	"repository\x12\x1b\n" +
+	"\tpr_number\x18\t \x01(\x03R\bprNumber\x12\x14\n" +
+	"\x05phase\x18\n" +
+	" \x01(\tR\x05phase\x12\x12\n" +
+	"\x04role\x18\v \x01(\tR\x04role\x12\x18\n" +
+	"\aruntime\x18\f \x01(\tR\aruntime\x129\n" +
+	"\n" +
+	"started_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12D\n" +
+	"\rphase_history\x18\x0e \x03(\v2\x1f.orka.storage.v1.UsageTaskPhaseR\fphaseHistory\x12F\n" +
+	"\x11phase_observed_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x0fphaseObservedAt\x12#\n" +
+	"\rphase_attempt\x18\x10 \x01(\x05R\fphaseAttempt\x12G\n" +
+	"\rgateway_owner\x18\x11 \x01(\v2\".orka.storage.v1.UsageGatewayOwnerR\fgatewayOwner\x12=\n" +
+	"\trequester\x18\x12 \x01(\v2\x1f.orka.storage.v1.UsageRequesterR\trequester\x12\x19\n" +
+	"\bahp_turn\x18\x13 \x01(\bR\aahpTurn\"B\n" +
+	"\x0eUsageRequester\x12\x16\n" +
+	"\x06issuer\x18\x01 \x01(\tR\x06issuer\x12\x18\n" +
+	"\asubject\x18\x02 \x01(\tR\asubject\"|\n" +
+	"\x11UsageGatewayOwner\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x10\n" +
+	"\x03uid\x18\x04 \x01(\tR\x03uid\"\xba\x01\n" +
+	"\x0eUsageTaskPhase\x12\x14\n" +
+	"\x05phase\x18\x01 \x01(\tR\x05phase\x12;\n" +
+	"\vobserved_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"observedAt\x12;\n" +
+	"\vrecorded_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"recordedAt\x12\x18\n" +
+	"\aattempt\x18\x04 \x01(\x05R\aattempt\"\xec\x05\n" +
 	"\x10UsageObservation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12#\n" +
@@ -242,7 +2142,131 @@ const file_orka_storage_v1_usage_proto_rawDesc = "" +
 	"\r_input_tokensB\x10\n" +
 	"\x0e_output_tokensB\x16\n" +
 	"\x14_cached_input_tokensB\x1b\n" +
-	"\x19_cache_write_input_tokensBEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
+	"\x19_cache_write_input_tokens\"\x93\x02\n" +
+	"\vUsagePRLink\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x17\n" +
+	"\awork_id\x18\x03 \x01(\tR\x06workId\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x04 \x01(\tR\n" +
+	"repository\x12\x16\n" +
+	"\x06number\x18\x05 \x01(\x03R\x06number\x12\x16\n" +
+	"\x06origin\x18\x06 \x01(\tR\x06origin\x12\x1f\n" +
+	"\vevidence_id\x18\a \x01(\tR\n" +
+	"evidenceId\x127\n" +
+	"\tlinked_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\blinkedAt\"\xaf\x04\n" +
+	"\x10UsagePullRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x03 \x01(\tR\n" +
+	"repository\x12\x16\n" +
+	"\x06number\x18\x04 \x01(\x03R\x06number\x12)\n" +
+	"\tgithub_id\x18\x05 \x01(\tB\f\xba\xf5\x18\bGitHubIDR\bgithubId\x12\x10\n" +
+	"\x03url\x18\x06 \x01(\tR\x03url\x12\x19\n" +
+	"\bhead_sha\x18\a \x01(\tR\aheadSha\x12\x14\n" +
+	"\x05state\x18\b \x01(\tR\x05state\x12\x14\n" +
+	"\x05ready\x18\t \x01(\bR\x05ready\x12)\n" +
+	"\x10readiness_reason\x18\n" +
+	" \x01(\tR\x0freadinessReason\x12<\n" +
+	"\n" +
+	"created_at\x18\v \x01(\v2\x1d.orka.storage.v1.NullableTimeR\tcreatedAt\x12:\n" +
+	"\tmerged_at\x18\f \x01(\v2\x1d.orka.storage.v1.NullableTimeR\bmergedAt\x12:\n" +
+	"\tclosed_at\x18\r \x01(\v2\x1d.orka.storage.v1.NullableTimeR\bclosedAt\x12;\n" +
+	"\vobserved_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"observedAt\"\xf1\x03\n" +
+	"\vUsageFilter\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x01 \x03(\tR\n" +
+	"namespaces\x12i\n" +
+	"\x0enamespace_uids\x18\x02 \x03(\v2/.orka.storage.v1.UsageFilter.NamespaceUidsEntryB\x11\xba\xf5\x18\rNamespaceUIDsR\rnamespaceUids\x12\x17\n" +
+	"\awork_id\x18\x03 \x01(\tR\x06workId\x12\x1f\n" +
+	"\vmax_records\x18\x04 \x01(\x03R\n" +
+	"maxRecords\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x05 \x01(\tR\n" +
+	"repository\x12\x12\n" +
+	"\x04kind\x18\x06 \x01(\tR\x04kind\x12\x14\n" +
+	"\x05model\x18\a \x01(\tR\x05model\x12.\n" +
+	"\x04from\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x120\n" +
+	"\x05until\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12/\n" +
+	"\x05as_of\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\x1a@\n" +
+	"\x12NamespaceUidsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xea\x05\n" +
+	"\tUsageData\x12=\n" +
+	"\x05works\x18\x01 \x03(\v2!.orka.storage.v1.UsageWorkRequestB\x04\xe0\xf5\x18\x01R\x05works\x126\n" +
+	"\x05tasks\x18\x02 \x03(\v2\x1a.orka.storage.v1.UsageTaskB\x04\xe0\xf5\x18\x01R\x05tasks\x12K\n" +
+	"\fobservations\x18\x03 \x03(\v2!.orka.storage.v1.UsageObservationB\x04\xe0\xf5\x18\x01R\fobservations\x128\n" +
+	"\x05links\x18\x04 \x03(\v2\x1c.orka.storage.v1.UsagePRLinkB\x04\xe0\xf5\x18\x01R\x05links\x12L\n" +
+	"\rpull_requests\x18\x05 \x03(\v2!.orka.storage.v1.UsagePullRequestB\x04\xe0\xf5\x18\x01R\fpullRequests\x12D\n" +
+	"\x0eretained_since\x18\x06 \x01(\v2\x1d.orka.storage.v1.NullableTimeR\rretainedSince\x12N\n" +
+	"\fhidden_tasks\x18\a \x03(\v2+.orka.storage.v1.UsageData.HiddenTasksEntryR\vhiddenTasks\x12p\n" +
+	"\x18hidden_session_baselines\x18\b \x03(\v26.orka.storage.v1.UsageData.HiddenSessionBaselinesEntryR\x16hiddenSessionBaselines\x1a>\n" +
+	"\x10HiddenTasksEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\x1aI\n" +
+	"\x1bHiddenSessionBaselinesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"Q\n" +
+	"\x18RegisterUsageWorkRequest\x125\n" +
+	"\x04work\x18\x01 \x01(\v2!.orka.storage.v1.UsageWorkRequestR\x04work\"\x1b\n" +
+	"\x19RegisterUsageWorkResponse\"J\n" +
+	"\x18RegisterUsageTaskRequest\x12.\n" +
+	"\x04task\x18\x01 \x01(\v2\x1a.orka.storage.v1.UsageTaskR\x04task\"\x1b\n" +
+	"\x19RegisterUsageTaskResponse\"Y\n" +
+	"\x12RecordUsageRequest\x12C\n" +
+	"\vobservation\x18\x01 \x01(\v2!.orka.storage.v1.UsageObservationR\vobservation\"\x15\n" +
+	"\x13RecordUsageResponse\"O\n" +
+	"\x1bLinkUsagePullRequestRequest\x120\n" +
+	"\x04link\x18\x01 \x01(\v2\x1c.orka.storage.v1.UsagePRLinkR\x04link\"\x1e\n" +
+	"\x1cLinkUsagePullRequestResponse\"e\n" +
+	"\x1dRecordUsagePullRequestRequest\x12D\n" +
+	"\fpull_request\x18\x01 \x01(\v2!.orka.storage.v1.UsagePullRequestR\vpullRequest\" \n" +
+	"\x1eRecordUsagePullRequestResponse\"H\n" +
+	"\x10LoadUsageRequest\x124\n" +
+	"\x06filter\x18\x01 \x01(\v2\x1c.orka.storage.v1.UsageFilterR\x06filter\"C\n" +
+	"\x11LoadUsageResponse\x12.\n" +
+	"\x04data\x18\x01 \x01(\v2\x1a.orka.storage.v1.UsageDataR\x04data\"\xab\x01\n" +
+	" ListUsagePullRequestLinksRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x1f\n" +
+	"\vmonitor_uid\x18\x02 \x01(\tR\n" +
+	"monitorUid\x122\n" +
+	"\x06before\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06before\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x03R\x05limit\"W\n" +
+	"!ListUsagePullRequestLinksResponse\x122\n" +
+	"\x05links\x18\x01 \x03(\v2\x1c.orka.storage.v1.UsagePRLinkR\x05links\"\xd1\x01\n" +
+	"\x1fListUsageTasksInSessionsRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
+	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x1a\n" +
+	"\bsessions\x18\x03 \x03(\tR\bsessions\x129\n" +
+	"\n" +
+	"started_by\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedBy\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\x03R\x05limit\"Z\n" +
+	" ListUsageTasksInSessionsResponse\x126\n" +
+	"\x05tasks\x18\x01 \x03(\v2\x1a.orka.storage.v1.UsageTaskB\x04\xe0\xf5\x18\x01R\x05tasks\"G\n" +
+	"\x11PruneUsageRequest\x122\n" +
+	"\x06before\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06before\"\x14\n" +
+	"\x12PruneUsageResponse\"]\n" +
+	"\"ListTaskCounterObservationsRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x19\n" +
+	"\btask_uid\x18\x02 \x01(\tR\ataskUid\"r\n" +
+	"#ListTaskCounterObservationsResponse\x12K\n" +
+	"\fobservations\x18\x01 \x03(\v2!.orka.storage.v1.UsageObservationB\x04\xe0\xf5\x18\x01R\fobservations2\xff\t\n" +
+	"\x05Usage\x12t\n" +
+	"\x11RegisterUsageWork\x12).orka.storage.v1.RegisterUsageWorkRequest\x1a*.orka.storage.v1.RegisterUsageWorkResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12t\n" +
+	"\x11RegisterUsageTask\x12).orka.storage.v1.RegisterUsageTaskRequest\x1a*.orka.storage.v1.RegisterUsageTaskResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12b\n" +
+	"\vRecordUsage\x12#.orka.storage.v1.RecordUsageRequest\x1a$.orka.storage.v1.RecordUsageResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12}\n" +
+	"\x14LinkUsagePullRequest\x12,.orka.storage.v1.LinkUsagePullRequestRequest\x1a-.orka.storage.v1.LinkUsagePullRequestResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12\x83\x01\n" +
+	"\x16RecordUsagePullRequest\x12..orka.storage.v1.RecordUsagePullRequestRequest\x1a/.orka.storage.v1.RecordUsagePullRequestResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12^\n" +
+	"\tLoadUsage\x12!.orka.storage.v1.LoadUsageRequest\x1a\".orka.storage.v1.LoadUsageResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\t0\x01\x12\x8c\x01\n" +
+	"\x19ListUsagePullRequestLinks\x121.orka.storage.v1.ListUsagePullRequestLinksRequest\x1a2.orka.storage.v1.ListUsagePullRequestLinksResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\t\x12\x8b\x01\n" +
+	"\x18ListUsageTasksInSessions\x120.orka.storage.v1.ListUsageTasksInSessionsRequest\x1a1.orka.storage.v1.ListUsageTasksInSessionsResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\t0\x01\x12_\n" +
+	"\n" +
+	"PruneUsage\x12\".orka.storage.v1.PruneUsageRequest\x1a#.orka.storage.v1.PruneUsageResponse\"\b\x98\xf4\x18\x02\xa0\xf4\x18\t\x12\x94\x01\n" +
+	"\x1bListTaskCounterObservations\x123.orka.storage.v1.ListTaskCounterObservationsRequest\x1a4.orka.storage.v1.ListTaskCounterObservationsResponse\"\b\x98\xf4\x18\x01\xa0\xf4\x18\t0\x01\x1a,\xca\xf3\x18\n" +
+	"UsageStore\xca\xf3\x18\x1aTaskUsageObservationReaderBEZCgithub.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepbb\x06proto3"
 
 var (
 	file_orka_storage_v1_usage_proto_rawDescOnce sync.Once
@@ -256,18 +2280,109 @@ func file_orka_storage_v1_usage_proto_rawDescGZIP() []byte {
 	return file_orka_storage_v1_usage_proto_rawDescData
 }
 
-var file_orka_storage_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_orka_storage_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_orka_storage_v1_usage_proto_goTypes = []any{
-	(*UsageObservation)(nil),      // 0: orka.storage.v1.UsageObservation
-	(*timestamppb.Timestamp)(nil), // 1: google.protobuf.Timestamp
+	(*UsageWorkRequest)(nil),                    // 0: orka.storage.v1.UsageWorkRequest
+	(*UsageTask)(nil),                           // 1: orka.storage.v1.UsageTask
+	(*UsageRequester)(nil),                      // 2: orka.storage.v1.UsageRequester
+	(*UsageGatewayOwner)(nil),                   // 3: orka.storage.v1.UsageGatewayOwner
+	(*UsageTaskPhase)(nil),                      // 4: orka.storage.v1.UsageTaskPhase
+	(*UsageObservation)(nil),                    // 5: orka.storage.v1.UsageObservation
+	(*UsagePRLink)(nil),                         // 6: orka.storage.v1.UsagePRLink
+	(*UsagePullRequest)(nil),                    // 7: orka.storage.v1.UsagePullRequest
+	(*UsageFilter)(nil),                         // 8: orka.storage.v1.UsageFilter
+	(*UsageData)(nil),                           // 9: orka.storage.v1.UsageData
+	(*RegisterUsageWorkRequest)(nil),            // 10: orka.storage.v1.RegisterUsageWorkRequest
+	(*RegisterUsageWorkResponse)(nil),           // 11: orka.storage.v1.RegisterUsageWorkResponse
+	(*RegisterUsageTaskRequest)(nil),            // 12: orka.storage.v1.RegisterUsageTaskRequest
+	(*RegisterUsageTaskResponse)(nil),           // 13: orka.storage.v1.RegisterUsageTaskResponse
+	(*RecordUsageRequest)(nil),                  // 14: orka.storage.v1.RecordUsageRequest
+	(*RecordUsageResponse)(nil),                 // 15: orka.storage.v1.RecordUsageResponse
+	(*LinkUsagePullRequestRequest)(nil),         // 16: orka.storage.v1.LinkUsagePullRequestRequest
+	(*LinkUsagePullRequestResponse)(nil),        // 17: orka.storage.v1.LinkUsagePullRequestResponse
+	(*RecordUsagePullRequestRequest)(nil),       // 18: orka.storage.v1.RecordUsagePullRequestRequest
+	(*RecordUsagePullRequestResponse)(nil),      // 19: orka.storage.v1.RecordUsagePullRequestResponse
+	(*LoadUsageRequest)(nil),                    // 20: orka.storage.v1.LoadUsageRequest
+	(*LoadUsageResponse)(nil),                   // 21: orka.storage.v1.LoadUsageResponse
+	(*ListUsagePullRequestLinksRequest)(nil),    // 22: orka.storage.v1.ListUsagePullRequestLinksRequest
+	(*ListUsagePullRequestLinksResponse)(nil),   // 23: orka.storage.v1.ListUsagePullRequestLinksResponse
+	(*ListUsageTasksInSessionsRequest)(nil),     // 24: orka.storage.v1.ListUsageTasksInSessionsRequest
+	(*ListUsageTasksInSessionsResponse)(nil),    // 25: orka.storage.v1.ListUsageTasksInSessionsResponse
+	(*PruneUsageRequest)(nil),                   // 26: orka.storage.v1.PruneUsageRequest
+	(*PruneUsageResponse)(nil),                  // 27: orka.storage.v1.PruneUsageResponse
+	(*ListTaskCounterObservationsRequest)(nil),  // 28: orka.storage.v1.ListTaskCounterObservationsRequest
+	(*ListTaskCounterObservationsResponse)(nil), // 29: orka.storage.v1.ListTaskCounterObservationsResponse
+	nil,                           // 30: orka.storage.v1.UsageFilter.NamespaceUidsEntry
+	nil,                           // 31: orka.storage.v1.UsageData.HiddenTasksEntry
+	nil,                           // 32: orka.storage.v1.UsageData.HiddenSessionBaselinesEntry
+	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
+	(*NullableTime)(nil),          // 34: orka.storage.v1.NullableTime
 }
 var file_orka_storage_v1_usage_proto_depIdxs = []int32{
-	1, // 0: orka.storage.v1.UsageObservation.observed_at:type_name -> google.protobuf.Timestamp
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	33, // 0: orka.storage.v1.UsageWorkRequest.started_at:type_name -> google.protobuf.Timestamp
+	33, // 1: orka.storage.v1.UsageTask.started_at:type_name -> google.protobuf.Timestamp
+	4,  // 2: orka.storage.v1.UsageTask.phase_history:type_name -> orka.storage.v1.UsageTaskPhase
+	33, // 3: orka.storage.v1.UsageTask.phase_observed_at:type_name -> google.protobuf.Timestamp
+	3,  // 4: orka.storage.v1.UsageTask.gateway_owner:type_name -> orka.storage.v1.UsageGatewayOwner
+	2,  // 5: orka.storage.v1.UsageTask.requester:type_name -> orka.storage.v1.UsageRequester
+	33, // 6: orka.storage.v1.UsageTaskPhase.observed_at:type_name -> google.protobuf.Timestamp
+	33, // 7: orka.storage.v1.UsageTaskPhase.recorded_at:type_name -> google.protobuf.Timestamp
+	33, // 8: orka.storage.v1.UsageObservation.observed_at:type_name -> google.protobuf.Timestamp
+	33, // 9: orka.storage.v1.UsagePRLink.linked_at:type_name -> google.protobuf.Timestamp
+	34, // 10: orka.storage.v1.UsagePullRequest.created_at:type_name -> orka.storage.v1.NullableTime
+	34, // 11: orka.storage.v1.UsagePullRequest.merged_at:type_name -> orka.storage.v1.NullableTime
+	34, // 12: orka.storage.v1.UsagePullRequest.closed_at:type_name -> orka.storage.v1.NullableTime
+	33, // 13: orka.storage.v1.UsagePullRequest.observed_at:type_name -> google.protobuf.Timestamp
+	30, // 14: orka.storage.v1.UsageFilter.namespace_uids:type_name -> orka.storage.v1.UsageFilter.NamespaceUidsEntry
+	33, // 15: orka.storage.v1.UsageFilter.from:type_name -> google.protobuf.Timestamp
+	33, // 16: orka.storage.v1.UsageFilter.until:type_name -> google.protobuf.Timestamp
+	33, // 17: orka.storage.v1.UsageFilter.as_of:type_name -> google.protobuf.Timestamp
+	0,  // 18: orka.storage.v1.UsageData.works:type_name -> orka.storage.v1.UsageWorkRequest
+	1,  // 19: orka.storage.v1.UsageData.tasks:type_name -> orka.storage.v1.UsageTask
+	5,  // 20: orka.storage.v1.UsageData.observations:type_name -> orka.storage.v1.UsageObservation
+	6,  // 21: orka.storage.v1.UsageData.links:type_name -> orka.storage.v1.UsagePRLink
+	7,  // 22: orka.storage.v1.UsageData.pull_requests:type_name -> orka.storage.v1.UsagePullRequest
+	34, // 23: orka.storage.v1.UsageData.retained_since:type_name -> orka.storage.v1.NullableTime
+	31, // 24: orka.storage.v1.UsageData.hidden_tasks:type_name -> orka.storage.v1.UsageData.HiddenTasksEntry
+	32, // 25: orka.storage.v1.UsageData.hidden_session_baselines:type_name -> orka.storage.v1.UsageData.HiddenSessionBaselinesEntry
+	0,  // 26: orka.storage.v1.RegisterUsageWorkRequest.work:type_name -> orka.storage.v1.UsageWorkRequest
+	1,  // 27: orka.storage.v1.RegisterUsageTaskRequest.task:type_name -> orka.storage.v1.UsageTask
+	5,  // 28: orka.storage.v1.RecordUsageRequest.observation:type_name -> orka.storage.v1.UsageObservation
+	6,  // 29: orka.storage.v1.LinkUsagePullRequestRequest.link:type_name -> orka.storage.v1.UsagePRLink
+	7,  // 30: orka.storage.v1.RecordUsagePullRequestRequest.pull_request:type_name -> orka.storage.v1.UsagePullRequest
+	8,  // 31: orka.storage.v1.LoadUsageRequest.filter:type_name -> orka.storage.v1.UsageFilter
+	9,  // 32: orka.storage.v1.LoadUsageResponse.data:type_name -> orka.storage.v1.UsageData
+	33, // 33: orka.storage.v1.ListUsagePullRequestLinksRequest.before:type_name -> google.protobuf.Timestamp
+	6,  // 34: orka.storage.v1.ListUsagePullRequestLinksResponse.links:type_name -> orka.storage.v1.UsagePRLink
+	33, // 35: orka.storage.v1.ListUsageTasksInSessionsRequest.started_by:type_name -> google.protobuf.Timestamp
+	1,  // 36: orka.storage.v1.ListUsageTasksInSessionsResponse.tasks:type_name -> orka.storage.v1.UsageTask
+	33, // 37: orka.storage.v1.PruneUsageRequest.before:type_name -> google.protobuf.Timestamp
+	5,  // 38: orka.storage.v1.ListTaskCounterObservationsResponse.observations:type_name -> orka.storage.v1.UsageObservation
+	10, // 39: orka.storage.v1.Usage.RegisterUsageWork:input_type -> orka.storage.v1.RegisterUsageWorkRequest
+	12, // 40: orka.storage.v1.Usage.RegisterUsageTask:input_type -> orka.storage.v1.RegisterUsageTaskRequest
+	14, // 41: orka.storage.v1.Usage.RecordUsage:input_type -> orka.storage.v1.RecordUsageRequest
+	16, // 42: orka.storage.v1.Usage.LinkUsagePullRequest:input_type -> orka.storage.v1.LinkUsagePullRequestRequest
+	18, // 43: orka.storage.v1.Usage.RecordUsagePullRequest:input_type -> orka.storage.v1.RecordUsagePullRequestRequest
+	20, // 44: orka.storage.v1.Usage.LoadUsage:input_type -> orka.storage.v1.LoadUsageRequest
+	22, // 45: orka.storage.v1.Usage.ListUsagePullRequestLinks:input_type -> orka.storage.v1.ListUsagePullRequestLinksRequest
+	24, // 46: orka.storage.v1.Usage.ListUsageTasksInSessions:input_type -> orka.storage.v1.ListUsageTasksInSessionsRequest
+	26, // 47: orka.storage.v1.Usage.PruneUsage:input_type -> orka.storage.v1.PruneUsageRequest
+	28, // 48: orka.storage.v1.Usage.ListTaskCounterObservations:input_type -> orka.storage.v1.ListTaskCounterObservationsRequest
+	11, // 49: orka.storage.v1.Usage.RegisterUsageWork:output_type -> orka.storage.v1.RegisterUsageWorkResponse
+	13, // 50: orka.storage.v1.Usage.RegisterUsageTask:output_type -> orka.storage.v1.RegisterUsageTaskResponse
+	15, // 51: orka.storage.v1.Usage.RecordUsage:output_type -> orka.storage.v1.RecordUsageResponse
+	17, // 52: orka.storage.v1.Usage.LinkUsagePullRequest:output_type -> orka.storage.v1.LinkUsagePullRequestResponse
+	19, // 53: orka.storage.v1.Usage.RecordUsagePullRequest:output_type -> orka.storage.v1.RecordUsagePullRequestResponse
+	21, // 54: orka.storage.v1.Usage.LoadUsage:output_type -> orka.storage.v1.LoadUsageResponse
+	23, // 55: orka.storage.v1.Usage.ListUsagePullRequestLinks:output_type -> orka.storage.v1.ListUsagePullRequestLinksResponse
+	25, // 56: orka.storage.v1.Usage.ListUsageTasksInSessions:output_type -> orka.storage.v1.ListUsageTasksInSessionsResponse
+	27, // 57: orka.storage.v1.Usage.PruneUsage:output_type -> orka.storage.v1.PruneUsageResponse
+	29, // 58: orka.storage.v1.Usage.ListTaskCounterObservations:output_type -> orka.storage.v1.ListTaskCounterObservationsResponse
+	49, // [49:59] is the sub-list for method output_type
+	39, // [39:49] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_orka_storage_v1_usage_proto_init() }
@@ -275,16 +2390,18 @@ func file_orka_storage_v1_usage_proto_init() {
 	if File_orka_storage_v1_usage_proto != nil {
 		return
 	}
-	file_orka_storage_v1_usage_proto_msgTypes[0].OneofWrappers = []any{}
+	file_orka_storage_v1_common_proto_init()
+	file_orka_storage_v1_options_proto_init()
+	file_orka_storage_v1_usage_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orka_storage_v1_usage_proto_rawDesc), len(file_orka_storage_v1_usage_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   33,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_orka_storage_v1_usage_proto_goTypes,
 		DependencyIndexes: file_orka_storage_v1_usage_proto_depIdxs,

@@ -29,9 +29,11 @@ import (
 	uberzap "go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
@@ -91,6 +93,7 @@ import (
 	storekube "github.com/orka-agents/orka/internal/store/kube"
 
 	"github.com/orka-agents/orka/internal/storageclient"
+	"github.com/orka-agents/orka/internal/storageclient/remote"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/taskwebhook"
 	"github.com/orka-agents/orka/internal/tokenexchange"
@@ -100,6 +103,7 @@ import (
 	"github.com/orka-agents/orka/internal/worker"
 	"github.com/orka-agents/orka/internal/workerenv"
 	"github.com/orka-agents/orka/internal/workspace"
+	"github.com/orka-agents/orka/internal/workspacecredential"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	// +kubebuilder:scaffold:imports
 )
@@ -352,6 +356,7 @@ func main() {
 	var controllerURL string
 	var enforceNamespaceIsolation bool
 	var maxTasksPerNamespace int
+	var repositoryMonitorCommentAssetBaseURL string
 	var controllerModeValue string
 	var claimNamespaceModeEnabled bool
 	var executionModeControllerUsernames string
@@ -368,6 +373,7 @@ func main() {
 	var acpProviderProxyBaseURL string
 	var acpProviderProxyEntraIdentity string
 	var acpRuntimePoolMaxRunningPrompts, acpRuntimePoolMaxResidentSessions, acpDispatchMaxConcurrentTasks int
+	var acpRuntimePoolClusterDNS bool
 	var acpProviderProxyPodLabels string
 	var acpProviderProxyTokenFile string
 	var acpE2EPromptWriteAmbiguityMarker string
@@ -429,6 +435,8 @@ func main() {
 	var contextTokenChildTokenTTL string
 	var contextTokenToolTokenTTL string
 	var outboundAccessTrustedGatewayServices string
+	var aiWorkerCodeExecAllowedRuntimeClasses string
+	var aiWorkerCodeExecAllowedAppArmorProfiles string
 	var outboundAccessTrustedTokenEndpointServices string
 	var enableTracing bool
 	var runtimeTelemetryCollectorEgress bool
@@ -629,8 +637,8 @@ func main() {
 		"External URL of the MCP endpoint, such as https://orka.example.com/mcp. With --mcp-server-enabled and OIDC, "+
 			"serves OAuth protected-resource metadata naming --oidc-issuer, so MCP clients can sign in there. Requires https, or http only for localhost.")
 	flag.StringVar(&connectorsAllowPrivateEndpointsAck, "connectors-allow-private-endpoints", os.Getenv("ORKA_CONNECTORS_ALLOW_PRIVATE_ENDPOINTS"),
-		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and tool endpoints, "+
-			"and let linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
+		"FIXTURE USE ONLY: accept private, loopback, and cluster-local connector provider and Tool endpoints, including plain HTTP Tools, "+
+			"and let Tool calls, linked-account and Agent identity requests reach them. A person's or an Agent's token would be sent to such an address, so the flag takes only the literal "+
 			ConnectorPrivateEndpointsAcknowledgement+" and only with a plain-http localhost --connector-callback-base-url; never enable this in production.")
 	flag.StringVar(&connectorCallbackBaseURL, "connector-callback-base-url", os.Getenv("ORKA_CONNECTOR_CALLBACK_BASE_URL"),
 		"Absolute origin the OAuth provider redirects back to for connector consent, for example https://orka.example.com. "+
@@ -703,6 +711,10 @@ func main() {
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
 		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
+	flag.StringVar(&repositoryMonitorCommentAssetBaseURL, "repository-monitor-comment-asset-base-url",
+		envLookupDefault("ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL", controller.RepositoryMonitorDefaultCommentAssetBaseURL),
+		"Public https base URL of the badge and status-panel images in repository monitor comments. "+
+			"An empty or invalid value renders text labels instead of images.")
 	flag.DurationVar(&acpIdlePoolTTL, "acp-idle-pool-ttl", envDurationDefault("ORKA_ACP_IDLE_POOL_TTL", controller.DefaultACPIdlePoolTTL),
 		"Scale an idle ACP RuntimePool to zero after this duration.")
 	flag.DurationVar(&acpPermissionTimeout, "acp-permission-timeout", envDurationDefault("ORKA_ACP_PERMISSION_TIMEOUT", 0),
@@ -724,6 +736,12 @@ func main() {
 		"Cluster-local base URL of the authenticated provider proxy boundary.")
 	flag.IntVar(&acpRuntimePoolMaxRunningPrompts, "acp-runtime-pool-max-running-prompts", int(corev1alpha1.DefaultRuntimePoolMaxRunningPrompts),
 		"Concurrent prompts each new built-in runtime RuntimePool runs (1-1000, at most --acp-runtime-pool-max-resident-sessions).")
+	flag.BoolVar(&acpRuntimePoolClusterDNS, "acp-runtime-pool-cluster-dns", false,
+		"Give ACP runtime Pods the cluster DNS resolver and allow their DNS egress to kube-dns. Off by default: runtime Pods "+
+			"have no resolver and reach the controller API and provider proxy through host aliases. Turning this on re-opens "+
+			"recursive DNS from runtime Pods, so any process in them can send data to an outside nameserver through lookups. "+
+			"Enable it only when --controller-url uses a short Service name or an operator-added egress route is reached by "+
+			"host name. Changing it rolls every RuntimePool through drain and replacement.")
 	flag.IntVar(&acpRuntimePoolMaxResidentSessions, "acp-runtime-pool-max-resident-sessions", int(corev1alpha1.DefaultRuntimePoolMaxResidentSessions),
 		"Resident RuntimeSessions each new built-in runtime RuntimePool keeps (1-1000).")
 	flag.IntVar(&acpDispatchMaxConcurrentTasks, "acp-dispatch-max-concurrent-tasks", controller.DefaultACPDispatchWorkers,
@@ -937,6 +955,10 @@ func main() {
 	flag.StringVar(&contextTokenToolTokenTTL, "context-token-tool-token-ttl",
 		os.Getenv("ORKA_CONTEXT_TOKEN_TOOL_TOKEN_TTL"),
 		"Requested TTL for outbound tool TxTokens. Defaults to 2m when TTS is enabled.")
+	flag.StringVar(&aiWorkerCodeExecAllowedAppArmorProfiles, "ai-worker-code-exec-allowed-apparmor-profiles", "",
+		"Comma-separated localhost AppArmor profile names an Agent Secret may select for AI worker code_exec Jobs through ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE.")
+	flag.StringVar(&aiWorkerCodeExecAllowedRuntimeClasses, "ai-worker-code-exec-allowed-runtime-classes", "",
+		"Comma-separated RuntimeClass names an Agent Secret may select for AI worker code_exec Jobs through ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME.")
 	flag.StringVar(&outboundAccessTrustedGatewayServices, "outbound-access-trusted-gateway-services",
 		os.Getenv("ORKA_OUTBOUND_ACCESS_TRUSTED_GATEWAY_SERVICES"),
 		"Comma-separated exact namespace/name:port Service references allowed for cross-namespace outbound gateways.")
@@ -1379,6 +1401,23 @@ func main() {
 	if agentHostsEnabled {
 		mgrOptions.Cache = agentHostCacheOptions(mgrOptions.Cache, agentHostNamespace)
 	}
+	if !acpRuntimePoolClusterDNS {
+		for name, raw := range map[string]string{"--controller-url": controllerURL, "--acp-provider-proxy-base-url": acpProviderProxyBaseURL} {
+			if err := controller.ValidateRuntimePoolEndpointURL(raw); err != nil {
+				setupLog.Error(err, "invalid runtime endpoint URL", "flag", name)
+				os.Exit(1)
+			}
+		}
+	}
+	if !acpRuntimePoolClusterDNS && len(mgrOptions.Cache.DefaultNamespaces) > 0 {
+		namespaces := runtimeEndpointServiceNamespaces(controllerURL, acpProviderProxyBaseURL, controllerCacheNamespace)
+		if clientset, err := kubernetes.NewForConfig(restConfig); err != nil {
+			setupLog.Error(err, "runtime endpoint Services will not be watched; Service changes reach RuntimePools on their next reconcile")
+		} else {
+			namespaces = watchableServiceNamespaces(processCtx, clientset.AuthorizationV1().SelfSubjectAccessReviews(), namespaces)
+			mgrOptions.Cache = runtimeEndpointServiceCacheOptions(mgrOptions.Cache, namespaces)
+		}
+	}
 
 	startupRetries := newStartupRetry(setupLog, time.Now())
 	mgr, err := retryStartupStep(processCtx, startupRetries, "Kubernetes API server", isTransientConnectError,
@@ -1595,34 +1634,79 @@ func main() {
 		"state", storageConfig.Bindings[storagev1.StateContract].Backend,
 		"artifacts", storageConfig.Bindings[storagev1.ArtifactsContract].Backend)
 	resolveCtx, cancelResolve := context.WithTimeout(context.Background(), storageConfigResolveTimeout)
-	_, err = storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
+	resolvedStorage, err := storageConfig.Resolve(resolveCtx, mgr.GetAPIReader(), currentPodNamespace())
 	cancelResolve()
 	if err != nil {
 		storageLog.Error(err, "unable to resolve the storage configuration")
 		os.Exit(1)
 	}
-	storePath, err := storageConfig.RequireEmbeddedSQLite()
+	storagePlan, err := storageConfig.Plan()
 	if err != nil {
 		storageLog.Error(err, "unsupported storage configuration")
 		os.Exit(1)
 	}
 	storageLog.Info("storage configuration loaded")
 
-	sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
-	if err != nil {
-		setupLog.Error(err, "invalid --store-sqlite-synchronous")
-		os.Exit(1)
-	}
-	sqliteStore, appStorage, snapshotKey, err := openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
-		if agentExecutionSnapshotSecretOpts.enabled() {
-			return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
-				currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+	var appStorage *storageclient.Client
+	var snapshotKey []byte
+	if storagePlan.Adapter == nil {
+		storePath := storagePlan.SQLitePath
+		sqliteSynchronous, err := sqlite.ParseSynchronous(storageFlags.SQLiteSynchronous)
+		if err != nil {
+			setupLog.Error(err, "invalid --store-sqlite-synchronous")
+			os.Exit(1)
 		}
-		return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
-	}, sqlite.WithSynchronous(sqliteSynchronous))
-	if err != nil {
-		setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
-		os.Exit(1)
+		var sqliteStore *sqlite.Store
+		sqliteStore, appStorage, snapshotKey, err = openControllerSQLiteStore(storePath, func(info sqlite.DatasetInfo) ([]byte, error) {
+			if agentExecutionSnapshotSecretOpts.enabled() {
+				return ensureAgentExecutionSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+					currentPodNamespace(), agentExecutionSnapshotSecretOpts, info.CanBootstrapSnapshotKey)
+			}
+			return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+		}, sqlite.WithSynchronous(sqliteSynchronous))
+		if err != nil {
+			setupLog.Error(err, "unable to initialize the exclusive SQLite dataset and snapshot key", "path", storePath)
+			os.Exit(1)
+		}
+		if err := mgr.Add(sqliteStore); err != nil {
+			setupLog.Error(err, "unable to add SQLite store as runnable")
+			os.Exit(1)
+		}
+	} else {
+		adapter := storagePlan.Adapter
+		storageLog = storageLog.WithValues("adapter", adapter.Name)
+		if storageConfig.AllowPartialWire {
+			storageLog.Info("WARNING: --storage-allow-partial-wire is set; contract families the storage wire does not " +
+				"carry yet fail as incompatible. This is experimental and must never be enabled in production")
+		}
+		adapterOptions, err := remote.NewOptions(storageConfig, adapter, resolvedStorage.Credentials[adapter.Name], currentPodNamespace())
+		if err != nil {
+			storageLog.Error(err, "invalid storage adapter configuration")
+			os.Exit(1)
+		}
+		connection, client, key, err := openControllerAdapterStore(context.Background(), adapterOptions,
+			partialWireFeatures(ahpAPIEnabled, githubSignInEnabled, connectorsEnabled, gatewayEnabled),
+			func(info storagev1.ProviderInfo) ([]byte, error) {
+				if agentExecutionSnapshotSecretOpts.enabled() {
+					return ensureDatasetSnapshotKey(context.Background(), mgr.GetAPIReader(), mgr.GetClient(),
+						currentPodNamespace(), agentExecutionSnapshotSecretOpts, canBootstrapRemoteSnapshotKey(info),
+						fmt.Sprintf("dataset of storage adapter %q", adapter.Name))
+				}
+				return loadAgentExecutionSnapshotKey(agentExecutionSnapshotKeyFile)
+			})
+		if err != nil {
+			storageLog.Error(err, "unable to connect to the storage adapter and activate the snapshot key")
+			os.Exit(1)
+		}
+		appStorage, snapshotKey = client, key
+		server := connection.Server()
+		storageLog.Info("storage adapter connected", "dataset", connection.Info().DatasetID,
+			"adapterName", server.AdapterName, "adapterVersion", server.AdapterVersion,
+			"protocolRevision", server.ProtocolRevision, "unservedFamilies", connection.UnservedFamilies())
+		if err := mgr.Add(connection); err != nil {
+			setupLog.Error(err, "unable to add the storage adapter connection as runnable")
+			os.Exit(1)
+		}
 	}
 	if err := appStorage.SetNativeSessionMaxBytes(nativeSessionMaxBytes); err != nil {
 		setupLog.Error(err, "unable to configure native session store limit")
@@ -1634,14 +1718,15 @@ func main() {
 		os.Exit(1)
 	}
 	outboundAccessResolver.AuditPseudonymKey = auditKey
+	workspaceCredentialFingerprintKey, keyErr := hkdf.Key(sha256.New, snapshotKey, nil, workspacecredential.FingerprintKeyInfo, 32)
+	if keyErr != nil {
+		setupLog.Error(keyErr, "unable to derive the workspace credential fingerprint key")
+		os.Exit(1)
+	}
 	if agentIdentitySource != nil {
 		outboundAccessResolver.DelegationLive = controller.DelegationLiveness{
 			Reader: mgr.GetAPIReader(), Sessions: appStorage,
 		}.Check
-	}
-	if err := mgr.Add(sqliteStore); err != nil {
-		setupLog.Error(err, "unable to add SQLite store as runnable")
-		os.Exit(1)
 	}
 	if err := mgr.Add(&storageclient.ClockMonitor{Client: appStorage}); err != nil {
 		setupLog.Error(err, "unable to add the storage clock monitor")
@@ -1663,9 +1748,9 @@ func main() {
 		os.Exit(1)
 	}
 	if connectorsAllowPrivateEndpoints {
-		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; connector and Agent identity Tool endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
+		setupLog.Info("WARNING: --connectors-allow-private-endpoints is set; HTTP Tool, connector and Agent identity endpoints may be private or cluster-local. This is for local fixtures only and must never be enabled in production")
 		connectors.SetAllowPrivateEndpoints(true)
-		worker.SetAllowPrivateConnectionEndpoints(true)
+		worker.SetAllowPrivateToolEndpoints(true)
 	}
 	connectorOAuthClient := connectors.NewOAuthClient(connectors.OAuthClientOptions{AllowPrivateEndpoints: connectorsAllowPrivateEndpoints})
 	if connectorsEnabled {
@@ -1973,6 +2058,9 @@ func main() {
 	jobBuilder.ControllerURL = controllerURL
 	jobBuilder.EnableTelemetry = enableTracing
 	jobBuilder.ClusterCapabilities = clusterCaps
+	jobBuilder.AIWorkerCodeExecEnv = controller.AIWorkerCodeExecEnvFromProcess(os.Getenv)
+	jobBuilder.AIWorkerCodeExecAllowedRuntimeClasses = splitCodeExecAllowlist(aiWorkerCodeExecAllowedRuntimeClasses)
+	jobBuilder.AIWorkerCodeExecAllowedAppArmorProfiles = splitCodeExecAllowlist(aiWorkerCodeExecAllowedAppArmorProfiles)
 	jobBuilder.EnforceTransactionCredentialAuth =
 		contextTokenAuthzConfig.Mode == api.ContextTokenAuthorizationModeEnforce
 	jobBuilder.TransactionCredentialReadScopes = append(
@@ -1981,6 +2069,7 @@ func main() {
 	)
 	jobBuilder.OutboundAccessTrustedGatewayServices = outboundAccessTrustedGatewayServices
 	jobBuilder.OutboundAccessTrustedTokenEndpointServices = outboundAccessTrustedTokenEndpointServices
+	jobBuilder.AllowPrivateToolEndpoints = connectorsAllowPrivateEndpoints
 	if jobBuilder.ControllerURL == "" {
 		ns := os.Getenv(workerenv.PodNamespace)
 		if ns == "" {
@@ -2022,6 +2111,7 @@ func main() {
 		runtimePoolReconciler.PermissionTimeout = acpPermissionTimeout
 	}
 	runtimePoolReconciler.AllowProviderTokenInSandbox = acpWorkspaceAllowProviderTokenInSandbox
+	runtimePoolReconciler.ClusterDNS = acpRuntimePoolClusterDNS
 	runtimePoolReconciler.ProviderProxy = controller.RuntimePoolProviderProxyConfig{
 		BaseURL:         acpProviderProxyBaseURL,
 		Namespace:       acpProviderProxyNamespace,
@@ -2110,6 +2200,7 @@ func main() {
 		ACPWorkspaceDispatchEnabled:   acpWorkspaceDispatchEnabled,
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
+		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
@@ -2145,7 +2236,8 @@ func main() {
 		os.Exit(1)
 	}
 	acpDispatcher := &controller.ACPDispatcher{
-		ACPProviderProxyEntraIdentity: strings.TrimSpace(acpProviderProxyEntraIdentity),
+		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 
 		Identity:        agentIdentityConfig,
 		SubstrateRouter: runtimePoolSubstrateRouter,
@@ -2461,9 +2553,12 @@ func main() {
 		ResultStore:               appStorage,
 		ArtifactStore:             appStorage,
 		DurableControlStore:       kubeControlStore,
+		SessionDeleter:            sessionManager,
+		SessionCleanupCompletions: appStorage,
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
+		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)
@@ -2616,6 +2711,7 @@ func main() {
 			RuntimeAvailability:    runtimeAvailability,
 			ProviderIdentities:     providerIdentityTokens,
 		},
+		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 	})
 	mcpBroker, err := controller.NewProductionACPMCPBroker(controller.ACPMCPBrokerDependencies{
 		TaskProvenanceProtected: taskProvenanceProtected,
@@ -2662,7 +2758,9 @@ func main() {
 					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, taskProvenanceProtected, dataGuard),
 				GatewayReplySender: gatewayReplySender,
 				DashboardEnabled:   dashboardEnabled,
-				MemoryReader:       appStorage, MemoryRecallRecorder: appStorage, MemoryProposalWriter: appStorage,
+				MemoryReader:       appStorage, MemoryRecallRecorder: appStorage,
+				MemoryProposalWriter: api.NewTaskMemoryProposalWriter(mgr.GetAPIReader(), appStorage,
+					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, dataGuard),
 				TranscriptSearcher: api.NewTaskTranscriptSearcher(mgr.GetAPIReader(), appStorage, appStorage,
 					crclient.ObjectKey{Namespace: task.Namespace, Name: task.Name}, task.UID, taskProvenanceProtected, dataGuard),
 			}, nil
@@ -2806,6 +2904,13 @@ func workspacePublisherClientFromEnv(
 		return nil, nil, 0, fmt.Errorf("Workspace/Publisher max workspace artifact bytes must be positive and less than %d", int64(math.MaxInt64))
 	}
 	return client, artifactSecret, maxArtifactBytes, nil
+}
+
+func envLookupDefault(name, fallback string) string {
+	if value, ok := os.LookupEnv(name); ok {
+		return value
+	}
+	return fallback
 }
 
 func envDurationDefault(name string, fallback time.Duration) time.Duration {
@@ -3045,6 +3150,70 @@ func agentHostCacheOptions(options cache.Options, hostNamespace string) cache.Op
 		namespaces[hostNamespace] = cache.Config{}
 		options.ByObject[key] = cache.ByObject{Namespaces: namespaces}
 	}
+	return options
+}
+
+func runtimeEndpointServiceNamespaces(controllerURL, providerProxyBaseURL, controllerNamespace string) []string {
+	var namespaces []string
+	if strings.TrimSpace(controllerURL) == "" {
+		if namespace := strings.TrimSpace(controllerNamespace); namespace != "" {
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	for _, key := range controller.RuntimePoolEndpointServices(controllerURL, providerProxyBaseURL) {
+		if !slices.Contains(namespaces, key.Namespace) {
+			namespaces = append(namespaces, key.Namespace)
+		}
+	}
+	return namespaces
+}
+
+type selfSubjectAccessReviewer interface {
+	Create(context.Context, *authorizationv1.SelfSubjectAccessReview, metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error)
+}
+
+func watchableServiceNamespaces(ctx context.Context, reviewer selfSubjectAccessReviewer, namespaces []string) []string {
+	watchable := make([]string, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		allowed := true
+		for _, verb := range []string{"list", "watch"} {
+			review, err := reviewer.Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+				ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: namespace, Verb: verb, Resource: "services"},
+			}}, metav1.CreateOptions{})
+			if err != nil || !review.Status.Allowed {
+				allowed = false
+				setupLog.Info("runtime endpoint Services in this namespace will not be watched; their changes reach RuntimePools on the next reconcile",
+					"namespace", namespace, "verb", verb, "error", err)
+				break
+			}
+		}
+		if allowed {
+			watchable = append(watchable, namespace)
+		}
+	}
+	return watchable
+}
+
+func runtimeEndpointServiceCacheOptions(options cache.Options, namespaces []string) cache.Options {
+	if len(namespaces) == 0 || len(options.DefaultNamespaces) == 0 {
+		return options
+	}
+	if options.ByObject == nil {
+		options.ByObject = make(map[crclient.Object]cache.ByObject)
+	}
+	var key crclient.Object = &corev1.Service{}
+	cached := maps.Clone(options.DefaultNamespaces)
+	for candidate, byObject := range options.ByObject {
+		if reflect.TypeOf(candidate) == reflect.TypeOf(key) {
+			key = candidate
+			cached = maps.Clone(byObject.Namespaces)
+			break
+		}
+	}
+	for _, namespace := range namespaces {
+		cached[namespace] = cache.Config{}
+	}
+	options.ByObject[key] = cache.ByObject{Namespaces: cached}
 	return options
 }
 
@@ -3311,4 +3480,14 @@ func agentHostMembership(signIn api.GitHubSignInConfig) controller.GitHubMembers
 	return func(ctx context.Context, token, login string) error {
 		return signIn.GitHub.RequireMember(ctx, token, login, signIn.Allowed)
 	}
+}
+
+func splitCodeExecAllowlist(value string) []string {
+	var names []string
+	for name := range strings.SplitSeq(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }

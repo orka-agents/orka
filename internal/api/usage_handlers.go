@@ -98,7 +98,7 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 		if errors.Is(err, store.ErrUsageSelectionTooLarge) {
 			return empty, fiber.NewError(fiber.StatusUnprocessableEntity, "usage selection exceeds 20000 retained records; narrow the date, team, repository, model, or asOf filters")
 		}
-		return empty, fiber.NewError(fiber.StatusInternalServerError, "failed to load usage report")
+		return empty, storageFailure(err, "failed to load usage report")
 	}
 	if err := h.filterUsageTaskAccess(c, &data, filter.AsOf); err != nil {
 		return empty, err
@@ -382,7 +382,7 @@ func (h *Handlers) addHiddenAHPSessionTasks(c fiber.Ctx, ui *UserInfo, data *sto
 			return tooLarge
 		}
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to load usage report")
+			return storageFailure(err, "failed to load usage report")
 		}
 		for _, row := range rows {
 			key := row.Namespace + "/" + row.TaskUID
