@@ -308,9 +308,10 @@ func (r *ACPWorkspaceRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		return ctrl.Result{}, r.expireWorkspace(ctx, workspace, "IdleExpired",
 			"class idleTimeout elapsed for the unattached workspace; applying the class Delete disposition", true)
-	default:
-		return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
+	case workspacev1alpha1.ExecutionWorkspaceDesiredDeleted,
+		workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined:
 	}
+	return releaseQuota(ctrl.Result{RequeueAfter: lifetimeRequeue})
 }
 
 func (r *ACPWorkspaceRetentionReconciler) reconcileQuarantinedWorkspaceRetention(

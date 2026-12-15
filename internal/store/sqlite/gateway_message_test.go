@@ -459,6 +459,9 @@ func TestGatewayMessageManualRetryRejectsAnyLaterStartedDelivery(t *testing.T) {
 				if err := s.ScheduleGatewayDeliveryRetry(ctx, event.Namespace, later.ID, "sender", "uncertain", now.Add(time.Minute)); err != nil {
 					t.Fatal(err)
 				}
+			case store.GatewayDeliveryPending, store.GatewayDeliveryFailed, store.GatewayDeliveryDeadLettered,
+				store.GatewayDeliveryExpired:
+				fallthrough
 			default:
 				state := laterState
 				if state == store.GatewayDeliveryPending {

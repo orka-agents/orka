@@ -285,6 +285,7 @@ func newMCPExecutionErrorTestBroker(
 			BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead,
 			HTTP:              &corev1alpha1.HTTPExecution{URL: server.URL, Method: http.MethodPost},
 		},
+		Status: validatedToolStatus(0),
 	}
 	if effect == harnessv2.MCPToolEffectConsequential {
 		tool.Spec.BrokeredToolClass = corev1alpha1.AgentRuntimeBrokeredToolClassWrite

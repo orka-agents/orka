@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -133,14 +132,12 @@ func (t *GetIssueTool) Execute(ctx context.Context, argsJSON json.RawMessage) (s
 		return "", fmt.Errorf("failed to resolve repo and token: %w", err)
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-
-	issueResult, err := fetchIssueDetails(ctx, httpClient, baseURL, token, owner, repo, args.IssueNumber)
+	issueResult, err := fetchIssueDetails(ctx, githubHTTPClient, baseURL, token, owner, repo, args.IssueNumber)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch issue: %w", err)
 	}
 
-	comments, err := fetchIssueComments(ctx, httpClient, baseURL, token, owner, repo, args.IssueNumber, issueResult.CommentCount)
+	comments, err := fetchIssueComments(ctx, githubHTTPClient, baseURL, token, owner, repo, args.IssueNumber, issueResult.CommentCount)
 	if err == nil {
 		issueResult.Comments = comments
 		if len(comments) < issueResult.CommentCount {
@@ -159,17 +156,9 @@ func (t *GetIssueTool) Execute(ctx context.Context, argsJSON json.RawMessage) (s
 func fetchIssueDetails(ctx context.Context, httpClient *http.Client, baseURL, token, owner, repo string, issueNumber int) (*GetIssueResult, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/issues/%d", baseURL, owner, repo, issueNumber)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, httpClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -254,17 +243,9 @@ func fetchIssueComments(ctx context.Context, httpClient *http.Client, baseURL, t
 func fetchIssueCommentsPage(ctx context.Context, httpClient *http.Client, baseURL, token, owner, repo string, issueNumber, page int) ([]IssueComment, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments?per_page=%d&page=%d", baseURL, owner, repo, issueNumber, issueCommentsPerPage, page)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := githubDo(ctx, httpClient, http.MethodGet, url, token, githubAcceptJSON, nil)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

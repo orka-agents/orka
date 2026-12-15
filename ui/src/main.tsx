@@ -10,7 +10,9 @@ async function start() {
     const { installDemo } = await import('./demo')
     installDemo()
   }
-  createRoot(document.getElementById('root')!).render(
+  const root = document.getElementById('root')
+  if (!root) throw new Error('missing #root element')
+  createRoot(root).render(
     <StrictMode>
       <App />
     </StrictMode>,

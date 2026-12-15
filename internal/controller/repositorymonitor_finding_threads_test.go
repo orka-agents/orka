@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -121,7 +123,7 @@ func TestRepositoryMonitorMarksFixedFindingThreads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(github.patched) != 1 || !strings.HasPrefix(github.patched[0], "501:✅ Addressed in `newhead1`.\n\n**P1: Bug**") {
+	if len(github.patched) != 1 || !strings.HasPrefix(github.patched[0], "501:**Fixed** in `newhead1`.\n\n**P1: Bug**") {
 		t.Fatalf("patched comments = %q, want only the fixed finding's comment, once", github.patched)
 	}
 	if len(github.resolved) != 1 || github.resolved[0] != "T501" {
@@ -389,7 +391,7 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1":
 			_, _ = w.Write([]byte(`{"number":1,"state":"open","draft":false,"base":{"ref":"main","sha":"base"},"head":{"ref":"feature","sha":"head2","repo":{"full_name":"orka-agents/orka"}},"labels":[]}`))
-		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
+		case req.Method == http.MethodGet && (req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews" || req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews/999/comments"):
 			_, _ = w.Write([]byte(`[]`))
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/files":
 			_, _ = w.Write([]byte(`[{"filename":"main.go","patch":"@@ -1,3 +1,20 @@\n+line1\n+line2\n+line3\n+line4\n+line5\n+line6\n+line7\n+line8\n+line9\n+line10\n+line11\n+line12\n+line13\n+line14\n+line15\n+line16\n+line17\n+line18\n+line19\n+line20"}]`))
@@ -535,6 +537,132 @@ func BenchmarkRepositoryMonitorDeduplicateInlineFindings(b *testing.B) {
 	}
 }
 
+type repositoryMonitorSameHeadReview struct {
+	id       int64
+	login    string
+	userType string
+	verdict  string
+	state    string
+	own      bool
+	noNodeID bool
+}
+
+func repositoryMonitorSameHeadOwnReview(id int64, verdict string) repositoryMonitorSameHeadReview {
+	return repositoryMonitorSameHeadReview{id: id, login: "orka[bot]", userType: "Bot", verdict: verdict, own: true}
+}
+
+func repositoryMonitorSameHeadOtherBotReview(id int64, verdict string) repositoryMonitorSameHeadReview {
+	return repositoryMonitorSameHeadReview{id: id, login: "other-app[bot]", userType: "Bot", verdict: verdict}
+}
+
+func repositoryMonitorSameHeadReviewNodeID(id int64) string {
+	return "PRR_" + strconv.FormatInt(id, 10)
+}
+
+type repositoryMonitorSameHeadGitHub struct {
+	t       *testing.T
+	marker  string
+	reviews []repositoryMonitorSameHeadReview
+	lookup  string
+	auth    string
+	mu      sync.Mutex
+	lookups int
+}
+
+func (g *repositoryMonitorSameHeadGitHub) lookupCount() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.lookups
+}
+
+func (g *repositoryMonitorSameHeadGitHub) route(w http.ResponseWriter, req *http.Request) bool {
+	if req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews" {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(g.reviewsPayload())
+		return true
+	}
+	if req.Method != http.MethodPost || req.URL.Path != "/graphql" {
+		return false
+	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		g.t.Errorf("read GraphQL request: %v", err)
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	if !strings.Contains(string(body), "nodes(ids:") {
+		return false
+	}
+	if got := req.Header.Get("Authorization"); got != g.auth {
+		g.t.Errorf("authorship lookup Authorization = %q, want %q", got, g.auth)
+	}
+	g.serveLookup(w, body)
+	return true
+}
+
+func (g *repositoryMonitorSameHeadGitHub) reviewsPayload() []map[string]any {
+	payload := make([]map[string]any, 0, len(g.reviews))
+	for _, review := range g.reviews {
+		entry := map[string]any{
+			"id":       review.id,
+			"html_url": "https://github.com/orka-agents/orka/pull/1#pullrequestreview-" + strconv.FormatInt(review.id, 10),
+			"user":     map[string]string{"login": review.login, "type": review.userType},
+			"body":     "## Orka review\n\n**Verdict:** " + review.verdict + "  \n\n" + g.marker,
+			"state":    firstNonEmptyString(review.state, "COMMENTED"),
+		}
+		if !review.noNodeID {
+			entry["node_id"] = repositoryMonitorSameHeadReviewNodeID(review.id)
+		}
+		payload = append(payload, entry)
+	}
+	return payload
+}
+
+func (g *repositoryMonitorSameHeadGitHub) serveLookup(w http.ResponseWriter, body []byte) {
+	g.mu.Lock()
+	g.lookups++
+	g.mu.Unlock()
+	var request struct {
+		Variables struct {
+			IDs []string `json:"ids"`
+		} `json:"variables"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		g.t.Errorf("decode GraphQL request: %v", err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch g.lookup {
+	case "status":
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"message":"Bad Gateway"}`))
+		return
+	case "error":
+		nodes := make([]map[string]any, 0, len(request.Variables.IDs))
+		for _, id := range request.Variables.IDs {
+			nodes = append(nodes, map[string]any{"id": id, "viewerDidAuthor": true})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": nodes}, "errors": []map[string]string{{"type": "INTERNAL", "message": "Something went wrong"}}})
+		return
+	}
+	own := map[string]bool{}
+	for _, review := range g.reviews {
+		own[repositoryMonitorSameHeadReviewNodeID(review.id)] = review.own
+	}
+	nodes := make([]any, 0, len(request.Variables.IDs))
+	for i, id := range request.Variables.IDs {
+		switch {
+		case g.lookup == "null" && i == 0:
+			nodes = append(nodes, nil)
+		case g.lookup == "mismatch" && i == 0:
+			nodes = append(nodes, map[string]any{"id": "PRR_other", "viewerDidAuthor": true})
+		case g.lookup == "short" && i == len(request.Variables.IDs)-1:
+			continue
+		default:
+			nodes = append(nodes, map[string]any{"id": id, "viewerDidAuthor": own[id]})
+		}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": nodes}})
+}
+
 func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -544,49 +672,142 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 	monitor.Spec.Review.Publish.Enabled = true
 	monitor.Spec.Review.Publish.SameHeadPolicy = repositoryMonitorPublishSameHeadPolicySkip
 	marker := repositoryMonitorReviewMarker(monitor, 1, headSHA, "run-old", "rev-old", "pub-old")
+	dismissed := repositoryMonitorSameHeadOwnReview(740, repositoryMonitorReviewVerdictNeedsChanges)
+	dismissed.state = "DISMISSED"
+	pendingPassed := repositoryMonitorSameHeadOwnReview(771, repositoryMonitorReviewVerdictPassed)
+	pendingPassed.state = "PENDING"
+	pendingBlocking := repositoryMonitorSameHeadOwnReview(772, repositoryMonitorReviewVerdictNeedsChanges)
+	pendingBlocking.state = "PENDING"
+	withoutNodeID := repositoryMonitorSameHeadOwnReview(760, repositoryMonitorReviewVerdictNeedsChanges)
+	withoutNodeID.noNodeID = true
 
 	cases := []struct {
 		name        string
-		reviewsJSON string
-		wantSkip    bool
+		reviews     []repositoryMonitorSameHeadReview
+		lookup      string
+		wantReview  int64
 		wantVerdict string
+		wantLookups int
 	}{
 		{
-			name:        "bot-authored needs_changes review suppresses new task and restores blocking verdict",
-			reviewsJSON: `[{"id":701,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-701","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** needs_changes  \n**Head:** ` + "`abc12345`" + `\n\n` + marker + `"}]`,
-			wantSkip:    true,
+			name:        "own needs_changes review suppresses new task and restores blocking verdict",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(701, repositoryMonitorReviewVerdictNeedsChanges)},
+			wantReview:  701,
 			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges,
+			wantLookups: 1,
 		},
 		{
-			name:        "bot-authored needs_human review suppresses new task and restores blocking verdict",
-			reviewsJSON: `[{"id":702,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-702","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** needs_human  \n\n` + marker + `"}]`,
-			wantSkip:    true,
+			name:        "own needs_human review suppresses new task and restores blocking verdict",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(702, repositoryMonitorReviewVerdictNeedsHuman)},
+			wantReview:  702,
 			wantVerdict: repositoryMonitorReviewVerdictNeedsHuman,
+			wantLookups: 1,
 		},
 		{
-			name:        "user-authored review with forged marker is ignored",
-			reviewsJSON: `[{"id":703,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-703","user":{"login":"mallory","type":"User"},"body":"## Orka review\n\n**Verdict:** needs_changes  \n\n` + marker + `"}]`,
-			wantSkip:    false,
+			name:    "user-authored review with the marker is ignored",
+			reviews: []repositoryMonitorSameHeadReview{{id: 703, login: "maintainer", userType: "User", verdict: repositoryMonitorReviewVerdictNeedsChanges}},
 		},
 		{
-			name:        "newest bot-authored review wins over an older blocking verdict on the same head",
-			reviewsJSON: `[{"id":705,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-705","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** needs_changes  \n\n` + marker + `"},{"id":706,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-706","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** passed  \n\n` + marker + `"}]`,
-			wantSkip:    false,
+			name: "newest own review wins over an older blocking verdict on the same head",
+			reviews: []repositoryMonitorSameHeadReview{
+				repositoryMonitorSameHeadOwnReview(705, repositoryMonitorReviewVerdictNeedsChanges),
+				repositoryMonitorSameHeadOwnReview(706, repositoryMonitorReviewVerdictPassed),
+			},
+			wantLookups: 1,
 		},
 		{
-			name:        "bot-authored passed review NEVER suppresses new review so readiness cannot pass from readback",
-			reviewsJSON: `[{"id":704,"html_url":"https://github.com/orka-agents/orka/pull/1#pullrequestreview-704","user":{"login":"orka[bot]","type":"Bot"},"body":"## Orka review\n\n**Verdict:** passed  \n\n` + marker + `"}]`,
-			wantSkip:    false,
+			name:        "own passed review NEVER suppresses new review so readiness cannot pass from readback",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(704, repositoryMonitorReviewVerdictPassed)},
+			wantLookups: 1,
+		},
+		{
+			name:        "another Bot's needs_changes review is not a prior review of this head",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOtherBotReview(710, repositoryMonitorReviewVerdictNeedsChanges)},
+			wantLookups: 1,
+		},
+		{
+			name:        "another Bot's security_sensitive review is not a prior review of this head",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOtherBotReview(711, repositoryMonitorReviewVerdictSecuritySensitive)},
+			wantLookups: 1,
+		},
+		{
+			name: "another Bot's newer review does not replace an older own passed review",
+			reviews: []repositoryMonitorSameHeadReview{
+				repositoryMonitorSameHeadOwnReview(720, repositoryMonitorReviewVerdictPassed),
+				repositoryMonitorSameHeadOtherBotReview(721, repositoryMonitorReviewVerdictNeedsChanges),
+			},
+			wantLookups: 1,
+		},
+		{
+			name: "own review is imported when another Bot reviewed the head after it",
+			reviews: []repositoryMonitorSameHeadReview{
+				repositoryMonitorSameHeadOwnReview(730, repositoryMonitorReviewVerdictNeedsChanges),
+				repositoryMonitorSameHeadOtherBotReview(731, repositoryMonitorReviewVerdictNeedsHuman),
+			},
+			wantReview:  730,
+			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges,
+			wantLookups: 1,
+		},
+		{
+			name:    "dismissed own review is ignored",
+			reviews: []repositoryMonitorSameHeadReview{dismissed},
+		},
+		{
+			name:    "pending own review does not count as a published review of this head",
+			reviews: []repositoryMonitorSameHeadReview{pendingBlocking},
+		},
+		{
+			name:        "newer pending own review does not override an older submitted own review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(770, repositoryMonitorReviewVerdictNeedsChanges), pendingPassed},
+			wantReview:  770,
+			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges,
+			wantLookups: 1,
+		},
+		{
+			name:        "authorship lookup error falls back to a fresh review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(750, repositoryMonitorReviewVerdictNeedsChanges)},
+			lookup:      "error",
+			wantLookups: 1,
+		},
+		{
+			name:        "authorship lookup HTTP failure falls back to a fresh review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(751, repositoryMonitorReviewVerdictNeedsChanges)},
+			lookup:      "status",
+			wantLookups: 1,
+		},
+		{
+			name:        "unresolved review node falls back to a fresh review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(752, repositoryMonitorReviewVerdictNeedsChanges)},
+			lookup:      "null",
+			wantLookups: 1,
+		},
+		{
+			name:        "node for a different review falls back to a fresh review",
+			reviews:     []repositoryMonitorSameHeadReview{repositoryMonitorSameHeadOwnReview(753, repositoryMonitorReviewVerdictNeedsChanges)},
+			lookup:      "mismatch",
+			wantLookups: 1,
+		},
+		{
+			name: "missing review node falls back to a fresh review",
+			reviews: []repositoryMonitorSameHeadReview{
+				repositoryMonitorSameHeadOwnReview(754, repositoryMonitorReviewVerdictNeedsChanges),
+				repositoryMonitorSameHeadOwnReview(755, repositoryMonitorReviewVerdictNeedsChanges),
+			},
+			lookup:      "short",
+			wantLookups: 1,
+		},
+		{
+			name:    "review without a node ID falls back to a fresh review",
+			reviews: []repositoryMonitorSameHeadReview{withoutNodeID},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			gh := &repositoryMonitorSameHeadGitHub{t: t, marker: marker, reviews: tc.reviews, lookup: tc.lookup, auth: "Bearer tok"}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews" {
-					_, _ = w.Write([]byte(tc.reviewsJSON))
+				if gh.route(w, req) {
 					return
 				}
 				t.Errorf("unexpected request %s %s", req.Method, req.URL.Path)
@@ -614,26 +835,139 @@ func TestRepositoryMonitorSameHeadCheckFromGitHubBeforeTaskCreation(t *testing.T
 			if err != nil {
 				t.Fatalf("checkRepositoryMonitorPublishedSameHeadOnGitHub() error = %v", err)
 			}
-			if imported != tc.wantSkip {
-				t.Fatalf("imported = %t, want %t", imported, tc.wantSkip)
+			if got := gh.lookupCount(); got != tc.wantLookups {
+				t.Fatalf("authorship lookups = %d, want %d", got, tc.wantLookups)
 			}
-			if tc.wantSkip {
-				if item.LastVerdict != tc.wantVerdict {
-					t.Fatalf("item.LastVerdict = %q, want %q", item.LastVerdict, tc.wantVerdict)
+			if imported != (tc.wantReview != 0) {
+				t.Fatalf("imported = %t, want %t", imported, tc.wantReview != 0)
+			}
+			if tc.wantReview == 0 {
+				records, _, err := db.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monCopy.Namespace, MonitorName: monCopy.Name, Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: headSHA, Limit: 1})
+				if err != nil || len(records) != 0 || item.LastReviewID != "" || item.SkipReason != "" {
+					t.Fatalf("review records = %+v err=%v item=%+v, want no stored review for the head", records, err, item)
 				}
-				if item.LastPublishPhase != repositoryMonitorPublishPhaseSucceeded {
-					t.Fatalf("item.LastPublishPhase = %q, want succeeded", item.LastPublishPhase)
+				return
+			}
+			if item.LastVerdict != tc.wantVerdict {
+				t.Fatalf("item.LastVerdict = %q, want %q", item.LastVerdict, tc.wantVerdict)
+			}
+			if item.LastPublishPhase != repositoryMonitorPublishPhaseSucceeded || item.SkipReason != repositoryMonitorSkipReasonPublishedOnGitHub {
+				t.Fatalf("item publish phase = %q skip = %q, want succeeded and %q", item.LastPublishPhase, item.SkipReason, repositoryMonitorSkipReasonPublishedOnGitHub)
+			}
+			record, err := db.GetReviewRecord(context.Background(), monCopy.Namespace, item.LastReviewID)
+			if err != nil || record.Verdict != tc.wantVerdict || record.HeadSHA != headSHA || record.Repairable || !repositoryMonitorReviewRecordMatchesValidationPolicy(monCopy, record) {
+				t.Fatalf("imported review record = %+v err=%v, want a non-repairable %s record for the head", record, err, tc.wantVerdict)
+			}
+			if want := strconv.FormatInt(tc.wantReview, 10); record.GitHubReviewID != want {
+				t.Fatalf("imported GitHub review ID = %q, want %q", record.GitHubReviewID, want)
+			}
+			if repairable, err := r.repositoryMonitorReviewFindingsRepairable(context.Background(), monCopy, pr, item, true); err != nil || repairable {
+				t.Fatalf("repositoryMonitorReviewFindingsRepairable() = %t, %v, want false without an error", repairable, err)
+			}
+			if plan, err := r.planRepositoryMonitorReview(context.Background(), monCopy, "orka-agents", "orka", "", pr, nil); err != nil || plan.Mode != repositoryMonitorReviewModeFull {
+				t.Fatalf("planRepositoryMonitorReview() after import = %+v, %v, want a full review", plan, err)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorInventoryReviewsHeadUnlessTheMonitorAlreadyReviewedIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	headSHA := "feedface00000000000000000000000000000001"
+
+	cases := []struct {
+		name          string
+		review        repositoryMonitorSameHeadReview
+		wantTasks     int
+		wantSkip      string
+		wantReadiness string
+	}{
+		{
+			name:          "another Bot's review of the head still creates a review task",
+			review:        repositoryMonitorSameHeadOtherBotReview(901, repositoryMonitorReviewVerdictNeedsChanges),
+			wantTasks:     1,
+			wantReadiness: repositoryMonitorStatusPending,
+		},
+		{
+			name:          "the monitor's own review of the head is imported without a task",
+			review:        repositoryMonitorSameHeadOwnReview(902, repositoryMonitorReviewVerdictNeedsChanges),
+			wantSkip:      repositoryMonitorSkipReasonPublishedOnGitHub,
+			wantReadiness: repositoryMonitorStatusFailure,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			monitor, secret := repositoryMonitorInventoryTestObjects("same-head-inventory")
+			monitor.Spec.Review.Publish.Enabled = true
+			prList := `[{"number":1,"title":"Feature","state":"open","draft":false,"mergeable_state":"clean","user":{"login":"alice"},"base":{"ref":"main","sha":"base1","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"head":{"ref":"feature","sha":"` + headSHA + `","repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}]`
+			gh := &repositoryMonitorSameHeadGitHub{t: t, marker: repositoryMonitorReviewMarkerPrefix(monitor, 1, headSHA) + "-->", reviews: []repositoryMonitorSameHeadReview{tc.review}, auth: repositoryMonitorTestBearerHeader()}
+			var statusMu sync.Mutex
+			readiness := ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if gh.route(w, req) || repositoryMonitorInventoryServerRoutesReviewContext(t, w, req, prList) {
+					return
 				}
-				imported, err := db.GetReviewRecord(context.Background(), monCopy.Namespace, item.LastReviewID)
-				if err != nil || imported.Verdict != tc.wantVerdict || imported.HeadSHA != headSHA || imported.Repairable || !repositoryMonitorReviewRecordMatchesValidationPolicy(monCopy, imported) {
-					t.Fatalf("imported review record = %+v err=%v, want a non-repairable %s record for the head", imported, err, tc.wantVerdict)
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
+					_, _ = w.Write([]byte(prList))
+					return
+				case req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/statuses/"+headSHA:
+					var status repositoryMonitorCommitStatus
+					if err := json.NewDecoder(req.Body).Decode(&status); err != nil {
+						t.Errorf("decode readiness status: %v", err)
+					}
+					statusMu.Lock()
+					readiness = status.State
+					statusMu.Unlock()
+					status.ID = 1
+					_ = json.NewEncoder(w).Encode(status)
+					return
 				}
-				if repairable, err := r.repositoryMonitorReviewFindingsRepairable(context.Background(), monCopy, pr, item, true); err != nil || repairable {
-					t.Fatalf("repositoryMonitorReviewFindingsRepairable() = %t, %v, want false without an error", repairable, err)
-				}
-				if plan, err := r.planRepositoryMonitorReview(context.Background(), monCopy, "orka-agents", "orka", "", pr, nil); err != nil || plan.Mode != repositoryMonitorReviewModeFull {
-					t.Fatalf("planRepositoryMonitorReview() after import = %+v, %v, want a full review", plan, err)
-				}
+				t.Errorf("unexpected request %s %s", req.Method, req.URL.String())
+				http.NotFound(w, req)
+			}))
+			defer server.Close()
+
+			db := setupControllerSQLiteStore(t)
+			scheme := runtime.NewScheme()
+			_ = corev1alpha1.AddToScheme(scheme)
+			_ = corev1.AddToScheme(scheme)
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+			r := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, GitHubAPIBaseURL: server.URL}
+			run := &store.MonitorRun{ID: "same-head-inventory-run", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind}
+			selected, created, skipped, err := r.processPullRequestInventory(ctx, monitor, run, "orka-agents", "orka")
+			if err != nil {
+				t.Fatalf("processPullRequestInventory() error = %v", err)
+			}
+			var tasks corev1alpha1.TaskList
+			if err := cl.List(ctx, &tasks); err != nil {
+				t.Fatal(err)
+			}
+			if len(tasks.Items) != tc.wantTasks || created != tc.wantTasks || selected != tc.wantTasks || skipped != 1-tc.wantTasks {
+				t.Fatalf("selected=%d created=%d skipped=%d tasks=%d, want %d review tasks", selected, created, skipped, len(tasks.Items), tc.wantTasks)
+			}
+			if gh.lookupCount() != 1 {
+				t.Fatalf("authorship lookups = %d, want 1", gh.lookupCount())
+			}
+			item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "1")
+			if err != nil {
+				t.Fatalf("GetMonitorItem() error = %v", err)
+			}
+			if item.SkipReason != tc.wantSkip {
+				t.Fatalf("item.SkipReason = %q, want %q", item.SkipReason, tc.wantSkip)
+			}
+			next := &store.MonitorRun{ID: "same-head-inventory-run-2", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind}
+			if _, created, _, err := r.processPullRequestInventory(ctx, monitor, next, "orka-agents", "orka"); err != nil || created != 0 {
+				t.Fatalf("second processPullRequestInventory() created=%d err=%v, want no new task", created, err)
+			}
+			statusMu.Lock()
+			defer statusMu.Unlock()
+			if readiness != tc.wantReadiness {
+				t.Fatalf("readiness status = %q, want %q", readiness, tc.wantReadiness)
 			}
 		})
 	}
@@ -685,10 +1019,15 @@ func TestRepositoryMonitorAlreadyRaisedValidationAndRendering(t *testing.T) {
 	}
 
 	monitor, _ := repositoryMonitorInventoryTestObjects("already-raised")
-	body := renderRepositoryMonitorReviewBody(monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
+	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
 	wantLink := "[existing thread](https://github.com/orka-agents/orka/pull/1#discussion_r123)"
 	if !strings.Contains(body, wantLink) {
 		t.Fatalf("rendered review body missing thread link %q:\n%s", wantLink, body)
+	}
+	images := renderRepositoryMonitorReviewBody(newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot"), monitor, &store.MonitorItem{Number: 1}, nil, record, "pub-1", review.Findings)
+	wantButton := ` — already raised <a href="https://github.com/orka-agents/orka/pull/1#discussion_r123"><picture><source media="(prefers-color-scheme: dark)" srcset="https://orka.example.orka.ai/bot/button-thread-dark.svg"><img alt="View thread" height="24" align="absmiddle" src="https://orka.example.orka.ai/bot/button-thread-light.svg"></picture></a>`
+	if !strings.Contains(images, wantButton) || strings.Contains(images, "](https://") {
+		t.Fatalf("rendered review body with images missing thread button %q:\n%s", wantButton, images)
 	}
 }
 
@@ -776,13 +1115,17 @@ func TestRepositoryMonitorDeduplicateInlineFindingsTitleWithAsterisk(t *testing.
 	t.Parallel()
 	record := &store.ReviewRecord{ID: "rev-1", HeadSHA: "head"}
 	previous := repositoryMonitorReviewFinding{ID: "f-1a2b3c", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied", Status: repositoryMonitorFindingStatusOpen, FirstHead: "head"}
-	rawThreads := []repositoryMonitorRawExternalThread{{
-		ID: "T-orka", Path: "a.go", Line: 10,
-		Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: renderRepositoryMonitorInlineFinding(record, previous)}},
-	}}
 	again := repositoryMonitorReviewFinding{ID: "f-4d5e6f", Priority: "P1", File: "a.go", Line: 10, Title: "Pointer *Config is copied"}
-	kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{again}, rawThreads)
-	if len(dups) != 1 || len(kept) != 0 {
-		t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed", kept, dups)
+	for _, art := range []repositoryMonitorCommentArt{{}, newRepositoryMonitorCommentArt("https://orka.example.orka.ai/bot")} {
+		for _, note := range []string{"", "✅ Addressed in `abc12345`.\n\n", art.badge(repositoryMonitorBadgeFixed) + " in `abc12345`.\n\n"} {
+			rawThreads := []repositoryMonitorRawExternalThread{{
+				ID: "T-orka", Path: "a.go", Line: 10,
+				Comments: []repositoryMonitorRawExternalComment{{ID: "c1", Author: "orka-bot", AuthorType: "Bot", Body: note + renderRepositoryMonitorInlineFinding(art, record, previous)}},
+			}}
+			kept, dups := repositoryMonitorDeduplicateInlineFindings([]repositoryMonitorReviewFinding{again}, rawThreads)
+			if len(dups) != 1 || len(kept) != 0 {
+				t.Fatalf("kept=%+v dups=%+v, want the same titled finding suppressed after %q", kept, dups, note)
+			}
+		}
 	}
 }

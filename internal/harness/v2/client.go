@@ -223,210 +223,148 @@ func (c *Client) Status(ctx context.Context) (*StatusResponse, error) {
 
 func (c *Client) CreateRuntimeSession(ctx context.Context, request CreateRuntimeSessionRequest) (*CreateRuntimeSessionResponse, error) {
 	const operation = "create_runtime_session"
-	now := time.Now().UTC()
-	if err := request.ValidateAt(now); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := RuntimeSessionPath(request.RuntimeSessionID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response CreateRuntimeSessionResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateFor(request); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	return &response, nil
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return RuntimeSessionPath(request.RuntimeSessionID) },
+		func(response *CreateRuntimeSessionResponse) error { return response.ValidateFor(request) },
+		func(response *CreateRuntimeSessionResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+	)
 }
 
 func (c *Client) FinalizeRuntimeSessionPublication(ctx context.Context, sessionID RuntimeSessionID, request FinalizeRuntimeSessionPublicationRequest) (*FinalizeRuntimeSessionPublicationResponse, error) {
 	const operation = "finalize_runtime_session_publication"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := RuntimeSessionPublicationFinalizationPath(sessionID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response FinalizeRuntimeSessionPublicationResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateFor(request); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	return &response, nil
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return RuntimeSessionPublicationFinalizationPath(sessionID) },
+		func(response *FinalizeRuntimeSessionPublicationResponse) error { return response.ValidateFor(request) },
+		func(response *FinalizeRuntimeSessionPublicationResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+	)
 }
 
 func (c *Client) CaptureNativeSession(ctx context.Context, sessionID RuntimeSessionID, request CaptureNativeSessionRequest) (*CaptureNativeSessionResponse, error) {
-	const operation = "capture_native_session"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := RuntimeSessionNativeSessionPath(sessionID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response CaptureNativeSessionResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPost, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateFor(request); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if len(response.Snapshot.Data) > c.protocolLimits().EffectiveMaxNativeSessionBytes() {
-		return nil, c.protocolError(operation, 0, fmt.Errorf("native capture exceeds runtime bundle limit"))
-	}
-	if response.Session.RuntimeSessionID != sessionID {
-		return nil, c.protocolError(operation, 0, fmt.Errorf("native capture response session ID does not match request path"))
-	}
-	return &response, nil
+	return mutate(ctx, c, "capture_native_session", http.MethodPost, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return RuntimeSessionNativeSessionPath(sessionID) },
+		func(response *CaptureNativeSessionResponse) error { return response.ValidateFor(request) },
+		func(response *CaptureNativeSessionResponse) error {
+			if len(response.Snapshot.Data) > c.protocolLimits().EffectiveMaxNativeSessionBytes() {
+				return fmt.Errorf("native capture exceeds runtime bundle limit")
+			}
+			if response.Session.RuntimeSessionID != sessionID {
+				return fmt.Errorf("native capture response session ID does not match request path")
+			}
+			return nil
+		},
+	)
 }
 
 func (c *Client) DeleteRuntimeSession(ctx context.Context, sessionID RuntimeSessionID, request DeleteRuntimeSessionRequest) (*DeleteRuntimeSessionResponse, error) {
-	const operation = "delete_runtime_session"
-	now := time.Now().UTC()
-	if err := request.ValidateAt(now); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := RuntimeSessionPath(sessionID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response DeleteRuntimeSessionResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodDelete, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateFor(request); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	return &response, nil
+	return mutate(ctx, c, "delete_runtime_session", http.MethodDelete, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return RuntimeSessionPath(sessionID) },
+		func(response *DeleteRuntimeSessionResponse) error { return response.ValidateFor(request) },
+	)
 }
 
 func (c *Client) RenewPromptLease(ctx context.Context, sessionID RuntimeSessionID, request RenewPromptLeaseRequest) (*PromptLeaseResponse, error) {
 	const operation = "renew_prompt_lease"
-	limits := c.protocolLimits()
-	now := time.Now().UTC()
-	maxLease := time.Duration(limits.MaxPromptLeaseMillis) * time.Millisecond
-	if err := request.ValidateAt(now, maxLease); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := PromptLeasePath(sessionID, request.Metadata.PromptID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response PromptLeaseResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateAt(time.Now().UTC(), maxLease); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if response.Lease.Generation != request.Lease.Generation ||
-		!response.Lease.IssuedAt.Equal(request.Lease.IssuedAt) ||
-		!response.Lease.ExpiresAt.Equal(request.Lease.ExpiresAt) {
-		return nil, c.protocolError(operation, 0, fmt.Errorf("lease response does not match proposed lease"))
-	}
-	return &response, nil
+	maxLease := time.Duration(c.protocolLimits().MaxPromptLeaseMillis) * time.Millisecond
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC(), maxLease),
+		func() (string, error) { return PromptLeasePath(sessionID, request.Metadata.PromptID) },
+		func(response *PromptLeaseResponse) error { return response.ValidateAt(time.Now().UTC(), maxLease) },
+		func(response *PromptLeaseResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+		func(response *PromptLeaseResponse) error {
+			if response.Lease.Generation != request.Lease.Generation ||
+				!response.Lease.IssuedAt.Equal(request.Lease.IssuedAt) ||
+				!response.Lease.ExpiresAt.Equal(request.Lease.ExpiresAt) {
+				return fmt.Errorf("lease response does not match proposed lease")
+			}
+			return nil
+		},
+	)
 }
 
 func (c *Client) ResolvePermission(ctx context.Context, sessionID RuntimeSessionID, request ResolvePermissionRequest) (*PermissionResolutionResponse, error) {
 	const operation = "resolve_permission"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := PromptPermissionPath(sessionID, request.Metadata.PromptID, request.RequestID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response PermissionResolutionResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.Validate(); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if response.State != PermissionResolutionCancelledByPrompt && response.Decision != request.Decision {
-		return nil, c.protocolError(operation, 0, fmt.Errorf("permission response decision does not match request"))
-	}
-	return &response, nil
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) {
+			return PromptPermissionPath(sessionID, request.Metadata.PromptID, request.RequestID)
+		},
+		(*PermissionResolutionResponse).Validate,
+		func(response *PermissionResolutionResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+		func(response *PermissionResolutionResponse) error {
+			if response.State != PermissionResolutionCancelledByPrompt && response.Decision != request.Decision {
+				return fmt.Errorf("permission response decision does not match request")
+			}
+			return nil
+		},
+	)
 }
 
 func (c *Client) CancelPrompt(ctx context.Context, sessionID RuntimeSessionID, request CancelPromptRequest) (*CancelPromptResponse, error) {
 	const operation = "cancel_prompt"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := PromptCancelPath(sessionID, request.Metadata.PromptID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response CancelPromptResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.Validate(); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate, RequestClassificationSettled); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if response.Classification.Class == RequestClassificationSettled && response.Classification.TerminalEvent != response.Settlement.TerminalEvent {
-		return nil, c.protocolError(operation, 0, fmt.Errorf("settled cancellation classification does not match settlement"))
-	}
-	return &response, nil
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return PromptCancelPath(sessionID, request.Metadata.PromptID) },
+		(*CancelPromptResponse).Validate,
+		func(response *CancelPromptResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate, RequestClassificationSettled)
+		},
+		func(response *CancelPromptResponse) error {
+			if response.Classification.Class == RequestClassificationSettled && response.Classification.TerminalEvent != response.Settlement.TerminalEvent {
+				return fmt.Errorf("settled cancellation classification does not match settlement")
+			}
+			return nil
+		},
+	)
 }
 
 func (c *Client) CreateWorkspaceDelta(ctx context.Context, sessionID RuntimeSessionID, request CreateWorkspaceDeltaRequest) (*CreateWorkspaceDeltaResponse, error) {
 	const operation = "create_workspace_delta"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	relative, err := WorkspaceDeltaPath(sessionID, request.DeltaID)
-	if err != nil {
-		return nil, c.validationError(operation, err)
-	}
-	var response CreateWorkspaceDeltaResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, relative, request.Metadata, request, &response); err != nil {
-		return nil, err
-	}
-	if err := response.ValidateFor(request); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	return &response, nil
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return WorkspaceDeltaPath(sessionID, request.DeltaID) },
+		func(response *CreateWorkspaceDeltaResponse) error { return response.ValidateFor(request) },
+		func(response *CreateWorkspaceDeltaResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+	)
 }
 
 func (c *Client) Drain(ctx context.Context, request DrainRequest) (*DrainResponse, error) {
 	const operation = "drain"
-	if err := request.ValidateAt(time.Now().UTC()); err != nil {
+	return mutate(ctx, c, operation, http.MethodPut, request.Metadata, request, request.ValidateAt(time.Now().UTC()),
+		func() (string, error) { return DrainPath, nil },
+		(*DrainResponse).Validate,
+		func(response *DrainResponse) error {
+			return validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate)
+		},
+	)
+}
+
+func mutate[Resp any](
+	ctx context.Context, c *Client, operation, method string,
+	metadata MutationMetadata, request any, requestErr error,
+	relativePath func() (string, error),
+	checks ...func(*Resp) error,
+) (*Resp, error) {
+	if requestErr != nil {
+		return nil, c.validationError(operation, requestErr)
+	}
+	relative, err := relativePath()
+	if err != nil {
 		return nil, c.validationError(operation, err)
 	}
-	var response DrainResponse
-	if err := c.mutateJSON(ctx, operation, http.MethodPut, DrainPath, request.Metadata, request, &response); err != nil {
+	var response Resp
+	if err := c.mutateJSON(ctx, operation, method, relative, metadata, request, &response); err != nil {
 		return nil, err
 	}
-	if err := response.Validate(); err != nil {
-		return nil, c.protocolError(operation, 0, err)
-	}
-	if err := validateSuccessClassification(operation, response.Classification, RequestClassificationFresh, RequestClassificationDuplicate); err != nil {
-		return nil, c.protocolError(operation, 0, err)
+	for _, check := range checks {
+		if err := check(&response); err != nil {
+			return nil, c.protocolError(operation, 0, err)
+		}
 	}
 	return &response, nil
 }

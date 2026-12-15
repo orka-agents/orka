@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { cn } from '@/lib/utils'
 import { phaseStyle, typeStyle } from '@/lib/task-status'
 import { StatusDot } from '@/components/ui/status-dot'
@@ -8,8 +8,8 @@ import type { Task, TaskPhase, TaskType, ExecutionEvent } from '@/schemas/task'
 interface GraphNode {
   name: string
   agent?: string
-  phase?: TaskPhase | string
-  type?: TaskType | string
+  phase?: TaskPhase
+  type?: TaskType
   children: GraphNode[]
   telemetry?: string
   result?: string
@@ -146,14 +146,14 @@ export function ExecutionGraph({
   className,
   events = [],
 }: ExecutionGraphProps) {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const needsChildReasons = (task.status?.childTasks ?? []).some((c) => c.phase === 'Failed' && !c.result)
   const { data: childList } = useTaskChildren(task.metadata.name, needsChildReasons, task.metadata.uid)
   const root = buildGraph(task, events, needsChildReasons ? childList?.items : undefined)
 
   const handleNavigate = (name: string) => {
     if (onSelect) onSelect(name)
-    else navigate({ to: '/tasks/$taskId', params: { taskId: name } })
+    else void navigate({ to: '/tasks/$taskId', params: { taskId: name } })
   }
 
   return (

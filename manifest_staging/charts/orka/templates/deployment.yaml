@@ -92,7 +92,6 @@ spec:
             - --controller-url=http://{{ include "orka.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain | default "cluster.local" }}:{{ .Values.service.port }}
             - --metrics-bind-address=:{{ .Values.controller.metricsPort }}
             - --health-probe-bind-address=:{{ .Values.controller.healthPort }}
-            - --metrics-secure=false
             - --watch-namespace={{ include "orka.watchNamespace" . }}
             - --leader-elect={{ .Values.controller.leaderElect }}
             - --controller-mode={{ .Values.controller.mode }}
@@ -122,6 +121,9 @@ spec:
             - --acp-runtime-namespace={{ .Values.controller.acpRuntime.namespace }}
             - --acp-runtime-pool-max-running-prompts={{ dig "pool" "maxRunningPrompts" 4 .Values.controller.acpRuntime }}
             - --acp-runtime-pool-max-resident-sessions={{ dig "pool" "maxResidentSessions" 10 .Values.controller.acpRuntime }}
+            {{- if dig "pool" "clusterDNS" false .Values.controller.acpRuntime }}
+            - --acp-runtime-pool-cluster-dns=true
+            {{- end }}
             - --acp-dispatch-max-concurrent-tasks={{ dig "dispatch" "maxConcurrentTasks" 4 .Values.controller.acpRuntime }}
 
             {{- if .Values.controller.acpRuntime.upgradeDrain.enabled }}
@@ -435,6 +437,12 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedRuntimeClasses }}
+            - {{ printf "--ai-worker-code-exec-allowed-runtime-classes=%s" (join "," .) | quote }}
+            {{- end }}
+            {{- with .Values.workers.ai.codeExecAllowedAppArmorProfiles }}
+            - {{ printf "--ai-worker-code-exec-allowed-apparmor-profiles=%s" (join "," .) | quote }}
+            {{- end }}
             {{- with .Values.controller.outboundAccess }}
             {{- if .trustedGatewayServices }}
             - {{ printf "--outbound-access-trusted-gateway-services=%s" (join "," .trustedGatewayServices) | quote }}
@@ -473,6 +481,9 @@ spec:
             - --enforce-namespace-isolation=true
             {{- if gt (int .Values.controller.maxTasksPerNamespace) 0 }}
             - --max-tasks-per-namespace={{ .Values.controller.maxTasksPerNamespace }}
+            {{- end }}
+            {{- if hasKey .Values.controller "repositoryMonitorCommentAssetBaseURL" }}
+            - {{ printf "--repository-monitor-comment-asset-base-url=%s" (toString .Values.controller.repositoryMonitorCommentAssetBaseURL) | quote }}
             {{- end }}
             {{- if .Values.controller.executionWorkspace.dispatchEnabled }}
             - --enable-workspace-provider-api=true
@@ -550,6 +561,18 @@ spec:
               value: /data/acp-artifacts
             - name: ORKA_ACP_ARTIFACT_MAX_BYTES
               value: {{ .Values.controller.acpArtifact.maxBytes | int64 | quote }}
+            {{- range $name, $value := (.Values.workers.ai.codeExecEnv | default dict) }}
+            {{- if not (hasPrefix "ORKA_CODE_EXEC_" $name) }}
+            {{- fail (printf "workers.ai.codeExecEnv key %q must start with ORKA_CODE_EXEC_" $name) }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $value) }}
+            {{- if not (kindIs "string" $value) }}
+            {{- fail (printf "workers.ai.codeExecEnv.%s must be a string; quote numbers and booleans" $name) }}
+            {{- end }}
+            - name: {{ $name | quote }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
 
             {{- if .Values.publisher.enabled }}
             - name: ORKA_WORKSPACE_PUBLISHER_URL
@@ -560,11 +583,8 @@ spec:
               value: /var/run/orka/publisher-auth/operation-capability-secret
             {{- end }}
             {{- if .Values.github.webhook.secretName }}
-            - name: ORKA_GITHUB_WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.github.webhook.secretName | quote }}
-                  key: {{ .Values.github.webhook.secretKey | quote }}
+            - name: ORKA_GITHUB_WEBHOOK_SECRET_FILE
+              value: /var/run/orka/github-webhook/secret
             {{- end }}
           ports:
             - name: api
@@ -616,6 +636,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.github.webhook.secretName }}
+            - name: github-webhook-secret
+              mountPath: /var/run/orka/github-webhook
+              readOnly: true
+            {{- end }}
             - name: tmp
               mountPath: /tmp
             {{- if $substrateCredentials.existingSecret }}
@@ -679,6 +704,15 @@ spec:
               mountPath: /var/run/orka/webhook/tls
               readOnly: {{ if include "orka.webhookTLSGenerated" . }}false{{ else }}true{{ end }}
       volumes:
+        {{- if .Values.github.webhook.secretName }}
+        - name: github-webhook-secret
+          secret:
+            secretName: {{ .Values.github.webhook.secretName | quote }}
+            optional: true
+            items:
+              - key: {{ .Values.github.webhook.secretKey | quote }}
+                path: secret
+        {{- end }}
         - name: tmp
           emptyDir: {}
         {{- if $substrateCredentials.existingSecret }}
