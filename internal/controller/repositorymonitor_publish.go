@@ -147,6 +147,9 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 	if !publish.Enabled {
 		return skip(repositoryMonitorPublishSkipDisabled, fmt.Sprintf("Pull request #%d review publishing skipped: publishing is disabled", item.Number), nil)
 	}
+	if repositoryMonitorReviewTaskCarriesForward(task) {
+		return skip(repositoryMonitorPublishSkipCarriedForward, fmt.Sprintf("Pull request #%d review publishing skipped: the review was carried forward from an earlier head", item.Number), nil)
+	}
 	if event := effectiveRepositoryMonitorPublishEvent(publish); event != repositoryMonitorPublishEventComment {
 		return skip(repositoryMonitorPublishSkipInvalidReviewResult, fmt.Sprintf("Pull request #%d review publishing skipped: unsupported publish event", item.Number), map[string]any{eventField: event})
 	}
@@ -434,7 +437,7 @@ func (r *RepositoryMonitorReconciler) publishPendingRepositoryMonitorReviewRecor
 			if activeReservation {
 				published = true
 			}
-			if !shouldPublish {
+			if !shouldPublish || strings.TrimSpace(record.TaskName) == "" {
 				continue
 			}
 			var task corev1alpha1.Task

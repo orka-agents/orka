@@ -87,6 +87,7 @@ type repositoryMonitorReviewContext struct {
 	ExistingThreads    []repositoryMonitorReviewContextThread   `json:"existingThreads,omitempty"`
 	Truncated          repositoryMonitorReviewContextTruncation `json:"truncated"`
 	ContextUnavailable string                                   `json:"contextUnavailable,omitempty"`
+	PatchesRewritten   bool                                     `json:"-"`
 }
 
 type repositoryMonitorReviewContextDriftError struct {
@@ -203,6 +204,9 @@ func repositoryMonitorReviewContextFromFilesWithin(owner, repository string, pr 
 	for i, file := range files {
 		if repositoryMonitorReviewContextPathAltered(file) || repositoryMonitorReviewContextDeletedLinesAltered(file.Patch) {
 			reviewContext.Truncated.Files = true
+		}
+		if repositoryMonitorReviewContextSanitize(file.Patch) != file.Patch {
+			reviewContext.PatchesRewritten = true
 		}
 		entry := repositoryMonitorReviewContextIdentityEntry(file, i >= repositoryMonitorReviewContextMaxFiles)
 		entrySize := repositoryMonitorReviewContextEntrySize(entry, len(entries))

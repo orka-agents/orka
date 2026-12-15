@@ -587,6 +587,26 @@ spec:
                     - P2
                     - P3
                     type: string
+                  carryForward:
+                    default: mergeOnly
+                    description: |-
+                      CarryForward controls whether a pull request head that only brings in
+                      base branch changes keeps the last review instead of getting a new one.
+                      mergeOnly carries the last accepted passed or needs_changes review to a
+                      head that builds on the last reviewed head when the pull request's own
+                      diff matches the reviewed diff file by file: the same files with the
+                      same complete patches, apart from hunk line numbers. A conflict
+                      resolution in the merge changes those patches, so it gets a review.
+                      Security-sensitive or needs_human reviews, reviews that did not see
+                      every change, review commands and admitted review requests, and
+                      monitors with StaleReviewTTL set are never carried. With a validation
+                      image, Orka still validates the new head with a validation-only Task.
+                      CI and readiness apply to a carried head as to any reviewed head. none
+                      reviews every head. Defaults to mergeOnly.
+                    enum:
+                    - none
+                    - mergeOnly
+                    type: string
                   event:
                     default: COMMENT
                     description: |-
