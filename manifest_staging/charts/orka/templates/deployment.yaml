@@ -125,6 +125,31 @@ spec:
             - --acp-runtime-pool-cluster-dns=true
             {{- end }}
             - --acp-dispatch-max-concurrent-tasks={{ dig "dispatch" "maxConcurrentTasks" 4 .Values.controller.acpRuntime }}
+            {{- with .Values.controller.acpRuntime.nodeSelector }}
+            {{- $selector := list }}
+            {{- $name := `[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?` }}
+            {{- $dnsLabel := `[a-z0-9]([-a-z0-9]*[a-z0-9])?` }}
+            {{- $keyPattern := printf `^(%s(\.%s)*/)?%s$` $dnsLabel $dnsLabel $name }}
+            {{- range $key, $value := . }}
+            {{- if or (not (regexMatch $keyPattern $key)) (gt (len (first (splitList "/" $key))) 253) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must use a valid Kubernetes label key" $key) }}
+            {{- end }}
+            {{- if or (not (kindIs "string" $value)) (not (regexMatch (printf `^(%s)?$` $name) $value)) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must be a valid Kubernetes label value string" $key) }}
+            {{- end }}
+            {{- if and (eq $key "kubernetes.io/os") (ne $value "linux") }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q]=%q conflicts with the Linux-only runtime Pods" $key $value) }}
+            {{- end }}
+            {{- $selector = append $selector (printf "%s=%s" $key $value) }}
+            {{- end }}
+            - {{ printf "--acp-runtime-node-selector=%s" (join "," $selector) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.tolerations }}
+            - {{ printf "--acp-runtime-tolerations=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.runtimeClassName }}
+            - {{ printf "--acp-runtime-class-name=%s" . | quote }}
+            {{- end }}
 
             {{- if .Values.controller.acpRuntime.upgradeDrain.enabled }}
             - --acp-upgrade-drain-bind-address=127.0.0.1:{{ .Values.controller.acpRuntime.upgradeDrain.port }}
