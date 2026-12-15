@@ -2903,9 +2903,12 @@ func workspacePublisherClientFromEnv(
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	retry = retry.forPublisher()
+	probe := publisherProbe{window: publisherInitialWindow, initialDelay: retry.initialDelay}
+	retry.afterTransient = probe.nextDelay
 	capabilities, err := retryStartupStep(ctx, retry, "Workspace/Publisher", isTransientPublisherError,
 		func() (publisherservice.CapabilitiesResponse, error) {
-			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			readCtx, cancel := context.WithTimeout(ctx, retry.publisherReadTimeout(probe.window))
 			defer cancel()
 			return client.Capabilities(readCtx)
 		})
