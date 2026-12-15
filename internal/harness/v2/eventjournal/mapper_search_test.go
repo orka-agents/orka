@@ -68,7 +68,8 @@ func TestSimplePathSearchMatchesRedactorAcrossSplits(t *testing.T) {
 	t.Parallel()
 	for _, prefix := range []string{
 		"xapp-", "ya29.", "AIza", "sk_live_", "rk_test_", "glpat-", "glptt-", "gldt-", "glrt-",
-		"npm_", "hvs.", "hvb.", "hvr.", "dckr_pat_", "github_pat_", "sk-", "xoxr-",
+		"npm_", "hvs.", "hvb.", "hvr.", "dckr_pat_", "github_pat_", "sk-",
+		"xoxa-", "xoxb-", "xoxp-", "xoxo-", "xoxs-", "xoxr-",
 		"/services/T123456/", "/workflows/T123456/", "/triggers/T123456/", "/api/webhooks/123456/", "/webhookb2/",
 		"api key is ", "token is ", "-----BEGIN PRIVATE KEY-----",
 	} {

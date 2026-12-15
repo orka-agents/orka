@@ -647,6 +647,7 @@ var logicalFieldSensitiveMarkers = []string{
 	"xoxb-",
 	"xoxa-",
 	"xoxp-",
+	"xoxo-",
 	"xoxr-",
 	"xoxs-",
 	"eyj",
