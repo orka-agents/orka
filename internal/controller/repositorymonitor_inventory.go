@@ -211,8 +211,17 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			continue
 		}
-		if err := r.supersedeRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, item); err != nil {
+		supersession, err := r.supersedeRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, item)
+		if err != nil {
 			return selected, createdTasks, skipped, err
+		}
+		switch supersession {
+		case repositoryMonitorSupersessionSkip:
+			skipped++
+			continue
+		case repositoryMonitorSupersessionRecorded:
+			snapshot := *item
+			existing = &snapshot
 		}
 		if handled, created, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, owner, repository, pr, item); err != nil {
 			return selected, createdTasks, skipped, err
@@ -1847,6 +1856,10 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 }
 
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
+	return r.createMonitorEventWithID(ctx, "mevt-"+uuid.NewString(), monitor, runID, itemKind, itemNumber, itemSHA, eventType, summary, metadata)
+}
+
+func (r *RepositoryMonitorReconciler) createMonitorEventWithID(ctx context.Context, id string, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
@@ -1855,7 +1868,7 @@ func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, mo
 		return err
 	}
 	return r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID:               "mevt-" + uuid.NewString(),
+		ID:               id,
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,
