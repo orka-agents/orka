@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -303,6 +304,19 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 	if len(jobs) == 0 {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
+	if unknownAt := repositoryMonitorLatestUnknownRepairOutcome(jobs, currentJobID); !unknownAt.IsZero() {
+		resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, pr.Number, "")
+		if err != nil {
+			return repositoryMonitorPreflightResult{}, err
+		}
+		if !resetAt.After(unknownAt) {
+			return repositoryMonitorPreflightResult{
+				FailureClass: repairbudget.ExecutionOutcomeUnknownReason,
+				Reason:       repairbudget.ExecutionOutcomeUnknownReason,
+				Detail:       "repair execution outcome is unknown; reconcile its effects before sending an explicit repair command",
+			}, nil
+		}
+	}
 	resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
 	if err != nil {
 		return repositoryMonitorPreflightResult{}, err
@@ -328,6 +342,20 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 		}, nil
 	}
 	return repositoryMonitorPreflightResult{Allowed: true}, nil
+}
+
+func repositoryMonitorLatestUnknownRepairOutcome(jobs []store.RepairJob, currentJobID string) time.Time {
+	var latest time.Time
+	for index := range jobs {
+		job := &jobs[index]
+		if job.ID == currentJobID || job.Phase != repositoryMonitorRepairPhaseFailed || job.LastError != repairbudget.ExecutionOutcomeUnknownReason {
+			continue
+		}
+		if settledAt := repositoryMonitorRepairJobSettledAt(job); settledAt.After(latest) {
+			latest = settledAt
+		}
+	}
+	return latest
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairFailureResetAt(

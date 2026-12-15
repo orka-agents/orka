@@ -141,9 +141,17 @@ func TestClassifyInfrastructureFailure(t *testing.T) {
 		status corev1alpha1.TaskStatus
 		want   string
 	}{
-		{name: "runtime lost", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+		{name: "runtime lost before prompt acceptance", status: failed("RuntimeLost", nil), want: InfrastructureClassRuntimeLost},
+		{name: "runtime lost with unknown execution", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
 			s.Execution.State, s.Execution.Outcome = corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
-		}), want: InfrastructureClassRuntimeLost},
+		})},
+		{name: "unknown execution state", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+			s.Execution.State = corev1alpha1.TaskExecutionStateOutcomeUnknown
+		})},
+		{name: "unknown execution outcome with blocked delivery", status: failed("RuntimeLost", func(s *corev1alpha1.TaskStatus) {
+			s.Execution.Outcome = corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
+			s.Delivery = &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStateCredentialBlocked, Outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked}
+		})},
 		{name: "workspace failed", status: failed("WorkspaceFailed", nil), want: InfrastructureClassWorkspaceFailed},
 		{name: "credential blocked", status: failed("CredentialBlocked", nil), want: InfrastructureClassCredentialBlocked},
 		{name: "identity unavailable", status: failed("IdentityUnavailable", nil), want: InfrastructureClassIdentityUnavailable},
@@ -178,7 +186,7 @@ func TestInfrastructureFailureClassRoundTrip(t *testing.T) {
 			t.Fatalf("round trip %q = %q", class, got)
 		}
 	}
-	for _, lastError := range []string{"", "task ended in phase Failed", PreStartFailureReason, InfrastructureFailureReasonPrefix, InfrastructureFailureReasonPrefix + "unknown"} {
+	for _, lastError := range []string{"", "task ended in phase Failed", PreStartFailureReason, ExecutionOutcomeUnknownReason, InfrastructureFailureReasonPrefix, InfrastructureFailureReasonPrefix + "unknown"} {
 		if got := InfrastructureFailureClass(lastError); got != "" {
 			t.Fatalf("InfrastructureFailureClass(%q) = %q, want empty", lastError, got)
 		}

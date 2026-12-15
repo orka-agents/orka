@@ -69,6 +69,17 @@ func repairInfraTask(namespace, name, commandID string, edit func(*corev1alpha1.
 	return task
 }
 
+func repairRuntimeLostBeforeAcceptance(status *corev1alpha1.TaskStatus) {
+	status.Execution.Reason = corev1alpha1.TaskExecutionReasonRuntimeLost
+	status.Execution.Message = "ACP adapter could not resume while idle; prompt was not accepted"
+}
+
+func repairAcceptedPromptOutcomeUnknown(status *corev1alpha1.TaskStatus) {
+	status.Execution.State, status.Execution.Outcome = corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
+	status.Execution.Reason = corev1alpha1.TaskExecutionReasonRuntimeLost
+	status.Execution.Message = "accepted prompt outcome is unknown"
+}
+
 func (f *repairInfraFixture) seedQueuedRepair(index string, task *corev1alpha1.Task, completedAt time.Time) *store.RepairJob {
 	f.t.Helper()
 	command := &store.CommandEvent{
@@ -77,10 +88,15 @@ func (f *repairInfraFixture) seedQueuedRepair(index string, task *corev1alpha1.T
 		Intent: repositoryMonitorCommandIntentFix, Status: repositoryMonitorCommandProcessed, CreatedAt: completedAt.Add(-time.Minute),
 	}
 	require.NoError(f.t, f.db.CreateCommandEvent(f.ctx, command))
+	return f.seedQueuedRepairForCommand(command, task)
+}
+
+func (f *repairInfraFixture) seedQueuedRepairForCommand(command *store.CommandEvent, task *corev1alpha1.Task) *store.RepairJob {
+	f.t.Helper()
 	job := &store.RepairJob{
 		ID: "repair-" + repositoryMonitorShortHash(command.ID), MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
 		PRNumber: f.pr.Number, HeadSHA: f.pr.HeadSHA, Intent: command.Intent, Source: command.Source,
-		Phase: repositoryMonitorRepairPhaseQueued, TaskName: task.Name, CreatedAt: completedAt.Add(-time.Minute),
+		Phase: repositoryMonitorRepairPhaseQueued, TaskName: task.Name, CreatedAt: command.CreatedAt,
 	}
 	require.NoError(f.t, f.db.CreateRepairJob(f.ctx, job))
 	require.NoError(f.t, f.db.CreateGitHubMutationRecord(f.ctx, &store.GitHubMutationRecord{
@@ -117,7 +133,7 @@ func TestRepositoryMonitorRepairFailureClassesChargeBudgetPerClass(t *testing.T)
 		edit      func(*corev1alpha1.TaskStatus)
 		wantClass string
 	}{
-		{name: "runtime lost", edit: infra("RuntimeLost", corev1alpha1.TaskExecutionStateOutcomeUnknown), wantClass: repairbudget.InfrastructureClassRuntimeLost},
+		{name: "runtime lost before prompt acceptance", edit: repairRuntimeLostBeforeAcceptance, wantClass: repairbudget.InfrastructureClassRuntimeLost},
 		{name: "workspace provisioning failed", edit: infra("WorkspaceFailed", corev1alpha1.TaskExecutionStateFailed), wantClass: repairbudget.InfrastructureClassWorkspaceFailed},
 		{name: "credential blocked at execution", edit: infra("CredentialBlocked", corev1alpha1.TaskExecutionStateFailed), wantClass: repairbudget.InfrastructureClassCredentialBlocked},
 		{name: "identity unavailable", edit: infra("IdentityUnavailable", corev1alpha1.TaskExecutionStateFailed), wantClass: repairbudget.InfrastructureClassIdentityUnavailable},
@@ -130,7 +146,7 @@ func TestRepositoryMonitorRepairFailureClassesChargeBudgetPerClass(t *testing.T)
 			}
 		}},
 		{name: "runtime lost after publication started", edit: func(status *corev1alpha1.TaskStatus) {
-			infra("RuntimeLost", corev1alpha1.TaskExecutionStateOutcomeUnknown)(status)
+			repairRuntimeLostBeforeAcceptance(status)
 			status.Delivery = &corev1alpha1.TaskDeliveryStatus{
 				State: corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown, Outcome: corev1alpha1.TaskDeliveryOutcomePublicationOutcomeUnknown,
 			}
@@ -242,9 +258,9 @@ func TestRepositoryMonitorRepairInfrastructureFailuresStopAtCap(t *testing.T) {
 	})
 
 	t.Run("switching failure classes keeps growing the backoff", func(t *testing.T) {
-		jobs := []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3)}
-		before := repositoryMonitorRepairFailureStateFromJobs(spec, jobs, "head", "", time.Time{})
-		after := repositoryMonitorRepairFailureStateFromJobs(spec, append(jobs, meritJob(4)), "head", "", time.Time{})
+		jobs := []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3), meritJob(4)}
+		before := repositoryMonitorRepairFailureStateFromJobs(spec, jobs[:len(jobs)-1], "head", "", time.Time{})
+		after := repositoryMonitorRepairFailureStateFromJobs(spec, jobs, "head", "", time.Time{})
 		require.False(t, after.parked())
 		require.Greater(t, after.NextAttemptAt.Sub(after.LastFailureAt), before.NextAttemptAt.Sub(before.LastFailureAt))
 	})
@@ -274,12 +290,8 @@ func TestRepositoryMonitorRepairInfrastructureFailuresStopAtCap(t *testing.T) {
 
 func TestRepositoryMonitorLegacyInfrastructureFailuresStopConsumingHeadBudget(t *testing.T) {
 	now := time.Now().UTC()
-	runtimeLost := func(status *corev1alpha1.TaskStatus) {
-		status.Execution.State, status.Execution.Outcome = corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown
-		status.Execution.Reason = "RuntimeLost"
-	}
-	infraTaskA := repairInfraTask("default", "repair-task-a", "policy-command-a", runtimeLost)
-	infraTaskB := repairInfraTask("default", "repair-task-b", "policy-command-b", runtimeLost)
+	infraTaskA := repairInfraTask("default", "repair-task-a", "policy-command-a", repairRuntimeLostBeforeAcceptance)
+	infraTaskB := repairInfraTask("default", "repair-task-b", "policy-command-b", repairRuntimeLostBeforeAcceptance)
 	meritTask := repairInfraTask("default", "repair-task-c", "policy-command-c", nil)
 	f := newRepairInfraFixture(t, "infra-legacy", infraTaskA, infraTaskB, meritTask)
 	headLimit, prLimit := int32(2), int32(5)
@@ -349,7 +361,27 @@ func TestRepositoryMonitorForgedInfrastructureReasonDoesNotExemptUnknownClass(t 
 	require.Equal(t, 1, countHead)
 }
 
-func TestRepositoryMonitorAutomaticRepairRetriesAfterInfrastructureFailureBackoff(t *testing.T) {
+func TestRepositoryMonitorLegacyUnknownRepairOutcomeStaysCharged(t *testing.T) {
+	for _, legacyError := range []string{"task ended in phase Failed", repairbudget.InfrastructureFailureReason(repairbudget.InfrastructureClassRuntimeLost)} {
+		t.Run(legacyError, func(t *testing.T) {
+			now := time.Now().UTC()
+			task := repairInfraTask("default", "repair-task", "policy-command-a", repairAcceptedPromptOutcomeUnknown)
+			fixture := newRepairInfraFixture(t, "legacy-unknown", task)
+			job := fixture.seedQueuedRepair("a", task, now)
+			job.Phase, job.LastError, job.CompletedAt = repositoryMonitorRepairPhaseFailed, legacyError, &now
+			require.NoError(t, fixture.db.UpdateRepairJob(fixture.ctx, job))
+			reason, countPR, countHead := fixture.policy()
+			require.Empty(t, reason)
+			require.Equal(t, 1, countPR)
+			require.Equal(t, 1, countHead)
+			persisted, err := fixture.db.GetRepairJob(fixture.ctx, fixture.monitor.Namespace, job.ID)
+			require.NoError(t, err)
+			require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, persisted.LastError)
+		})
+	}
+}
+
+func TestRepositoryMonitorAutomaticRepairRetriesOnlyDefinitiveRuntimeLoss(t *testing.T) {
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, secret := repositoryMonitorInventoryTestObjects("retry-infra-repair")
@@ -368,10 +400,11 @@ func TestRepositoryMonitorAutomaticRepairRetriesAfterInfrastructureFailureBackof
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
 	pr := repositoryMonitorPullRequest{Number: 31, HeadSHA: "head", State: "open", HeadRepo: "orka-agents/orka"}
+	fixture := &repairInfraFixture{t: t, ctx: ctx, r: r, monitor: monitor, db: db, pr: pr}
 	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 	filter := store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Status: repositoryMonitorCommandAccepted}
 	seen := map[string]struct{}{}
-	for attempt := 1; attempt <= 3; attempt++ {
+	for attempt := 1; attempt <= 4; attempt++ {
 		handled, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
 		require.NoError(t, err)
 		require.True(t, handled, "attempt %d must schedule a repair", attempt)
@@ -384,13 +417,44 @@ func TestRepositoryMonitorAutomaticRepairRetriesAfterInfrastructureFailureBackof
 
 		command.Status = repositoryMonitorCommandProcessed
 		require.NoError(t, db.UpdateCommandEvent(ctx, &command))
-		failedAt := time.Now().Add(-time.Duration(4-attempt) * 3 * time.Hour)
-		require.NoError(t, db.CreateRepairJob(ctx, &store.RepairJob{
-			ID: "repair-" + repositoryMonitorShortHash(command.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
-			PRNumber: pr.Number, HeadSHA: pr.HeadSHA, Intent: command.Intent, Phase: repositoryMonitorRepairPhaseFailed,
-			TaskName: "lost-runtime", LastError: repairbudget.InfrastructureFailureReason(repairbudget.InfrastructureClassRuntimeLost),
-			CreatedAt: failedAt, UpdatedAt: failedAt, CompletedAt: &failedAt,
-		}))
+		edit, wantReason := repairRuntimeLostBeforeAcceptance, repairbudget.InfrastructureFailureReason(repairbudget.InfrastructureClassRuntimeLost)
+		if attempt == 4 {
+			edit, wantReason = repairAcceptedPromptOutcomeUnknown, repairbudget.ExecutionOutcomeUnknownReason
+		}
+		task := repairInfraTask(monitor.Namespace, "runtime-lost-"+command.ID, command.ID, edit)
+		require.NoError(t, r.Create(ctx, task))
+		job := fixture.seedQueuedRepairForCommand(&command, task)
+		ingested, err := r.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor)
+		require.NoError(t, err)
+		require.True(t, ingested)
+		persisted, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
+		require.NoError(t, err)
+		require.Equal(t, wantReason, persisted.LastError)
+		failedAt := time.Now().Add(-time.Duration(5-attempt) * 3 * time.Hour)
+		persisted.CompletedAt = &failedAt
+		require.NoError(t, db.UpdateRepairJob(ctx, persisted))
 		item.RepairState = repositoryMonitorRepairPhaseFailed
 	}
+	for _, head := range []string{pr.HeadSHA, "new-head"} {
+		pr.HeadSHA = head
+		item = repositoryMonitorItemFromPullRequest(monitor, pr, nil)
+		_, err := r.tryRepositoryMonitorAutomaticRepair(ctx, monitor, &store.MonitorRun{}, "orka-agents", "orka", pr, item, false)
+		require.NoError(t, err)
+		require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, item.SkipReason)
+		commands, _, err := db.ListCommandEvents(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, commands)
+	}
+	operatorCommand := &store.CommandEvent{
+		ID: "explicit-repair", CommentID: "explicit-repair", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Source: "api",
+		Intent: repositoryMonitorCommandIntentFix, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now(),
+	}
+	gate, err := r.repositoryMonitorPreflightCheckFailureBackoff(ctx, monitor, pr, operatorCommand, "", time.Now())
+	require.NoError(t, err)
+	require.True(t, gate.Allowed)
+	require.NoError(t, db.CreateCommandEvent(ctx, operatorCommand))
+	gate, err = r.repositoryMonitorPreflightCheckFailureBackoff(ctx, monitor, pr, nil, "", time.Now())
+	require.NoError(t, err)
+	require.True(t, gate.Allowed)
 }

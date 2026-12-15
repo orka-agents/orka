@@ -7,6 +7,7 @@ import (
 )
 
 const PreStartFailureReason = "repair_task_pre_start_failure"
+const ExecutionOutcomeUnknownReason = "repair_task_execution_outcome_unknown"
 
 const (
 	ReasonSessionBaselineMoved         = "SessionBaselineMoved"
@@ -105,8 +106,14 @@ func knownInfrastructureClass(class string) bool {
 	return false
 }
 
+func HasUnknownExecutionOutcome(status corev1alpha1.TaskStatus) bool {
+	execution := status.Execution
+	return execution != nil && (execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown ||
+		execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown)
+}
+
 func ClassifyInfrastructureFailure(status corev1alpha1.TaskStatus) string {
-	if status.Phase != corev1alpha1.TaskPhaseFailed {
+	if status.Phase != corev1alpha1.TaskPhaseFailed || HasUnknownExecutionOutcome(status) {
 		return ""
 	}
 	if delivery := status.Delivery; delivery != nil && delivery.State == corev1alpha1.TaskDeliveryStateCredentialBlocked &&
@@ -117,7 +124,7 @@ func ClassifyInfrastructureFailure(status corev1alpha1.TaskStatus) string {
 	if execution == nil || !unrequestedDelivery(status.Delivery) {
 		return ""
 	}
-	if execution.State != corev1alpha1.TaskExecutionStateFailed && execution.State != corev1alpha1.TaskExecutionStateOutcomeUnknown {
+	if execution.State != corev1alpha1.TaskExecutionStateFailed || execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed {
 		return ""
 	}
 	switch string(execution.Reason) {
