@@ -2363,9 +2363,11 @@ func usageInputExcludesCache(usage *acp.PromptUsage, update harnessv2.UsageUpdat
 	if usage.ThoughtTokens != nil && *usage.ThoughtTokens > 0 {
 		thought = uint64(*usage.ThoughtTokens)
 	}
-	for _, extra := range []uint64{0, thought} {
-		if total == base+extra {
-			return false
+	if cache <= update.InputTokens {
+		for _, extra := range []uint64{0, thought} {
+			if total == base+extra {
+				return false
+			}
 		}
 	}
 	for _, extra := range []uint64{0, thought} {

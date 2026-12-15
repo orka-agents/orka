@@ -101,3 +101,14 @@ func TestCompletedEventCountsThoughtTokensWhenClassifyingCacheSplit(t *testing.T
 		t.Fatalf("completed usage = %#v, want 110 input", usage)
 	}
 }
+
+func TestCompletedEventPrefersCacheExclusiveSplitWhenCacheCannotFitInInput(t *testing.T) {
+	event := completedEventWithUsage(t, &acp.PromptUsage{
+		InputTokens: new(int64(10)), OutputTokens: new(int64(200)), ThoughtTokens: new(int64(100)),
+		CachedReadTokens: new(int64(100)), TotalTokens: new(int64(310)),
+	})
+	usage := event.Completed.Result.Usage
+	if usage.InputTokens != 110 || usage.OutputTokens != 200 || usage.CachedInputTokens == nil || *usage.CachedInputTokens != 100 {
+		t.Fatalf("completed usage = %#v, want 110 input with 100 cached", usage)
+	}
+}
