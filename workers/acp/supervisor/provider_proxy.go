@@ -23,6 +23,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	executionevents "github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/providerproxy"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/security"
@@ -767,12 +768,6 @@ func (s *providerProxySession) modelOutputPossibleAt(promptID string, at time.Ti
 		!s.firstInferenceResponseStartedAt.IsZero() && !at.Before(s.firstInferenceResponseStartedAt)
 }
 
-type providerUpstreamFailure struct {
-	inferenceSeq uint64
-	status       int
-	detail       string
-}
-
 func (s *providerProxySession) recordModelMismatchRejection(promptID string, class providerRequestClass, seq uint64) {
 	if s == nil || class != providerRequestInference {
 		return
@@ -885,7 +880,7 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 func providerUpstreamErrorDetail(prefix []byte) string {
 	trimmed := bytes.TrimSpace(prefix)
 	if !json.Valid(trimmed) {
-		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"') {
 			return ""
 		}
 		return string(trimmed)
@@ -903,7 +898,13 @@ func providerUpstreamErrorDetail(prefix []byte) string {
 			}
 		}
 	}
-	return strings.Join(decodedJSONStrings(trimmed), " ")
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	fields, err := appendProviderErrorFields(decoder, "", nil)
+	if err != nil {
+		return ""
+	}
+	return strings.Join(fields, " ")
 }
 
 func providerErrorMessage(raw json.RawMessage) string {
@@ -923,18 +924,59 @@ func providerErrorMessage(raw json.RawMessage) string {
 	return ""
 }
 
-func decodedJSONStrings(document []byte) []string {
-	decoder := json.NewDecoder(bytes.NewReader(document))
-	var values []string
-	for {
-		token, err := decoder.Token()
-		if err != nil {
-			return values
+func appendProviderErrorFields(decoder *json.Decoder, key string, fields []string) ([]string, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return fields, err
+	}
+	switch typed := token.(type) {
+	case json.Delim:
+		for decoder.More() {
+			name := key
+			if typed == '{' {
+				if name, err = providerErrorFieldName(decoder); err != nil {
+					return fields, err
+				}
+				if executionevents.IsSensitiveExecutionEventKey(name) {
+					var withheld json.RawMessage
+					if err := decoder.Decode(&withheld); err != nil {
+						return fields, err
+					}
+					fields = append(fields, providerErrorField(name, executionevents.ExecutionEventRedactedValue))
+					continue
+				}
+			}
+			if fields, err = appendProviderErrorFields(decoder, name, fields); err != nil {
+				return fields, err
+			}
 		}
-		if value, ok := token.(string); ok && strings.TrimSpace(value) != "" {
-			values = append(values, value)
+		_, err = decoder.Token()
+		return fields, err
+	case string:
+		if strings.TrimSpace(typed) != "" {
+			fields = append(fields, providerErrorField(key, typed))
 		}
 	}
+	return fields, nil
+}
+
+func providerErrorField(key, value string) string {
+	if key == "" {
+		return value
+	}
+	return key + ": " + value
+}
+
+func providerErrorFieldName(decoder *json.Decoder) (string, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return "", err
+	}
+	name, ok := token.(string)
+	if !ok {
+		return "", errors.New("provider error object key is not a string")
+	}
+	return name, nil
 }
 
 type countingWriter struct {

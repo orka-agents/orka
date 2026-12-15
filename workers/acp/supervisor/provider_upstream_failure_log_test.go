@@ -275,7 +275,8 @@ func TestUpstreamErrorDetailKeepsNoFragmentOfASplitOrCappedCredential(t *testing
 			body: "event: error\ndata: \"rejected " + head + "\"\ndata: \"" + tail + "\"\n\n", wantDetail: "provider stream reported a terminal error: event:error"},
 		{name: "stream response.failed message split by a JSON escape", stream: true,
 			body: "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"rejected " + head + "\\n" + tail + "\"}}}\n\n", wantDetail: "provider stream reported a terminal error: rejected [REDACTED]"},
-		{name: "error body of another shape split by a JSON escape", body: `{"detail":"rejected ` + head + `\n` + tail + `"}`, wantDetail: "detail rejected [REDACTED]"},
+		{name: "error body of another shape split by a JSON escape", body: `{"detail":"rejected ` + head + `\n` + tail + `"}`, wantDetail: "detail: rejected [REDACTED]"},
+		{name: "malformed JSON string split by a JSON escape", body: `"rejected ` + head + `\n` + tail},
 		{name: "confirmed rejection capped inside a credential", retryBody: true,
 			body: strings.Repeat(" ", providerproxy.Codex429RejectionDetailBytes-len(head)) + head},
 		{name: "confirmed rejection cut short inside a credential", retryBody: true, body: "rejected " + head},
@@ -342,6 +343,38 @@ func TestUpstreamFailureDetailRedactsOverlappingCredentialsAcrossSets(t *testing
 					t.Fatalf("%s %s: detail %q keeps the credential fragment %q", name, path, failure.Detail, fragment)
 				}
 			}
+		}
+	}
+}
+
+func TestUpstreamErrorDetailRedactsSensitiveFieldsOfStructuredBodies(t *testing.T) {
+	proxy, session, _ := activeTestProviderProxySession(t, ProviderProxyConfig{
+		UpstreamBaseURL: testUnreachableUpstreamURL, UpstreamBearerToken: testUpstreamToken,
+	})
+	defer session.close()
+	const opaque = "opaque-upstream-key-0123456789"
+	for _, tc := range []struct {
+		name, body, wantDetail string
+	}{
+		{name: "top-level sensitive field", body: `{"api_key":"` + opaque + `"}`, wantDetail: "api_key: [REDACTED]"},
+		{name: "escaped sensitive field name", body: `{"api_key":"` + opaque + `"}`, wantDetail: "api_key: [REDACTED]"},
+		{name: "nested sensitive object", body: `{"error":{"code":"invalid_key","auth":{"client_secret":{"value":"` + opaque + `"}}}}`,
+			wantDetail: "code: invalid_key client_secret: [REDACTED]"},
+		{name: "sensitive field inside an array", body: `{"errors":[{"reason":"denied","token":"` + opaque + `"}]}`, wantDetail: "reason: denied token: [REDACTED]"},
+	} {
+		seq := testAllocateInferenceSeq(session)
+		if err := session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		proxy.relayUpstreamResponse(context.Background(), httptest.NewRecorder(), session, testPromptOneID, providerRequestInference, seq, &http.Response{
+			StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body)),
+		})
+		failure, failed := session.upstreamFailureUnrecovered(testPromptOneID)
+		if !failed || failure.InferenceSeq != seq || failure.Detail != tc.wantDetail {
+			t.Fatalf("%s: failure = %+v/%v, want request %d with detail %q", tc.name, failure, failed, seq, tc.wantDetail)
+		}
+		if strings.Contains(failure.Error(), opaque[:12]) {
+			t.Fatalf("%s: caller-facing error %q keeps the opaque credential", tc.name, failure.Error())
 		}
 	}
 }
