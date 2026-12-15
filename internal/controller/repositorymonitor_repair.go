@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1678,6 +1680,203 @@ func repositoryMonitorReviewRecordSecuritySensitive(record *store.ReviewRecord) 
 		strings.EqualFold(strings.TrimSpace(record.Verdict), repositoryMonitorReviewVerdictSecuritySensitive)
 }
 
+type repositoryMonitorRepairReviewEvidence struct {
+	Findings                         []json.RawMessage `json:"findings"`
+	Summary                          string            `json:"summary"`
+	SummaryTruncated                 bool              `json:"summaryTruncated,omitempty"`
+	FindingsUnavailable              bool              `json:"findingsUnavailable,omitempty"`
+	OmittedFindings                  int               `json:"omittedFindings,omitempty"`
+	OmittedBlockingFindings          int               `json:"omittedBlockingFindings,omitempty"`
+	OmittedSecuritySensitiveFindings int               `json:"omittedSecuritySensitiveFindings,omitempty"`
+}
+
+type repositoryMonitorRepairFinding struct {
+	ID                string `json:"id"`
+	Priority          string `json:"priority,omitempty"`
+	Title             string `json:"title,omitempty"`
+	File              string `json:"file,omitempty"`
+	Line              int64  `json:"line,omitempty"`
+	Body              string `json:"body,omitempty"`
+	Recommendation    string `json:"recommendation,omitempty"`
+	AlreadyRaised     string `json:"alreadyRaised,omitempty"`
+	OutsideChanges    bool   `json:"outsideChanges,omitempty"`
+	SecuritySensitive bool   `json:"securitySensitive,omitempty"`
+	Blocking          bool   `json:"blocking,omitempty"`
+	Truncated         bool   `json:"truncated,omitempty"`
+	DetailsOmitted    bool   `json:"detailsOmitted,omitempty"`
+}
+
+type repositoryMonitorRankedRepairFinding struct {
+	repositoryMonitorReviewFinding
+	blocking bool
+}
+
+func (f repositoryMonitorRankedRepairFinding) rank() int {
+	rank := repositoryMonitorFindingRank(f.repositoryMonitorReviewFinding)
+	if !f.blocking {
+		rank += 4
+	}
+	if !f.SecuritySensitive {
+		rank += 8
+	}
+	return rank
+}
+
+func (f repositoryMonitorRankedRepairFinding) hasDetails() bool {
+	return strings.TrimSpace(f.Body) != "" || strings.TrimSpace(f.Recommendation) != ""
+}
+
+func renderRepositoryMonitorRepairReviewEvidence(spec corev1alpha1.RepositoryMonitorSpec, review *store.ReviewRecord) string {
+	ledger, err := repositoryMonitorLedgerFromRecord(review)
+	evidence := repositoryMonitorRepairReviewEvidence{
+		Findings: []json.RawMessage{}, FindingsUnavailable: err != nil,
+		SummaryTruncated: true,
+	}
+	ranked := make([]repositoryMonitorRankedRepairFinding, 0, len(ledger))
+	important := 0
+	for _, finding := range ledger {
+		if !repositoryMonitorFindingOpen(finding) {
+			continue
+		}
+		entry := repositoryMonitorRankedRepairFinding{finding, repositoryMonitorFindingBlocks(spec, finding)}
+		ranked = append(ranked, entry)
+		evidence.OmittedFindings++
+		if entry.blocking {
+			evidence.OmittedBlockingFindings++
+		}
+		if entry.SecuritySensitive {
+			evidence.OmittedSecuritySensitiveFindings++
+		}
+		if entry.blocking || entry.SecuritySensitive {
+			important++
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b repositoryMonitorRankedRepairFinding) int { return a.rank() - b.rank() })
+	envelope, _ := json.Marshal(evidence)
+	budget := repositoryMonitorValidationEvidenceLimit - len(envelope)
+	budget = evidence.packFindings(ranked[:important], budget, true)
+	budget = evidence.packFindings(ranked[important:], budget, false)
+
+	summary := []rune(sanitizeRepositoryMonitorReviewText(review.Summary, repositoryMonitorValidationEvidenceLimit))
+	n, _ := repositoryMonitorRepairEvidencePrefix(len(summary), budget, func(n int) []byte {
+		encoded, _ := json.Marshal(string(summary[:n]))
+		return encoded[1 : len(encoded)-1]
+	})
+	evidence.Summary, evidence.SummaryTruncated = string(summary[:n]), n < len(summary)
+	encoded, _ := json.Marshal(evidence)
+	return string(encoded)
+}
+
+func (e *repositoryMonitorRepairReviewEvidence) packFindings(ranked []repositoryMonitorRankedRepairFinding, budget int, shareDetails bool) int {
+	type selectedFinding struct {
+		source, position, cost int
+		core                   repositoryMonitorRepairFinding
+	}
+	coreLimit := repositoryMonitorValidationEvidenceLimit
+	if shareDetails && slices.ContainsFunc(ranked, repositoryMonitorRankedRepairFinding.hasDetails) {
+		share := budget / len(ranked)
+		coreLimit = share - min(64, share/3)
+	}
+	var selected []selectedFinding
+	for i, entry := range ranked {
+		if budget < len(`{"id":""}`)+1 {
+			break
+		}
+		core := entry.compactFinding()
+		core.DetailsOmitted = entry.hasDetails()
+		core, encoded, cost := core.fitCore(coreLimit)
+		if cost > budget {
+			continue
+		}
+		if core.DetailsOmitted {
+			selected = append(selected, selectedFinding{i, len(e.Findings), cost, core})
+		}
+		e.Findings = append(e.Findings, encoded)
+		budget -= cost
+		e.OmittedFindings--
+		if entry.blocking {
+			e.OmittedBlockingFindings--
+		}
+		if entry.SecuritySensitive {
+			e.OmittedSecuritySensitiveFindings--
+		}
+	}
+	for i, finding := range selected {
+		detailsBudget := budget
+		if shareDetails {
+			detailsBudget /= len(selected) - i
+		}
+		entry := ranked[finding.source]
+		encoded := finding.core.withDetails(entry.Body, entry.Recommendation, finding.cost+detailsBudget-1)
+		e.Findings[finding.position] = encoded
+		budget += finding.cost - utf8.RuneCount(encoded) - 1
+	}
+	return budget
+}
+
+func (f repositoryMonitorRankedRepairFinding) compactFinding() repositoryMonitorRepairFinding {
+	truncated := false
+	field := func(text string, limit int) string {
+		value := sanitizeRepositoryMonitorReviewText(text, repositoryMonitorValidationEvidenceLimit)
+		if utf8.RuneCountInString(value) > limit {
+			truncated = true
+			return boundedString(value, limit)
+		}
+		return value
+	}
+	finding := repositoryMonitorRepairFinding{
+		ID: field(f.ID, 128), Priority: field(f.Priority, 16), Title: field(f.Title, 320), File: f.File,
+		Line: f.Line, AlreadyRaised: field(f.AlreadyRaised, 128), Blocking: f.blocking,
+		OutsideChanges: f.OutsideChanges, SecuritySensitive: f.SecuritySensitive,
+	}
+	if utf8.RuneCountInString(f.File) > 640 || strings.ContainsAny(f.File, "\r\n\t") || redactRepositoryMonitorReviewText(f.File) != f.File {
+		finding.File, finding.Line = "", 0
+		truncated = true
+	}
+	finding.Truncated = truncated
+	return finding
+}
+
+func (f repositoryMonitorRepairFinding) fitCore(limit int) (repositoryMonitorRepairFinding, []byte, int) {
+	encoded, _ := json.Marshal(f)
+	cost := utf8.RuneCount(encoded) + 1
+	if cost > limit && (f.File != "" || f.Line != 0 || f.AlreadyRaised != "") {
+		f.File, f.Line, f.AlreadyRaised, f.Truncated = "", 0, "", true
+		encoded, _ = json.Marshal(f)
+		cost = utf8.RuneCount(encoded) + 1
+	}
+	if cost > limit && f.Title != "" {
+		f.Title, f.Truncated = "", true
+		encoded, _ = json.Marshal(f)
+		cost = utf8.RuneCount(encoded) + 1
+	}
+	return f, encoded, cost
+}
+
+func (f repositoryMonitorRepairFinding) withDetails(body, recommendation string, budget int) []byte {
+	b := []rune(sanitizeRepositoryMonitorReviewText(body, repositoryMonitorValidationEvidenceLimit))
+	r := []rune(sanitizeRepositoryMonitorReviewText(recommendation, repositoryMonitorValidationEvidenceLimit))
+	longest := max(len(b), len(r))
+	encode := func(n int) []byte {
+		value := f
+		value.Body, value.Recommendation = string(b[:min(n, len(b))]), string(r[:min(n, len(r))])
+		value.Truncated = f.Truncated || n > 0 && n < longest
+		value.DetailsOmitted = n == 0 && longest > 0
+		encoded, _ := json.Marshal(value)
+		return encoded
+	}
+	_, encoded := repositoryMonitorRepairEvidencePrefix(longest, budget, encode)
+	return encoded
+}
+
+func repositoryMonitorRepairEvidencePrefix(length, budget int, encode func(int) []byte) (int, []byte) {
+	if full := encode(length); utf8.RuneCount(full) <= budget {
+		return length, full
+	}
+	n := max(0, sort.Search(length, func(n int) bool { return utf8.RuneCount(encode(n)) > budget })-1)
+	return n, encode(n)
+}
+
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem, ciInput *repositoryMonitorRepairCIInput) (string, error) {
 	payload := map[string]any{"schemaVersion": "orka.prRepair.input.v1", "repo": repo, "prNumber": pr.Number, repositoryMonitorFieldHeadSHA: pr.HeadSHA, intentField: intent, "lastVerdict": item.LastVerdict, "skipReason": item.SkipReason} //nolint:goconst // Stable JSON field names mirror the prompt schema.
 	if item.LastReviewID != "" && r.Store != nil {
@@ -1686,13 +1885,7 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(c
 			return "", err
 		}
 		if review != nil && review.MonitorNamespace == monitor.Namespace && review.MonitorName == monitor.Name && review.Kind == repositoryMonitorPullRequestKind && review.Number == pr.Number && review.HeadSHA == pr.HeadSHA {
-			openJSON := review.FindingsJSON
-			if findings, err := repositoryMonitorReviewFindingsFromRecord(review); err == nil {
-				if encoded, err := repositoryMonitorReviewFindingsJSON(repositoryMonitorOpenFindings(findings)); err == nil {
-					openJSON = encoded
-				}
-			}
-			payload["reviewEvidence"] = sanitizeRepositoryMonitorReviewText(review.Summary+"\n"+openJSON, repositoryMonitorValidationEvidenceLimit)
+			payload["reviewEvidence"] = renderRepositoryMonitorRepairReviewEvidence(monitor.Spec, review)
 			if review.ValidationEvidence != "" {
 				payload["validationEvidence"] = boundRepositoryMonitorValidationEvidence(review.ValidationEvidence)
 			}
