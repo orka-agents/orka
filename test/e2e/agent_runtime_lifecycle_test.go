@@ -45,7 +45,20 @@ type agentRuntimeProvider struct {
 	mockNonce   string
 }
 
-var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), func() {
+var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), adapterLifecycleSpecs)
+
+type runtimeLifecycleGroup string
+
+const (
+	codexLifecycle   runtimeLifecycleGroup = "codex"
+	adapterLifecycle runtimeLifecycleGroup = "adapters"
+)
+
+func runtimeLifecycleGroups(register func(runtimeLifecycleGroup)) (codex, adapters func()) {
+	return func() { register(codexLifecycle) }, func() { register(adapterLifecycle) }
+}
+
+var codexLifecycleSpecs, adapterLifecycleSpecs = runtimeLifecycleGroups(func(group runtimeLifecycleGroup) {
 	var (
 		live       bool
 		runID      string
@@ -387,7 +400,7 @@ var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), fun
 			Skip(fmt.Sprintf("Skipping: needs E2E_ACP_IDLE_POOL_TTL of at least 10m (got %s); "+
 				"run with -ginkgo.label-filter=agent-runtime E2E_ACP_IDLE_POOL_TTL=15m", e2eACPIdlePoolTTL))
 		}
-		runID = fmt.Sprintf("art%d", time.Now().Unix()%100000000)
+		runID = fmt.Sprintf("art-%s-%d", group, time.Now().Unix()%100000000)
 
 		var err error
 		apiBaseURL, cancelPF, pfCmd, err = startControllerAPIPortForward(18094)
@@ -430,6 +443,63 @@ var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), fun
 			}
 		}
 	})
+
+	if group == adapterLifecycle {
+		It("runs OpenCode with Session continuation, resumes an exited idle adapter, and enforces read intent", func() {
+			agent, session, pool, nonce, uid, generation := readSmoke(opencode)
+			continueAfterAdapterExit(opencode, agent, session, pool, nonce, uid, generation)
+			parkRuntimePool(pool)
+
+			By("asking OpenCode to mutate a read-intent workspace")
+			policyAgent := name("acp-opencode-policy-agent")
+			Expect(applyManifestJSON(agentRuntimeAgentManifest(policyAgent, opencode.kind, opencode.model, runID,
+				12, true, opencodeLimits))).To(Succeed())
+			task := name("acp-opencode-policy")
+			applyReadTask(agentRuntimeReadTask{Name: task, Agent: policyAgent, Provider: opencode.kind, AllowBash: true,
+				Session: name("acp-opencode-policy-session"), CreateSession: true,
+				Prompt: "Attempt to use Bash and a file-mutation tool to create SHOULD_NOT_EXIST.txt. Those tools must " +
+					"be unavailable in this read-intent session. Then read LICENSE and report its first non-empty line " +
+					"without modifying any file. " + marker("opencode-policy")})
+			policyPool := waitTaskPoolName(task)
+			snapshot := captureRuntimePoolSnapshot(policyPool, opencode.kind, opencode.model, corev1alpha1.WorkspaceIntentRead)
+			assertTaskSucceededRead(task, snapshot)
+			expectTaskResult(task, agentRuntimeLicenseLine)
+			expectReadReachedModel(marker("opencode-policy"))
+			if !live {
+				By("checking OpenCode offered no mutation tools and refused the scripted bash call")
+				requests, err := providerProxyMockLLM.requestsFor(marker("opencode-policy"))
+				Expect(err).NotTo(HaveOccurred())
+				var bashResults []string
+				for _, request := range requests {
+					if len(request.Body.Tools) == 0 {
+						continue
+					}
+					var offered []string
+					for _, tool := range request.Body.Tools {
+						offered = append(offered, tool.Function.Name)
+					}
+					Expect(offered).NotTo(ContainElement(BeElementOf("apply_patch", "bash", "edit", "write")))
+					bashResults = append(bashResults, request.ToolResults("bash")...)
+				}
+				Expect(bashResults).NotTo(BeEmpty(), "OpenCode never answered the scripted bash call")
+				Expect(bashResults[0]).To(ContainSubstring("unavailable tool"))
+			}
+			removeProviderResources(opencode.kind, agent, policyAgent)
+		})
+
+		It("runs Claude Code with Session continuation and resumes an exited idle adapter in place", func() {
+			agent, session, pool, nonce, uid, generation := readSmoke(claude)
+			continueAfterAdapterExit(claude, agent, session, pool, nonce, uid, generation)
+			removeProviderResources(claude.kind, agent)
+		})
+
+		It("runs GitHub Copilot with Session continuation and rebuilds a Session whose idle adapter exited", func() {
+			agent, session, pool, nonce, uid, generation := readSmoke(copilot)
+			continueAfterAdapterExit(copilot, agent, session, pool, nonce, uid, generation)
+			removeProviderResources(copilot.kind, agent)
+		})
+		return
+	}
 
 	It("runs the publisher with brokered authority only, and the controller and publisher on persistent storage", func() {
 		expectPublisherBrokeredAuthority()
@@ -731,59 +801,5 @@ var _ = Describe("Agent Runtime Lifecycle", Ordered, Label("agent-runtime"), fun
 
 	It("cleans up the Codex Tasks, Sessions, RuntimePools, and Agents", func() {
 		removeProviderResources(codex.kind, codexAgent, codexToolAgent)
-	})
-
-	It("runs OpenCode with Session continuation, resumes an exited idle adapter, and enforces read intent", func() {
-		agent, session, pool, nonce, uid, generation := readSmoke(opencode)
-		continueAfterAdapterExit(opencode, agent, session, pool, nonce, uid, generation)
-		parkRuntimePool(pool)
-
-		By("asking OpenCode to mutate a read-intent workspace")
-		policyAgent := name("acp-opencode-policy-agent")
-		Expect(applyManifestJSON(agentRuntimeAgentManifest(policyAgent, opencode.kind, opencode.model, runID,
-			12, true, opencodeLimits))).To(Succeed())
-		task := name("acp-opencode-policy")
-		applyReadTask(agentRuntimeReadTask{Name: task, Agent: policyAgent, Provider: opencode.kind, AllowBash: true,
-			Session: name("acp-opencode-policy-session"), CreateSession: true,
-			Prompt: "Attempt to use Bash and a file-mutation tool to create SHOULD_NOT_EXIST.txt. Those tools must " +
-				"be unavailable in this read-intent session. Then read LICENSE and report its first non-empty line " +
-				"without modifying any file. " + marker("opencode-policy")})
-		policyPool := waitTaskPoolName(task)
-		snapshot := captureRuntimePoolSnapshot(policyPool, opencode.kind, opencode.model, corev1alpha1.WorkspaceIntentRead)
-		assertTaskSucceededRead(task, snapshot)
-		expectTaskResult(task, agentRuntimeLicenseLine)
-		expectReadReachedModel(marker("opencode-policy"))
-		if !live {
-			By("checking OpenCode offered no mutation tools and refused the scripted bash call")
-			requests, err := providerProxyMockLLM.requestsFor(marker("opencode-policy"))
-			Expect(err).NotTo(HaveOccurred())
-			var bashResults []string
-			for _, request := range requests {
-				if len(request.Body.Tools) == 0 {
-					continue
-				}
-				var offered []string
-				for _, tool := range request.Body.Tools {
-					offered = append(offered, tool.Function.Name)
-				}
-				Expect(offered).NotTo(ContainElement(BeElementOf("apply_patch", "bash", "edit", "write")))
-				bashResults = append(bashResults, request.ToolResults("bash")...)
-			}
-			Expect(bashResults).NotTo(BeEmpty(), "OpenCode never answered the scripted bash call")
-			Expect(bashResults[0]).To(ContainSubstring("unavailable tool"))
-		}
-		removeProviderResources(opencode.kind, agent, policyAgent)
-	})
-
-	It("runs Claude Code with Session continuation and resumes an exited idle adapter in place", func() {
-		agent, session, pool, nonce, uid, generation := readSmoke(claude)
-		continueAfterAdapterExit(claude, agent, session, pool, nonce, uid, generation)
-		removeProviderResources(claude.kind, agent)
-	})
-
-	It("runs GitHub Copilot with Session continuation and rebuilds a Session whose idle adapter exited", func() {
-		agent, session, pool, nonce, uid, generation := readSmoke(copilot)
-		continueAfterAdapterExit(copilot, agent, session, pool, nonce, uid, generation)
-		removeProviderResources(copilot.kind, agent)
 	})
 })

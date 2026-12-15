@@ -1076,6 +1076,12 @@ func createTerminalPromptAttempt(
 			controlstore.PromptExecutionAccepted, controlstore.PromptExecutionOutcomeUnknown,
 		}
 	case controlstore.PromptExecutionFailed, controlstore.PromptExecutionCancelled:
+	case controlstore.PromptExecutionQueued, controlstore.PromptExecutionReserved,
+		controlstore.PromptExecutionSessionStarting, controlstore.PromptExecutionPlanned,
+		controlstore.PromptExecutionSubmitting, controlstore.PromptExecutionSubmittedUnknown,
+		controlstore.PromptExecutionAccepted, controlstore.PromptExecutionRunning,
+		controlstore.PromptExecutionSettling:
+		fallthrough
 	default:
 		t.Fatalf("unsupported terminal execution fixture state %q", executionState)
 	}
@@ -1115,6 +1121,13 @@ func createTerminalPromptAttempt(
 		}
 	case controlstore.PromptDeliveryConflict:
 		deliveryPath = []controlstore.PromptDeliveryState{controlstore.PromptDeliveryValidating, controlstore.PromptDeliveryConflict}
+	case controlstore.PromptDeliveryValidating, controlstore.PromptDeliveryPreparing,
+		controlstore.PromptDeliveryPrepared, controlstore.PromptDeliveryPublishing,
+		controlstore.PromptDeliveryVerifying, controlstore.PromptDeliveryDeliveredSuperseded,
+		controlstore.PromptDeliveryReadValidated, controlstore.PromptDeliveryNoChange,
+		controlstore.PromptDeliveryReadOnlyWorkspaceModified, controlstore.PromptDeliveryCredentialBlocked,
+		controlstore.PromptDeliveryPublicationOutcomeUnknown:
+		fallthrough
 	default:
 		t.Fatalf("unsupported terminal delivery fixture state %q", deliveryState)
 	}
@@ -1232,9 +1245,13 @@ func terminalPromptAttemptExecutionForTest(state controlstore.PromptExecutionSta
 		return corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionOutcomeCancelled, true
 	case controlstore.PromptExecutionOutcomeUnknown:
 		return corev1alpha1.TaskExecutionStateOutcomeUnknown, corev1alpha1.TaskExecutionOutcomeOutcomeUnknown, true
-	default:
-		return "", "", false
+	case controlstore.PromptExecutionQueued, controlstore.PromptExecutionReserved,
+		controlstore.PromptExecutionSessionStarting, controlstore.PromptExecutionPlanned,
+		controlstore.PromptExecutionSubmitting, controlstore.PromptExecutionSubmittedUnknown,
+		controlstore.PromptExecutionAccepted, controlstore.PromptExecutionRunning,
+		controlstore.PromptExecutionSettling:
 	}
+	return "", "", false
 }
 
 func terminalPromptAttemptPhaseForTest(
@@ -1252,6 +1269,11 @@ func terminalPromptAttemptPhaseForTest(
 			return corev1alpha1.TaskPhaseSucceeded
 		case controlstore.PromptDeliveryCancelledBeforePublish:
 			return corev1alpha1.TaskPhaseCancelled
+		case controlstore.PromptDeliveryValidating, controlstore.PromptDeliveryPreparing,
+			controlstore.PromptDeliveryPrepared, controlstore.PromptDeliveryPublishing,
+			controlstore.PromptDeliveryVerifying, controlstore.PromptDeliveryReadOnlyWorkspaceModified,
+			controlstore.PromptDeliveryConflict, controlstore.PromptDeliveryCredentialBlocked,
+			controlstore.PromptDeliveryPublicationOutcomeUnknown:
 		}
 	}
 	return corev1alpha1.TaskPhaseFailed

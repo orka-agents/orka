@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -49,7 +50,7 @@ function SessionUnavailable({ title, icon, headline, hint, alert = false }: {
 export function SessionDetail({ sessionId }: { sessionId: string }) {
   const { data: session, isLoading, error } = useSession(sessionId)
   const deleteSession = useDeleteSession()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const search = useSearch({ from: '/sessions/$sessionId' })
   const [tabState, setTabState] = useState<{ override: string | null; seen?: string }>({ override: null })
   if (tabState.seen !== search.tab) setTabState({ override: null, seen: search.tab })
@@ -57,7 +58,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const activeTab = SESSION_TABS.has(requestedTab) ? requestedTab : 'overview'
   const setTab = (tab: string) => {
     setTabState({ override: tab, seen: search.tab })
-    navigate({ to: '/sessions/$sessionId', params: { sessionId }, search: { tab }, replace: true })
+    void navigate({ to: '/sessions/$sessionId', params: { sessionId }, search: { tab }, replace: true })
   }
 
   const handleDelete = async (name: string) => {
@@ -65,7 +66,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     try {
       await deleteSession.mutateAsync(name)
       toast.success('Session deleted')
-      navigate({ to: '/sessions' })
+      void navigate({ to: '/sessions' })
     } catch (err) {
       toast.error(`Failed to delete session: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }

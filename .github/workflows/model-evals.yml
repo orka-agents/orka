@@ -70,12 +70,27 @@ jobs:
           check-latest: true
           cache: true
 
-      - name: Azure keyless login (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v2.3.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Mint GitHub OIDC token for Azure workload identity
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        run: |
+          set -Eeuo pipefail
+          : "${AZURE_CLIENT_ID:?AZURE_CLIENT_ID must be set}"
+          : "${AZURE_TENANT_ID:?AZURE_TENANT_ID must be set}"
+          : "${ACTIONS_ID_TOKEN_REQUEST_URL:?ACTIONS_ID_TOKEN_REQUEST_URL must be set}"
+          : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?ACTIONS_ID_TOKEN_REQUEST_TOKEN must be set}"
+          token_file="${RUNNER_TEMP}/azure-federated-token"
+          umask 077
+          curl -fsSL \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+            | python3 -c 'import json, sys; token = json.load(sys.stdin)["value"]; assert isinstance(token, str) and token; sys.stdout.write(token)' \
+            > "${token_file}"
+          echo "AZURE_CLIENT_ID=${AZURE_CLIENT_ID}" >> "${GITHUB_ENV}"
+          echo "AZURE_TENANT_ID=${AZURE_TENANT_ID}" >> "${GITHUB_ENV}"
+          echo "AZURE_FEDERATED_TOKEN_FILE=${token_file}" >> "${GITHUB_ENV}"
+          echo "AZURE_TOKEN_CREDENTIALS=WorkloadIdentityCredential" >> "${GITHUB_ENV}"
 
       - name: Run model evals via Vekil
         env:
@@ -86,6 +101,10 @@ jobs:
           ORKA_EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate || '0' }}
           ORKA_EVAL_OUTPUT_DIR: ${{ runner.temp }}/orka-model-evals
         run: bash scripts/model-evals.sh
+
+      - name: Clean up federated token
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/azure-federated-token"
 
       - name: Upload eval scorecard artifact
         if: always()

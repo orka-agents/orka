@@ -8,13 +8,16 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	kubestore "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 var _ = Describe("ACP delivery projection", func() {
@@ -25,8 +28,17 @@ var _ = Describe("ACP delivery projection", func() {
 			db, err := sqlite.NewDB(filepath.Join(GinkgoT().TempDir(), "control.db"))
 			Expect(err).NotTo(HaveOccurred())
 			defer func() { Expect(db.Close()).To(Succeed()) }()
-			controlStore := sqlite.NewStore(db, "test")
-			epochs := NewControllerEpochManager(controlStore, "controller")
+			controlNamespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "delivery-control-"}}
+			Expect(k8sClient.Create(ctx, controlNamespace)).To(Succeed())
+			defer func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), controlNamespace))).To(Succeed())
+			}()
+			persistence := sealedStore(GinkgoT(), sqlite.NewStore(db, "test"))
+			controlStore, err := kubestore.NewComposite(
+				k8sClient, controlNamespace.Name, persistence, kubestore.WithAPIReader(k8sClient),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			epochs := NewControllerEpochManager(controlStore, "controller").WithStorage(storagev1.StateContract, persistence)
 			epochCtx, cancelEpoch := context.WithCancel(ctx)
 			epochDone := make(chan error, 1)
 			go func() { epochDone <- epochs.Start(epochCtx) }()

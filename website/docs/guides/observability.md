@@ -145,9 +145,15 @@ spans never capture prompts, completions, raw tool arguments or error text, even
 if a content-capture environment variable is set.
 
 **Collector routing is an operator prerequisite.** Managed RuntimePool network
-policies permit DNS, controller API and provider proxy traffic; enabling telemetry
+policies permit only controller API and provider proxy traffic; enabling telemetry
 does not add collector egress. Under an enforcing CNI, configure a separate,
-narrowly selected collector route/policy before expecting exports. Pod-level
+narrowly selected collector route/policy before expecting exports. By default,
+managed RuntimePool Pods have no DNS resolver and resolve only the controller API
+and provider proxy hosts, so a Pod-backed supervisor can export only to a collector
+endpoint given as an IP address. With `--acp-runtime-pool-cluster-dns=true` they
+use cluster DNS and can reach a collector by host name; that option re-opens
+recursive DNS from runtime Pods (see
+[ACP runtime Pods have no DNS](../operations/upgrading.md#runtime-pod-dns)). Pod-level
 collector access also permits provider children to reach that collector, because
 they share the Pod network. Choose a collector and authorization boundary
 accordingly. This feature does not install a collector or alter managed policies.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -892,11 +893,11 @@ func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "github-token", Namespace: "default"},
 		Data:       map[string][]byte{"token": []byte("test-token")},
 	}
-	cl := fake.NewClientBuilder().
+	cl := withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
 		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).
-		Build()
+		Build())
 	reconciler := &RepositoryMonitorReconciler{
 		Client:           cl,
 		Scheme:           scheme,
@@ -2001,22 +2002,20 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	if len(posted.Comments) != 1 || posted.Comments[0].Path != "main.go" || posted.Comments[0].Line != 10 || posted.Comments[0].Side != "RIGHT" {
 		t.Fatalf("posted comments = %#v, want one RIGHT-side line 10 comment", posted.Comments)
 	}
-	if strings.Contains(posted.Body, "@team") || strings.Contains(posted.Body, "@alice") || strings.Contains(posted.Comments[0].Body, "@alice") {
-		t.Fatalf("posted review was not mention-neutralized: body=%q comment=%q", posted.Body, posted.Comments[0].Body)
-	}
-	if strings.Contains(posted.Body, "\n/merge") || strings.Contains(posted.Body, "<!-- fake marker -->") {
-		t.Fatalf("posted review did not neutralize active command/comment text: %q", posted.Body)
-	}
+	requireRepositoryMonitorPostedReviewInert(t, posted)
 	for _, want := range []string{"Unmapped", "P3", "<!-- orka:repo-monitor namespace=default name=publish-inline pr=1 head=sha1"} {
 		if !strings.Contains(posted.Body, want) {
 			t.Fatalf("posted body missing %q: %s", want, posted.Body)
 		}
 	}
+	if publishServer.PutCount != 1 || !strings.Contains(publishServer.PutBody, "#discussion_r1") || strings.Contains(publishServer.PutBody, "Handle safely.") || !strings.Contains(publishServer.PutBody, "Summarize only.") {
+		t.Fatalf("want one compact update retaining out-of-diff details, got %d updates:\n%s", publishServer.PutCount, publishServer.PutBody)
+	}
 	publishRecords, _, err := monitorStore.ListReviewPublishRecords(ctx, store.ReviewPublishRecordFilter{Namespace: "default", MonitorName: "publish-inline", Limit: 10})
 	if err != nil {
 		t.Fatalf("ListReviewPublishRecords() error = %v", err)
 	}
-	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || !strings.HasPrefix(publishRecords[0].BodyDigest, "sha256:") {
+	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || publishRecords[0].BodyDigest != repositoryMonitorBodyDigest(publishServer.PutBody) {
 		t.Fatalf("publishRecords = %#v, want succeeded GitHub review record", publishRecords)
 	}
 	item, err := monitorStore.GetMonitorItem(ctx, "default", "publish-inline", repositoryMonitorPullRequestKind, "1")
@@ -2025,6 +2024,16 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	}
 	if item.LastPublishPhase != repositoryMonitorPublishPhaseSucceeded || item.LastPublishURL == "" {
 		t.Fatalf("item = %#v, want succeeded publish status", item)
+	}
+}
+
+func requireRepositoryMonitorPostedReviewInert(t *testing.T, posted repositoryMonitorPullRequestReviewRequest) {
+	t.Helper()
+	if strings.Contains(posted.Body, "@team") || strings.Contains(posted.Body, "@alice") || strings.Contains(posted.Comments[0].Body, "@alice") {
+		t.Fatalf("posted review was not mention-neutralized: body=%q comment=%q", posted.Body, posted.Comments[0].Body)
+	}
+	if strings.Contains(posted.Body, "\n/merge") || strings.Contains(posted.Body, "<!-- fake marker -->") {
+		t.Fatalf("posted review did not neutralize active command/comment text: %q", posted.Body)
 	}
 }
 
@@ -4170,6 +4179,8 @@ type repositoryMonitorPublishTestServerConfig struct {
 	PostStatus  int
 	PostBody    string
 	PutBody     string
+
+	CommentsStatus int
 }
 
 type repositoryMonitorPublishTestServer struct {
@@ -4181,8 +4192,22 @@ type repositoryMonitorPublishTestServer struct {
 	PutBody      string
 }
 
-func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPublishTestServerConfig) *repositoryMonitorPublishTestServer {
+func (s *repositoryMonitorPublishTestServer) writeReviewComments(t *testing.T, w http.ResponseWriter, cfg repositoryMonitorPublishTestServerConfig) {
 	t.Helper()
+	if cfg.CommentsStatus != 0 {
+		http.Error(w, `{"message":"unavailable"}`, cfg.CommentsStatus)
+		return
+	}
+	comments := make([]repositoryMonitorReviewComment, 0, len(s.PostedReview.Comments))
+	for index, comment := range s.PostedReview.Comments {
+		comments = append(comments, repositoryMonitorReviewComment{ID: int64(index + 1), Body: comment.Body})
+	}
+	if err := json.NewEncoder(w).Encode(comments); err != nil {
+		t.Fatalf("encode review comments: %v", err)
+	}
+}
+
+func (cfg repositoryMonitorPublishTestServerConfig) withDefaults() repositoryMonitorPublishTestServerConfig {
 	if cfg.State == "" {
 		cfg.State = "open"
 	}
@@ -4207,6 +4232,12 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 	if cfg.PutBody == "" {
 		cfg.PutBody = cfg.PostBody
 	}
+	return cfg
+}
+
+func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPublishTestServerConfig) *repositoryMonitorPublishTestServer {
+	t.Helper()
+	cfg = cfg.withDefaults()
 	testServer := &repositoryMonitorPublishTestServer{}
 	testServer.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != repositoryMonitorTestBearerHeader() {
@@ -4218,6 +4249,8 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 			_, _ = w.Write([]byte(repositoryMonitorPublishPullBody(cfg)))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
 			_, _ = w.Write([]byte(cfg.ReviewsBody))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews/123/comments":
+			testServer.writeReviewComments(t, w, cfg)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/files":
 			_, _ = w.Write([]byte(cfg.FilesBody))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/"):
@@ -4627,6 +4660,423 @@ func TestRepositoryMonitorReconcileRejectsLegacyValidationCommandsWithoutPersist
 	}
 	if len(current.Status.Conditions) != 1 || current.Status.Conditions[0].Reason != repositoryMonitorReasonLegacyValidationCommands {
 		t.Fatalf("conditions = %#v, want %s", current.Status.Conditions, repositoryMonitorReasonLegacyValidationCommands)
+	}
+}
+
+func TestRepositoryMonitorReviewTaskFreezesValidationSettings(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		validation     corev1alpha1.RepositoryMonitorValidationSpec
+		wantAnnotation string
+	}{
+		{
+			name: "image with a memory limit",
+			validation: corev1alpha1.RepositoryMonitorValidationSpec{
+				Image: repositoryMonitorValidationTestImage,
+				Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+					Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("8Gi"))},
+				},
+			},
+			wantAnnotation: `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"8Gi"}},"timeout":"45m0s"}`,
+		},
+		{
+			name:           "image with defaults",
+			validation:     corev1alpha1.RepositoryMonitorValidationSpec{Image: repositoryMonitorValidationTestImage},
+			wantAnnotation: `{"resources":{"requests":{"cpu":"100m","memory":"512Mi"},"limits":{"cpu":"1","memory":"2Gi"}},"timeout":"45m0s"}`,
+		},
+		{
+			name: "no image writes no settings",
+			validation: corev1alpha1.RepositoryMonitorValidationSpec{
+				Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+					Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("8Gi"))},
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			monitor := &corev1alpha1.RepositoryMonitor{
+				TypeMeta:   metav1.TypeMeta{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor"},
+				ObjectMeta: metav1.ObjectMeta{Name: "freeze-settings", Namespace: "default", UID: "uid-freeze-settings"},
+				Spec: corev1alpha1.RepositoryMonitorSpec{
+					RepoURL:    "https://github.com/orka-agents/orka",
+					Agents:     corev1alpha1.RepositoryMonitorAgents{Reviewer: &corev1alpha1.AgentReference{Name: "reviewer"}},
+					Validation: tt.validation,
+				},
+			}
+			run := &store.MonitorRun{
+				ID:               "run-freeze-settings",
+				MonitorNamespace: "default",
+				MonitorName:      "freeze-settings",
+				Trigger:          "manual",
+				Phase:            repositoryMonitorRunPhaseQueued,
+				StartedAt:        time.Now().Add(-1 * time.Minute),
+			}
+			pr := repositoryMonitorPullRequest{
+				Number:      1,
+				BaseBranch:  repositoryMonitorTestDefaultBranch,
+				HeadSHA:     "sha1",
+				HeadRepo:    "orka-agents/orka",
+				HeadRepoURL: "https://github.com/orka-agents/orka.git",
+			}
+			cl := withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+				WithObjects(repositoryMonitorControllerObjects(monitor)...).
+				Build())
+			server := newRepositoryMonitorReviewContextUnavailableServer(t)
+			t.Cleanup(server.Close)
+			reconciler := &RepositoryMonitorReconciler{
+				Client:           cl,
+				Scheme:           scheme,
+				Store:            setupControllerSQLiteStore(t),
+				GitHubAPIBaseURL: server.URL,
+			}
+
+			taskName, _, err := reconciler.createRepositoryMonitorReviewTask(ctx, monitor, run, "orka-agents", "orka", "", pr)
+			if err != nil {
+				t.Fatalf("createRepositoryMonitorReviewTask() error = %v", err)
+			}
+			var task corev1alpha1.Task
+			if err := cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: taskName}, &task); err != nil {
+				t.Fatalf("Get review task() error = %v", err)
+			}
+			got, present := task.Annotations[labels.AnnotationRepositoryValidationSettings]
+			if tt.wantAnnotation == "" {
+				if present {
+					t.Fatalf("review Task carries settings %q without a validation image", got)
+				}
+				return
+			}
+			if got != tt.wantAnnotation {
+				t.Fatalf("settings annotation = %q, want %q", got, tt.wantAnnotation)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskReusesReservedSettingsAfterCreateFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	initial, err := tools.EncodeRepositoryValidationSettings(fixture.monitor.Spec.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := fixture.create(t); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.Annotations[labels.AnnotationRepositoryValidationSettings]; got != initial {
+		t.Fatalf("retry settings = %q, want reserved settings %q", got, initial)
+	}
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	fixture.pr.Title = "original review title"
+	originalRunID := fixture.run.ID
+	originalPriority := repositoryMonitorReviewTaskPriority(fixture.run)
+	const requestKey = "same-label-request"
+	create := func() (string, bool, error) {
+		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+	}
+	base := fixture.reconciler.Client
+	createErr := errors.New("review Task creation failed")
+	fixture.reconciler.Client = &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+	if _, _, err := create(); !errors.Is(err, createErr) {
+		t.Fatalf("first create = %v, want %v", err, createErr)
+	}
+	fixture.reconciler.Client = base
+	fixture.run.ID = "next-run"
+	fixture.run.TargetNumber = fixture.pr.Number
+	fixture.pr.Title = "changed review title"
+	name, created, err := create()
+	if err != nil || !created {
+		t.Fatalf("retry create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := base.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if task.Annotations[labels.AnnotationMonitorRunID] != originalRunID || task.Labels[labels.LabelMonitorRun] != labels.SelectorValue(originalRunID) {
+		t.Fatal("retried Task did not retain its reserved run identity")
+	}
+	if task.Spec.Priority == nil || *task.Spec.Priority != originalPriority || !strings.Contains(task.Spec.Prompt, "original review title") {
+		t.Fatal("retried Task did not retain its reserved spec")
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, fixture.reconciler.Store, &task, fixture.monitor); err != nil {
+		t.Fatalf("validate retried Task binding: %v", err)
+	}
+	if got, created, err := create(); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+func TestRepositoryMonitorReviewTaskFinalizesItsBindingAfterARecordingFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+	fixture.monitor.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: repositoryMonitorTestReadCredential}
+	fixture.reconciler.Client = interceptor.NewClient(fixture.reconciler.Client.(crclient.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+			if task, ok := obj.(*corev1alpha1.Task); ok && task.Spec.Workspace != nil && task.Spec.Workspace.ReadCredentialRef != nil && task.Spec.Workspace.ReadCredentialRef.Key == "" {
+				task.Spec.Workspace.ReadCredentialRef.Key = repositoryMonitorTokenKey
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	bindings := &repositoryMonitorFinalBindingErrorStore{RepositoryMonitorStore: fixture.reconciler.Store, err: errors.New("binding store unavailable")}
+	fixture.reconciler.Store = bindings
+	name, _, err := fixture.create(t)
+	if !tools.IsRepositoryValidationCommandBindingInvalid(err) || !strings.Contains(err.Error(), bindings.err.Error()) {
+		t.Fatalf("create = %v, want the failed finalization", err)
+	}
+	var task corev1alpha1.Task
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	if task.UID == "" || task.Spec.Workspace.ReadCredentialRef == nil || task.Spec.Workspace.ReadCredentialRef.Key != repositoryMonitorTokenKey {
+		t.Fatalf("created review Task UID %q workspace %#v, want a UID and a defaulted read credential", task.UID, task.Spec.Workspace)
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, bindings, &task, fixture.monitor); !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+		t.Fatalf("validate unfinalized review = %v, want invalid binding", err)
+	}
+	bindings.err = nil
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+	if err := tools.ValidateRepositoryValidationReviewBinding(ctx, bindings, &task, fixture.monitor); err != nil {
+		t.Fatalf("validate finalized review: %v", err)
+	}
+}
+
+func TestRepositoryMonitorRequestedReviewRecoveryRequiresCurrentAuthorization(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		reviewer   string
+		wantFinal  bool
+		wantRecErr bool
+	}{
+		"unchanged reviewer": {reviewer: repositoryMonitorReviewContextReviewer, wantFinal: true},
+		"replaced reviewer":  {reviewer: "replacement-reviewer", wantRecErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+			fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "3Gi", tools.RepositoryValidationTimeout)
+			const requestKey = "recovered-label-request"
+			create := func() (string, bool, error) {
+				return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
+					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+			}
+			base := fixture.reconciler.Client
+			createErr := errors.New("review Task creation response lost")
+			capture := &repositoryMonitorReviewCreateErrorClient{Client: base, err: createErr}
+			fixture.reconciler.Client = capture
+			if _, _, err := create(); !errors.Is(err, createErr) {
+				t.Fatalf("first create = %v, want %v", err, createErr)
+			}
+			fixture.reconciler.Client = base
+			if capture.created == nil {
+				t.Fatal("first attempt did not render a review Task")
+			}
+			if err := base.Create(ctx, capture.created); err != nil {
+				t.Fatal(err)
+			}
+			fixture.monitor.Spec.Agents.Reviewer = &corev1alpha1.AgentReference{Name: tt.reviewer}
+			_, created, err := create()
+			if created || (err != nil) != tt.wantRecErr {
+				t.Fatalf("recover = %v, %v; want error %v", created, err, tt.wantRecErr)
+			}
+			var task corev1alpha1.Task
+			if err := base.Get(ctx, types.NamespacedName{Namespace: capture.created.Namespace, Name: capture.created.Name}, &task); err != nil {
+				t.Fatal(err)
+			}
+			err = tools.ValidateRepositoryValidationReviewBinding(ctx, fixture.reconciler.Store, &task, fixture.monitor)
+			if tt.wantFinal && err != nil {
+				t.Fatalf("validate recovered review: %v", err)
+			}
+			if !tt.wantFinal && !tools.IsRepositoryValidationCommandBindingInvalid(err) {
+				t.Fatalf("validate review with a superseded reviewer = %v, want invalid binding", err)
+			}
+		})
+	}
+}
+
+type repositoryMonitorReviewCreateErrorClient struct {
+	crclient.Client
+	err     error
+	created *corev1alpha1.Task
+}
+
+func (client *repositoryMonitorReviewCreateErrorClient) Create(_ context.Context, obj crclient.Object, _ ...crclient.CreateOption) error {
+	if task, ok := obj.(*corev1alpha1.Task); ok {
+		client.created = task.DeepCopy()
+	}
+	return client.err
+}
+
+type repositoryMonitorFinalBindingErrorStore struct {
+	store.RepositoryMonitorStore
+	err error
+}
+
+func (s *repositoryMonitorFinalBindingErrorStore) CreateMonitorEvent(ctx context.Context, event *store.MonitorEvent) error {
+	if s.err != nil && strings.HasPrefix(event.ID, "mevt-validation-review-uid-") {
+		return s.err
+	}
+	return s.RepositoryMonitorStore.CreateMonitorEvent(ctx, event)
+}
+
+func withRepositoryMonitorTaskUIDs(cl crclient.WithWatch) crclient.WithWatch {
+	return interceptor.NewClient(cl, interceptor.Funcs{
+		Create: func(ctx context.Context, c crclient.WithWatch, obj crclient.Object, opts ...crclient.CreateOption) error {
+			if obj.GetUID() == "" {
+				obj.SetUID(types.UID("uid-" + obj.GetName()))
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+}
+
+func TestRepositoryMonitorReviewTaskAdoptsPreUpgradeBinding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	fixture.monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+	name, created, err := fixture.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %q, %v, %v; want a created review", name, created, err)
+	}
+	var task corev1alpha1.Task
+	if err := fixture.reconciler.Get(ctx, types.NamespacedName{Namespace: fixture.monitor.Namespace, Name: name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	delete(task.Annotations, labels.AnnotationRepositoryValidationSettings)
+	if err := fixture.reconciler.Update(ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	legacyStore := setupControllerSQLiteStore(t)
+	fixture.reconciler.Store = legacyStore
+	event, err := tools.RepositoryValidationReviewBindingEvent(&task, fixture.monitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyStore.CreateMonitorEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	fixture.monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("", "4Gi", 30*time.Minute)
+	if got, created, err := fixture.create(t); err != nil || created || got != name {
+		t.Fatalf("adopt legacy = %q, %v, %v; want existing review %q", got, created, err, name)
+	}
+}
+
+func TestRepositoryValidationDefaultsMatchTaskResourceDefaults(t *testing.T) {
+	t.Parallel()
+	got := tools.DefaultRepositoryValidationSettings().Resources
+	want := defaultTaskResourceRequirements()
+	for _, pair := range []struct {
+		name      string
+		got, want corev1.ResourceList
+	}{{"requests", got.Requests, want.Requests}, {"limits", got.Limits, want.Limits}} {
+		if len(pair.got) != len(pair.want) {
+			t.Fatalf("%s = %v, want %v", pair.name, pair.got, pair.want)
+		}
+		for name, wantQuantity := range pair.want {
+			gotQuantity := pair.got[name]
+			if gotQuantity.Cmp(wantQuantity) != 0 {
+				t.Fatalf("%s %s = %s, want %s", pair.name, name, gotQuantity.String(), wantQuantity.String())
+			}
+		}
+	}
+}
+
+func TestRepositoryMonitorRejectsInvalidValidationSettings(t *testing.T) {
+	t.Parallel()
+	for name, validation := range map[string]corev1alpha1.RepositoryMonitorValidationSpec{
+		"memory request above its limit": {
+			Image: repositoryMonitorValidationTestImage,
+			Resources: &corev1alpha1.RepositoryMonitorValidationResources{
+				Requests: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("4Gi"))},
+				Limits:   &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("2Gi"))},
+			},
+		},
+		"timeout above the maximum": {
+			Image:   repositoryMonitorValidationTestImage,
+			Timeout: &metav1.Duration{Duration: 2 * time.Hour},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			monitorStore := setupControllerSQLiteStore(t)
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() error = %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("corev1 AddToScheme() error = %v", err)
+			}
+			monitor := repositoryMonitorReviewIngestTestMonitor("invalid-validation-settings")
+			monitor.Spec.Validation = validation
+			cl := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).
+				WithObjects(repositoryMonitorControllerObjects(monitor)...).
+				Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
+
+			if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: monitor.Name}}); err != nil {
+				t.Fatalf("Reconcile() error = %v", err)
+			}
+
+			if _, err := monitorStore.GetRepositoryMonitor(ctx, monitor.Namespace, monitor.Name); err != store.ErrNotFound {
+				t.Fatalf("GetRepositoryMonitor() error = %v, want ErrNotFound", err)
+			}
+			var current corev1alpha1.RepositoryMonitor
+			if err := cl.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}, &current); err != nil {
+				t.Fatalf("Get monitor() error = %v", err)
+			}
+			if current.Status.Phase != repositoryMonitorPhaseError {
+				t.Fatalf("phase = %q, want %q", current.Status.Phase, repositoryMonitorPhaseError)
+			}
+			if len(current.Status.Conditions) != 1 || current.Status.Conditions[0].Reason != repositoryMonitorReasonValidationSettingsInvalid || !strings.Contains(current.Status.Conditions[0].Message, "spec.validation.") {
+				t.Fatalf("conditions = %#v, want %s naming the field", current.Status.Conditions, repositoryMonitorReasonValidationSettingsInvalid)
+			}
+		})
 	}
 }
 
@@ -5725,8 +6175,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode issue status comment body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Orka Issue Status") {
-				t.Fatalf("status comment body = %#v, want Orka Issue Status", body)
+			if !strings.Contains(fmt.Sprint(body["body"]), "## Pull request opened") {
+				t.Fatalf("status comment body = %#v, want the pull request headline", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/7701":
@@ -5734,7 +6184,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode status comment update body: %v", err)
 			}
-			if !strings.Contains(fmt.Sprint(body["body"]), "Linked PR: #177") {
+			if !strings.Contains(fmt.Sprint(body["body"]), "Pull request: #177") {
 				t.Fatalf("updated status comment body = %#v, want linked PR", body)
 			}
 			_, _ = w.Write([]byte(`{"id":7701,"html_url":"https://github.com/orka-agents/orka/issues/77#issuecomment-7701"}`))
@@ -5815,7 +6265,7 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	branch := repositoryMonitorIssueTaskPushBranch(&implementationTask)
-	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorPublicationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
+	if implementationTask.Spec.SessionRef == nil || implementationTask.Spec.SessionRef.Name != repositoryMonitorImplementationSessionName(monitor, branch) || implementationTask.Spec.SessionRef.Append {
 		t.Fatalf("implementation task session = %#v, want stable branch owner", implementationTask.Spec.SessionRef)
 	}
 	markRepositoryMonitorTestTaskDelivered(t, ctx, cl, implTaskName, branch, "head77")
@@ -5878,8 +6328,11 @@ func TestRepositoryMonitorImplementationBudgetIgnoresFailedActionsButCountsMutat
 	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-blocked", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 44, SnapshotDigest: item.SnapshotDigest, Phase: repositoryMonitorIssuePhaseImplementationQueued, WorkActionID: "wa-blocked", CreatedAt: time.Now()}); err != nil {
 		t.Fatalf("CreateImplementationJob(blocked) error = %v", err)
 	}
+	if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{ID: "impl-opened", MonitorNamespace: "default", MonitorName: monitor.Name, IssueNumber: 46, Phase: repositoryMonitorIssuePhasePROpened}); err != nil {
+		t.Fatalf("CreateImplementationJob(pr_opened) error = %v", err)
+	}
 	if reason, err := reconciler.issueImplementationBudgetBlockReason(ctx, monitor, item, ""); err != nil || reason != "" {
-		t.Fatalf("blocked job reason=%q err=%v, want no active budget block", reason, err)
+		t.Fatalf("blocked and pr_opened jobs reason=%q err=%v, want no active budget block", reason, err)
 	}
 
 	if err := monitorStore.CreateWorkAction(ctx, &store.WorkAction{ID: "wa-succeeded", MonitorNamespace: "default", MonitorName: monitor.Name, TargetKind: repositoryMonitorIssueKind, TargetNumber: 45, DesiredAction: "implement", Status: repositoryMonitorWorkActionStatusSucceeded, CreatedAt: time.Now()}); err != nil {
@@ -7017,7 +7470,7 @@ func TestRepositoryMonitorResearchUpdatesStatusComment(t *testing.T) {
 	}
 	record := &store.ActionRecord{PayloadJSON: `{"schemaVersion":"orka.issueResearch.v1","problemStatement":"CI lacks performance regression coverage for the proxy hot path.","needsHuman":true}`}
 	item := &store.MonitorItem{MonitorName: "m", Number: 354, WorkflowPhase: "blocked", SkipReason: "needs_human"}
-	body := renderRepositoryMonitorIssueStatusComment(item, record)
+	body := renderRepositoryMonitorIssueStatusComment(repositoryMonitorCommentArt{}, item, record, "", false)
 	if !strings.Contains(body, "CI lacks performance regression coverage") {
 		t.Fatalf("research problem statement missing from status comment: %q", body)
 	}

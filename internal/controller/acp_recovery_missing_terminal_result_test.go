@@ -59,7 +59,15 @@ func newTerminalTaskMissingResultFixture(t *testing.T, delivery store.PromptDeli
 		t.Fatal(err)
 	}
 	if deleting {
-		deleteACPOutageTestTask(t, fixture, nil)
+		deleteACPOutageTestTask(t, fixture, func(task *corev1alpha1.Task) {
+			receipt, err := taskScopedRuntimeSessionCleanupDigest(
+				task.UID, task.Status.Execution.Attempt, attempt.RuntimeInstanceID, attempt.SessionUID, attempt.SessionLeaseGeneration,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.Status.Execution.RuntimeSessionCleanupDigest = receipt
+		})
 	}
 	results := &countingResultStore{ResultStore: fixture.controlStore}
 	fixture.dispatcher.ResultStore = results

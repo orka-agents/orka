@@ -41,6 +41,19 @@ const (
 	approvalTestAuthKey  = "api_key"
 )
 
+func TestApprovalBatchProceedsExplicitly(t *testing.T) {
+	for _, gate := range []*approvalGate{nil, {required: map[string]struct{}{gatedDispatchTool: {}}}} {
+		calls := []llm.ToolCall{{Name: "ungated", Arguments: json.RawMessage(`{}`)}}
+		decision, err := processApprovalBatch(t.Context(), calls, gate, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := decision.(approvalBatchProceed); !ok {
+			t.Fatalf("ungated batch returned %T, want approvalBatchProceed", decision)
+		}
+	}
+}
+
 func TestApprovalGatePrescansBatchBeforeExecutingGatedTool(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -1674,16 +1687,17 @@ func TestRequestApprovalToolInvalidTargetArgumentsFailClosed(t *testing.T) {
 				{ID: "call-other", Name: "other_tool", Arguments: json.RawMessage(`{"ok":true}`)},
 			}
 			recorder := common.NewFakeEventRecorder()
-			messages, result, stop, continueLLM, err := processApprovalBatch(
-				context.Background(), nil, calls, gate,
+			decision, err := processApprovalBatch(
+				context.Background(), calls, gate,
 				map[string]struct{}{"request_approval": {}}, customTools, recorder, baseToolCtx,
 			)
 			if err != nil {
 				t.Fatalf("processApprovalBatch() error = %v", err)
 			}
-			if stop || !continueLLM || result != "" || len(messages) != len(calls) {
-				t.Fatalf("approval batch = (%+v, %q, %v, %v), want validation results and continuation",
-					messages, result, stop, continueLLM)
+			rejected, continueLLM := decision.(approvalBatchRejected)
+			messages := rejected.toolResults
+			if !continueLLM || len(messages) != len(calls) {
+				t.Fatalf("approval batch = %#v, want validation results and continuation", decision)
 			}
 			if messages[0].ToolCallID != "call-approval" || !strings.Contains(messages[0].Content, "targetArguments") {
 				t.Fatalf("approval tool result = %+v, want targetArguments validation error", messages[0])
@@ -2796,11 +2810,12 @@ func TestRequestApprovalRawArgumentsFailClosed(t *testing.T) {
 				}
 				calls := []llm.ToolCall{{ID: "malformed", Name: toolName, Arguments: json.RawMessage(tt.args)}}
 				recorder := common.NewFakeEventRecorder()
-				messages, result, stop, continueLLM, err := processApprovalBatch(context.Background(), nil, calls,
+				decision, err := processApprovalBatch(context.Background(), calls,
 					gate, map[string]struct{}{"request_approval": {}}, customTools, recorder, baseToolCtx)
-				if err != nil || stop || !continueLLM || result != "" || len(messages) != 1 {
-					t.Fatalf("invalid raw call did not return validation: messages=%v result=%q stop=%v continue=%v err=%v",
-						messages, result, stop, continueLLM, err)
+				rejected, continueLLM := decision.(approvalBatchRejected)
+				messages := rejected.toolResults
+				if err != nil || !continueLLM || len(messages) != 1 {
+					t.Fatalf("invalid raw call did not return validation: decision=%#v err=%v", decision, err)
 				}
 				if strings.Contains(messages[0].Content, "already approved") {
 					t.Fatal("malformed raw call matched an existing approval")
