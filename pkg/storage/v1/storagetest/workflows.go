@@ -495,6 +495,11 @@ func runFindingAliasUpserts(t *testing.T, provider storagev1.StateProvider, obse
 	require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("canonical", "high")))
 	require.NoError(t, provider.UpsertFinding(ctx, workflowFinding("alias", "high")))
 	require.NoError(t, provider.MarkFindingDuplicate(ctx, workflowNamespace, "alias", "canonical"))
+	padded := workflowFinding("padded-canonical", "high")
+	padded.ID = " canonical "
+	require.NoError(t, provider.UpsertFinding(ctx, padded))
+	require.ErrorIs(t, provider.MarkFindingDuplicate(ctx, workflowNamespace, "alias", padded.ID), storagev1.ErrValidation)
+	require.Equal(t, "canonical", requireWorkflowFinding(t, provider, "alias").DuplicateOf)
 	otherScan := workflowFinding("other-scan", "high")
 	otherScan.RepositoryScan = "another-scan"
 	require.NoError(t, provider.UpsertFinding(ctx, otherScan))
@@ -512,6 +517,7 @@ func runFindingAliasUpserts(t *testing.T, provider storagev1.StateProvider, obse
 		{"cross-namespace", otherNamespace.ID, storagev1.ErrNotFound},
 		{"cross-scan", otherScan.ID, storagev1.ErrValidation},
 		{"alias-target", "alias", storagev1.ErrValidation},
+		{"padded-target", padded.ID, storagev1.ErrValidation},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			finding := workflowFinding(test.name, "high")
@@ -576,6 +582,37 @@ type FindingAliasLink struct {
 
 func RunFindingAliasCorruption(t *testing.T, seed func(t *testing.T, namespace string, links []FindingAliasLink) storagev1.StateProvider) {
 	t.Helper()
+	t.Run("same-scan-chain", func(t *testing.T) {
+		provider := wrapState(seed(t, workflowNamespace, []FindingAliasLink{
+			{"start", workflowScan, "middle"}, {"middle", workflowScan, "canonical"}, {"canonical", workflowScan, ""},
+		}))
+		start := requireWorkflowFinding(t, provider, "start")
+		middle := requireWorkflowFinding(t, provider, "middle")
+		require.NoError(t, provider.UpdateFindingState(t.Context(), workflowNamespace, start.ID, "dismissed"))
+		canonical := requireWorkflowFinding(t, provider, "canonical")
+		require.Equal(t, "dismissed", canonical.State)
+		require.NotZero(t, canonical.DecisionAt)
+		require.Equal(t, start, requireWorkflowFinding(t, provider, start.ID))
+		require.Equal(t, middle, requireWorkflowFinding(t, provider, middle.ID))
+	})
+
+	t.Run("dangling-alias-target-insert", func(t *testing.T) {
+		provider := wrapState(seed(t, workflowNamespace, []FindingAliasLink{
+			{"start", workflowScan, "missing"}, {"canonical", workflowScan, ""},
+		}))
+		start := requireWorkflowFinding(t, provider, "start")
+		for _, upsert := range []func(context.Context, *storagev1.Finding) error{provider.UpsertFinding, provider.UpsertObservedFinding} {
+			for _, test := range []struct{ id, fingerprint string }{{"", "missing"}, {"missing", "different-fingerprint"}} {
+				finding := workflowFinding(test.fingerprint, "high")
+				finding.ID, finding.DuplicateOf = test.id, "canonical"
+				require.ErrorIs(t, upsert(t.Context(), finding), storagev1.ErrValidation)
+				_, err := provider.GetFinding(t.Context(), workflowNamespace, "missing")
+				require.ErrorIs(t, err, storagev1.ErrNotFound)
+				require.Equal(t, start, requireWorkflowFinding(t, provider, start.ID))
+			}
+		}
+	})
+
 	for _, test := range []struct {
 		name  string
 		links []FindingAliasLink
@@ -583,6 +620,7 @@ func RunFindingAliasCorruption(t *testing.T, seed func(t *testing.T, namespace s
 		{"self", []FindingAliasLink{{"start", workflowScan, "start"}}},
 		{"cycle", []FindingAliasLink{{"start", workflowScan, "second"}, {"second", workflowScan, "start"}}},
 		{"dangling", []FindingAliasLink{{"start", workflowScan, "absent"}}},
+		{"padded-dangling", []FindingAliasLink{{"start", workflowScan, " absent "}}},
 		{"cross-scan", []FindingAliasLink{{"start", workflowScan, "other"}, {"other", "another-scan", ""}}},
 		{"cross-scan-chain", []FindingAliasLink{{"start", workflowScan, "middle"}, {"middle", workflowScan, "other"}, {"other", "another-scan", ""}}},
 	} {

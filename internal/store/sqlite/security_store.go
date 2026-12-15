@@ -754,18 +754,21 @@ func (s *Store) validateFindingDuplicate(ctx context.Context, finding *store.Fin
 			return nil
 		}
 		id = storedID
-		var dependents int
-		if err := s.securityDB().QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM security_findings WHERE namespace = ? AND duplicate_of = ?`,
-			finding.Namespace, storedID,
-		).Scan(&dependents); err != nil {
-			return err
-		}
-		if dependents != 0 {
-			return store.ValidationErrorf("finding already has aliases and cannot become an alias; use MarkFindingDuplicate")
-		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
+	}
+	if strings.TrimSpace(finding.DuplicateOf) != finding.DuplicateOf {
+		return store.ValidationErrorf("canonical finding ID must not contain surrounding whitespace")
+	}
+	var hasAliases bool
+	if err := s.securityDB().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM security_findings WHERE namespace = ? AND duplicate_of = ?)`,
+		finding.Namespace, id,
+	).Scan(&hasAliases); err != nil {
+		return err
+	}
+	if hasAliases {
+		return store.ValidationErrorf("finding already has aliases and cannot become an alias via upsert")
 	}
 	if finding.DuplicateOf == id {
 		return store.ValidationErrorf("duplicate finding must have a distinct canonical ID")
@@ -1268,6 +1271,9 @@ func (s *Store) MarkFindingDuplicate(ctx context.Context, namespace, id, canonic
 func (s *Store) markFindingDuplicateWrite(ctx context.Context, namespace, id, canonicalID string) error {
 	if strings.TrimSpace(namespace) == "" || strings.TrimSpace(id) == "" || strings.TrimSpace(canonicalID) == "" || id == canonicalID {
 		return store.ValidationErrorf("duplicate finding namespace, ID, and distinct canonical ID are required")
+	}
+	if strings.TrimSpace(canonicalID) != canonicalID {
+		return store.ValidationErrorf("canonical finding ID must not contain surrounding whitespace")
 	}
 	return s.withSecurityTransaction(ctx, func(tx *Store) error {
 		return tx.markFindingDuplicate(ctx, namespace, id, canonicalID)
