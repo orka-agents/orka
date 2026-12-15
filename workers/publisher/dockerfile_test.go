@@ -3,29 +3,40 @@ package publisher
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/orka-agents/orka/internal/dockerfilecheck"
 )
 
 const debianBookwormSlimImage = `docker\.io/library/debian:bookworm-slim@sha256:[0-9a-f]{64}`
 
 var (
-	goBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$BUILDPLATFORM ` +
+	goBuilderImage = regexp.MustCompile(`^FROM --platform=\$BUILDPLATFORM ` +
 		`docker\.io/library/golang:\d+\.\d+\.\d+-bookworm@sha256:[0-9a-f]{64} AS service-builder$`)
-	gitBuilderImage = regexp.MustCompile(`(?m)^FROM --platform=\$TARGETPLATFORM ` +
+	gitBuilderImage = regexp.MustCompile(`^FROM --platform=\$TARGETPLATFORM ` +
 		debianBookwormSlimImage + ` AS git-builder$`)
-	fromInstruction = regexp.MustCompile(`(?im)^[\t ]*FROM[\t ]+[^\r\n]*`)
-	runtimeImage    = regexp.MustCompile(`(?i:^FROM)[\t ]+` + debianBookwormSlimImage + `$`)
-	continuation    = regexp.MustCompile(`[\t ]*\\[\t ]*\n(?:[\t ]*(?:#[^\n]*)?\n)*[\t ]*`)
+	runtimeImage = regexp.MustCompile(`^FROM ` + debianBookwormSlimImage + `$`)
 )
 
-func joinContinuations(contents string) string {
-	return continuation.ReplaceAllString(contents, " ")
+func fromStages(t *testing.T, contents string) []string {
+	t.Helper()
+	instructions, err := dockerfilecheck.Parse(strings.Split(contents, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := make([]string, 0, len(instructions))
+	for _, instruction := range instructions {
+		if instruction.Name == "FROM" {
+			stages = append(stages, "FROM "+strings.Join(strings.Fields(instruction.Args), " "))
+		}
+	}
+	return stages
 }
 
-func hasPinnedRuntimeStage(contents string) bool {
-	stages := fromInstruction.FindAllString(joinContinuations(contents), -1)
-	return len(stages) > 0 && runtimeImage.MatchString(strings.TrimSpace(stages[len(stages)-1]))
+func hasPinnedRuntimeStage(stages []string) bool {
+	return len(stages) > 0 && runtimeImage.MatchString(stages[len(stages)-1])
 }
 
 func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
@@ -35,14 +46,14 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	contents := strings.ReplaceAll(string(data), "\r\n", "\n")
-	instructions := joinContinuations(contents)
-	if !goBuilderImage.MatchString(instructions) {
+	stages := fromStages(t, contents)
+	if !slices.ContainsFunc(stages, goBuilderImage.MatchString) {
 		t.Errorf("Dockerfile has no digest-pinned golang:<version>-bookworm service-builder stage")
 	}
-	if !gitBuilderImage.MatchString(instructions) {
+	if !slices.ContainsFunc(stages, gitBuilderImage.MatchString) {
 		t.Error("Dockerfile has no digest-pinned Debian bookworm-slim git-builder stage for $TARGETPLATFORM")
 	}
-	if !hasPinnedRuntimeStage(contents) {
+	if !hasPinnedRuntimeStage(stages) {
 		t.Error("Dockerfile final stage must use digest-pinned Debian bookworm-slim without a platform override")
 	}
 	required := []string{
@@ -72,7 +83,7 @@ func TestDockerfilePinsCleanRoomProfile(t *testing.T) {
 			t.Errorf("Dockerfile contains forbidden mutable/provider surface %q", value)
 		}
 	}
-	for _, line := range fromInstruction.FindAllString(instructions, -1) {
+	for _, line := range stages {
 		if !strings.Contains(line, "@sha256:") {
 			t.Errorf("un-pinned base image: %s", line)
 		}
@@ -89,7 +100,7 @@ func TestPinnedRuntimeStageRequiresFinalFrom(t *testing.T) {
 		"FROM \\\n  --platform=$BUILDPLATFORM \\\n  " + base,
 		"FROM \\\n  docker.io/library/debian:bookworm-slim",
 	} {
-		if hasPinnedRuntimeStage("FROM " + base + "\n" + finalFrom + "\n") {
+		if hasPinnedRuntimeStage(fromStages(t, "FROM "+base+"\n"+finalFrom+"\n")) {
 			t.Errorf("accepted noncompliant final stage %q", finalFrom)
 		}
 	}
@@ -102,7 +113,7 @@ func TestPinnedRuntimeStageAcceptsContinuedFinalFrom(t *testing.T) {
 		"FROM \\\n  " + base,
 		"FROM \\\n  # pinned runtime\n  " + base,
 	} {
-		if !hasPinnedRuntimeStage("FROM scratch\n" + finalFrom + "\nUSER 65532:65532\n") {
+		if !hasPinnedRuntimeStage(fromStages(t, "FROM scratch\n"+finalFrom+"\nUSER 65532:65532\n")) {
 			t.Errorf("rejected compliant continued final stage %q", finalFrom)
 		}
 	}
@@ -113,10 +124,22 @@ func TestContinuedBuilderStagesAreRecognized(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	contents := "FROM --platform=$BUILDPLATFORM \\\n  docker.io/library/golang:1.27.4-bookworm" + digest +
 		" AS service-builder\n"
-	if goBuilderImage.MatchString(contents) {
-		t.Fatal("test fixture must be unrecognized before continuation joining")
-	}
-	if !goBuilderImage.MatchString(joinContinuations(contents)) {
+	if !slices.ContainsFunc(fromStages(t, contents), goBuilderImage.MatchString) {
 		t.Error("continued golang service-builder stage not recognized")
+	}
+}
+
+func TestFromStagesIgnoreCommentsAndHeredocs(t *testing.T) {
+	t.Parallel()
+	base := "docker.io/library/debian:bookworm-slim@sha256:" + strings.Repeat("a", 64)
+	contents := "FROM " + base + "\n# This comment does not continue \\\n" +
+		"FROM debian:trixie-slim\n" +
+		"COPY <<-'EOF' /script\nFROM " + base + "\n\tEOF\n"
+	stages := fromStages(t, contents)
+	if len(stages) != 2 || stages[1] != "FROM debian:trixie-slim" {
+		t.Fatalf("got stages %q, want both real FROM instructions and no heredoc content", stages)
+	}
+	if hasPinnedRuntimeStage(stages) {
+		t.Fatal("accepted an unpinned final stage hidden by a comment or heredoc")
 	}
 }

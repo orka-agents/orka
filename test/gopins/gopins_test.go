@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/orka-agents/orka/internal/dockerfilecheck"
+	"mvdan.cc/sh/v3/shell"
 )
 
 var (
@@ -125,65 +128,15 @@ func (c *checker) toolchain(rel string) string {
 }
 
 func (c *checker) images(rel, source string, reference func(string) string) {
-	if c.scanImages(rel, source, reference, false) == 0 {
-		c.missing(rel, "golang image")
-	}
-}
-
-type instruction struct {
-	line int
-	text string
-}
-
-func (c *checker) scanImages(rel, source string, reference func(string) string, dockerfile bool) int {
-	lines := c.lines(rel)
-	entries := make([]instruction, 0, len(lines))
-	if dockerfile {
-		entries = dockerInstructions(lines)
-	} else {
-		for i, line := range lines {
-			entries = append(entries, instruction{line: i + 1, text: line})
-		}
-	}
 	count := 0
-	for _, entry := range entries {
-		if c.recordImage(rel, entry.line, source, reference(entry.text), dockerfile) {
+	for index, line := range c.lines(rel) {
+		if c.recordImage(rel, index+1, source, reference(line), false) {
 			count++
 		}
 	}
-	return count
-}
-
-func dockerInstructions(lines []string) []instruction {
-	var entries []instruction
-	var current strings.Builder
-	start := 0
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if start != 0 && (trimmed == "" || strings.HasPrefix(trimmed, "#")) {
-			continue
-		}
-		if start == 0 {
-			start = i + 1
-		}
-		continued := strings.HasSuffix(trimmed, "\\")
-		if continued {
-			trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "\\"))
-		}
-		if current.Len() > 0 && trimmed != "" {
-			current.WriteByte(' ')
-		}
-		current.WriteString(trimmed)
-		if !continued {
-			entries = append(entries, instruction{line: start, text: current.String()})
-			current.Reset()
-			start = 0
-		}
+	if count == 0 {
+		c.missing(rel, "golang image")
 	}
-	if start != 0 {
-		entries = append(entries, instruction{line: start, text: current.String()})
-	}
-	return entries
 }
 
 func (c *checker) recordImage(rel string, line int, source, ref string, sameDigest bool) bool {
@@ -223,30 +176,67 @@ func (c *checker) checkDigest(file string, line int, tag, digest string) {
 	}
 }
 
-func dockerImage() func(string) string {
-	stages := make(map[string]bool)
-	return func(line string) string {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
-			return ""
-		}
-		operands := fields[1:]
-		for len(operands) > 0 && strings.HasPrefix(operands[0], "--") {
-			operands = operands[1:]
-		}
-		if len(operands) == 0 {
-			return ""
-		}
-		ref := operands[0]
-		isStage := stages[strings.ToLower(ref)]
-		if len(operands) == 3 && strings.EqualFold(operands[1], "AS") {
-			stages[strings.ToLower(operands[2])] = true
-		}
-		if isStage {
-			return ""
-		}
-		return ref
+func (c *checker) scanDockerImages(rel string) int {
+	instructions, err := dockerfilecheck.Parse(c.lines(rel))
+	if err != nil {
+		c.problems = append(c.problems, fmt.Sprintf("%s:%v", rel, err))
+		return 0
 	}
+	defaults := make(map[string]string)
+	env := func(key string) string { return defaults[key] }
+	stages := make(map[string]bool)
+	seenFrom := false
+	count := 0
+	for _, instruction := range instructions {
+		switch {
+		case instruction.Name == "ARG" && !seenFrom:
+			key, value, hasDefault := strings.Cut(instruction.Args, "=")
+			if !hasDefault {
+				continue
+			}
+			fields, err := shell.Fields(value, env)
+			if err != nil || len(fields) > 1 {
+				c.problems = append(c.problems, fmt.Sprintf("%s:%d: cannot resolve global ARG %s", rel, instruction.Line, key))
+			} else {
+				defaults[key] = strings.Join(fields, "")
+			}
+		case instruction.Name == "FROM":
+			seenFrom = true
+			ref, err := dockerBase(instruction.Args, stages, env)
+			if err != nil {
+				c.problems = append(c.problems, fmt.Sprintf("%s:%d: cannot resolve FROM: %v", rel, instruction.Line, err))
+			} else if c.recordImage(rel, instruction.Line, "golang image", ref, true) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func dockerBase(args string, stages map[string]bool, env func(string) string) (string, error) {
+	operands := strings.Fields(args)
+	for len(operands) > 0 && strings.HasPrefix(operands[0], "--") {
+		operands = operands[1:]
+	}
+	if len(operands) == 0 {
+		return "", nil
+	}
+	fields, err := shell.Fields(operands[0], env)
+	if err != nil {
+		return "", err
+	}
+	if len(fields) > 1 {
+		return "", fmt.Errorf("base image expanded to multiple words")
+	}
+	ref := strings.Join(fields, "")
+	isStage := stages[strings.ToLower(ref)]
+	if len(operands) == 3 && strings.EqualFold(operands[1], "AS") {
+		stages[strings.ToLower(operands[2])] = true
+	}
+	if isStage {
+		return "", nil
+	}
+	return ref, nil
 }
 
 func documentedImage(line string) string {
@@ -276,7 +266,7 @@ func TestScanDockerImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			if got := check.scanImages("Dockerfile", "golang image", dockerImage(), true); got != 1 {
+			if got := check.scanDockerImages("Dockerfile"); got != 1 {
 				t.Fatalf("found %d Go images, want 1", got)
 			}
 			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion {
@@ -289,7 +279,7 @@ func TestScanDockerImages(t *testing.T) {
 	}
 }
 
-func TestScanContinuedDockerImages(t *testing.T) {
+func TestScanDockerfileInstructions(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	for _, test := range []struct {
 		name         string
@@ -317,6 +307,19 @@ func TestScanContinuedDockerImages(t *testing.T) {
 			wantVersion: "1.27.4",
 			wantLine:    1,
 		},
+		{
+			name:        "backslash in a standalone comment",
+			contents:    "# this comment does not continue \\\nFROM golang:1.27.4" + digest + "\n",
+			wantVersion: "1.27.4",
+			wantLine:    2,
+		},
+		{
+			name: "heredoc body is not a Dockerfile instruction",
+			contents: "FROM scratch\nRUN <<'SCRIPT' <<-MORE\nFROM golang:1.27.3\nSCRIPT\n" +
+				"FROM golang:1.27.2\n\tMORE\nFROM golang:1.27.4" + digest + "\n",
+			wantVersion: "1.27.4",
+			wantLine:    7,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -324,7 +327,7 @@ func TestScanContinuedDockerImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			if got := check.scanImages("Dockerfile", "golang image", dockerImage(), true); got != 1 {
+			if got := check.scanDockerImages("Dockerfile"); got != 1 {
 				t.Fatalf("found %d Go images, want 1", got)
 			}
 			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion || check.pins[0].line != test.wantLine {
@@ -334,6 +337,23 @@ func TestScanContinuedDockerImages(t *testing.T) {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
 		})
+	}
+}
+
+func TestScanDockerImagesResolvesGlobalArgDefault(t *testing.T) {
+	root := t.TempDir()
+	contents := "ARG GO_TAG=1.27.3\nARG GO_IMAGE=\"golang:$GO_TAG\"\nFROM ${GO_IMAGE}\n"
+	if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := &checker{root: root, expected: "1.27.4"}
+	if got := check.scanDockerImages("Dockerfile"); got != 1 {
+		t.Fatalf("found %d Go images, want 1", got)
+	}
+	check.checkVersions()
+	if len(check.problems) != 2 || !strings.Contains(check.problems[0], "not pinned by @sha256 digest") ||
+		!strings.Contains(check.problems[1], "at or above") {
+		t.Errorf("got problems %v, want missing digest and outdated version", check.problems)
 	}
 }
 
@@ -351,7 +371,7 @@ func TestDocumentedDigestMayLag(t *testing.T) {
 	}
 	check := &checker{root: root}
 	check.images("README.md", "documented Go builder", documentedImage)
-	check.scanImages("Dockerfile", "golang image", dockerImage(), true)
+	check.scanDockerImages("Dockerfile")
 	if len(check.problems) != 0 {
 		t.Errorf("a Dockerfile digest refresh must not need a README edit: %v", check.problems)
 	}
@@ -394,7 +414,7 @@ func TestSameTagNeedsSameDigest(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := &checker{root: root}
-			check.scanImages("Dockerfile", "golang image", dockerImage(), true)
+			check.scanDockerImages("Dockerfile")
 			if len(check.problems) != test.wantProblems {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
 			}
@@ -477,7 +497,7 @@ func (c *checker) dockerfiles() {
 	}
 	images := 0
 	for _, rel := range found {
-		images += c.scanImages(rel, "golang image", dockerImage(), true)
+		images += c.scanDockerImages(rel)
 	}
 	if images == 0 {
 		c.missing(".", "golang image in any Dockerfile")
