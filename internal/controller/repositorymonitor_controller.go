@@ -51,6 +51,7 @@ const (
 
 	repositoryMonitorRunPhaseQueued            = "queued"
 	repositoryMonitorRunPhaseRunning           = "running"
+	repositoryMonitorRunPhaseWaitingForSession = "waiting_for_session"
 	repositoryMonitorRunPhaseSucceeded         = "succeeded"
 	repositoryMonitorRunPhaseFailed            = "failed"
 	repositoryMonitorRunRetryScheduled         = "retry_scheduled"
@@ -593,15 +594,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	if mutationRetryAfter > 0 && (requeueAfter == 0 || mutationRetryAfter < requeueAfter) {
 		requeueAfter = mutationRetryAfter
 	}
-	if state.suspended {
-		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseSuspended, "Suspended", "Repository monitor scheduled runs are suspended")
-		return ctrl.Result{RequeueAfter: requeueAfter}, err
-	}
-	if state.scheduleErr != nil {
-		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonInvalidSchedule, repositoryScanConditionMessage(state.scheduleErr.Error(), "invalid monitor schedule"))
-		return ctrl.Result{RequeueAfter: requeueAfter}, err
-	}
-	if state.schedule != nil {
+	if !state.suspended && state.scheduleErr == nil && state.schedule != nil {
 		run, next, err := r.enqueueScheduledRunIfDue(ctx, monitor, state.schedule)
 		if err != nil {
 			logger.Error(err, "failed to enqueue scheduled repository monitor run")
@@ -611,6 +604,27 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		if next > 0 && (requeueAfter == 0 || next < requeueAfter) {
 			requeueAfter = next
 		}
+	}
+
+	if queuedRun == nil {
+		run, next, err := r.processWaitingRepositoryMonitorRepairRun(ctx, monitor, state.owner, state.repository)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if run != nil {
+			return ctrl.Result{RequeueAfter: 15 * time.Second}, r.updateStatusAfterMonitorRun(ctx, monitor, run)
+		}
+		if next > 0 && (requeueAfter == 0 || next < requeueAfter) {
+			requeueAfter = next
+		}
+	}
+	if state.suspended {
+		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseSuspended, "Suspended", "Repository monitor scheduled runs are suspended")
+		return ctrl.Result{RequeueAfter: requeueAfter}, err
+	}
+	if state.scheduleErr != nil {
+		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseError, repositoryMonitorReasonInvalidSchedule, repositoryScanConditionMessage(state.scheduleErr.Error(), "invalid monitor schedule"))
+		return ctrl.Result{RequeueAfter: requeueAfter}, err
 	}
 
 	if queuedCommands || ingestedRepairs || ingestedIssueActions || ingestedReviews || publishedReviews {
@@ -819,6 +833,23 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
 		return nil, requeueAfter, nil
 	}
+	return r.processSelectedMonitorRun(ctx, monitor, run, owner, repository)
+}
+
+func (r *RepositoryMonitorReconciler) processWaitingRepositoryMonitorRepairRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository string) (*store.MonitorRun, time.Duration, error) {
+	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRunPhaseWaitingForSession, OldestFirst: true, Limit: 1,
+	})
+	if err != nil || len(runs) == 0 {
+		return nil, 0, err
+	}
+	if next := time.Until(runs[0].StartedAt); next > 0 {
+		return nil, minimumRepositoryMonitorRequeueAfter(next), nil
+	}
+	return r.processSelectedMonitorRun(ctx, monitor, runs[0], owner, repository)
+}
+
+func (r *RepositoryMonitorReconciler) processSelectedMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run store.MonitorRun, owner, repository string) (*store.MonitorRun, time.Duration, error) {
 	runKey := repositoryMonitorRunKey(monitor.Namespace, monitor.Name, run.ID)
 	r.markMonitorRunActive(runKey)
 	defer r.markMonitorRunInactive(runKey)
@@ -854,7 +885,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	run.CreatedTaskCount = createdTasks
 	run.SkippedCount = skipped
 	if errors.Is(processErr, errRepositoryMonitorRepairSessionTaskPending) {
-		delay, err := r.requeueRepositoryMonitorRepairRun(ctx, &run, repositoryMonitorReasonRepairSessionTaskPending)
+		delay, err := r.deferRepositoryMonitorRepairRun(ctx, &run, repositoryMonitorRunPhaseWaitingForSession)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1099,6 +1130,9 @@ func repositoryMonitorRunFailureState(err error) string {
 }
 
 func (r *RepositoryMonitorReconciler) updateStatusAfterMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) error {
+	if run.Phase == repositoryMonitorRunPhaseWaitingForSession {
+		return r.updateStatusAfterMonitorRunWith(ctx, monitor, run, repositoryMonitorReasonRepairSessionTaskPending)
+	}
 	value, _ := r.repairRunDeferred.LoadAndDelete(run.ID)
 	reason, _ := value.(string)
 	if run.Phase != repositoryMonitorRunPhaseQueued || run.CompletedAt != nil {

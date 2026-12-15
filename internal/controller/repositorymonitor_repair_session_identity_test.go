@@ -201,9 +201,50 @@ func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *test
 	run, delay, err := fixture.reconciler.executeClaimedMonitorRun(ctx, monitor, *fixture.run, "orka-agents", "orka")
 	require.NoError(t, err)
 	require.Equal(t, repositoryMonitorClaimHandoffRetryDelay, delay)
-	require.Equal(t, repositoryMonitorRunPhaseQueued, run.Phase)
+	require.Equal(t, repositoryMonitorRunPhaseWaitingForSession, run.Phase)
 	require.Nil(t, run.CompletedAt)
 	require.Empty(t, run.Error)
+
+	monitor.Spec.Schedule = "@every 1h"
+	monitor.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	schedule, err := ParseRepositoryMonitorSchedule(monitor)
+	require.NoError(t, err)
+	state := repositoryMonitorReconcileState{owner: "orka-agents", repository: "orka", schedule: schedule}
+	repairAPI := fixture.reconciler.GitHubAPIBaseURL
+	inventoryAPI := newRepositoryMonitorPullRequestInventoryServerWithAuth(t, "[]", "Bearer forge-token")
+	t.Cleanup(inventoryAPI.Close)
+	fixture.reconciler.GitHubAPIBaseURL = inventoryAPI.URL
+
+	run.StartedAt = time.Now().Add(time.Hour)
+	require.NoError(t, env.state.UpdateMonitorRun(ctx, run))
+	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
+	require.NoError(t, err)
+	scheduled, _, err := env.state.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "schedule"})
+	require.NoError(t, err)
+	require.Len(t, scheduled, 1)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, scheduled[0].Phase)
+
+	run.StartedAt = time.Now().Add(-time.Minute)
+	require.NoError(t, env.state.UpdateMonitorRun(ctx, run))
+	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
+	require.NoError(t, err)
+	inventory, err := env.state.GetMonitorRun(ctx, monitor.Namespace, scheduled[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseSucceeded, inventory.Phase)
+	waiting, err := env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseWaitingForSession, waiting.Phase)
+	require.True(t, waiting.StartedAt.Equal(run.StartedAt))
+
+	fixture.reconciler.GitHubAPIBaseURL = repairAPI
+	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
+	require.NoError(t, err)
+	waiting, err = env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseWaitingForSession, waiting.Phase)
+	require.True(t, waiting.StartedAt.After(run.StartedAt))
+	_, err = env.state.GetSession(ctx, monitor.Namespace, name)
+	require.NoError(t, err)
 }
 
 func TestRepositoryMonitorRepairKeepsLastSessionWhenSuccessorNamesAreExhausted(t *testing.T) {

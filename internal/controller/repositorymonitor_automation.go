@@ -262,7 +262,7 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorWorkflowPoll(ctx con
 			return err
 		}
 		for _, run := range recent {
-			if repositoryMonitorRunIsDormantWakeup(&run, now) {
+			if run.Phase == repositoryMonitorRunPhaseWaitingForSession || repositoryMonitorRunIsDormantWakeup(&run, now) {
 				continue
 			}
 			if now.Sub(run.StartedAt) >= repositoryMonitorWorkflowPollInterval {
