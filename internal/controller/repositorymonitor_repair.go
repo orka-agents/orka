@@ -1373,9 +1373,6 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if err != nil || !stale {
 		return err
 	}
-	if control.Lease != nil {
-		return fmt.Errorf("%w: Session %s/%s has an active turn", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
-	}
 	tasks := &corev1alpha1.TaskList{}
 	if err := reader.List(ctx, tasks, client.InNamespace(monitor.Namespace)); err != nil {
 		return err
@@ -1383,8 +1380,11 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
 		if ref := task.Spec.SessionRef; ref != nil && strings.TrimSpace(ref.Name) == sessionName && !task.Status.Phase.IsTerminal() {
-			return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName, task.Name)
+			return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorRepairSessionTaskPending, monitor.Namespace, sessionName, task.Name)
 		}
+	}
+	if control.Lease != nil {
+		return fmt.Errorf("%w: Session %s/%s has an active turn", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
 	}
 	if err := r.requireRepositoryMonitorRepairSessionSuccessor(ctx, monitor, sessionKey, sessionName); err != nil {
 		return err

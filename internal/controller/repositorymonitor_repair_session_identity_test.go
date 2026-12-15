@@ -161,7 +161,8 @@ func TestRepositoryMonitorRepairWaitsForQueuedTaskBeforeRotating(t *testing.T) {
 	h.reconciler.APIReader = h.env.kubeClient
 
 	_, err = h.createRepair(head)
-	require.ErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
+	require.ErrorIs(t, err, errRepositoryMonitorRepairSessionTaskPending)
+	require.NotErrorIs(t, err, errRepositoryMonitorBranchClaimHandoffPending)
 	require.ErrorContains(t, err, queued.Name)
 	require.True(t, h.sessionExists(names[0]))
 
@@ -171,6 +172,38 @@ func TestRepositoryMonitorRepairWaitsForQueuedTaskBeforeRotating(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, names[1], task.Spec.SessionRef.Name)
 	require.False(t, h.sessionExists(names[0]))
+}
+
+func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *testing.T) {
+	ctx := t.Context()
+	fixture := newHandoffRepairFixture(t, ctx)
+	monitor, env := fixture.monitor, fixture.env
+	name := repositoryMonitorRepairSessionNames(monitor, handoffRepairTestBranch)[0]
+	seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, monitor.Namespace, name, "waiting-repair-session")
+	fixture.reconciler.DurableControlStore = &repairSessionControls{
+		DurableControlStore: fixture.reconciler.DurableControlStore,
+		baselines: map[string]*store.VerifiedBranchBaseline{name: {
+			RepositoryID: repairSessionRepository, Ref: "refs/heads/" + handoffRepairTestBranch, SHA: fixture.head,
+		}},
+	}
+	queued := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "waiting-repair", Namespace: monitor.Namespace},
+		Spec: corev1alpha1.TaskSpec{
+			SessionRef: &corev1alpha1.SessionReference{Name: name, Create: true},
+			Timeout:    &metav1.Duration{Duration: 2 * time.Hour},
+		},
+	}
+	require.NoError(t, env.kubeClient.Create(ctx, queued))
+	for range repositoryMonitorClaimHandoffMaxWaits {
+		require.NoError(t, fixture.reconciler.createMonitorEvent(ctx, monitor, fixture.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "previous claim wait", nil))
+	}
+
+	run, delay, err := fixture.reconciler.executeClaimedMonitorRun(ctx, monitor, *fixture.run, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorClaimHandoffRetryDelay, delay)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, run.Phase)
+	require.Nil(t, run.CompletedAt)
+	require.Empty(t, run.Error)
 }
 
 func TestRepositoryMonitorRepairKeepsLastSessionWhenSuccessorNamesAreExhausted(t *testing.T) {
@@ -208,7 +241,8 @@ func TestRepositoryMonitorRepairRotatesForClaimedIdentityBoundRepairer(t *testin
 	agent.Name = h.monitor.Spec.Agents.Repairer.Name
 	identity := identityBoundTestAgent(agent.Name, testClaimGrantedAt.Add(-time.Minute))
 	agent.Spec.Identity = identity.Spec.Identity
-	agent.Spec.Runtime.Ceiling = &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{}}
+	agent.Spec.Runtime.Ceiling = &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read", "Edit", "Bash"}}
+	agent.Spec.Runtime.DefaultAllowedTools = []string{"Read", "Edit", "Bash"}
 	claimedAgent(agent)
 	h.monitor.CreationTimestamp = metav1.NewTime(testClaimGrantedAt.Add(time.Minute))
 	binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace(), h.monitor)
@@ -217,8 +251,31 @@ func TestRepositoryMonitorRepairRotatesForClaimedIdentityBoundRepairer(t *testin
 
 	task, err := h.createRepair(head)
 	require.NoError(t, err)
+	require.NoError(t, binder.validateTaskAgentCompatibility(task, agent))
+	_, err = binder.ExpectedSessionLineage(h.ctx, task)
+	require.NoError(t, err)
 	require.Equal(t, names[1], task.Spec.SessionRef.Name)
 	require.False(t, h.sessionExists(names[0]))
+}
+
+func TestRepositoryMonitorRepairKeepsSessionForIncompatibleTurnCeiling(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	h := newRepairSessionHarness(t)
+	name := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)[0]
+	h.seedSession(name, "session-0", head)
+	h.seedLineage(name, nil)
+	agent := bindingTestAgent()
+	agent.Name = h.monitor.Spec.Agents.Repairer.Name
+	agent.Spec.Runtime.Ceiling = &corev1alpha1.AgentRuntimeCeiling{MaxTurns: new(int32(20))}
+	binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace())
+	h.reconciler.SessionIdentity = binder
+
+	task, err := h.createRepair(head)
+	require.NoError(t, err)
+	require.Equal(t, name, task.Spec.SessionRef.Name)
+	require.True(t, h.sessionExists(name))
+	_, err = binder.ExpectedSessionLineage(h.ctx, task)
+	require.ErrorContains(t, err, "the task resolves to 50")
 }
 
 func TestRepositoryMonitorRepairKeepsSessionWhenEntraProxyCannotServeNewRepairer(t *testing.T) {

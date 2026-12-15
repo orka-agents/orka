@@ -71,6 +71,11 @@ func (r *TaskReconciler) ExpectedSessionLineage(ctx context.Context, probe *core
 	if err := validatePlannedRuntimeRefAgentTaskRestrictions(task, agent, plan); err != nil {
 		return ACPSessionLineageExpectation{}, err
 	}
+	if plan.path == agentExecutionPathACP {
+		if err := validateAgentRuntimeCeiling(task, agent); err != nil {
+			return ACPSessionLineageExpectation{}, err
+		}
+	}
 	if err := r.checkBuiltInRuntimeServedByProviderProxy(agent, plan.path); err != nil {
 		return ACPSessionLineageExpectation{}, err
 	}

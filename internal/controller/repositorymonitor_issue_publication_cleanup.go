@@ -27,10 +27,12 @@ const (
 var (
 	errRepositoryMonitorBranchClaimHandoffPending = errors.New("publication branch claim has not been released to the repair Session")
 	errRepositoryMonitorClaimHandoffExpired       = errors.New("claim_handoff_expired")
+	errRepositoryMonitorRepairSessionTaskPending  = errors.New("repair Session is still referenced by a live Task")
 )
 
 const (
 	repositoryMonitorReasonRepairClaimHandoffPending = "RepairClaimHandoffPending"
+	repositoryMonitorReasonRepairSessionTaskPending  = "RepairSessionTaskPending"
 	repositoryMonitorRepairSessionGenerations        = 64
 )
 
@@ -552,6 +554,17 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 	if len(waits) >= repositoryMonitorClaimHandoffMaxWaits {
 		return 0, false, nil
 	}
+	delay, err := r.requeueRepositoryMonitorRepairRun(ctx, run, repositoryMonitorReasonRepairClaimHandoffPending)
+	if err != nil {
+		return 0, false, err
+	}
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), nil); err != nil {
+		return 0, false, err
+	}
+	return delay, true, nil
+}
+
+func (r *RepositoryMonitorReconciler) requeueRepositoryMonitorRepairRun(ctx context.Context, run *store.MonitorRun, reason string) (time.Duration, error) {
 	delay := r.claimHandoffRetryDelay
 	if delay <= 0 {
 		delay = repositoryMonitorClaimHandoffRetryDelay
@@ -561,13 +574,10 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 	run.CompletedAt = nil
 	run.Error = ""
 	if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
-		return 0, false, err
+		return 0, err
 	}
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), nil); err != nil {
-		return 0, false, err
-	}
-	r.claimHandoffDeferred.Store(run.ID, struct{}{})
-	return delay, true, nil
+	r.repairRunDeferred.Store(run.ID, reason)
+	return delay, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorClaimHandoffExpired(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, cause error) error {
