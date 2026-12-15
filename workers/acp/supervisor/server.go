@@ -950,6 +950,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	state.workspaceRelativeRoot = strings.TrimSpace(request.Workspace.RelativeRoot)
 	state.providerProxy = providerProxy
 	state.mcpProxy = mcpProxy
+	providerProxy.redactUpstreamDetailWith(s.sessionCredentialRedactor(state))
 	state.profile = request.Profile
 	if request.AgentConfiguration == nil {
 		state.agentConfiguration.MaxTurns = defaultProviderProxyMaxTurns
