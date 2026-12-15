@@ -1128,6 +1128,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if bound.configuration.ToolOutputTokenLimit != 0 && !capabilities.Provider.SupportsToolOutputTokenLimit {
 			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor does not support the Agent tool output token limit"))
 		}
+		if bound.configuration.WrapUpTurnPercent != 0 && !capabilities.Provider.SupportsTurnWrapUp {
+			return d.requeueReservedTask(ctx, task, acpReservedRetrySessionConfiguration, fmt.Errorf("RuntimePool supervisor does not support the Agent turn wrap-up"))
+		}
 	}
 	turnTimings.mark(acpTurnStepRuntimeClient)
 	if bound.mcpConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !nativePermissionAskSupported {
@@ -2138,6 +2141,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		return settlementErr
 	}
 	turnTimings.mark(acpTurnStepPromptStream)
+	d.recordPromptTurnBudget(ctx, task, terminal)
 	if terminal == nil {
 		if err := flushInterruptedOutput(ctx); err != nil {
 			logf.FromContext(ctx).Error(err, "persist unterminated ACP buffered streams", "namespace", task.Namespace, "task", task.Name)
@@ -4100,6 +4104,7 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 		status.ControllerEpoch = fence.Epoch
 		status.Reason = ""
 		status.Message = ""
+		status.TurnBudget = nil
 		status.LastTransitionTime = nowMeta()
 	}
 	if target.pool != nil {
@@ -7045,6 +7050,35 @@ func (d *ACPDispatcher) finishNonSuccessWithCancellationReason(
 			return err
 		}
 		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpPromptFailedReason, message)
+	}
+}
+
+func terminalTurnBudget(terminal *harnessv2.Event) *corev1alpha1.TaskTurnBudget {
+	if terminal == nil {
+		return nil
+	}
+	var budget *harnessv2.TurnBudget
+	switch {
+	case terminal.Type == harnessv2.EventCompleted && terminal.Completed != nil:
+		budget = terminal.Completed.TurnBudget
+	case terminal.Type == harnessv2.EventFailed && terminal.Failed != nil:
+		budget = terminal.Failed.TurnBudget
+	}
+	if budget == nil || budget.Validate() != nil {
+		return nil
+	}
+	return &corev1alpha1.TaskTurnBudget{Used: budget.Used, Limit: budget.Limit}
+}
+
+func (d *ACPDispatcher) recordPromptTurnBudget(ctx context.Context, task *corev1alpha1.Task, terminal *harnessv2.Event) {
+	budget := terminalTurnBudget(terminal)
+	if budget == nil {
+		return
+	}
+	if err := d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
+		status.TurnBudget = budget
+	}); err != nil {
+		logf.FromContext(ctx).Error(err, "record ACP prompt turn budget", "namespace", task.Namespace, "task", task.Name)
 	}
 }
 

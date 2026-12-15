@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	executionevents "github.com/orka-agents/orka/internal/events"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/providerproxy"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/security"
@@ -142,6 +143,9 @@ type providerProxySession struct {
 	inflightInference               int
 	drainedInference                chan struct{}
 	turnLimitExceeded               bool
+	wrapUpThreshold                 int32
+	wrapUpSeq                       uint64
+	wrapUpDelivered                 bool
 	inferenceSuccesses              int32
 	inferenceFailures               int32
 	issuedInference                 uint64
@@ -356,6 +360,10 @@ func randomProxySecret(size int) (string, error) {
 }
 
 func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns int32, expiresAt, now time.Time) error {
+	return s.activateWithTurnBudget(promptID, maxTurns, 0, expiresAt, now)
+}
+
+func (s *providerProxySession) activateWithTurnBudget(promptID string, maxTurns, wrapUpPercent int32, expiresAt, now time.Time) error {
 	promptID = strings.TrimSpace(promptID)
 	if promptID == "" || maxTurns <= 0 || !expiresAt.After(now) {
 		return fmt.Errorf("active prompt identity, positive max turns, and future lease expiry are required")
@@ -374,6 +382,9 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.maxTurns = maxTurns
 	s.inferenceRequests = 0
 	s.turnLimitExceeded = false
+	s.wrapUpThreshold = harnessv2.WrapUpTurnThreshold(maxTurns, wrapUpPercent)
+	s.wrapUpSeq = 0
+	s.wrapUpDelivered = false
 	s.admissionDone = make(chan struct{})
 	s.inferenceSuccesses = 0
 	s.inferenceFailures = 0
@@ -653,6 +664,57 @@ func (s *providerProxySession) waitPromptInference(ctx context.Context, promptID
 	}
 }
 
+func (s *providerProxySession) claimWrapUp(promptID string, seq uint64) (used, limit int32, ok bool) {
+	if s == nil || seq == 0 {
+		return 0, 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnPromptID != strings.TrimSpace(promptID) || s.wrapUpThreshold == 0 || s.wrapUpDelivered ||
+		s.wrapUpSeq != 0 || s.inferenceRequests <= s.wrapUpThreshold {
+		return 0, 0, false
+	}
+	s.wrapUpSeq = seq
+	return s.inferenceRequests - 1, s.maxTurns, true
+}
+
+func (s *providerProxySession) applyWrapUp(providerKind, requestPath, promptID string, seq uint64, body []byte) ([]byte, func()) {
+	used, limit, claimed := s.claimWrapUp(promptID, seq)
+	if !claimed {
+		return body, func() {}
+	}
+	release := func() { s.releaseWrapUp(promptID, seq) }
+	wrapped, injected := injectProviderWrapUp(providerKind, requestPath, body, used, limit)
+	if !injected {
+		release()
+		return body, func() {}
+	}
+	return wrapped, release
+}
+
+func (s *providerProxySession) releaseWrapUp(promptID string, seq uint64) {
+	if s == nil || seq == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnPromptID == strings.TrimSpace(promptID) && s.wrapUpSeq == seq && !s.wrapUpDelivered {
+		s.wrapUpSeq = 0
+	}
+}
+
+func (s *providerProxySession) turnBudget(promptID string) *harnessv2.TurnBudget {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnPromptID == "" || s.turnPromptID != strings.TrimSpace(promptID) || s.maxTurns <= 0 {
+		return nil
+	}
+	return &harnessv2.TurnBudget{Used: min(s.inferenceRequests, s.maxTurns), Limit: s.maxTurns}
+}
+
 func (s *providerProxySession) maxTurnsExceeded(promptID string) bool {
 	if s == nil {
 		return false
@@ -699,6 +761,12 @@ func (s *providerProxySession) recordRejectedInferenceRequest(promptID string, c
 func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCode int, detail string, limit providerRateLimit) {
 	if chat := s.chats[seq]; chat != nil {
 		chat.status = statusCode
+	}
+	if s.wrapUpSeq != 0 && seq == s.wrapUpSeq {
+		s.wrapUpDelivered = statusCode < http.StatusBadRequest
+		if !s.wrapUpDelivered {
+			s.wrapUpSeq = 0
+		}
 	}
 	if statusCode < http.StatusBadRequest {
 		s.inferenceSuccesses++
@@ -1187,6 +1255,9 @@ func (p *providerProxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if requestClass == providerRequestInference {
+		var releaseWrapUp func()
+		body, releaseWrapUp = session.applyWrapUp(p.providerKind, suffix, authorization.promptID, inferenceSeq, body)
+		defer releaseWrapUp()
 		chat := session.startChat(authorization.promptID, inferenceSeq, time.Now().UTC())
 		defer func() { session.finishChat(inferenceSeq, chat, requestContext.Err() != nil) }()
 	}
@@ -1683,8 +1754,8 @@ func providerOutputLimitFields(providerKind, requestPath string) (fields []strin
 		case providerOpenAIChatCompletionsPath, providerOpenAIChatCompletionsV1Path:
 			return []string{providerMaxTokensField, providerMaxCompletionTokensField}, providerMaxTokensField
 		}
-	case "claude":
-		if requestPath == "/v1/messages" {
+	case providerKindClaude:
+		if requestPath == providerAnthropicMessagesPath {
 			return []string{providerMaxTokensField}, providerMaxTokensField
 		}
 	}
@@ -1783,7 +1854,7 @@ func providerRequestRoute(providerKind, requestPath, method string) (allowed, re
 		}
 	case "claude":
 		switch requestPath {
-		case "/v1/messages":
+		case providerAnthropicMessagesPath:
 			allowed, requiresModel, class = method == http.MethodPost, true, providerRequestInference
 		case "/v1/messages/count_tokens":
 			allowed, requiresModel = method == http.MethodPost, true

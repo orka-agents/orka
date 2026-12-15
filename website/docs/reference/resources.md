@@ -408,6 +408,7 @@ spec:
 | `runtime.type` | `codex`, `claude`, `copilot`, or `opencode`. |
 | `runtime.contractVersion` | Optional. Defaults to `orka.harness.v2`, the only supported value. |
 | `runtime.defaultMaxTurns` | Default turn limit per Task, 1–1000. |
+| `runtime.wrapUpAtTurnPercent` | Built-in types only. Optional, 1–99. When a prompt has used this percentage of its turn limit, the next model request carries one instruction to finish, run the checks once, summarise, and stop editing. Omit it to send none. |
 | `runtime.defaultAllowedTools` | Tools the CLI may use by default, such as `Read`, `Grep`, `Glob`, `Edit`, and `Bash`. |
 | `runtime.defaultAllowBash` | Whether shell use is allowed by default. Defaults to `true`. Codex requires `true`. |
 | `runtime.defaultReasoningEffort` | `none`, `low`, `medium`, `high`, `xhigh`, or `max`. Only Codex accepts `none`. Codex and Claude accept `max` on compatible models. Orka forwards an explicit Codex `max` unchanged; support depends on the client, model, and provider. Omit the field to use the runtime default. |
@@ -430,6 +431,15 @@ advertises `supportsToolOutputTokenLimit` in `/v2/capabilities`; Codex does, and
 projects the value to its `tool_output_token_limit` setting. Admission rejects an Agent
 that sets the field for a runtime that does not, because a cap that is silently ignored
 is worse than none.
+
+`runtime.wrapUpAtTurnPercent` leaves the turn limit unchanged; it only warns the agent
+before the limit. The runtime supervisor counts provider inference requests per prompt and,
+at the threshold (rounded up, and only when it falls below the limit), appends the
+instruction as a user message (a text block on Anthropic Messages) to the next model
+request. It repeats the instruction only if that request fails upstream or is abandoned. A RuntimePool whose
+supervisor does not advertise `supportsTurnWrapUp` in `/v2/capabilities` does not receive
+Tasks for such an Agent. Each prompt reports the requests it used and its limit in
+`status.execution.turnBudget`.
 
 Operator-owned runtimes outside the built-in set can use `orka.harness.v2`
 `AgentRuntime` registration and conformance. A current-generation ready,

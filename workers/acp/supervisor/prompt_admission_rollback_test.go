@@ -312,7 +312,7 @@ func stageUnacceptedPromptAdmission(t *testing.T, server *Server, state *session
 	prompt := &promptState{request: request, lease: request.Lease, operation: operationRecord(request.Metadata, harnessv2.OperationPhaseRecorded, "", now)}
 	state.prompt = prompt
 	recordSessionOperationLocked(state, request.Metadata, harnessv2.OperationPhaseRecorded, "", now)
-	if err := state.providerProxy.activatePrompt(request, state.agentConfiguration.MaxTurns, now); err != nil {
+	if err := state.providerProxy.activatePrompt(request, state.agentConfiguration, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.mcpProxy.activate(t.Context(), request.MCPAuthorization, request.Lease, now); err != nil {

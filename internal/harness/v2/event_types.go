@@ -510,14 +510,36 @@ func (r PromptResult) Validate() error {
 	return nil
 }
 
+type TurnBudget struct {
+	Used  int32 `json:"used"`
+	Limit int32 `json:"limit"`
+}
+
+func (b *TurnBudget) Validate() error {
+	if b == nil {
+		return nil
+	}
+	if b.Limit < MinAgentMaxTurns || b.Limit > MaxAgentMaxTurns {
+		return fmt.Errorf("turn budget limit must be in range %d..%d", MinAgentMaxTurns, MaxAgentMaxTurns)
+	}
+	if b.Used < 0 || b.Used > b.Limit {
+		return fmt.Errorf("turn budget used must be in range 0..%d", b.Limit)
+	}
+	return nil
+}
+
 type CompletedEvent struct {
 	StopReason ACPStopReason `json:"stopReason"`
 	Result     PromptResult  `json:"result"`
+	TurnBudget *TurnBudget   `json:"turnBudget,omitempty"`
 }
 
 func (e CompletedEvent) Validate() error {
 	if e.StopReason != ACPStopReasonEndTurn {
 		return fmt.Errorf("completed event requires end_turn stop reason, got %q", e.StopReason)
+	}
+	if err := e.TurnBudget.Validate(); err != nil {
+		return err
 	}
 	return e.Result.Validate()
 }
@@ -539,6 +561,7 @@ type FailedEvent struct {
 	Code       string        `json:"code"`
 	Message    string        `json:"message"`
 	Retryable  bool          `json:"retryable"`
+	TurnBudget *TurnBudget   `json:"turnBudget,omitempty"`
 }
 
 func (e FailedEvent) Validate() error {
@@ -554,7 +577,7 @@ func (e FailedEvent) Validate() error {
 	if e.Retryable {
 		return fmt.Errorf("accepted prompt failure must not advertise automatic replay")
 	}
-	return nil
+	return e.TurnBudget.Validate()
 }
 
 type OutcomeUnknownEvent struct {

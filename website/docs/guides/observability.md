@@ -171,7 +171,7 @@ a Task, and supervisor shutdown spends at most two additional seconds flushing
 traces. Unavailable collectors can result in dropped spans. Use these sources of
 truth for runtime state:
 
-- `Task.status.execution` for fenced attempt, RuntimePool, RuntimeSession, prompt, and terminal outcome;
+- `Task.status.execution` for fenced attempt, RuntimePool, RuntimeSession, prompt, and terminal outcome, plus `turnBudget` (`used` and `limit` provider inference requests) when the runtime reports it;
 - `Task.status.delivery` for workspace validation/publication state and non-secret receipts;
 - `RuntimePool.status` for lifecycle, admission, exact Pod/boot identity, capacity, and pressure;
 - Task execution events and controller/runtime/publisher structured logs.

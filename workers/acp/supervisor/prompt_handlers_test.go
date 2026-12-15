@@ -925,6 +925,9 @@ func TestProviderProxyMaxTurnsMapsToTerminalFailure(t *testing.T) {
 		terminal.Failed.Code != "turn_limit" || terminal.Failed.Retryable {
 		t.Fatalf("turn-limit terminal event = %#v", terminal)
 	}
+	if budget := terminal.Failed.TurnBudget; budget == nil || *budget != (harnessv2.TurnBudget{Used: 1, Limit: 1}) {
+		t.Fatalf("turn-limit terminal turn budget = %#v, want 1 of 1", budget)
+	}
 	if settledResult.Outcome != acp.PromptOutcomeFailed ||
 		settledResult.StopReason != acp.StopReasonMaxTurnRequests || !settledResult.Accepted {
 		t.Fatalf("turn-limit settled result = %#v", settledResult)
@@ -935,6 +938,50 @@ func TestProviderProxyMaxTurnsMapsToTerminalFailure(t *testing.T) {
 		prompt.settlement.TerminalEvent != harnessv2.EventFailed ||
 		prompt.settlement.StopReason != harnessv2.ACPStopReasonMaxTurnRequests {
 		t.Fatalf("turn-limit settlement = state=%s settlement=%#v", state.descriptor.State, prompt.settlement)
+	}
+}
+
+func TestCompletedTerminalEventReportsTurnBudget(t *testing.T) {
+	server, cfg, _ := newTestServer(t, "immediate")
+	fence := cfg.Fence
+	fence.RuntimeSessionUID = "turn-budget-session-uid"
+	fence.RuntimeSessionGeneration = 1
+	prompt := &promptState{request: testStartPromptRequest(t, cfg, fence)}
+	promptID := string(prompt.request.Metadata.PromptID)
+	now := time.Now().UTC()
+	proxy := &providerProxySession{}
+	if err := proxy.activateWithTurnBudget(promptID, 40, 75, now.Add(time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.close()
+	for range 3 {
+		if err := proxy.consumeInferenceRequest(promptID, providerRequestInference, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proxy.deactivate(promptID)
+	state := &sessionState{
+		descriptor: harnessv2.RuntimeSessionDescriptor{
+			RuntimeSessionUID: fence.RuntimeSessionUID,
+			Generation:        fence.RuntimeSessionGeneration,
+			State:             harnessv2.RuntimeSessionStatePromptRunning,
+		},
+		operations:    make(map[harnessv2.OperationID]harnessv2.OperationRecord),
+		permissions:   make(map[harnessv2.PermissionRequestID]permissionState),
+		prompt:        prompt,
+		providerProxy: proxy,
+	}
+	terminal, _, err := server.terminalEvent(state, prompt, acp.PromptResult{
+		Outcome: acp.PromptOutcomeCompleted, StopReason: acp.StopReasonEndTurn, Accepted: true, SettledAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal.Type != harnessv2.EventCompleted || terminal.Completed == nil {
+		t.Fatalf("terminal event = %#v", terminal)
+	}
+	if budget := terminal.Completed.TurnBudget; budget == nil || *budget != (harnessv2.TurnBudget{Used: 3, Limit: 40}) {
+		t.Fatalf("completed turn budget = %#v, want 3 of 40", budget)
 	}
 }
 

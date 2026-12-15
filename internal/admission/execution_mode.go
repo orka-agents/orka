@@ -113,6 +113,9 @@ func (v *AgentContractValidator) Handle(ctx context.Context, req ctrladmission.R
 			!acp.BuiltInRuntimeSupportsToolOutputTokenLimit(string(object.Spec.Runtime.Type))) {
 		return ctrladmission.Denied("spec.model.toolOutputTokenLimit is only supported by built-in ACP runtimes that advertise it")
 	}
+	if reason := agentWrapUpAtTurnPercentDenial(object); reason != "" {
+		return ctrladmission.Denied(reason)
+	}
 	if !agentUsesBuiltInRuntime(object) {
 		return ctrladmission.Allowed("Agent derives its contract from AgentRuntime")
 	}
@@ -288,6 +291,19 @@ func bindingBackendMatchesMode(binding *corev1alpha1.AgentExecutionBinding, mode
 	return mode == executionmode.HarnessV2 &&
 		(binding.Backend == corev1alpha1.AgentExecutionBackendRuntimePool ||
 			binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint)
+}
+
+func agentWrapUpAtTurnPercentDenial(agent *corev1alpha1.Agent) string {
+	if agent.Spec.Runtime == nil || agent.Spec.Runtime.WrapUpAtTurnPercent == nil {
+		return ""
+	}
+	if !agentUsesBuiltInRuntime(agent) || agent.Spec.Runtime.RuntimeRef != nil {
+		return "spec.runtime.wrapUpAtTurnPercent is only supported by built-in ACP runtimes"
+	}
+	if percent := *agent.Spec.Runtime.WrapUpAtTurnPercent; percent < 1 || percent > 99 {
+		return "spec.runtime.wrapUpAtTurnPercent must be in range 1..99"
+	}
+	return ""
 }
 
 func agentUsesBuiltInRuntime(agent *corev1alpha1.Agent) bool {

@@ -200,7 +200,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 	run, err := runtimeSession.StartPromptWithLeaseDeadlineAndActivation(
 		r.Context(), string(request.Metadata.PromptID), string(request.Metadata.RequestDigest),
 		content, request.Lease.ExpiresAt, func() error {
-			if providerProxy == nil || providerProxy.activatePrompt(request, state.agentConfiguration.MaxTurns, now) != nil {
+			if providerProxy == nil || providerProxy.activatePrompt(request, state.agentConfiguration, now) != nil {
 				return errPromptProviderActivation
 			}
 			if mcpProxy == nil || mcpProxy.activate(r.Context(), request.MCPAuthorization, request.Lease, now) != nil {
@@ -2283,6 +2283,7 @@ func (s *Server) buildTerminalEventLocked(
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
 			},
+			TurnBudget: promptTurnBudget(state, prompt),
 		}
 	case acp.PromptOutcomeCancelled:
 		event.Type = harnessv2.EventCancelled
@@ -2312,9 +2313,17 @@ func (s *Server) buildTerminalEventLocked(
 			Code:       code,
 			Message:    prompt.redactor.replace(message),
 			Retryable:  false,
+			TurnBudget: promptTurnBudget(state, prompt),
 		}
 	}
 	return event
+}
+
+func promptTurnBudget(state *sessionState, prompt *promptState) *harnessv2.TurnBudget {
+	if state == nil || prompt == nil || state.providerProxy == nil {
+		return nil
+	}
+	return state.providerProxy.turnBudget(string(prompt.request.Metadata.PromptID))
 }
 
 func (p *promptState) appendAssistantText(text, phase, messageID string, limit int) {

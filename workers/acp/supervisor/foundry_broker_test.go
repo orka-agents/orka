@@ -90,7 +90,7 @@ func newFoundryTestSession(t *testing.T, handler http.Handler) (*providerProxySe
 		_ = session.wait(ctx)
 	})
 	request := testStartPromptRequest(t, cfg, create.Metadata.Fence)
-	if err := session.activatePrompt(request, 5, time.Now().UTC()); err != nil {
+	if err := session.activatePrompt(request, harnessv2.AgentSessionConfiguration{MaxTurns: 5}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	return session, binding, request
@@ -170,7 +170,7 @@ func TestFoundrySettlementWaitsForRemoteProofAndBlocksNewPrompt(t *testing.T) {
 	<-settlementStarted
 	next := request
 	next.Metadata.PromptID = "next-prompt"
-	if err := session.activatePrompt(next, 5, time.Now()); err == nil {
+	if err := session.activatePrompt(next, harnessv2.AgentSessionConfiguration{MaxTurns: 5}, time.Now()); err == nil {
 		t.Fatal("new prompt admitted before remote settlement proof")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
@@ -182,7 +182,7 @@ func TestFoundrySettlementWaitsForRemoteProofAndBlocksNewPrompt(t *testing.T) {
 	if err := session.foundry.settle(t.Context(), string(request.Metadata.PromptID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.activatePrompt(next, 5, time.Now()); err != nil {
+	if err := session.activatePrompt(next, harnessv2.AgentSessionConfiguration{MaxTurns: 5}, time.Now()); err != nil {
 		t.Fatalf("next prompt rejected after remote settlement: %v", err)
 	}
 }

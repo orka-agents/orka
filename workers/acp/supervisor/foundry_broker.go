@@ -112,8 +112,10 @@ func (p *providerProxy) newSessionForRequest(request harnessv2.CreateRuntimeSess
 	return session, binding, nil
 }
 
-func (s *providerProxySession) activatePrompt(request harnessv2.StartPromptRequest, maxTurns int32, now time.Time) error {
-	if err := s.activateWithMaxTurns(string(request.Metadata.PromptID), maxTurns, request.Lease.ExpiresAt, now); err != nil {
+func (s *providerProxySession) activatePrompt(request harnessv2.StartPromptRequest, configuration harnessv2.AgentSessionConfiguration, now time.Time) error {
+	if err := s.activateWithTurnBudget(
+		string(request.Metadata.PromptID), configuration.MaxTurns, configuration.WrapUpTurnPercent, request.Lease.ExpiresAt, now,
+	); err != nil {
 		return err
 	}
 	if s.foundry != nil {
