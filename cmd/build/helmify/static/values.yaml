@@ -146,6 +146,15 @@ controller:
     # above the number of coordinators that can wait at once.
     dispatch:
       maxConcurrentTasks: 4
+    # Scheduling for built-in runtime Pods, for example to run them on a
+    # dedicated, tainted node pool. nodeSelector is merged with
+    # kubernetes.io/os=linux, which cannot be overridden; tolerations are
+    # Kubernetes toleration objects; runtimeClassName must name an existing
+    # RuntimeClass. Workspace-backed pools are placed by their provider.
+    # Changing any of these replaces running pools after an authenticated drain.
+    nodeSelector: {}
+    tolerations: []
+    runtimeClassName: ""
     # Planned controller upgrades use a same-binary preStop child to call a
     # loopback-only coordinator. Keep terminationGracePeriodSeconds greater
     # than timeout and triggerTimeout so SIGTERM shutdown still has headroom.
