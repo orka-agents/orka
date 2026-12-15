@@ -262,6 +262,7 @@ type ErrorResponse struct {
 	Code          string `json:"code"`
 	Message       string `json:"message"`
 	Retryable     bool   `json:"retryable"`
+	Stage         string `json:"stage,omitempty"`
 	OperationID   string `json:"operationId,omitempty"`
 	RequestDigest string `json:"requestDigest,omitempty"`
 }

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/orka-agents/orka/internal/publisher"
 )
 
 var (
@@ -25,6 +27,7 @@ type operationError struct {
 	status    int
 	retryable bool
 	cause     error
+	stage     publisher.DeltaRejectionStage
 }
 
 func (e *operationError) Error() string {
@@ -61,7 +64,7 @@ func invalidRequest(message string, cause error) error {
 func errorResponse(err error, metadata OperationMetadata, requestDigest string) (int, ErrorResponse, bool) {
 	if typed, ok := errors.AsType[*operationError](err); ok {
 		return typed.status, ErrorResponse{
-			Code: typed.code, Message: typed.message, Retryable: typed.retryable,
+			Code: typed.code, Message: typed.message, Retryable: typed.retryable, Stage: string(typed.stage),
 			OperationID: metadata.OperationID, RequestDigest: requestDigest,
 		}, !typed.retryable
 	}
