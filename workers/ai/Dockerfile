@@ -20,7 +20,7 @@ FROM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc225
 # Runtime stage - using python slim for code_exec tool support
 FROM python:3.15-slim@sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381
 
-RUN apt-get update \
+RUN apt-get update --error-on=any \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
@@ -28,6 +28,7 @@ RUN apt-get update \
 
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 RUN ["/usr/local/bin/node", "--version"]
+COPY --from=node-runtime /usr/local/LICENSE /usr/share/licenses/node/LICENSE
 
 # Create non-root user
 RUN useradd -u 65532 -m nonroot
