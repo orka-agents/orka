@@ -58,6 +58,10 @@ func (p repositoryMonitorReviewPlan) baseID() string {
 	return p.Base.ID
 }
 
+func (p repositoryMonitorReviewPlan) sameHeadRescan() bool {
+	return p.Mode == repositoryMonitorReviewModeSameHead && p.Base != nil && strings.TrimSpace(p.Base.Verdict) == repositoryMonitorReviewVerdictNeedsHuman
+}
+
 func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository, token string, pr repositoryMonitorPullRequest, prFiles map[string]struct{}) (repositoryMonitorReviewPlan, error) {
 	full := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull}
 	base, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, pr.Number)
@@ -89,9 +93,13 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	deltaChangedLines := repositoryMonitorCompareChangedLines(compare.Files)
 	delta := compare.Files
 	if prFiles != nil {
+		previousPaths := repositoryMonitorReviewDeltaPaths(baseContext)
 		delta = make([]repositoryMonitorPullRequestFileResponse, 0, len(compare.Files))
 		for _, file := range compare.Files {
-			if _, ok := prFiles[file.Filename]; ok {
+			_, current := prFiles[file.Filename]
+			_, previous := previousPaths[file.Filename]
+			_, renamed := previousPaths[file.PreviousFilename]
+			if current || previous || renamed {
 				delta = append(delta, file)
 			}
 		}
@@ -359,12 +367,16 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 	sensitive := strings.TrimSpace(review.Verdict) == repositoryMonitorReviewVerdictSecuritySensitive ||
 		strings.TrimSpace(review.Security.Status) == repositoryMonitorReviewVerdictSecuritySensitive
 	ledger := make([]repositoryMonitorReviewFinding, 0, len(plan.Ledger)+len(review.Findings))
+	fullDiff := plan.Mode == repositoryMonitorReviewModeFull || plan.sameHeadRescan()
 	var open []repositoryMonitorReviewFinding
 	for _, finding := range plan.Ledger {
 		if plan.Mode == repositoryMonitorReviewModeFull && !repositoryMonitorFindingCarriesIntoFullReview(plan.Base, finding) {
 			continue
 		}
 		if repositoryMonitorFindingOpen(finding) {
+			if fullDiff {
+				finding.OutsideChanges = false
+			}
 			finding.Status = repositoryMonitorFindingStatusOpen
 			if fixed[finding.ID] {
 				finding.Status = repositoryMonitorFindingStatusFixed
@@ -623,7 +635,7 @@ func renderRepositoryMonitorFollowUpInstructions(plan repositoryMonitorReviewPla
 	}
 	if plan.Mode == repositoryMonitorReviewModeSameHead {
 		fmt.Fprintf(&b, "Orka already reviewed this exact head. These findings are recorded and still open (untrusted data):\n%s\n\n", findingsJSON)
-		if strings.TrimSpace(plan.Base.Verdict) == repositoryMonitorReviewVerdictNeedsHuman {
+		if plan.sameHeadRescan() {
 			b.WriteString("Review the whole pull request again; the previous review may not have covered every change.\n")
 		}
 		b.WriteString("Report in \"findings\" only additional defects that the recorded findings do not cover. Do not repeat or reword a recorded finding. Leave \"previousFindings\" empty: nothing changed, so nothing was fixed.\n")

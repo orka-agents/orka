@@ -97,6 +97,39 @@ func fullReviewLedgerFindings(t *testing.T, record *store.ReviewRecord) []reposi
 	return findings
 }
 
+func TestRepositoryMonitorFullRescanBlocksOnCarriedFinding(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, mode, head, wantVerdict, wantStatus string
+	}{
+		{"new-head-open", repositoryMonitorReviewModeFull, "new", repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorFindingStatusOpen},
+		{"new-head-fixed", repositoryMonitorReviewModeFull, "new", repositoryMonitorReviewVerdictPassed, repositoryMonitorFindingStatusFixed},
+		{"same-head-open", repositoryMonitorReviewModeSameHead, "old", repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorFindingStatusOpen},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newFullReviewLedgerFixture(t, test.name)
+			fixture.monitor.Spec.Review.BlockingPriority = "P2"
+			fixture.record("unfinished", "old", repositoryMonitorReviewVerdictNeedsHuman, "", `[{
+				"id":"f-carried","priority":"P2","file":"util.go","line":3,"title":"Unchecked error","status":"open","outsideChanges":true
+			}]`)
+			record, _, _ := fixture.ingest("rescan", test.head, test.mode, "unfinished", func(payload map[string]any) {
+				payload["findings"] = []map[string]any{}
+				if test.wantStatus == repositoryMonitorFindingStatusFixed {
+					payload["previousFindings"] = []map[string]any{{"id": "f-carried", "status": "fixed"}}
+				}
+			})
+			if record.Verdict != test.wantVerdict {
+				t.Fatalf("rescan verdict = %q, want %q", record.Verdict, test.wantVerdict)
+			}
+			findings := fullReviewLedgerFindings(t, record)
+			if len(findings) != 1 || findings[0].ID != "f-carried" || findings[0].Status != test.wantStatus || findings[0].OutsideChanges {
+				t.Fatalf("rescan ledger = %+v, want the carried finding in scope and %s", findings, test.wantStatus)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorRewrittenHeadKeepsOpenSensitiveFindings(t *testing.T) {
 	t.Parallel()
 	f := newFullReviewLedgerFixture(t, "rewrite")

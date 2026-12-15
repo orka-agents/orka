@@ -164,7 +164,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		}
 		files := []map[string]any{
 			{"filename": "pr.go", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-a\n+b"},
-			{"filename": "reverted.go", "status": "modified", "deletions": 500},
+			{"filename": "guard.go", "status": "modified", "deletions": 1, "patch": "@@ -1 +0,0 @@\n-guard()"},
 		}
 		for i := 0; capped && len(files) < repositoryMonitorGitHubCompareMaxFiles; i++ {
 			files = append(files, map[string]any{"filename": fmt.Sprintf("merged-%d.go", i)})
@@ -194,6 +194,8 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "reviewed"}
 	files := deltaOnlyTestFiles(2, 400)
 	files[0].Filename = "pr.go"
+	files[1].Filename = "caller.go"
+	files[1].Patch = strings.Replace(files[1].Patch, "+new line 0 of file 1", "+callGuard()", 1)
 	prFiles := map[string]struct{}{files[0].Filename: {}, files[1].Filename: {}}
 	plan := func(head string) repositoryMonitorReviewPlan {
 		t.Helper()
@@ -218,8 +220,8 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		t.Fatalf("plan on a base without its Task = %+v, want full", got)
 	}
 	previousFiles := append(slices.Clone(files), repositoryMonitorPullRequestFileResponse{
-		Filename: "reverted.go", Status: "modified", Additions: 500,
-		Patch: "@@ -0,0 +1,500 @@\n" + strings.Repeat("+new line\n", 500),
+		Filename: "guard.go", Status: "modified", Additions: 1,
+		Patch: "@@ -0,0 +1 @@\n+guard()",
 	})
 	previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, previousFiles)
 	reviewTask("accepted-task", reviewPrompt(previous))
@@ -228,14 +230,14 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		t.Fatalf("same-head plan = %+v", got)
 	}
 	got := plan("newer")
-	if got.Mode != repositoryMonitorReviewModeIncremental || got.baseID() != "accepted" || len(got.Delta) != 1 || got.Delta[0].Filename != "pr.go" {
-		t.Fatalf("incremental plan = %+v, want the accepted base and only the pull request's own changes", got)
+	if got.Mode != repositoryMonitorReviewModeIncremental || got.baseID() != "accepted" {
+		t.Fatalf("incremental plan = %+v, want the accepted base", got)
 	}
-	if got.DeltaChangedLines != 502 || got.BaseSHA != pr.BaseSHA {
-		t.Fatalf("plan base SHA and changed lines = %q and %d, want %q and 502", got.BaseSHA, got.DeltaChangedLines, pr.BaseSHA)
+	if got.DeltaChangedLines != 3 || got.BaseSHA != pr.BaseSHA {
+		t.Fatalf("plan base SHA and changed lines = %q and %d, want %q and 3", got.BaseSHA, got.DeltaChangedLines, pr.BaseSHA)
 	}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
-	assertRepositoryMonitorRevertedFileShare(t, monitor, pr, current, got)
+	assertRepositoryMonitorRevertedFileDelta(t, monitor, pr, current, got)
 	compareStatus = "diverged"
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
 		t.Fatalf("rewritten history plan = %+v, want full", got)
@@ -269,20 +271,16 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	}
 }
 
-func assertRepositoryMonitorRevertedFileShare(t *testing.T, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) {
+func assertRepositoryMonitorRevertedFileDelta(t *testing.T, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) {
 	t.Helper()
-	for _, countReverted := range []bool{true, false} {
-		if !countReverted {
-			plan.DeltaChangedLines = repositoryMonitorCompareChangedLines(plan.Delta)
-		}
-		prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
-		embedded, ok := repositoryMonitorReviewPromptContext(prompt)
-		if !ok || len(embedded.Files) != len(current.Files) {
-			t.Fatal("prompt lost file entries")
-		}
-		if file := embedded.Files[1]; countReverted && file.Patch != current.Files[1].Patch || !countReverted && (file.Patch != "" || file.PatchOmitted != repositoryMonitorReviewContextPatchIncremental) {
-			t.Fatalf("unexpected patch retention with %d delta lines: omission %q", plan.DeltaChangedLines, file.PatchOmitted)
-		}
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+	delta, ok := repositoryMonitorReviewPromptDelta(prompt)
+	if !ok || len(delta.Files) != 2 || delta.Files[0].Path != "pr.go" || delta.Files[1].Path != "guard.go" || !strings.Contains(delta.Files[1].Patch, "-guard()") {
+		t.Fatal("prompt delta must contain both the retained PR change and the reverted guard patch")
+	}
+	embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok || len(embedded.Files) != len(current.Files) || embedded.Files[1].Path != "caller.go" || embedded.Files[1].PatchOmitted != repositoryMonitorReviewContextPatchIncremental {
+		t.Fatal("delta-only prompt must omit the unchanged caller patch but retain its file entry")
 	}
 }
 
