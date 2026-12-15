@@ -2304,7 +2304,9 @@ func markRestoredACPRecoveryTaskDeleting(
 func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	var replaced atomic.Bool
 	var replacementEpoch atomic.Int64
+	prompts := make(chan harnessv2.StartPromptRequest, 4)
 	fixture := newExternalACPDispatchFixtureWithOptions(t, "external-v2", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
+		promptObserver: func(request harnessv2.StartPromptRequest) { prompts <- request },
 		statusTransform: func(status *harnessv2.StatusResponse) {
 			if replaced.Load() {
 				status.Fence.ControllerEpoch = uint64(replacementEpoch.Load())
@@ -2323,7 +2325,12 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	boundary := preservedBindingsBoundaries{t: t, fixture: fixture, key: key, attemptID: attemptID}
 
 	fixture.dispatch(t, queued)
-	first := <-fixture.createRequests
+	var first harnessv2.CreateRuntimeSessionRequest
+	select {
+	case first = <-fixture.createRequests:
+	default:
+		t.Fatal("first dispatch did not create a runtime session")
+	}
 	bound := attemptRuntimeBinding{
 		RuntimeInstanceID: string(first.Metadata.Fence.RuntimeInstanceID), SessionUID: string(first.Metadata.Fence.RuntimeSessionUID),
 		SessionGeneration: int64(first.Metadata.Fence.RuntimeSessionGeneration),
@@ -2376,6 +2383,34 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	dispatchQueuedTask(fixture.ctx, t, successor, reserved.DeepCopy())
 	completed := boundary.assert("after replacement dispatch", corev1alpha1.TaskPhaseSucceeded, store.PromptExecutionSucceeded,
 		newFence.Epoch, newFence.Epoch, bound, bound)
+	wantFence := harnessv2.Fence{
+		RuntimeInstanceID: harnessv2.RuntimeInstanceID(bound.RuntimeInstanceID), SupervisorBootID: preservedBindingsReplacementBootID,
+		ControllerEpoch: uint64(newFence.Epoch), RuntimeSessionUID: harnessv2.RuntimeSessionUID(bound.SessionUID),
+		RuntimeSessionGeneration: uint64(bound.SessionGeneration),
+	}
+	assertReplacementFence := func(operation string, got harnessv2.Fence) {
+		t.Helper()
+		if got.ControllerEpoch != wantFence.ControllerEpoch || got.SupervisorBootID != wantFence.SupervisorBootID ||
+			got.RuntimeInstanceID != wantFence.RuntimeInstanceID || got.RuntimeSessionUID != wantFence.RuntimeSessionUID ||
+			got.RuntimeSessionGeneration != wantFence.RuntimeSessionGeneration {
+			t.Fatalf("%s fence = epoch:%d boot:%q instance:%q session:%q/%d, want epoch:%d boot:%q instance:%q session:%q/%d", operation,
+				got.ControllerEpoch, got.SupervisorBootID, got.RuntimeInstanceID, got.RuntimeSessionUID, got.RuntimeSessionGeneration,
+				wantFence.ControllerEpoch, wantFence.SupervisorBootID, wantFence.RuntimeInstanceID, wantFence.RuntimeSessionUID,
+				wantFence.RuntimeSessionGeneration)
+		}
+	}
+	select {
+	case prompt := <-prompts:
+		assertReplacementFence("resumed prompt", prompt.Metadata.Fence)
+	default:
+		t.Fatal("replacement dispatch did not send a prompt")
+	}
+	select {
+	case deleted := <-fixture.deleteRequests:
+		assertReplacementFence("retirement DELETE", deleted.Metadata.Fence)
+	default:
+		t.Fatal("replacement dispatch did not send a retirement DELETE")
+	}
 	if completed.Status.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeSucceeded {
 		t.Fatalf("replacement dispatch outcome = %q, want %q", completed.Status.Execution.Outcome, corev1alpha1.TaskExecutionOutcomeSucceeded)
 	}
