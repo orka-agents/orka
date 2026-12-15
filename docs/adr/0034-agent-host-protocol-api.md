@@ -75,6 +75,25 @@ OpenAI- and Anthropic-compatible groups. It is off by default.
   that check, as provenance.
 - Revocation or expiry closes every connection using the token and stops delivery,
   including queued output; passive subscribers are not exempt.
+- Revocation and expiry also reach client actions already admitted, failing closed. An
+  admitted action is applied to the user's shared state at once, but its backend side
+  effect (such as creating a turn's Task) waits on the connection's queue behind earlier
+  ones, including after the connection closes. The token is rechecked just before each
+  side effect runs, and a failed recheck always closes the connection. The side effect
+  then never runs, and the backend ends the applied action visibly where the protocol
+  allows: the turn ends with an error saying the token is no longer valid; a queued
+  message, its place in the queue, the queue order or the approval mode shows what is
+  stored again; a tool call approval is asked for again; a terminal title shows its
+  previous value. What the action reserved is released only after those corrective
+  updates are sent, so a queued message cannot start a turn they would then hide. Like
+  every corrective update the backend emits, including a turn that fails to start, they
+  are sent once: if the host's journal write fails, the abandoned action can stay shown
+  as it was applied, and nothing retries it. A turn
+  cancellation and a tool call denial still run: they only withdraw work the token
+  started while it was valid, so running them grants nothing, and the protocol cannot
+  reopen an ended turn or a denied tool call, so skipping them would leave a turn every
+  client shows as stopped still running and able to publish. A resize that did not run
+  leaves the shell at its previous size until the next one.
 - A token outlives the sign-in that minted it, so its owner is checked against the
   controller's current sign-in policy at connect and on every recheck: a token needs the
   configured OIDC issuer and a subject the allowlist still admits.
