@@ -11,34 +11,6 @@
 {{- include "orka.validateAgentHosts" . }}
 {{- include "orka.validateAHP" . }}
 {{- include "orka.validateTaskWebhooks" . }}
-{{- with .Values.controller.extraEnv }}
-{{- if not (kindIs "slice" .) }}
-{{- fail "controller.extraEnv must be a list of EnvVar entries" }}
-{{- end }}
-{{- $reservedEnv := regexSplit "[[:space:]]+" (trim `
-ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE ORKA_ACP_ARTIFACT_MAX_BYTES ORKA_ACP_ARTIFACT_ROOT
-ORKA_AI_WORKER_CLUSTER_ROLE_NAME ORKA_CONTAINER_WORKER_CLUSTER_ROLE_NAME ORKA_GITHUB_WEBHOOK_SECRET
-ORKA_MCP_SERVER_ENABLED ORKA_VENDOR_WORKER_CLUSTER_ROLE_NAME ORKA_WORKSPACE_PUBLISHER_CAPABILITY_SECRET_FILE
-ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
-`) -1 }}
-{{- $seen := dict }}
-{{- range $index, $entry := . }}
-{{- if not (and (kindIs "map" $entry) (kindIs "string" $entry.name) $entry.name) }}
-{{- fail (printf "controller.extraEnv[%d] must have a nonempty string name" $index) }}
-{{- end }}
-{{- if or (has $entry.name $reservedEnv) (hasPrefix "ORKA_CODE_EXEC_" $entry.name) }}
-{{- fail (printf "controller.extraEnv name %q is reserved by the chart" $entry.name) }}
-{{- end }}
-{{- if hasKey $seen $entry.name }}
-{{- fail (printf "controller.extraEnv contains duplicate name %q" $entry.name) }}
-{{- end }}
-{{- $_ := set $seen $entry.name true }}
-{{- end }}
-{{- end }}
-{{- with .Values.controller.extraArgs }}
-{{- if not (kindIs "slice" .) }}
-{{- fail "controller.extraArgs must be a list of argument strings" }}
-{{- end }}
 {{- $reservedArgs := regexSplit "[[:space:]]+" (trim `
 --acp-claude-runtime-image --acp-codex-runtime-image --acp-copilot-runtime-image
 --acp-dispatch-max-concurrent-tasks --acp-opencode-runtime-image --acp-provider-proxy-base-url
@@ -54,12 +26,13 @@ ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
 --agent-execution-snapshot-retention-interval --agent-execution-snapshot-secret
 --agent-execution-snapshot-secret-key --agent-host-agent-image --agent-host-controller-pod-labels
 --agent-host-namespace --agent-identity-entra-authority --agent-identity-entra-blueprint-client-id
---agent-identity-entra-tenant-id --agent-use-authorization-enabled --ahp-git-credential-secret
+--agent-identity-entra-tenant-id --agent-identity-max-delegation-age --agent-identity-token-file
+--agent-use-authorization-enabled --ahp-git-credential-secret
 --ahp-token-max-ttl --ahp-turn-timeout --ahp-workspace-class --ahp-workspace-connector-provider
 --ahp-workspace-idle-timeout --ahp-workspace-image --ahp-workspace-namespace --ai-worker-cluster-role-name
 --ai-worker-code-exec-allowed-apparmor-profiles --ai-worker-code-exec-allowed-runtime-classes
 --ai-worker-image --ai-worker-service-account-name --api-port --connector-callback-base-url
---connectors-enabled --container-task-secret-use-authorization-enabled
+--connectors-allow-private-endpoints --connectors-enabled --container-task-secret-use-authorization-enabled
 --container-task-secret-use-policy-name --container-worker-cluster-role-name
 --container-worker-service-account-name --context-token-agent-read-scopes --context-token-agent-write-scopes
 --context-token-audience --context-token-authz-mode --context-token-child-scope
@@ -88,7 +61,8 @@ ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
 --github-sign-in-provider --health-probe-bind-address --leader-elect --max-tasks-per-namespace
 --mcp-server-enabled --metrics-bind-address --oidc-allowed-subjects --oidc-audience --oidc-issuer
 --oidc-jwks-url --oidc-namespace --outbound-access-trusted-gateway-services
---outbound-access-trusted-token-endpoint-services --provider-identities --provider-use-authorization-enabled
+--outbound-access-trusted-token-endpoint-services --provider-identities
+--provider-identity-token-file --provider-use-authorization-enabled
 --repository-monitor-comment-asset-base-url --session-loader-image --storage-allow-partial-wire
 --storage-config --store-backend --store-path --store-sqlite-synchronous --substrate-api-bearer-token-file
 --substrate-api-ca-file --substrate-api-cert-file --substrate-api-endpoint
@@ -96,17 +70,57 @@ ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
 --substrate-bootstrap-token-secret-name --substrate-claim-timeout --substrate-cleanup-policy
 --substrate-command-timeout --substrate-default-template --substrate-default-template-namespace
 --substrate-egress-credential-provider --substrate-mcp-tools-enabled --substrate-router-url
---task-provenance-admission-enabled --task-provenance-admission-trusted-users
+--task-provenance-admission-enabled --task-provenance-admission-external
+--task-provenance-admission-trusted-service-accounts --task-provenance-admission-trusted-users
 --task-webhook-signing-namespace --task-webhook-signing-secret --vendor-worker-cluster-role-name
 --vendor-worker-service-account-name --watch-namespace --webhook-cert-key --webhook-cert-name
 --webhook-cert-path --webhook-cert-rotation-dns-name --webhook-cert-rotation-secret
 --webhook-cert-rotation-webhook --worker-role-binding-prefix --workspace-class-use-admission-enabled
 --zap-log-level
 `) -1 }}
+{{- if not (and (kindIs "map" .Values.controller.mcp) (kindIs "bool" .Values.controller.mcp.enabled)) }}
+{{- fail "controller.mcp.enabled must be a boolean" }}
+{{- end }}
+{{- if not (kindIs "slice" .Values.controller.extraEnv) }}
+{{- fail "controller.extraEnv must be a list of EnvVar entries" }}
+{{- end }}
+{{- $reservedEnv := regexSplit "[[:space:]]+" (trim `
+ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE ORKA_ACP_ARTIFACT_MAX_BYTES ORKA_ACP_ARTIFACT_ROOT
+ORKA_AGENT_DIRECT_SECRET_MOUNTS ORKA_GITHUB_WEBHOOK_SECRET ORKA_GITHUB_WEBHOOK_SECRET_FILE
+ORKA_WORKSPACE_PUBLISHER_CAPABILITY_SECRET_FILE ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE
+ORKA_WORKSPACE_PUBLISHER_URL
+`) -1 }}
+{{- range $flag := $reservedArgs }}
+{{- $reservedEnv = append $reservedEnv (printf "ORKA_%s" (upper (replace "-" "_" (trimPrefix "--" $flag)))) }}
+{{- end }}
+{{- $seenEnv := dict }}
+{{- range $index, $entry := .Values.controller.extraEnv }}
+{{- if not (and (kindIs "map" $entry) (kindIs "string" $entry.name) $entry.name) }}
+{{- fail (printf "controller.extraEnv[%d] must have a nonempty string name" $index) }}
+{{- end }}
+{{- if or (has $entry.name $reservedEnv) (hasPrefix "ORKA_CODE_EXEC_" $entry.name) }}
+{{- fail (printf "controller.extraEnv name %q is reserved by the chart" $entry.name) }}
+{{- end }}
+{{- if hasKey $seenEnv $entry.name }}
+{{- fail (printf "controller.extraEnv contains duplicate name %q" $entry.name) }}
+{{- end }}
+{{- if hasKey $entry "value" }}
+{{- if not (kindIs "string" $entry.value) }}
+{{- fail (printf "controller.extraEnv[%d].value must be a string" $index) }}
+{{- end }}
+{{- if hasKey $entry "valueFrom" }}
+{{- fail (printf "controller.extraEnv[%d] cannot set both value and valueFrom" $index) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $seenEnv $entry.name true }}
+{{- end }}
+{{- if not (kindIs "slice" .Values.controller.extraArgs) }}
+{{- fail "controller.extraArgs must be a list of argument strings" }}
+{{- end }}
 {{- $seen := dict }}
-{{- range $index, $arg := . }}
-{{- if not (and (kindIs "string" $arg) (regexMatch "^--[a-zA-Z0-9][a-zA-Z0-9_-]*(=[^[:space:]]*)?$" $arg)) }}
-{{- fail (printf "controller.extraArgs[%d] must be a single --name or --name=value token" $index) }}
+{{- range $index, $arg := .Values.controller.extraArgs }}
+{{- if not (and (kindIs "string" $arg) (regexMatch "^--[a-zA-Z0-9][a-zA-Z0-9_-]*=[^[:space:]]*$" $arg)) }}
+{{- fail (printf "controller.extraArgs[%d] must be a single --name=value token" $index) }}
 {{- end }}
 {{- $name := first (splitList "=" $arg) }}
 {{- if has $name $reservedArgs }}
@@ -116,7 +130,6 @@ ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE ORKA_WORKSPACE_PUBLISHER_URL
 {{- fail (printf "controller.extraArgs contains duplicate flag %q" $name) }}
 {{- end }}
 {{- $_ := set $seen $name true }}
-{{- end }}
 {{- end }}
 {{- $substrateCredentials := .Values.controller.substrate.apiCredentials | default dict -}}
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}

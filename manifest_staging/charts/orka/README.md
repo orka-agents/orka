@@ -39,8 +39,9 @@ and webhook certificate. The settings you are most likely to change later:
 | `controller.extraEnv` | Appends Kubernetes `EnvVar` entries to the controller container. Duplicate and chart-owned names are rejected, even when the owning feature is disabled. |
 | `controller.extraArgs` | Appends controller flags in order. Duplicate and chart-owned flags are rejected, even when the owning feature is disabled. |
 
-Write each extra argument as one `--name` or `--name=value` token, not as
-separate flag and value entries. Use `valueFrom.secretKeyRef` in `extraEnv` for
+Write each extra argument as one `--name=value` token (use `=true` for boolean
+switches), not as separate flag and value entries. Chart-owned environment names
+include the `ORKA_*` forms of reserved flags. Use `valueFrom.secretKeyRef` in `extraEnv` for
 sensitive values instead of putting them in Helm values or command-line arguments.
 
 Use a distinct Helm release name and namespace for each installation in a cluster.
