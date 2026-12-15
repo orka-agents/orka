@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -224,8 +225,6 @@ func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *test
 	require.Len(t, scheduled, 1)
 	require.Equal(t, repositoryMonitorRunPhaseQueued, scheduled[0].Phase)
 
-	run.StartedAt = time.Now().Add(-time.Minute)
-	require.NoError(t, env.state.UpdateMonitorRun(ctx, run))
 	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
 	require.NoError(t, err)
 	inventory, err := env.state.GetMonitorRun(ctx, monitor.Namespace, scheduled[0].ID)
@@ -237,6 +236,11 @@ func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *test
 	require.True(t, waiting.StartedAt.Equal(run.StartedAt))
 
 	fixture.reconciler.GitHubAPIBaseURL = repairAPI
+	run.StartedAt = time.Now().Add(-time.Minute)
+	require.NoError(t, env.state.UpdateMonitorRun(ctx, run))
+	poll := &store.MonitorRun{ID: "workflow-poll", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Trigger: repositoryMonitorRunTriggerWorkflow, Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now()}
+	require.NoError(t, env.state.CreateMonitorRun(ctx, poll))
 	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
 	require.NoError(t, err)
 	waiting, err = env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
@@ -245,6 +249,28 @@ func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *test
 	require.True(t, waiting.StartedAt.After(run.StartedAt))
 	_, err = env.state.GetSession(ctx, monitor.Namespace, name)
 	require.NoError(t, err)
+	storedPoll, err := env.state.GetMonitorRun(ctx, monitor.Namespace, poll.ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, storedPoll.Phase)
+
+	storedPoll.StartedAt = time.Now().Add(time.Hour)
+	require.NoError(t, env.state.UpdateMonitorRun(ctx, storedPoll))
+	waiting.StartedAt = time.Now().Add(-time.Minute)
+	require.NoError(t, env.state.UpdateMonitorRun(ctx, waiting))
+	queued.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	require.NoError(t, env.kubeClient.Update(ctx, queued))
+	env.setAvailability(t, ctx, monitor.Namespace, fixture.publication.SessionUID, store.SessionAvailable)
+	_, err = fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
+	require.NoError(t, err)
+	storedPoll, err = env.state.GetMonitorRun(ctx, monitor.Namespace, poll.ID)
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, storedPoll.Phase)
+	jobs, _, err := env.state.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 31})
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	repair := &corev1alpha1.Task{}
+	require.NoError(t, env.kubeClient.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: jobs[0].TaskName}, repair))
+	require.Equal(t, repositoryMonitorRepairSessionNames(monitor, handoffRepairTestBranch)[1], repair.Spec.SessionRef.Name)
 }
 
 func TestRepositoryMonitorRepairKeepsLastSessionWhenSuccessorNamesAreExhausted(t *testing.T) {
@@ -282,16 +308,19 @@ func TestRepositoryMonitorRepairRotatesForClaimedIdentityBoundRepairer(t *testin
 	agent.Name = h.monitor.Spec.Agents.Repairer.Name
 	identity := identityBoundTestAgent(agent.Name, testClaimGrantedAt.Add(-time.Minute))
 	agent.Spec.Identity = identity.Spec.Identity
+	agent.Spec.Runtime.Type = identity.Spec.Runtime.Type
 	agent.Spec.Runtime.Ceiling = &corev1alpha1.AgentRuntimeCeiling{AllowedTools: []string{"Read", "Edit", "Bash"}}
 	agent.Spec.Runtime.DefaultAllowedTools = []string{"Read", "Edit", "Bash"}
 	claimedAgent(agent)
 	h.monitor.CreationTimestamp = metav1.NewTime(testClaimGrantedAt.Add(time.Minute))
 	binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace(), h.monitor)
+	binder.ACPRuntimeImages.Claude = "docker.io/example/claude@sha256:" + strings.Repeat("a", 64)
 	binder.Identity = testIdentityConfig()
 	h.reconciler.SessionIdentity = binder
 
 	task, err := h.createRepair(head)
 	require.NoError(t, err)
+	task.CreationTimestamp = metav1.NewTime(testClaimGrantedAt.Add(time.Minute))
 	require.NoError(t, binder.validateTaskAgentCompatibility(task, agent))
 	_, err = binder.ExpectedSessionLineage(h.ctx, task)
 	require.NoError(t, err)

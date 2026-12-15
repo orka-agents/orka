@@ -564,36 +564,24 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		pendingAsks = true
 	}
 
-	processedRun, runningRunRequeueAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)
+	requeueAfter := mutationRetryAfter
+	if pendingReviews || publishedReviews || pendingAsks {
+		requeueAfter = minPositiveDuration(requeueAfter, repositoryMonitorValidationRetry)
+	}
+	processedRun, runRetryAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)
 	if err != nil {
-		logger.Error(err, "failed to process queued repository monitor run")
+		logger.Error(err, "failed to process repository monitor run")
 		return ctrl.Result{}, err
 	}
+	requeueAfter = minPositiveDuration(requeueAfter, runRetryAfter)
 	if processedRun != nil {
 		if err := r.updateStatusAfterMonitorRun(ctx, monitor, processedRun); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
-	}
-	if runningRunRequeueAfter = minimumRepositoryMonitorRequeueAfter(runningRunRequeueAfter); pendingReviews &&
-		(runningRunRequeueAfter == 0 || repositoryMonitorValidationRetry < runningRunRequeueAfter) {
-		runningRunRequeueAfter = repositoryMonitorValidationRetry
-	}
-	if runningRunRequeueAfter > 0 {
-		if pendingAsks && repositoryMonitorValidationRetry < runningRunRequeueAfter {
-			runningRunRequeueAfter = repositoryMonitorValidationRetry
-		}
-		return ctrl.Result{RequeueAfter: runningRunRequeueAfter}, nil
+		return ctrl.Result{RequeueAfter: minimumRepositoryMonitorRequeueAfter(minPositiveDuration(requeueAfter, 15*time.Second))}, nil
 	}
 
 	var queuedRun *store.MonitorRun
-	requeueAfter := time.Duration(0)
-	if pendingReviews || publishedReviews || pendingAsks {
-		requeueAfter = repositoryMonitorValidationRetry
-	}
-	if mutationRetryAfter > 0 && (requeueAfter == 0 || mutationRetryAfter < requeueAfter) {
-		requeueAfter = mutationRetryAfter
-	}
 	if !state.suspended && state.scheduleErr == nil && state.schedule != nil {
 		run, next, err := r.enqueueScheduledRunIfDue(ctx, monitor, state.schedule)
 		if err != nil {
@@ -601,22 +589,11 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 			return ctrl.Result{}, err
 		}
 		queuedRun = run
-		if next > 0 && (requeueAfter == 0 || next < requeueAfter) {
-			requeueAfter = next
-		}
+		requeueAfter = minPositiveDuration(requeueAfter, next)
 	}
 
-	if queuedRun == nil {
-		run, next, err := r.processWaitingRepositoryMonitorRepairRun(ctx, monitor, state.owner, state.repository)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if run != nil {
-			return ctrl.Result{RequeueAfter: 15 * time.Second}, r.updateStatusAfterMonitorRun(ctx, monitor, run)
-		}
-		if next > 0 && (requeueAfter == 0 || next < requeueAfter) {
-			requeueAfter = next
-		}
+	if queuedRun == nil && (runRetryAfter > 0 || pendingReviews) {
+		return ctrl.Result{RequeueAfter: minimumRepositoryMonitorRequeueAfter(requeueAfter)}, nil
 	}
 	if state.suspended {
 		err := r.updateRepositoryMonitorNotReadyCondition(ctx, monitor, repositoryMonitorPhaseSuspended, "Suspended", "Repository monitor scheduled runs are suspended")
@@ -675,7 +652,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	}
 
 	if queuedRun != nil {
-		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
+		return ctrl.Result{RequeueAfter: minimumRepositoryMonitorRequeueAfter(minPositiveDuration(requeueAfter, 15*time.Second))}, nil
 	}
 	if requeueAfter = minimumRepositoryMonitorRequeueAfter(requeueAfter); requeueAfter > 0 {
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
@@ -827,26 +804,25 @@ func (r *RepositoryMonitorReconciler) processNextQueuedMonitorRun(ctx context.Co
 	}
 
 	run, found, err := r.firstLiveRepositoryMonitorRun(ctx, monitor, repositoryMonitorRunPhaseQueued, true)
-	if err != nil || !found {
+	if err != nil {
 		return nil, 0, err
 	}
-	if requeueAfter := time.Until(run.StartedAt); requeueAfter > 0 {
-		return nil, requeueAfter, nil
-	}
-	return r.processSelectedMonitorRun(ctx, monitor, run, owner, repository)
-}
-
-func (r *RepositoryMonitorReconciler) processWaitingRepositoryMonitorRepairRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository string) (*store.MonitorRun, time.Duration, error) {
 	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRunPhaseWaitingForSession, OldestFirst: true, Limit: 1,
 	})
-	if err != nil || len(runs) == 0 {
+	if err != nil {
 		return nil, 0, err
 	}
-	if next := time.Until(runs[0].StartedAt); next > 0 {
-		return nil, minimumRepositoryMonitorRequeueAfter(next), nil
+	if len(runs) > 0 && (!found || runs[0].StartedAt.Before(run.StartedAt)) {
+		run, found = runs[0], true
 	}
-	return r.processSelectedMonitorRun(ctx, monitor, runs[0], owner, repository)
+	if !found {
+		return nil, 0, nil
+	}
+	if next := time.Until(run.StartedAt); next > 0 {
+		return nil, next, nil
+	}
+	return r.processSelectedMonitorRun(ctx, monitor, run, owner, repository)
 }
 
 func (r *RepositoryMonitorReconciler) processSelectedMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run store.MonitorRun, owner, repository string) (*store.MonitorRun, time.Duration, error) {
