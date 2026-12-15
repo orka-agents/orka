@@ -2237,6 +2237,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChan
 		Spec: corev1alpha1.TaskSpec{
 			Type:     corev1alpha1.TaskTypeAgent,
 			AgentRef: &repairer,
+			Prompt:   "Repair the pull request",
 			Workspace: &corev1alpha1.WorkspaceConfig{
 				Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: repositoryURL, Branch: pr.HeadBranch, Ref: pr.HeadSHA,
 				PublicationGitRepo: repositoryURL, PushBranch: pr.HeadBranch, ExpectedRemoteSHA: pr.HeadSHA,

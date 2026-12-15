@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -206,6 +207,8 @@ func TestRepositoryMonitorRepairSessionTaskWaitDoesNotSpendHandoffBudget(t *test
 	require.Nil(t, run.CompletedAt)
 	require.Empty(t, run.Error)
 
+	assertParkedRepairScheduleStatus(t, fixture, run)
+
 	monitor.Spec.Schedule = "@every 1h"
 	monitor.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour))
 	schedule, err := ParseRepositoryMonitorSchedule(monitor)
@@ -326,6 +329,84 @@ func TestRepositoryMonitorRepairRotatesForClaimedIdentityBoundRepairer(t *testin
 	require.NoError(t, err)
 	require.Equal(t, names[1], task.Spec.SessionRef.Name)
 	require.False(t, h.sessionExists(names[0]))
+}
+
+func assertParkedRepairScheduleStatus(t *testing.T, fixture *handoffRepairFixture, run *store.MonitorRun) {
+	t.Helper()
+	ctx := t.Context()
+	monitor := fixture.monitor.DeepCopy()
+	for _, test := range []struct {
+		suspended bool
+		schedule  string
+		phase     string
+		reason    string
+	}{
+		{true, "@every 1h", repositoryMonitorPhaseSuspended, "Suspended"},
+		{false, "invalid schedule", repositoryMonitorPhaseError, repositoryMonitorReasonInvalidSchedule},
+	} {
+		require.NoError(t, fixture.env.kubeClient.Get(ctx, fixture.request.NamespacedName, monitor))
+		monitor.Spec.Suspend = &test.suspended
+		monitor.Spec.Schedule = test.schedule
+		require.NoError(t, fixture.env.kubeClient.Update(ctx, monitor))
+		state := repositoryMonitorReconcileState{owner: "orka-agents", repository: "orka", suspended: test.suspended}
+		state.schedule, state.scheduleErr = ParseRepositoryMonitorSchedule(monitor)
+		for _, offset := range []time.Duration{time.Hour, -time.Minute} {
+			run.StartedAt = time.Now().Add(offset)
+			require.NoError(t, fixture.env.state.UpdateMonitorRun(ctx, run))
+			result, err := fixture.reconciler.reconcileRepositoryMonitorRuns(ctx, monitor, state)
+			require.NoError(t, err)
+			require.Positive(t, result.RequeueAfter)
+			waiting, err := fixture.env.state.GetMonitorRun(ctx, monitor.Namespace, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, repositoryMonitorRunPhaseWaitingForSession, waiting.Phase)
+			require.NoError(t, fixture.env.kubeClient.Get(ctx, fixture.request.NamespacedName, monitor))
+			ready := meta.FindStatusCondition(monitor.Status.Conditions, conditionReasonReady)
+			require.NotNil(t, ready)
+			require.Equal(t, metav1.ConditionFalse, ready.Status)
+			require.Equal(t, test.reason, ready.Reason)
+			require.Equal(t, test.phase, monitor.Status.Phase)
+			if offset < 0 {
+				require.True(t, waiting.StartedAt.After(run.StartedAt))
+				require.Equal(t, run.ID, monitor.Status.LastRunID)
+			} else {
+				require.True(t, waiting.StartedAt.Equal(run.StartedAt))
+			}
+		}
+	}
+	monitor.Spec.Suspend = fixture.monitor.Spec.Suspend
+	monitor.Spec.Schedule = fixture.monitor.Spec.Schedule
+	require.NoError(t, fixture.env.kubeClient.Update(ctx, monitor))
+}
+
+func TestRepositoryMonitorRepairKeepsSessionForIncompatibleRepairer(t *testing.T) {
+	for reason, configure := range map[string]func(*corev1alpha1.Agent){
+		"providerRef": func(agent *corev1alpha1.Agent) {
+			agent.Spec.ProviderRef = &corev1alpha1.ProviderReference{Name: "provider"}
+		},
+		"model.provider": func(agent *corev1alpha1.Agent) {
+			agent.Spec.Model = &corev1alpha1.ModelConfig{Provider: "openai"}
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			head := strings.Repeat("a", 40)
+			harness := newRepairSessionHarness(t)
+			name := repositoryMonitorRepairSessionNames(harness.monitor, repairSessionHeadBranch)[0]
+			harness.seedSession(name, "session-0", head)
+			harness.seedLineage(name, nil)
+			agent := bindingTestAgent()
+			agent.Name = harness.monitor.Spec.Agents.Repairer.Name
+			configure(agent)
+			binder, _ := newBindingTestReconciler(t, agent, bindingTestNamespace())
+			harness.reconciler.SessionIdentity = binder
+
+			task, err := harness.createRepair(head)
+			require.NoError(t, err)
+			require.Equal(t, name, task.Spec.SessionRef.Name)
+			require.True(t, harness.sessionExists(name))
+			_, err = binder.ExpectedSessionLineage(harness.ctx, task)
+			require.ErrorContains(t, err, reason)
+		})
+	}
 }
 
 func TestRepositoryMonitorRepairKeepsSessionForIncompatibleTurnCeiling(t *testing.T) {
