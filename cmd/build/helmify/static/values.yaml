@@ -593,6 +593,7 @@ publisher:
     annotations: {}
   persistence:
     size: 2Gi
+    volumeName: ""
     storageClass: ""
   resources:
     requests:
@@ -877,6 +878,7 @@ store:
   persistence:
     enabled: true        # ACP control records, gateway history, and Session state require durable RWO storage
     size: 1Gi
+    volumeName: ""
     storageClass: ""     # use cluster default
     accessMode: ReadWriteOnce
 

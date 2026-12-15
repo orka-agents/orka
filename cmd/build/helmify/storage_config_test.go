@@ -417,3 +417,41 @@ func TestStaticChartRejectsInvalidStorageValues(t *testing.T) {
 		})
 	}
 }
+
+func TestSingleNodeDurableClaims(t *testing.T) {
+	t.Parallel()
+	const dynamic = "singleNode.enabled=true,store.persistence.storageClass=local-path," +
+		"publisher.persistence.storageClass=local-path"
+	const pair = "store.persistence.volumeName=held-store,publisher.persistence.volumeName=held-publisher"
+	for _, role := range []string{"store", "publisher"} {
+		for _, prebound := range []bool{false, true} {
+			settings := dynamic
+			var target string
+			if prebound {
+				settings += "," + pair
+				target = "held-" + role
+			}
+			text := requireHelmRender(t, "--show-only", "templates/"+role+"-pvc.yaml", "--set", settings)
+			var claim corev1.PersistentVolumeClaim
+			if err := yaml.Unmarshal([]byte(text), &claim); err != nil {
+				t.Fatal(err)
+			}
+			if claim.Spec.VolumeName != target || claim.Spec.StorageClassName == nil ||
+				*claim.Spec.StorageClassName != "local-path" ||
+				!slices.Equal(claim.Spec.AccessModes, []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}) {
+				t.Errorf("unexpected %s claim binding for prebound=%v", role, prebound)
+			}
+		}
+	}
+	for _, invalid := range []struct{ settings, want string }{
+		{pair, "both persistence.volumeName"},
+		{dynamic + ",store.persistence.volumeName=held-store", "both persistence.volumeName"},
+		{dynamic + "," + pair + ",publisher.persistence.volumeName=held-store", "distinct volumes"},
+		{dynamic + "," + pair + ",publisher.persistence.volumeName=bad_name", "invalid single-node"},
+	} {
+		output, err := helmTemplateStaticChart(t, "--set", invalid.settings)
+		if err == nil || !strings.Contains(output, invalid.want) {
+			t.Errorf("expected failure containing %q for %s", invalid.want, invalid.settings)
+		}
+	}
+}

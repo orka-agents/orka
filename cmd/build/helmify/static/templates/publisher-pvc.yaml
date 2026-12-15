@@ -8,7 +8,10 @@ metadata:
     app.kubernetes.io/component: workspace-publisher
 spec:
   accessModes: [ReadWriteOnce]
-  {{- if .Values.publisher.persistence.storageClass }}
+  {{- with .Values.publisher.persistence.volumeName }}
+  volumeName: {{ . | quote }}
+  {{- end }}
+  {{- if or .Values.publisher.persistence.storageClass .Values.publisher.persistence.volumeName }}
   storageClassName: {{ .Values.publisher.persistence.storageClass | quote }}
   {{- end }}
   resources:

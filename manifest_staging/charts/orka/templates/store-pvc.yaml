@@ -9,7 +9,10 @@ metadata:
 spec:
   accessModes:
     - {{ .Values.store.persistence.accessMode }}
-  {{- if .Values.store.persistence.storageClass }}
+  {{- with .Values.store.persistence.volumeName }}
+  volumeName: {{ . | quote }}
+  {{- end }}
+  {{- if or .Values.store.persistence.storageClass .Values.store.persistence.volumeName }}
   storageClassName: {{ .Values.store.persistence.storageClass | quote }}
   {{- end }}
   resources:
