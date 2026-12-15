@@ -155,6 +155,9 @@ func TestRunStatusProbesSurviveExpiredAPIDeadline(t *testing.T) {
 			requests = append(requests, req.URL.Path)
 			switch req.URL.Path {
 			case "/healthz", "/readyz":
+				if err := req.Context().Err(); err != nil {
+					return nil, err
+				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"status":"ok"}`))}, nil
 			default:
 				<-req.Context().Done()
