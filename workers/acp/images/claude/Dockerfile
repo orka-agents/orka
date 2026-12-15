@@ -127,7 +127,7 @@ ENV HOME=/root \
     ORKA_ACP_PROVIDER=claude \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN set -eu; \
-    apt-get update; \
+    apt-get update --error-on=any; \
     DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*

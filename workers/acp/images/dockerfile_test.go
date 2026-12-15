@@ -30,7 +30,7 @@ var universalForbiddenSubstrings = []string{
 
 var (
 	debianUpgradeStep = "RUN set -eu; \\\n" +
-		"    apt-get update; \\\n" +
+		"    apt-get update --error-on=any; \\\n" +
 		"    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \\\n" +
 		"    apt-get clean; \\\n" +
 		"    rm -rf /var/lib/apt/lists/*\n"
