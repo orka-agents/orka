@@ -14,11 +14,11 @@ func deltaOnlyTestFiles(count, lines int) []repositoryMonitorPullRequestFileResp
 	files := make([]repositoryMonitorPullRequestFileResponse, 0, count)
 	for i := range count {
 		var patch strings.Builder
-		fmt.Fprintf(&patch, "@@ -1,%d +1,%d @@\n", lines, lines)
+		fmt.Fprintf(&patch, "@@ -1,0 +1,%d @@\n", lines)
 		for l := range lines {
-			fmt.Fprintf(&patch, "-old line %d of file %d\n+new line %d of file %d\n", l, i, l, i)
+			fmt.Fprintf(&patch, "+new line %d of file %d\n", l, i)
 		}
-		files = append(files, repositoryMonitorPullRequestFileResponse{Filename: fmt.Sprintf("pkg/f%02d.go", i), Status: "modified", Additions: lines, Deletions: lines, Patch: patch.String()})
+		files = append(files, repositoryMonitorPullRequestFileResponse{Filename: fmt.Sprintf("pkg/f%02d.go", i), Status: "modified", Additions: lines, Patch: patch.String()})
 	}
 	return files
 }
@@ -238,7 +238,7 @@ func TestRepositoryMonitorDeltaOnlyContextChainsAcrossFollowUps(t *testing.T) {
 
 func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T) {
 	t.Parallel()
-	files := deltaOnlyTestFiles(3, 5)
+	files := deltaOnlyTestFiles(3, 40)
 	delta := []repositoryMonitorPullRequestFileResponse{{Filename: files[0].Filename, Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}}
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
@@ -258,7 +258,7 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 			previous.HeadSHA = "reviewed"
 			previous.Files = slices.Clone(current.Files)
 			if scenario.patchDrift {
-				previous.Files[1].Patch = strings.Replace(previous.Files[1].Patch, "-old line 0", "-different old line 0", 1)
+				previous.Files[1].Patch = strings.Replace(previous.Files[1].Patch, "+new line 0", "+different new line 0", 1)
 			}
 			plan := repositoryMonitorReviewPlan{
 				Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: previous.HeadSHA}, Delta: delta,
@@ -273,6 +273,109 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 				t.Fatalf("prompt did not retain the current patch for %s", file.Path)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorDeltaOnlyContextKeepsDeletionsOutsideDelta(t *testing.T) {
+	t.Parallel()
+	files := deltaOnlyTestFiles(10, 40)
+	files[3].Deletions = 1
+	files[3].Patch = "@@ -1 +1,40 @@\n-removed guard\n" + strings.Repeat("+new guard\n", 40)
+	files[4].Status, files[4].Additions, files[4].Deletions = "removed", 0, 1
+	files[4].Patch = "@@ -1 +0,0 @@\n-removed config\n"
+	prompt := deltaOnlyTestPrompt(t, repositoryMonitorIncrementalContextDeltaOnly, files, files[:1])
+	embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok || len(embedded.Files) != len(files) {
+		t.Fatal("prompt lost file entries")
+	}
+	for _, index := range []int{3, 4} {
+		if embedded.Files[index].Patch != files[index].Patch || embedded.Files[index].PatchOmitted != "" {
+			t.Fatalf("prompt lost the deleted lines in %s", files[index].Filename)
+		}
+	}
+}
+
+func TestRepositoryMonitorDeltaOnlyRejectsPerFileOmissions(t *testing.T) {
+	t.Parallel()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
+	files := deltaOnlyTestFiles(10, 40)
+	files[0].Status, files[1].Status = "added", "copied"
+	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
+	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
+	plan := repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{},
+		BaseSHA: pr.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), DeltaChangedLines: files[0].Additions,
+	}
+	if !repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, delta) {
+		t.Fatal("fixture did not qualify for deltaOnly")
+	}
+	for _, omission := range []string{repositoryMonitorReviewContextPatchTruncated, repositoryMonitorReviewContextPatchCapped, repositoryMonitorReviewContextPatchUnavailable} {
+		t.Run(omission, func(t *testing.T) {
+			partial := func(original repositoryMonitorReviewContext, index int) repositoryMonitorReviewContext {
+				original.Files = slices.Clone(original.Files)
+				file := &original.Files[index]
+				file.PatchOmitted = omission
+				if omission != repositoryMonitorReviewContextPatchTruncated {
+					file.Patch = ""
+				}
+				return repositoryMonitorReviewContextMarkUnreviewableOmissions(original)
+			}
+			incomplete := partial(current, 1)
+			if incomplete.Truncated.Files || incomplete.Truncated.Bytes {
+				t.Fatal("fixture did not isolate a per-file omission")
+			}
+			if repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, incomplete, delta) {
+				t.Fatal("accepted an omission in the current PR context")
+			}
+			if repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, partial(delta, 0)) {
+				t.Fatal("accepted an omission in the delta")
+			}
+			fromIncompleteBase := plan
+			fromIncompleteBase.BaseFiles = repositoryMonitorReviewContextReviewedFiles(incomplete)
+			if repositoryMonitorReviewDeltaOnlyApplies(monitor, fromIncompleteBase, current, delta) {
+				t.Fatal("accepted an omission in the base")
+			}
+		})
+	}
+	current.Truncated.Bytes = true
+	if repositoryMonitorReviewContextReviewedFiles(current) != nil {
+		t.Fatal("recorded coverage from a byte-truncated base")
+	}
+}
+
+func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.T) {
+	t.Parallel()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
+	files := deltaOnlyTestFiles(62, 1)
+	deltaFiles := slices.Clone(files[:12])
+	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	for index := range 11 {
+		current.Files[index].Patch = "@@ -1,0 +1 @@\n+" + strings.Repeat("x", 60<<10)
+	}
+	since := pr
+	since.BaseSHA = "reviewed"
+	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", since, deltaFiles)
+	plan := repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: since.BaseSHA},
+		BaseSHA: pr.BaseSHA, Delta: deltaFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(deltaFiles),
+	}
+	fullInstructions := renderRepositoryMonitorFollowUpPrompt(plan, renderRepositoryMonitorReviewDelta(delta), false)
+	remaining := repositoryMonitorReviewContextMaxBytes - len(fullInstructions) - repositoryMonitorReviewContextEncodedSize(current)
+	if remaining <= 0 || remaining+len(current.Files[11].Patch) >= repositoryMonitorReviewContextMaxPatchBytes {
+		t.Fatalf("fixture cannot fill the remaining budget with one patch: %d bytes", remaining)
+	}
+	current.Files[11].Patch = strings.TrimSuffix(current.Files[11].Patch, "\n") + strings.Repeat("x", remaining) + "\n"
+	plan.BaseFiles = repositoryMonitorReviewContextReviewedFiles(current)
+	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
+	if !repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, delta) {
+		t.Fatal("fixture did not qualify for deltaOnly before sizing")
+	}
+	want := slices.Clone(current.Files)
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+	embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+	if !ok || !slices.Equal(embedded.Files, want) || embedded.Truncated.Files || embedded.Truncated.Bytes || strings.Contains(prompt, "read them from the checkout") {
+		t.Fatal("larger deltaOnly encoding displaced full patches or file entries")
 	}
 }
 
@@ -295,6 +398,6 @@ func TestRepositoryMonitorDeltaOnlyContextStillGatesOtherOmissions(t *testing.T)
 
 func deltaOnlyTestContextFileWithPatch(file repositoryMonitorReviewContextFile) repositoryMonitorReviewContextFile {
 	file.PatchOmitted = ""
-	file.Patch = "@@ -1,5 +1,5 @@\n" + strings.Repeat("-a\n+b\n", file.Additions)
+	file.Patch = "@@ -1,0 +1,5 @@\n" + strings.Repeat("+b\n", file.Additions)
 	return file
 }

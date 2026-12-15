@@ -255,7 +255,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		"unavailable": {ContextUnavailable: repositoryMonitorReviewContextErrorTimeout},
 		"truncated":   {Truncated: repositoryMonitorReviewContextTruncation{Files: true}},
 	} {
-		record("partial-"+name, "reviewed", repositoryMonitorReviewVerdictNeedsHuman)
+		record("partial-"+name, "reviewed", repositoryMonitorReviewVerdictNeedsChanges)
 		reviewTask("partial-"+name+"-task", reviewPrompt(gap))
 		if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
 			t.Fatalf("plan on a base with %s context = %+v, want full", name, got)
@@ -263,6 +263,23 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		if got := plan("reviewed"); got.Mode != repositoryMonitorReviewModeSameHead {
 			t.Fatalf("same-head plan on a base with %s context = %+v, want same-head", name, got)
 		}
+	}
+	record("unfinished", "reviewed", repositoryMonitorReviewVerdictNeedsHuman)
+	reviewTask("unfinished-task", reviewPrompt(current))
+	for _, head := range []string{"newer", "reviewed"} {
+		got := plan(head)
+		assertRepositoryMonitorUnfinishedReviewPlan(t, monitor, pr, current, got)
+	}
+}
+
+func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) {
+	t.Helper()
+	if plan.Mode != repositoryMonitorReviewModeFull || plan.baseID() != "unfinished" {
+		t.Fatalf("plan for %s from an unfinished review with complete context = %+v, want full", pr.HeadSHA, plan)
+	}
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+	if strings.Contains(prompt, "Report in \"findings\" only") || strings.Contains(prompt, `"patchOmitted": "incremental"`) {
+		t.Fatalf("full review of %s still restricts findings or omits previously reviewed patches", pr.HeadSHA)
 	}
 }
 

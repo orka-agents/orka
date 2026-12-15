@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -681,10 +682,10 @@ func repositoryMonitorReviewDeltaOnlyApplies(monitor *corev1alpha1.RepositoryMon
 	if plan.Mode != repositoryMonitorReviewModeIncremental || plan.Base == nil {
 		return false
 	}
-	if reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes {
+	if !repositoryMonitorReviewContextHasCompletePatches(reviewContext, false) {
 		return false
 	}
-	if delta.ContextUnavailable != "" || delta.Truncated.Files || delta.Truncated.Bytes || len(delta.Files) == 0 {
+	if len(delta.Files) == 0 || !repositoryMonitorReviewContextHasCompletePatches(delta, false) {
 		return false
 	}
 	if !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta) {
@@ -697,6 +698,24 @@ func repositoryMonitorReviewDeltaOnlyApplies(monitor *corev1alpha1.RepositoryMon
 	return plan.DeltaChangedLines*100 <= total*repositoryMonitorDeltaOnlyMaxSharePercent
 }
 
+func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext, allowIncremental bool) bool {
+	if reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes {
+		return false
+	}
+	for _, file := range reviewContext.Files {
+		if file.PatchOmitted == "" && file.Patch != "" {
+			continue
+		}
+		if !allowIncremental || file.PatchOmitted != repositoryMonitorReviewContextPatchIncremental || file.Patch != "" || len(file.PatchSHA256) != sha256.Size*2 {
+			return false
+		}
+		if _, err := hex.DecodeString(file.PatchSHA256); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
 	inDelta := make(map[string]struct{}, len(delta.Files)*2)
 	for _, file := range delta.Files {
@@ -707,7 +726,7 @@ func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMoni
 	}
 	files := slices.Clone(reviewContext.Files)
 	for i, file := range files {
-		if file.Patch == "" {
+		if file.Patch == "" || file.PatchOmitted != "" {
 			continue
 		}
 		_, changed := inDelta[file.Path]
@@ -739,7 +758,7 @@ func repositoryMonitorReviewedFile(file repositoryMonitorReviewContextFile) repo
 		Path: file.Path, PreviousPath: file.PreviousPath, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions,
 	}
 	switch {
-	case file.Patch != "":
+	case file.PatchOmitted == "" && file.Patch != "":
 		key.PatchSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(file.Patch)))
 	case file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental:
 		key.PatchSHA256 = file.PatchSHA256
@@ -748,6 +767,9 @@ func repositoryMonitorReviewedFile(file repositoryMonitorReviewContextFile) repo
 }
 
 func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	if !repositoryMonitorReviewContextHasCompletePatches(reviewContext, true) {
+		return nil
+	}
 	files := make([]repositoryMonitorReviewedFileKey, 0, len(reviewContext.Files))
 	for _, file := range reviewContext.Files {
 		files = append(files, repositoryMonitorReviewedFile(file))
@@ -776,6 +798,9 @@ func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan
 		}
 		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
 			continue
+		}
+		if file.Deletions > 0 {
+			return false
 		}
 		if _, ok := reviewed[repositoryMonitorReviewedFile(file)]; !ok {
 			return false

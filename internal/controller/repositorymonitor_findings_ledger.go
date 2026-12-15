@@ -65,7 +65,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 		return full, err
 	}
 	full = repositoryMonitorFullReviewPlanFromBase(base)
-	if strings.TrimSpace(base.TaskName) == "" {
+	if strings.TrimSpace(base.Verdict) == repositoryMonitorReviewVerdictNeedsHuman || strings.TrimSpace(base.TaskName) == "" {
 		return full, nil
 	}
 	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
