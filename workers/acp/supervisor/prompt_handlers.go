@@ -2217,6 +2217,7 @@ func (s *Server) terminalEvent(
 	if prompt.settlement != nil {
 		effective = promptResultFromSettlement(*prompt.settlement)
 		effective.Err = prompt.cancelInferenceFailure
+		effective.Usage = result.Usage
 	} else {
 		effective = providerTurnLimitResult(state, prompt, effective)
 		effective = providerDrainFailureResult(prompt, effective)
@@ -2282,6 +2283,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
+				Usage:   terminalUsageUpdate(result.Usage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2315,6 +2317,70 @@ func (s *Server) buildTerminalEventLocked(
 		}
 	}
 	return event
+}
+
+func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
+	if usage == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	count := func(value *int64) *uint64 {
+		if value == nil || *value < 0 {
+			return nil
+		}
+		converted := uint64(*value)
+		return &converted
+	}
+	update := harnessv2.UsageUpdate{
+		CachedInputTokens:     count(usage.CachedReadTokens),
+		CacheWriteInputTokens: count(usage.CachedWriteTokens),
+		Scope:                 "attempt",
+		Reported:              true,
+	}
+	if input := count(usage.InputTokens); input != nil {
+		update.InputTokens = *input
+	}
+	if output := count(usage.OutputTokens); output != nil {
+		update.OutputTokens = *output
+	}
+	if usageInputExcludesCache(usage, update) {
+		update.InputTokens += valueOrZero(update.CachedInputTokens) + valueOrZero(update.CacheWriteInputTokens)
+	}
+	if update.Validate() != nil {
+		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
+		return harnessv2.UsageUpdate{}
+	}
+	return update
+}
+
+func usageInputExcludesCache(usage *acp.PromptUsage, update harnessv2.UsageUpdate) bool {
+	cache := valueOrZero(update.CachedInputTokens) + valueOrZero(update.CacheWriteInputTokens)
+	if cache == 0 || usage.TotalTokens == nil || *usage.TotalTokens < 0 {
+		return false
+	}
+	total := uint64(*usage.TotalTokens)
+	base := update.InputTokens + update.OutputTokens
+	var thought uint64
+	if usage.ThoughtTokens != nil && *usage.ThoughtTokens > 0 {
+		thought = uint64(*usage.ThoughtTokens)
+	}
+	for _, extra := range []uint64{0, thought} {
+		if total == base+extra {
+			return false
+		}
+	}
+	for _, extra := range []uint64{0, thought} {
+		if total == base+extra+cache {
+			return true
+		}
+	}
+	return false
+}
+
+func valueOrZero(value *uint64) uint64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func (p *promptState) appendAssistantText(text, phase, messageID string, limit int) {
