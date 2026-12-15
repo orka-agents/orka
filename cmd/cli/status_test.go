@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -24,7 +25,7 @@ func (transport statusRoundTripper) RoundTrip(req *http.Request) (*http.Response
 func TestRunStatus(t *testing.T) {
 	const identityPath = "/api/v1/auth/whoami"
 	const identityMarker = "private-identity-fixture"
-	identityOnly := []string{identityPath}
+	identityAndProbes := []string{identityPath, "/healthz", "/readyz"}
 	allRequests := []string{identityPath, "/api/v1/tasks", "/api/v1/agents", "/healthz", "/readyz"}
 	for _, test := range []struct {
 		name         string
@@ -36,6 +37,7 @@ func TestRunStatus(t *testing.T) {
 		wantRequests []string
 		wantStdout   []string
 		wantStderr   string
+		skipsQueries bool
 	}{
 		{
 			name: "hidden probes", identityCode: http.StatusOK,
@@ -63,20 +65,32 @@ func TestRunStatus(t *testing.T) {
 			wantStderr:   "Tasks:   ✗ Error (API error (HTTP 500): task list failed)",
 		},
 		{
-			name: "unauthenticated", identityCode: http.StatusUnauthorized,
-			wantRequests: identityOnly, wantStderr: "Authentication failed (HTTP 401)",
+			name: "unauthenticated still reports probes", identityCode: http.StatusUnauthorized,
+			healthCode: http.StatusOK, readyCode: http.StatusOK,
+			wantRequests: identityAndProbes,
+			wantStdout:   []string{"Health:  ✓ Healthy", "Ready:   ✓ Ready"},
+			wantStderr:   "Authentication failed (HTTP 401)", skipsQueries: true,
 		},
 		{
-			name: "forbidden", identityCode: http.StatusForbidden,
-			wantRequests: identityOnly, wantStderr: "Authorization failed (HTTP 403)",
+			name: "forbidden still reports probes", identityCode: http.StatusForbidden,
+			healthCode: http.StatusNotFound, readyCode: http.StatusServiceUnavailable,
+			wantRequests: identityAndProbes,
+			wantStdout:   []string{"Health:  not exposed", "Ready:   ✗ Probe failed (HTTP 503)"},
+			wantStderr:   "Authorization failed (HTTP 403)", skipsQueries: true,
 		},
 		{
-			name: "identity transport failure",
-			wantRequests: identityOnly, wantStderr: "Could not complete the API identity check",
+			name:       "identity transport failure",
+			healthCode: http.StatusOK, readyCode: http.StatusOK,
+			wantRequests: identityAndProbes,
+			wantStdout:   []string{"Health:  ✓ Healthy", "Ready:   ✓ Ready"},
+			wantStderr:   "Could not complete the API identity check", skipsQueries: true,
 		},
 		{
 			name: "identity decode failure", identityCode: http.StatusOK, identityBody: identityMarker,
-			wantRequests: identityOnly, wantStderr: "Could not complete the API identity check",
+			healthCode: http.StatusOK, readyCode: http.StatusOK,
+			wantRequests: identityAndProbes,
+			wantStdout:   []string{"Health:  ✓ Healthy", "Ready:   ✓ Ready"},
+			wantStderr:   "Could not complete the API identity check", skipsQueries: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -122,11 +136,36 @@ func TestRunStatus(t *testing.T) {
 			} else {
 				require.Contains(t, stderr.String(), test.wantStderr)
 			}
-			if len(test.wantRequests) == 1 {
+			if test.skipsQueries {
 				require.Contains(t, stderr.String(), "Skipping task and agent queries")
+				require.NotContains(t, requests, "/api/v1/tasks")
+				require.NotContains(t, requests, "/api/v1/agents")
 			}
 			require.NotContains(t, stdout.String()+stderr.String(), identityMarker)
 			require.NotContains(t, stdout.String()+stderr.String(), "Unreachable")
 		})
 	}
+}
+
+func TestRunStatusProbesSurviveExpiredAPIDeadline(t *testing.T) {
+	var requests []string
+	apiClient := &client.Client{
+		BaseURL: "https://orka.example.test",
+		HTTPClient: &http.Client{Transport: statusRoundTripper(func(req *http.Request) (*http.Response, error) {
+			requests = append(requests, req.URL.Path)
+			switch req.URL.Path {
+			case "/healthz", "/readyz":
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"status":"ok"}`))}, nil
+			default:
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+		})},
+	}
+	var stdout, stderr bytes.Buffer
+	runStatusWithTimeouts(t.Context(), apiClient, &stdout, &stderr, 20*time.Millisecond, time.Second)
+	require.Equal(t, []string{"/api/v1/auth/whoami", "/healthz", "/readyz"}, requests)
+	require.Contains(t, stdout.String(), "Health:  ✓ Healthy")
+	require.Contains(t, stdout.String(), "Ready:   ✓ Ready")
+	require.Contains(t, stderr.String(), "Could not complete the API identity check")
 }

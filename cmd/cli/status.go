@@ -25,20 +25,43 @@ func newStatusCmd() *cobra.Command {
 		Short: "Show system overview (health, tasks, agents)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			apiClient := newClientFromCmd(cmd)
-			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Second)
-			defer cancel()
-			runStatus(ctx, apiClient, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			runStatus(cmd.Context(), apiClient, cmd.OutOrStdout(), cmd.ErrOrStderr())
 			return nil
 		},
 	}
 }
 
+const (
+	statusAPITimeout   = 10 * time.Second
+	statusProbeTimeout = 5 * time.Second
+)
+
 func runStatus(ctx context.Context, apiClient *client.Client, stdout, stderr io.Writer) {
+	runStatusWithTimeouts(ctx, apiClient, stdout, stderr, statusAPITimeout, statusProbeTimeout)
+}
+
+func runStatusWithTimeouts(ctx context.Context, apiClient *client.Client, stdout, stderr io.Writer, apiTimeout, probeTimeout time.Duration) {
 	_, _ = fmt.Fprintln(stdout, "Orka Status")
 	_, _ = fmt.Fprintln(stdout, "─────────────")
 
+	apiCtx, cancelAPI := context.WithTimeout(ctx, apiTimeout)
+	defer cancelAPI()
+	runStatusAPI(apiCtx, apiClient, stdout, stderr)
+
+	healthCtx, cancelHealth := context.WithTimeout(ctx, probeTimeout)
+	defer cancelHealth()
+	healthy, healthErr := apiClient.HealthCheck(healthCtx)
+	_, _ = fmt.Fprintf(stdout, "  Health:  %s\n", statusProbeResult(healthy, healthErr, "✓ Healthy", "✗ Unhealthy"))
+	readyCtx, cancelReady := context.WithTimeout(ctx, probeTimeout)
+	defer cancelReady()
+	ready, readyErr := apiClient.ReadyCheck(readyCtx)
+	_, _ = fmt.Fprintf(stdout, "  Ready:   %s\n", statusProbeResult(ready, readyErr, "✓ Ready", "✗ Not Ready"))
+}
+
+func runStatusAPI(ctx context.Context, apiClient *client.Client, stdout, stderr io.Writer) {
 	if _, err := apiClient.AuthWhoAmI(ctx); err != nil {
 		_, _ = fmt.Fprintf(stderr, "  API:     ✗ %s. Skipping task and agent queries.\n", statusAPIError(err))
+		_, _ = fmt.Fprintln(stdout)
 		return
 	}
 	_, _ = fmt.Fprintln(stdout, "  API:     ✓ Reachable")
@@ -59,16 +82,11 @@ func runStatus(ctx context.Context, apiClient *client.Client, stdout, stderr io.
 		_, _ = fmt.Fprintf(stdout, "  Agents:    %d\n", len(agents))
 	}
 	_, _ = fmt.Fprintln(stdout)
-
-	healthy, healthErr := apiClient.HealthCheck(ctx)
-	_, _ = fmt.Fprintf(stdout, "  Health:  %s\n", statusProbeResult(healthy, healthErr, "✓ Healthy", "✗ Unhealthy"))
-	ready, readyErr := apiClient.ReadyCheck(ctx)
-	_, _ = fmt.Fprintf(stdout, "  Ready:   %s\n", statusProbeResult(ready, readyErr, "✓ Ready", "✗ Not Ready"))
 }
 
 func statusAPIError(err error) string {
-	var responseErr *client.HTTPResponseError
-	if !errors.As(err, &responseErr) {
+	responseErr, ok := errors.AsType[*client.HTTPResponseError](err)
+	if !ok {
 		return "Could not complete the API identity check"
 	}
 	switch responseErr.StatusCode {
@@ -83,8 +101,7 @@ func statusAPIError(err error) string {
 
 func statusProbeResult(ok bool, err error, success, failure string) string {
 	if err != nil {
-		var responseErr *client.HTTPResponseError
-		if errors.As(err, &responseErr) {
+		if responseErr, isHTTP := errors.AsType[*client.HTTPResponseError](err); isHTTP {
 			if responseErr.StatusCode == http.StatusNotFound {
 				return "not exposed"
 			}
