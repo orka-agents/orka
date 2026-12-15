@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2304,9 +2305,10 @@ func markRestoredACPRecoveryTaskDeleting(
 func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	var replaced atomic.Bool
 	var replacementEpoch atomic.Int64
-	prompts := make(chan harnessv2.StartPromptRequest, 4)
+	traffic := &preservedBindingsTraffic{}
 	fixture := newExternalACPDispatchFixtureWithOptions(t, "external-v2", testAgentRuntimeMCPPolicy(), externalACPDispatchFixtureOptions{
-		promptObserver: func(request harnessv2.StartPromptRequest) { prompts <- request },
+		promptObserver: traffic.recordPrompt,
+		deleteObserver: traffic.recordDelete,
 		statusTransform: func(status *harnessv2.StatusResponse) {
 			if replaced.Load() {
 				status.Fence.ControllerEpoch = uint64(replacementEpoch.Load())
@@ -2320,6 +2322,7 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	traffic.fixture, traffic.attemptID = fixture, attemptID
 	failingReader := &failAgentRuntimeReadWhileTaskSubmitting{Reader: fixture.client, taskKey: key}
 	fixture.dispatcher.APIReader = failingReader
 	boundary := preservedBindingsBoundaries{t: t, fixture: fixture, key: key, attemptID: attemptID}
@@ -2348,6 +2351,7 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 		t.Fatalf("runtime calls after zero-write requeue = injected failures:%d create:%d delete:%d, want 1/1/0",
 			failingReader.failures.Load(), fixture.createCalls.Load(), fixture.deleteCalls.Load())
 	}
+	traffic.assertEvents(t, "after zero-write requeue")
 
 	fixture.stopEpochs()
 	newEpochs, stopNew := startACPRecoveryEpochManager(t, fixture.ctx, fixture.controlStore, "preserved-bindings-successor", fixture.persistence)
@@ -2377,6 +2381,7 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 	if err := fixture.client.Status().Update(fixture.ctx, runtimeObject); err != nil {
 		t.Fatal(err)
 	}
+	traffic.assertEvents(t, "after epoch takeover")
 	replacementEpoch.Store(newFence.Epoch)
 	replaced.Store(true)
 
@@ -2399,17 +2404,12 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 				wantFence.RuntimeSessionGeneration)
 		}
 	}
-	select {
-	case prompt := <-prompts:
-		assertReplacementFence("resumed prompt", prompt.Metadata.Fence)
-	default:
-		t.Fatal("replacement dispatch did not send a prompt")
-	}
-	select {
-	case deleted := <-fixture.deleteRequests:
-		assertReplacementFence("retirement DELETE", deleted.Metadata.Fence)
-	default:
-		t.Fatal("replacement dispatch did not send a retirement DELETE")
+	traffic.assertEvents(t, "after replacement dispatch", "prompt", "delete")
+	resumed, deleted, deleteState := traffic.first()
+	assertReplacementFence("resumed prompt", resumed.Metadata.Fence)
+	assertReplacementFence("retirement DELETE", deleted.Metadata.Fence)
+	if deleteState != store.PromptExecutionSucceeded {
+		t.Fatalf("PromptAttempt state when the retirement DELETE arrived = %q, want %q", deleteState, store.PromptExecutionSucceeded)
 	}
 	if completed.Status.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeSucceeded {
 		t.Fatalf("replacement dispatch outcome = %q, want %q", completed.Status.Execution.Outcome, corev1alpha1.TaskExecutionOutcomeSucceeded)
@@ -2438,6 +2438,50 @@ func TestPreservedBindingsRecoveryBeforeTerminalDeletion(t *testing.T) {
 }
 
 const preservedBindingsReplacementBootID = "preserved-bindings-replacement-boot"
+
+type preservedBindingsTraffic struct {
+	fixture      *externalACPDispatchFixture
+	attemptID    string
+	mu           sync.Mutex
+	prompts      []harnessv2.StartPromptRequest
+	deletes      []harnessv2.DeleteRuntimeSessionRequest
+	deleteStates []store.PromptExecutionState
+	events       []string
+}
+
+func (r *preservedBindingsTraffic) recordPrompt(request harnessv2.StartPromptRequest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prompts = append(r.prompts, request)
+	r.events = append(r.events, "prompt")
+}
+
+func (r *preservedBindingsTraffic) recordDelete(request harnessv2.DeleteRuntimeSessionRequest) {
+	var state store.PromptExecutionState
+	if attempt, err := r.fixture.controlStore.GetPromptAttempt(r.fixture.ctx, r.attemptID); err == nil {
+		state = attempt.ExecutionState
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deletes = append(r.deletes, request)
+	r.deleteStates = append(r.deleteStates, state)
+	r.events = append(r.events, "delete")
+}
+
+func (r *preservedBindingsTraffic) assertEvents(t *testing.T, name string, want ...string) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Equal(r.events, want) {
+		t.Fatalf("%s: runtime traffic = %v, want %v", name, r.events, want)
+	}
+}
+
+func (r *preservedBindingsTraffic) first() (harnessv2.StartPromptRequest, harnessv2.DeleteRuntimeSessionRequest, store.PromptExecutionState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.prompts[0], r.deletes[0], r.deleteStates[0]
+}
 
 type preservedBindingsBoundaries struct {
 	t         *testing.T

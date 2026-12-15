@@ -67,6 +67,7 @@ type externalACPDispatchFixtureOptions struct {
 	profileTransform                func(*harnessv2.RuntimeProfile)
 	terminalEvents                  map[harnessv2.PromptID]harnessv2.EventType
 	promptObserver                  func(harnessv2.StartPromptRequest)
+	deleteObserver                  func(harnessv2.DeleteRuntimeSessionRequest)
 	workspaceDeltaObserver          func(harnessv2.CreateWorkspaceDeltaRequest)
 	rejectPrompt                    func() bool
 	failDelete                      func() bool
@@ -257,6 +258,9 @@ func newExternalACPDispatchFixtureWithOptions(
 			disablePermissions:               true,
 			terminalEvents:                   options.terminalEvents,
 			onDelete: func(request harnessv2.DeleteRuntimeSessionRequest) {
+				if options.deleteObserver != nil {
+					options.deleteObserver(request)
+				}
 				deleteCalls.Add(1)
 				deleteRequests <- request
 			},
