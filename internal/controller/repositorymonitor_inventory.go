@@ -211,6 +211,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			continue
 		}
+		if err := r.supersedeRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, item); err != nil {
+			return selected, createdTasks, skipped, err
+		}
 		if handled, created, err := r.tryProcessPullRequestCommandRun(ctx, monitor, run, owner, repository, pr, item); err != nil {
 			return selected, createdTasks, skipped, err
 		} else if handled {
