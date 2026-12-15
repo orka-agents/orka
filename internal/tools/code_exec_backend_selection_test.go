@@ -301,3 +301,36 @@ func TestInProcessCodeExecFallsBackInWorkerMode(t *testing.T) {
 	useCodeExecWorkerMode(t)
 	assertInProcessFallsBackToKubernetes(t, "AI workers run code_exec only with the kubernetes backend")
 }
+
+func TestCodeExecKubernetesDefaultImages(t *testing.T) {
+	setKubernetesCodeExecTestEnv(t)
+	tests := []struct {
+		language string
+		want     string
+	}{
+		{codeLanguagePython, "python:3.12-alpine"},
+		{python3BinaryName, "python:3.12-alpine"},
+		{codeLanguageJavaScript, "node:24-alpine"},
+		{codeLanguageNode, "node:24-alpine"},
+		{codeLanguageBash, "bash:5.2"},
+		{codeLanguageShell, "bash:5.2"},
+	}
+	for _, tt := range tests {
+		got, err := codeExecKubernetesImageForScope(tt.language, "", "")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.language, err)
+		}
+		if got != tt.want {
+			t.Fatalf("%s default image = %q, want %q", tt.language, got, tt.want)
+		}
+	}
+
+	t.Setenv(codeExecKubernetesNodeImageEnv, "registry.example.test/node:custom")
+	if got, _ := codeExecKubernetesImageForScope(codeLanguageNode, "", ""); got != "registry.example.test/node:custom" {
+		t.Fatalf("node override = %q, want the env override", got)
+	}
+	t.Setenv(codeExecKubernetesImageEnv, "registry.example.test/all:custom")
+	if got, _ := codeExecKubernetesImageForScope(codeLanguageNode, "", ""); got != "registry.example.test/all:custom" {
+		t.Fatalf("generic override = %q, want the generic env override", got)
+	}
+}
