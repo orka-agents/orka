@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +63,7 @@ type repositoryMonitorReviewContextFile struct {
 	Deletions    int    `json:"deletions"`
 	Patch        string `json:"patch,omitempty"`
 	PatchOmitted string `json:"patchOmitted,omitempty"`
+	PatchSHA256  string `json:"patchSHA256,omitempty"`
 }
 
 type repositoryMonitorReviewContextTruncation struct {
@@ -692,7 +694,7 @@ func repositoryMonitorReviewDeltaOnlyApplies(monitor *corev1alpha1.RepositoryMon
 	if total == 0 {
 		return false
 	}
-	return repositoryMonitorReviewContextChangedLines(delta.Files)*100 <= total*repositoryMonitorDeltaOnlyMaxSharePercent
+	return plan.DeltaChangedLines*100 <= total*repositoryMonitorDeltaOnlyMaxSharePercent
 }
 
 func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
@@ -715,6 +717,7 @@ func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMoni
 		if changed {
 			continue
 		}
+		files[i].PatchSHA256 = repositoryMonitorReviewedFile(file).PatchSHA256
 		files[i].Patch = ""
 		files[i].PatchOmitted = repositoryMonitorReviewContextPatchIncremental
 	}
@@ -723,22 +726,37 @@ func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMoni
 }
 
 type repositoryMonitorReviewedFileKey struct {
-	Path      string
-	Status    string
-	Additions int
-	Deletions int
+	Path         string
+	PreviousPath string
+	Status       string
+	Additions    int
+	Deletions    int
+	PatchSHA256  string
 }
 
-func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewContextFile {
-	files := make([]repositoryMonitorReviewContextFile, 0, len(reviewContext.Files))
+func repositoryMonitorReviewedFile(file repositoryMonitorReviewContextFile) repositoryMonitorReviewedFileKey {
+	key := repositoryMonitorReviewedFileKey{
+		Path: file.Path, PreviousPath: file.PreviousPath, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions,
+	}
+	switch {
+	case file.Patch != "":
+		key.PatchSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(file.Patch)))
+	case file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental:
+		key.PatchSHA256 = file.PatchSHA256
+	}
+	return key
+}
+
+func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	files := make([]repositoryMonitorReviewedFileKey, 0, len(reviewContext.Files))
 	for _, file := range reviewContext.Files {
-		files = append(files, repositoryMonitorReviewContextFile{Path: file.Path, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions})
+		files = append(files, repositoryMonitorReviewedFile(file))
 	}
 	return files
 }
 
 func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
-	if len(plan.BaseFiles) == 0 {
+	if plan.BaseSHA == "" || plan.BaseSHA != reviewContext.BaseSHA || len(plan.BaseFiles) == 0 {
 		return false
 	}
 	inDelta := make(map[string]struct{}, len(delta.Files)*2)
@@ -750,7 +768,7 @@ func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan
 	}
 	reviewed := make(map[repositoryMonitorReviewedFileKey]struct{}, len(plan.BaseFiles))
 	for _, file := range plan.BaseFiles {
-		reviewed[repositoryMonitorReviewedFileKey{file.Path, file.Status, file.Additions, file.Deletions}] = struct{}{}
+		reviewed[file] = struct{}{}
 	}
 	for _, file := range reviewContext.Files {
 		if _, changed := inDelta[file.Path]; changed {
@@ -759,7 +777,7 @@ func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan
 		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
 			continue
 		}
-		if _, ok := reviewed[repositoryMonitorReviewedFileKey{file.Path, file.Status, file.Additions, file.Deletions}]; !ok {
+		if _, ok := reviewed[repositoryMonitorReviewedFile(file)]; !ok {
 			return false
 		}
 	}

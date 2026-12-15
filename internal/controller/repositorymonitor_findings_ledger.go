@@ -46,7 +46,9 @@ type repositoryMonitorReviewPlan struct {
 	Ledger []repositoryMonitorReviewFinding
 	Delta  []repositoryMonitorPullRequestFileResponse
 
-	BaseFiles []repositoryMonitorReviewContextFile
+	BaseSHA           string
+	BaseFiles         []repositoryMonitorReviewedFileKey
+	DeltaChangedLines int
 }
 
 func (p repositoryMonitorReviewPlan) baseID() string {
@@ -73,7 +75,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if base.HeadSHA == pr.HeadSHA {
 		return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeSameHead, Base: base, Ledger: ledger}, nil
 	}
-	baseFiles, covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, monitor, base)
+	baseContext, covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, monitor, base)
 	if err != nil || !covered {
 		return full, err
 	}
@@ -81,6 +83,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || compare.Status != repositoryMonitorGitHubCompareAhead || len(compare.Files) >= repositoryMonitorGitHubCompareMaxFiles {
 		return full, nil //nolint:nilerr // Without a provable, complete delta, a full review is the safe plan.
 	}
+	deltaChangedLines := repositoryMonitorCompareChangedLines(compare.Files)
 	delta := compare.Files
 	if prFiles != nil {
 		delta = make([]repositoryMonitorPullRequestFileResponse, 0, len(compare.Files))
@@ -90,22 +93,30 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 			}
 		}
 	}
-	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta, BaseFiles: baseFiles}, nil
+	return repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta,
+		BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(baseContext), DeltaChangedLines: deltaChangedLines,
+	}, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSawEveryChange(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) ([]repositoryMonitorReviewContextFile, bool, error) {
+func repositoryMonitorCompareChangedLines(files []repositoryMonitorPullRequestFileResponse) int {
+	total := 0
+	for _, file := range files {
+		total += file.Additions + file.Deletions
+	}
+	return total
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSawEveryChange(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (repositoryMonitorReviewContext, bool, error) {
 	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, record)
 	if err != nil || task == nil {
-		return nil, false, err
+		return repositoryMonitorReviewContext{}, false, err
 	}
 	if repositoryMonitorReviewContextGap(task.Spec.Prompt) != "" {
-		return nil, false, nil
+		return repositoryMonitorReviewContext{}, false, nil
 	}
 	reviewContext, ok := repositoryMonitorReviewPromptContext(task.Spec.Prompt)
-	if !ok {
-		return nil, false, nil
-	}
-	return repositoryMonitorReviewContextReviewedFiles(reviewContext), true, nil
+	return reviewContext, ok, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (*corev1alpha1.Task, error) {

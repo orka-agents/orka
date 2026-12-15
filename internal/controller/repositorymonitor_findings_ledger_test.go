@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,6 +154,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	ctx := context.Background()
 	db := setupControllerSQLiteStore(t)
 	monitor, _ := repositoryMonitorInventoryTestObjects("plan")
+	monitor.Spec.Review.IncrementalContext = repositoryMonitorIncrementalContextDeltaOnly
 	compareStatus, capped := "ahead", false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -161,8 +163,8 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 			return
 		}
 		files := []map[string]any{
-			{"filename": "pr.go", "patch": "@@ -1 +1 @@\n-a\n+b"},
-			{"filename": "from-main.go", "patch": "@@ -1 +1 @@\n-a\n+b"},
+			{"filename": "pr.go", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-a\n+b"},
+			{"filename": "reverted.go", "status": "modified", "deletions": 500},
 		}
 		for i := 0; capped && len(files) < repositoryMonitorGitHubCompareMaxFiles; i++ {
 			files = append(files, map[string]any{"filename": fmt.Sprintf("merged-%d.go", i)})
@@ -189,11 +191,14 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "reviewed"}
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "reviewed"}
+	files := deltaOnlyTestFiles(2, 5)
+	files[0].Filename = "pr.go"
+	prFiles := map[string]struct{}{files[0].Filename: {}, files[1].Filename: {}}
 	plan := func(head string) repositoryMonitorReviewPlan {
 		t.Helper()
 		pr.HeadSHA = head
-		got, err := r.planRepositoryMonitorReview(ctx, monitor, "orka-agents", "orka", "token", pr, map[string]struct{}{"pr.go": {}})
+		got, err := r.planRepositoryMonitorReview(ctx, monitor, "orka-agents", "orka", "token", pr, prFiles)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +217,12 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
 		t.Fatalf("plan on a base without its Task = %+v, want full", got)
 	}
-	reviewTask("accepted-task", reviewPrompt(repositoryMonitorReviewContext{}))
+	previousFiles := append(slices.Clone(files), repositoryMonitorPullRequestFileResponse{
+		Filename: "reverted.go", Status: "modified", Additions: 500,
+		Patch: "@@ -0,0 +1,500 @@\n" + strings.Repeat("+new line\n", 500),
+	})
+	previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, previousFiles)
+	reviewTask("accepted-task", reviewPrompt(previous))
 	record("rejected", "newer", repositoryMonitorReviewVerdictFailed)
 	if got := plan("reviewed"); got.Mode != repositoryMonitorReviewModeSameHead || got.baseID() != "accepted" {
 		t.Fatalf("same-head plan = %+v", got)
@@ -220,6 +230,14 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	got := plan("newer")
 	if got.Mode != repositoryMonitorReviewModeIncremental || got.baseID() != "accepted" || len(got.Delta) != 1 || got.Delta[0].Filename != "pr.go" {
 		t.Fatalf("incremental plan = %+v, want the accepted base and only the pull request's own changes", got)
+	}
+	if got.DeltaChangedLines != 502 || got.BaseSHA != pr.BaseSHA {
+		t.Fatalf("plan base SHA and changed lines = %q and %d, want %q and 502", got.BaseSHA, got.DeltaChangedLines, pr.BaseSHA)
+	}
+	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, got)
+	if embedded, ok := repositoryMonitorReviewPromptContext(prompt); !ok || len(embedded.Files) != len(files) || embedded.Files[1].Patch == "" {
+		t.Fatal("a large reverted file did not trigger full patch context")
 	}
 	compareStatus = "diverged"
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
