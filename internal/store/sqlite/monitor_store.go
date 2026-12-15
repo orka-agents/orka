@@ -1273,6 +1273,12 @@ func (s *Store) ListImplementationJobs(ctx context.Context, filter store.Impleme
 	monitorFilter(q, "repo", filter.Repo)
 	monitorFilter(q, "issue_number", filter.IssueNumber)
 	monitorFilter(q, "phase", filter.Phase)
+	if len(filter.Phases) > 0 {
+		q.sql.WriteString(" AND phase IN (" + strings.TrimSuffix(strings.Repeat("?,", len(filter.Phases)), ",") + ")")
+		for _, phase := range filter.Phases {
+			q.args = append(q.args, phase)
+		}
+	}
 	monitorFilter(q, "task_name", filter.TaskName)
 	return queryPage(ctx, s.db, q, "updated_at DESC, id DESC", filter.Cursor, filter.Limit, scanImplementationJob)
 }

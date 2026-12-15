@@ -161,6 +161,14 @@ Polls the named children every five seconds until each is `Succeeded`, `Failed`,
 `Cancelled`, or until `timeout` passes, then returns their results. Results are read from
 the controller, and any `diff` field is stripped so it does not flood the coordinator's context.
 
+On a coding-agent runtime, the wait returns as soon as every named child is terminal. On the
+Codex, Claude, OpenCode, and AgentKit runtimes `timeout` defaults to, and is capped at, ten
+minutes (a longer value is clamped); Orka raises each of those runtimes' own MCP tool-call
+timeout to eleven minutes whenever the agent may call `wait_for_tasks`. Other runtimes keep a
+30-second cap because their tool-call timeout is not raised. Prefer one long wait over repeated
+short polls: each poll is a full model turn that re-sends the whole conversation. If `completed`
+is `false`, call again for the same children.
+
 ```json
 {
   "completed": true,

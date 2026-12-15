@@ -129,9 +129,12 @@ func (s RuntimeSessionState) PublicationReconciliationInProgress() bool {
 	switch s {
 	case RuntimeSessionStatePublishing, RuntimeSessionStateVerifying, RuntimeSessionStateFinalizing:
 		return true
-	default:
-		return false
+	case RuntimeSessionStateCreating, RuntimeSessionStateIdle, RuntimeSessionStatePromptRunning,
+		RuntimeSessionStateValidating, RuntimeSessionStatePreparingPublication,
+		RuntimeSessionStatePublicationPrepared, RuntimeSessionStateCancelling, RuntimeSessionStatePoisoned,
+		RuntimeSessionStateDeleting, RuntimeSessionStateDeleted:
 	}
+	return false
 }
 
 func DeletionTransition(state RuntimeSessionState) (RuntimeSessionState, error) {

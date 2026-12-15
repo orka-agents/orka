@@ -1,5 +1,6 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
@@ -33,7 +34,7 @@ export function TaskList() {
   const { data, isLoading, error: listError } = useTaskListAll('100', 10000)
   const error = listError && (isForbiddenError(listError) || !data) ? listError : null
   const deleteTask = useDeleteTask()
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const [filter, setFilter] = useState('')
   const [shownCount, setShownCount] = useState(rowsPerReveal)
   const [pendingDelete, setPendingDelete] = useState<Task | null>(null)
@@ -142,7 +143,7 @@ export function TaskList() {
                   className="cursor-pointer"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest('a, button')) return
-                    navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
+                    void navigate({ to: '/tasks/$taskId', params: { taskId: task.metadata.name } })
                   }}
                 >
                   <TableCell className="w-full max-w-0">

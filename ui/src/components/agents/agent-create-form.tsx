@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -19,7 +19,7 @@ import {
 const PROVIDER_DOCS_URL = 'https://orka-agents.github.io/orka/docs/reference/configuration#provider'
 
 export function AgentCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const createAgent = useCreateAgent()
   const { data: providersData, isLoading: providersLoading, error: providersError } = useProviderList()
   const namespace = useUIStore((s) => s.namespace)
@@ -57,7 +57,7 @@ export function AgentCreateForm() {
     setRuntimeRef('')
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent) => {
     e.preventDefault()
 
     const trimmedModel = model.trim()
@@ -169,7 +169,7 @@ export function AgentCreateForm() {
     try {
       await createAgent.mutateAsync({ name, namespace, spec })
       toast.success('Agent created')
-      navigate({ to: '/agents' })
+      void navigate({ to: '/agents' })
     } catch (err) {
       toast.error(`Failed to create agent: ${err instanceof Error ? err.message : 'Unknown error'}`)
     }

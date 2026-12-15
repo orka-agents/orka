@@ -176,9 +176,9 @@ func (b *JobBuilder) workerServiceAccountForTask(task *corev1alpha1.Task) string
 		return workerServiceAccountName(b.AIWorkerServiceAccountName, AIWorkerServiceAccount)
 	case corev1alpha1.TaskTypeContainer:
 		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
-	default:
-		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
 }
 
 func workerAutomountServiceAccountToken(task *corev1alpha1.Task) *bool {
@@ -206,9 +206,9 @@ func taskUsesManagedOrkaWorker(task *corev1alpha1.Task) bool {
 		return true
 	case corev1alpha1.TaskTypeContainer:
 		return task.Spec.Image == ""
-	default:
-		return false
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isUntrustedComputeTask(task *corev1alpha1.Task) bool {
@@ -776,6 +776,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			workerArgs = append(workerArgs, task.Spec.Args...)
 			container.Args = workerArgs
 		}
+	case corev1alpha1.TaskTypeAgent:
 	}
 
 	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
@@ -1109,9 +1110,9 @@ func isReservedTaskEnv(task *corev1alpha1.Task, name string) bool {
 			isReservedAIWorkerCodeExecEnv(name) ||
 			isReservedAIWorkerProviderConnectionEnv(name) ||
 			slices.Contains(controllerOwnedWorkerEnvNames(), name)
-	default:
-		return false
+	case corev1alpha1.TaskTypeContainer, corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isReservedAIWorkerCodeExecEnv(name string) bool {
@@ -1910,9 +1911,9 @@ func scopedAgentRuntimeSecretKeys(agent *corev1alpha1.Agent) (keys, credentialKe
 		return []string{workerenv.AnthropicAPIKey, workerenv.AnthropicBaseURL}, []string{workerenv.AnthropicAPIKey}, nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support copilot because %s can mutate GitHub", workerenv.GitHubToken)
-	default:
-		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
 }
 
 func readOnlyAgentRuntimeType(agent *corev1alpha1.Agent) corev1alpha1.AgentRuntimeType {

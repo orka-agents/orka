@@ -65,7 +65,7 @@ type Target struct {
 	Category string `json:"category,omitempty"`
 }
 
-var goDirective = regexp.MustCompile(`^(?://(?:go:|\s*nolint(?:$|[:\s])|lint:|export |line |extern |` +
+var goDirective = regexp.MustCompile(`^(?://(?:go:|\s*nolint(?:$|[:\s])|lint:|sumtype:decl$|export |line |extern |` +
 	`\+|\s*\+[a-z]|revive:|\s*#nosec)|/\*line )`)
 
 var deprecation = regexp.MustCompile(`(?m)^Deprecated: `)
