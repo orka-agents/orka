@@ -123,6 +123,7 @@ type repositoryMonitorValidationResult struct {
 	Status        string
 	Evidence      string
 	Required      bool
+	CommandFailed bool
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
@@ -546,6 +547,8 @@ func repositoryMonitorCompletedValidationResult(monitor *corev1alpha1.Repository
 		if cause := repositoryMonitorValidationEnvironmentFailure(monitor, validationTask.Status.ExecutionOutcome); cause != "" {
 			result.Status = repositoryMonitorValidationStatusEnvFailed
 			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
+		} else {
+			result.CommandFailed = true
 		}
 		return result
 	}

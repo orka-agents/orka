@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/metrics"
@@ -41,7 +43,7 @@ func repositoryMonitorCarryableReviewLedger(monitor *corev1alpha1.RepositoryMoni
 	default:
 		return nil, false
 	}
-	if repositoryMonitorReviewRecordSecuritySensitive(base) || !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, base) {
+	if repositoryMonitorReviewRecordSecuritySensitive(base) || strings.EqualFold(strings.TrimSpace(base.SecurityStatus), repositoryMonitorReviewVerdictNeedsHuman) || !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, base) {
 		return nil, false
 	}
 	if strings.TrimSpace(monitor.Spec.Validation.Image) != "" && base.ValidationStatus != repositoryMonitorValidationStatusPassed {
@@ -78,6 +80,12 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 			return repositoryMonitorReviewPlan{}, false, err
 		}
 	}
+	if monitor.Spec.Review.Publish.Enabled {
+		pending, reserved, err := r.repositoryMonitorReviewRecordNeedsPublishRetry(ctx, monitor, source)
+		if err != nil || pending || reserved {
+			return repositoryMonitorReviewPlan{}, false, err
+		}
+	}
 	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, source)
 	if err != nil || task == nil {
 		return repositoryMonitorReviewPlan{}, false, err
@@ -86,18 +94,48 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 		return repositoryMonitorReviewPlan{}, false, nil
 	}
 	reviewed, ok := repositoryMonitorReviewPromptContext(task.Spec.Prompt)
-	if !ok || !repositoryMonitorReviewContextsPatchEquivalent(reviewed, current) {
+	if !ok || reviewed.HeadSHA != source.HeadSHA || reviewed.BaseSHA == "" || current.BaseSHA == "" || reviewed.BaseSHA == current.BaseSHA || !repositoryMonitorReviewContextsPatchEquivalent(reviewed, current) {
 		return repositoryMonitorReviewPlan{}, false, nil
 	}
 	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.HeadSHA, 1)
-	if err != nil || compare.Status != repositoryMonitorGitHubCompareAhead {
+	if err != nil || !repositoryMonitorReviewBaseMerge(compare, base.HeadSHA, pr, current, ledger) {
 		return repositoryMonitorReviewPlan{}, false, nil //nolint:nilerr // A head that cannot be shown to build on the reviewed head gets a review.
 	}
 	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeCarriedForward, Base: base, Source: source, Ledger: ledger}, true, nil
 }
 
+func repositoryMonitorReviewBaseMerge(compare repositoryMonitorCompareResponse, previousHead string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) bool {
+	if compare.Status != repositoryMonitorGitHubCompareAhead || compare.Files == nil || len(compare.Files) >= repositoryMonitorGitHubCompareMaxFiles {
+		return false
+	}
+	if !slices.ContainsFunc(compare.Commits, func(commit repositoryMonitorCompareCommit) bool {
+		return commit.SHA == pr.HeadSHA && len(commit.Parents) == 2 && commit.Parents[0].SHA == previousHead && commit.Parents[1].SHA == pr.BaseSHA
+	}) {
+		return false
+	}
+	paths := repositoryMonitorReviewContextPaths(current)
+	for _, file := range current.Files {
+		if file.PreviousPath != "" {
+			paths[file.PreviousPath] = struct{}{}
+		}
+	}
+	for _, finding := range ledger {
+		if finding.File != "" {
+			paths[finding.File] = struct{}{}
+		}
+	}
+	for _, file := range compare.Files {
+		_, changed := paths[file.Filename]
+		_, renamed := paths[file.PreviousFilename]
+		if file.Filename == "" || changed || renamed {
+			return false
+		}
+	}
+	return true
+}
+
 func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext) bool {
-	if reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes || reviewContext.ChangedFileCount != len(reviewContext.Files) || len(reviewContext.Files) == 0 {
+	if !reviewContext.RawPatches || reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes || reviewContext.ChangedFileCount != len(reviewContext.Files) || len(reviewContext.Files) == 0 {
 		return false
 	}
 	for _, file := range reviewContext.Files {
@@ -109,7 +147,7 @@ func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMo
 }
 
 func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repositoryMonitorReviewContext) bool {
-	if reviewed.Repo != current.Repo || reviewed.PRNumber != current.PRNumber || len(reviewed.Files) != len(current.Files) || current.PatchesRewritten {
+	if reviewed.Repo != current.Repo || reviewed.PRNumber != current.PRNumber || len(reviewed.Files) != len(current.Files) {
 		return false
 	}
 	if !repositoryMonitorReviewContextHasCompletePatches(reviewed) || !repositoryMonitorReviewContextHasCompletePatches(current) {
@@ -131,25 +169,11 @@ func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repository
 		other, ok := byPath[file.Path]
 		if !ok || other.PreviousPath != file.PreviousPath || other.Status != file.Status ||
 			other.Additions != file.Additions || other.Deletions != file.Deletions ||
-			repositoryMonitorNormalizedPatch(other.Patch) != repositoryMonitorNormalizedPatch(file.Patch) {
+			other.Patch != file.Patch {
 			return false
 		}
 	}
 	return true
-}
-
-func repositoryMonitorNormalizedPatch(patch string) string {
-	lines := strings.Split(patch, "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(line, "@@") {
-			heading := ""
-			if end := strings.Index(line[2:], "@@"); end >= 0 {
-				heading = line[2+end:]
-			}
-			lines[i] = "@@" + heading
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func repositoryMonitorReviewTaskCarriesForward(task *corev1alpha1.Task) bool {
@@ -200,9 +224,11 @@ func repositoryMonitorCarriedReviewRecordID(monitor *corev1alpha1.RepositoryMoni
 }
 
 type repositoryMonitorCarriedReviewLink struct {
-	ReviewID       string `json:"reviewID"`
-	SourceReviewID string `json:"sourceReviewID"`
-	BaseReviewID   string `json:"baseReviewID"`
+	ReviewID         string    `json:"reviewID"`
+	SourceReviewID   string    `json:"sourceReviewID"`
+	BaseReviewID     string    `json:"baseReviewID"`
+	ReviewStart      time.Time `json:"reviewStart,omitzero"`
+	RequestWatermark int64     `json:"requestWatermark,omitempty"`
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedReviewEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, recordID string) (*store.MonitorEvent, error) {
@@ -220,23 +246,39 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedReviewEvent(ctx co
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedReviewSourceID(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (string, bool, error) {
+	link, carried, err := r.repositoryMonitorCarriedReviewRecordLink(ctx, monitor, record)
+	return link.SourceReviewID, carried, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedReviewRecordLink(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (repositoryMonitorCarriedReviewLink, bool, error) {
 	if r.Store == nil || record == nil {
-		return "", false, nil
+		return repositoryMonitorCarriedReviewLink{}, false, nil
 	}
 	event, err := r.repositoryMonitorCarriedReviewEvent(ctx, monitor, record.ID)
 	if err != nil || event == nil {
-		return "", false, err
+		return repositoryMonitorCarriedReviewLink{}, false, err
 	}
 	var link repositoryMonitorCarriedReviewLink
 	if json.Unmarshal([]byte(event.MetadataJSON), &link) != nil || link.ReviewID != record.ID ||
 		event.MonitorName != monitor.Name || event.ItemNumber != record.Number {
-		return "", true, nil
+		return repositoryMonitorCarriedReviewLink{}, true, nil
 	}
-	return link.SourceReviewID, true, nil
+	return link, true, nil
 }
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord, plan repositoryMonitorReviewPlan) error {
 	link := repositoryMonitorCarriedReviewLink{ReviewID: record.ID, SourceReviewID: plan.sourceID(), BaseReviewID: plan.baseID()}
+	if record.TaskName == "" {
+		task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, plan.Source)
+		if err != nil {
+			return err
+		}
+		link.ReviewStart = plan.Source.CreatedAt.UTC()
+		if task != nil && !task.CreationTimestamp.IsZero() {
+			link.ReviewStart = task.CreationTimestamp.UTC()
+			link.RequestWatermark, _ = strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
+		}
+	}
 	metadata, err := json.Marshal(link)
 	if err != nil {
 		return err
@@ -265,7 +307,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewCarry(ctx con
 		return createErr
 	}
 	var recorded repositoryMonitorCarriedReviewLink
-	if json.Unmarshal([]byte(existing.MetadataJSON), &recorded) != nil || recorded != link || existing.ItemNumber != record.Number || existing.MonitorName != monitor.Name {
+	if json.Unmarshal([]byte(existing.MetadataJSON), &recorded) != nil || recorded.ReviewID != link.ReviewID || recorded.SourceReviewID != link.SourceReviewID || recorded.BaseReviewID != link.BaseReviewID || existing.ItemNumber != record.Number || existing.MonitorName != monitor.Name {
 		return fmt.Errorf("carried review link %s conflicts with the recorded link", event.ID)
 	}
 	return nil
@@ -275,21 +317,25 @@ func repositoryMonitorCarriedReviewSummary(plan repositoryMonitorReviewPlan) str
 	return strings.TrimSpace(fmt.Sprintf("Orka carried this review forward from commit %s: the pull request's own changes are the same there, file by file, and this head only brings in base branch changes. %s", plan.Source.HeadSHA, plan.Source.Summary))
 }
 
-func (r *RepositoryMonitorReconciler) existingRepositoryMonitorCarriedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest) (*store.ReviewRecord, error) {
+func (r *RepositoryMonitorReconciler) existingRepositoryMonitorCarriedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest) (*store.ReviewRecord, bool, error) {
 	if r.Store == nil || !repositoryMonitorReviewCarryForwardEnabled(monitor.Spec) || strings.TrimSpace(monitor.Spec.Validation.Image) != "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, repositoryMonitorCarriedReviewRecordID(monitor, pr))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if record.MonitorName != monitor.Name || record.Number != pr.Number || record.HeadSHA != pr.HeadSHA {
-		return nil, nil
+	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, Limit: 1})
+	if err != nil {
+		return nil, false, err
 	}
-	return record, nil
+	if len(records) == 0 || records[0].ID != record.ID || record.HeadSHA != pr.HeadSHA {
+		return nil, true, nil
+	}
+	return record, false, nil
 }
 
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorCarriedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) (*store.ReviewRecord, error) {
@@ -348,7 +394,7 @@ func (r *RepositoryMonitorReconciler) ingestCarriedRepositoryMonitorReview(ctx c
 	if err != nil {
 		return false, err
 	}
-	verdict, repairable, summary, err := r.repositoryMonitorApplyValidationToVerdict(ctx, monitor, item.Number, task, headSHA, validation, plan.Base.Verdict, plan.Base.Repairable, repositoryMonitorCarriedReviewSummary(plan))
+	verdict, repairable, summary, err := r.repositoryMonitorCarriedValidationVerdict(ctx, monitor, item.Number, task, headSHA, validation, plan)
 	if err != nil {
 		return false, err
 	}
@@ -414,6 +460,27 @@ func (r *RepositoryMonitorReconciler) ingestCarriedRepositoryMonitorReview(ctx c
 	return true, r.publishRepositoryMonitorReview(ctx, monitor, item, task, record)
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedValidationVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, plan repositoryMonitorReviewPlan) (string, bool, string, error) {
+	summary := repositoryMonitorCarriedReviewSummary(plan)
+	if !validation.Required || validation.Status == repositoryMonitorValidationStatusPassed {
+		return plan.Base.Verdict, plan.Base.Repairable, summary, nil
+	}
+	verdict, repairable := repositoryMonitorReviewVerdictNeedsHuman, false
+	if validation.Status == repositoryMonitorValidationStatusFailed && validation.CommandFailed {
+		verdict, repairable = repositoryMonitorReviewVerdictNeedsChanges, true
+	}
+	if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {
+		summary = fmt.Sprintf("Required validation was %s on this head. %s", validation.Status, summary)
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d carried review assessed as %s after required validation", number, verdict), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return "", false, "", err
+		}
+	}
+	return verdict, repairable, summary, nil
+}
+
 func repositoryMonitorCarriedReviewReportedVerdict(reported *repositoryMonitorReviewResult) (string, string) {
 	if reported == nil {
 		return "", ""
@@ -452,7 +519,7 @@ func buildRepositoryMonitorCarriedReviewPrompt(monitor *corev1alpha1.RepositoryM
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
 	return fmt.Sprintf(`Validate this exact pull request head. Do not review the code.
 
-Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's verdict and findings for this head and ignores any verdict or findings you return. Your only task is to run the repository's validation against this head, because the base branch changed under it.
+Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's findings and uses the validation result to update its verdict. Orka ignores your findings and ordinary verdicts, but honors a verdict or security status of needs_human or security_sensitive. Report these if validation reveals a concern that requires escalation. Do not perform a separate code review.
 
 Do not post comments, push commits, merge, close, label, or otherwise mutate GitHub. Do not read or review the changed files beyond what choosing the validation command needs.
 
@@ -464,12 +531,12 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "repo": "<repo>",
   "prNumber": <prNumber>,
   "headSHA": "<headSHA>",
-  "verdict": "passed|needs_changes",
+  "verdict": "passed|needs_changes|needs_human|security_sensitive",
   "confidence": "high",
   "repairable": false,
   "summary": "One sentence on the validation result.",
   "findings": [],
-  "security": {"status": "clear", "notes": ""},
+  "security": {"status": "clear|needs_human|security_sensitive", "notes": ""},
   "tests": {"status": "passed|failed|not_run", "evidence": ""},
   "suggestedComment": ""
 }

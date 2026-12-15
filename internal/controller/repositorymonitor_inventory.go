@@ -291,20 +291,20 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			}
 		}
-		if skipReason == "" && !requestFresh && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
+		requestRetry := false
+		if skipReason == "" && !requestFresh {
+			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+		}
+		if skipReason == "" && !requestFresh && !requestRetry && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
 			earlier, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, pr.Number)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
 			if earlier != nil && earlier.HeadSHA != pr.HeadSHA {
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
-				retrying, err := r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
-				if err != nil {
-					return selected, createdTasks, skipped, err
-				}
-				if retrying {
-					skipReason = ""
-				}
 			}
 		}
 		var failureState repositoryMonitorReviewFailureState
@@ -427,7 +427,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
 		}
 		var taskCreatedAt time.Time
-		taskName, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt, !continuation)
+		taskName, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt, !continuation && !requestRetry)
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
@@ -576,9 +576,11 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, createdAt *time.Time, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
 	allowCarry = allowCarry && requestKey == "" && strings.TrimSpace(run.CommandEventID) == ""
 	if allowCarry {
-		if record, err := r.existingRepositoryMonitorCarriedReview(ctx, monitor, pr); err != nil || record != nil {
+		record, superseded, err := r.existingRepositoryMonitorCarriedReview(ctx, monitor, pr)
+		if err != nil || record != nil {
 			return "", false, record, err
 		}
+		allowCarry = !superseded
 	}
 	taskName := repositoryMonitorReviewTaskName(monitor, run, pr)
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)

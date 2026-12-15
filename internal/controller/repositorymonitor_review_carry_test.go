@@ -50,6 +50,8 @@ type carryTestGitHub struct {
 	head          string
 	files         []repositoryMonitorPullRequestFileResponse
 	compareStatus string
+	prOnly        bool
+	requesters    *repositoryMonitorRequestersGitHub
 }
 
 func (g *carryTestGitHub) set(head string, files []repositoryMonitorPullRequestFileResponse, compareStatus string) {
@@ -59,13 +61,20 @@ func (g *carryTestGitHub) set(head string, files []repositoryMonitorPullRequestF
 }
 
 func (g *carryTestGitHub) pullRequestJSON() string {
-	return fmt.Sprintf(`{"number":7,"state":"open","title":"Change","user":{"login":"dev"},"base":{"ref":"main","sha":%q},"head":{"ref":"feature","sha":%q,"repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":[]}`, carryTestNewBase, g.head)
+	labels := `[]`
+	if g.requesters != nil {
+		labels = `[{"name":"orka:review"}]`
+	}
+	return fmt.Sprintf(`{"number":7,"state":"open","title":"Change","user":{"login":"dev"},"base":{"ref":"main","sha":%q},"head":{"ref":"feature","sha":%q,"repo":{"full_name":"orka-agents/orka","clone_url":"https://github.com/orka-agents/orka.git"}},"labels":%s}`, carryTestNewBase, g.head, labels)
 }
 
 func (g *carryTestGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if repositoryMonitorTestServesNoHeldWorkflowRuns(w, r) {
+		return
+	}
+	if g.requesters != nil && g.requesters.serve(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -79,7 +88,15 @@ func (g *carryTestGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/repos/orka-agents/orka/compare/"+carryTestNewBase+"..."+g.head:
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead", "files": g.files})
 	case strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/"):
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": g.compareStatus, "files": []repositoryMonitorPullRequestFileResponse{carryTestFile("from-main.go", "modified", 1, 1, "@@ -1 +1 @@\n-a\n+b")}})
+		parents := []map[string]string{{"sha": carryTestReviewedHead}}
+		if !g.prOnly {
+			parents = append(parents, map[string]string{"sha": carryTestNewBase})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":  g.compareStatus,
+			"files":   []repositoryMonitorPullRequestFileResponse{carryTestFile("from-main.go", "modified", 1, 1, "@@ -1 +1 @@\n-a\n+b")},
+			"commits": []map[string]any{{"sha": g.head, "parents": parents}},
+		})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
@@ -184,7 +201,7 @@ func TestRepositoryMonitorCarriesReviewToMergeOnlyHead(t *testing.T) {
 	t.Parallel()
 	f := newCarryTestFixture(t, "carry-merge", nil)
 	f.seedSource(carryTestReviewedFiles(), nil)
-	f.github.set(carryTestMergedHead, shiftedReviewedFiles(), repositoryMonitorGitHubCompareAhead)
+	f.github.set(carryTestMergedHead, carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead)
 
 	name, created, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
 	if carried == nil || created || name != "" {
@@ -244,6 +261,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		name          string
 		files         []repositoryMonitorPullRequestFileResponse
 		compareStatus string
+		prOnly        bool
 		run           *store.MonitorRun
 		monitor       func(*corev1alpha1.RepositoryMonitor)
 		source        func(*repositoryMonitorReviewContext, *store.ReviewRecord)
@@ -255,6 +273,11 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		{name: "a patch is missing", files: noPatch},
 		{name: "a patch differs only in characters the context strips", files: hidden},
 		{name: "a hunk moved to another function", files: moved},
+		{name: "a PR-only descendant relocates an otherwise identical hunk", files: shiftedReviewedFiles(), prOnly: true},
+		{name: "the head does not merge the base", prOnly: true},
+		{name: "a source publication is pending", monitor: func(monitor *corev1alpha1.RepositoryMonitor) {
+			monitor.Spec.Review.Publish.Enabled = true
+		}},
 		{name: "an exhaustive pass is pending", monitor: func(monitor *corev1alpha1.RepositoryMonitor) {
 			monitor.Spec.Review.Exhaustive = true
 		}, source: func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
@@ -268,6 +291,16 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		}},
 		{name: "a passed review with a security-sensitive status", source: func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
 			record.SecurityStatus = repositoryMonitorReviewVerdictSecuritySensitive
+		}},
+		{name: "a passed review with a needs_human security status", source: func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+			record.SecurityStatus = repositoryMonitorReviewVerdictNeedsHuman
+		}},
+		{name: "a finding path changed in the merge", source: func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+			record.Verdict = repositoryMonitorReviewVerdictNeedsChanges
+			record.FindingsJSON = `[{"id":"f-new","priority":"P1","file":"from-main.go","line":1,"title":"Bug","status":"open","firstHead":"` + carryTestReviewedHead + `","firstReview":"` + carryTestSourceID + `"}]`
+		}},
+		{name: "a legacy review has no raw patch provenance", source: func(reviewContext *repositoryMonitorReviewContext, _ *store.ReviewRecord) {
+			reviewContext.RawPatches = false
 		}},
 		{name: "an open security-sensitive finding", source: func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
 			record.Verdict = repositoryMonitorReviewVerdictNeedsChanges
@@ -294,7 +327,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 			t.Parallel()
 			f := newCarryTestFixture(t, "carry-closed", tc.monitor)
 			f.seedSource(carryTestReviewedFiles(), tc.source)
-			files, status := shiftedReviewedFiles(), repositoryMonitorGitHubCompareAhead
+			files, status := carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead
 			if tc.files != nil {
 				files = tc.files
 			}
@@ -302,6 +335,9 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 				status = tc.compareStatus
 			}
 			f.github.set(carryTestMergedHead, files, status)
+			f.github.mu.Lock()
+			f.github.prOnly = tc.prOnly
+			f.github.mu.Unlock()
 			run := tc.run
 			if run == nil {
 				run = &store.MonitorRun{ID: "poll"}
@@ -312,6 +348,108 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 			}
 			if mode := f.task(name).Annotations[repositoryMonitorAnnotationReviewMode]; mode == repositoryMonitorReviewModeCarriedForward {
 				t.Fatalf("review Task mode = %q, want a review", mode)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorSupersededCarryIsNotRecovered(t *testing.T) {
+	t.Parallel()
+	for _, supersedingHead := range []string{carryTestMergedHead, carryTestNextHead} {
+		t.Run(supersedingHead, func(t *testing.T) {
+			t.Parallel()
+			f := newCarryTestFixture(t, "carry-superseded", nil)
+			f.seedSource(carryTestReviewedFiles(), nil)
+			_, _, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
+			if carried == nil {
+				t.Fatal("expected an initial carry")
+			}
+			for index, verdict := range []string{repositoryMonitorReviewVerdictSecuritySensitive, repositoryMonitorReviewVerdictFailed} {
+				newer := &store.ReviewRecord{ID: verdict, MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+					Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: supersedingHead, Verdict: verdict,
+					CreatedAt: carried.CreatedAt.Add(time.Duration(index+1) * time.Second)}
+				if err := f.store().CreateReviewRecord(f.ctx, newer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if name, created, carried := f.createOrCarry(&store.MonitorRun{ID: "retry"}); name == "" || !created || carried != nil {
+				t.Fatalf("got task %q, created %v, carried %v; want a fresh review Task", name, created, carried)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorTasklessCarryPreservesReviewRequestBaseline(t *testing.T) {
+	t.Parallel()
+	f := newCarryTestFixture(t, "carry-watermark", nil)
+	f.seedSource(carryTestReviewedFiles(), nil)
+	task := f.task(carryTestSourceTask)
+	start := time.Now().Add(-time.Hour).Truncate(time.Second)
+	task.CreationTimestamp = metav1.NewTime(start)
+	task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation] = "10"
+	if err := f.r.Update(f.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	_, _, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
+	if carried == nil {
+		t.Fatal("expected a taskless carry")
+	}
+	if err := f.r.Delete(f.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	pr := f.pr(carryTestMergedHead)
+	item := &store.MonitorItem{LastReviewID: carried.ID}
+	for _, test := range []struct {
+		at    time.Time
+		id    int64
+		fresh bool
+	}{
+		{start, 10, false},
+		{start, 11, true},
+		{start.Add(time.Minute), 12, true},
+	} {
+		decision := repositoryMonitorReviewRequestDecision{gated: true, admitted: true, requestedBy: repositoryMonitorLabelRequest{id: test.id, at: test.at}}
+		fresh, err := f.r.repositoryMonitorReviewRequestFresh(f.ctx, f.monitor, pr, item, decision)
+		if err != nil || fresh != test.fresh {
+			t.Fatalf("request %d freshness = (%v, %v), want %v", test.id, fresh, err, test.fresh)
+		}
+	}
+}
+
+func TestRepositoryMonitorCarryDoesNotReplaceRequestedReviewRetry(t *testing.T) {
+	t.Parallel()
+	for _, trigger := range []string{"open", "onPush"} {
+		t.Run(trigger, func(t *testing.T) {
+			t.Parallel()
+			f := newCarryTestFixture(t, "carry-retry", func(monitor *corev1alpha1.RepositoryMonitor) {
+				monitor.Spec.Review.Trigger = trigger
+				monitor.Spec.Targets.PullRequests.IncludeLabels = []string{"orka:review"}
+				monitor.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{CodeOwners: repositoryMonitorCodeOwnersRepository}
+			})
+			now := time.Now()
+			labelledAt := now.Add(-30 * time.Minute).Truncate(time.Second)
+			f.github.mu.Lock()
+			f.github.requesters = (&repositoryMonitorRequestersGitHub{
+				codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n"), collaborators: map[string]string{"maintainer": "write"},
+			}).labeled("maintainer", labelledAt)
+			f.github.mu.Unlock()
+			f.seedSource(carryTestReviewedFiles(), func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+				record.CreatedAt = now.Add(-time.Hour)
+			})
+			pr := f.pr(carryTestMergedHead)
+			request := repositoryMonitorLabelRequest{id: 1, at: labelledAt, actor: "maintainer", label: "orka:review"}
+			if err := f.r.resetRepositoryMonitorReviewFailures(f.ctx, f.monitor, "requested", pr, request, "requested-task", now.Add(-20*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.consumeRepositoryMonitorReviewRequest(f.ctx, f.monitor, "requested", pr, request); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store().CreateReviewRecord(f.ctx, &store.ReviewRecord{ID: "failed", MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+				Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: pr.HeadSHA, Verdict: repositoryMonitorReviewVerdictFailed, CreatedAt: now.Add(-10 * time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, created, _, err := f.r.processPullRequestInventoryRun(f.ctx, f.monitor, repositoryMonitorRequestersPollRun("retry"), "orka-agents", "orka"); err != nil || created != 1 {
+				t.Fatalf("created %d with error %v, want a real review retry", created, err)
 			}
 		})
 	}
@@ -365,7 +503,7 @@ func newCarryValidationFixture(t *testing.T, name string) (*carryTestFixture, *c
 		record.ValidationImage = carryTestImage
 		record.ValidationStatus = repositoryMonitorValidationStatusPassed
 	})
-	f.github.set(carryTestMergedHead, shiftedReviewedFiles(), repositoryMonitorGitHubCompareAhead)
+	f.github.set(carryTestMergedHead, carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead)
 	name, created, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
 	if carried != nil || !created || name == "" {
 		t.Fatalf("head with a validation image = task %q created %v carried %+v, want a validation Task", name, created, carried)
@@ -386,13 +524,13 @@ func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 		repositoryMonitorValidationStatusFailed: repositoryMonitorReviewVerdictNeedsChanges,
 	} {
 		item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
-		validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: status, Required: true}
+		validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: status, Required: true, CommandFailed: status == repositoryMonitorValidationStatusFailed}
 		recordID := "validated-" + status
 		if handled, err := f.r.ingestCarriedRepositoryMonitorReview(f.ctx, f.monitor, item, task, plan, nil, validation, recordID); err != nil || !handled {
 			t.Fatalf("ingest with validation %s = (%v, %v)", status, handled, err)
 		}
 		got, err := f.store().GetReviewRecord(f.ctx, f.monitor.Namespace, recordID)
-		if err != nil || got.Verdict != want || got.ValidationStatus != status {
+		if err != nil || got.Verdict != want || got.ValidationStatus != status || got.Repairable != validation.CommandFailed {
 			t.Fatalf("validation %s record = %+v err=%v, want verdict %s", status, got, err, want)
 		}
 		if status == repositoryMonitorValidationStatusPassed && (item.LastReviewedHeadSHA != carryTestMergedHead || item.LastVerdict != repositoryMonitorReviewVerdictPassed) {
@@ -416,6 +554,20 @@ func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorCarriedNeedsChangesRequiresValidation(t *testing.T) {
+	t.Parallel()
+	f, task := newCarryValidationFixture(t, "carry-validation-missing")
+	base := &store.ReviewRecord{Verdict: repositoryMonitorReviewVerdictNeedsChanges, Repairable: true}
+	plan := repositoryMonitorReviewPlan{Base: base, Source: base}
+	for _, status := range []string{repositoryMonitorValidationStatusNotRun, repositoryMonitorValidationStatusRefused, repositoryMonitorValidationStatusUnavailable, repositoryMonitorValidationStatusEnvFailed, repositoryMonitorValidationStatusFailed} {
+		validation := repositoryMonitorValidationResult{Status: status, Required: true}
+		verdict, repairable, _, err := f.r.repositoryMonitorCarriedValidationVerdict(f.ctx, f.monitor, 7, task, carryTestMergedHead, validation, plan)
+		if err != nil || verdict != repositoryMonitorReviewVerdictNeedsHuman || repairable {
+			t.Fatalf("%s produced verdict %q, repairable %v, err %v", status, verdict, repairable, err)
+		}
+	}
+}
+
 func TestRepositoryMonitorInventoryCarriesMergeOnlyHeadWithoutReviewTask(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -423,7 +575,7 @@ func TestRepositoryMonitorInventoryCarriesMergeOnlyHeadWithoutReviewTask(t *test
 		files     []repositoryMonitorPullRequestFileResponse
 		wantTasks int
 	}{
-		{name: "merge only", files: shiftedReviewedFiles()},
+		{name: "merge only", files: carryTestReviewedFiles()},
 		{name: "own change", files: append(carryTestReviewedFiles(), carryTestFile("pkg/c.go", "added", 1, 0, "@@ -0,0 +1 @@\n+package pkg")), wantTasks: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -453,20 +605,41 @@ func TestRepositoryMonitorReviewContextsPatchEquivalent(t *testing.T) {
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: carryTestOldBase, HeadSHA: carryTestReviewedHead}
 	reviewed := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, carryTestReviewedFiles())
 	pr.HeadSHA, pr.BaseSHA = carryTestMergedHead, carryTestNewBase
-	if !repositoryMonitorReviewContextsPatchEquivalent(reviewed, repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, shiftedReviewedFiles())) {
-		t.Fatal("patches that differ only in hunk line numbers are not equivalent")
+	if repositoryMonitorReviewContextsPatchEquivalent(reviewed, repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, shiftedReviewedFiles())) {
+		t.Fatal("patches with different hunk coordinates carry without location proof")
 	}
-	reordered := shiftedReviewedFiles()
+	reordered := carryTestReviewedFiles()
 	slices.Reverse(reordered)
 	if !repositoryMonitorReviewContextsPatchEquivalent(reviewed, repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, reordered)) {
 		t.Fatal("file order changed equivalence")
 	}
-	renamed := shiftedReviewedFiles()
+	renamed := carryTestReviewedFiles()
 	renamed[1].PreviousFilename = "pkg/old.go"
 	if repositoryMonitorReviewContextsPatchEquivalent(reviewed, repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, renamed)) {
 		t.Fatal("a renamed file is equivalent")
 	}
 	if repositoryMonitorReviewContextsPatchEquivalent(reviewed, repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, nil)) {
 		t.Fatal("an empty diff is equivalent")
+	}
+}
+
+func TestRepositoryMonitorReviewCarryRejectsIncompleteOrSanitizedPatches(t *testing.T) {
+	t.Parallel()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: carryTestOldBase, HeadSHA: carryTestReviewedHead}
+	contextFor := func(files []repositoryMonitorPullRequestFileResponse) repositoryMonitorReviewContext {
+		return repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	}
+	truncated := carryTestReviewedFiles()
+	truncated[0].Patch = strings.TrimSuffix(truncated[0].Patch, "\n \treturn")
+	partial := contextFor(truncated)
+	if !partial.Truncated.Files || repositoryMonitorReviewContextsPatchEquivalent(partial, partial) {
+		t.Fatal("two patches missing trailing hunk context cannot be carried")
+	}
+	changed := carryTestReviewedFiles()
+	changed[0].Patch = strings.Replace(changed[0].Patch, "+\ty := 3", "+\ty := \u200d3", 1)
+	reviewed, ok := repositoryMonitorReviewPromptContext("review\n" + renderRepositoryMonitorReviewContext(contextFor(changed)) + "\n")
+	current := contextFor(carryTestReviewedFiles())
+	if !ok || reviewed.Files[0].Patch != current.Files[0].Patch || repositoryMonitorReviewContextsPatchEquivalent(reviewed, current) {
+		t.Fatal("sanitized source patch must not match an identical-looking raw patch")
 	}
 }

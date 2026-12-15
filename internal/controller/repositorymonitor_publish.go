@@ -1417,9 +1417,17 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompareFilesPage(ctx
 	return compare.Files, err
 }
 
+type repositoryMonitorCompareCommit struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
 type repositoryMonitorCompareResponse struct {
-	Status string                                     `json:"status"`
-	Files  []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Status  string                                     `json:"status"`
+	Files   []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Commits []repositoryMonitorCompareCommit           `json:"commits"`
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) (repositoryMonitorCompareResponse, error) {
