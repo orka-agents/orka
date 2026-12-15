@@ -2235,8 +2235,16 @@ func (s *Server) terminalEvent(
 	event := s.buildTerminalEventLocked(state, prompt, effective, now)
 	limit := s.cfg.Capabilities.Limits.MaxTerminalResultBytes
 	_, overflow := prompt.terminalResultText()
-	if (!overflow || effective.Outcome != acp.PromptOutcomeCompleted) && serializedEventWithinLimit(event, limit) {
-		return event, effective, nil
+	if !overflow || effective.Outcome != acp.PromptOutcomeCompleted {
+		if serializedEventWithinLimit(event, limit) {
+			return event, effective, nil
+		}
+		if event.Completed != nil && event.Completed.Result.Usage != (harnessv2.UsageUpdate{}) {
+			event.Completed.Result.Usage = harnessv2.UsageUpdate{}
+			if serializedEventWithinLimit(event, limit) {
+				return event, effective, nil
+			}
+		}
 	}
 
 	effective = acp.PromptResult{
@@ -2330,20 +2338,19 @@ func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
 		converted := uint64(*value)
 		return &converted
 	}
+	input, output := count(usage.InputTokens), count(usage.OutputTokens)
 	update := harnessv2.UsageUpdate{
+		InputTokens:           valueOrZero(input),
+		OutputTokens:          valueOrZero(output),
+		MissingInputTokens:    input == nil,
+		MissingOutputTokens:   output == nil,
 		CachedInputTokens:     count(usage.CachedReadTokens),
 		CacheWriteInputTokens: count(usage.CachedWriteTokens),
 		Scope:                 "attempt",
 		Reported:              true,
 	}
-	if input := count(usage.InputTokens); input != nil {
-		update.InputTokens = *input
-	}
-	if output := count(usage.OutputTokens); output != nil {
-		update.OutputTokens = *output
-	}
-	if usageInputExcludesCache(usage, update) {
-		update.InputTokens += valueOrZero(update.CachedInputTokens) + valueOrZero(update.CacheWriteInputTokens)
+	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil {
+		reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens)))
 	}
 	if update.Validate() != nil {
 		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
@@ -2352,30 +2359,22 @@ func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
 	return update
 }
 
-func usageInputExcludesCache(usage *acp.PromptUsage, update harnessv2.UsageUpdate) bool {
-	cache := valueOrZero(update.CachedInputTokens) + valueOrZero(update.CacheWriteInputTokens)
-	if cache == 0 || usage.TotalTokens == nil || *usage.TotalTokens < 0 {
-		return false
+func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) {
+	if total < usage.InputTokens || total-usage.InputTokens < usage.OutputTokens {
+		return
 	}
-	total := uint64(*usage.TotalTokens)
-	base := update.InputTokens + update.OutputTokens
-	var thought uint64
-	if usage.ThoughtTokens != nil && *usage.ThoughtTokens > 0 {
-		thought = uint64(*usage.ThoughtTokens)
+	extra := total - usage.InputTokens - usage.OutputTokens
+	cache := valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
+	cacheIncluded := cache <= usage.InputTokens && (extra == 0 || extra == thought)
+	cacheExcluded := cache > 0 && extra >= cache && (extra == cache || extra-cache == thought)
+	if cacheIncluded == cacheExcluded {
+		return
 	}
-	if cache <= update.InputTokens {
-		for _, extra := range []uint64{0, thought} {
-			if total == base+extra {
-				return false
-			}
-		}
+	if cacheExcluded {
+		usage.InputTokens += cache
+		extra -= cache
 	}
-	for _, extra := range []uint64{0, thought} {
-		if total == base+extra+cache {
-			return true
-		}
-	}
-	return false
+	usage.OutputTokens += extra
 }
 
 func valueOrZero(value *uint64) uint64 {

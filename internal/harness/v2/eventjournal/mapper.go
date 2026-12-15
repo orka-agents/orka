@@ -1207,8 +1207,12 @@ func mapUsageUpdate(
 	mapped.Summary = usageSummary(usage)
 	if hasTokenUsage(*usage) || usage.ContextWindowUsed == nil {
 		mapped.Type = executionevents.ExecutionEventTypeModelUsageUpdated
-		content["inputTokens"] = usage.InputTokens
-		content["outputTokens"] = usage.OutputTokens
+		if !usage.MissingInputTokens {
+			content["inputTokens"] = usage.InputTokens
+		}
+		if !usage.MissingOutputTokens {
+			content["outputTokens"] = usage.OutputTokens
+		}
 		if usage.CachedInputTokens != nil {
 			content["cachedInputTokens"] = *usage.CachedInputTokens
 		}
@@ -1235,11 +1239,20 @@ func mapUsageUpdate(
 
 func usageSummary(usage *harnessv2.UsageUpdate) string {
 	if hasTokenUsage(*usage) || usage.ContextWindowUsed == nil {
-		summary := fmt.Sprintf("Model usage updated: %d input, %d output", usage.InputTokens, usage.OutputTokens)
-		if usage.CachedInputTokens != nil {
-			summary += fmt.Sprintf(", %d cached input", *usage.CachedInputTokens)
+		counts := make([]string, 0, 3)
+		if !usage.MissingInputTokens {
+			counts = append(counts, fmt.Sprintf("%d input", usage.InputTokens))
 		}
-		return summary + " tokens"
+		if !usage.MissingOutputTokens {
+			counts = append(counts, fmt.Sprintf("%d output", usage.OutputTokens))
+		}
+		if usage.CachedInputTokens != nil {
+			counts = append(counts, fmt.Sprintf("%d cached input", *usage.CachedInputTokens))
+		}
+		if len(counts) == 0 {
+			return "Model usage updated"
+		}
+		return "Model usage updated: " + strings.Join(counts, ", ") + " tokens"
 	}
 	return fmt.Sprintf(
 		"Model context updated: %d of %d tokens used",

@@ -13,6 +13,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	"github.com/orka-agents/orka/internal/store/storetest"
 	"github.com/orka-agents/orka/internal/usage"
 )
 
@@ -297,4 +298,51 @@ func TestJournalTerminalUsageAccumulatesPerWorkAcrossTasksWithoutDoubleCounting(
 		require.False(t, added, "recovered journal must not append usage again")
 	}
 	requireTotals()
+}
+
+func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name          string
+		input, output *int64
+	}{
+		{name: "missing input", output: new(int64(7))},
+		{name: "missing output", input: new(int64(7))},
+		{name: "reported zero", input: new(int64(0)), output: new(int64(0))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			eventStore := storetest.NewFakeExecutionEventStore()
+			state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
+			require.NoError(t, err)
+			terminal := testTerminalEvent(3, time.Now().UTC())
+			counts := harnessv2.UsageUpdate{
+				MissingInputTokens: test.input == nil, MissingOutputTokens: test.output == nil,
+				Reported: true, Scope: "attempt",
+			}
+			if test.input != nil {
+				counts.InputTokens = uint64(*test.input)
+			}
+			if test.output != nil {
+				counts.OutputTokens = uint64(*test.output)
+			}
+			terminal.Completed = &harnessv2.CompletedEvent{
+				StopReason: harnessv2.ACPStopReasonEndTurn,
+				Result: harnessv2.PromptResult{
+					Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: testJournalDone}},
+					Usage:   counts,
+				},
+			}
+			_, added, err := state.AppendTerminalUsageIfNew(ctx, terminal)
+			require.NoError(t, err)
+			require.True(t, added)
+			listed := listJournalEvents(t, ctx, eventStore)
+			require.Len(t, listed, 1)
+			persisted, err := usage.ExecutionEventObservation(listed[0], store.UsageAttribution{})
+			require.NoError(t, err)
+			require.NotNil(t, persisted)
+			require.Equal(t, test.input, persisted.Observation.InputTokens)
+			require.Equal(t, test.output, persisted.Observation.OutputTokens)
+		})
+	}
 }

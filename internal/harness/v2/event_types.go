@@ -327,6 +327,8 @@ func (u PlanUpdate) Validate() error {
 type UsageUpdate struct {
 	InputTokens           uint64  `json:"inputTokens,omitempty"`
 	OutputTokens          uint64  `json:"outputTokens,omitempty"`
+	MissingInputTokens    bool    `json:"missingInputTokens,omitempty"`
+	MissingOutputTokens   bool    `json:"missingOutputTokens,omitempty"`
 	CachedInputTokens     *uint64 `json:"cachedInputTokens,omitempty"`
 	CacheWriteInputTokens *uint64 `json:"cacheWriteInputTokens,omitempty"`
 	Scope                 string  `json:"scope,omitempty"`
@@ -340,15 +342,20 @@ func (u UsageUpdate) Validate() error {
 	if u.Scope != "" && u.Scope != "attempt" && u.Scope != "session" {
 		return fmt.Errorf("unsupported usage scope")
 	}
-	remainingInput := u.InputTokens
-	for _, cached := range []*uint64{u.CachedInputTokens, u.CacheWriteInputTokens} {
-		if cached == nil {
-			continue
+	if (u.MissingInputTokens && u.InputTokens != 0) || (u.MissingOutputTokens && u.OutputTokens != 0) {
+		return fmt.Errorf("missing token counts must not have a value")
+	}
+	if !u.MissingInputTokens {
+		remainingInput := u.InputTokens
+		for _, cached := range []*uint64{u.CachedInputTokens, u.CacheWriteInputTokens} {
+			if cached == nil {
+				continue
+			}
+			if *cached > remainingInput {
+				return fmt.Errorf("cache token counts must not exceed input tokens")
+			}
+			remainingInput -= *cached
 		}
-		if *cached > remainingInput {
-			return fmt.Errorf("cache token counts must not exceed input tokens")
-		}
-		remainingInput -= *cached
 	}
 	if (u.ContextWindowUsed == nil) != (u.ContextWindowSize == nil) {
 		return fmt.Errorf("context window usage requires both used and size")
