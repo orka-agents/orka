@@ -322,15 +322,18 @@ describe('api.delete', () => {
 describe('custom headers', () => {
   it('merges custom headers with defaults', async () => {
     let capturedContentType = ''
+    let capturedCustomHeader = ''
     server.use(
-      http.get(`${API}/tasks`, ({ request }) => {
+      http.post(`${API}/tasks`, ({ request }) => {
         capturedContentType = request.headers.get('Content-Type') ?? ''
-        return HttpResponse.json({ items: [] })
+        capturedCustomHeader = request.headers.get('X-Orka-Test') ?? ''
+        return HttpResponse.json({ id: 'synthetic-task' })
       })
     )
 
-    await api.get('/tasks')
+    await api.post('/tasks', { title: 'synthetic task' }, undefined, { 'X-Orka-Test': 'enabled' })
     expect(capturedContentType).toBe('application/json')
+    expect(capturedCustomHeader).toBe('enabled')
   })
 })
 
