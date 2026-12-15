@@ -16,11 +16,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/orka-agents/orka/internal/store"
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 )
 
 const (
@@ -37,8 +37,6 @@ var ErrInvalidToken = errors.New("invalid AHP connection token")
 var ErrInvalidMintRequest = errors.New("invalid AHP token request")
 
 var ErrTooManyTokens = errors.New("too many active AHP tokens")
-
-const MaxActiveTokensPerUser = 50
 
 type Principal struct {
 	UserKey   string
@@ -93,8 +91,6 @@ type TokenService struct {
 	Now      func() time.Time
 	OnRevoke func(tokenID string)
 	Admit    func(Principal) error
-
-	minting sync.Mutex
 }
 
 func (s *TokenService) now() time.Time {
@@ -129,22 +125,7 @@ func (s *TokenService) Mint(ctx context.Context, req MintRequest) (MintedToken, 
 	if ttl < time.Minute || ttl > s.maxTTL() {
 		return MintedToken{}, fmt.Errorf("%w: ttl must be between 1m and %s", ErrInvalidMintRequest, s.maxTTL())
 	}
-	s.minting.Lock()
-	defer s.minting.Unlock()
 	now := s.now()
-	owned, err := s.Store.ListAHPTokens(ctx, UserKey(req.Issuer, req.Subject))
-	if err != nil {
-		return MintedToken{}, err
-	}
-	active := 0
-	for _, token := range owned {
-		if token.RevokedAt == nil && token.ExpiresAt.After(now) {
-			active++
-		}
-	}
-	if active >= MaxActiveTokensPerUser {
-		return MintedToken{}, fmt.Errorf("%w: revoke one of your %d active tokens first", ErrTooManyTokens, active)
-	}
 	expires := now.Add(ttl)
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
@@ -167,7 +148,10 @@ func (s *TokenService) Mint(ctx context.Context, req MintRequest) (MintedToken, 
 		Description: description,
 		CreatedAt:   now,
 		ExpiresAt:   expires,
-	}); err != nil {
+	}); errors.Is(err, store.ErrCapacity) {
+		return MintedToken{}, fmt.Errorf("%w: revoke one of your %d active tokens first",
+			ErrTooManyTokens, storagev1.MaxAHPActiveTokensPerUser)
+	} else if err != nil {
 		return MintedToken{}, err
 	}
 	return MintedToken{ID: id, Token: token, Description: description, ExpiresAt: expires}, nil

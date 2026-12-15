@@ -23,6 +23,8 @@ const MaxAHPClientsPerUser = 256
 
 const MaxAHPEndedTokensPerUser = 50
 
+const MaxAHPActiveTokensPerUser = 50
+
 type AHPClient struct {
 	ClientID        string
 	UserKey         string
