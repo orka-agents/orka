@@ -39,7 +39,8 @@ var (
 		"    npm install --package-lock-only --ignore-scripts --no-audit --no-fund " +
 		"--registry=https://registry.npmjs.org/; \\\n" +
 		"    printf '%s  %s\\n' '" + acp.ClaudeACPRuntimeLockSHA256 + "' package-lock.json | sha256sum -c -\n" +
-		"RUN npm ci --omit=dev"
+		"RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund " +
+		"--registry=https://registry.npmjs.org/\n"
 	forbiddenFetchTools = []string{"curl ", "wget "}
 	forbiddenMuslTriple = "unknown-linux-musl"
 	forbiddenBareNpx    = "npx "
