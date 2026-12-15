@@ -150,21 +150,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorRole(ctx 
 	return permission, nil, err
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, labels []string, reviewing bool) (bool, string, error) {
+type repositoryMonitorRepairActorDecision struct {
+	permission       string
+	requesterRefused bool
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, labels []string, reviewing bool) (bool, repositoryMonitorRepairActorDecision, error) {
+	var decision repositoryMonitorRepairActorDecision
 	present := repositoryMonitorPresentLabels(pr.Labels, labels)
 	if len(present) == 0 {
-		return false, "", nil
+		return false, decision, nil
 	}
 	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
-		return false, "", err
+		return false, decision, err
 	}
 	baseURL := r.repositoryMonitorGitHubBaseURL()
 	requests, complete, err := r.repositoryMonitorStandingLabelRequests(ctx, baseURL, token, owner, repo, pr.Number, present)
 	if err != nil || !complete {
-		return false, "", err
+		return false, decision, err
 	}
-	strongest := ""
 	gated := reviewing && repositoryMonitorReviewRequestersConfigured(monitor.Spec)
 	for _, request := range requests {
 		if request.actor == "" {
@@ -172,32 +177,33 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairLabelActorPermitted
 		}
 		permission, problem, err := r.repositoryMonitorRepairLabelActorRole(ctx, baseURL, token, owner, repo, request.actor, gated)
 		if err != nil {
-			return false, "", err
+			return false, decision, err
 		}
 		if problem != nil {
 			repositoryMonitorRequestersCacheFrom(ctx).record(problem)
 			continue
 		}
+		if permission == "" {
+			permission = repositoryMonitorNoRepositoryPermission
+		}
+		decision.permission = repositoryMonitorStrongerPermission(decision.permission, permission)
 		if !repositoryMonitorRepairActorPermissionAllowed(monitor.Spec, permission) {
-			if permission == "" {
-				permission = repositoryMonitorNoRepositoryPermission
-			}
-			strongest = repositoryMonitorStrongerPermission(strongest, permission)
 			continue
 		}
 		if !gated {
-			return true, permission, nil
+			return true, repositoryMonitorRepairActorDecision{permission: permission}, nil
 		}
 		admitted, problem, err := r.repositoryMonitorRequesterAdmitted(ctx, monitor, baseURL, token, owner, repo, pr.BaseBranch, request.actor)
 		if err != nil {
-			return false, "", err
+			return false, decision, err
 		}
 		repositoryMonitorRequestersCacheFrom(ctx).record(problem)
 		if admitted {
-			return true, permission, nil
+			return true, repositoryMonitorRepairActorDecision{permission: permission}, nil
 		}
+		decision.requesterRefused = decision.requesterRefused || problem == nil
 	}
-	return false, strongest, nil
+	return false, decision, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCollaboratorPermission(ctx context.Context, baseURL, owner, repo, token, actor string) (string, error) {
@@ -253,42 +259,43 @@ func repositoryMonitorPermissionListed(permissions []string, permission string) 
 	})
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorPolicyRepairWithdrawnReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repo string, pr repositoryMonitorPullRequest) (string, string, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorPolicyRepairWithdrawnReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repo string, pr repositoryMonitorPullRequest) (string, repositoryMonitorRepairActorDecision, error) {
+	var actor repositoryMonitorRepairActorDecision
 	if command == nil || command.Source != repositoryMonitorControllerPolicySource {
-		return "", "", nil
+		return "", actor, nil
 	}
 	full, ciOnly, labelled := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr)
 	if !full && (!ciOnly || command.Intent != repositoryMonitorCommandIntentFixCI) {
-		return repositoryMonitorRepairSkipScopeWithdrawn, "", nil
+		return repositoryMonitorRepairSkipScopeWithdrawn, actor, nil
 	}
 	if labelled {
-		permitted, permission, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full), full)
+		permitted, decision, err := r.repositoryMonitorRepairLabelActorPermitted(ctx, monitor, owner, repo, pr, repositoryMonitorRepairLabels(monitor.Spec, full), full)
 		if err != nil {
-			return "", "", err
+			return "", actor, err
 		}
 		if !permitted {
-			return repositoryMonitorRepairSkipLabelActorNotPermitted, permission, nil
+			return repositoryMonitorRepairSkipLabelActorNotPermitted, decision, nil
 		}
 	} else if full {
 		decision, err := r.repositoryMonitorReviewRequestDecision(ctx, monitor, owner, repo, pr)
 		if err != nil {
-			return "", "", err
+			return "", actor, err
 		}
 		if decision.gated && !decision.admitted {
-			return repositoryMonitorRepairSkipLabelActorNotPermitted, "", nil
+			return repositoryMonitorRepairSkipLabelActorNotPermitted, repositoryMonitorRepairActorDecision{requesterRefused: decision.problem == nil}, nil
 		}
 	}
 	if command.Intent == repositoryMonitorCommandIntentFixCI {
 		failures, err := r.repositoryMonitorPullRequestCIFailures(ctx, monitor, pr)
 		if err != nil {
-			return "", "", err
+			return "", actor, err
 		}
 		if failures.incomplete {
-			return "", "", errRepositoryMonitorCIIncomplete
+			return "", actor, errRepositoryMonitorCIIncomplete
 		}
 		if !failures.broke {
-			return repositoryMonitorRepairSkipNoIntroducedCIFailure, "", nil
+			return repositoryMonitorRepairSkipNoIntroducedCIFailure, actor, nil
 		}
 	}
-	return "", "", nil
+	return "", actor, nil
 }

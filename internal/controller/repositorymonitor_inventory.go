@@ -45,16 +45,17 @@ const (
 	repositoryMonitorGitHubCompareMaxFiles   = 300
 	repositoryMonitorGitHubResponseLimit     = 10 << 20
 
-	repositoryMonitorItemStateOpen         = "open"
-	repositoryMonitorItemStateOutOfScope   = "out_of_scope"
-	repositoryMonitorVerdictSkipped        = "skipped"
-	repositoryMonitorSkipReasonMissing     = "not_open_or_base_branch_changed"
-	repositoryMonitorSkipReasonNotIncluded = "not_included"
-	repositoryMonitorSkipReasonReviewed    = "already_reviewed"
-	repositoryMonitorSkipReasonPending     = "review_pending"
-	repositoryMonitorSkipReasonOverLimit   = "over_limit"
-	repositoryMonitorSkipReasonCIOnly      = "ci_only"
-	repositoryMonitorReviewTaskTimeout     = 2 * time.Hour
+	repositoryMonitorItemStateOpen               = "open"
+	repositoryMonitorItemStateOutOfScope         = "out_of_scope"
+	repositoryMonitorVerdictSkipped              = "skipped"
+	repositoryMonitorSkipReasonMissing           = "not_open_or_base_branch_changed"
+	repositoryMonitorSkipReasonNotIncluded       = "not_included"
+	repositoryMonitorSkipReasonAuthorNotIncluded = "author_not_included"
+	repositoryMonitorSkipReasonReviewed          = "already_reviewed"
+	repositoryMonitorSkipReasonPending           = "review_pending"
+	repositoryMonitorSkipReasonOverLimit         = "over_limit"
+	repositoryMonitorSkipReasonCIOnly            = "ci_only"
+	repositoryMonitorReviewTaskTimeout           = 2 * time.Hour
 
 	repositoryMonitorTargetReasonAuthorNotIncluded = "target_author_not_included"
 
@@ -1234,11 +1235,13 @@ func (r *RepositoryMonitorReconciler) retireExcludedRepositoryMonitorPullRequest
 		return peers, err
 	}
 	summary := fmt.Sprintf("Pull request #%d no longer has an include label", item.Number)
+	reason := repositoryMonitorSkipReasonNotIncluded
 	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, pr) {
 		summary = fmt.Sprintf("Pull request #%d is not opened by a selected author", item.Number)
+		reason = repositoryMonitorSkipReasonAuthorNotIncluded
 	}
 	return peers, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, item.Number, item.HeadSHA, "item_retired", summary, map[string]any{
-		eventReasonField: repositoryMonitorSkipReasonNotIncluded,
+		eventReasonField: reason,
 		stateField:       item.State,
 	})
 }

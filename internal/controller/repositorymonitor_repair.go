@@ -330,12 +330,12 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 				}
 				return true, 0, r.Store.UpsertMonitorItem(ctx, item)
 			}
-			reason, permission, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
+			reason, actor, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
 			if err != nil {
 				return true, 0, err
 			}
 			if reason != "" {
-				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, permission)
+				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, actor)
 			}
 		}
 		return r.tryProcessPullRequestUpdateBranchCommand(ctx, monitor, run, command, owner, repository, pr, item)
@@ -366,12 +366,12 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 		}
 		var existingTask corev1alpha1.Task
 		if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorRepairTaskName(monitor, pr, command)}, &existingTask); apierrors.IsNotFound(err) {
-			reason, permission, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
+			reason, actor, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
 			if err != nil {
 				return true, 0, err
 			}
 			if reason != "" {
-				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, permission)
+				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, actor)
 			}
 		} else if err != nil {
 			return true, 0, err
@@ -1611,7 +1611,7 @@ func repositoryMonitorRepairCIEvidenceMetadata(input *repositoryMonitorRepairCII
 	}
 }
 
-func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason, permission string) error {
+func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason string, actor repositoryMonitorRepairActorDecision) error {
 	item.RepairState = ""
 	item.SkipReason = reason
 	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, "repair_withdrawn", "", reason); err != nil {
@@ -1620,7 +1620,7 @@ func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepai
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
 	}
-	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_withdrawn", fmt.Sprintf("Pull request #%d %s repair withdrawn before it ran: %s", pr.Number, command.Intent, reason), repositoryMonitorRepairRefusalMetadata(reason, permission, map[string]any{intentField: command.Intent}))
+	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_withdrawn", fmt.Sprintf("Pull request #%d %s repair withdrawn before it ran: %s", pr.Number, command.Intent, reason), repositoryMonitorRepairRefusalMetadata(reason, actor, map[string]any{intentField: command.Intent}))
 }
 
 func repositoryMonitorRepairWorkflowActionKind(intent string) string {
@@ -1965,6 +1965,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorIssueSkipStoppedByCommand
 			job.CompletedAt = &completedAt
+			if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, nil, pushMutation, commandID); err != nil {
+				return ingested, err
+			}
 			if err := r.Store.UpdateRepairJob(ctx, &job); err != nil {
 				return ingested, err
 			}
@@ -1974,6 +1977,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if lost {
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorRepairTaskLostError
+			if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, nil, pushMutation, commandID); err != nil {
+				return ingested, err
+			}
 			if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {
 				return ingested, err
 			}
@@ -2017,7 +2023,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task, pushMutation); err != nil {
 			return ingested, err
 		}
-		if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, &task, commandID, pushMutation.ID); err != nil {
+		if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, &task, pushMutation, commandID); err != nil {
 			return ingested, err
 		}
 		if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {

@@ -38,17 +38,20 @@ const (
 	repositoryMonitorRepositoryControlPathsPolicy = "builtin:repository-control-paths"
 )
 
-func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, commandID, mutationID string) error {
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, mutation *store.GitHubMutationRecord, commandID string) error {
 	metadata := map[string]any{
 		"repairJobID":                         job.ID,
 		intentField:                           job.Intent,
 		eventTaskNameField:                    job.TaskName,
-		repositoryMonitorEventMutationIDField: mutationID,
+		repositoryMonitorEventMutationIDField: mutation.ID,
 	}
 	if commandID = strings.TrimSpace(commandID); commandID != "" {
 		metadata[commandEventIDField] = commandID
 	}
 	runID := repositoryMonitorReviewRunID(task)
+	if task == nil {
+		runID = mutation.RunID
+	}
 	if job.Phase == repositoryMonitorRepairPhaseSucceeded {
 		metadata[repositoryMonitorFieldHeadSHA] = job.PushedSHA
 		summary := fmt.Sprintf("Pull request #%d %s repair delivered %s", job.PRNumber, job.Intent, repositoryMonitorShortSHA(job.PushedSHA))
@@ -56,6 +59,10 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 	}
 	reason := repositoryMonitorRepairFailureReason(job, task)
 	metadata[eventReasonField] = reason
+	if reason == repositoryMonitorIssueSkipStoppedByCommand {
+		summary := fmt.Sprintf("Pull request #%d %s repair stopped by command", job.PRNumber, job.Intent)
+		return r.createMonitorEvent(ctx, monitor, runID, repositoryMonitorPullRequestKind, job.PRNumber, job.HeadSHA, "repair_blocked", summary, metadata)
+	}
 	if reason == repositoryMonitorRepairTaskNotSucceededReason {
 		metadata["taskPhase"] = string(task.Status.Phase)
 	}
@@ -64,6 +71,10 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairOutcome(ctx c
 }
 
 func repositoryMonitorRepairFailureReason(job *store.RepairJob, task *corev1alpha1.Task) string {
+	switch job.LastError {
+	case repositoryMonitorRepairTaskLostError, repositoryMonitorIssueSkipStoppedByCommand:
+		return job.LastError
+	}
 	if reason := repositoryMonitorWorkspacePathRejectionReason(task); reason != "" {
 		return reason
 	}
@@ -234,6 +245,10 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 		return fmt.Sprintf("spec.review.maxFailedAttempts=%d", repositoryMonitorReviewMaxFailedAttempts(spec))
 	case repositoryMonitorSkipReasonNotIncluded:
 		return "spec.targets.pullRequests.includeLabels"
+	case repositoryMonitorSkipReasonAuthorNotIncluded:
+		return "spec.targets.pullRequests.authors"
+	case repositoryMonitorSkipReasonRequesterNotAuthorized:
+		return "spec.review.requesters"
 	case repositoryMonitorSkipReasonCIOnly:
 		return "spec.repair.ciOnlyLabels"
 	case repositoryMonitorSkipReasonExcluded:
@@ -257,6 +272,8 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 		return "spec.issueWorkflow.implementation.allowedPaths"
 	case repositoryMonitorPublishSkipDisabled:
 		return "spec.review.publish.enabled=false"
+	case repositoryMonitorPublishSkipExhaustivePassPending:
+		return "spec.review.exhaustive=true"
 	case repositoryMonitorPublishSkipVerdictNotConfigured:
 		verdict, _ := metadata[eventVerdictField].(string)
 		return repositoryMonitorPublishVerdictPolicy(verdict)
@@ -348,18 +365,24 @@ func repositoryMonitorMaxValidationRetries(spec corev1alpha1.RepositoryMonitorSp
 	return 2
 }
 
-func repositoryMonitorRepairRefusalMetadata(reason, permission string, metadata map[string]any) map[string]any {
+func repositoryMonitorRepairRefusalMetadata(reason string, actor repositoryMonitorRepairActorDecision, metadata map[string]any) map[string]any {
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
 	metadata[eventReasonField] = reason
-	if permission = strings.TrimSpace(permission); permission != "" {
+	if permission := strings.TrimSpace(actor.permission); permission != "" {
 		metadata[repositoryMonitorEventPermissionField] = permission
+	}
+	if actor.requesterRefused {
+		metadata["requesterRefused"] = true
 	}
 	return metadata
 }
 
 func repositoryMonitorRepairLabelActorPolicy(spec corev1alpha1.RepositoryMonitorSpec, metadata map[string]any) string {
+	if metadata["requesterRefused"] == true {
+		return "spec.review.requesters"
+	}
 	permission, _ := metadata[repositoryMonitorEventPermissionField].(string)
 	permission = strings.ToLower(strings.TrimSpace(permission))
 	if permission == "" {
@@ -368,7 +391,10 @@ func repositoryMonitorRepairLabelActorPolicy(spec corev1alpha1.RepositoryMonitor
 	if !repositoryMonitorRepairActorPermissionMeetsMinimum(spec, permission) {
 		return "spec.triggers.github.labels.requireActorPermission=" + repositoryMonitorRequiredActorPermission(spec)
 	}
-	return "spec.policy.allowedRepositoryPermissions"
+	if !repositoryMonitorRepairActorPermissionAllowed(spec, permission) {
+		return "spec.policy.allowedRepositoryPermissions"
+	}
+	return ""
 }
 
 func repositoryMonitorRequiredActorPermission(spec corev1alpha1.RepositoryMonitorSpec) string {

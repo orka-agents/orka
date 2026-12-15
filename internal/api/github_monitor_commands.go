@@ -728,17 +728,17 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	id := store.RepositoryMonitorWorkActionID(command.ID, desiredAction)
 	if existing, err := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id); err == nil {
 		if repositoryMonitorCommandRecordingWasInterrupted(existing) {
-			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCompleted && existing.Phase == "coalesced" {
 			command.Status = githubCommandStatusCompleted
 			command.Error = store.RepositoryMonitorCoalescedCommandError(existing.DependsOnActionID)
-			return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+			return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCancelled && desiredAction != commandIntentStop && desiredAction != commandIntentResume {
 			command.Status = githubCommandStatusCompleted
 			command.Error = "workflow action was cancelled"
-			return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+			return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 		}
 		changed := false
 		if runID != "" && existing.RunID == "" {
@@ -808,7 +808,7 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 		if store.IsDuplicateCreate(err) {
 			existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
 			if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
-				return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+				return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 			}
 			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
 				return nil
@@ -847,7 +847,7 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	if err := h.repositoryMonitorStore.CreateWorkAction(ctx, action); err != nil {
 		existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
 		if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
-			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 		}
 		if getErr != nil || existing.DependsOnActionID != candidate.ID || existing.Status != store.RepositoryMonitorWorkActionStatusCompleted {
 			return err
@@ -856,17 +856,17 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	metrics.RecordRepositoryMonitorWorkAction(desiredAction, store.RepositoryMonitorWorkActionStatusCompleted)
 	command.Status = githubCommandStatusCompleted
 	command.Error = store.RepositoryMonitorCoalescedCommandError(candidate.ID)
-	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+	return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 }
 
 func repositoryMonitorCommandRecordingWasInterrupted(action *store.WorkAction) bool {
 	return action.Status == store.RepositoryMonitorWorkActionStatusFailed && action.BlockedReason == controller.RepositoryMonitorCommandRecordingInterrupted
 }
 
-func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, command *store.CommandEvent) error {
+func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
 	command.Status = githubCommandStatusRejected
 	command.Error = controller.RepositoryMonitorCommandRecordingInterrupted
-	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+	return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 }
 
 func (h *Handlers) markRepositoryMonitorCommandWorkActionRetryPending(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, runID string, cause error) error {

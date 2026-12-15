@@ -483,6 +483,20 @@ func TestGitHubCommentCommand_RedeliveryAndDuplicateCommentsAreNoOps(t *testing.
 	if runs := env.runs(t); len(runs) != 1 {
 		t.Fatalf("runs = %#v, want only the first comment's run", runs)
 	}
+	events, _, err := env.store.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
+	if err != nil || len(events) != len(commands) {
+		t.Fatalf("acceptance receipts = %#v, err=%v; want one per comment", events, err)
+	}
+	receipts := map[string]bool{}
+	for _, event := range events {
+		receipts[event.ID] = true
+	}
+	for _, command := range commands {
+		id := store.RepositoryMonitorEventID(command.MonitorNamespace, command.MonitorName, command.Kind, command.Number, command.IssueSnapshotDigest, store.RepositoryMonitorEventCommandAccepted, command.ID)
+		if !receipts[id] {
+			t.Fatalf("missing receipt for comment %s", command.CommentID)
+		}
+	}
 }
 
 func TestGitHubCommentCommand_DifferentContextIsNotCoalesced(t *testing.T) {

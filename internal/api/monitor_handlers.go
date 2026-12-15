@@ -1267,6 +1267,9 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		targetLabels = repositoryMonitorLabelsFromItem(item)
 	}
 	if err := h.recordRepositoryMonitorCommandDecision(c.Context(), monitor, event, targetLabels); err != nil {
+		if event.Status == githubCommandStatusAccepted {
+			return c.Status(fiber.StatusAccepted).JSON(event)
+		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record monitor command decision: %v", err))
 	}
 	if event.Status != githubCommandStatusAccepted {

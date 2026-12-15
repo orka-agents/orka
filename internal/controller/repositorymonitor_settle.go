@@ -364,7 +364,7 @@ func (r *RepositoryMonitorReconciler) holdRepositoryMonitorSettling(ctx context.
 	}
 	if len(recent) == 0 || recent[0].ItemSHA != pr.HeadSHA || recent[0].Summary != summary {
 		previousID := ""
-		if len(recent) > 0 && recent[0].ItemSHA == pr.HeadSHA {
+		if len(recent) > 0 {
 			previousID = recent[0].ID
 		}
 		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorEventItemSkipped, summary, map[string]any{

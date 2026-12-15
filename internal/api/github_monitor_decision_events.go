@@ -20,8 +20,8 @@ const (
 	repositoryMonitorCommandReasonExcludedLabel        = "target_excluded_label"
 	repositoryMonitorCommandReasonMissingLabel         = "target_missing_required_label"
 
-	repositoryMonitorWebhookEventActor  = "github-webhook"
-	repositoryMonitorAPIEventActor      = "orka-api"
+	repositoryMonitorWebhookEventActor = "github-webhook"
+
 	repositoryMonitorEventSenderField   = "sender"
 	repositoryMonitorEventSourceField   = "source"
 	repositoryMonitorEventDeliveryField = "delivery"
@@ -40,8 +40,12 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 		eventType, outcome = store.RepositoryMonitorEventCommandAccepted, "accepted"
 	case githubCommandStatusRejected:
 		eventType, outcome = store.RepositoryMonitorEventCommandRejected, "rejected"
-		reason = repositoryMonitorCommandReasonPermission
-		policy = repositoryMonitorCommandPermissionPolicy(monitor, command)
+		if command.Error == store.RepositoryMonitorCommandRecordingInterrupted {
+			reason = store.RepositoryMonitorCommandRecordingInterruptedReason
+		} else {
+			reason = repositoryMonitorCommandReasonPermission
+			policy = repositoryMonitorCommandPermissionPolicy(monitor, command)
+		}
 	case githubCommandStatusBlocked:
 		eventType, outcome = store.RepositoryMonitorEventCommandBlocked, "blocked"
 		reason = repositoryMonitorCommandReasonGuardLabel
@@ -49,44 +53,20 @@ func (h *Handlers) recordRepositoryMonitorCommandDecision(ctx context.Context, m
 	default:
 		return nil
 	}
-	metadata := map[string]any{
-		"commandEventID":                  command.ID,
-		repositoryMonitorEventIntentField: command.Intent,
-		repositoryMonitorEventSourceField: command.Source,
-		repositoryMonitorEventSenderField: command.Author,
-	}
-	if reason != "" {
-		metadata[store.RepositoryMonitorEventReasonField] = reason
-		metadata["permission"] = command.Permission
-	}
-	itemSHA := strings.TrimSpace(command.HeadSHA)
-	if itemSHA == "" {
-		itemSHA = strings.TrimSpace(command.IssueSnapshotDigest)
-	}
-	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
-		ID:               store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, command.Kind, command.Number, itemSHA, eventType, command.ID),
-		MonitorNamespace: monitor.Namespace,
-		MonitorName:      monitor.Name,
-		ItemKind:         command.Kind,
-		ItemNumber:       command.Number,
-		ItemSHA:          itemSHA,
-		EventType:        eventType,
-		Actor:            repositoryMonitorCommandDecisionActor(command),
-		Summary:          fmt.Sprintf("Command %s %s %s", command.ID, command.Intent, outcome),
-		Metadata:         metadata,
-		Policy:           policy,
-	})
+	event, err := store.NewRepositoryMonitorCommandDecision(command, eventType, outcome, reason, policy)
 	if err != nil {
 		return err
 	}
 	return store.RecordRepositoryMonitorEvent(ctx, h.repositoryMonitorStore, event)
 }
 
-func repositoryMonitorCommandDecisionActor(command *store.CommandEvent) string {
-	if command.Source == "api" {
-		return repositoryMonitorAPIEventActor
+func (h *Handlers) commitRepositoryMonitorCommentDecision(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
+	if command.Source == githubCommandEventSourceComment {
+		if err := h.recordRepositoryMonitorCommandDecision(ctx, monitor, command, nil); err != nil {
+			return err
+		}
 	}
-	return repositoryMonitorWebhookEventActor
+	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
 }
 
 func repositoryMonitorCommandPermissionPolicy(monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) string {

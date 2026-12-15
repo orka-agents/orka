@@ -105,6 +105,56 @@ func TestRepositoryMonitorItemSkippedIsRecordedOncePerHeadAndReason(t *testing.T
 	}
 }
 
+func TestRepositoryMonitorSettlingRecordsReturningHead(t *testing.T) {
+	db := setupControllerSQLiteStore(t)
+	monitor, _ := repositoryMonitorInventoryTestObjects("settling-return")
+	reconciler := &RepositoryMonitorReconciler{Store: db}
+	run := &store.MonitorRun{ID: "settling-run"}
+	state := repositoryMonitorSettleState{deadline: time.Now().Add(-time.Hour)}
+	for _, head := range []string{"head-a", "head-b", "head-a", "head-a"} {
+		pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: head}
+		item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, HeadSHA: head}
+		if err := reconciler.holdRepositoryMonitorSettling(t.Context(), monitor, run, pr, item, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if events := repositoryMonitorTestEventsOfType(t, db, monitor, repositoryMonitorEventItemSkipped); len(events) != 3 {
+		t.Fatalf("settling holds = %#v, want one per head transition", events)
+	}
+}
+
+func TestRepositoryMonitorRecoversAcceptanceBeforeQueueing(t *testing.T) {
+	for _, source := range []string{"api", "github_label"} {
+		t.Run(source, func(t *testing.T) {
+			db := setupControllerSQLiteStore(t)
+			monitor, _ := repositoryMonitorInventoryTestObjects("receipt-recovery")
+			command := &store.CommandEvent{ID: "recover-receipt", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: "head-7", Source: source, Intent: "review", Status: repositoryMonitorCommandAccepted}
+			if err := db.CreateCommandEvent(t.Context(), command); err != nil {
+				t.Fatal(err)
+			}
+			reconciler := &RepositoryMonitorReconciler{Store: failingMonitorEventStore{RepositoryMonitorStore: db, failEventType: store.RepositoryMonitorEventCommandAccepted}}
+			if queued, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(t.Context(), monitor); err == nil || queued {
+				t.Fatalf("enqueue with failed receipt = %t, %v; want failure without a run", queued, err)
+			}
+			runID := repositoryMonitorCommandRunIDFromCommand(command.ID)
+			if _, err := db.GetMonitorRun(t.Context(), monitor.Namespace, runID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("run before receipt: %v, want not found", err)
+			}
+			reconciler.Store = db
+			if queued, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(t.Context(), monitor); err != nil || !queued {
+				t.Fatalf("enqueue after receipt recovery = %t, %v", queued, err)
+			}
+			if _, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(t.Context(), monitor); err != nil {
+				t.Fatal(err)
+			}
+			events := repositoryMonitorTestEventsOfType(t, db, monitor, store.RepositoryMonitorEventCommandAccepted)
+			if len(events) != 1 || repositoryMonitorTestEventMetadata(t, events[0])[commandEventIDField] != command.ID {
+				t.Fatalf("receipts = %#v, want one receipt for %s", events, command.ID)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorBlockedImplementationRecordsDecisionEvent(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -377,6 +427,10 @@ func TestRepositoryMonitorEventPolicyNamesSpecClauses(t *testing.T) {
 		{name: "publication protected label", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipBlockedLabel, repositoryMonitorEventLabelField: "security-sensitive"}, want: "spec.policy.protectedLabels"},
 		{name: "publication pause label", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipBlockedLabel, repositoryMonitorEventLabelField: "orka:pause"}, want: "spec.policy.pauseLabels"},
 		{name: "publication draft", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipDraftPR}, want: "spec.targets.pullRequests.includeDrafts=false"},
+		{name: "exhaustive publication hold", metadata: map[string]any{eventReasonField: repositoryMonitorPublishSkipExhaustivePassPending}, want: "spec.review.exhaustive=true"},
+		{name: "author selection", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonAuthorNotIncluded}, want: "spec.targets.pullRequests.authors"},
+		{name: "requester refused", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonRequesterNotAuthorized}, want: "spec.review.requesters"},
+		{name: "requester lookup failed", metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonRequestersUnavailable}},
 		{name: "issue over limit", itemKind: repositoryMonitorIssueKind, metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonOverLimit}, want: "spec.targets.issues.maxPerRun=10"},
 		{name: "PR over limit", itemKind: repositoryMonitorPullRequestKind, metadata: map[string]any{eventReasonField: repositoryMonitorSkipReasonOverLimit}, want: "spec.targets.pullRequests.maxPerRun=20"},
 		{name: "CI gate", metadata: map[string]any{eventReasonField: repositoryMonitorCINotGreen, "ciState": repositoryMonitorCINotGreen}, want: "spec.review.requireGreenCI=true"},
