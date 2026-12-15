@@ -209,6 +209,7 @@ func TestRepositoryMonitorRepairInfrastructureFailuresStopAtCap(t *testing.T) {
 		{name: "one infra failure backs off", jobs: []store.RepairJob{infraJob(0)}, wantInfra: 1, wantBackingOff: true},
 		{name: "infra failures below the cap do not park", jobs: []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3), infraJob(4)}, wantInfra: 5, wantBackingOff: true},
 		{name: "infra cap parks a persistent outage", jobs: []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3), infraJob(4), infraJob(5), infraJob(6)}, wantInfra: 6, wantParked: true},
+		{name: "infra cap includes failures before a merit failure", jobs: []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3), infraJob(4), meritJob(5), infraJob(6)}, wantInfra: 6, wantMerit: 1, wantParked: true},
 		{name: "infra failures do not count as merit failures", jobs: []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3)}, wantInfra: 4, wantBackingOff: true},
 		{name: "merit failures still park at three", jobs: []store.RepairJob{meritJob(0), meritJob(1), meritJob(2)}, wantMerit: 3, wantParked: true},
 		{name: "mixed failures keep separate counters", jobs: []store.RepairJob{meritJob(0), infraJob(1), meritJob(2), infraJob(3)}, wantInfra: 2, wantMerit: 2, wantBackingOff: true},
@@ -238,6 +239,14 @@ func TestRepositoryMonitorRepairInfrastructureFailuresStopAtCap(t *testing.T) {
 			require.LessOrEqual(t, delay, repositoryMonitorRepairDefaultMaxBackoff)
 			previous = delay
 		}
+	})
+
+	t.Run("switching failure classes keeps growing the backoff", func(t *testing.T) {
+		jobs := []store.RepairJob{infraJob(0), infraJob(1), infraJob(2), infraJob(3)}
+		before := repositoryMonitorRepairFailureStateFromJobs(spec, jobs, "head", "", time.Time{})
+		after := repositoryMonitorRepairFailureStateFromJobs(spec, append(jobs, meritJob(4)), "head", "", time.Time{})
+		require.False(t, after.parked())
+		require.Greater(t, after.NextAttemptAt.Sub(after.LastFailureAt), before.NextAttemptAt.Sub(before.LastFailureAt))
 	})
 
 	t.Run("a success clears infra failures", func(t *testing.T) {
