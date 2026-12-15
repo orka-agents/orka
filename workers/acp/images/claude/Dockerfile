@@ -18,20 +18,20 @@ RUN set -eu; \
       "0df9fa22a5e1ccc39bfba37c0c58f272febed6884fb51a2df970840796ea2acb" \
       /artifacts/claude-agent-acp-release.tgz 16777216; \
     artifact-tool download \
-      "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.293.tgz" \
-      "395bfbda4294c6334fa18be3706a46ff31851b4f4a6f74ba11ac96c9d97ced9f" \
+      "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.312.tgz" \
+      "98a6c27b00b273fa0598b80540aa152d9fb58b6a1ac885b5993381e98469926d" \
       /artifacts/claude-agent-sdk.tgz 16777216; \
     case "$TARGETARCH" in \
       amd64) \
-        native_url="https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.293.tgz"; \
-        native_sha="bdcb3a8e653e96aace67adb5ce6a50d20753c62093ec45396882fdb327535a76" ;; \
+        native_url="https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.312.tgz"; \
+        native_sha="5399c84c98bc4f04771815ef1a7b918ea02ef6e1faa28a2ba9de3ae2f7e6f405" ;; \
       arm64) \
-        native_url="https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.293.tgz"; \
-        native_sha="7a896de19be15b52b0b0ede2befe58c11ff2321064c3333ccac3f84eadafc36c" ;; \
+        native_url="https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.312.tgz"; \
+        native_sha="baa534bc00664ea806cdbdd65bce169282b8e9825b2d7874ede5514202bef3ae" ;; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     artifact-tool download \
-      "$native_url" "$native_sha" /artifacts/claude-native.tgz 125829120; \
+      "$native_url" "$native_sha" /artifacts/claude-native.tgz 201326592; \
     artifact-tool download \
       "https://raw.githubusercontent.com/orka-agents/orka/d03acb995b6014a6e855181c50b922b65ea8e7ff/LICENSE" \
       "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322" \
@@ -79,7 +79,7 @@ RUN set -eu; \
     mkdir -p "node_modules/@anthropic-ai/$native_package"; \
     tar -xzf /tmp/claude-native.tgz \
       -C "node_modules/@anthropic-ai/$native_package" --strip-components=1; \
-    node -e 'const p=require(`./node_modules/@anthropic-ai/${process.argv[1]}/package.json`); if(p.version!=="0.3.293") throw new Error(`unexpected Claude native package ${p.name}@${p.version}`)' "$native_package"; \
+    node -e 'const p=require(`./node_modules/@anthropic-ai/${process.argv[1]}/package.json`); if(p.version!=="0.3.312") throw new Error(`unexpected Claude native package ${p.name}@${p.version}`)' "$native_package"; \
     test -x "node_modules/@anthropic-ai/$native_package/claude"; \
     mkdir -p /opt/claude/bin; \
     cp "node_modules/@anthropic-ai/$native_package/LICENSE.md" /opt/claude/LICENSE.md; \
@@ -107,17 +107,17 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM --platform=$TARGETPLATFORM docker.io/library/node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 LABEL org.opencontainers.image.title="Orka ACP Claude runtime" \
-      org.opencontainers.image.description="Orka harness v2 ACP supervisor with Claude Agent ACP 0.89.1 and Claude Agent SDK 0.3.293 / Claude Code 2.1.293" \
+      org.opencontainers.image.description="Orka harness v2 ACP supervisor with Claude Agent ACP 0.89.1 and Claude Agent SDK 0.3.312 / Claude Code 2.1.312" \
       org.opencontainers.image.source="https://github.com/orka-agents/orka" \
       org.opencontainers.image.licenses="MIT AND Apache-2.0 AND LicenseRef-Anthropic-Legal-Agreements" \
       ai.orka.acp.provider="claude" \
       ai.orka.acp.adapter.version="0.89.1" \
       ai.orka.acp.adapter.revision="4e1fc1e8df2b9af3b1b2d6880ba90c5862283ba8" \
       ai.orka.acp.adapter.digest="sha256:0df9fa22a5e1ccc39bfba37c0c58f272febed6884fb51a2df970840796ea2acb" \
-      ai.orka.acp.provider.version="0.3.293" \
-      ai.orka.acp.provider.cli.version="2.1.293" \
-      ai.orka.acp.provider.digest.amd64="sha256:bdcb3a8e653e96aace67adb5ce6a50d20753c62093ec45396882fdb327535a76" \
-      ai.orka.acp.provider.digest.arm64="sha256:7a896de19be15b52b0b0ede2befe58c11ff2321064c3333ccac3f84eadafc36c"
+      ai.orka.acp.provider.version="0.3.312" \
+      ai.orka.acp.provider.cli.version="2.1.312" \
+      ai.orka.acp.provider.digest.amd64="sha256:5399c84c98bc4f04771815ef1a7b918ea02ef6e1faa28a2ba9de3ae2f7e6f405" \
+      ai.orka.acp.provider.digest.arm64="sha256:baa534bc00664ea806cdbdd65bce169282b8e9825b2d7874ede5514202bef3ae"
 ENV HOME=/root \
     NODE_ENV=production \
     ORKA_ACP_PROVIDER=claude \

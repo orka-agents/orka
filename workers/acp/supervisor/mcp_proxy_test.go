@@ -302,7 +302,7 @@ func TestMCPProxyAnswersCopilotServerDiscoverAsUnsupported(t *testing.T) {
 	_, server := newTestMCPProxySession(t, broker, false)
 	response := doMCPRequest(t, server, "credential", `{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":{`+
 		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",`+
-		`"io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.96"},`+
+		`"io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.118"},`+
 		`"io.modelcontextprotocol/clientCapabilities":{"sampling":{}}}}}`)
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
