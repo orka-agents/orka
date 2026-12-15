@@ -138,6 +138,15 @@ registers `skill` even when the workspace has no skills, so the exclusion list
 names them too. Capture the `tools` array of a `/v1/responses` request against a
 local recording server whenever this pin moves.
 
+Copilot CLI `1.0.118` also applies its outside-workspace path check to shell
+commands, where `1.0.96` applied it only to the file tools. A shell command
+that names an absolute path outside the workspace now raises a permission
+request ("Access paths outside trusted directories") before it runs, and the
+command fails when nothing approves that request. The check
+reads the command text, so it is not a containment boundary: the runtime
+credential containment eval builds its probe paths at run time so that the
+probe still reaches the operating-system boundary.
+
 OpenCode inputs:
 
 | Input | Pin |
