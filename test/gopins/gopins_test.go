@@ -130,14 +130,60 @@ func (c *checker) images(rel, source string, reference func(string) string) {
 	}
 }
 
-func (c *checker) scanImages(rel, source string, reference func(string) string, sameDigest bool) int {
+type instruction struct {
+	line int
+	text string
+}
+
+func (c *checker) scanImages(rel, source string, reference func(string) string, dockerfile bool) int {
+	lines := c.lines(rel)
+	entries := make([]instruction, 0, len(lines))
+	if dockerfile {
+		entries = dockerInstructions(lines)
+	} else {
+		for i, line := range lines {
+			entries = append(entries, instruction{line: i + 1, text: line})
+		}
+	}
 	count := 0
-	for i, line := range c.lines(rel) {
-		if c.recordImage(rel, i+1, source, reference(line), sameDigest) {
+	for _, entry := range entries {
+		if c.recordImage(rel, entry.line, source, reference(entry.text), dockerfile) {
 			count++
 		}
 	}
 	return count
+}
+
+func dockerInstructions(lines []string) []instruction {
+	var entries []instruction
+	var current strings.Builder
+	start := 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if start != 0 && (trimmed == "" || strings.HasPrefix(trimmed, "#")) {
+			continue
+		}
+		if start == 0 {
+			start = i + 1
+		}
+		continued := strings.HasSuffix(trimmed, "\\")
+		if continued {
+			trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "\\"))
+		}
+		if current.Len() > 0 && trimmed != "" {
+			current.WriteByte(' ')
+		}
+		current.WriteString(trimmed)
+		if !continued {
+			entries = append(entries, instruction{line: start, text: current.String()})
+			current.Reset()
+			start = 0
+		}
+	}
+	if start != 0 {
+		entries = append(entries, instruction{line: start, text: current.String()})
+	}
+	return entries
 }
 
 func (c *checker) recordImage(rel string, line int, source, ref string, sameDigest bool) bool {
@@ -235,6 +281,54 @@ func TestScanDockerImages(t *testing.T) {
 			}
 			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion {
 				t.Fatalf("got pins %v, want one pin with version %q", check.pins, test.wantVersion)
+			}
+			if len(check.problems) != test.wantProblems {
+				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
+			}
+		})
+	}
+}
+
+func TestScanContinuedDockerImages(t *testing.T) {
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	for _, test := range []struct {
+		name         string
+		contents     string
+		wantVersion  string
+		wantProblems int
+		wantLine     int
+	}{
+		{
+			name:        "image on the line after a continuation",
+			contents:    "# syntax\nFROM \\\n  --platform=$BUILDPLATFORM \\\n  golang:1.27.4" + digest + " AS builder\n",
+			wantVersion: "1.27.4",
+			wantLine:    2,
+		},
+		{
+			name:         "continued image without a digest",
+			contents:     "FROM \\\n  golang:1.27.4 AS builder\n",
+			wantVersion:  "1.27.4",
+			wantProblems: 1,
+			wantLine:     1,
+		},
+		{
+			name:        "comment inside a continuation",
+			contents:    "FROM \\\n  # pinned\n  golang:1.27.4" + digest + "\nRUN true \\\n  && true\n",
+			wantVersion: "1.27.4",
+			wantLine:    1,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte(test.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := &checker{root: root}
+			if got := check.scanImages("Dockerfile", "golang image", dockerImage(), true); got != 1 {
+				t.Fatalf("found %d Go images, want 1", got)
+			}
+			if len(check.pins) != 1 || check.pins[0].version != test.wantVersion || check.pins[0].line != test.wantLine {
+				t.Fatalf("got pins %v, want one pin with version %q at line %d", check.pins, test.wantVersion, test.wantLine)
 			}
 			if len(check.problems) != test.wantProblems {
 				t.Errorf("got problems %v, want %d", check.problems, test.wantProblems)
