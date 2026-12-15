@@ -50,7 +50,7 @@ func TestSessionTurnPersistenceCommitsOnlyUnderTheCurrentFence(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := setupTestStore(t)
-	request := sessionTurnFinalizationOwnershipFixture(t, s, true, "fenced-task-uid")
+	request := sessionTurnFinalizationOwnershipFixture(t, s, nil, true, "fenced-task-uid")
 	successor := store.ControllerEpochFence{Name: store.DefaultControllerEpochName, Epoch: 2, HolderID: "successor"}
 	mirrorTestFence(t, s, successor)
 

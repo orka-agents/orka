@@ -1458,9 +1458,21 @@ func (r *RepositoryMonitorReconciler) awaitRepositoryMonitorRepairBranchClaim(ct
 		return "", err
 	}
 	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
-	return sessionName, r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
+	if err := r.repositoryMonitorRepairBranchClaimReleased(ctx, monitor.Namespace, &corev1alpha1.WorkspaceConfig{
 		GitRepo: repositoryURL, PublicationGitRepo: repositoryURL, PushBranch: branch,
-	}, sessionName)
+	}, sessionName); err != nil {
+		return sessionName, err
+	}
+	if r.SessionCleanupCompletions != nil {
+		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, sessionName)
+		if err != nil {
+			return sessionName, err
+		}
+		if retired {
+			return sessionName, fmt.Errorf("%w: Session %s/%s cleanup completed", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
+		}
+	}
+	return sessionName, nil
 }
 
 func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) (int, error) {

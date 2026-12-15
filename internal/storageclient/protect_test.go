@@ -80,7 +80,7 @@ func collectTexts(value reflect.Value, seen map[uintptr]bool, visit func(string)
 			collectTexts(key, seen, visit)
 			collectTexts(value.MapIndex(key), seen, visit)
 		}
-	default:
+
 	}
 }
 

@@ -24,9 +24,9 @@ func (t EventType) IsTerminal() bool {
 	switch t {
 	case EventCompleted, EventCancelled, EventFailed, EventOutcomeUnknown:
 		return true
-	default:
-		return false
+	case EventAccepted, EventUpdate, EventPermissionRequested:
 	}
+	return false
 }
 
 type EventIdentity struct {
@@ -670,6 +670,8 @@ func (e Event) terminalPayloadJSON() ([]byte, error) {
 		value = e.Failed
 	case EventOutcomeUnknown:
 		value = e.OutcomeUnknown
+	case EventAccepted, EventUpdate, EventPermissionRequested:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("event type %q is not terminal", e.Type)
 	}

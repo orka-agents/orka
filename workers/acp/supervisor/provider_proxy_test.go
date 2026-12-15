@@ -904,11 +904,11 @@ func TestProviderProxyUpstreamFailureAccountingPassesErrorThrough(t *testing.T) 
 		t.Fatalf("passed-through upstream header = %q", got)
 	}
 	waitProviderProxyIdle(t, session)
-	failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+	failed, status, detail := session.upstreamFailureFields(testPromptOneID)
 	if !failed || status != http.StatusPaymentRequired || detail != "You have exceeded your monthly quota" {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d/%q", failed, status, detail)
 	}
-	if failed, _, _ := session.upstreamFailureUnrecovered("other-prompt"); failed {
+	if failed, _, _ := session.upstreamFailureFields("other-prompt"); failed {
 		t.Fatal("upstream failure accounting leaked to another prompt")
 	}
 }
@@ -940,7 +940,7 @@ func TestProviderProxyUpstreamFailureAccountingClearsAfterTerminalStream(t *test
 			defer session.close()
 
 			assertProviderProxyStatus(t, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential, http.StatusPaymentRequired)
-			if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed {
+			if failed, _, _ := session.upstreamFailureFields(testPromptOneID); !failed {
 				t.Fatal("first failed inference response was not accounted")
 			}
 
@@ -956,7 +956,7 @@ func TestProviderProxyUpstreamFailureAccountingClearsAfterTerminalStream(t *test
 			if response.StatusCode != http.StatusOK || !strings.Contains(string(body), terminalEvent) {
 				t.Fatalf("terminal stream = %d %s", response.StatusCode, body)
 			}
-			if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed || status != 0 || detail != "" {
+			if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed || status != 0 || detail != "" {
 				t.Fatalf("upstreamFailureUnrecovered after %s = %v/%d/%q, want false", terminalEvent, failed, status, detail)
 			}
 		})
@@ -1033,7 +1033,7 @@ func TestProviderProxyIncompleteStreamIsAccountedAsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitProviderProxyIdle(t, session)
-	failure, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+	failure, status, detail := session.upstreamFailureFields(testPromptOneID)
 	if !failure || status != http.StatusBadGateway || detail != "provider stream ended before a terminal success event" {
 		t.Fatalf("incomplete stream accounting = %v/%d/%q, want terminal-marker failure", failure, status, detail)
 	}
@@ -1058,12 +1058,12 @@ func TestProviderProxyUpstreamFailureAccountingFailsWhenFinalInferenceFails(t *t
 	defer session.close()
 
 	assertProviderProxyStatus(t, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential, http.StatusOK)
-	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatal("successful inference response was accounted as a failure")
 	}
 	assertProviderProxyStatus(t, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential, http.StatusTooManyRequests)
 	waitProviderProxyIdle(t, session)
-	failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+	failed, status, detail := session.upstreamFailureFields(testPromptOneID)
 	if !failed || status != http.StatusTooManyRequests || detail != "rate limit exceeded" {
 		t.Fatalf("upstreamFailureUnrecovered after success then failure = %v/%d/%q, want the final failure", failed, status, detail)
 	}
@@ -1122,7 +1122,7 @@ func TestProviderProxyCloseAdmissionRejectsNewRequestsButDrainsInFlight(t *testi
 	if status := <-inflightDone; status != http.StatusOK {
 		t.Fatalf("in-flight request status = %d, want 200 relayed after admission closed", status)
 	}
-	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatal("drained in-flight success was not accounted")
 	}
 }
@@ -1149,7 +1149,7 @@ func TestProviderProxyUpstreamFailureAccountingResetsOnActivation(t *testing.T) 
 	}
 	assertProviderProxyStatus(t, binding.BaseURL+providerOpenAIResponsesV1Path, binding.Credential, http.StatusServiceUnavailable)
 	waitProviderProxyIdle(t, session)
-	failed, status, detail := session.upstreamFailureUnrecovered("prompt-one")
+	failed, status, detail := session.upstreamFailureFields("prompt-one")
 	if !failed || status != http.StatusServiceUnavailable {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d/%q", failed, status, detail)
 	}
@@ -1158,7 +1158,7 @@ func TestProviderProxyUpstreamFailureAccountingResetsOnActivation(t *testing.T) 
 	}
 
 	session.deactivate("prompt-one")
-	if failed, _, _ := session.upstreamFailureUnrecovered("prompt-one"); !failed {
+	if failed, _, _ := session.upstreamFailureFields("prompt-one"); !failed {
 		t.Fatal("deactivation cleared upstream failure accounting before settlement")
 	}
 	secondNow := time.Now().UTC()
@@ -1166,7 +1166,7 @@ func TestProviderProxyUpstreamFailureAccountingResetsOnActivation(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, promptID := range []string{"prompt-one", "prompt-two"} {
-		if failed, status, detail := session.upstreamFailureUnrecovered(promptID); failed || status != 0 || detail != "" {
+		if failed, status, detail := session.upstreamFailureFields(promptID); failed || status != 0 || detail != "" {
 			t.Fatalf("upstreamFailureUnrecovered(%q) after activation = %v/%d/%q, want reset", promptID, failed, status, detail)
 		}
 	}
@@ -1193,11 +1193,11 @@ func TestRecordRejectedInferenceRequestCountsAsFinalFailure(t *testing.T) {
 	}
 	proxy.recordInferenceOutcome(promptID, providerRequestInference, seq, http.StatusOK, "")
 	proxy.recordRejectedInferenceRequest(promptID, providerRequestMetadata, 0, http.StatusTooManyRequests, "capacity")
-	if failed, _, _ := proxy.upstreamFailureUnrecovered(promptID); failed {
+	if failed, _, _ := proxy.upstreamFailureFields(promptID); failed {
 		t.Fatal("metadata rejection was accounted as an inference failure")
 	}
 	proxy.recordRejectedInferenceRequest(promptID, providerRequestInference, 0, http.StatusTooManyRequests, "provider session request capacity is exhausted")
-	failed, status, detail := proxy.upstreamFailureUnrecovered(promptID)
+	failed, status, detail := proxy.upstreamFailureFields(promptID)
 	if !failed || status != http.StatusTooManyRequests || !strings.Contains(detail, "capacity") {
 		t.Fatalf("upstreamFailureUnrecovered() = (%v, %d, %q), want a 429 capacity failure", failed, status, detail)
 	}
@@ -1209,7 +1209,7 @@ func TestRecordRejectedInferenceRequestCountsAsFinalFailure(t *testing.T) {
 		t.Fatalf("issuance sequence after a rejection = %d, want 3", seq)
 	}
 	proxy.recordInferenceOutcome(promptID, providerRequestInference, seq, http.StatusOK, "")
-	if failed, _, _ := proxy.upstreamFailureUnrecovered(promptID); failed {
+	if failed, _, _ := proxy.upstreamFailureFields(promptID); failed {
 		t.Fatal("later successful inference did not recover the prompt")
 	}
 	proxy.mu.Lock()
@@ -1247,7 +1247,7 @@ func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *tes
 	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
 		t.Fatal(err)
 	}
-	if failed, status, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusForbidden {
+	if failed, status, _ := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusForbidden {
 		t.Fatalf("upstreamFailureUnrecovered before any success = (%v, %d), want (true, 403)", failed, status)
 	}
 
@@ -1263,7 +1263,7 @@ func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *tes
 	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
 		t.Fatal(err)
 	}
-	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatal("successful pinned-model inference did not clear earlier failure")
 	}
 
@@ -1279,7 +1279,7 @@ func TestProviderProxyAuxiliaryModelMismatchAfterSuccessDoesNotFailPrompt(t *tes
 	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
 		t.Fatal(err)
 	}
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatalf("auxiliary model mismatch after successful inference poisoned prompt: (%v, %d, %q)", failed, status, detail)
 	}
 	if got := reached.Load(); got != 1 {
@@ -1346,7 +1346,7 @@ func TestProviderProxyAuxiliaryModelMismatchDuringStreamCompletionDoesNotFailPro
 	if err := session.waitPromptInference(context.Background(), testPromptOneID); err != nil {
 		t.Fatal(err)
 	}
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatalf("auxiliary mismatch between stream completion and EOF poisoned prompt: (%v, %d, %q)", failed, status, detail)
 	}
 }
@@ -1440,7 +1440,7 @@ func TestProviderProxyUpstreamFailureDetailRedactsCredentials(t *testing.T) {
 		t.Fatalf("passed-through upstream error = %d %s", response.StatusCode, body)
 	}
 	waitProviderProxyIdle(t, session)
-	failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+	failed, status, detail := session.upstreamFailureFields(testPromptOneID)
 	if !failed || status != http.StatusBadRequest {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d/%q", failed, status, detail)
 	}
@@ -1517,7 +1517,7 @@ func TestProviderProxyChildAbandonBeforeAnyByteIsUnaccounted(t *testing.T) {
 		}()
 		proxy.relayUpstreamResponse(context.Background(), &zeroByteDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
 	}()
-	if failed, status, _ := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusTooManyRequests {
+	if failed, status, _ := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusTooManyRequests {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d, want the earlier failure still unrecovered", failed, status)
 	}
 	if successes := session.inferenceSuccesses; successes != 0 {
@@ -1550,7 +1550,7 @@ func TestProviderProxyChildDisconnectOnIncompleteStreamCountsAsFailure(t *testin
 		}
 		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
 	}()
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusBadGateway || detail != "provider stream ended before a terminal success event" {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusBadGateway || detail != "provider stream ended before a terminal success event" {
 		t.Fatalf("upstreamFailureUnrecovered after child disconnect on incomplete stream = %v/%d/%q, want terminal-marker failure", failed, status, detail)
 	}
 	if successes, failures := session.inferenceSuccesses, session.inferenceFailures; successes != 0 || failures != 2 {
@@ -1641,7 +1641,7 @@ func TestProviderProxyChildDisconnectAccountsOnlyDeliveredStreamBytes(t *testing
 					limit:  len(tt.delivered),
 				}, session, testPromptOneID, providerRequestInference, seq, response)
 			}()
-			failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+			failed, status, detail := session.upstreamFailureFields(testPromptOneID)
 			if failed != tt.wantFailure {
 				t.Fatalf("upstreamFailureUnrecovered = %v/%d/%q, want failed=%v", failed, status, detail, tt.wantFailure)
 			}
@@ -1679,7 +1679,7 @@ func TestProviderProxyChildDisconnectOnNonStreamedResponseStaysUnaccounted(t *te
 		}
 		proxy.relayUpstreamResponse(context.Background(), &childDisconnectedWriter{header: http.Header{}}, session, testPromptOneID, providerRequestInference, seq, response)
 	}()
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusTooManyRequests || !strings.Contains(detail, "rate limit") {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusTooManyRequests || !strings.Contains(detail, "rate limit") {
 		t.Fatalf("upstreamFailureUnrecovered after child disconnect on partial non-streamed 2xx = %v/%d/%q, want the earlier 429 unrecovered", failed, status, detail)
 	}
 	if successes, failures := session.inferenceSuccesses, session.inferenceFailures; successes != 0 || failures != 1 {
@@ -1730,7 +1730,7 @@ func TestProviderProxyChildCancelDuringStreamedSuccessCountsAsSuccess(t *testing
 	if err := session.wait(waitCtx); err != nil {
 		t.Fatalf("relay did not finish after child cancel: %v", err)
 	}
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatalf("child cancel of a healthy 2xx stream accounted as failure: %d %q", status, detail)
 	}
 	if successes, failures := session.inferenceSuccesses, session.inferenceFailures; successes != 1 || failures != 0 {
@@ -1774,7 +1774,7 @@ func TestProviderProxyChildCancelBeforeHeadersIsNotAnUpstreamFailure(t *testing.
 		t.Fatal("cancelled request unexpectedly completed")
 	}
 	waitProviderProxyIdle(t, session)
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatalf("pre-header child cancel accounted as upstream failure: %d %q", status, detail)
 	}
 	if failures := session.inferenceFailures; failures != 0 {
@@ -1817,7 +1817,7 @@ func TestProviderProxyChildCancelDuringBodyIsNotAnUpstreamFailure(t *testing.T) 
 	_ = bodyWriter.CloseWithError(context.Canceled)
 	<-done
 	waitProviderProxyIdle(t, session)
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatalf("mid-body child cancel accounted as upstream failure: %d %q", status, detail)
 	}
 	if failures := session.inferenceFailures; failures != 0 {
@@ -1857,7 +1857,7 @@ func TestProviderProxyStreamedSuccessOverLimitCountsAsFailure(t *testing.T) {
 	}
 
 	waitProviderProxyIdle(t, session)
-	failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID)
+	failed, status, detail := session.upstreamFailureFields(testPromptOneID)
 	if !failed || status != http.StatusBadGateway || detail != "provider upstream stream failed" {
 		t.Fatalf("upstreamFailureUnrecovered after oversized 2xx stream = %v/%d/%q, want failure", failed, status, detail)
 	}
@@ -1867,6 +1867,11 @@ func TestProviderProxyStreamedSuccessOverLimitCountsAsFailure(t *testing.T) {
 	if successes != 0 || failures != 1 {
 		t.Fatalf("inference accounting after oversized 2xx stream = %d/%d, want 0/1", successes, failures)
 	}
+}
+
+func (s *providerProxySession) upstreamFailureFields(promptID string) (bool, int, string) {
+	failure, failed := s.upstreamFailureUnrecovered(promptID)
+	return failed, failure.Status, failure.Detail
 }
 
 func (s *providerProxySession) recordInferenceResponse(promptID string, class providerRequestClass, statusCode int, detail string) {
@@ -1894,7 +1899,7 @@ func TestProviderProxyInferenceAccountingOrdersByIssuance(t *testing.T) {
 	}
 	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, second, http.StatusTooManyRequests, "rate limit exceeded")
 	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, first, http.StatusOK, "")
-	if failed, status, detail := session.upstreamFailureUnrecovered(testPromptOneID); !failed || status != http.StatusTooManyRequests || detail != "rate limit exceeded" {
+	if failed, status, detail := session.upstreamFailureFields(testPromptOneID); !failed || status != http.StatusTooManyRequests || detail != "rate limit exceeded" {
 		t.Fatalf("upstreamFailureUnrecovered = %v/%d/%q, want the later-issued failure to decide", failed, status, detail)
 	}
 	third := testAllocateInferenceSeq(session)
@@ -1903,7 +1908,7 @@ func TestProviderProxyInferenceAccountingOrdersByIssuance(t *testing.T) {
 	_ = session.consumeInferenceRequest(testPromptOneID, providerRequestInference, time.Now())
 	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, fourth, http.StatusOK, "")
 	session.recordInferenceOutcome(testPromptOneID, providerRequestInference, third, http.StatusBadGateway, "late failure")
-	if failed, _, _ := session.upstreamFailureUnrecovered(testPromptOneID); failed {
+	if failed, _, _ := session.upstreamFailureFields(testPromptOneID); failed {
 		t.Fatal("earlier-issued failure was not recovered by the later-issued success")
 	}
 }

@@ -187,3 +187,19 @@ func testMCPAuthorizationWithTools(t *testing.T, metadata MutationMetadata, leas
 		ToolPolicy: toolPolicy, ApprovalPolicy: approvalPolicy, ExpiresAt: testNow.Add(time.Minute),
 	}
 }
+
+func TestBrokeredWaitTimeoutForRaisesOnlyVerifiedRuntimes(t *testing.T) {
+	for _, kind := range []string{"codex", "claude", "opencode", "agentkit"} {
+		if got := BrokeredWaitTimeoutFor(kind); got != MCPBrokeredWaitTimeout {
+			t.Errorf("BrokeredWaitTimeoutFor(%q) = %s, want %s", kind, got, MCPBrokeredWaitTimeout)
+		}
+	}
+	for _, kind := range []string{"copilot", "foundry", "", "unknown"} {
+		if got := BrokeredWaitTimeoutFor(kind); got != MCPBrokeredWaitFallbackTimeout {
+			t.Errorf("BrokeredWaitTimeoutFor(%q) = %s, want %s", kind, got, MCPBrokeredWaitFallbackTimeout)
+		}
+	}
+	if MCPBrokeredWaitClientTimeout <= MCPBrokeredWaitTimeout {
+		t.Fatalf("client tool timeout %s must outlast the wait %s", MCPBrokeredWaitClientTimeout, MCPBrokeredWaitTimeout)
+	}
+}

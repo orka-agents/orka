@@ -49,7 +49,7 @@ export function useCreateRepositoryScan() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post<RepositoryScan>('/security/repositories', body),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['security', 'repositories'] }) },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['security', 'repositories'] }) },
   })
 }
 
@@ -76,8 +76,8 @@ export function useUpdateThreatModel(name: string) {
       api.put<ThreatModel>(`/security/repositories/${target.name}/threat-model`, edit, { namespace: target.namespace }),
     onSuccess: (saved, { target }) => {
       if (saved) queryClient.setQueryData(['security', 'threat-model', target.namespace, target.name], saved)
-      queryClient.invalidateQueries({ queryKey: ['security', 'threat-model', target.namespace, target.name] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'repository', target.namespace, target.name] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'threat-model', target.namespace, target.name] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'repository', target.namespace, target.name] })
     },
   })
   return { ...mutation, mutateAsync: (edit: ThreatModelEdit) => mutation.mutateAsync({ target: { namespace, name }, edit }) }
@@ -123,8 +123,8 @@ export function useRunSecurityScan(name: string) {
     mutationFn: () => api.post<ScanRun>(`/security/repositories/${name}/scans`, undefined, { namespace }),
     onMutate: () => ({ namespace, name }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'scans', target.namespace, target.name] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'repository', target.namespace, target.name] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'scans', target.namespace, target.name] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'repository', target.namespace, target.name] })
     },
   })
 }
@@ -173,12 +173,12 @@ export function useDismissFinding(id: string) {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: () => api.post<void>(`/security/findings/${id}/dismiss`, undefined, { namespace }),
+    mutationFn: () => api.post(`/security/findings/${id}/dismiss`, undefined, { namespace }),
     onMutate: () => ({ namespace, id }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
     },
   })
 }
@@ -187,12 +187,12 @@ export function useReopenFinding(id: string) {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: () => api.post<void>(`/security/findings/${id}/reopen`, undefined, { namespace }),
+    mutationFn: () => api.post(`/security/findings/${id}/reopen`, undefined, { namespace }),
     onMutate: () => ({ namespace, id }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
     },
   })
 }
@@ -204,9 +204,9 @@ export function useGeneratePatch(id: string) {
     mutationFn: () => api.post<PatchProposal>(`/security/findings/${id}/patch`, undefined, { namespace }),
     onMutate: () => ({ namespace, id }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'patches', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'patches', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
     },
   })
 }
@@ -215,12 +215,12 @@ export function useValidateFinding(id: string) {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: () => api.post<void>(`/security/findings/${id}/validate`, undefined, { namespace }),
+    mutationFn: () => api.post(`/security/findings/${id}/validate`, undefined, { namespace }),
     onMutate: () => ({ namespace, id }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'repositories', target.namespace] })
     },
   })
 }
@@ -242,9 +242,9 @@ export function useCreatePullRequest(id: string) {
     mutationFn: () => api.post<{ prURL: string; prNumber: number; status: string }>(`/security/findings/${id}/pull-request`, undefined, { namespace }),
     onMutate: () => ({ namespace, id }),
     onSuccess: (_data, _variables, target) => {
-      queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'patches', target.namespace, target.id] })
-      queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'finding', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'patches', target.namespace, target.id] })
+      void queryClient.invalidateQueries({ queryKey: ['security', 'findings', target.namespace] })
     },
   })
 }
