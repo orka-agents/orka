@@ -754,6 +754,16 @@ func (s *Store) validateFindingDuplicate(ctx context.Context, finding *store.Fin
 			return nil
 		}
 		id = storedID
+		var dependents int
+		if err := s.securityDB().QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM security_findings WHERE namespace = ? AND duplicate_of = ?`,
+			finding.Namespace, storedID,
+		).Scan(&dependents); err != nil {
+			return err
+		}
+		if dependents != 0 {
+			return store.ValidationErrorf("finding already has aliases and cannot become an alias; use MarkFindingDuplicate")
+		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
@@ -1178,12 +1188,12 @@ func (s *Store) UpdateFindingState(ctx context.Context, namespace, id, state str
 func (s *Store) updateFindingStateWrite(ctx context.Context, namespace, id, state string) error {
 	now := time.Now().UTC()
 	res, err := s.securityDB().ExecContext(ctx,
-		`WITH RECURSIVE canonical(id, duplicate_of) AS (
-			SELECT id, duplicate_of FROM security_findings WHERE namespace = ? AND id = ?
+		`WITH RECURSIVE canonical(id, duplicate_of, repository_scan) AS (
+			SELECT id, duplicate_of, repository_scan FROM security_findings WHERE namespace = ? AND id = ?
 			UNION
-			SELECT finding.id, finding.duplicate_of
+			SELECT finding.id, finding.duplicate_of, finding.repository_scan
 			  FROM security_findings finding
-			  JOIN canonical parent ON finding.id = parent.duplicate_of
+			  JOIN canonical parent ON finding.id = parent.duplicate_of AND finding.repository_scan = parent.repository_scan
 			 WHERE finding.namespace = ?
 		)
 		UPDATE security_findings

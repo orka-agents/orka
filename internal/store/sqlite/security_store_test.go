@@ -28,14 +28,14 @@ const (
 
 func TestFindingAliasCorruptionConformance(t *testing.T) {
 	t.Parallel()
-	storagetest.RunFindingAliasCorruption(t, func(t *testing.T, namespace, repositoryScan string, links map[string]string) storagev1.StateProvider {
+	storagetest.RunFindingAliasCorruption(t, func(t *testing.T, namespace string, links []storagetest.FindingAliasLink) storagev1.StateProvider {
 		t.Helper()
 		backend := setupTestStore(t)
-		for id, target := range links {
-			finding := &store.Finding{ID: id, Namespace: namespace, RepositoryScan: repositoryScan, Fingerprint: id, State: testStateOpen}
+		for _, link := range links {
+			finding := &store.Finding{ID: link.ID, Namespace: namespace, RepositoryScan: link.RepositoryScan, Fingerprint: link.ID, State: testStateOpen}
 			require.NoError(t, backend.UpsertFinding(t.Context(), finding))
 			_, err := backend.db.ExecContext(t.Context(), `UPDATE security_findings SET duplicate_of = ? WHERE namespace = ? AND id = ?`,
-				target, namespace, id)
+				link.DuplicateOf, namespace, link.ID)
 			require.NoError(t, err)
 		}
 		return backend
