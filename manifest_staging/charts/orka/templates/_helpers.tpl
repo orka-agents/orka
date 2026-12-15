@@ -1142,4 +1142,25 @@ orka-ahp-workspaces
 {{- if and (hasKey $settings "enabled") (not (kindIs "bool" $settings.enabled)) -}}
 {{- fail "singleNode.enabled must be a boolean" -}}
 {{- end -}}
-{{- end }}
+{{- $store := .Values.store.persistence.volumeName | default "" -}}
+{{- $publisher := .Values.publisher.persistence.volumeName | default "" -}}
+{{- if or $store $publisher -}}
+{{- if not (and $settings.enabled .Values.store.persistence.enabled .Values.publisher.enabled $store $publisher) -}}
+{{- fail "singleNode.enabled and both persistence.volumeName values are required for prebinding" -}}
+{{- end -}}
+{{- if or (eq $store $publisher) (ne .Values.store.persistence.accessMode "ReadWriteOnce") -}}
+{{- fail "single-node prebinding needs distinct volumes with ReadWriteOnce access" -}}
+{{- end -}}
+{{- range $claim, $volume := dict (include "orka.storeName" .) $store (include "orka.publisherName" .) $publisher -}}
+{{- if or (not (kindIs "string" $volume)) (gt (len $volume) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $volume)) -}}
+{{- fail "invalid single-node persistent volume name" -}}
+{{- end -}}
+{{- if $.Release.IsUpgrade -}}
+{{- $existing := lookup "v1" "PersistentVolumeClaim" $.Release.Namespace $claim -}}
+{{- if and $existing $existing.spec.volumeName (ne $existing.spec.volumeName $volume) -}}
+{{- fail "cannot retarget an existing persistent volume claim" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
