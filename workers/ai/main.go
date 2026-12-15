@@ -107,10 +107,12 @@ func main() {
 
 //nolint:gocyclo // Worker startup wires each optional subsystem in order.
 func run(transcriptPath string) (err error) {
+	tools.UseCodeExecWorkerMode()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
 	workerEnv := workerenv.ParseAIWorkerEnv(os.Getenv)
+	worker.SetAllowPrivateToolEndpoints(workerenv.IsTrue(os.Getenv(workerenv.AllowPrivateToolEndpoints)))
 	taskName := workerEnv.TaskName
 	taskNamespace := workerEnv.TaskNamespace
 	eventRecorder := common.NewHTTPEventRecorderFromEnv()
@@ -230,9 +232,7 @@ func run(transcriptPath string) (err error) {
 			})
 		}
 		if len(fallbacks) > 0 {
-			fp := llm.NewFallbackProvider(llmProvider, fallbacks)
-			fp.SetCooldownTracker(llm.NewCooldownTracker())
-			llmProvider = fp
+			llmProvider = llm.NewFallbackProvider(llmProvider, fallbacks, llm.NewCooldownTracker())
 		}
 	}
 
@@ -469,6 +469,13 @@ func loadCustomTools(
 				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
 			}
 			fmt.Printf("Warning: tool %q not found as built-in or CRD: %v\n", name, err)
+			continue
+		}
+		if err := worker.CheckToolReady(tool); err != nil {
+			if frozen {
+				return nil, fmt.Errorf("load connector-backed tool %q: %w", name, err)
+			}
+			fmt.Printf("Warning: tool %q is not offered: %v\n", name, err)
 			continue
 		}
 		if aitools.IsRemoteMCP(tool) {
@@ -856,7 +863,7 @@ func fetchDurableMemories(ctx context.Context, endpoint string) ([]store.Memory,
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := workerenv.ControllerHTTPClient(10 * time.Second).Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to fetch durable memory: %w", err)
 	}
@@ -1253,7 +1260,7 @@ func loadPlanContext(ctx context.Context) (string, error) {
 		req.Header.Set("Authorization", "Bearer "+saToken)
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	httpClient := workerenv.ControllerHTTPClient(30 * time.Second)
 	var resp *http.Response
 	for {
 		resp, err = httpClient.Do(req)
@@ -1444,13 +1451,8 @@ func executeAgentLoopWithEvents(
 			ToolCalls: resp.ToolCalls,
 		})
 
-		var approvalResult string
-		var done bool
-		var continueLoop bool
-		var approvalErr error
-		messages, approvalResult, done, continueLoop, approvalErr = processApprovalBatch(
+		approvalDecision, approvalErr := processApprovalBatch(
 			stepCtx,
-			messages,
 			resp.ToolCalls,
 			approvalGate,
 			allowedToolCalls,
@@ -1463,13 +1465,18 @@ func executeAgentLoopWithEvents(
 			stepSpan.End()
 			return "", approvalErr
 		}
-		if done {
+		switch approvalDecision := approvalDecision.(type) {
+		case approvalBatchProceed:
+		case approvalBatchParked:
 			stepSpan.End()
-			return approvalResult, nil
-		}
-		if continueLoop {
+			return approvalDecision.result, nil
+		case approvalBatchRejected:
+			messages = append(messages, approvalDecision.toolResults...)
 			stepSpan.End()
 			continue
+		default:
+			stepSpan.End()
+			return "", errors.New("invalid approval batch decision")
 		}
 
 		for _, tc := range resp.ToolCalls {

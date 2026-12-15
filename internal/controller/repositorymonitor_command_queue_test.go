@@ -241,19 +241,30 @@ func TestRepositoryMonitorCommandQueueUnderMaxActiveDrainsFIFOAndAcrossRestart(t
 	comments102 := append([]string(nil), h.comments["/repos/orka-agents/orka/issues/102/comments"]...)
 	comments103 := append([]string(nil), h.comments["/repos/orka-agents/orka/issues/103/comments"]...)
 	h.mu.Unlock()
-	if len(comments102) == 0 || !strings.Contains(comments102[0], "**State:** queued") || !strings.Contains(comments102[0], "position 1") {
-		t.Fatalf("issue 102 queued status comment = %v, want queued at position 1", comments102)
+	if len(comments102) == 0 || !strings.Contains(comments102[0], "## Implementation queued") || !strings.Contains(comments102[0], "position 1") || !strings.Contains(comments102[0], "| **Skipped** | **Queued** | **Next** |") {
+		t.Fatalf("issue 102 queued status comment = %v, want queued at position 1 without a plan", comments102)
 	}
-	if len(comments103) == 0 || !strings.Contains(comments103[0], "**State:** queued") || !strings.Contains(comments103[0], "position 2") {
+	if len(comments103) == 0 || !strings.Contains(comments103[0], "## Implementation queued") || !strings.Contains(comments103[0], "position 2") {
 		t.Fatalf("issue 103 queued status comment = %v, want queued at position 2", comments103)
 	}
 
+	queuedItem, err := h.store.GetMonitorItem(h.ctx, h.monitor.Namespace, h.monitor.Name, repositoryMonitorIssueKind, "102")
+	if err != nil || queuedItem == nil || queuedItem.StatusCommentID == "" {
+		t.Fatalf("issue 102 status comment not recorded: item=%+v err=%v", queuedItem, err)
+	}
 	h.reconciler = h.newReconciler()
+	h.reconciler.CommentAssetBaseURL = repositoryMonitorCommentStyleTestBase
 	h.failIssueTask("101")
 	h.reconcileN(3)
 
 	if got := len(h.tasks()); got != 2 || h.findTaskForIssue("102") == nil {
 		t.Fatalf("after 101 settled across restart: tasks=%d, want 102 drained next", got)
+	}
+	h.mu.Lock()
+	updates := append([]string(nil), h.comments["/repos/orka-agents/orka/issues/comments/"+queuedItem.StatusCommentID]...)
+	h.mu.Unlock()
+	if len(updates) != 1 || !strings.Contains(updates[0], "## Orka is implementing this issue") || !strings.Contains(updates[0], "panel-live-light.svg") || !strings.Contains(updates[0], "badge-working.svg") || strings.Contains(updates[0], "position 1") {
+		t.Fatalf("issue 102 status comment updates = %v, want one Working update without a queue position", updates)
 	}
 	h.assertQueued("cmd-impl-103")
 

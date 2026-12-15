@@ -106,7 +106,15 @@ vekil_owns_port() {
   lsof -nP -a -p "${vekil_pid}" -iTCP:"${vekil_port}" -sTCP:LISTEN >/dev/null 2>&1
 }
 
-AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS:-AzureCLICredential}" \
+if [[ -z "${AZURE_TOKEN_CREDENTIALS:-}" ]]; then
+  if [[ -n "${AZURE_FEDERATED_TOKEN_FILE:-}" ]]; then
+    AZURE_TOKEN_CREDENTIALS="WorkloadIdentityCredential"
+  else
+    AZURE_TOKEN_CREDENTIALS="AzureCLICredential"
+  fi
+fi
+
+AZURE_TOKEN_CREDENTIALS="${AZURE_TOKEN_CREDENTIALS}" \
   "${vekil_bin}" \
   -host 127.0.0.1 \
   -port "${vekil_port}" \

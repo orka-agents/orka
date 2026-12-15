@@ -49,7 +49,7 @@ endpoints also offer the first five to clients.
 | Tool | Description | Parameters |
 |------|-------------|------------|
 | `web_search` | Search the web using a configured search API or DuckDuckGo. A failed search returns a tool error, never placeholder results | `query` (required), `limit` (default 5) |
-| `code_exec` | Execute code in a sandboxed environment | `language` (python/javascript/bash), `code`, `timeout` (default 30s, clamped to 60s) |
+| `code_exec` | Execute code in a sandboxed environment (by default a separate Kubernetes Job); see [`code_exec` settings](configuration.md#code-exec) | `language` (python/javascript/bash), `code`, `timeout` (default 30s, clamped to 60s) |
 | `file_read` | Read files from the workspace | `path`, `offset`, `limit` (max 1MB) |
 | `web_fetch` | Fetch and extract URL content | `url` (required), `max_chars` (default 50000), `raw` |
 | `file_write` | Write or append files in workspace paths | `path` (required), `content` (required), `mode` (`write`/`append`), `create_dirs` |
@@ -160,6 +160,14 @@ it. For those, have the next agent read the published branch instead; see
 Polls the named children every five seconds until each is `Succeeded`, `Failed`, or
 `Cancelled`, or until `timeout` passes, then returns their results. Results are read from
 the controller, and any `diff` field is stripped so it does not flood the coordinator's context.
+
+On a coding-agent runtime, the wait returns as soon as every named child is terminal. On the
+Codex, Claude, OpenCode, and AgentKit runtimes `timeout` defaults to, and is capped at, ten
+minutes (a longer value is clamped); Orka raises each of those runtimes' own MCP tool-call
+timeout to eleven minutes whenever the agent may call `wait_for_tasks`. Other runtimes keep a
+30-second cap because their tool-call timeout is not raised. Prefer one long wait over repeated
+short polls: each poll is a full model turn that re-sends the whole conversation. If `completed`
+is `false`, call again for the same children.
 
 ```json
 {

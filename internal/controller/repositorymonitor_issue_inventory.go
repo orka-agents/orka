@@ -250,6 +250,12 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
 			return selected, createdTasks, skipped, err
 		}
+		if strings.TrimSpace(run.CommandEventID) != "" && item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked &&
+			repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason) {
+			item.WorkflowPhase = repositoryMonitorIssuePhaseDiscovered
+			item.SkipReason = ""
+			item.LastVerdict = ""
+		}
 		created, err := r.processIssueCommandRun(ctx, monitor, run, item, owner, repository)
 		if err != nil {
 			return selected, createdTasks, skipped, err

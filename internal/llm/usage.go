@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -226,7 +227,9 @@ func (p *usageProvider) Stream(ctx context.Context, req *CompletionRequest) (<-c
 			}
 			observation.ID, observation.Status = observation.CounterID+"/finish", usageStatus(ctx, errors.New("stream ended without final usage"))
 			observation.ObservedAt, observation.Complete = time.Now().UTC(), false
-			_ = finishUsage(ctx, call.record, observation)
+			if err := finishUsage(ctx, call.record, observation); err != nil {
+				log.FromContext(ctx).Error(nil, "persist deferred model stream usage finish", "counter_id", observation.CounterID, "status", observation.Status, "timedOut", errors.Is(err, context.DeadlineExceeded))
+			}
 		}()
 		for {
 			var chunk StreamChunk

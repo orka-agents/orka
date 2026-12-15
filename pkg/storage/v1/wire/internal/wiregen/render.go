@@ -210,14 +210,11 @@ func toWire(f *goFile, target, source string, c *conversion, label, onErr string
 	case convList:
 		element := f.fresh("e")
 		f.printf("for _, %s := range %s {\n", element, source)
-		switch c.elem.kind {
-		case convRecord:
+		if c.elem.kind == convRecord {
 			converted := f.fresh("w")
 			f.printf("%s, err := toWire%s(%s)\nif err != nil {\n%s\n}\n", converted, c.elem.record.name, element, onErr)
 			f.printf("%s = append(%s, %s)\n", target, target, converted)
-		case convBytes:
-			f.printf("%s = append(%s, []byte(%s))\n", target, target, element)
-		default:
+		} else {
 			f.printf("%s = append(%s, %s(%s))\n", target, target, c.elem.wireType, element)
 		}
 		f.printf("}\n")
@@ -277,12 +274,11 @@ func fromWire(f *goFile, target, source string, c *conversion, label, exact, onE
 		elemType := f.typeString(c.elem.goType)
 		f.printf("if len(%s) > 0 {\n%s = make(%s, 0, len(%s))\n}\n", source, target, goType(), source)
 		f.printf("for _, %s := range %s {\n", element, source)
-		switch c.elem.kind {
-		case convRecord:
+		if c.elem.kind == convRecord {
 			converted := f.fresh("g")
 			f.printf("%s, err := fromWire%s(%s, %s)\nif err != nil {\n%s\n}\n", converted, c.elem.record.name, element, exact, onErr)
 			f.printf("%s = append(%s, %s)\n", target, target, converted)
-		default:
+		} else {
 			f.printf("%s = append(%s, %s(%s))\n", target, target, elemType, element)
 		}
 		f.printf("}\n")
@@ -329,9 +325,9 @@ func streamName(stream streamShape) string {
 		return "streamDownload"
 	case streamList:
 		return "streamList"
-	default:
-		return "streamNone"
+	case streamNone:
 	}
+	return "streamNone"
 }
 
 func contractName(f *goFile, contract string) string {
@@ -500,24 +496,26 @@ func renderClientMethod(f *goFile, method *rpcMethod) {
 		}
 	}
 	f.printf("_ = err\n")
+	var helper, open string
 	switch method.stream {
-	case streamUpload, streamDownload, streamList:
-		helper, open := "upload", fmt.Sprintf("client.bulk.%s.%s(ctx, opts...)", stub, method.name)
-		switch method.stream {
-		case streamDownload:
-			helper, open = "download", fmt.Sprintf("client.bulk.%s.%s(ctx, wireRequest, opts...)", stub, method.name)
-		case streamList:
-			stubs := "stubs"
-			if method.itemBlobs {
-				stubs = "bulk"
-			}
-			helper, open = "list", fmt.Sprintf("client.%s.%s.%s(ctx, wireRequest, opts...)", stubs, stub, method.name)
+	case streamUpload:
+		helper, open = "upload", fmt.Sprintf("client.bulk.%s.%s(ctx, opts...)", stub, method.name)
+	case streamDownload:
+		helper, open = "download", fmt.Sprintf("client.bulk.%s.%s(ctx, wireRequest, opts...)", stub, method.name)
+	case streamList:
+		stubs := "stubs"
+		if method.itemBlobs {
+			stubs = "bulk"
 		}
+		helper, open = "list", fmt.Sprintf("client.%s.%s.%s(ctx, wireRequest, opts...)", stubs, stub, method.name)
+	case streamNone:
+	}
+	if helper != "" {
 		f.printf("wireResponse := &%s{}\n", wireMessage(f, method.desc.Output()))
 		f.printf("if err := client.%s(ctx, &method%s, wireRequest, wireResponse, "+
 			"func(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStream, error) {\nreturn %s\n}); err != nil {\nreturn %s\n}\n",
 			helper, method.name, open, zeroResults(f, method, "err"))
-	default:
+	} else {
 		callTarget := "_"
 		if len(method.results) > 0 || len(method.writeBacks) > 0 {
 			f.printf("var wireResponse *%s\n", wireMessage(f, method.desc.Output()))
@@ -580,7 +578,7 @@ func renderServer(f *goFile, svc *service) {
 				lowerFirst(svc.name), method.name, request, response)
 			f.printf("ctx := stream.Context()\n")
 			f.printf("if err := service.server.requireIntercepted(ctx); err != nil {\nreturn err\n}\n")
-		default:
+		case streamNone:
 			f.printf("func (service *%sService) %s(ctx context.Context, wireRequest *%s) (*%s, error) {\n",
 				lowerFirst(svc.name), method.name, request, response)
 			f.printf("if err := service.server.requireIntercepted(ctx); err != nil {\nreturn nil, err\n}\n")
@@ -632,7 +630,7 @@ func renderServer(f *goFile, svc *service) {
 			f.printf("return service.server.sendDownload(stream, &method%s, wireResponse)\n}\n\n", method.name)
 		case streamList:
 			f.printf("return service.server.sendList(stream, &method%s, wireResponse)\n}\n\n", method.name)
-		default:
+		case streamNone:
 			f.printf("return wireResponse, nil\n}\n\n")
 		}
 	}

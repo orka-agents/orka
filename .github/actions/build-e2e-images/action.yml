@@ -1,0 +1,25 @@
+name: Build E2E images
+description: Build a group of images and publish a compressed archive for this run
+inputs:
+  group:
+    description: Image group from scripts/e2e-build-images.sh
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Build and archive the images
+      shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+      run: |
+        set -Eeuo pipefail
+        bash scripts/e2e-build-images.sh build "$GROUP" "$RUNNER_TEMP/$GROUP.tar.zst"
+    - name: Upload image archive
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: e2e-images-${{ inputs.group }}
+        path: ${{ runner.temp }}/${{ inputs.group }}.tar.zst
+        if-no-files-found: error
+        compression-level: 0
+        retention-days: 3
+        overwrite: true

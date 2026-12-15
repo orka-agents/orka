@@ -876,8 +876,7 @@ func (s *Service) namespaceTaskCapacityAvailable(ctx context.Context, namespace,
 		if task.Name == taskName {
 			return true, nil
 		}
-		switch task.Status.Phase {
-		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
+		if task.Status.Phase.IsActiveOrUnset() {
 			active++
 		}
 	}

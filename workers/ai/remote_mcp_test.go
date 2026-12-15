@@ -121,6 +121,7 @@ func newNativeRemoteFixture(t *testing.T) *nativeRemoteFixture {
 				OutboundAccessPolicyRef: &corev1alpha1.LocalObjectReference{Name: "egress"},
 			},
 		},
+		Status: validatedToolStatus(1),
 	}
 	f.agent = &corev1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "operator", Namespace: "team", UID: "agent-uid", Generation: 1},

@@ -4,6 +4,9 @@ on:
   workflow_dispatch: {}
   pull_request:
     paths:
+      - ".github/actions/build-e2e-images/**"
+      - "scripts/e2e-build-images.sh"
+      - "scripts/e2e-fetch-images.sh"
       - ".dockerignore"
       - ".github/workflows/agent-substrate-e2e.yml"
       - "Dockerfile"
@@ -26,6 +29,9 @@ on:
     branches:
       - main
     paths:
+      - ".github/actions/build-e2e-images/**"
+      - "scripts/e2e-build-images.sh"
+      - "scripts/e2e-fetch-images.sh"
       - ".dockerignore"
       - ".github/workflows/agent-substrate-e2e.yml"
       - "Dockerfile"
@@ -52,8 +58,30 @@ concurrency:
   group: agent-substrate-e2e-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  E2E_IMAGE_SUITE: substrate
+
 jobs:
+  build-images:
+    name: Build images (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        group: [substrate-controller, substrate-tools]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-e2e-images
+        with:
+          group: ${{ matrix.group }}
+
   agent-substrate-e2e:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 170
     env:
@@ -91,35 +119,7 @@ jobs:
           kubectl version --client=true
           ko version
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Restore Buildx layer cache
-        id: buildx-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-agent-substrate-e2e-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            buildx-agent-substrate-e2e-${{ runner.os }}-
-
       - name: Run Agent Substrate MCP E2E
         env:
-          E2E_BUILDX_CACHE_SRC: ${{ runner.temp }}/buildx-cache
-          E2E_BUILDX_CACHE_DEST: ${{ github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && format('{0}/buildx-cache-new', runner.temp) || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/agent-substrate-e2e.sh
-
-      - name: Rotate Buildx layer cache
-        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
-        run: |
-          if [ -d "${{ runner.temp }}/buildx-cache-new" ]; then
-            rm -rf "${{ runner.temp }}/buildx-cache"
-            mv "${{ runner.temp }}/buildx-cache-new" "${{ runner.temp }}/buildx-cache"
-          fi
-
-      - name: Save Buildx layer cache
-        if: github.ref == 'refs/heads/main' && steps.buildx-cache.outputs.cache-hit != 'true' && success()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-agent-substrate-e2e-${{ runner.os }}-${{ github.sha }}

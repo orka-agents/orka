@@ -185,7 +185,7 @@ jobs:
       - name: Running Test e2e
         run: |
           set -Eeuo pipefail
-          go mod tidy
+          make ensure-ui-embed
           . scripts/lib/e2e-cleanup.sh
           status=0
           ran=0

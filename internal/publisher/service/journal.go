@@ -527,9 +527,9 @@ func journalOperationRank(operation Operation) int {
 		return 5
 	case OperationPublicationReclaim:
 		return 6
-	default:
-		return 0
+	case OperationBranchRebase:
 	}
+	return 0
 }
 
 func syncDirectory(path string) error {

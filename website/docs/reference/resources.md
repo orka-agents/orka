@@ -141,9 +141,58 @@ The four credential references are distinct roles: `readCredentialRef` is source
 `publicationReadCredentialRef` is target preflight and verification only,
 `publicationCredentialRef` is target-write only, and `forgeCredentialRef` is
 pull-request reconciliation only. All four are same-namespace Secret references. The
-controller freezes each selected Secret version for the attempt, and the credential broker
+controller freezes each selected Secret's identity for the attempt, as described in
+[Rotating workspace credentials](#rotating-workspace-credentials), and the credential broker
 releases it only to the Workspace/Publisher for the exact operation. None enters the coding
 agent's process tree or Task status.
+
+#### Rotating workspace credentials
+
+When an attempt is queued, the controller records each credential Secret's UID and a keyed,
+non-reversible fingerprint of its value. Before the prompt starts, and again at every
+credential release, it reads the Secret and accepts it only if the UID is unchanged and:
+
+- the value is unchanged and so is any authority recorded when the attempt was queued, so
+  re-applying a Secret with the same value and the same `orka.ai/credential-authority`
+  annotation passes whatever its `resourceVersion`; or
+- for a bearer token (any role except `commitSigningCredentialRef`), the Secret carried a
+  verified authority when the attempt was queued, the authority is unchanged, and the new value
+  is bound to it.
+
+A writer that rotates tokens within one authority, such as a GitHub App installation-token
+minter, marks the Secret in the same update that writes the token:
+
+- annotation `orka.ai/credential-authority`: `sha256:` followed by the hex SHA-256 of the
+  writer's own non-secret description of the authority, such as the issuer, App ID,
+  installation ID, repositories and permissions;
+- data key `orka-credential-binding`: the lowercase hex HMAC-SHA256, keyed by the token with
+  surrounding whitespace removed, of `<Secret UID>\n<token data key>\n<annotation value>`.
+
+A Secret holds one `orka-credential-binding`, so it can rotate under an authority for one data
+key only. The annotation is the writer's own claim: Orka cannot check it against what the token
+can actually do, so write access to the Secret is the trust boundary. The fingerprint key is
+derived from the controller's snapshot key; replacing that key fails attempts queued before the
+change unless the authority binding applies.
+
+A credential reference to the reserved `orka-credential-binding` key is rejected when the Task
+is queued, with reason `InvalidWorkspace`. Any other change fails closed. Before the prompt
+starts the Task fails with reason `CredentialBlocked`. During
+publication preflight, preparation or branch-claim refresh the delivery outcome is
+`CredentialBlocked`. If the write credential is refused for the push itself, Orka still verifies
+the remote branch, because a retried push may already have landed: a published commit is
+reported as delivered, and otherwise the outcome is the one verification establishes, usually
+`DeliveryConflict` or `PublicationOutcomeUnknown`, with the refusal code in the delivery
+message. The message names the cause:
+
+| Code | Cause |
+| --- | --- |
+| `credential_secret_missing` | The Secret or its key was deleted or emptied. |
+| `credential_secret_replaced` | The Secret was deleted and re-created. |
+| `credential_authority_changed` | The `orka.ai/credential-authority` annotation changed or was removed. |
+| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority. |
+
+A failed Secret read returns the retryable `credential_broker_unavailable`. Attempts queued
+before this check keep requiring the exact `resourceVersion`.
 
 `prTitle` and `prBody` apply only when `createPR: true`; supplying them alone does not
 request a pull request. Orka rejects secret-like titles and bodies before publication,
@@ -604,11 +653,32 @@ spec:
 | `spec.mcp.substrateActor.poolRef.name` | string | empty | Optional `SubstrateActorPool` for actor placement and reuse. The pool template must match the MCP actor template. |
 | `spec.mcp.substrateActor.poolRef.namespace` | string | Tool namespace | Namespace containing the referenced actor pool. |
 | `spec.mcp.substrateActor.boot` | boolean | `false` | Boots the actor from scratch on first resume; later reconciles reuse an already booted actor. |
-| `status.available` | boolean | false | Whether the controller can reach the resolved endpoint. |
+| `status.available` | boolean | false | Whether the controller validated the Tool and reached the resolved endpoint. The `Available` condition's reason is `InvalidConfiguration` when validation failed and `EndpointUnreachable` when only the reachability check failed. |
 | `status.endpoint` | string | empty | Resolved non-secret endpoint used by workers. For MCP actor-backed tools this is the Substrate router endpoint. |
 | `status.actor` | object | empty | Safe actor metadata, including provider, actor ID, route host, resolved template, and pool reference. |
 
 A Tool selects at most one MCP backend: `remote` or `substrateActor`.
+
+### Destination rules
+
+A plain HTTP Tool reaches only public addresses. Workers and the controller check every
+connection, including each redirect hop and each address its host name resolves to, and
+ignore proxy environment settings. Loopback, private, link-local, shared, reserved, and cloud
+metadata addresses are refused, including hosts that only resolve there after
+[`{{param}}` interpolation](#url-path-interpolation). A Tool behind a gateway
+[OutboundAccessPolicy](#outboundaccesspolicy) connects to the gateway, which applies its own
+rules, and credential-injecting policies keep their own checks.
+
+Orka offers and runs a Tool only after the controller has validated its current spec. The
+`Available` condition must report the current `metadata.generation` and must not have the
+reason `InvalidConfiguration`. A failed reachability check (reason `EndpointUnreachable`)
+does not withhold the Tool. Native `type: ai` workers leave a Tool that fails this check out
+of the model's tool list. Agent runtimes keep it listed and refuse each call.
+
+To call a Service inside the cluster, route the Tool through a gateway OutboundAccessPolicy.
+For local fixtures only, `--connectors-allow-private-endpoints` also lets plain HTTP Tools
+reach private and cluster-local addresses; cloud metadata and Kubernetes API addresses stay
+refused. See the [configuration reference](configuration.md).
 
 ### MCP servers in Substrate actors
 
@@ -949,6 +1019,7 @@ spec:
 | `targets.pullRequests.includeDrafts` | bool | No | Select draft pull requests for review when true. Defaults to false. |
 | `targets.pullRequests.maxPerRun` | int32 | No | Maximum selected PRs per run. Defaults to `20`; allowed range is `1` to `100`. |
 | `targets.pullRequests.includeLabels` | list | No | Restrict review, repair, and readiness statuses to pull requests with any of these labels. Pull requests with a `repair.includeLabels` or `repair.ciOnlyLabels` label are also included. Cannot be combined with issue implementation. |
+| `targets.pullRequests.authors` | list | No | Restrict review, repair, and readiness statuses to pull requests opened by these GitHub logins (at most 16, optional `[bot]` suffix, case-insensitive). Combined with `includeLabels`, a pull request must satisfy both. `maxPerRun` counts only matching pull requests. Cannot be combined with issue implementation. |
 | `targets.issues.enabled` | bool | No | Enables issue inventory and the issue workflow. Defaults to `false`. |
 | `targets.issues.maxPerRun` | int32 | No | Maximum selected issues per run, `1` to `100`. |
 | `targets.issues.includeLabels` / `excludeLabels` | list | No | Restrict issue inventory to issues with any of these labels, or exclude issues with them. |
@@ -1006,9 +1077,11 @@ spec:
 | `policy.protectedLabels` | list | No | PR labels that block automated review selection. |
 | `policy.pauseLabels` | list | No | PR labels that pause monitor automation for that item. |
 | `validation.image` | string | No | Container image for isolated pull request validation. The reviewer inspects the checked-out code and selects one shell command; Orka fixes the image and exact read-only PR head. The image must contain `/bin/sh` and every tool the repository may require. |
-| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. It isn't repeated until the head or `validation.image` changes, except after `review.staleReviewTTL` expires or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
+| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. Reviews may run again when the head, validation image, or effective validation resources or timeout change, after `review.staleReviewTTL` expires, or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
+| `validation.resources` | object | No | CPU and memory for the validation container, as `requests` and `limits` with `cpu` and `memory` quantities. Omitted values keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory. Bounds apply to the merged values: the CPU limit is 100m to 32, the memory limit is 256Mi to 128Gi, and each request is non-negative and no greater than its limit. Ephemeral storage, extended resources such as GPUs, and claims cannot be set; the validation container keeps Orka's fixed ephemeral-storage bounds. The cluster's ResourceQuota and LimitRange still apply. |
+| `validation.timeout` | duration | No | Deadline for one validation Task, including its checkout. Defaults to `45m`; allowed range `1m` to `90m`, so the 2-hour review Task stays alive long enough to wait for validation and report it. `run_validation` also refuses to start a validation Task when the review has less than the validation timeout plus five minutes left, and the review records validation as refused. |
 
-When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration.
+When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration. An invalid `validation.resources` or `validation.timeout` puts the monitor in `Error` with reason `ValidationSettingsInvalid`, and the API rejects it with a 400 that names the field. Orka copies the effective resources and timeout onto each review Task when it creates it, so editing them applies from the next review and never fails a review that is already running.
 
 Before upgrading a monitor that uses the former `validation.mode` and `validation.commands` fields, replace them with `validation.image`. The CRD retains the old fields so the controller can detect existing policies, but it does not execute them. A non-empty legacy command list puts the monitor in `Error` with reason `LegacyValidationCommandsUnsupported`; Orka does not silently disable validation. Apply the updated CRD before upgrading the controller, then update each affected monitor with a digest-pinned image and remove the legacy fields.
 

@@ -178,9 +178,18 @@ func CleanupSucceeded(status *corev1alpha1.ExecutionWorkspaceStatus) bool {
 		return status.Phase == corev1alpha1.ExecutionWorkspacePhaseDeleted
 	case corev1alpha1.ExecutionWorkspaceReasonReleased:
 		return status.Phase == corev1alpha1.ExecutionWorkspacePhaseReleased
-	default:
-		return false
+	case corev1alpha1.ExecutionWorkspaceReasonPending, corev1alpha1.ExecutionWorkspaceReasonClaimed,
+		corev1alpha1.ExecutionWorkspaceReasonReady, corev1alpha1.ExecutionWorkspaceReasonValidationFailed,
+		corev1alpha1.ExecutionWorkspaceReasonAttachmentLocked,
+		corev1alpha1.ExecutionWorkspaceReasonClaimFailed,
+		corev1alpha1.ExecutionWorkspaceReasonReadinessFailed,
+		corev1alpha1.ExecutionWorkspaceReasonHandoffFailed,
+		corev1alpha1.ExecutionWorkspaceReasonCommandFailed,
+		corev1alpha1.ExecutionWorkspaceReasonSecretScrubFailed,
+		corev1alpha1.ExecutionWorkspaceReasonCleanupFailed,
+		corev1alpha1.ExecutionWorkspaceReasonStatusUpdateFailed:
 	}
+	return false
 }
 
 func PreserveReadyTelemetry(status *corev1alpha1.ExecutionWorkspaceStatus, previous *corev1alpha1.ExecutionWorkspaceStatus) {
@@ -217,9 +226,14 @@ func ShouldPreserveReadyTelemetry(status *corev1alpha1.ExecutionWorkspaceStatus,
 		corev1alpha1.ExecutionWorkspaceReasonSecretScrubFailed,
 		corev1alpha1.ExecutionWorkspaceReasonCleanupFailed:
 		return true
-	default:
-		return false
+	case corev1alpha1.ExecutionWorkspaceReasonPending, corev1alpha1.ExecutionWorkspaceReasonClaimed,
+		corev1alpha1.ExecutionWorkspaceReasonReady, corev1alpha1.ExecutionWorkspaceReasonValidationFailed,
+		corev1alpha1.ExecutionWorkspaceReasonAttachmentLocked,
+		corev1alpha1.ExecutionWorkspaceReasonClaimFailed,
+		corev1alpha1.ExecutionWorkspaceReasonReadinessFailed,
+		corev1alpha1.ExecutionWorkspaceReasonStatusUpdateFailed:
 	}
+	return false
 }
 
 func SanitizeMessage(message string) string {

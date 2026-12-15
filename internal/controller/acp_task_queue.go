@@ -199,13 +199,21 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	credentialBindings, credentialVersions, err := resolvePromptCredentialBindings(ctx, reader, frozenTask)
+	credentialBindings, credentialVersions, adopted, err := persistedPromptCredentialBindings(
+		ctx, r.DurableControlStore, attemptID, frozenTask,
+	)
 	if err != nil {
-		credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
-		if !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, credentialErr
+		return ctrl.Result{}, err
+	}
+	if !adopted {
+		credentialBindings, credentialVersions, err = resolvePromptCredentialBindings(ctx, reader, frozenTask, r.WorkspaceCredentialFingerprintKey)
+		if err != nil {
+			credentialErr := fmt.Errorf("freeze ACP credential bindings: %w", err)
+			if !apierrors.IsNotFound(err) && !errors.Is(err, errReservedACPWorkspaceCredentialKey) {
+				return ctrl.Result{}, credentialErr
+			}
+			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
 		}
-		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), credentialErr.Error())
 	}
 	attempt, err = r.DurableControlStore.CreatePromptAttempt(ctx, &store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: requestDigest,
@@ -882,6 +890,12 @@ func (r *TaskReconciler) settleUnprojectedACPAttempt(
 	case store.PromptExecutionCancelled:
 		return attempt, nil
 	case store.PromptExecutionQueued:
+	case store.PromptExecutionReserved, store.PromptExecutionSessionStarting,
+		store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionSucceeded, store.PromptExecutionFailed,
+		store.PromptExecutionOutcomeUnknown:
+		fallthrough
 	default:
 		return nil, fmt.Errorf("prompt attempt %q is %s while Task execution status is empty", attempt.ID, attempt.ExecutionState)
 	}
@@ -1912,9 +1926,13 @@ func taskExecutionStateTerminal(state corev1alpha1.TaskExecutionState) bool {
 	case corev1alpha1.TaskExecutionStateSucceeded, corev1alpha1.TaskExecutionStateFailed,
 		corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+		corev1alpha1.TaskExecutionStateSessionStarting, corev1alpha1.TaskExecutionStatePlanned,
+		corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling:
 	}
+	return false
 }
 
 func taskManagedByACP(task *corev1alpha1.Task) bool {

@@ -69,8 +69,8 @@ func TestBrokeredWaitPollsSameChildWithinMCPDeadline(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if got := schema.Properties["timeout"].Default; got != "30s" {
-		t.Fatalf("advertised wait default = %q, want 30s", got)
+	if got := schema.Properties["timeout"].Default; got != "10m0s" {
+		t.Fatalf("advertised wait default = %q, want 10m0s", got)
 	}
 	tool.maxWait = 10 * time.Millisecond
 	ctx := WithToolContext(t.Context(), &ToolContext{

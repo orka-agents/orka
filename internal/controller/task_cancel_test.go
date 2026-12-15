@@ -91,7 +91,7 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	base := sqlite.NewStore(db, "test")
+	base := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	controls := &cancelGuardStore{DurableControlStore: base}
 	epochs := NewControllerEpochManager(base, "controller")
 	done := make(chan error, 1)
@@ -120,7 +120,8 @@ func TestCancelRequestedAgentTask(t *testing.T) {
 	queued := task("queued", func(t *corev1alpha1.Task) { t.Status.Phase = corev1alpha1.TaskPhasePending })
 	finished := task("finished", func(t *corev1alpha1.Task) { t.Status.Phase = corev1alpha1.TaskPhaseSucceeded })
 	objects := []client.Object{running, queued, finished}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(objects...).WithStatusSubresource(objects...).Build()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(base.objects).
+		WithObjects(objects...).WithStatusSubresource(objects...).Build()
 
 	reconciler := &TaskReconciler{Client: c, DurableControlStore: controls, ControllerEpochManager: epochs}
 	for name, want := range map[string]corev1alpha1.TaskPhase{
@@ -359,13 +360,13 @@ func cancelTaskWithPendingClassWorkspace(t *testing.T) (*TaskReconciler, *corev1
 	task := acpClassTestTask(func(task *corev1alpha1.Task) {
 		task.Finalizers = []string{labels.TaskFinalizer}
 	})
-	r := acpClassTestReconciler(t, append(fixture.objects(), task)...)
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "control.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	r := acpClassTestReconcilerOnCluster(t, controls.objects, append(fixture.objects(), task)...)
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -459,7 +460,7 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -475,7 +476,8 @@ func TestCancelTaskAfterExecutionKeepsTheCancelRequest(t *testing.T) {
 			State: corev1alpha1.TaskExecutionStateRunning, Attempt: 1, PromptID: "prompt-1",
 		}},
 	}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).WithStatusSubresource(task).Build()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(controls.objects).
+		WithObjects(task).WithStatusSubresource(task).Build()
 	d := &ACPDispatcher{Client: c, APIReader: c, Store: controls, Epochs: epochs}
 	delivery := corev1alpha1.TaskDeliveryStatus{
 		State: corev1alpha1.TaskDeliveryStateCancelledBeforePublish, Outcome: corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish,
@@ -501,7 +503,7 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controls := sqlite.NewStore(db, "test")
+	controls := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controls, "controller")
 	done := make(chan error, 1)
 	go func() { done <- epochs.Start(ctx) }()
@@ -525,13 +527,14 @@ func TestCancelRequestedAgentTaskSettlesAnUnprojectedAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjectTracker(controls.objects).
+		WithObjects(task).WithStatusSubresource(task).Build()
 	if _, err := controls.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
 		ID: attemptID, Key: key, RequestDigest: testControlDigestForDispatcher("unprojected-request"),
 		ExecutionState: store.PromptExecutionQueued, DeliveryState: store.PromptDeliveryNotRequested, CreatedAt: time.Now().UTC(),
 	}), fence); err != nil {
 		t.Fatal(err)
 	}
-	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(task).WithStatusSubresource(task).Build()
 	guarded := &cancelGuardStore{DurableControlStore: controls}
 	r := &TaskReconciler{Client: c, DurableControlStore: guarded, ControllerEpochManager: epochs}
 	if err := r.cancelRequestedAgentTask(ctx, task.DeepCopy()); err != nil {

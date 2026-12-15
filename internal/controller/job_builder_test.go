@@ -2120,7 +2120,9 @@ func TestAddSecretVolumes_ProviderOpenAI(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, nil, provider, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == testOpenAIAPIKey && env.ValueFrom != nil &&
@@ -2148,7 +2150,9 @@ func TestAddSecretVolumes_ProviderAnthropic(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, nil, provider, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == "ANTHROPIC_API_KEY" && env.ValueFrom != nil &&
@@ -2171,7 +2175,9 @@ func TestAddSecretVolumes_TaskSecret(t *testing.T) {
 		},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, nil, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, nil, nil, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	found := false
 	for _, v := range job.Spec.Template.Spec.Volumes {
 		if v.Name == testTaskConfigVolume && v.Secret != nil && v.Secret.SecretName == "task-secret" {
@@ -2197,7 +2203,9 @@ func TestAddSecretVolumes_AgentSecret(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, agent, nil, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	foundVol := false
 	for _, v := range job.Spec.Template.Spec.Volumes {
 		if v.Name == "agent-secrets" && v.Secret != nil && v.Secret.SecretName == testAgentSecretName {
@@ -2231,7 +2239,9 @@ func TestAddSecretVolumes_AIAgentEnvFromReservesTelemetryEnv(t *testing.T) {
 		},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, agent, nil, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 
 	for _, name := range []string{
 		workerenv.EnableTelemetry,
@@ -2282,7 +2292,9 @@ func TestAddSecretVolumes_FallbackProvider(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, agent, nil, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, agent, nil, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == "ORKA_AI_FALLBACK_0_API_KEY" && env.ValueFrom != nil {
@@ -2365,7 +2377,9 @@ func TestAddSecretVolumes_ProviderAzureOpenAI(t *testing.T) {
 		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAI},
 	}
 	job, _ := jb.Build(context.Background(), task, nil, nil)
-	jb.addSecretVolumes(context.Background(), job, task, nil, provider, false)
+	if err := jb.addSecretVolumes(context.Background(), job, task, nil, provider, false); err != nil {
+		t.Fatalf("addSecretVolumes() error = %v", err)
+	}
 	found := false
 	for _, env := range job.Spec.Template.Spec.Containers[0].Env {
 		if env.Name == testOpenAIAPIKey {
@@ -4148,4 +4162,61 @@ func TestJobBuilder_buildEnvVars_MemoryConsolidationTask(t *testing.T) {
 	require.Empty(t, mode, "an ordinary Task's env cannot turn on a consolidation run")
 	tools, _ := envValue(envVars, workerenv.AITools)
 	require.Contains(t, tools, "web_search")
+}
+
+func TestRepositoryMonitorValidationJobUsesTaskResources(t *testing.T) {
+	t.Parallel()
+	task := repositoryMonitorValidationRuntimeTask()
+	task.Spec.Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("100m"),
+			corev1.ResourceMemory: resource.MustParse("512Mi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("4"),
+			corev1.ResourceMemory: resource.MustParse("8Gi"),
+		},
+	}
+	task.Spec.Timeout = &metav1.Duration{Duration: 60 * time.Minute}
+
+	job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+	require.NoError(t, err)
+
+	var worker *corev1.Container
+	for i := range job.Spec.Template.Spec.Containers {
+		if job.Spec.Template.Spec.Containers[i].Name == workerContainerName {
+			worker = &job.Spec.Template.Spec.Containers[i]
+		}
+	}
+	require.NotNil(t, worker)
+	cpuLimit, memoryLimit := worker.Resources.Limits[corev1.ResourceCPU], worker.Resources.Limits[corev1.ResourceMemory]
+	cpuRequest, memoryRequest := worker.Resources.Requests[corev1.ResourceCPU], worker.Resources.Requests[corev1.ResourceMemory]
+	require.Equal(t, "4", cpuLimit.String())
+	require.Equal(t, "8Gi", memoryLimit.String())
+	require.Equal(t, "100m", cpuRequest.String())
+	require.Equal(t, "512Mi", memoryRequest.String())
+	storageRequest, storageLimit := worker.Resources.Requests[corev1.ResourceEphemeralStorage], worker.Resources.Limits[corev1.ResourceEphemeralStorage]
+	require.Equal(t, repositoryValidationStorageRequest.String(), storageRequest.String())
+	require.Equal(t, repositoryValidationStorageLimit.String(), storageLimit.String())
+	require.NotNil(t, job.Spec.ActiveDeadlineSeconds)
+	require.Equal(t, int64(3600), *job.Spec.ActiveDeadlineSeconds)
+
+	require.NotContains(t, task.Spec.Resources.Requests, corev1.ResourceEphemeralStorage, "building the Job must not write the storage bounds into the Task spec")
+	require.NotContains(t, task.Spec.Resources.Limits, corev1.ResourceEphemeralStorage, "building the Job must not write the storage bounds into the Task spec")
+}
+
+func TestRepositoryMonitorValidationJobWithoutTaskResourcesUsesDefaults(t *testing.T) {
+	t.Parallel()
+	task := repositoryMonitorValidationRuntimeTask()
+
+	job, err := setupJobBuilder().Build(context.Background(), task, nil, nil)
+	require.NoError(t, err)
+
+	worker := job.Spec.Template.Spec.Containers[0]
+	cpuLimit, memoryLimit := worker.Resources.Limits[corev1.ResourceCPU], worker.Resources.Limits[corev1.ResourceMemory]
+	cpuRequest, memoryRequest := worker.Resources.Requests[corev1.ResourceCPU], worker.Resources.Requests[corev1.ResourceMemory]
+	require.Equal(t, "1", cpuLimit.String())
+	require.Equal(t, "2Gi", memoryLimit.String())
+	require.Equal(t, "100m", cpuRequest.String())
+	require.Equal(t, "512Mi", memoryRequest.String())
 }

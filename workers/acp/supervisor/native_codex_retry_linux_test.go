@@ -182,7 +182,7 @@ func testPinnedCodexInferenceFailures(t *testing.T, data []byte, threadID string
 				}
 			}
 			if tc.terminal429 {
-				if terminal.Failed == nil || terminal.Failed.Code != providerUpstreamErrorCode ||
+				if terminal.Failed == nil || terminal.Failed.Code != providerRateLimitedCode ||
 					terminal.Failed.StopReason != harnessv2.ACPStopReasonRefusal || terminal.Failed.Retryable {
 					t.Fatalf("exhausted or excessive 429 should fail the prompt, not invite prompt replay: terminal=%s", terminal.Type)
 				}
@@ -240,7 +240,11 @@ func testPinnedCodexStalledRetryError(t *testing.T, data []byte, threadID string
 	select {
 	case resp := <-done:
 		f := s.terminal(t, resp).Failed
-		if len(captured()) != wantPosts || f == nil || f.Code != providerUpstreamErrorCode || f.StopReason != harnessv2.ACPStopReasonRefusal ||
+		wantCode := providerUpstreamErrorCode
+		if finalStatus == http.StatusTooManyRequests {
+			wantCode = providerRateLimitedCode
+		}
+		if len(captured()) != wantPosts || f == nil || f.Code != wantCode || f.StopReason != harnessv2.ACPStopReasonRefusal ||
 			f.Retryable || !strings.Contains(f.Message, fmt.Sprintf("HTTP %d", finalStatus)) || !strings.Contains(f.Message, detail) ||
 			bytes.Contains(resp.Body.Bytes(), []byte(credential)) {
 			t.Errorf("stalled terminal HTTP %d lost its bounded, sanitized failure: POSTs=%d, want %d", finalStatus, len(captured()), wantPosts)
@@ -295,7 +299,7 @@ func testPinnedCodexCancelAfterRejection(t *testing.T, data []byte, threadID str
 	}
 	if event.Cancelled == nil {
 		f := event.Failed
-		if f == nil || f.Code != providerUpstreamErrorCode || f.StopReason != harnessv2.ACPStopReasonRefusal ||
+		if f == nil || f.Code != providerRateLimitedCode || f.StopReason != harnessv2.ACPStopReasonRefusal ||
 			f.Retryable || !strings.Contains(f.Message, "HTTP 429") || !strings.Contains(f.Message, "cancel fixture quota window") {
 			t.Errorf("terminal=%s; want cancellation or the observed provider 429/refusal", event.Type)
 		}

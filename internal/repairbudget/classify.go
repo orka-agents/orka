@@ -4,9 +4,17 @@ import corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 
 const PreStartFailureReason = "repair_task_pre_start_failure"
 
+const (
+	ReasonSessionBaselineMoved         = "SessionBaselineMoved"
+	ReasonSessionConfigurationMismatch = "SessionConfigurationMismatch"
+)
+
 const codexNativeToolRefusal = "codex ACP runtime cannot exactly enforce provider-native tool restrictions"
 
 func ClassifyPreStartFailure(status corev1alpha1.TaskStatus) (reason, diagnostic string) {
+	if diagnostic := sessionConflictDiagnostic(status); diagnostic != "" {
+		return PreStartFailureReason, diagnostic
+	}
 	if status.Phase != corev1alpha1.TaskPhaseFailed || hasTaskExecutionEvidence(status) ||
 		!unadmittedExecution(status.Execution) || !unrequestedDelivery(status.Delivery) {
 		return "", ""
@@ -15,6 +23,25 @@ func ClassifyPreStartFailure(status corev1alpha1.TaskStatus) (reason, diagnostic
 		return PreStartFailureReason, codexNativeToolRefusal
 	}
 	return PreStartFailureReason, "repair Task failed ACP planning before admission"
+}
+
+func sessionConflictDiagnostic(status corev1alpha1.TaskStatus) string {
+	execution := status.Execution
+	if status.Phase != corev1alpha1.TaskPhaseFailed || execution == nil ||
+		execution.State != corev1alpha1.TaskExecutionStateFailed || execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed ||
+		status.StartTime != nil || status.Attempts > 1 || execution.Attempt > 1 || status.Iteration != 0 ||
+		status.JobName != "" || status.JobUID != "" || status.ExecutionOutcome != nil || status.ResultRef != nil ||
+		status.ExecutionWorkspace != nil || len(status.ConnectionBindings) > 0 || len(status.ChildTasks) > 0 || status.Wait != nil ||
+		!unrequestedDelivery(status.Delivery) {
+		return ""
+	}
+	switch string(execution.Reason) {
+	case ReasonSessionBaselineMoved:
+		return "repair Task found the pull request branch moved before the runtime started"
+	case ReasonSessionConfigurationMismatch:
+		return "repair Task Session no longer matches the repairer Agent configuration"
+	}
+	return ""
 }
 
 func hasTaskExecutionEvidence(status corev1alpha1.TaskStatus) bool {
@@ -28,9 +55,7 @@ func unadmittedExecution(execution *corev1alpha1.TaskExecutionStatus) bool {
 	if execution == nil {
 		return false
 	}
-	switch execution.Reason {
-	case "InvalidRuntimeProfile", "InvalidWorkspace":
-	default:
+	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" {
 		return false
 	}
 	return *execution == (corev1alpha1.TaskExecutionStatus{
