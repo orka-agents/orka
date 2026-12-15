@@ -52,6 +52,11 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	}
 	switch attempt.ExecutionState {
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling, store.PromptExecutionSucceeded:
+		fallthrough
 	default:
 		return fmt.Errorf("%w: live or successful execution cannot abandon workspace validation", store.ErrConflict)
 	}
@@ -274,9 +279,14 @@ func abandonedValidationDelivery(attempt *store.PromptAttempt, task *corev1alpha
 		return task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested
 	case store.PromptDeliveryConflict:
 		return attempt.ExecutionState == store.PromptExecutionOutcomeUnknown && recoveredValidationConflict(task.Status.Delivery)
-	default:
-		return false
+	case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+		store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked,
+		store.PromptDeliveryPublicationOutcomeUnknown:
 	}
+	return false
 }
 
 func recoveredValidationConflict(delivery *corev1alpha1.TaskDeliveryStatus) bool {

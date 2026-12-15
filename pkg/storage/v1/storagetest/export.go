@@ -749,7 +749,7 @@ func exampleExportValue(kind storagev1.ExportFieldKind, n int) any {
 		return n%2 == 1
 	case storagev1.ExportTime:
 		return exportExampleTime.Add(time.Duration(n) * time.Nanosecond)
-	default:
-		return []byte("bytes-" + strconv.Itoa(n))
+	case storagev1.ExportBytes:
 	}
+	return []byte("bytes-" + strconv.Itoa(n))
 }

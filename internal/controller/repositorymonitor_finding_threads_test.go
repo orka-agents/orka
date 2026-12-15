@@ -391,7 +391,7 @@ func TestRepositoryMonitorPublishReviewDeduplicatesInlineThreadsAndRecordsAudit(
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1":
 			_, _ = w.Write([]byte(`{"number":1,"state":"open","draft":false,"base":{"ref":"main","sha":"base"},"head":{"ref":"feature","sha":"head2","repo":{"full_name":"orka-agents/orka"}},"labels":[]}`))
-		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
+		case req.Method == http.MethodGet && (req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews" || req.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews/999/comments"):
 			_, _ = w.Write([]byte(`[]`))
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls/1/files":
 			_, _ = w.Write([]byte(`[{"filename":"main.go","patch":"@@ -1,3 +1,20 @@\n+line1\n+line2\n+line3\n+line4\n+line5\n+line6\n+line7\n+line8\n+line9\n+line10\n+line11\n+line12\n+line13\n+line14\n+line15\n+line16\n+line17\n+line18\n+line19\n+line20"}]`))

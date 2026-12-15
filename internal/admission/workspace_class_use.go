@@ -166,9 +166,9 @@ func (v *WorkspaceClassUseValidator) decodeSelection(
 			className = value.Spec.MCP.Workspace.ClassRef.Name
 		}
 		return strings.TrimSpace(className), requestNamespace(req.Namespace, value.Namespace), nil
-	default:
-		return "", "", fmt.Errorf("unsupported workspace class admission resource")
+	case workspaceCheckpointSource:
 	}
+	return "", "", fmt.Errorf("unsupported workspace class admission resource")
 }
 
 func requestNamespace(requestNamespace, objectNamespace string) string {

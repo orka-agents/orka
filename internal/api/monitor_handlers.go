@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +66,6 @@ const (
 	repositoryMonitorTargetKindPullRequest = "pull_request"
 	repositoryMonitorTargetKindIssue       = "issue"
 	repositoryMonitorRunPhaseQueued        = "queued"
-	repositoryMonitorRunTriggerSettle      = "settle"
 	repositoryMonitorRunPhaseRunning       = "running"
 	repositoryMonitorRunPhaseFailed        = "failed"
 	repositoryMonitorIntentAutomerge       = "automerge"
@@ -295,9 +293,9 @@ func (h *Handlers) validateRepositoryMonitorImplementerAgent(c fiber.Ctx, namesp
 		return nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q cannot use copilot because its runtime credential can mutate GitHub; use codex or claude", ref.Name))
-	default:
-		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
 }
 
 func (h *Handlers) validateRepositoryMonitorReadOnlyAgents(c fiber.Ctx, namespace string, spec corev1alpha1.RepositoryMonitorSpec) error {
@@ -377,6 +375,8 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		if role != monitorRoleReviewer {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 		}
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 	}
@@ -977,10 +977,6 @@ func (h *Handlers) annotateRepositoryMonitorRunRequest(c fiber.Ctx, monitor *cor
 	return nil
 }
 
-func repositoryMonitorRunIsDormantWakeup(run *store.MonitorRun, now time.Time) bool {
-	return run.Trigger == repositoryMonitorRunTriggerSettle && run.StartedAt.After(now)
-}
-
 func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, monitorName string) error {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
 		cursor := ""
@@ -996,8 +992,14 @@ func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, mo
 			if err != nil {
 				return storageFailure(err, fmt.Sprintf("failed to list active monitor runs: %v", err))
 			}
-			if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
-				return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+			for _, run := range runs {
+				dormant, err := store.MonitorRunIsDormantWakeup(c.Context(), h.repositoryMonitorStore, run, time.Now())
+				if err != nil {
+					return storageFailure(err, fmt.Sprintf("failed to check monitor run wakeup: %v", err))
+				}
+				if !dormant {
+					return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+				}
 			}
 			if next == "" {
 				break

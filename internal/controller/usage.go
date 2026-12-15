@@ -78,9 +78,10 @@ func usageTaskSnapshotHasStableTimestamp(task *corev1alpha1.Task) bool {
 		return task.Status.StartTime != nil
 	case corev1alpha1.TaskPhaseFinalizing:
 		return task.Status.ExecutionOutcome != nil && !task.Status.ExecutionOutcome.RecordedAt.IsZero()
-	default:
-		return false
+	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseScheduled,
+		corev1alpha1.TaskPhaseCancelled:
 	}
+	return false
 }
 
 func usageTaskSnapshot(task *corev1alpha1.Task) store.UsageTask {

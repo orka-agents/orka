@@ -138,3 +138,35 @@ func TestCompleteViaStreamRejectsMissingTerminalOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestCompleteViaStreamKeepsTextItemBoundaries(t *testing.T) {
+	t.Parallel()
+	call := llm.ToolCall{ID: "call-1", Name: "lookup", Arguments: json.RawMessage(`{}`)}
+	chunks := []llm.StreamChunk{
+		{Content: "α"},
+		{Content: "β", OutputItemDone: true, OutputItemStatus: completionStatusCompleted},
+		{Content: "γ", ToolCall: &call},
+		{Content: "δ"},
+		{Content: "ε", Done: true, StopReason: oaiStopReasonToolUse},
+	}
+	for _, ordered := range []bool{false, true} {
+		resp, err := completeViaStream(t.Context(), streamChunksProvider{chunks: chunks}, &llm.CompletionRequest{ResponsesInput: ordered})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Content != "αβγδε" || len(resp.ToolCalls) != 1 || resp.ToolCalls[0].ID != call.ID {
+			t.Fatalf("unexpected completion: %#v", resp)
+		}
+		items := resp.OutputItems
+		if !ordered {
+			if items != nil {
+				t.Fatalf("unexpected output items: %#v", items)
+			}
+			continue
+		}
+		if len(items) != 4 || items[0].Content != "αβ" || items[0].Status != completionStatusCompleted ||
+			items[1].Content != "γ" || items[2].ToolCall == nil || items[2].ToolCall.ID != call.ID || items[3].Content != "δε" {
+			t.Fatalf("incorrect output item boundaries: %#v", items)
+		}
+	}
+}

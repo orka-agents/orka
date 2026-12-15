@@ -55,9 +55,7 @@ func unadmittedExecution(execution *corev1alpha1.TaskExecutionStatus) bool {
 	if execution == nil {
 		return false
 	}
-	switch execution.Reason {
-	case "InvalidRuntimeProfile", "InvalidWorkspace":
-	default:
+	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" {
 		return false
 	}
 	return *execution == (corev1alpha1.TaskExecutionStatus{
