@@ -14,6 +14,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/security"
 )
@@ -37,6 +38,7 @@ const (
 	repositoryMonitorReviewContextStatusCopied     = "copied"
 	repositoryMonitorReviewContextPatchUnavailable = "unavailable"
 	repositoryMonitorReviewContextPatchCapped      = "capped"
+	repositoryMonitorReviewContextPatchIncremental = "incremental"
 	repositoryMonitorReviewContextBeginMarker      = "--- BEGIN orka.prReview.context.v1 ---"
 	repositoryMonitorReviewContextEndMarker        = "--- END orka.prReview.context.v1 ---"
 	repositoryMonitorReviewDeltaBeginMarker        = "--- BEGIN orka.prReview.followUpDelta ---"
@@ -243,6 +245,9 @@ func repositoryMonitorReviewContextMarkUnreviewableOmissions(reviewContext repos
 				reviewContext.Truncated.Files = true
 				return reviewContext
 			}
+			continue
+		}
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
 			continue
 		}
 		if (file.Status == repositoryMonitorReviewContextStatusAdded || file.Status == repositoryMonitorReviewContextStatusCopied) && file.Deletions == 0 {
@@ -651,4 +656,112 @@ func repositoryMonitorReviewContextGap(prompt string) string {
 		return "the changes since the last review were not completely represented"
 	}
 	return ""
+}
+
+const (
+	repositoryMonitorIncrementalContextFull      = "full"
+	repositoryMonitorIncrementalContextDeltaOnly = "deltaOnly"
+	repositoryMonitorDeltaOnlyMaxSharePercent    = 30
+)
+
+func repositoryMonitorReviewContextChangedLines(files []repositoryMonitorReviewContextFile) int {
+	total := 0
+	for _, file := range files {
+		total += file.Additions + file.Deletions
+	}
+	return total
+}
+
+func repositoryMonitorReviewDeltaOnlyApplies(monitor *corev1alpha1.RepositoryMonitor, plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
+	if monitor == nil || strings.TrimSpace(monitor.Spec.Review.IncrementalContext) != repositoryMonitorIncrementalContextDeltaOnly {
+		return false
+	}
+	if plan.Mode != repositoryMonitorReviewModeIncremental || plan.Base == nil {
+		return false
+	}
+	if reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes {
+		return false
+	}
+	if delta.ContextUnavailable != "" || delta.Truncated.Files || delta.Truncated.Bytes || len(delta.Files) == 0 {
+		return false
+	}
+	if !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta) {
+		return false
+	}
+	total := repositoryMonitorReviewContextChangedLines(reviewContext.Files)
+	if total == 0 {
+		return false
+	}
+	return repositoryMonitorReviewContextChangedLines(delta.Files)*100 <= total*repositoryMonitorDeltaOnlyMaxSharePercent
+}
+
+func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
+	inDelta := make(map[string]struct{}, len(delta.Files)*2)
+	for _, file := range delta.Files {
+		inDelta[file.Path] = struct{}{}
+		if file.PreviousPath != "" {
+			inDelta[file.PreviousPath] = struct{}{}
+		}
+	}
+	files := slices.Clone(reviewContext.Files)
+	for i, file := range files {
+		if file.Patch == "" {
+			continue
+		}
+		_, changed := inDelta[file.Path]
+		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
+			changed = true
+		}
+		if changed {
+			continue
+		}
+		files[i].Patch = ""
+		files[i].PatchOmitted = repositoryMonitorReviewContextPatchIncremental
+	}
+	reviewContext.Files = files
+	return reviewContext
+}
+
+type repositoryMonitorReviewedFileKey struct {
+	Path      string
+	Status    string
+	Additions int
+	Deletions int
+}
+
+func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewContextFile {
+	files := make([]repositoryMonitorReviewContextFile, 0, len(reviewContext.Files))
+	for _, file := range reviewContext.Files {
+		files = append(files, repositoryMonitorReviewContextFile{Path: file.Path, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions})
+	}
+	return files
+}
+
+func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
+	if len(plan.BaseFiles) == 0 {
+		return false
+	}
+	inDelta := make(map[string]struct{}, len(delta.Files)*2)
+	for _, file := range delta.Files {
+		inDelta[file.Path] = struct{}{}
+		if file.PreviousPath != "" {
+			inDelta[file.PreviousPath] = struct{}{}
+		}
+	}
+	reviewed := make(map[repositoryMonitorReviewedFileKey]struct{}, len(plan.BaseFiles))
+	for _, file := range plan.BaseFiles {
+		reviewed[repositoryMonitorReviewedFileKey{file.Path, file.Status, file.Additions, file.Deletions}] = struct{}{}
+	}
+	for _, file := range reviewContext.Files {
+		if _, changed := inDelta[file.Path]; changed {
+			continue
+		}
+		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
+			continue
+		}
+		if _, ok := reviewed[repositoryMonitorReviewedFileKey{file.Path, file.Status, file.Additions, file.Deletions}]; !ok {
+			return false
+		}
+	}
+	return true
 }

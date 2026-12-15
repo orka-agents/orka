@@ -952,11 +952,15 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 		since.BaseSHA = plan.Base.HeadSHA
 		delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
 		incrementalChangedLinesAvailable = delta.ContextUnavailable == "" && !delta.Truncated.Files
-		followUp = renderRepositoryMonitorFollowUpInstructions(plan, renderRepositoryMonitorReviewDelta(delta))
+		deltaOnly := repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, reviewContext, delta)
+		followUp = renderRepositoryMonitorFollowUpInstructions(plan, renderRepositoryMonitorReviewDelta(delta), deltaOnly)
+		if deltaOnly {
+			reviewContext = repositoryMonitorReviewContextDeltaOnly(reviewContext, delta)
+		}
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, max(0, repositoryMonitorReviewContextMaxBytes-len(followUp)))
 	} else {
 		if (plan.Mode == repositoryMonitorReviewModeSameHead || plan.Mode == repositoryMonitorReviewModeFull) && plan.Base != nil {
-			followUp = renderRepositoryMonitorFollowUpInstructions(plan, "")
+			followUp = renderRepositoryMonitorFollowUpInstructions(plan, "", false)
 		}
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes-repositoryMonitorReviewPrefixReserveBytes)
 	}

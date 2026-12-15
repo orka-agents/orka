@@ -490,6 +490,19 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	Exhaustive bool `json:"exhaustive,omitempty"`
 
+	// IncrementalContext controls how much of the pull request a follow-up
+	// review carries. full embeds the patches of the whole pull request next
+	// to the changes since the last review. deltaOnly embeds only the patches
+	// of files changed since the last review and lists every other changed
+	// file by path, status and line counts with patchOmitted set to
+	// incremental; the reviewer reads those files from its checkout. The
+	// review still embeds the whole pull request when the changes since the
+	// last review are large, either context is truncated or unavailable, or
+	// the review is not a follow-up. Defaults to full.
+	// +kubebuilder:validation:Enum=full;deltaOnly
+	// +optional
+	IncrementalContext string `json:"incrementalContext,omitempty"`
+
 	// MaxRounds bounds how many pull request heads in a row may be reviewed
 	// without a passed review. When the review of the MaxRounds-th such head
 	// would be needs_changes, Orka records needs_human instead and asks the

@@ -130,7 +130,7 @@ func TestRepositoryMonitorRewrittenHeadKeepsOpenSensitiveFindings(t *testing.T) 
 	if plan.Base == nil || plan.Base.ID != "sens-1" {
 		t.Fatalf("full plan base = %+v, want the security-sensitive review", plan.Base)
 	}
-	if got := renderRepositoryMonitorFollowUpInstructions(plan, ""); !strings.Contains(got, sensitiveID) || !strings.Contains(got, otherID) || !strings.Contains(got, "previousFindings") {
+	if got := renderRepositoryMonitorFollowUpInstructions(plan, "", false); !strings.Contains(got, sensitiveID) || !strings.Contains(got, otherID) || !strings.Contains(got, "previousFindings") {
 		t.Fatalf("full review prompt = %q, want the carried open findings and a previousFindings request", got)
 	}
 
@@ -324,7 +324,7 @@ func TestRepositoryMonitorFollowUpAfterSensitiveReviewWithoutFindings(t *testing
 	if plan.Mode != repositoryMonitorReviewModeIncremental || len(plan.Ledger) != 1 || plan.Ledger[0].ID != placeholderID {
 		t.Fatalf("plan after a descending push = %+v, want incremental with the unresolved-review placeholder", plan)
 	}
-	if prompt := renderRepositoryMonitorFollowUpInstructions(plan, "{}"); !strings.Contains(prompt, placeholderID) {
+	if prompt := renderRepositoryMonitorFollowUpInstructions(plan, "{}", false); !strings.Contains(prompt, placeholderID) {
 		t.Fatalf("follow-up prompt does not list the placeholder:\n%s", prompt)
 	}
 	samePlan, err := planner.planRepositoryMonitorReview(f.ctx, f.monitor, "orka-agents", "orka", "token", repositoryMonitorPullRequest{Number: 5, HeadSHA: "old"}, nil)
