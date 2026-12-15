@@ -36,13 +36,14 @@ func TestRunValidationNetworkSandboxOutputTailSurvivesSignalsFromTheCommand(t *t
 }
 
 func TestRenderValidationOutputTailDropsOverlongLine(t *testing.T) {
+	input := []byte(strings.Repeat("x", 100))
 	for _, wrapped := range []bool{false, true} {
 		for _, limit := range []int{1, 16, 64} {
 			want := ""
 			if limit >= len(validationOutputTailTruncated) {
 				want = validationOutputTailTruncated
 			}
-			if got := renderValidationOutputTail([]byte(strings.Repeat("x", 100)), wrapped, limit); got != want || len(got) > limit {
+			if got := renderValidationOutputTail(input, wrapped, limit); got != want || len(got) > limit {
 				t.Fatalf("renderValidationOutputTail(wrapped=%v, limit=%d) = %q, want %q", wrapped, limit, got, want)
 			}
 		}
@@ -68,7 +69,9 @@ func TestRunValidationNetworkSandboxOutputTailDropsCredentialCutByTheBuffer(t *t
 
 func TestRenderValidationOutputTailOmitsWrappedPrivateKeyBlock(t *testing.T) {
 	buffer := newValidationOutputTailBuffer(256)
-	output := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("synthetic-key-body\n", 20) + "-----END PRIVATE KEY-----\nok\n"
+	output := "-----BEGIN PRIVATE KEY-----\n" +
+		strings.Repeat("synthetic-key-body\n", 20) +
+		"-----END PRIVATE KEY-----\nok\n"
 	if _, err := buffer.Write([]byte(output)); err != nil {
 		t.Fatal(err)
 	}
