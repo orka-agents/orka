@@ -108,13 +108,13 @@ func main() {
 
 func registerUpstreamRetryFlags(flags *flag.FlagSet) func(*proxyConfig) error {
 	enabled := flags.Bool("upstream-retry", mustBool("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY"),
-		"Retry an upstream 429 or an unsent request before anything is relayed; only for upstreams that relay the provider status unchanged")
+		"Retry an upstream 429, a pre-output rate-limit refusal in a 2xx stream, or an unsent request before anything is relayed; only for upstreams that relay the provider status unchanged")
 	envBuffer, envErr := envutil.Int64("ORKA_PROVIDER_AUTH_PROXY_UPSTREAM_RETRY_BUFFER_BYTES", defaultUpstreamRetryBufferBytes)
 	if envErr != nil {
 		envBuffer = defaultUpstreamRetryBufferBytes
 	}
 	bufferBytes := flags.Int64("upstream-retry-buffer-bytes", envBuffer,
-		"Total request bytes held across all requests for upstream retries")
+		"Total request and held stream bytes across all requests for upstream retries")
 	return func(config *proxyConfig) error {
 		config.UpstreamRetry = *enabled
 		config.UpstreamRetryBuffer = *bufferBytes

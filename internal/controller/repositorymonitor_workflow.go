@@ -345,6 +345,16 @@ func (r *RepositoryMonitorReconciler) updateImplementationJobForTask(ctx context
 	return r.Store.UpdateImplementationJob(ctx, &job)
 }
 
+func (r *RepositoryMonitorReconciler) blockImplementationJobForTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName, reason string) error {
+	return r.updateImplementationJobForTask(ctx, monitor, taskName, func(job *store.ImplementationJob) {
+		job.Phase = repositoryMonitorIssuePhaseBlocked
+		job.ValidationState = repositoryMonitorReviewVerdictFailed
+		job.Error = reason
+		now := time.Now()
+		job.CompletedAt = &now
+	})
+}
+
 func (r *RepositoryMonitorReconciler) cancelRepositoryMonitorImplementationJobs(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64, reason string) error {
 	if r == nil || r.Store == nil || monitor == nil {
 		return nil

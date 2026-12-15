@@ -174,6 +174,15 @@ func (r *TaskReconciler) ensureACPClassWorkspace(
 				"%w: workspace %s suspension failed without a preserved data checkpoint; cold resume is impossible",
 				errACPWorkspaceBindingConflict, workspace.Name,
 			)
+		case workspacev1alpha1.ExecutionWorkspaceStatePending,
+			workspacev1alpha1.ExecutionWorkspaceStateProvisioning,
+			workspacev1alpha1.ExecutionWorkspaceStateReady, workspacev1alpha1.ExecutionWorkspaceStateAttaching,
+			workspacev1alpha1.ExecutionWorkspaceStateAttached,
+			workspacev1alpha1.ExecutionWorkspaceStateDetaching,
+			workspacev1alpha1.ExecutionWorkspaceStateSuspending,
+			workspacev1alpha1.ExecutionWorkspaceStateDeleting, workspacev1alpha1.ExecutionWorkspaceStateDeleted,
+			workspacev1alpha1.ExecutionWorkspaceStateQuarantined:
+			fallthrough
 		default:
 			if fields := strings.Fields(workspace.Annotations[acpWorkspaceResumeRequestedAnnotation]); len(fields) < 3 ||
 				fields[2] != string(task.UID) {

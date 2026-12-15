@@ -528,6 +528,9 @@ func (f *usageWorkflowFixture) appendACPEvents(
 			_, added, err = state.AppendPromptLifecycleIfNew(t.Context(), event)
 		case harnessv2.EventAccepted:
 			_, added, err = state.AppendPromptLifecycleIfNew(t.Context(), event)
+		case harnessv2.EventUpdate, harnessv2.EventPermissionRequested, harnessv2.EventCancelled,
+			harnessv2.EventFailed, harnessv2.EventOutcomeUnknown:
+			fallthrough
 		default:
 			_, added, err = state.AppendUpdateIfNew(t.Context(), event)
 		}

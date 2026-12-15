@@ -156,9 +156,9 @@ func IsTerminalPublicationState(state PublicationState) bool {
 		PublicationCancelledBeforePublish, PublicationDeliveryConflict,
 		PublicationCredentialBlocked, PublicationPreparationFailed, PublicationOutcomeUnknown:
 		return true
-	default:
-		return false
+	case PublicationPreparing, PublicationPrepared, PublicationPublishing, PublicationVerifying:
 	}
+	return false
 }
 
 type PullRequestIntent struct {

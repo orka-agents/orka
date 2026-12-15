@@ -22,7 +22,7 @@ export function ChatInput({ onSend, disabled = false, disabledHint, textareaRef:
     const el = textareaRef.current
     if (el) {
       el.style.height = 'auto'
-      el.style.height = Math.min(el.scrollHeight, 200) + 'px'
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`
     }
   }, [input, textareaRef])
 

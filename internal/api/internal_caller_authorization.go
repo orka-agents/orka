@@ -275,21 +275,16 @@ func activeInternalWorkerPod(pod *corev1.Pod) bool {
 	switch pod.Status.Phase {
 	case "", corev1.PodPending, corev1.PodRunning:
 		return true
-	default:
-		return false
+	case corev1.PodSucceeded, corev1.PodFailed, corev1.PodUnknown:
 	}
+	return false
 }
 
 func activeInternalWorkerTask(task *corev1alpha1.Task) bool {
 	if task == nil || task.UID == "" || !task.DeletionTimestamp.IsZero() || task.Status.ExecutionOutcome != nil {
 		return false
 	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return true
-	default:
-		return false
-	}
+	return task.Status.Phase.IsActiveOrUnset()
 }
 
 func (a internalCallerAuthorizer) resolveActiveTaskCaller(c fiber.Ctx, namespace string) (*corev1alpha1.Task, error) {

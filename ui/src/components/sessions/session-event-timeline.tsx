@@ -60,7 +60,7 @@ export function SessionEventTimeline({ sessionId }: SessionEventTimelineProps) {
   const sessionDeleted = stream.streamComplete?.type === 'SessionDeleted'
   const queryClient = useQueryClient()
   useEffect(() => {
-    if (sessionDeleted) queryClient.invalidateQueries({ queryKey: ['session', sessionId] })
+    if (sessionDeleted) void queryClient.invalidateQueries({ queryKey: ['session', sessionId] })
   }, [sessionDeleted, sessionId, queryClient])
 
   return (

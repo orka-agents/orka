@@ -1712,9 +1712,10 @@ func repositoryMonitorACPDeliveryFailureReason(task *corev1alpha1.Task) string {
 		return "superseded"
 	case corev1alpha1.TaskDeliveryOutcomeVerifiedExact:
 		return "invalid_receipt"
-	default:
-		return "not_verified"
+	case corev1alpha1.TaskDeliveryOutcomeNotRequested, corev1alpha1.TaskDeliveryOutcomeReadValidated,
+		corev1alpha1.TaskDeliveryOutcomeReadOnlyWorkspaceModified:
 	}
+	return "not_verified"
 }
 
 func repositoryMonitorTaskRequiresACPDeliveryReceipt(task *corev1alpha1.Task) bool {
@@ -1737,9 +1738,15 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	if branch, headSHA, delivered := repositoryMonitorACPDeliveryReceipt(task); delivered {
 		configuredBranch := repositoryMonitorIssueTaskPushBranch(task)
 		if configuredBranch == "" || branch != configuredBranch {
+			if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "implementation_delivery_branch_mismatch"); err != nil {
+				return "", "", "", err
+			}
 			return repositoryMonitorIssuePhaseBlocked, "", "implementation_delivery_branch_mismatch", nil
 		}
 		if r.ArtifactStore == nil {
+			if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "artifact_store_missing"); err != nil {
+				return "", "", "", err
+			}
 			return repositoryMonitorIssuePhaseBlocked, "", "artifact_store_missing", nil
 		}
 		patchArtifact := repositoryMonitorIssuePatchSummaryArtifact(item.Number, record.ID)
@@ -1753,6 +1760,9 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 		if err := r.ArtifactStore.SaveArtifact(ctx, store.SaveArtifactRequest{Owner: store.ArtifactOwner{Namespace: task.Namespace, TaskName: task.Name, TaskUID: string(task.UID)}, Filename: patchArtifact, ContentType: artifactContentTypeJSON, Data: deliverySummary}); err != nil {
 			if store.IsTemporaryStorageError(err) {
 				return "", "", "", err
+			}
+			if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Name, "patch_summary_artifact_save_failed"); updateErr != nil {
+				return "", "", "", updateErr
 			}
 			return repositoryMonitorIssuePhaseBlocked, "", "patch_summary_artifact_save_failed", nil
 		}
@@ -1790,26 +1800,14 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	}
 	if repositoryMonitorTaskRequiresACPDeliveryReceipt(task) {
 		reason := "implementation_delivery_" + repositoryMonitorACPDeliveryFailureReason(task)
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = reason
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, reason); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", reason, nil
 	}
 	sr := common.ParseStructuredResult(record.PayloadJSON)
 	if strings.TrimSpace(sr.Diff) == "" {
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = "implementation_patch_missing"
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, "implementation_patch_missing"); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", "implementation_patch_missing", nil
@@ -1819,13 +1817,7 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 		return "", "", "", err
 	}
 	if reason != "" {
-		if err := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.ValidationState = repositoryMonitorReviewVerdictFailed
-			job.Error = reason
-			now := time.Now()
-			job.CompletedAt = &now
-		}); err != nil {
+		if err := r.blockImplementationJobForTask(ctx, monitor, task.Name, reason); err != nil {
 			return "", "", "", err
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", reason, nil
@@ -1858,10 +1850,7 @@ func (r *RepositoryMonitorReconciler) finishIssueImplementation(ctx context.Cont
 	mutationTaskName, err = r.createRepositoryMonitorIssueMutationTask(ctx, monitor, item, record, task, patchDigest)
 	if err != nil {
 		_ = r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, mutationCommand, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionMutateToPR, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, mutationTaskName, "mutation_task_create_failed")
-		if updateErr := r.updateImplementationJobForTask(ctx, monitor, task.Name, func(job *store.ImplementationJob) {
-			job.Phase = repositoryMonitorIssuePhaseBlocked
-			job.Error = "mutation_task_create_failed"
-		}); updateErr != nil {
+		if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Name, "mutation_task_create_failed"); updateErr != nil {
 			return "", "", "", updateErr
 		}
 		return repositoryMonitorIssuePhaseBlocked, "", "mutation_task_create_failed", nil
@@ -1968,10 +1957,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 				return "", 0, "", auditErr
 			}
 			if task.Spec.PriorTaskRef != nil {
-				if updateErr := r.updateImplementationJobForTask(ctx, monitor, task.Spec.PriorTaskRef.Name, func(job *store.ImplementationJob) {
-					job.Phase = repositoryMonitorIssuePhaseBlocked
-					job.Error = "pr_creation_failed"
-				}); updateErr != nil {
+				if updateErr := r.blockImplementationJobForTask(ctx, monitor, task.Spec.PriorTaskRef.Name, "pr_creation_failed"); updateErr != nil {
 					return "", 0, "", updateErr
 				}
 			}

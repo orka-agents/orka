@@ -36,9 +36,9 @@ func (s TaskWaitState) IsTerminal() bool {
 	switch s {
 	case TaskWaitStateResumed, TaskWaitStateExpired, TaskWaitStateCancelled, TaskWaitStateAbandoned:
 		return true
-	default:
-		return false
+	case TaskWaitStateRequested, TaskWaitStateWaiting, TaskWaitStateResuming:
 	}
+	return false
 }
 
 const (
