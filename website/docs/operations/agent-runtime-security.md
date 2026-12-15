@@ -54,7 +54,12 @@ but Orka owns authorization, durable effects, and delivery.
 
 Built-in runtime Pods run coding agents on untrusted repository content. To keep
 them off the nodes that run the controller, the provider proxy, and other
-credential holders, taint a dedicated node pool and point the runtime Pods at it:
+credential holders, taint a dedicated node pool and point the runtime Pods at it.
+The pool must run no credential holders: use a fresh node pool, or first move
+the controller, the provider proxy, and any other workload that holds
+credentials off the nodes you repurpose. A `NoSchedule` taint does not evict
+Pods that already run there, and a node selector does not keep other workloads
+off those nodes.
 
 ```yaml
 controller:
@@ -69,6 +74,10 @@ controller:
     runtimeClassName: ""
 ```
 
+- Before enabling runtime placement, list the Pods on the dedicated nodes and
+  confirm that none is a credential holder. Also confirm that no credential
+  holder tolerates the taint or selects the pool, so none can schedule onto it
+  later.
 - `nodeSelector` is merged with `kubernetes.io/os: linux`. That label always
   stays, and any other value for it is rejected.
 - `tolerations` are added to every built-in RuntimePool Pod. Taint the

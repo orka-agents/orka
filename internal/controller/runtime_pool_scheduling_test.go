@@ -142,6 +142,8 @@ func TestRuntimePoolSchedulingValidate(t *testing.T) {
 		"selector value":            {NodeSelector: map[string]string{"pool": "bad value"}},
 		"toleration key":            {Tolerations: []corev1.Toleration{{Key: "bad key", Operator: corev1.TolerationOpExists}}},
 		"toleration operator":       {Tolerations: []corev1.Toleration{{Key: "pool", Operator: "In"}}},
+		"toleration operator lt":    {Tolerations: []corev1.Toleration{{Key: "pool", Operator: corev1.TolerationOpLt, Value: "1"}}},
+		"toleration operator gt":    {Tolerations: []corev1.Toleration{{Key: "pool", Operator: corev1.TolerationOpGt, Value: "1"}}},
 		"exists with value":         {Tolerations: []corev1.Toleration{{Key: "pool", Operator: corev1.TolerationOpExists, Value: "x"}}},
 		"equal without key":         {Tolerations: []corev1.Toleration{{Operator: corev1.TolerationOpEqual, Value: "x"}}},
 		"toleration value":          {Tolerations: []corev1.Toleration{{Key: "pool", Value: "bad value"}}},

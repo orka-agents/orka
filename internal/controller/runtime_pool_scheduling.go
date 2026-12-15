@@ -85,6 +85,8 @@ func validateRuntimePoolToleration(toleration corev1.Toleration) error {
 		if problems := validation.IsValidLabelValue(toleration.Value); len(problems) != 0 {
 			return fmt.Errorf("value %q is invalid: %s", toleration.Value, strings.Join(problems, "; "))
 		}
+	case corev1.TolerationOpLt, corev1.TolerationOpGt:
+		return fmt.Errorf("operator %q must be %s or %s", toleration.Operator, corev1.TolerationOpEqual, corev1.TolerationOpExists)
 	default:
 		return fmt.Errorf("operator %q must be %s or %s", toleration.Operator, corev1.TolerationOpEqual, corev1.TolerationOpExists)
 	}
