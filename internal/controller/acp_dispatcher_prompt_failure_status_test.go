@@ -89,6 +89,19 @@ func appendFailureStatusJournal(
 	historyTitle, code, message string,
 ) (harnessv2.Event, *store.ExecutionEvent) {
 	t.Helper()
+	return appendFailedStatusJournal(t, fixture, task, historyTitle, harnessv2.FailedEvent{
+		StopReason: harnessv2.ACPStopReasonRefusal, Code: code, Message: message,
+	})
+}
+
+func appendFailedStatusJournal(
+	t *testing.T,
+	fixture *recoveryFixture,
+	task *corev1alpha1.Task,
+	historyTitle string,
+	failed harnessv2.FailedEvent,
+) (harnessv2.Event, *store.ExecutionEvent) {
+	t.Helper()
 	execution := task.Status.Execution
 	now := time.Now().UTC()
 	accepted := harnessv2.Event{
@@ -139,7 +152,7 @@ func appendFailureStatusJournal(
 	}
 	terminal := harnessv2.Event{
 		Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventFailed, Identity: accepted.Identity,
-		Failed: &harnessv2.FailedEvent{StopReason: harnessv2.ACPStopReasonRefusal, Code: code, Message: message},
+		Failed: &failed,
 	}
 	terminal.Identity.Sequence = 3
 	mapped, isNew, err := state.AppendPromptLifecycleIfNew(fixture.ctx, terminal)
@@ -151,12 +164,22 @@ func appendFailureStatusJournal(
 
 func assertSafeFailureStatusProjection(t *testing.T, fixture *recoveryFixture, task *corev1alpha1.Task) {
 	t.Helper()
-	const wantMessage = "prompt failed"
+	assertFailureStatusProjection(t, fixture, task, "PromptFailed", "prompt failed")
+}
+
+func assertFailureStatusProjection(
+	t *testing.T,
+	fixture *recoveryFixture,
+	task *corev1alpha1.Task,
+	wantReason corev1alpha1.TaskExecutionReason,
+	wantMessage string,
+) {
+	t.Helper()
 	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if attempt.ExecutionState != store.PromptExecutionFailed || attempt.TerminalReason != "PromptFailed" ||
+	if attempt.ExecutionState != store.PromptExecutionFailed || attempt.TerminalReason != string(wantReason) ||
 		attempt.OutcomeMarker != wantMessage {
 		t.Error("durable failure classification contains runtime diagnostic text or changed failure state")
 	}
@@ -186,7 +209,7 @@ func assertSafeFailureStatusProjection(t *testing.T, fixture *recoveryFixture, t
 	if updated.Status.Phase != corev1alpha1.TaskPhaseFailed || updated.Status.Execution == nil ||
 		updated.Status.Execution.State != corev1alpha1.TaskExecutionStateFailed ||
 		updated.Status.Execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed ||
-		updated.Status.Execution.Reason != "PromptFailed" || updated.Status.Message != wantMessage ||
+		updated.Status.Execution.Reason != wantReason || updated.Status.Message != wantMessage ||
 		updated.Status.Execution.Message != wantMessage {
 		t.Error("Task failure status contains runtime diagnostic text or changed failure classification")
 	}

@@ -150,6 +150,8 @@ type ACPDispatcher struct {
 	approvalRecoveryMu sync.Mutex
 	approvalRecovery   map[acpMCPApprovalTaskKey]acpMCPApprovalRecoveryProgress
 
+	providerBackoff acpProviderBackoff
+
 	permissionHolds            map[string]struct{}
 	permissionHoldWG           sync.WaitGroup
 	permissionHoldPollInterval time.Duration
@@ -323,8 +325,18 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
+	backoffNow := time.Now()
+	blockedProviders := d.providerBackoff.active(backoffNow)
+	blockedPoolKeys := d.providerBackoffPoolKeys(ctx, blockedProviders)
 dispatchLoop:
 	for _, queuedTask := range queued {
+		if queuedTask.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued {
+			poolKey := types.NamespacedName{Namespace: queuedTask.Namespace, Name: queuedTask.Status.Execution.RuntimePoolName}
+			if providerKey, held := blockedPoolKeys[poolKey]; held {
+				d.holdForProviderBackoff(ctx, queuedTask, providerKey, blockedProviders[providerKey])
+				continue
+			}
+		}
 		select {
 		case d.sem <- struct{}{}:
 			if !d.markActive(queuedTask.UID) {
@@ -2210,6 +2222,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
 			harnessv2.EventCompleted, harnessv2.EventFailed:
 		}
+		d.startProviderBackoff(ctx, task, target.pool, *terminal)
 		return recordACPPromptOutcomeIfSettled(
 			ctx, promptTrace, outcome,
 			d.finishNonSuccessWithCancellationReason(ctx, task, attemptID, fence, sessionExecution, *terminal, cancellationReason),
@@ -7032,19 +7045,19 @@ func (d *ACPDispatcher) finishNonSuccessWithCancellationReason(
 		harnessv2.EventCompleted, harnessv2.EventFailed:
 		fallthrough
 	default:
-		message := acpPromptFailedMessage
-		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "failed", acpPromptFailedReason, message); err != nil {
+		failedReason, message, _ := acpPromptFailureClassification(terminal)
+		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "failed", failedReason, message); err != nil {
 			return err
 		}
 		execution := corev1alpha1.TaskExecutionStatus{
 			State: corev1alpha1.TaskExecutionStateFailed, Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
 			Attempt: task.Status.Execution.Attempt, PromptID: task.Status.Execution.PromptID,
-			Reason: acpPromptFailedReason, Message: message,
+			Reason: failedReason, Message: message,
 		}
 		if err := d.finalizeTaskSessionMarker(ctx, task, fence, session, "Failed", message, corev1alpha1.TaskPhaseFailed, execution); err != nil {
 			return err
 		}
-		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpPromptFailedReason, message)
+		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, failedReason, message)
 	}
 }
 

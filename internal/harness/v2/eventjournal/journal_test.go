@@ -2948,6 +2948,13 @@ func (s *faultingAppendEventStore) ListExecutionEvents(
 
 func TestFindPromptTerminalCarriesJournaledFailureClassification(t *testing.T) {
 	t.Parallel()
+	for _, retryAfter := range []int64{0, 60} {
+		testFindPromptTerminalFailureClassification(t, retryAfter)
+	}
+}
+
+func testFindPromptTerminalFailureClassification(t *testing.T, retryAfter int64) {
+	t.Helper()
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
@@ -2972,7 +2979,7 @@ func TestFindPromptTerminalCarriesJournaledFailureClassification(t *testing.T) {
 	terminal.Update = nil
 	terminal.Failed = &harnessv2.FailedEvent{
 		StopReason: harnessv2.ACPStopReasonRefusal, Code: "provider_upstream_error",
-		Message: "provider upstream returned HTTP 402 for the final inference request",
+		Message: "provider upstream returned HTTP 402 for the final inference request", RetryAfterSeconds: retryAfter,
 	}
 	if _, isNew, err := state.AppendPromptLifecycleIfNew(ctx, terminal); err != nil || !isNew {
 		t.Fatalf("append failed terminal: new=%t err=%v", isNew, err)
@@ -2985,7 +2992,8 @@ func TestFindPromptTerminalCarriesJournaledFailureClassification(t *testing.T) {
 	}
 	if evidence == nil || evidence.TerminalEvent != harnessv2.EventFailed ||
 		evidence.FailureCode != "provider_upstream_error" ||
-		evidence.FailureMessage != "provider upstream returned HTTP 402 for the final inference request" {
+		evidence.FailureMessage != "provider upstream returned HTTP 402 for the final inference request" ||
+		evidence.FailureRetryAfterSeconds != retryAfter {
 		t.Fatalf("failed terminal recovery evidence = %#v", evidence)
 	}
 }

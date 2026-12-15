@@ -539,7 +539,11 @@ type FailedEvent struct {
 	Code       string        `json:"code"`
 	Message    string        `json:"message"`
 	Retryable  bool          `json:"retryable"`
+
+	RetryAfterSeconds int64 `json:"retryAfterSeconds,omitempty"`
 }
+
+const MaxFailedRetryAfterSeconds int64 = 3600
 
 func (e FailedEvent) Validate() error {
 	if e.StopReason == ACPStopReasonEndTurn || e.StopReason == ACPStopReasonCancelled {
@@ -553,6 +557,9 @@ func (e FailedEvent) Validate() error {
 	}
 	if e.Retryable {
 		return fmt.Errorf("accepted prompt failure must not advertise automatic replay")
+	}
+	if e.RetryAfterSeconds < 0 || e.RetryAfterSeconds > MaxFailedRetryAfterSeconds {
+		return fmt.Errorf("failure retry-after must be between 0 and %d seconds", MaxFailedRetryAfterSeconds)
 	}
 	return nil
 }

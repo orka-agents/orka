@@ -52,6 +52,7 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 		name        string
 		response    func() *http.Response
 		wantMessage string
+		wantRetry   int64
 	}{
 		{
 			name: "error event inside a 200 stream",
@@ -66,6 +67,15 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 				return eventStreamResponse(rateLimitCreated+rateLimitFailed, http.Header{"Retry-After-Ms": {"2500"}})
 			},
 			wantMessage: "provider rate limited the final inference request inside its HTTP 200 response stream (retry after 2.5s): ",
+			wantRetry:   3,
+		},
+		{
+			name: "in-stream refusal with a long Retry-After",
+			response: func() *http.Response {
+				return eventStreamResponse(rateLimitCreated+rateLimitFailed, http.Header{"Retry-After": {"60"}})
+			},
+			wantMessage: "provider rate limited the final inference request inside its HTTP 200 response stream (retry after 1m0s): ",
+			wantRetry:   60,
 		},
 		{
 			name: "HTTP 429 with Retry-After",
@@ -77,6 +87,19 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 				}
 			},
 			wantMessage: "provider rate limited the final inference request with HTTP 429 (retry after 7s): Rate limit reached",
+			wantRetry:   7,
+		},
+		{
+			name: "HTTP 429 with a long Retry-After",
+			response: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": {"90"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"Rate limit reached"}}`)),
+				}
+			},
+			wantMessage: "provider rate limited the final inference request with HTTP 429 (retry after 1m30s): Rate limit reached",
+			wantRetry:   90,
 		},
 		{
 			name: "HTTP 429 without a hint",
@@ -99,6 +122,7 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 				}
 			},
 			wantMessage: "provider rate limited the final inference request with HTTP 429 (retry after 1h0m0s): daily limit",
+			wantRetry:   3600,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,6 +137,9 @@ func TestProviderRateLimitTerminalEvent(t *testing.T) {
 			}
 			if strings.Contains(terminal.Failed.Message, "502") {
 				t.Fatalf("rate-limited terminal event reports a synthetic 502: %q", terminal.Failed.Message)
+			}
+			if terminal.Failed.RetryAfterSeconds != tc.wantRetry {
+				t.Fatalf("retry-after seconds = %d, want %d", terminal.Failed.RetryAfterSeconds, tc.wantRetry)
 			}
 			upstreamErr, ok := errors.AsType[*providerUpstreamFailureError](settledResult.Err)
 			if settledResult.Outcome != acp.PromptOutcomeFailed || !ok || !upstreamErr.RateLimit.limited {
@@ -136,7 +163,7 @@ func TestProviderStreamFailuresKeepUpstreamErrorCode(t *testing.T) {
 			fixture.relayInference(t, eventStreamResponse(tc.stream, http.Header{"Retry-After": {"3"}}))
 			terminal, _ := fixture.settleCompleted(t)
 			if terminal.Type != harnessv2.EventFailed || terminal.Failed == nil ||
-				terminal.Failed.Code != providerUpstreamErrorCode ||
+				terminal.Failed.Code != providerUpstreamErrorCode || terminal.Failed.RetryAfterSeconds != 0 ||
 				!strings.HasPrefix(terminal.Failed.Message, "provider upstream returned HTTP 502 for the final inference request: provider stream reported a terminal error: ") {
 				t.Fatalf("stream failure terminal event = %#v, want today's upstream error", terminal.Failed)
 			}

@@ -1507,6 +1507,9 @@ func mapPromptLifecycleWithHistory(
 		content["stopReason"] = event.Failed.StopReason
 		content["code"] = fields[0]
 		content["message"] = fields[1]
+		if event.Failed.RetryAfterSeconds > 0 {
+			content["retryAfterSeconds"] = event.Failed.RetryAfterSeconds
+		}
 		mapped.Type = executionevents.ExecutionEventTypeModelRequestFailed
 		mapped.Severity = executionevents.ExecutionEventSeverityError
 		mapped.Summary = compactSummary(fields[0] + ": " + fields[1])

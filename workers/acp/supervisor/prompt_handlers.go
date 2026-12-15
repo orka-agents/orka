@@ -2295,12 +2295,14 @@ func (s *Server) buildTerminalEventLocked(
 	default:
 		event.Type = harnessv2.EventFailed
 		code, message := "acp_prompt_failed", "ACP prompt failed"
+		var retryAfterSeconds int64
 		if result.StopReason == acp.StopReasonMaxTurnRequests {
 			code = "turn_limit"
 			message = "ACP prompt exceeded maximum provider inference requests"
 		} else if upstreamFailure, ok := errors.AsType[*providerUpstreamFailureError](result.Err); ok {
 			code = upstreamFailure.code()
 			message = promptStreamErrorDetail(upstreamFailure)
+			retryAfterSeconds = upstreamFailure.retryAfterSeconds()
 		} else if drainFailure, ok := errors.AsType[*providerDrainTimeoutError](result.Err); ok {
 			code = providerUpstreamErrorCode
 			message = drainFailure.Error()
@@ -2312,6 +2314,8 @@ func (s *Server) buildTerminalEventLocked(
 			Code:       code,
 			Message:    prompt.redactor.replace(message),
 			Retryable:  false,
+
+			RetryAfterSeconds: retryAfterSeconds,
 		}
 	}
 	return event
@@ -2410,6 +2414,14 @@ func (e providerUpstreamFailureError) Error() string {
 		message += ": " + detail
 	}
 	return message
+}
+
+func (e providerUpstreamFailureError) retryAfterSeconds() int64 {
+	if !e.RateLimit.limited || !e.RateLimit.hinted {
+		return 0
+	}
+	seconds := int64((e.RateLimit.retryAfter + time.Second - 1) / time.Second)
+	return min(max(seconds, 0), harnessv2.MaxFailedRetryAfterSeconds)
 }
 
 type providerDrainTimeoutError struct{}

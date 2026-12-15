@@ -324,6 +324,29 @@ retries the prompt itself, because tools may already have run. To make these
 failures rarer, raise the deployment's limit, run fewer prompts at once, or
 enable auth proxy retries for a pass-through upstream.
 
+The Task reports the failure as execution reason `ProviderRateLimited` with
+the message `rate limited by provider (retry after 60s)`, or
+`rate limited by provider` when the provider gave no hint. Match on the
+reason rather than on `PromptFailed`, which stays the reason for every other
+failed prompt.
+
+### Holding new prompts while a provider is limited
+
+When a prompt fails with `ProviderRateLimited` and the provider's hint is 30
+seconds or more, the controller stops starting new prompts for that provider
+kind and model until the hint expires, up to one hour. Queued Tasks that
+would use a RuntimePool with that provider kind and model stay `Queued` with
+reason `WaitingForProvider` and start on their own afterwards. Tasks on other
+models, prompts already running, and Tasks on external runtimes are not
+affected. A hint under 30 seconds starts no hold, and the auth proxy's
+upstream retry still handles it. A longer hint later replaces a shorter hold;
+a shorter one never shortens it.
+
+The hold lives in controller memory, so a controller restart clears it. The
+controller counts holds in `orka_acp_provider_rate_limit_backoffs_total` and
+the Tasks it holds in `orka_acp_provider_rate_limit_held_tasks_total`, both by
+provider kind, and logs each hold with its expiry.
+
 ## Example: Vekil on the same cluster
 
 [Vekil](https://github.com/sozercan/vekil) is a small reverse proxy that fronts

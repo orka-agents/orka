@@ -1116,8 +1116,9 @@ func (d *ACPDispatcher) reconcileRestoredJournaledPromptTerminal(
 		harnessv2.EventFailed:
 		fallthrough
 	default:
+		failedReason, failedMessage, _ := acpPromptFailureClassification(evidenceFailedEvent(evidence))
 		if err := d.transitionAttemptToFailed(
-			ctx, attempt.ID, fence, "recover-restored-journal-terminal-failed", acpPromptFailedReason, acpPromptFailedMessage,
+			ctx, attempt.ID, fence, "recover-restored-journal-terminal-failed", failedReason, failedMessage,
 		); err != nil {
 			return nil, err
 		}
@@ -1168,7 +1169,7 @@ func (d *ACPDispatcher) recoverJournaledPromptTerminal(
 			return true, err
 		}
 		if err := d.finishNonSuccessWithCancellationReason(
-			ctx, task, attempt.ID, fence, session, harnessv2.Event{Type: evidence.TerminalEvent}, evidence.CancellationReason,
+			ctx, task, attempt.ID, fence, session, evidenceFailedEvent(evidence), evidence.CancellationReason,
 		); err != nil {
 			return true, err
 		}
