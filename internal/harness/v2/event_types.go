@@ -154,6 +154,7 @@ func (e AcceptedEvent) Validate() error {
 type UpdateKind string
 
 const LiveUpdatesHeader = "X-Orka-Live-Updates"
+const PartialUsageHeader = "X-Orka-Partial-Usage"
 
 const (
 	UpdateAssistantMessageChunk UpdateKind = "assistant_message_chunk"

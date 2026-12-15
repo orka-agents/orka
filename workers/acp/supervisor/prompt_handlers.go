@@ -164,6 +164,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		startedAt:            now,
 		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
 		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		partialUsage:         r.Header.Get(harnessv2.PartialUsageHeader) == "1",
 		redactor:             redactor,
 		assistantRedaction:   redactor.stream(),
 		thoughtRedaction:     redactor.stream(),
@@ -2291,7 +2292,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
-				Usage:   terminalUsageUpdate(result.Usage),
+				Usage:   terminalUsageUpdate(result.Usage, prompt.partialUsage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2327,7 +2328,7 @@ func (s *Server) buildTerminalEventLocked(
 	return event
 }
 
-func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
+func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.UsageUpdate {
 	if usage == nil {
 		return harnessv2.UsageUpdate{}
 	}
@@ -2349,8 +2350,17 @@ func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
 		Scope:                 "attempt",
 		Reported:              true,
 	}
-	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil {
-		reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens)))
+	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
+		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
+		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the completed result")
+		return harnessv2.UsageUpdate{}
+	}
+	if update.MissingOutputTokens && terminalCacheTokens(&update) > update.InputTokens {
+		update.InputTokens = 0
+		update.MissingInputTokens = true
+	}
+	if !partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
+		return harnessv2.UsageUpdate{}
 	}
 	if update.Validate() != nil {
 		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
@@ -2359,22 +2369,27 @@ func terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
 	return update
 }
 
-func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) {
+func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) bool {
 	if total < usage.InputTokens || total-usage.InputTokens < usage.OutputTokens {
-		return
+		return false
 	}
 	extra := total - usage.InputTokens - usage.OutputTokens
-	cache := valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
+	cache := terminalCacheTokens(usage)
 	cacheIncluded := cache <= usage.InputTokens && (extra == 0 || extra == thought)
 	cacheExcluded := cache > 0 && extra >= cache && (extra == cache || extra-cache == thought)
 	if cacheIncluded == cacheExcluded {
-		return
+		return false
 	}
 	if cacheExcluded {
 		usage.InputTokens += cache
 		extra -= cache
 	}
 	usage.OutputTokens += extra
+	return true
+}
+
+func terminalCacheTokens(usage *harnessv2.UsageUpdate) uint64 {
+	return valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
 }
 
 func valueOrZero(value *uint64) uint64 {

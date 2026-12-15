@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,8 +12,13 @@ import (
 
 func completedEventWithUsage(t *testing.T, usage *acp.PromptUsage) harnessv2.Event {
 	t.Helper()
+	return completedEventWithUsageSupport(t, usage, true)
+}
+
+func completedEventWithUsageSupport(t *testing.T, usage *acp.PromptUsage, partialUsage bool) harnessv2.Event {
+	t.Helper()
 	server := &Server{}
-	prompt := &promptState{redactor: newCredentialRedactor()}
+	prompt := &promptState{redactor: newCredentialRedactor(), partialUsage: partialUsage}
 	prompt.assistant.WriteString("done")
 	state := &sessionState{}
 	settledAt := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
@@ -52,14 +58,72 @@ func TestCompletedEventOnlyCarriesSuppliedUsageFields(t *testing.T) {
 }
 
 func TestCompletedEventDropsInconsistentUsageButKeepsResult(t *testing.T) {
-	event := completedEventWithUsage(t, &acp.PromptUsage{
-		InputTokens: new(int64(10)), OutputTokens: new(int64(5)), CachedReadTokens: new(int64(11)),
-	})
-	if usage := event.Completed.Result.Usage; usage != (harnessv2.UsageUpdate{}) {
-		t.Fatalf("completed usage = %#v, want it dropped", usage)
+	for _, test := range []struct {
+		name                  string
+		input, output, cached int64
+		thought, total        *int64
+	}{
+		{name: "cache exceeds input without a total", input: 10, output: 5, cached: 11},
+		{name: "total below input", input: 100, output: 20, cached: 10, total: new(int64(99))},
+		{name: "total below input plus output", input: 100, output: 20, cached: 10, total: new(int64(119))},
+		{name: "no matching split", input: 100, output: 20, cached: 10, total: new(int64(125))},
+		{name: "ambiguous split", input: 100, output: 20, cached: 10, thought: new(int64(10)), total: new(int64(130))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			event := completedEventWithUsage(t, &acp.PromptUsage{
+				InputTokens: new(test.input), OutputTokens: new(test.output), CachedReadTokens: new(test.cached),
+				ThoughtTokens: test.thought, TotalTokens: test.total,
+			})
+			if usage := event.Completed.Result.Usage; usage != (harnessv2.UsageUpdate{}) {
+				t.Fatalf("completed usage = %#v, want it dropped", usage)
+			}
+			if len(event.Completed.Result.Content) != 1 || event.Completed.Result.Content[0].Text != "done" {
+				t.Fatalf("completed result = %#v, want the result kept", event.Completed.Result)
+			}
+		})
 	}
-	if len(event.Completed.Result.Content) != 1 || event.Completed.Result.Content[0].Text != "done" {
-		t.Fatalf("completed result = %#v, want the result kept", event.Completed.Result)
+}
+
+func TestCompletedEventDecodesForLegacyUsageConsumers(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		input, output *int64
+		wantReported  bool
+	}{
+		{name: "missing input", output: new(int64(7))},
+		{name: "missing output", input: new(int64(10))},
+		{name: "both counts", input: new(int64(10)), output: new(int64(7)), wantReported: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			event := completedEventWithUsageSupport(t, &acp.PromptUsage{InputTokens: test.input, OutputTokens: test.output}, false)
+			encoded, err := json.Marshal(event.Completed.Result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var legacyResult struct {
+				Content []harnessv2.ContentBlock `json:"content"`
+				Model   string                   `json:"model,omitempty"`
+				Usage   struct {
+					InputTokens           uint64  `json:"inputTokens,omitempty"`
+					OutputTokens          uint64  `json:"outputTokens,omitempty"`
+					CachedInputTokens     *uint64 `json:"cachedInputTokens,omitempty"`
+					CacheWriteInputTokens *uint64 `json:"cacheWriteInputTokens,omitempty"`
+					Scope                 string  `json:"scope,omitempty"`
+					Reported              bool    `json:"reported,omitempty"`
+					Complete              bool    `json:"complete,omitempty"`
+					ContextWindowUsed     *uint64 `json:"contextWindowUsed,omitempty"`
+					ContextWindowSize     *uint64 `json:"contextWindowSize,omitempty"`
+				} `json:"usage,omitempty"`
+			}
+			decoder := json.NewDecoder(bytes.NewReader(encoded))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&legacyResult); err != nil {
+				t.Fatalf("legacy decoder rejected completion: %v", err)
+			}
+			if legacyResult.Usage.Reported != test.wantReported || len(legacyResult.Content) != 1 || legacyResult.Content[0].Text != "done" {
+				t.Fatalf("legacy result = %#v, want completion with usage reported: %t", legacyResult, test.wantReported)
+			}
+		})
 	}
 }
 
@@ -152,6 +216,20 @@ func TestCompletedEventRequiresBothCountsToInferCacheSplit(t *testing.T) {
 				t.Fatalf("decoded usage = %#v, want %d input and output present: %t", usage, test.wantInput, test.output != nil)
 			}
 		})
+	}
+}
+
+func TestCompletedEventPreservesCacheWithoutSupportedInputCount(t *testing.T) {
+	event := completedEventWithUsage(t, &acp.PromptUsage{
+		InputTokens: new(int64(10)), CachedReadTokens: new(int64(100)), CachedWriteTokens: new(int64(5)), TotalTokens: new(int64(115)),
+	})
+	usage := event.Completed.Result.Usage
+	if !usage.Reported || !usage.MissingInputTokens || !usage.MissingOutputTokens || usage.InputTokens != 0 || usage.OutputTokens != 0 ||
+		usage.CachedInputTokens == nil || *usage.CachedInputTokens != 100 || usage.CacheWriteInputTokens == nil || *usage.CacheWriteInputTokens != 5 {
+		t.Fatalf("completed usage = %#v, want only cache counts", usage)
+	}
+	if err := event.Completed.Result.Validate(); err != nil {
+		t.Fatalf("completed result is invalid: %v", err)
 	}
 }
 

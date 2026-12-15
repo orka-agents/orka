@@ -303,11 +303,12 @@ func TestJournalTerminalUsageAccumulatesPerWorkAcrossTasksWithoutDoubleCounting(
 func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name          string
-		input, output *int64
+		name                                 string
+		input, output, cacheRead, cacheWrite *int64
 	}{
 		{name: "missing input", output: new(int64(7))},
 		{name: "missing output", input: new(int64(7))},
+		{name: "only cache counts", cacheRead: new(int64(100)), cacheWrite: new(int64(5))},
 		{name: "reported zero", input: new(int64(0)), output: new(int64(0))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -326,6 +327,12 @@ func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
 			if test.output != nil {
 				counts.OutputTokens = uint64(*test.output)
 			}
+			if test.cacheRead != nil {
+				counts.CachedInputTokens = new(uint64(*test.cacheRead))
+			}
+			if test.cacheWrite != nil {
+				counts.CacheWriteInputTokens = new(uint64(*test.cacheWrite))
+			}
 			terminal.Completed = &harnessv2.CompletedEvent{
 				StopReason: harnessv2.ACPStopReasonEndTurn,
 				Result: harnessv2.PromptResult{
@@ -343,6 +350,8 @@ func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
 			require.NotNil(t, persisted)
 			require.Equal(t, test.input, persisted.Observation.InputTokens)
 			require.Equal(t, test.output, persisted.Observation.OutputTokens)
+			require.Equal(t, test.cacheRead, persisted.Observation.CachedInputTokens)
+			require.Equal(t, test.cacheWrite, persisted.Observation.CacheWriteInputTokens)
 		})
 	}
 }
