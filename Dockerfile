@@ -43,18 +43,18 @@ ARG TARGETARCH
 # Build binaries that do not embed the UI before copying ui-builder output so
 # UI-only edits reuse these cached layers.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o orka-admission ./cmd/orka-admission \
-    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o provider-auth-proxy ./cmd/orka-provider-auth-proxy \
-    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o scm-egress-proxy ./cmd/orka-scm-egress-proxy \
-    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o orka-host-agent ./cmd/orka-host-agent
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o orka-admission ./cmd/orka-admission \
+    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o provider-auth-proxy ./cmd/orka-provider-auth-proxy \
+    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o scm-egress-proxy ./cmd/orka-scm-egress-proxy \
+    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o orka-host-agent ./cmd/orka-host-agent
 
 # Copy the built UI assets into the embed directory
 COPY --from=ui-builder /app/dist/ internal/uiembed/dist/
 
 # Build binaries that embed internal/uiembed/dist
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o manager ./cmd \
-    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o compat-router ./cmd/orka-compat-router
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o manager ./cmd \
+    && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o compat-router ./cmd/orka-compat-router
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
