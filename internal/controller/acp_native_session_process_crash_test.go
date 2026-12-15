@@ -27,9 +27,11 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/store"
+	kubestore "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/store/storetest"
 	"github.com/stretchr/testify/require"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -77,8 +79,8 @@ type nativeProcessCrashAck struct {
 	Epoch int64  `json:"epoch,omitempty"`
 }
 
-func openNativeProcessCrashPersistence(path string) (*sealedTestStore, *sql.DB, error) {
-	db, err := sqlite.NewDB(path)
+func openNativeProcessCrashPersistence(kube client.Client, config nativeProcessCrashConfig) (*sealedControlTestStore, *sql.DB, error) {
+	db, err := sqlite.NewDB(config.Database)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -87,12 +89,17 @@ func openNativeProcessCrashPersistence(path string) (*sealedTestStore, *sql.DB, 
 		_ = db.Close()
 		return nil, nil, err
 	}
-	return persistence, db, nil
+	control, err := kubestore.NewComposite(kube, config.Namespace, persistence)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return &sealedControlTestStore{kubeControlStore: control, sealedTestStore: persistence}, db, nil
 }
 
-func nativeProcessCrashPersistence(t *testing.T, path string) (*sealedTestStore, *sql.DB) {
+func nativeProcessCrashPersistence(t *testing.T, kube client.Client, config nativeProcessCrashConfig) (*sealedControlTestStore, *sql.DB) {
 	t.Helper()
-	persistence, db, err := openNativeProcessCrashPersistence(path)
+	persistence, db, err := openNativeProcessCrashPersistence(kube, config)
 	require.NoError(t, err)
 	return persistence, db
 }
@@ -101,6 +108,7 @@ func nativeProcessCrashScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, coordinationv1.AddToScheme(scheme))
 	require.NoError(t, corev1alpha1.AddToScheme(scheme))
 	return scheme
 }
@@ -120,7 +128,7 @@ func TestACPDispatcherNativeProcessCrashChild(t *testing.T) {
 	require.NoError(t, err)
 	kube, err := client.New(apiConfig, client.Options{Scheme: nativeProcessCrashScheme(t)})
 	require.NoError(t, err)
-	persistence, db := nativeProcessCrashPersistence(t, config.Database)
+	persistence, db := nativeProcessCrashPersistence(t, kube, config)
 	defer func() { require.NoError(t, db.Close()) }()
 	events := json.NewEncoder(os.NewFile(3, "crash-acknowledgements"))
 	releases := bufio.NewScanner(os.NewFile(4, "parent-releases"))
@@ -144,8 +152,8 @@ func TestACPDispatcherNativeProcessCrashChild(t *testing.T) {
 		controls = &nativeProcessCrashStore{DurableControlStore: persistence, boundary: config.Boundary, signal: signal}
 	}
 	continuity, err := NewACPSessionContinuity(ACPSessionContinuityConfig{
-		SessionControls: controls, Transcripts: persistence, Publications: persistence, BranchClaims: persistence,
-		NewSessionUID: func() (string, error) { return "native-process-crash-owner", nil },
+		SessionControls: controls, Transcripts: persistence, Publications: persistence, BranchClaims: persistence, Lineages: persistence,
+		NewSessionUID: func() (string, error) { return "native-process-crash-owner-" + config.Namespace, nil },
 	})
 	require.NoError(t, err)
 	dispatcher := &ACPDispatcher{
@@ -276,7 +284,7 @@ type nativeProcessCrashRuntime struct {
 	atDelete   []store.NativeSessionRecord
 }
 
-func newNativeProcessCrashRuntime(t *testing.T, config nativeProcessCrashConfig, plan ACPRuntimePlan, poolUID string,
+func newNativeProcessCrashRuntime(t *testing.T, kube client.Client, config nativeProcessCrashConfig, plan ACPRuntimePlan, poolUID string,
 	prior, completed harnessv2.NativeSessionSnapshot) (*httptest.Server, *nativeProcessCrashRuntime) {
 	t.Helper()
 	observed := &nativeProcessCrashRuntime{receipts: make(map[harnessv2.OperationID]harnessv2.CaptureNativeSessionResponse)}
@@ -290,7 +298,7 @@ func newNativeProcessCrashRuntime(t *testing.T, config nativeProcessCrashConfig,
 			observed.prompts = append(observed.prompts, request)
 		},
 		onDelete: func(request harnessv2.DeleteRuntimeSessionRequest) {
-			persistence, db, err := openNativeProcessCrashPersistence(config.Database)
+			persistence, db, err := openNativeProcessCrashPersistence(kube, config)
 			if err != nil {
 				t.Errorf("open checkpoint at DELETE: %v", err)
 				return
@@ -312,7 +320,7 @@ func newNativeProcessCrashRuntime(t *testing.T, config nativeProcessCrashConfig,
 			observed.atDelete = append(observed.atDelete, *native)
 		},
 	}, func(request harnessv2.CreateRuntimeSessionRequest) {
-		persistence, db, err := openNativeProcessCrashPersistence(config.Database)
+		persistence, db, err := openNativeProcessCrashPersistence(kube, config)
 		if err != nil {
 			t.Errorf("open Session cleanup identity: %v", err)
 			return
@@ -503,9 +511,9 @@ func nativeProcessCrashAPI(t *testing.T) (client.Client, string) {
 	return kube, path
 }
 
-func nativeProcessCrashCheckpoint(t *testing.T, config nativeProcessCrashConfig) *store.NativeSessionRecord {
+func nativeProcessCrashCheckpoint(t *testing.T, kube client.Client, config nativeProcessCrashConfig) *store.NativeSessionRecord {
 	t.Helper()
-	persistence, db := nativeProcessCrashPersistence(t, config.Database)
+	persistence, db := nativeProcessCrashPersistence(t, kube, config)
 	defer func() { require.NoError(t, db.Close()) }()
 	control, err := persistence.GetSessionControl(t.Context(), config.Namespace, "conversation")
 	require.NoError(t, err)
@@ -518,9 +526,9 @@ func nativeProcessCrashCheckpoint(t *testing.T, config nativeProcessCrashConfig)
 	return checkpoint
 }
 
-func assertNativeProcessCrashSettlement(t *testing.T, config nativeProcessCrashConfig, task *corev1alpha1.Task, committed bool) {
+func assertNativeProcessCrashSettlement(t *testing.T, kube client.Client, config nativeProcessCrashConfig, task *corev1alpha1.Task, committed bool) {
 	t.Helper()
-	persistence, db := nativeProcessCrashPersistence(t, config.Database)
+	persistence, db := nativeProcessCrashPersistence(t, kube, config)
 	defer func() { require.NoError(t, db.Close()) }()
 	attemptID, err := promptAttemptIDFromTask(task)
 	require.NoError(t, err)
@@ -587,7 +595,7 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			priorSnapshot := storetest.NativeSessionSnapshot(t, "native state before the killed turn")
 			completedSnapshot := storetest.NativeSessionSnapshot(t, "native state after the killed turn")
 			priorSnapshot.WorkingDirectory, completedSnapshot.WorkingDirectory = "/workspace", "/workspace"
-			server, observed := newNativeProcessCrashRuntime(t, config, plan, string(pool.UID), priorSnapshot, completedSnapshot)
+			server, observed := newNativeProcessCrashRuntime(t, kube, config, plan, string(pool.UID), priorSnapshot, completedSnapshot)
 			endpoint, err := url.Parse(server.URL)
 			require.NoError(t, err)
 			pool.Status = corev1alpha1.RuntimePoolStatus{
@@ -622,7 +630,7 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			victim := startNativeProcessCrashChild(t, config, logDir)
 			first := victim.await(t, "prior-checkpoint")
 			require.Equal(t, int64(1), first.Epoch)
-			prior := nativeProcessCrashCheckpoint(t, config)
+			prior := nativeProcessCrashCheckpoint(t, kube, config)
 			require.Equal(t, priorSnapshot.Data, prior.Snapshot.Data)
 			require.Equal(t, 2, prior.MessageCount)
 			victim.release(t)
@@ -661,8 +669,8 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			require.Equal(t, apiBeforeKill.ResourceVersion, current.ResourceVersion, "API state survives process death without reconstruction")
 			require.Equal(t, apiBeforeKill.Status, current.Status)
 			require.Equal(t, apiBeforeKill.Annotations, current.Annotations)
-			afterKill := nativeProcessCrashCheckpoint(t, config)
-			assertNativeProcessCrashSettlement(t, config, current, boundary == "commit-before-delete")
+			afterKill := nativeProcessCrashCheckpoint(t, kube, config)
+			assertNativeProcessCrashSettlement(t, kube, config, current, boundary == "commit-before-delete")
 			if boundary == "capture-before-commit" {
 				require.Equal(t, prior, afterKill, "uncommitted capture must not damage the prior checkpoint")
 			} else {
@@ -675,8 +683,8 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			restart := restarted.await(t, "old-epoch-fail-closed")
 			require.NotEqual(t, first.PID, restart.PID, "recovery requires a new OS process")
 			require.Equal(t, int64(2), restart.Epoch)
-			require.Equal(t, afterKill, nativeProcessCrashCheckpoint(t, config))
-			assertNativeProcessCrashSettlement(t, config, current, boundary == "commit-before-delete")
+			require.Equal(t, afterKill, nativeProcessCrashCheckpoint(t, kube, config))
+			assertNativeProcessCrashSettlement(t, kube, config, current, boundary == "commit-before-delete")
 			require.NoError(t, kube.Get(ctx, client.ObjectKeyFromObject(current), current))
 			require.Equal(t, apiBeforeKill.ResourceVersion, current.ResourceVersion)
 			observed.mu.Lock()
@@ -691,7 +699,7 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			restarted.release(t)
 			restarted.await(t, "recovered")
 			require.NoError(t, <-restarted.done)
-			checkpoint := nativeProcessCrashCheckpoint(t, config)
+			checkpoint := nativeProcessCrashCheckpoint(t, kube, config)
 			require.Equal(t, receipt.Snapshot, checkpoint.Snapshot)
 			require.Equal(t, 4, checkpoint.MessageCount)
 			require.NotEqual(t, prior.ThroughMessageID, checkpoint.ThroughMessageID)
@@ -700,7 +708,7 @@ func TestACPDispatcherNativeSessionProcessCrash(t *testing.T) {
 			require.NoError(t, kube.Get(ctx, client.ObjectKeyFromObject(current), current))
 			require.Equal(t, corev1alpha1.TaskPhaseSucceeded, current.Status.Phase)
 			require.True(t, taskScopedRuntimeSessionCleanupComplete(current))
-			persistence, db := nativeProcessCrashPersistence(t, config.Database)
+			persistence, db := nativeProcessCrashPersistence(t, kube, config)
 			defer func() { require.NoError(t, db.Close()) }()
 			attemptID, err := promptAttemptIDFromTask(current)
 			require.NoError(t, err)

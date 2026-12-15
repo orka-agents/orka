@@ -109,7 +109,7 @@ func TestGatewayTaskPassRootExecution(t *testing.T) {
 	r.GatewayService.Config.AllowInsecureLoopback = true
 	r.GatewayService.TaskPassCredentials = map[string]gatewayruntime.TaskPassCredential{gatewayUID: {Endpoint: server.URL, Token: "target-controller-credential"}}
 	tool := &corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "lookup", Namespace: "default"}, Spec: corev1alpha1.ToolSpec{Description: "lookup", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead, HTTP: &corev1alpha1.HTTPExecution{URL: server.URL + "/v1/task-tools/lookup", GatewayTaskPass: true}}}
-	require.NoError(t, r.Create(t.Context(), tool))
+	require.NoError(t, createValidatedTool(t, r.Client, tool))
 	agent.Spec.Runtime.DefaultAllowedTools = []string{"lookup"}
 	_, planErr := r.resolveAgentExecutionCandidate(t.Context(), task, agent)
 	require.NoError(t, planErr)

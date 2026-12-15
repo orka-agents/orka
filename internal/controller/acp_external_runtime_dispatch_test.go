@@ -758,6 +758,7 @@ func testExternalACPCustomTool(name string) *corev1alpha1.Tool {
 			Description: "look up a value", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead,
 			HTTP: &corev1alpha1.HTTPExecution{URL: "https://tool.example.invalid", Method: http.MethodPost},
 		},
+		Status: validatedToolStatus(1),
 	}
 }
 

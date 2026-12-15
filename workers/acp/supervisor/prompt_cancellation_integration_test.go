@@ -199,8 +199,13 @@ func TestCodexCancelReceivesEndTurnFirst(t *testing.T) {
 				t.Fatalf("invalid event stream: %d events, err=%v", len(events), err)
 			}
 			event := events[len(events)-1]
-			status := fmt.Sprintf("HTTP %d", tc.statuses[len(tc.statuses)-1])
-			if f := event.Failed; event.Type != proof.Settlement.TerminalEvent || f == nil || f.Code != providerUpstreamErrorCode ||
+			finalStatus := tc.statuses[len(tc.statuses)-1]
+			status := fmt.Sprintf("HTTP %d", finalStatus)
+			wantCode := providerUpstreamErrorCode
+			if finalStatus == http.StatusTooManyRequests {
+				wantCode = providerRateLimitedCode
+			}
+			if f := event.Failed; event.Type != proof.Settlement.TerminalEvent || f == nil || f.Code != wantCode ||
 				f.StopReason != harnessv2.ACPStopReasonRefusal || f.Retryable || !strings.Contains(f.Message, status) || !strings.Contains(f.Message, detail) {
 				t.Fatalf("prompt did not preserve %s: receipt=%s stream=%+v", status, proof.Settlement.TerminalEvent, event.Failed)
 			}

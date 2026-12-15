@@ -126,15 +126,6 @@ func ResolveTail(ctx context.Context, reader client.Reader, task *corev1alpha1.T
 	return nil, fmt.Errorf("%w: task %s/%s exceeds %d continuations", ErrChainBroken, task.Namespace, task.Name, MaxChainLength)
 }
 
-func TerminalPhase(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
 func Settled(tail *corev1alpha1.Task) bool {
-	return tail != nil && TerminalPhase(tail.Status.Phase) && !Active(tail.Status.Wait)
+	return tail != nil && tail.Status.Phase.IsTerminal() && !Active(tail.Status.Wait)
 }
