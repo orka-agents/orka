@@ -1042,7 +1042,7 @@ func repositoryMonitorIncrementalReviewPromptContext(monitor *corev1alpha1.Repos
 		deltaSize := repositoryMonitorReviewContextEncodedSize(deltaOnly) + len(deltaFollowUp)
 		if deltaSize <= repositoryMonitorReviewContextMaxBytes {
 			full := repositoryMonitorReviewContextWithin(reviewContext, fullBudget)
-			if deltaSize < repositoryMonitorReviewContextEncodedSize(full)+len(fullFollowUp) {
+			if !repositoryMonitorReviewContextHasCompletePatches(full, false) || deltaSize < repositoryMonitorReviewContextEncodedSize(full)+len(fullFollowUp) {
 				return deltaOnly, deltaFollowUp
 			}
 			return full, fullFollowUp

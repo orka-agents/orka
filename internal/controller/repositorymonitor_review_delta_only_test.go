@@ -293,6 +293,9 @@ func TestRepositoryMonitorDeltaOnlyContextKeepsDeletionsOutsideDelta(t *testing.
 			t.Fatalf("prompt lost the deleted lines in %s", files[index].Filename)
 		}
 	}
+	if file := embedded.Files[1]; file.Patch != "" || file.PatchOmitted != repositoryMonitorReviewContextPatchIncremental {
+		t.Fatalf("unrelated covered patch %s was not omitted", file.Path)
+	}
 }
 
 func TestRepositoryMonitorDeltaOnlyRejectsPerFileOmissions(t *testing.T) {
@@ -344,8 +347,8 @@ func TestRepositoryMonitorDeltaOnlyRejectsPerFileOmissions(t *testing.T) {
 	}
 }
 
-func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.T) {
-	t.Parallel()
+func deltaOnlyNearBudgetFixture(t *testing.T, headroom, lastPatchPadding int) (repositoryMonitorPullRequest, repositoryMonitorReviewContext, repositoryMonitorReviewContext, repositoryMonitorReviewPlan) {
+	t.Helper()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	files := deltaOnlyTestFiles(62, 1)
 	deltaFiles := slices.Clone(files[:12])
@@ -353,6 +356,8 @@ func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.
 	for index := range 11 {
 		current.Files[index].Patch = "@@ -1,0 +1 @@\n+" + strings.Repeat("x", 60<<10)
 	}
+	last := &current.Files[len(current.Files)-1]
+	last.Patch = strings.TrimSuffix(last.Patch, "\n") + strings.Repeat("x", lastPatchPadding) + "\n"
 	since := pr
 	since.BaseSHA = "reviewed"
 	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", since, deltaFiles)
@@ -361,7 +366,7 @@ func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.
 		BaseSHA: pr.BaseSHA, Delta: deltaFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(deltaFiles),
 	}
 	fullInstructions := renderRepositoryMonitorFollowUpPrompt(plan, renderRepositoryMonitorReviewDelta(delta), false)
-	remaining := repositoryMonitorReviewContextMaxBytes - len(fullInstructions) - repositoryMonitorReviewContextEncodedSize(current)
+	remaining := repositoryMonitorReviewContextMaxBytes - len(fullInstructions) - repositoryMonitorReviewContextEncodedSize(current) - headroom
 	if remaining <= 0 || remaining+len(current.Files[11].Patch) >= repositoryMonitorReviewContextMaxPatchBytes {
 		t.Fatalf("fixture cannot fill the remaining budget with one patch: %d bytes", remaining)
 	}
@@ -371,11 +376,56 @@ func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.
 	if !repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, delta) {
 		t.Fatal("fixture did not qualify for deltaOnly before sizing")
 	}
-	want := slices.Clone(current.Files)
+	return pr, current, delta, plan
+}
+
+func TestRepositoryMonitorDeltaOnlyKeepsSmallerFullContextNearBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		headroom int
+	}{
+		{"delta exceeds budget", 0},
+		{"both encodings fit", 16 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, current, delta, plan := deltaOnlyNearBudgetFixture(t, tc.headroom, 0)
+			fullSize, deltaSize := deltaOnlyCandidateSizes(current, delta, plan)
+			if fullSize > repositoryMonitorReviewContextMaxBytes || fullSize >= deltaSize || (deltaSize <= repositoryMonitorReviewContextMaxBytes) != (tc.headroom > 0) {
+				t.Fatalf("unexpected fixture sizes: full = %d, deltaOnly = %d", fullSize, deltaSize)
+			}
+			want := slices.Clone(current.Files)
+			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
+			embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+			if !ok || !slices.Equal(embedded.Files, want) || embedded.Truncated.Files || embedded.Truncated.Bytes || strings.Contains(prompt, "read them from the checkout") {
+				t.Fatal("larger deltaOnly encoding displaced full patches or file entries")
+			}
+		})
+	}
+}
+
+func deltaOnlyCandidateSizes(current, delta repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) (int, int) {
+	deltaContext := renderRepositoryMonitorReviewDelta(delta)
+	return repositoryMonitorReviewContextEncodedSize(current) + len(renderRepositoryMonitorFollowUpPrompt(plan, deltaContext, false)),
+		repositoryMonitorReviewContextEncodedSize(repositoryMonitorReviewContextDeltaOnly(current, delta)) + len(renderRepositoryMonitorFollowUpPrompt(plan, deltaContext, true))
+}
+
+func TestRepositoryMonitorDeltaOnlyPrefersCompleteContextOverSmallerTruncatedFull(t *testing.T) {
+	t.Parallel()
+	pr, current, delta, plan := deltaOnlyNearBudgetFixture(t, -1, 16<<10)
+	full := current
+	full.Files = slices.Clone(current.Files)
+	fullInstructions := renderRepositoryMonitorFollowUpPrompt(plan, renderRepositoryMonitorReviewDelta(delta), false)
+	full = repositoryMonitorReviewContextWithin(full, repositoryMonitorReviewContextMaxBytes-len(fullInstructions))
+	_, deltaSize := deltaOnlyCandidateSizes(current, delta, plan)
+	if !full.Truncated.Files || deltaSize > repositoryMonitorReviewContextMaxBytes || deltaSize <= repositoryMonitorReviewContextEncodedSize(full)+len(fullInstructions) {
+		t.Fatal("fixture must produce a fitting deltaOnly candidate larger than the truncated full candidate")
+	}
+	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
 	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
 	embedded, ok := repositoryMonitorReviewPromptContext(prompt)
-	if !ok || !slices.Equal(embedded.Files, want) || embedded.Truncated.Files || embedded.Truncated.Bytes || strings.Contains(prompt, "read them from the checkout") {
-		t.Fatal("larger deltaOnly encoding displaced full patches or file entries")
+	if !ok || len(embedded.Files) != len(current.Files) || embedded.Files[len(embedded.Files)-1].PatchOmitted != repositoryMonitorReviewContextPatchIncremental || repositoryMonitorReviewContextGap(prompt) != "" {
+		t.Fatal("smaller truncated full encoding displaced complete deltaOnly context")
 	}
 }
 

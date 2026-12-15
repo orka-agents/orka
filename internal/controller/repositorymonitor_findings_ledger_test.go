@@ -192,7 +192,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		}
 	}
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "reviewed"}
-	files := deltaOnlyTestFiles(2, 5)
+	files := deltaOnlyTestFiles(2, 400)
 	files[0].Filename = "pr.go"
 	prFiles := map[string]struct{}{files[0].Filename: {}, files[1].Filename: {}}
 	plan := func(head string) repositoryMonitorReviewPlan {
@@ -235,10 +235,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		t.Fatalf("plan base SHA and changed lines = %q and %d, want %q and 502", got.BaseSHA, got.DeltaChangedLines, pr.BaseSHA)
 	}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
-	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, got)
-	if embedded, ok := repositoryMonitorReviewPromptContext(prompt); !ok || len(embedded.Files) != len(files) || embedded.Files[1].Patch == "" {
-		t.Fatal("a large reverted file did not trigger full patch context")
-	}
+	assertRepositoryMonitorRevertedFileShare(t, monitor, pr, current, got)
 	compareStatus = "diverged"
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
 		t.Fatalf("rewritten history plan = %+v, want full", got)
@@ -272,14 +269,35 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	}
 }
 
+func assertRepositoryMonitorRevertedFileShare(t *testing.T, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) {
+	t.Helper()
+	for _, countReverted := range []bool{true, false} {
+		if !countReverted {
+			plan.DeltaChangedLines = repositoryMonitorCompareChangedLines(plan.Delta)
+		}
+		prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+		embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || len(embedded.Files) != len(current.Files) {
+			t.Fatal("prompt lost file entries")
+		}
+		if file := embedded.Files[1]; countReverted && file.Patch != current.Files[1].Patch || !countReverted && (file.Patch != "" || file.PatchOmitted != repositoryMonitorReviewContextPatchIncremental) {
+			t.Fatalf("unexpected patch retention with %d delta lines: omission %q", plan.DeltaChangedLines, file.PatchOmitted)
+		}
+	}
+}
+
 func assertRepositoryMonitorUnfinishedReviewPlan(t *testing.T, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) {
 	t.Helper()
-	if plan.Mode != repositoryMonitorReviewModeFull || plan.baseID() != "unfinished" {
-		t.Fatalf("plan for %s from an unfinished review with complete context = %+v, want full", pr.HeadSHA, plan)
+	want := repositoryMonitorReviewModeFull
+	if pr.HeadSHA == "reviewed" {
+		want = repositoryMonitorReviewModeSameHead
+	}
+	if plan.Mode != want || plan.baseID() != "unfinished" {
+		t.Fatalf("plan for %s from an unfinished review = %+v, want %s", pr.HeadSHA, plan, want)
 	}
 	prompt := buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
-	if strings.Contains(prompt, "Report in \"findings\" only") || strings.Contains(prompt, `"patchOmitted": "incremental"`) {
-		t.Fatalf("full review of %s still restricts findings or omits previously reviewed patches", pr.HeadSHA)
+	if strings.Contains(prompt, `"patchOmitted": "incremental"`) || (want == repositoryMonitorReviewModeSameHead && !strings.Contains(prompt, "Review the whole pull request again")) {
+		t.Fatalf("re-review of %s does not request a full rescan", pr.HeadSHA)
 	}
 }
 

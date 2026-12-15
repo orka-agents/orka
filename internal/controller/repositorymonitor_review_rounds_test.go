@@ -174,7 +174,38 @@ func TestRepositoryMonitorMaxRoundsEscalatesNeedsChanges(t *testing.T) {
 			if sawEvent != escalated {
 				t.Fatalf("escalation event recorded = %t, want %t", sawEvent, escalated)
 			}
+			if escalated {
+				assertRepositoryMonitorEscalatedSameHeadReview(t, r, monitor, item, record, findings[0])
+			}
 		})
+	}
+}
+
+func assertRepositoryMonitorEscalatedSameHeadReview(t *testing.T, r *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ReviewRecord, finding repositoryMonitorReviewFinding) {
+	t.Helper()
+	ctx := context.Background()
+	pr := repositoryMonitorPullRequest{Number: item.Number, BaseSHA: "base", HeadSHA: item.HeadSHA}
+	plan, err := r.planRepositoryMonitorReview(ctx, monitor, "orka-agents", "orka", "", pr, nil)
+	if err != nil || plan.Mode != repositoryMonitorReviewModeSameHead || plan.baseID() != record.ID {
+		t.Fatalf("same-head plan = %+v, err = %v", plan, err)
+	}
+	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, deltaOnlyTestFiles(2, 10))
+	task := repositoryMonitorReviewIngestTestTask("review-h2-again", monitor.Name, item.Number, item.HeadSHA)
+	task.Spec.Prompt = buildRepositoryMonitorReviewPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+	if !strings.Contains(task.Spec.Prompt, finding.ID) {
+		t.Fatalf("prompt did not include open finding %s", finding.ID)
+	}
+	ingestPlan, err := r.repositoryMonitorReviewPlanForTask(ctx, monitor, item, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictPassed}
+	ledger := repositoryMonitorMergeFindingLedger(ingestPlan, review, item.HeadSHA, repositoryMonitorReviewRecordID(task), nil)
+	if len(ledger) != 1 || ledger[0].ID != finding.ID || !repositoryMonitorFindingOpen(ledger[0]) {
+		t.Fatalf("same-head ledger = %+v, want original finding %s to stay open", ledger, finding.ID)
+	}
+	if got := repositoryMonitorDerivedReviewVerdict(monitor.Spec, review.Verdict, ledger); got != repositoryMonitorReviewVerdictNeedsChanges {
+		t.Fatalf("same-head verdict before maxRounds = %q, want needs_changes", got)
 	}
 }
 

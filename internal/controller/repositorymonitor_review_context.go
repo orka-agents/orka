@@ -716,7 +716,7 @@ func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMo
 	return true
 }
 
-func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
+func repositoryMonitorReviewDeltaPaths(delta repositoryMonitorReviewContext) map[string]struct{} {
 	inDelta := make(map[string]struct{}, len(delta.Files)*2)
 	for _, file := range delta.Files {
 		inDelta[file.Path] = struct{}{}
@@ -724,16 +724,20 @@ func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMoni
 			inDelta[file.PreviousPath] = struct{}{}
 		}
 	}
+	return inDelta
+}
+
+func repositoryMonitorReviewCanOmitPatch(file repositoryMonitorReviewContextFile, inDelta map[string]struct{}) bool {
+	_, changed := inDelta[file.Path]
+	_, renamed := inDelta[file.PreviousPath]
+	return file.Deletions == 0 && !changed && (file.PreviousPath == "" || !renamed)
+}
+
+func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
+	inDelta := repositoryMonitorReviewDeltaPaths(delta)
 	files := slices.Clone(reviewContext.Files)
 	for i, file := range files {
-		if file.Patch == "" || file.PatchOmitted != "" {
-			continue
-		}
-		_, changed := inDelta[file.Path]
-		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
-			changed = true
-		}
-		if changed {
+		if file.Patch == "" || file.PatchOmitted != "" || !repositoryMonitorReviewCanOmitPatch(file, inDelta) {
 			continue
 		}
 		files[i].PatchSHA256 = repositoryMonitorReviewedFile(file).PatchSHA256
@@ -781,26 +785,14 @@ func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan
 	if plan.BaseSHA == "" || plan.BaseSHA != reviewContext.BaseSHA || len(plan.BaseFiles) == 0 {
 		return false
 	}
-	inDelta := make(map[string]struct{}, len(delta.Files)*2)
-	for _, file := range delta.Files {
-		inDelta[file.Path] = struct{}{}
-		if file.PreviousPath != "" {
-			inDelta[file.PreviousPath] = struct{}{}
-		}
-	}
+	inDelta := repositoryMonitorReviewDeltaPaths(delta)
 	reviewed := make(map[repositoryMonitorReviewedFileKey]struct{}, len(plan.BaseFiles))
 	for _, file := range plan.BaseFiles {
 		reviewed[file] = struct{}{}
 	}
 	for _, file := range reviewContext.Files {
-		if _, changed := inDelta[file.Path]; changed {
+		if !repositoryMonitorReviewCanOmitPatch(file, inDelta) {
 			continue
-		}
-		if _, renamed := inDelta[file.PreviousPath]; file.PreviousPath != "" && renamed {
-			continue
-		}
-		if file.Deletions > 0 {
-			return false
 		}
 		if _, ok := reviewed[repositoryMonitorReviewedFile(file)]; !ok {
 			return false
