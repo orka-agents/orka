@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -14,6 +15,32 @@ import (
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 )
+
+func TestRepositoryMonitorCancelsLateReviewTaskForStoppedTarget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("stop-late-review")
+	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now(), store.MonitorItem{SkipReason: repositoryMonitorIssueSkipStoppedByCommand})
+	task := repositoryMonitorReviewIngestTestTask("late-review", monitor.Name, 7, repositoryMonitorRereviewHead)
+	task.Status.Phase = corev1alpha1.TaskPhaseRunning
+	task.Labels = map[string]string{
+		labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
+		labels.LabelGitHubTarget:      repositoryMonitorPullRequestKind,
+		labels.LabelGitHubNumber:      "7",
+	}
+	kube := fake.NewClientBuilder().WithScheme(repositoryMonitorValidationTestScheme(t)).WithStatusSubresource(task).WithObjects(task).Build()
+	stale := interceptor.NewClient(kube, interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return nil },
+	})
+	reconciler := &RepositoryMonitorReconciler{Client: stale, APIReader: kube, Store: db}
+	stopped, err := reconciler.cancelRepositoryMonitorReviewTaskIfStopped(ctx, monitor, 7)
+	require.NoError(t, err)
+	require.True(t, stopped)
+	current := &corev1alpha1.Task{}
+	require.NoError(t, kube.Get(ctx, client.ObjectKeyFromObject(task), current))
+	require.Equal(t, corev1alpha1.TaskPhaseCancelled, current.Status.Phase)
+}
 
 func TestRepositoryMonitorCancellationRevokesJobBeforeStatusWrite(t *testing.T) {
 	t.Parallel()
