@@ -361,8 +361,8 @@ func TestRepositoryMonitorInventoryWithUnavailableValidation(t *testing.T) {
 
 			poll("poll-1", 0)
 			item, err = db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
-			if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewBackoff {
-				t.Fatalf("item=%+v err=%v, want review_backoff", item, err)
+			if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewBackoff || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
+				t.Fatalf("item=%+v err=%v, want review_backoff with needs_human verdict", item, err)
 			}
 			status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", State: repositoryMonitorItemStateOpen}, item)
 			if err != nil || status != repositoryMonitorStatusPending || !strings.Contains(description, "retrying after") {
@@ -458,10 +458,12 @@ func TestRepositoryMonitorUnavailableValidationReviewFailureStreak(t *testing.T)
 	}
 	record("unavailable-after-other", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
 	assertFailures(monitor, head, 1)
+	monitor.Spec.Review.FailedAttemptBackoff = &metav1.Duration{Duration: time.Millisecond}
+	const attemptsToReachHour = 23
 	for i := range 29 {
 		record(fmt.Sprintf("unavailable-repeat-%d", i), repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
 	}
-	long := assertFailures(monitor, head, repositoryMonitorMaxFailedAttemptsLimit)
+	long := assertFailures(monitor, head, attemptsToReachHour)
 	if long.exhausted() {
 		t.Fatal("repeated unavailable validation must never park the head")
 	}
@@ -479,9 +481,12 @@ func TestRepositoryMonitorUnavailableValidationReviewFailureStreak(t *testing.T)
 	}
 	record("unavailable-between", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
 	record("task-failed-after", repositoryMonitorReviewVerdictFailed, "", "[]", "")
-	between := assertFailures(monitor, head, repositoryMonitorMaxFailedAttemptsLimit)
+	between := assertFailures(monitor, head, attemptsToReachHour)
 	if between.exhausted() || between.Failed != 1 {
 		t.Fatalf("an unavailable validation must end the run of failed reviews: %+v", between)
+	}
+	if status, description, ok := repositoryMonitorReviewFailureReadiness(between, between.LastFailureAt.Add(time.Second)); !ok || status != repositoryMonitorStatusPending || !strings.HasPrefix(description, "Review failed 1 time(s); retrying after ") {
+		t.Fatalf("readiness for mixed streak = %q %q, want pending with one failed review", status, description)
 	}
 	if status, description, ok := repositoryMonitorReviewFailureReadiness(long, long.LastFailureAt.Add(time.Second)); !ok || status != repositoryMonitorStatusPending || strings.Contains(description, "failed") {
 		t.Fatalf("readiness for unavailable validation = %q %q", status, description)

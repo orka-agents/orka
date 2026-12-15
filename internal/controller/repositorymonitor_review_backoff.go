@@ -46,6 +46,13 @@ func (s repositoryMonitorReviewFailureState) backingOff(now time.Time) bool {
 	return s.Failures > 0 && !s.exhausted() && now.Before(s.NextAttemptAt)
 }
 
+func (s repositoryMonitorReviewFailureState) backoffVerdict() string {
+	if s.Failed > 0 {
+		return repositoryMonitorReviewVerdictFailed
+	}
+	return repositoryMonitorReviewVerdictNeedsHuman
+}
+
 func repositoryMonitorReviewMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
 	limit := spec.Review.MaxFailedAttempts
 	if limit == nil || *limit < 1 || *limit > repositoryMonitorMaxFailedAttemptsLimit {
@@ -92,6 +99,15 @@ func repositoryMonitorReviewFailedAttemptDelay(spec corev1alpha1.RepositoryMonit
 	return delay + jitter
 }
 
+func repositoryMonitorReviewFailureHistoryLimit(spec corev1alpha1.RepositoryMonitorSpec) int {
+	base, ceiling := repositoryMonitorReviewFailedAttemptBackoffBounds(spec)
+	attempts := 1
+	for delay := base; delay < ceiling; delay *= 2 {
+		attempts++
+	}
+	return max(attempts, repositoryMonitorReviewMaxFailedAttempts(spec))
+}
+
 func repositoryMonitorReviewFailureStateFromStreak(spec corev1alpha1.RepositoryMonitorSpec, records []store.ReviewRecord) repositoryMonitorReviewFailureState {
 	state := repositoryMonitorReviewFailureState{MaxAttempts: repositoryMonitorReviewMaxFailedAttempts(spec)}
 	for state.Failed < len(records) && state.Failed < state.MaxAttempts &&
@@ -100,7 +116,7 @@ func repositoryMonitorReviewFailureStateFromStreak(spec corev1alpha1.RepositoryM
 	}
 	state.Failures = state.Failed
 	if state.Failed < len(records) && state.Failed < state.MaxAttempts {
-		state.Failures = min(len(records), repositoryMonitorMaxFailedAttemptsLimit)
+		state.Failures = min(len(records), repositoryMonitorReviewFailureHistoryLimit(spec))
 	}
 	if state.Failures > 0 {
 		state.LastFailureAt = records[0].CreatedAt
@@ -147,7 +163,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 		Kind:        repositoryMonitorPullRequestKind,
 		Number:      number,
 		HeadSHA:     headSHA,
-		Limit:       repositoryMonitorMaxFailedAttemptsLimit,
+		Limit:       repositoryMonitorReviewFailureHistoryLimit(monitor.Spec),
 	})
 	if err != nil {
 		return repositoryMonitorReviewFailureState{}, err
@@ -301,7 +317,7 @@ func repositoryMonitorReviewFailureReadiness(state repositoryMonitorReviewFailur
 	case state.backingOff(now) && state.Failed == 0:
 		return repositoryMonitorStatusPending, fmt.Sprintf("Required validation was unavailable; retrying after %s.", state.NextAttemptAt.UTC().Format("15:04 UTC")), true
 	case state.backingOff(now):
-		return repositoryMonitorStatusPending, fmt.Sprintf("Review failed %d time(s); retrying after %s.", state.Failures, state.NextAttemptAt.UTC().Format("15:04 UTC")), true
+		return repositoryMonitorStatusPending, fmt.Sprintf("Review failed %d time(s); retrying after %s.", state.Failed, state.NextAttemptAt.UTC().Format("15:04 UTC")), true
 	default:
 		return "", "", false
 	}

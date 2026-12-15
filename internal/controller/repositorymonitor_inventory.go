@@ -321,7 +321,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			switch skipReason {
 			case repositoryMonitorSkipReasonReviewBackoff:
-				item.LastVerdict = repositoryMonitorReviewVerdictFailed
+				item.LastVerdict = failureState.backoffVerdict()
 			case repositoryMonitorSkipReasonReviewFailedRepeatedly:
 				item.LastVerdict = repositoryMonitorReviewVerdictNeedsHuman
 				announced, err := r.repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx, monitor, pr.Number, pr.HeadSHA, failureState.LastFailureAt)
