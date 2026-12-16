@@ -1048,6 +1048,7 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "confidence": "low|medium|high",
   "repairable": false,
   "summary": "Short maintainer-facing summary.",
+  "reviewerConcern": "Optional concrete reason for human judgment.",
   "findings": [
     {
       "priority": "P0|P1|P2|P3",
@@ -1071,7 +1072,7 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "suggestedComment": "Draft prose. Orka may render or ignore this."
 }
 
-Reserve verdict "skipped" for a head you genuinely cannot evaluate (for example the checkout does not match this head SHA) and explain why in summary.
+If you report "needs_human", use the optional "reviewerConcern" field to explain the concrete issue that requires human judgment, not to restate the summary. A fixed finding is not a reason to escalate. Reserve verdict "skipped" for a head you genuinely cannot evaluate (for example the checkout does not match this head SHA) and explain why in summary.
 
 Pull request diff context:
 %s

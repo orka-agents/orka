@@ -1737,6 +1737,115 @@ func TestRepositoryMonitorIngestDowngradesPassedVerdictWithoutCompleteContext(t 
 	}
 }
 
+func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, concern, security, want, coerced string
+		priorFinding, fixed, contextGap        bool
+	}{
+		{name: "empty", want: "passed", coerced: "passed"},
+		{name: "fixed", priorFinding: true, fixed: true, concern: " \t", want: "passed", coerced: "passed"},
+		{name: "open", priorFinding: true, want: "needs_changes", coerced: "needs_changes"},
+		{name: "explicit", concern: "A maintainer must confirm the intended compatibility contract.", want: "needs_human"},
+		{name: "security", security: "needs_human", want: "needs_human"},
+		{name: "context-gate", contextGap: true, want: "needs_human", coerced: "passed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			state := setupControllerSQLiteStore(t)
+			monitor, secret := repositoryMonitorInventoryTestObjects(tc.name)
+			postPassed := true
+			monitor.Spec.Review.Publish = corev1alpha1.RepositoryMonitorReviewPublishSpec{
+				Enabled: true, Event: repositoryMonitorPublishEventComment, PostPassed: &postPassed,
+			}
+			task := repositoryMonitorReviewIngestTestTask(tc.name+"-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
+			if tc.contextGap {
+				task.Spec.Prompt = "review without embedded context"
+			}
+			if tc.priorFinding {
+				prior := &store.ReviewRecord{
+					ID: "prior-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+					Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "prior-head", Verdict: "needs_changes",
+					TaskName: "prior-task", TaskNamespace: monitor.Namespace,
+					FindingsJSON: `[{"id":"f-prior","status":"open","priority":"P1","title":"Prior blocker"}]`,
+				}
+				if err := state.CreateReviewRecord(ctx, prior); err != nil {
+					t.Fatal(err)
+				}
+				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: prior}) + "\n"
+			}
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			server := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: repositoryMonitorTestHeadSHA})
+			t.Cleanup(server.Close)
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monitor, task, secret)...).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: state, ResultStore: state, GitHubAPIBaseURL: server.URL}
+			result := repositoryMonitorReviewResultEnvelopeWith(t, 1, repositoryMonitorTestHeadSHA, "needs_human", func(payload map[string]any) {
+				payload["summary"] = "Generic reviewer summary."
+				payload["findings"] = []repositoryMonitorReviewFinding{}
+				if tc.concern != "" {
+					payload["reviewerConcern"] = tc.concern
+				}
+				if tc.fixed {
+					payload["previousFindings"] = []repositoryMonitorReviewPreviousFinding{{ID: "f-prior", Status: "fixed"}}
+				}
+				if tc.security != "" {
+					payload["security"].(map[string]any)["status"] = tc.security
+				}
+				payload["security"].(map[string]any)["notes"] = "Reviewer notes."
+			})
+			seedRepositoryMonitorQueuedReview(t, ctx, state, monitor.Name, task.Name, result)
+			item, err := state.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				queued := *item
+				if handled, err := reconciler.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, &queued, task); err != nil || !handled {
+					t.Fatalf("ingest = (%v, %v)", handled, err)
+				}
+			}
+			if got := repositoryMonitorExtractVerdictFromReviewBody(server.PostedReview.Body); got != tc.want || server.PostCount != 1 {
+				t.Fatalf("posted verdict = %q, posts = %d; want %q once", got, server.PostCount, tc.want)
+			}
+			if tc.coerced == "" {
+				requireRepositoryMonitorCoercions(t, ctx, reconciler, monitor, nil)
+			} else {
+				requireRepositoryMonitorCoercions(t, ctx, reconciler, monitor, map[string]string{repositoryMonitorReviewRecordID(task): tc.coerced})
+			}
+		})
+	}
+}
+
+func requireRepositoryMonitorCoercions(t *testing.T, ctx context.Context, reconciler *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, want map[string]string) {
+	t.Helper()
+	events, _, err := reconciler.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorReviewVerdictCoercedEvent, Limit: 10,
+	})
+	if err != nil || len(events) != len(want) {
+		t.Fatalf("coercion events = %v, err = %v; want %d events", events, err, len(want))
+	}
+	seen := make(map[string]bool, len(events))
+	for _, event := range events {
+		var metadata map[string]string
+		if err := json.Unmarshal([]byte(event.MetadataJSON), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		id := metadata[eventReviewIDField]
+		if seen[id] || want[id] == "" || metadata[eventVerdictField] != want[id] || len(metadata) != 4 ||
+			metadata["previousVerdict"] != "needs_human" || metadata[eventReasonField] != "unsupported_reviewer_escalation" ||
+			event.Summary != "Normalized an unsupported reviewer escalation" {
+			t.Fatalf("unexpected coercion event: %+v", event)
+		}
+		seen[id] = true
+	}
+}
+
 func TestRepositoryMonitorReconcileIngestsTypedReviewResult(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
