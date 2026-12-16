@@ -172,7 +172,7 @@ func (b *ahpBackend) startTurn(ctx context.Context, principal ahphost.Principal,
 	name := fmt.Sprintf("%s-t%d", record.OrkaSession, number)
 	first := record.SessionTurns == 0
 	if !first && b.h.sessionStore != nil {
-		if _, err := b.h.sessionStore.GetSession(ctx, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
+		if _, err := transcriptSessionType(ctx, b.h.sessionStore, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
 			first = true
 		}
 	}
