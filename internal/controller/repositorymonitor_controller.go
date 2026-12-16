@@ -596,7 +596,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	}
 
 	var queuedRun *store.MonitorRun
-	if !state.suspended && state.scheduleErr == nil && state.schedule != nil {
+	if !state.suspended && state.scheduleErr == nil && state.schedule != nil && !pendingReviews {
 		run, next, err := r.enqueueScheduledRunIfDue(ctx, monitor, state.schedule, runRetryAfter)
 		if err != nil {
 			logger.Error(err, "failed to enqueue scheduled repository monitor run")
@@ -864,18 +864,19 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRunStarted(ctx cont
 	return r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunStartedEvent, "Repository monitor run started", map[string]any{repositoryMonitorRunAttemptField: attempt})
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionWaitDelay(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) (time.Duration, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionWaitDelay(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) time.Duration {
 	delay, _ := r.repositoryMonitorRepairRunWakeup()
 	started, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID, EventType: repositoryMonitorRunStartedEvent, Limit: 1,
 	})
 	if err != nil {
-		return 0, err
+		log.FromContext(ctx).Error(err, "read the repair run start for its Session wait backoff; using the base delay", "run", run.ID)
+		return delay
 	}
 	if len(started) > 0 && !started[0].CreatedAt.IsZero() {
 		delay = max(delay, time.Since(started[0].CreatedAt)/2)
 	}
-	return min(delay, repositoryMonitorRepairSessionWaitMaxDelay), nil
+	return min(delay, repositoryMonitorRepairSessionWaitMaxDelay)
 }
 
 func (r *RepositoryMonitorReconciler) processSelectedMonitorRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run store.MonitorRun, owner, repository string) (*store.MonitorRun, time.Duration, error) {
@@ -916,10 +917,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	run.CreatedTaskCount = createdTasks
 	run.SkippedCount = skipped
 	if errors.Is(processErr, errRepositoryMonitorRepairSessionTaskPending) {
-		delay, err := r.repositoryMonitorRepairSessionWaitDelay(ctx, monitor, &run)
-		if err != nil {
-			return nil, 0, err
-		}
+		delay := r.repositoryMonitorRepairSessionWaitDelay(ctx, monitor, &run)
 		wakeup := time.Now().Add(delay).UTC().Truncate(time.Millisecond)
 		if err := r.deferRepositoryMonitorRepairRun(ctx, &run, repositoryMonitorRunPhaseWaitingForSession, wakeup); err != nil {
 			return nil, 0, err

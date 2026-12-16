@@ -1386,14 +1386,16 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if err != nil || !stale {
 		return err
 	}
-	tasks := &corev1alpha1.TaskList{}
-	if err := reader.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingFields{acpTaskSessionNameField: sessionName}); err != nil {
-		return err
-	}
-	for i := range tasks.Items {
-		task := &tasks.Items[i]
-		if ref := task.Spec.SessionRef; ref != nil && strings.TrimSpace(ref.Name) == sessionName && !task.Status.Phase.IsTerminal() {
-			return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorRepairSessionTaskPending, monitor.Namespace, sessionName, task.Name)
+	for _, lister := range []client.Reader{reader, r.Client} {
+		tasks := &corev1alpha1.TaskList{}
+		if err := lister.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingFields{acpTaskSessionNameField: sessionName}); err != nil {
+			return err
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if ref := task.Spec.SessionRef; ref != nil && strings.TrimSpace(ref.Name) == sessionName && !task.Status.Phase.IsTerminal() {
+				return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorRepairSessionTaskPending, monitor.Namespace, sessionName, task.Name)
+			}
 		}
 	}
 	if control.Lease != nil {
