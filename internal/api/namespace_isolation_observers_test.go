@@ -753,3 +753,97 @@ func TestNamespaceIsolationObserverMCPToolsReplayTheirRESTRoutes(t *testing.T) {
 	require.Equal(t, float64(http.StatusForbidden), mcpErrorStatus(t, created))
 	require.Empty(t, f.reviews)
 }
+
+func TestTaskEvidenceReadsConfirmTheAuthorizedTaskUID(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	const name = "evidence"
+	authorized := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: "uid-original"},
+		Status:     corev1alpha1.TaskStatus{Phase: "Succeeded", ResultRef: &corev1alpha1.ResultReference{Available: true}},
+	}
+	live := authorized.DeepCopy()
+	live.UID = "uid-replacement"
+	storage := newExecutionEventClientForTest(t)
+	require.NoError(t, storage.SaveResult(t.Context(), "default", name, []byte("replacement-only evidence")))
+	require.NoError(t, storage.SavePlan(t.Context(), "default", name, &store.PlanState{Summary: "replacement-only evidence"}))
+	appendStreamTestEvent(t, storage, name, "replacement-only evidence")
+
+	for _, test := range []struct {
+		name   string
+		reader *corev1alpha1.Task
+		status int
+	}{
+		{"replaced", live, http.StatusNotFound},
+		{"current", authorized, http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			h := NewHandlers(HandlersConfig{
+				Client:      fake.NewClientBuilder().WithScheme(scheme).WithObjects(authorized.DeepCopy()).Build(),
+				APIReader:   fake.NewClientBuilder().WithScheme(scheme).WithObjects(test.reader.DeepCopy()).Build(),
+				ResultStore: storage, PlanStore: storage, ExecutionEventStore: storage,
+			})
+			app := fiber.New()
+			app.Get("/api/v1/tasks/:id", h.GetTask)
+			app.Get("/api/v1/tasks/:id/logs", h.GetTaskLogs)
+			app.Get("/api/v1/tasks/:id/events", h.ListTaskEvents)
+			app.Get("/api/v1/tasks/:id/trace", h.GetTaskTrace)
+			app.Get("/api/v1/tasks/:id/result", h.GetTaskResult)
+			app.Get("/api/v1/tasks/:id/plan", h.GetTaskPlan)
+			app.Get("/api/v1/tasks/:id/approvals", h.ListTaskApprovals)
+			for _, suffix := range []string{"", "/logs", "/events", "/trace", "/result", "/plan", "/approvals"} {
+				response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+name+suffix+"?namespace=default", nil))
+				require.NoError(t, err)
+				body, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				require.Equal(t, test.status, response.StatusCode, "%s: %s", suffix, body)
+				if test.status == http.StatusNotFound {
+					require.NotContains(t, string(body), "replacement-only evidence", suffix)
+				}
+			}
+		})
+	}
+}
+
+func TestTaskLoadAppliesAHPPrivacyToTheLoadedTask(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	turn := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "turn", UID: "uid-turn",
+		Labels: map[string]string{labels.LabelAHPTurn: labels.LabelAHPTurnValue}}}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(turn).Build()
+	h := NewHandlers(HandlersConfig{Client: kube, APIReader: kube})
+	observers, err := ParseNamespaceIsolationObservers(testObserverList)
+	require.NoError(t, err)
+	for name, test := range map[string]struct {
+		identity *UserInfo
+		status   int
+	}{
+		"listed observer": {observers.observerIdentity(&UserInfo{Username: testObserverUsername, Namespace: "audit",
+			AuthType: AuthTypeTokenReview}), http.StatusNotFound},
+		"person": {&UserInfo{Username: "alice", Namespace: "default", AuthType: AuthTypeOIDC,
+			Issuer: "https://issuer.example", Subject: "alice"}, http.StatusNotFound},
+		"ServiceAccount in the watched namespace": {&UserInfo{Username: "system:serviceaccount:default:viewer",
+			Namespace: "default", AuthType: AuthTypeTokenReview}, http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app := fiber.New()
+			app.Get("/load", func(c fiber.Ctx) error {
+				c.Locals(UserInfoContextKey, test.identity)
+				if _, err := h.taskAccess().loadReadable(c, "getTask", "default", "turn"); err != nil {
+					return err
+				}
+				return c.SendStatus(http.StatusOK)
+			})
+			response, err := app.Test(httptest.NewRequest(http.MethodGet, "/load", nil))
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, test.status, response.StatusCode,
+				"the Task a handler loads is checked for AHP privacy, not only the earlier lookup")
+		})
+	}
+}

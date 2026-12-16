@@ -266,7 +266,14 @@ Group membership never makes a caller an observer.
   `404` on every marked per-Task route and are left out of `GET /api/v1/tasks`.
   To list a Task's children, use `GET /api/v1/tasks` with
   `labelSelector=orka.ai/parent-task=<name>`, which applies the same privacy to
-  each Task.
+  each Task. A parent name that isn't a valid label value, such as one longer
+  than 63 characters, is stored in that label in a shortened form with a hash
+  suffix. For such a parent, list Tasks without the selector and keep those
+  whose `metadata.ownerReferences` names the parent's UID.
+- Each evidence read is bound to the Task it authorized. The per-Task routes
+  check the loaded Task for AHP privacy, and after reading stored evidence they
+  confirm through an uncached read that the same Task UID still holds the name.
+  A Task deleted or replaced under the same name during the read returns `404`.
 
 ### Grant the read
 

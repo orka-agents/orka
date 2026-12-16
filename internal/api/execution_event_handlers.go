@@ -40,7 +40,8 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := h.taskAccess().ensureReadable(c, "listTaskEvents", namespace, taskName); err != nil {
+	task, err := h.taskAccess().loadReadable(c, "listTaskEvents", namespace, taskName)
+	if err != nil {
 		return err
 	}
 	if h.executionEventStore == nil {
@@ -66,6 +67,9 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 	latestSeq, err := h.executionEventStore.GetLatestExecutionEventSeq(c.Context(), namespace, events.ExecutionEventStreamTypeTask, taskName)
 	if err != nil {
 		return storageFailure(err, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
+	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
 	}
 
 	success = true
