@@ -246,6 +246,7 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		}
 	}
 	retryableRejection := actionKind == repositoryMonitorIssueActionImplementation && phase == repositoryMonitorIssuePhaseImplementationQueued &&
+		item.LastActionKind == repositoryMonitorIssueActionImplementation &&
 		item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && item.SkipReason == repositoryMonitorImplementationRejectedBeforePublication
 	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) && !retryableRejection &&
 		(actionKind != repositoryMonitorIssueActionPlan || item.WorkflowPhase != repositoryMonitorIssuePhasePlanned) {
@@ -1445,7 +1446,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 	}
 	if recordBlocksProgress {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = record.Verdict
+		item.SkipReason = repositoryMonitorAgentVerdictSkipReason(record.Verdict)
 		if record.ActionKind == repositoryMonitorIssueActionImplementation {
 			item.SkipReason = repositoryMonitorImplementationJobError(record.Verdict, task)
 			if err := r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
@@ -1467,7 +1468,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		case repositoryMonitorIssueActionPlan:
 			if !repositoryMonitorPlanReadyVerdict(record.Verdict) {
 				item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-				item.SkipReason = firstNonEmptyString(record.Verdict, "invalid_plan_result")
+				item.SkipReason = firstNonEmptyString(repositoryMonitorAgentVerdictSkipReason(record.Verdict), "invalid_plan_result")
 				break
 			}
 			item.WorkflowPhase = repositoryMonitorIssuePhasePlanned
@@ -1707,6 +1708,14 @@ func repositoryMonitorImplementationJobRejectedBeforePublication(job *store.Impl
 		job.PRNumber == 0 &&
 		job.PatchArtifactID == "" &&
 		job.MutationTaskName == ""
+}
+
+func repositoryMonitorAgentVerdictSkipReason(verdict string) string {
+	verdict = strings.TrimSpace(verdict)
+	if strings.EqualFold(verdict, repositoryMonitorImplementationRejectedBeforePublication) {
+		return repositoryMonitorReviewVerdictFailed
+	}
+	return verdict
 }
 
 func repositoryMonitorImplementationJobError(verdict string, task *corev1alpha1.Task) string {

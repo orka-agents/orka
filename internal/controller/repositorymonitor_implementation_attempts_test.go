@@ -416,10 +416,12 @@ func TestRepositoryMonitorImplementCommandRetriesAfterARejectionBeforePublicatio
 	for _, tc := range []struct {
 		name       string
 		skipReason string
+		lastAction string
 		wantBlock  bool
 	}{
-		{"rejected before publication", repositoryMonitorImplementationRejectedBeforePublication, false},
-		{"another failure", repositoryMonitorReviewVerdictFailed, true},
+		{"rejected before publication", repositoryMonitorImplementationRejectedBeforePublication, repositoryMonitorIssueActionImplementation, false},
+		{"another failure", repositoryMonitorReviewVerdictFailed, repositoryMonitorIssueActionImplementation, true},
+		{"reserved reason left by a plan", repositoryMonitorImplementationRejectedBeforePublication, repositoryMonitorIssueActionPlan, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -431,7 +433,7 @@ func TestRepositoryMonitorImplementCommandRetriesAfterARejectionBeforePublicatio
 			monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
 			monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = new(int32(0))
 			reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
-			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "62", Number: 62, SnapshotDigest: "sha256:retry", WorkflowPhase: repositoryMonitorIssuePhaseBlocked, SkipReason: tc.skipReason}
+			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "62", Number: 62, SnapshotDigest: "sha256:retry", WorkflowPhase: repositoryMonitorIssuePhaseBlocked, SkipReason: tc.skipReason, LastActionKind: tc.lastAction}
 			command := &store.CommandEvent{ID: "cmd-retry-" + tc.name, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 62, Source: "api", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
 			if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
 				t.Fatal(err)
@@ -447,6 +449,9 @@ func TestRepositoryMonitorImplementCommandRetriesAfterARejectionBeforePublicatio
 			transitionBlocked := strings.HasPrefix(action.BlockedReason, "phase_transition_not_allowed:")
 			if transitionBlocked != tc.wantBlock {
 				t.Fatalf("work action = %#v, transition blocked = %v, want %v", action, transitionBlocked, tc.wantBlock)
+			}
+			if !tc.wantBlock && action.BlockedReason != "implementation_attempt_budget_exhausted" {
+				t.Fatalf("work action = %#v, want the command to reach the attempt budget check", action)
 			}
 		})
 	}
@@ -469,5 +474,17 @@ func TestRepositoryMonitorRecoveredPreparationFailureIsRejectedBeforePublication
 		if got := repositoryMonitorImplementationJobError("failed", project(state)); got != "failed" {
 			t.Errorf("publication state %s job error = %q, want the attempt counted", state, got)
 		}
+	}
+}
+
+func TestRepositoryMonitorPlanVerdictCannotCarryTheReservedReason(t *testing.T) {
+	t.Parallel()
+	for _, verdict := range []string{repositoryMonitorImplementationRejectedBeforePublication, " Implementation_Rejected_Before_Publication "} {
+		if got := repositoryMonitorAgentVerdictSkipReason(verdict); got != repositoryMonitorReviewVerdictFailed {
+			t.Errorf("skip reason for agent verdict %q = %q, want %q", verdict, got, repositoryMonitorReviewVerdictFailed)
+		}
+	}
+	if got := repositoryMonitorAgentVerdictSkipReason(" needs_human "); got != "needs_human" {
+		t.Errorf("skip reason for an ordinary verdict = %q, want it kept", got)
 	}
 }
