@@ -248,6 +248,12 @@ type TaskExecutionStatus struct {
 	// +kubebuilder:validation:MaxLength=253
 	CommitSigningCredentialResourceVersion string `json:"commitSigningCredentialResourceVersion,omitempty"`
 
+	// TurnBudget reports the provider inference requests the attempt's prompt
+	// used against its maximum. It is set when the runtime reports it with the
+	// terminal event.
+	// +optional
+	TurnBudget *TaskTurnBudget `json:"turnBudget,omitempty"`
+
 	// Message contains bounded, sanitized execution context.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
@@ -256,6 +262,20 @@ type TaskExecutionStatus struct {
 	// LastTransitionTime is the last durable execution-state transition time.
 	// +optional
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+}
+
+// TaskTurnBudget is a prompt's provider inference request use and limit.
+// +kubebuilder:validation:XValidation:rule="self.used <= self.limit",message="used must not exceed limit"
+type TaskTurnBudget struct {
+	// Used is the number of provider inference requests the prompt made.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=1000
+	Used int32 `json:"used"`
+
+	// Limit is the prompt's maximum number of provider inference requests.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	Limit int32 `json:"limit"`
 }
 
 // TaskDeliveryState is the durable validation and publication lifecycle.

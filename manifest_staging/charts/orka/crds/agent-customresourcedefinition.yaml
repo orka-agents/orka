@@ -1540,6 +1540,18 @@ spec:
                     - copilot
                     - opencode
                     type: string
+                  wrapUpAtTurnPercent:
+                    description: |-
+                      WrapUpAtTurnPercent asks a built-in runtime to finish before its turn
+                      limit. Once a prompt has used this percentage of its maximum provider
+                      inference requests, the runtime supervisor adds one instruction to the
+                      next model request: finish the current change, run the checks once,
+                      summarise, and stop editing. The limit itself is unchanged. Omitted sends
+                      no instruction.
+                    format: int32
+                    maximum: 99
+                    minimum: 1
+                    type: integer
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
                 x-kubernetes-validations:
@@ -1557,6 +1569,9 @@ spec:
                 - message: runtime.skills are supported only on built-in runtime types;
                     external runtimeRef runtimes cannot receive skills
                   rule: '!has(self.skills) || self.skills.size() == 0 || has(self.type)'
+                - message: runtime.wrapUpAtTurnPercent is supported only on built-in
+                    runtime types
+                  rule: '!has(self.wrapUpAtTurnPercent) || has(self.type)'
               secretRef:
                 description: SecretRef references a Secret containing LLM API keys
                 properties:

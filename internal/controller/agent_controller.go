@@ -150,6 +150,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	return result, err
 }
 
+func validateAgentLimits(agent *corev1alpha1.Agent) error {
+	if err := validateAgentModelLimits(agent.Spec.Model); err != nil {
+		return err
+	}
+	return validateACPWrapUpAtTurnPercent(agent.Spec.Runtime)
+}
+
 func (r *AgentReconciler) validateAgent(ctx context.Context, agent *corev1alpha1.Agent) error {
 	if err := r.validateAgentIdentity(ctx, agent); err != nil {
 		return err
@@ -158,7 +165,7 @@ func (r *AgentReconciler) validateAgent(ctx context.Context, agent *corev1alpha1
 		return fmt.Errorf("runtime and providerRef are mutually exclusive")
 	}
 
-	if err := validateAgentModelLimits(agent.Spec.Model); err != nil {
+	if err := validateAgentLimits(agent); err != nil {
 		return err
 	}
 

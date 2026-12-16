@@ -162,6 +162,7 @@ func providerCapabilities(provider, model string) harnessv2.ProviderCapabilities
 		SupportsEmbeddedResources:    true,
 		SupportsNativePermissionAsk:  acp.BuiltInRuntimeSupportsNativePermissionAsk(provider),
 		SupportsToolOutputTokenLimit: acp.BuiltInRuntimeSupportsToolOutputTokenLimit(provider),
+		SupportsTurnWrapUp:           !isExternalACPProvider(provider),
 	}
 	if isExternalACPProvider(provider) {
 		capabilities.SupportsPermissions = false

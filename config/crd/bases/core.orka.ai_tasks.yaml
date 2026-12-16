@@ -3082,6 +3082,33 @@ spec:
                     - Cancelled
                     - OutcomeUnknown
                     type: string
+                  turnBudget:
+                    description: |-
+                      TurnBudget reports the provider inference requests the attempt's prompt
+                      used against its maximum. It is set when the runtime reports it with the
+                      terminal event.
+                    properties:
+                      limit:
+                        description: Limit is the prompt's maximum number of provider
+                          inference requests.
+                        format: int32
+                        maximum: 1000
+                        minimum: 1
+                        type: integer
+                      used:
+                        description: Used is the number of provider inference requests
+                          the prompt made.
+                        format: int32
+                        maximum: 1000
+                        minimum: 0
+                        type: integer
+                    required:
+                    - limit
+                    - used
+                    type: object
+                    x-kubernetes-validations:
+                    - message: used must not exceed limit
+                      rule: self.used <= self.limit
                 type: object
                 x-kubernetes-validations:
                 - message: execution outcome requires the matching terminal state

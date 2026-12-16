@@ -97,6 +97,7 @@ func buildACPAgentSessionConfiguration(
 		SystemPrompt:    systemPrompt,
 
 		ToolOutputTokenLimit: effectiveACPToolOutputTokenLimit(agent),
+		WrapUpTurnPercent:    effectiveACPWrapUpTurnPercent(agent),
 	}
 	if err := configuration.Validate(); err != nil {
 		return harnessv2.AgentSessionConfiguration{}, permanentACPAgentConfiguration(fmt.Errorf("ACP Agent session configuration: %w", err))
@@ -209,6 +210,27 @@ func effectiveACPReasoningEffort(agent *corev1alpha1.Agent) string {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(agent.Spec.Runtime.DefaultReasoningEffort))
+}
+
+func effectiveACPWrapUpTurnPercent(agent *corev1alpha1.Agent) int32 {
+	if agent == nil || agent.Spec.Runtime == nil || agent.Spec.Runtime.WrapUpAtTurnPercent == nil {
+		return 0
+	}
+	return *agent.Spec.Runtime.WrapUpAtTurnPercent
+}
+
+func validateACPWrapUpAtTurnPercent(runtimeCfg *corev1alpha1.AgentCLIRuntime) error {
+	if runtimeCfg == nil || runtimeCfg.WrapUpAtTurnPercent == nil {
+		return nil
+	}
+	if runtimeCfg.RuntimeRef != nil || runtimeCfg.Type == "" {
+		return fmt.Errorf("spec.runtime.wrapUpAtTurnPercent is only supported by built-in ACP runtimes")
+	}
+	percent := *runtimeCfg.WrapUpAtTurnPercent
+	if percent < harnessv2.MinWrapUpTurnPercent || percent > harnessv2.MaxWrapUpTurnPercent {
+		return fmt.Errorf("spec.runtime.wrapUpAtTurnPercent must be in range %d..%d", harnessv2.MinWrapUpTurnPercent, harnessv2.MaxWrapUpTurnPercent)
+	}
+	return nil
 }
 
 func effectiveACPToolOutputTokenLimit(agent *corev1alpha1.Agent) int32 {

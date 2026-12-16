@@ -103,6 +103,7 @@ func (in AgentSpec) MarshalJSON() ([]byte, error) {
 // +kubebuilder:validation:XValidation:rule="!has(self.contractVersion) || has(self.type)",message="runtime.contractVersion applies only to built-in runtime types; runtimeRef derives the protocol from the referenced AgentRuntime"
 // +kubebuilder:validation:XValidation:rule="!has(self.toolboxes) || self.toolboxes.size() == 0 || has(self.type)",message="runtime.toolboxes are supported only on built-in runtime types; external runtimeRef runtimes cannot mount toolboxes"
 // +kubebuilder:validation:XValidation:rule="!has(self.skills) || self.skills.size() == 0 || has(self.type)",message="runtime.skills are supported only on built-in runtime types; external runtimeRef runtimes cannot receive skills"
+// +kubebuilder:validation:XValidation:rule="!has(self.wrapUpAtTurnPercent) || has(self.type)",message="runtime.wrapUpAtTurnPercent is supported only on built-in runtime types"
 type AgentCLIRuntime struct {
 	// Type specifies which built-in CLI runtime to use. Use runtimeRef for admin-registered custom runtimes.
 	// +optional
@@ -126,6 +127,17 @@ type AgentCLIRuntime struct {
 	// +kubebuilder:validation:Maximum=1000
 	// +optional
 	DefaultMaxTurns *int32 `json:"defaultMaxTurns,omitempty"`
+
+	// WrapUpAtTurnPercent asks a built-in runtime to finish before its turn
+	// limit. Once a prompt has used this percentage of its maximum provider
+	// inference requests, the runtime supervisor adds one instruction to the
+	// next model request: finish the current change, run the checks once,
+	// summarise, and stop editing. The limit itself is unchanged. Omitted sends
+	// no instruction.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=99
+	// +optional
+	WrapUpAtTurnPercent *int32 `json:"wrapUpAtTurnPercent,omitempty"`
 
 	// DefaultAllowedTools lists the default tools allowed for tasks using this Agent
 	// +optional
@@ -285,6 +297,7 @@ func (in AgentCLIRuntime) MarshalJSON() ([]byte, error) {
 		ContractVersion        *AgentRuntimeContractVersion `json:"contractVersion,omitempty"`
 		RuntimeRef             *AgentRuntimeReference       `json:"runtimeRef,omitempty"`
 		DefaultMaxTurns        *int32                       `json:"defaultMaxTurns,omitempty"`
+		WrapUpAtTurnPercent    *int32                       `json:"wrapUpAtTurnPercent,omitempty"`
 		DefaultAllowedTools    *[]string                    `json:"defaultAllowedTools,omitempty"`
 		DefaultAllowBash       *bool                        `json:"defaultAllowBash,omitempty"`
 		DefaultReasoningEffort string                       `json:"defaultReasoningEffort,omitempty"`
@@ -302,6 +315,7 @@ func (in AgentCLIRuntime) MarshalJSON() ([]byte, error) {
 		ContractVersion:        in.ContractVersion,
 		RuntimeRef:             in.RuntimeRef,
 		DefaultMaxTurns:        in.DefaultMaxTurns,
+		WrapUpAtTurnPercent:    in.WrapUpAtTurnPercent,
 		DefaultAllowedTools:    defaultAllowedTools,
 		DefaultAllowBash:       in.DefaultAllowBash,
 		DefaultReasoningEffort: in.DefaultReasoningEffort,

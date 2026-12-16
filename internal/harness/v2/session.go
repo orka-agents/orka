@@ -120,6 +120,9 @@ const (
 	MinToolOutputTokenLimit int32 = 256
 	MaxToolOutputTokenLimit int32 = 32768
 
+	MinWrapUpTurnPercent int32 = 1
+	MaxWrapUpTurnPercent int32 = 99
+
 	providerKindCodex     = "codex"
 	providerKindClaude    = "claude"
 	providerKindCopilot   = "copilot"
@@ -140,6 +143,7 @@ type AgentSessionConfiguration struct {
 	SystemPrompt    string `json:"systemPrompt,omitempty"`
 
 	ToolOutputTokenLimit int32 `json:"toolOutputTokenLimit,omitempty"`
+	WrapUpTurnPercent    int32 `json:"wrapUpTurnPercent,omitempty"`
 }
 
 func (c AgentSessionConfiguration) Validate() error {
@@ -161,6 +165,9 @@ func (c AgentSessionConfiguration) Validate() error {
 	if err := validateToolOutputTokenLimit(c.ProviderKind, c.ToolOutputTokenLimit); err != nil {
 		return err
 	}
+	if err := ValidateWrapUpTurnPercent(c.WrapUpTurnPercent); err != nil {
+		return err
+	}
 	return validateBoundedString("agent system prompt", c.SystemPrompt, false, MaxAgentSystemPromptBytes)
 }
 
@@ -175,6 +182,27 @@ func validateToolOutputTokenLimit(providerKind string, limit int32) error {
 		return fmt.Errorf("provider %q does not support a tool output token limit", providerKind)
 	}
 	return nil
+}
+
+func ValidateWrapUpTurnPercent(percent int32) error {
+	if percent == 0 {
+		return nil
+	}
+	if percent < MinWrapUpTurnPercent || percent > MaxWrapUpTurnPercent {
+		return fmt.Errorf("wrap-up turn percent must be in range %d..%d", MinWrapUpTurnPercent, MaxWrapUpTurnPercent)
+	}
+	return nil
+}
+
+func WrapUpTurnThreshold(maxTurns, percent int32) int32 {
+	if percent < MinWrapUpTurnPercent || percent > MaxWrapUpTurnPercent || maxTurns < MinAgentMaxTurns {
+		return 0
+	}
+	threshold := int32((int64(maxTurns)*int64(percent) + 99) / 100)
+	if threshold >= maxTurns {
+		return 0
+	}
+	return threshold
 }
 
 func (c AgentSessionConfiguration) ValidateProfile(profile RuntimeProfile) error {

@@ -141,8 +141,9 @@ func CanonicalLegacyAgentConfigurationDigest(configuration AgentSessionConfigura
 	if err := configuration.Validate(); err != nil {
 		return "", err
 	}
-	if configuration.SystemPrompt != "" || configuration.ReasoningEffort != "" || configuration.ToolOutputTokenLimit != 0 {
-		return "", fmt.Errorf("legacy Agent configuration cannot bind system prompt, reasoning effort or tool output token limit")
+	if configuration.SystemPrompt != "" || configuration.ReasoningEffort != "" || configuration.ToolOutputTokenLimit != 0 ||
+		configuration.WrapUpTurnPercent != 0 {
+		return "", fmt.Errorf("legacy Agent configuration cannot bind system prompt, reasoning effort, tool output token limit or wrap-up turn percent")
 	}
 	canonical, err := CanonicalValue(map[string]any{
 		"agentUID": configuration.AgentUID, "agentGeneration": configuration.AgentGeneration,

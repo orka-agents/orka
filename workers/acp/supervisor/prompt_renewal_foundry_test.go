@@ -320,7 +320,7 @@ func TestFoundryLateRenewalContainmentPreservesContinuation(t *testing.T) {
 	next.Metadata.RequestDigest = ""
 	next.MCPAuthorization.PromptID = next.Metadata.PromptID
 	sealRequest(t, &next.Metadata.RequestDigest, next)
-	if err := session.activatePrompt(next, 5, time.Now().UTC()); err != nil {
+	if err := session.activatePrompt(next, harnessv2.AgentSessionConfiguration{MaxTurns: 5}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	current := &promptState{request: next, lease: next.Lease}

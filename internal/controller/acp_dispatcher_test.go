@@ -4006,6 +4006,9 @@ type dispatcherRuntimeServerOptions struct {
 	disablePermissions               bool
 	nativePermissionAsk              bool
 	toolOutputTokenLimit             bool
+	turnWrapUp                       bool
+	defaultTerminalEvent             harnessv2.EventType
+	turnBudget                       *harnessv2.TurnBudget
 	rejectCreate                     func(request harnessv2.CreateRuntimeSessionRequest) (status int, response *harnessv2.ErrorResponse, resident bool)
 	onDelete                         func(harnessv2.DeleteRuntimeSessionRequest)
 	deleteFailure                    func() *harnessv2.ErrorResponse
@@ -4068,6 +4071,7 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 			Provider: harnessv2.ProviderCapabilities{
 				ProviderKinds: []string{profile.ProviderKind}, Models: []string{profile.Model}, SupportsCancel: true,
 				SupportsPermissions: !options.disablePermissions, SupportsTools: true, SupportsNativePermissionAsk: options.nativePermissionAsk, SupportsToolOutputTokenLimit: options.toolOutputTokenLimit,
+				SupportsTurnWrapUp: options.turnWrapUp,
 			},
 			WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 			SupportsDrain:                     true,
@@ -4161,6 +4165,9 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventUpdate, Identity: identity(6, now.Add(5*time.Millisecond)), Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateDiagnostic, Diagnostic: &harnessv2.DiagnosticUpdate{Code: "provider_retry", Message: "provider retry recovered", Retryable: true}}})
 		_ = encoder.Encode(harnessv2.Event{Protocol: harnessv2.ProtocolVersion, Type: harnessv2.EventUpdate, Identity: identity(7, now.Add(6*time.Millisecond)), Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateAssistantMessageChunk, AssistantMessage: &harnessv2.AssistantMessageChunk{Text: "from runtime"}}})
 		terminalType := harnessv2.EventCompleted
+		if options.defaultTerminalEvent != "" {
+			terminalType = options.defaultTerminalEvent
+		}
 		if selected := terminalEvents[request.Metadata.PromptID]; selected != "" {
 			terminalType = selected
 		}
@@ -4178,6 +4185,7 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 					Model:   "served-model",
 					Usage:   harnessv2.UsageUpdate{InputTokens: 100, OutputTokens: 25, CachedInputTokens: new(uint64(40))},
 				},
+				TurnBudget: options.turnBudget,
 			}
 		case harnessv2.EventCancelled:
 			terminal.Cancelled = &harnessv2.CancelledEvent{
@@ -4189,6 +4197,7 @@ func newDispatcherRuntimeServerForPoolWithOptions(
 				StopReason: harnessv2.ACPStopReasonRefusal,
 				Code:       "deterministic_failure",
 				Message:    "deterministic test runtime failure",
+				TurnBudget: options.turnBudget,
 			}
 		case harnessv2.EventOutcomeUnknown:
 			terminal.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{
