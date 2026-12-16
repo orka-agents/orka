@@ -326,6 +326,8 @@ func (u PlanUpdate) Validate() error {
 	return nil
 }
 
+const usageScopeAttempt = "attempt"
+
 type UsageUpdate struct {
 	InputTokens           uint64  `json:"inputTokens,omitempty"`
 	OutputTokens          uint64  `json:"outputTokens,omitempty"`
@@ -335,13 +337,17 @@ type UsageUpdate struct {
 	CacheWriteInputTokens *uint64 `json:"cacheWriteInputTokens,omitempty"`
 	Scope                 string  `json:"scope,omitempty"`
 	Reported              bool    `json:"reported,omitempty"`
+	ProviderReported      bool    `json:"providerReported,omitempty"`
 	Complete              bool    `json:"complete,omitempty"`
 	ContextWindowUsed     *uint64 `json:"contextWindowUsed,omitempty"`
 	ContextWindowSize     *uint64 `json:"contextWindowSize,omitempty"`
 }
 
 func (u UsageUpdate) Validate() error {
-	if u.Scope != "" && u.Scope != "attempt" && u.Scope != "session" {
+	if u.ProviderReported && (!u.Reported || u.Scope != usageScopeAttempt || u.MissingInputTokens || u.MissingOutputTokens || u.ContextWindowUsed != nil) {
+		return fmt.Errorf("provider usage must report attempt input and output counts")
+	}
+	if u.Scope != "" && u.Scope != usageScopeAttempt && u.Scope != "session" {
 		return fmt.Errorf("unsupported usage scope")
 	}
 	if (u.MissingInputTokens && u.InputTokens != 0) || (u.MissingOutputTokens && u.OutputTokens != 0) {
@@ -575,7 +581,7 @@ func validateFailureUsage(usage *UsageUpdate) error {
 	if usage == nil {
 		return nil
 	}
-	if !usage.Reported || usage.Scope != "attempt" || usage.ContextWindowUsed != nil || usage.ContextWindowSize != nil {
+	if !usage.Reported || usage.Scope != usageScopeAttempt || usage.ContextWindowUsed != nil || usage.ContextWindowSize != nil {
 		return fmt.Errorf("failure usage must report attempt token counts")
 	}
 	if usage.Complete {

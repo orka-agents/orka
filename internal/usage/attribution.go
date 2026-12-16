@@ -72,6 +72,7 @@ func ExecutionEventObservation(event store.ExecutionEvent, attribution store.Usa
 		Provider      string `json:"provider"`
 		Model         string `json:"model"`
 		Scope         string `json:"usageScope"`
+		Source        string `json:"usageSource"`
 		Reported      bool   `json:"usageReported"`
 		Complete      bool   `json:"usageComplete"`
 		JournalKind   string `json:"journalKind"`
@@ -149,6 +150,10 @@ func ExecutionEventObservation(event store.ExecutionEvent, attribution store.Usa
 				observation.InputTokens, observation.OutputTokens = content.Input, content.Output
 				observation.CachedInputTokens, observation.CacheWriteInputTokens = content.Cached, content.CacheWrite
 				observation.Complete = content.Complete
+				if content.Source == store.UsageSourceProvider && content.Scope == store.UsageScopeAttempt && content.Reported &&
+					content.Input != nil && content.Output != nil {
+					observation.Source = store.UsageSourceProvider
+				}
 			}
 		default:
 			return nil, nil

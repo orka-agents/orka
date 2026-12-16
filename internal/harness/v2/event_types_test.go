@@ -35,6 +35,26 @@ func TestUsageUpdateValidateAllowsEmptySnapshot(t *testing.T) {
 	}
 }
 
+func TestProviderUsageRequiresReportedAttemptCounts(t *testing.T) {
+	valid := UsageUpdate{ProviderReported: true, Reported: true, Scope: "attempt"}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*UsageUpdate){
+		func(u *UsageUpdate) { u.Scope = "session" },
+		func(u *UsageUpdate) { u.Reported = false },
+		func(u *UsageUpdate) { u.MissingInputTokens = true },
+		func(u *UsageUpdate) { u.MissingOutputTokens = true },
+		func(u *UsageUpdate) { u.ContextWindowUsed, u.ContextWindowSize = new(uint64(1)), new(uint64(2)) },
+	} {
+		bad := valid
+		change(&bad)
+		if bad.Validate() == nil {
+			t.Fatalf("accepted invalid provider counts: %+v", bad)
+		}
+	}
+}
+
 func TestUsageUpdateValidateCacheCountsWithinInput(t *testing.T) {
 	for _, test := range []struct {
 		name    string

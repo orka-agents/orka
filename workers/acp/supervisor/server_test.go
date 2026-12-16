@@ -1284,7 +1284,7 @@ func newTestConfigWithUpstream(t *testing.T, mode, upstreamURL, upstreamToken st
 		Environment: map[string]string{"GO_WANT_SUPERVISOR_ACP_HELPER": "1", "SUPERVISOR_ACP_HELPER_MODE": mode},
 		AdapterName: "fake-acp", AdapterDigest: testDigest("adapter"),
 	}
-	if mode == providerProxyCanaryMode || mode == adapterResumeModelCallMode || mode == credentialEchoMode || mode == genAITelemetryMode {
+	if mode == providerProxyCanaryMode || mode == adapterResumeModelCallMode || mode == credentialEchoMode || mode == genAITelemetryMode || mode == multiRequestUsageMode {
 		provider.EnvironmentForSession = func(_ harnessv2.CreateRuntimeSessionRequest, _ acp.SessionPaths, proxy ProviderProxyBinding) (map[string]string, error) {
 			config, err := json.Marshal(map[string]string{"openai_base_url": proxy.BaseURL})
 			if err != nil {
@@ -1623,7 +1623,14 @@ func TestSupervisorACPHelper(t *testing.T) {
 				promptID = nil
 				continue
 			}
-			if mode == genAITelemetryMode {
+			if mode == multiRequestUsageMode {
+				for range 2 {
+					if telemetryHelperModelRequest() != "200" {
+						os.Exit(5)
+					}
+				}
+			}
+			if mode == genAITelemetryMode || mode == multiRequestUsageMode {
 				writeGenAITelemetryHelperTurn(writer, sessionID, promptID)
 				promptID = nil
 				continue
@@ -2327,12 +2334,7 @@ func TestCreateSessionRebuiltRequestConflictsWhileSessionStaysResident(t *testin
 	}
 }
 
-func writeGenAITelemetryHelperTurn(writer *bufio.Writer, sessionID string, promptID json.RawMessage) {
-	update := func(value map[string]any) {
-		writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "method": acp.MethodSessionUpdate, "params": map[string]any{
-			"sessionId": sessionID, "update": value,
-		}})
-	}
+func telemetryHelperModelRequest() string {
 	status := "error"
 	if baseURL, err := providerProxyBaseURLFromChild(); err == nil {
 		request, _ := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"test-model","input":"PRIVATE_PROMPT"}`))
@@ -2344,6 +2346,16 @@ func writeGenAITelemetryHelperTurn(writer *bufio.Writer, sessionID string, promp
 			status = strconv.Itoa(response.StatusCode)
 		}
 	}
+	return status
+}
+
+func writeGenAITelemetryHelperTurn(writer *bufio.Writer, sessionID string, promptID json.RawMessage) {
+	update := func(value map[string]any) {
+		writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "method": acp.MethodSessionUpdate, "params": map[string]any{
+			"sessionId": sessionID, "update": value,
+		}})
+	}
+	status := telemetryHelperModelRequest()
 	update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "Run PRIVATE_TITLE", "kind": "execute",
 		"rawInput": map[string]any{"command": "PRIVATE_ARGUMENT"}})
 	update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed",

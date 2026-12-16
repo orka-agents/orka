@@ -99,6 +99,15 @@ func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
 	}
 }
 
+func TestUsageStreamCannotClaimProviderTotals(t *testing.T) {
+	event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+		Kind:  harnessv2.UpdateUsage,
+		Usage: &harnessv2.UsageUpdate{Scope: "attempt", Reported: true, ProviderReported: true},
+	})
+	_, err := mapUpdate(event, testMapContext(), mapUpdateOptions{})
+	require.ErrorContains(t, err, "provider usage requires a terminal event")
+}
+
 func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -111,6 +120,9 @@ func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 		{name: "reported counts", runtimeModel: "gpt-test", usage: harnessv2.UsageUpdate{
 			InputTokens: 100, OutputTokens: 25, Reported: true, Complete: true,
 		}, completeness: "complete", expectedTotal: 125},
+		{name: "provider counts", runtimeModel: "gpt-test", usage: harnessv2.UsageUpdate{
+			InputTokens: 5560, OutputTokens: 363, CachedInputTokens: new(uint64(4274)), Scope: "attempt", ProviderReported: true, Reported: true, Complete: true,
+		}, completeness: "complete", expectedTotal: 5923},
 		{name: "unavailable counts", runtimeModel: "gpt-test", completeness: "unavailable"},
 		{name: "untrusted runtime model", runtimeModel: strings.Repeat("b", 14), usage: harnessv2.UsageUpdate{
 			InputTokens: 100, OutputTokens: 25, Reported: true, Complete: true,
@@ -206,6 +218,12 @@ func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 			require.Len(t, got.Measurements, 1)
 			require.Equal(t, string(accepted.Identity.TaskUID), got.TaskUID)
 			require.Equal(t, mapCtx.Model, got.Measurements[0].Model)
+			if test.usage.ProviderReported {
+				require.Equal(t, store.UsageSourceProvider, got.Measurements[0].Source)
+				require.Equal(t, int64(4274), got.Totals.CachedInputTokens)
+			} else {
+				require.Equal(t, store.UsageSourceAgent, got.Measurements[0].Source)
+			}
 			require.Equal(t, test.expectedTotal, got.Totals.TotalTokens)
 			require.Equal(t, test.completeness, got.Totals.Completeness)
 		})

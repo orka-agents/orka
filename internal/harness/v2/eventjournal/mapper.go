@@ -1165,6 +1165,9 @@ func mapUpdate(event harnessv2.Event, mapCtx MapContext, options mapUpdateOption
 			}
 		}
 	case harnessv2.UpdateUsage:
+		if event.Update.Usage.ProviderReported && options.journalKind != mappedTerminalUsageKind {
+			return nil, fmt.Errorf("provider usage requires a terminal event")
+		}
 		mapUsageUpdate(event.Update.Usage, mapCtx, mapped, content)
 	case harnessv2.UpdateDiagnostic:
 		diagnostic := event.Update.Diagnostic
@@ -1222,6 +1225,9 @@ func mapUsageUpdate(
 		content["usageScope"] = usage.Scope
 		content["usageReported"] = usage.Reported
 		content["usageComplete"] = usage.Complete
+		if usage.ProviderReported {
+			content["usageSource"] = store.UsageSourceProvider
+		}
 	} else {
 		mapped.Type = executionevents.ExecutionEventTypeModelContextUpdated
 	}

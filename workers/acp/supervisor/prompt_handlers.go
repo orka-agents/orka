@@ -342,7 +342,6 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		encodeEvent(held)
 	}
 	result := <-run.Result
-	prompt.genai.setUsage(result.Usage)
 	if result.Err != nil {
 		stage, rpcCode, rpcService, rpcErrorName := promptExecutionDiagnostic(result.Err)
 		slog.Error(
@@ -367,8 +366,10 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 	s.waitProviderProxyDrained(state, prompt)
 	result = s.settleRemoteProvider(state, prompt, result)
 	if state.providerProxy != nil {
+		result.Usage = state.providerProxy.promptUsage(string(request.Metadata.PromptID), result.Usage)
 		state.providerProxy.deactivate(string(request.Metadata.PromptID))
 	}
+	prompt.genai.setUsage(result.Usage)
 	terminal, settledResult, terminalErr := s.terminalEvent(state, prompt, result)
 	if settledResult.Outcome == acp.PromptOutcomeFailed {
 		outcome, stopReason := promptTerminalDiagnostic(settledResult)
@@ -2285,7 +2286,7 @@ func attachFailureUsage(event *harnessv2.Event, prompt *promptState, reported *a
 	default:
 		return
 	}
-	usage := terminalUsageUpdate(reported, prompt.partialUsage)
+	usage := prompt.terminalUsageUpdate(reported)
 	if !usage.Reported {
 		return
 	}
@@ -2319,7 +2320,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
-				Usage:   terminalUsageUpdate(result.Usage, prompt.partialUsage),
+				Usage:   prompt.terminalUsageUpdate(result.Usage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2355,7 +2356,7 @@ func (s *Server) buildTerminalEventLocked(
 	return event
 }
 
-func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.UsageUpdate {
+func (p *promptState) terminalUsageUpdate(usage *acp.PromptUsage) harnessv2.UsageUpdate {
 	if usage == nil {
 		return harnessv2.UsageUpdate{}
 	}
@@ -2376,6 +2377,7 @@ func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.Us
 		CacheWriteInputTokens: count(usage.CachedWriteTokens),
 		Scope:                 "attempt",
 		Reported:              true,
+		ProviderReported:      p.extendedUsage && usage.ProviderReported,
 	}
 	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
 		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
@@ -2389,14 +2391,14 @@ func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.Us
 	if update.MissingInputTokens && update.MissingOutputTokens && update.CachedInputTokens == nil && update.CacheWriteInputTokens == nil {
 		return harnessv2.UsageUpdate{}
 	}
-	if !partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
+	if !p.partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
 		return harnessv2.UsageUpdate{}
 	}
 	if update.Validate() != nil {
 		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the terminal event")
 		return harnessv2.UsageUpdate{}
 	}
-	update.Complete = !update.MissingInputTokens && !update.MissingOutputTokens
+	update.Complete = !usage.Incomplete && !update.MissingInputTokens && !update.MissingOutputTokens
 	return update
 }
 
