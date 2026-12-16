@@ -1,0 +1,66 @@
+# RepositoryMonitor review replay
+
+Measure review prompt changes on first reviews, follow-ups and local Git history. Run the commands below from the repository root with Python 3.11 or later and the repository Go toolchain. The two Go test overlays call the controller's prompt builder and the existing model evaluation grader without changing a production package. The harness never starts a model, contacts GitHub or creates a Task.
+
+## Build and check fixtures
+
+```sh
+replay=test/modeleval/review_replay
+work=$(mktemp -d)
+python3 -m unittest discover -s "$replay"
+python3 "$replay/renderer.py" "$work/bin"
+python3 "$replay/pairs.py" first "$work/first" --binary "$work/bin/render"
+python3 "$replay/pairs.py" controls "$work/controls" --binary "$work/bin/render"
+```
+
+The first set uses the 12 public PR review evaluation cases. Each baseline must match the existing evaluation bridge byte for byte. The 14 controls include prior findings, same-head review, an untrusted thread, a caller affected by a sentinel change, incomplete evidence, priority thresholds and validation policy. The controls assume a reviewer with no tool access. They cannot establish how the model uses a real validation image.
+
+Arm A is the rendered prompt. Arm B preserves the full diff, compactly serializes JSON and shortens the instruction prefix. It keeps the blocking threshold, validation rule, output contract and follow-up instructions. No projected text should be stored in a Task. Adoption and changed-line attribution depend on the original prompt.
+
+Each output directory contains numbered prompt files and a `manifest.json`. The manifest records content hashes and three trials with seed 20261216. The case order is shuffled per trial and each case alternates between AB and BA. At base `bafa22ec0ca75b9afb1c9997083afcd4b3b6d708` the manifest SHA-256 digests are
+
+| Suite | SHA-256 |
+| --- | --- |
+| first | `e2b85f59a3893142b4b15245cbe30b98c7ca2e35818d5fedb3ca8b59c106919a` |
+| controls | `d36c436bcead63832b216dcd125561c6031cd377901ea5a47e77e02a0c87e70e` |
+
+A changed digest means the inputs or schedule changed. Pin both arms again before comparing new results. Keep prompts and raw outputs in a private directory outside the checkout.
+
+## Grade paired results
+
+Use the same model, effort, runtime and tool policy within each comparison. Check the prompt hash before each run. Write one JSON object per scheduled arm to a JSONL file. Use the zero-based `pair` index into `manifest.json` and its `case`, `trial` and `order` fields. The case ID comes from `suite[case].id`. Keep failed attempts in the data. Include all attempts in the usage for that arm. If a result cannot be reconciled, set `reconciled` to false.
+
+This example illustrates the input format. A null answer will fail the review schema check.
+
+```json
+{"id":"timeout-seconds-unit","pair":0,"case":4,"trial":1,"arm":"A","model":"example","effortRequested":"default","state":"completed","answer":"null","elapsedMs":1200,"usage":{"input_tokens":900,"cache_read_input_tokens":500,"cache_creation_input_tokens":100,"output_tokens":80}}
+```
+
+Use a string containing the model's exact review JSON as `answer`. The four usage counters must be disjoint. If a provider reports inclusive input, subtract any separately reported cache reads and writes from that input first. If cache creation is included in input and cannot be separated, set the top-level `cacheWriteReported` to false. Include reasoning in output once. Use null for an unknown value. A zero is an observed count.
+
+```sh
+python3 "$replay/score.py" first "$work/first.jsonl" --trials 3 \
+  --binary "$work/bin/render" --grader "$work/bin/grade" --out "$work/graded.jsonl"
+```
+
+Choose `--trials 1` for a predefined one-trial run and replace `first` with `controls` for the synthetic cases. Unscheduled, duplicate and mixed-model rows are rejected. Entirely missing pairs stay in the denominator. Missing counts and unreconciled records suppress savings. The scorer reports strict grades separately from raw verdicts, decisions based on the ledger, and decisions after the missing-context gate. Review extra findings manually. An extra finding can be valid.
+
+Intervals resample fixture IDs with all their trials together, using 10,000 draws with seed 42. The family sensitivity analysis groups first reviews by Go package and omits intervals for fewer than three families. These small benchmark intervals describe resampling of the fixtures. They do not address production case mix, billing, or downstream repair costs.
+
+## Replay historical prompt sizes
+
+Use a full clone with the revisions from `testdata/heads.txt` already present. Each row contains a public PR number and the pinned head SHA, in descending PR order. The manifest contains 300 public Orka PR tips through PR 1837. Branches can be rewritten or removed. The replay fails on missing Git objects and never fetches them implicitly.
+
+```sh
+python3 "$replay/history.py" "$replay/testdata/heads.txt" \
+  bafa22ec0ca75b9afb1c9997083afcd4b3b6d708 --binary "$work/bin/render" \
+  --rows "$work/history.json"
+```
+
+The default output measures bytes. Add `--o200k` for input-token estimates with the optional `tiktoken` package (tested with 0.12.0). Its first use can download the public `o200k_base` vocabulary. Tokenization runs locally. The estimates exclude runtime instructions, tools, model output and cache pricing.
+
+The script compares each eligible tip with its first parent above the pinned upstream, or the first unmerged first-parent commit with `--first-to-last`. It uses Git diffs and synthetic PR metadata. Actual pushes, forge truncation, prior discussions, findings and deployment settings can differ. Merge, stack and base-drift groups can overlap. All eligible no-ops and full fallback reviews remain in the aggregate.
+
+With the pinned inputs, 209 tips have a comparison. Of those, 131 render an incremental prompt and 78 fall back to a full prompt. The aggregate is 36,655,171 bytes and 10,902,399 estimated input tokens. Compact JSON plus a shorter prefix saves 201,238 tokens (1.85%). Strict references alone save 8,084 tokens (0.074%) and change nine prompts. These are offline measurements of the rendered text.
+
+The separate reference experiment in `project.py` replaces only identical full and incremental patches at the same path. It refuses missing or ambiguous evidence and checks byte-exact restoration before counting a size reduction. The JSON compaction and instruction changes are measured separately. The no-HTML-escaping result is a sensitivity check only.
