@@ -151,13 +151,23 @@ func TestClassifyVerificationExit(t *testing.T) {
 			wantAssertionProof: false,
 		},
 		{
-			name: "pytest exit code 1 is assertion_failed",
+			name: "pytest exit code 1 without summary is unavailable",
 			input: VerificationExitInput{
 				Command:  "pytest tests/test_vuln.py",
 				ExitCode: intPtr(1),
 			},
+			wantClass: VerificationFailureClassUnavailable,
+		},
+		{
+			name:               "Go named test failure proves an assertion",
+			input:              VerificationExitInput{Command: "go test ./...", ExitCode: intPtr(1), Stdout: "--- FAIL: TestSum (0.00s)\nFAIL\n"},
 			wantClass:          VerificationFailureClassAssertionFailed,
 			wantAssertionProof: true,
+		},
+		{
+			name:      "Go package failure alone is insufficient",
+			input:     VerificationExitInput{Command: "go test ./...", ExitCode: intPtr(1), Stdout: "FAIL\texample.com/math\n"},
+			wantClass: VerificationFailureClassUnavailable,
 		},
 		{
 			name: "exit 125 is unavailable",
@@ -1883,5 +1893,16 @@ func TestClassifyVerificationExit(t *testing.T) {
 				t.Fatalf("TestIdentity = %q, want %q", got.TestIdentity, tc.wantIdentity)
 			}
 		})
+	}
+}
+
+func TestVerificationRequiresRunnerOutput(t *testing.T) {
+	for _, command := range []string{"go test -json ./...", "pytest -q"} {
+		for _, code := range []int{0, 1} {
+			got := ClassifyVerificationExit(VerificationExitInput{Command: command, Succeeded: code == 0, ExitCode: &code, Stdout: "  \n"})
+			if got.Classification != VerificationFailureClassUnavailable || got.ValidAssertionProof {
+				t.Errorf("%s with empty output and exit %d: %+v", command, code, got)
+			}
+		}
 	}
 }

@@ -78,8 +78,22 @@ func TestComputeLockfileDigestAndHookFreeScript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildHookFreeDependencyResolverScript(cargohome) failed: %v", err)
 	}
-	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
-		t.Fatalf("cargohome resolver script must stay hook-free, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	if !strings.Contains(cargoScript, "cargo fetch --locked") || !strings.Contains(cargoScript, "cargo vendor --locked --respect-source-config") || !strings.Contains(cargoScript, `replace-with = "orka-vendored"`) || !strings.Contains(cargoScript, `directory = "`+DependencyBundleMountPath+`/cargo/vendor"`) || !strings.Contains(cargoScript, "CARGO_NET_OFFLINE=false") || !strings.Contains(cargoScript, "[source.crates-io]") || !strings.Contains(cargoScript, `replace-with = "orka-mirror"`) || !strings.Contains(cargoScript, ".cargo/config.toml") || strings.Contains(cargoScript, "cargo build") || strings.Contains(cargoScript, "cargo test") {
+		t.Fatalf("cargohome resolver script must stay hook-free, vendor dependencies via mirror, write vendored config.toml, configure Cargo source replacement, enable mirror fetch, and reject repo .cargo config:\n%s", cargoScript)
+	}
+	cargoEnv := OfflineDependencyBundleEnv(DependencyEcosystemCargoHome)
+	wantCargoEnv := map[string]string{
+		"CARGO_HOME":        DependencyBundleMountPath + "/cargo",
+		"CARGO_NET_OFFLINE": "true",
+		"CARGO_TARGET_DIR":  "/tmp/orka-cargo-target",
+	}
+	if len(cargoEnv) != len(wantCargoEnv) {
+		t.Fatalf("OfflineDependencyBundleEnv(cargohome) = %+v, want %d vars", cargoEnv, len(wantCargoEnv))
+	}
+	for _, entry := range cargoEnv {
+		if wantCargoEnv[entry.Name] != entry.Value {
+			t.Fatalf("OfflineDependencyBundleEnv(cargohome) var %s = %q, want %q", entry.Name, entry.Value, wantCargoEnv[entry.Name])
+		}
 	}
 }
 
@@ -381,5 +395,44 @@ func TestCargoResolverScriptSymlinkGuardAllowsWorkerArtifactsLinkOnly(t *testing
 				t.Fatalf("unexpected symlink rejection output:\n%s", string(out))
 			}
 		})
+	}
+}
+
+func TestDependencyBundleIdentity(t *testing.T) {
+	key := func(image string) string {
+		return ComputeDependencyBundleKey("tenant", "scan", "revision", "pkg", DependencyEcosystemGoMod, "https://mirror.example", image)
+	}
+	if key("first") == key("second") {
+		t.Fatal("different resolver images must not reuse a bundle")
+	}
+	if key("first") == "sha256:d7e488541a00e712d9cf1012e6c1e4522b99f26b423ca60ed55f875aa8b42d59" {
+		t.Fatal("pre-vendoring bundle key must not be reused")
+	}
+}
+
+func TestCargoResolverPublishesEmptyVendorDirectory(t *testing.T) {
+	dir := t.TempDir()
+	root := t.TempDir()
+	for name, contents := range map[string]string{
+		"Cargo.toml": "[package]\nname = \"empty\"\nversion = \"0.1.0\"\n",
+		"Cargo.lock": "version = 3\n",
+		"cargo":      "#!/bin/sh\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := BuildHookFreeDependencyResolverScript(DependencyEcosystemCargoHome, "sparse+https://mirror.example/", "bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", strings.ReplaceAll(script, DependencyBundleMountPath, root))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("empty bundle publication: %v: %s", err, out)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "bundle/cargo/vendor")); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty vendor directory: %v, %v", entries, err)
 	}
 }

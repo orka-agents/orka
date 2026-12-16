@@ -20,12 +20,14 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	klabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/workerenv"
 )
@@ -353,19 +355,12 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 	}
 
 	policy := &networkingv1.NetworkPolicy{}
-	policyErr := r.validationResourceReader().Get(ctx, key, policy)
-	if gateState == repositoryMonitorValidationNetworkGateReady {
-		if apierrors.IsNotFound(policyErr) {
+	if err := r.validationResourceReader().Get(ctx, key, policy); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return err
+		}
+		if gateState == repositoryMonitorValidationNetworkGateReady {
 			return repositoryMonitorValidationConfinementErrorf("NetworkPolicy disappeared after validation command release")
-		}
-		if policyErr != nil {
-			return policyErr
-		}
-		return validateRepositoryMonitorValidationNetworkPolicy(task, policy)
-	}
-	if policyErr != nil {
-		if !apierrors.IsNotFound(policyErr) {
-			return policyErr
 		}
 		if err := r.Create(ctx, repositoryMonitorValidationNetworkPolicy(task)); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
@@ -375,9 +370,43 @@ func (r *TaskReconciler) reconcileRepositoryMonitorValidationConfinement(ctx con
 	if err := validateRepositoryMonitorValidationNetworkPolicy(task, policy); err != nil {
 		return err
 	}
+	if usesEnvtestSandbox(task) {
+		if err := r.validateEnvtestNetworkPolicies(ctx, pod); err != nil {
+			return err
+		}
+	}
+	if gateState == repositoryMonitorValidationNetworkGateReady {
+		return nil
+	}
 	patch := client.MergeFrom(gate.DeepCopy())
 	gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGateReady
 	return r.Patch(ctx, gate, patch)
+}
+
+func usesEnvtestSandbox(task *corev1alpha1.Task) bool {
+	return (isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)) &&
+		strings.TrimSpace(task.Annotations[labels.AnnotationVerificationBackend]) == security.VerificationBackendEnvtestK8sJob
+}
+
+func (r *TaskReconciler) validateEnvtestNetworkPolicies(ctx context.Context, pod *corev1.Pod) error {
+	var policies networkingv1.NetworkPolicyList
+	if err := r.validationResourceReader().List(ctx, &policies, client.InNamespace(pod.Namespace)); err != nil {
+		return err
+	}
+	for i := range policies.Items {
+		policy := &policies.Items[i]
+		if len(policy.Spec.Ingress) == 0 && len(policy.Spec.Egress) == 0 {
+			continue
+		}
+		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
+		if err != nil {
+			return repositoryMonitorValidationConfinementErrorf("invalid selector on NetworkPolicy %s", policy.Name)
+		}
+		if selector.Matches(klabels.Set(pod.Labels)) {
+			return repositoryMonitorValidationConfinementErrorf("NetworkPolicy %s allows traffic to or from the envtest Pod", policy.Name)
+		}
+	}
+	return nil
 }
 
 func (r *TaskReconciler) validateConfinedVerificationJob(ctx context.Context, task *corev1alpha1.Task, actual *batchv1.Job, monitorValidation bool) error {

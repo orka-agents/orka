@@ -919,6 +919,13 @@ func TestRemediationPullRequestBodyDistinguishesDiffAndTestVerification(t *testi
 		t.Fatalf("PR body with failing test falsely claimed tests passed:\n%s", failingTestsBody)
 	}
 
+	unavailable := RemediationPullRequestBody(finding, &PatchSummaryArtifact{
+		ControllerVerification: &PatchControllerVerification{Status: "unavailable"},
+	})
+	if !strings.Contains(unavailable, "inconclusive") || strings.Contains(unavailable, "pending") {
+		t.Fatal("unavailable verification must be described as inconclusive")
+	}
+
 	controllerVerifiedBody := RemediationPullRequestBody(finding, &PatchSummaryArtifact{
 		FindingID:    "fnd_verify",
 		Summary:      "Enforced role check.",

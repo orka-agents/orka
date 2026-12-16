@@ -108,6 +108,8 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 	assertOfflineVerifyJobRejectsTamperedBundleBindings(t, verifyJob, patchedTask, scan, depSpec, patchedSHA, digest)
 
 	patchedTask.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	reconciler.ResultStore = &stubPrePushResultStore{}
+	saveVerificationOutput(t, reconciler.ResultStore, patchedTask, "{\"Action\":\"run\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}\n{\"Action\":\"pass\",\"Package\":\"pkg\",\"Test\":\"TestSum\"}")
 	if err := k8sClient.Update(ctx, patchedTask); err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +129,15 @@ func TestSeparateDependencyResolverJobAndReadOnlyOfflineMount(t *testing.T) {
 
 func assertDependencyResolverJobMount(t *testing.T, resolverJob *batchv1.Job) {
 	t.Helper()
+	foundBoundedTmp := false
+	for _, v := range resolverJob.Spec.Template.Spec.Volumes {
+		if v.Name == runtimePoolTempVolume && v.EmptyDir != nil && v.EmptyDir.SizeLimit != nil && v.EmptyDir.SizeLimit.Cmp(repositoryValidationTmpSizeLimit) == 0 {
+			foundBoundedTmp = true
+		}
+	}
+	if !foundBoundedTmp {
+		t.Fatalf("expected bounded /tmp EmptyDir (%s) on dependency resolver Job, got %+v", repositoryValidationTmpSizeLimit.String(), resolverJob.Spec.Template.Spec.Volumes)
+	}
 	for _, m := range resolverJob.Spec.Template.Spec.Containers[0].VolumeMounts {
 		if m.Name == dependencyBundleVolumeName && m.MountPath == security.DependencyBundleMountPath && !m.ReadOnly {
 			return

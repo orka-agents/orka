@@ -1,6 +1,7 @@
 package security
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -141,18 +142,13 @@ func ClassifyVerificationExit(input VerificationExitInput) VerificationExitAsses
 			Message:             "compound verification command exited non-zero without recording a failing test assertion",
 		}
 	}
-	if len(harnesses) == 1 && input.Succeeded {
-		if harness == PoCHarnessPytest && strings.TrimSpace(input.Stdout) != "" {
-			return VerificationExitAssessment{
-				Classification: VerificationFailureClassSetupFailed,
-				Message:        "pytest succeeded without producing a recognized test summary",
-			}
+	if input.Succeeded && (harness == PoCHarnessPytest || harness == PoCHarnessGoTest) {
+		if strings.TrimSpace(input.Stdout) == "" {
+			return missingTestEvidence(harness)
 		}
-		if harness == PoCHarnessGoTest && strings.TrimSpace(input.Stdout) != "" {
-			return VerificationExitAssessment{
-				Classification: VerificationFailureClassSetupFailed,
-				Message:        "go test succeeded without producing recognized passing test output",
-			}
+		return VerificationExitAssessment{
+			Classification: VerificationFailureClassSetupFailed,
+			Message:        harness + " succeeded without recognized passing test output",
 		}
 	}
 	if input.Succeeded {
@@ -324,11 +320,14 @@ func classifyVerificationEnvironmentFailure(input VerificationExitInput) (Verifi
 	return VerificationExitAssessment{}, false
 }
 
-func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
-	if term, matched := classifyTerminalExitCode(code); matched {
-		return term
+func missingTestEvidence(harness string) VerificationExitAssessment {
+	return VerificationExitAssessment{
+		Classification: VerificationFailureClassUnavailable,
+		Message:        harness + " did not produce recognizable test evidence",
 	}
+}
 
+func classifyNonZeroVerificationExit(harness string, code int) VerificationExitAssessment {
 	switch harness {
 	case PoCHarnessPytest:
 		return classifyPytestExitCode(code)
@@ -340,11 +339,7 @@ func classifyNonZeroVerificationExit(harness string, code int) VerificationExitA
 			}
 		}
 		if code == 1 {
-			return VerificationExitAssessment{
-				Classification:      VerificationFailureClassAssertionFailed,
-				ValidAssertionProof: true,
-				Message:             "go test exited with code 1 (test assertion failure)",
-			}
+			return missingTestEvidence(harness)
 		}
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
@@ -381,11 +376,7 @@ func classifyNonZeroVerificationExit(harness string, code int) VerificationExitA
 func classifyPytestExitCode(code int) VerificationExitAssessment {
 	switch code {
 	case 1:
-		return VerificationExitAssessment{
-			Classification:      VerificationFailureClassAssertionFailed,
-			ValidAssertionProof: true,
-			Message:             "pytest exited with code 1 (test assertion failure)",
-		}
+		return missingTestEvidence(PoCHarnessPytest)
 	case verificationPytestNoTestsExitCode:
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassZeroTests,
@@ -563,122 +554,51 @@ func classifyGoTestJSONOutput(command, stdout string, succeeded bool, exitCode *
 
 	runCount := summary.testsRun
 	failCount := summary.testsFailed
-	identity := summary.firstFailedTest
-	if identity == "" {
-		identity = summary.firstPassedTest
+	result := VerificationExitAssessment{
+		TestsExecuted: &runCount,
+		TestsFailed:   &failCount,
+		TestIdentity:  cmp.Or(summary.firstFailedTest, summary.firstPassedTest, summary.firstRunTest),
 	}
-	if identity == "" {
-		identity = summary.firstRunTest
+	switch {
+	case summary.missingDeps:
+		result.Classification = VerificationFailureClassMissingDeps
+		result.Message = "go test could not resolve dependencies in the offline environment"
+	case summary.timedOut:
+		result.Classification = VerificationFailureClassTimeout
+		result.Message = "go test timed out before completing test execution"
+	case summary.buildFailed:
+		result.Classification = VerificationFailureClassBuildFailed
+		result.Message = "go test failed during build or setup before test assertions ran"
+	case summary.truncated || len(summary.activeTests) > 0 || len(summary.activePackages) > 0:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "go test JSON stream was truncated or ended with incomplete test or package execution"
+	case summary.pkgFailedNoTest:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "go test recorded a package-level failure without a failing test assertion in that package"
+	case summary.testsFailed > 0:
+		result.Classification = VerificationFailureClassAssertionFailed
+		result.Message = "go test recorded failing test assertions"
+		result.ValidAssertionProof = !succeeded && exitCode != nil && *exitCode == 1
+	case summary.testsRun == 0 || (succeeded && !summary.packageFailed && summary.testsPassed == 0):
+		result.Classification = VerificationFailureClassZeroTests
+		result.Message = "go test executed zero passing tests"
+	case succeeded && !summary.packageFailed && countGoTestInvocations(command) > 1:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "multiple chained go test invocations cannot be independently verified from one combined output stream"
+	case summary.packageFailed:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "go test recorded a package-level failure without a failing test assertion"
+	case succeeded:
+		result.Classification = VerificationFailureClassPassed
+		result.Message = "go test assertions passed"
+	case exitCode != nil && *exitCode == verificationGoTestBuildFailureExitCode:
+		result.Classification = VerificationFailureClassBuildFailed
+		result.Message = "go test exited with code 2 without failing test assertions"
+	default:
+		result.Classification = VerificationFailureClassSetupFailed
+		result.Message = "go test failed without recording a failing test assertion"
 	}
-
-	if summary.missingDeps {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassMissingDeps,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test could not resolve dependencies in the offline environment",
-		}, true
-	}
-	if summary.timedOut {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassTimeout,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test timed out before completing test execution",
-		}, true
-	}
-	if summary.buildFailed {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassBuildFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test failed during build or setup before test assertions ran",
-		}, true
-	}
-	if summary.truncated || len(summary.activeTests) > 0 || len(summary.activePackages) > 0 {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test JSON stream was truncated or ended with incomplete test or package execution",
-		}, true
-	}
-	if summary.pkgFailedNoTest {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test recorded a package-level failure without a failing test assertion in that package",
-		}, true
-	}
-	if summary.testsFailed > 0 {
-		validProof := !succeeded && exitCode != nil && *exitCode == 1
-		return VerificationExitAssessment{
-			Classification:      VerificationFailureClassAssertionFailed,
-			ValidAssertionProof: validProof,
-			TestsExecuted:       &runCount,
-			TestsFailed:         &failCount,
-			TestIdentity:        identity,
-			Message:             "go test recorded failing test assertions",
-		}, true
-	}
-	if summary.testsRun == 0 || (succeeded && !summary.packageFailed && summary.testsPassed == 0) {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassZeroTests,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test executed zero passing tests",
-		}, true
-	}
-	if succeeded && !summary.packageFailed && countGoTestInvocations(command) > 1 {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
-		}, true
-	}
-	if summary.packageFailed {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassSetupFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test recorded a package-level failure without a failing test assertion",
-		}, true
-	}
-	if succeeded {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassPassed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test assertions passed",
-		}, true
-	}
-	if exitCode != nil && *exitCode == verificationGoTestBuildFailureExitCode {
-		return VerificationExitAssessment{
-			Classification: VerificationFailureClassBuildFailed,
-			TestsExecuted:  &runCount,
-			TestsFailed:    &failCount,
-			TestIdentity:   identity,
-			Message:        "go test exited with code 2 without failing test assertions",
-		}, true
-	}
-	return VerificationExitAssessment{
-		Classification: VerificationFailureClassSetupFailed,
-		TestsExecuted:  &runCount,
-		TestsFailed:    &failCount,
-		TestIdentity:   identity,
-		Message:        "go test failed without recording a failing test assertion",
-	}, true
+	return result, true
 }
 
 type plainGoTestScanState struct {
@@ -687,6 +607,7 @@ type plainGoTestScanState struct {
 	sawVerbosePass bool
 	sawVerboseSkip bool
 	sawFail        bool
+	sawTestFailure bool
 	sawBuildFail   bool
 	sawSetupFail   bool
 	sawMissingDeps bool
@@ -719,7 +640,12 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 			}
 			continue
 		}
-		if strings.HasPrefix(trimmed, "--- FAIL:") || trimmed == "FAIL" {
+		if strings.HasPrefix(trimmed, "--- FAIL: ") {
+			s.sawTestFailure = true
+			s.sawFail = true
+			continue
+		}
+		if trimmed == "FAIL" {
 			s.sawFail = true
 			continue
 		}
@@ -743,8 +669,8 @@ func scanPlainGoTestOutput(stdout string, succeeded bool) plainGoTestScanState {
 	return s
 }
 
-func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (VerificationExitAssessment, bool) {
-	s := scanPlainGoTestOutput(stdout, succeeded)
+func classifyPlainGoTestOutput(input VerificationExitInput) (VerificationExitAssessment, bool) {
+	s := scanPlainGoTestOutput(input.Stdout, input.Succeeded)
 	if s.sawTimeout {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassTimeout,
@@ -759,7 +685,7 @@ func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (Verifica
 	}
 	if s.sawBuildFail {
 		msg := "go test failed during build or setup before test assertions ran"
-		if succeeded {
+		if input.Succeeded {
 			msg = "go test reported build or setup failure despite a zero exit status"
 		}
 		return VerificationExitAssessment{
@@ -773,7 +699,14 @@ func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (Verifica
 			Message:        "go test failed due to incompatible local Go toolchain version",
 		}, true
 	}
-	if !succeeded {
+	if !input.Succeeded {
+		if s.sawTestFailure && input.ExitCode != nil && *input.ExitCode == 1 {
+			return VerificationExitAssessment{
+				Classification:      VerificationFailureClassAssertionFailed,
+				ValidAssertionProof: true,
+				Message:             "go test recorded a failing test",
+			}, true
+		}
 		if !s.sawFail && (s.sawExecutedPkg || s.sawNoTests || s.sawVerboseSkip) {
 			return VerificationExitAssessment{
 				Classification:      VerificationFailureClassSetupFailed,
@@ -799,7 +732,7 @@ func classifyPlainGoTestOutput(command, stdout string, succeeded bool) (Verifica
 			Message:        "go test executed zero passing tests",
 		}, true
 	}
-	if countGoTestInvocations(command) > 1 {
+	if countGoTestInvocations(input.Command) > 1 {
 		return VerificationExitAssessment{
 			Classification: VerificationFailureClassSetupFailed,
 			Message:        "multiple chained go test invocations cannot be independently verified from one combined output stream",
@@ -1048,7 +981,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 		}
 		if parsed, ok := classifyGoTestJSONOutput(input.Command, input.Stdout, input.Succeeded, input.ExitCode); ok {
 			if parsed.Classification == VerificationFailureClassPassed || parsed.Classification == VerificationFailureClassAssertionFailed {
-				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
+				if plain, plainOK := classifyPlainGoTestOutput(input); plainOK &&
 					plain.Classification != VerificationFailureClassPassed {
 					if parsed.Classification == VerificationFailureClassPassed ||
 						plain.Classification == VerificationFailureClassBuildFailed ||
@@ -1060,7 +993,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 				}
 			}
 			if parsed.Classification == VerificationFailureClassSetupFailed && input.Succeeded {
-				if plain, plainOK := classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded); plainOK &&
+				if plain, plainOK := classifyPlainGoTestOutput(input); plainOK &&
 					plain.Classification != VerificationFailureClassPassed &&
 					plain.Classification != VerificationFailureClassSetupFailed {
 					return plain, true
@@ -1068,7 +1001,7 @@ func classifyVerificationHarnessOutput(harness string, input VerificationExitInp
 			}
 			return parsed, true
 		}
-		return classifyPlainGoTestOutput(input.Command, input.Stdout, input.Succeeded)
+		return classifyPlainGoTestOutput(input)
 	case PoCHarnessPytest:
 		if strings.TrimSpace(input.Stdout) == "" {
 			return VerificationExitAssessment{}, false

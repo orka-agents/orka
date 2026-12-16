@@ -1581,4 +1581,48 @@ func TestEvaluateControllerPoCVerificationResolvesDepsAndEnvtestBackend(t *testi
 	if !pocPodSpecMatchesTask(job.Spec.Template.Spec, pocTask) {
 		t.Fatal("expected pocPodSpecMatchesTask to accept PoC Job with offline dependency bundle and envtest loopback sandbox")
 	}
+
+	assertPoCPolicyDigestCoversExecutionBindings(t, scan, catalog, finding, artifact, commitSHA)
+}
+
+func assertPoCPolicyDigestCoversExecutionBindings(
+	t *testing.T,
+	scan *corev1alpha1.RepositoryScan,
+	catalog *security.VerificationProfileCatalog,
+	finding *store.Finding,
+	artifact *security.ValidationArtifact,
+	commitSHA string,
+) {
+	t.Helper()
+	baseScan := scan.DeepCopy()
+	baseScan.Spec.PatchVerification = nil
+	baseDigest := pocExecutionPolicyDigestWithCatalog(baseScan, catalog)
+	envtestOnlyScan := scan.DeepCopy()
+	envtestOnlyScan.Spec.PatchVerification.DependencyResolution = nil
+	envtestDigest := pocExecutionPolicyDigestWithCatalog(envtestOnlyScan, catalog)
+	fullDigest := pocExecutionPolicyDigestWithCatalog(scan, catalog)
+	if baseDigest == envtestDigest {
+		t.Fatal("expected pocExecutionPolicyDigestWithCatalog to change when switching to same-image envtest profile")
+	}
+	if envtestDigest == fullDigest {
+		t.Fatal("expected pocExecutionPolicyDigestWithCatalog to change when adding offline dependency resolution")
+	}
+	priorArtifact := *artifact
+	priorArtifact.PoCVerification = &security.ValidationPoCVerification{
+		Status:       pocVerifyStatusVerified,
+		Harness:      artifact.PoC.Harness,
+		CommitSHA:    commitSHA,
+		PolicyDigest: baseDigest,
+	}
+	priorJSON, err := json.Marshal(&priorArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorFinding := &store.Finding{ID: finding.ID, CommitSHA: commitSHA, ValidationJSON: string(priorJSON)}
+	if preserved := preservedValidationPoCVerificationWithCatalog(scan, priorFinding, artifact, catalog); preserved != nil {
+		t.Fatalf("expected stale PoC receipt without dependency/envtest bindings not to be preserved, got %#v", preserved)
+	}
+	if _, _, _, _, problem, ok := validatedFindingPoCCommandWithCatalog(scan, priorFinding, catalog); ok || problem == "" {
+		t.Fatalf("expected stale PoC receipt without dependency/envtest bindings to be rejected for patch handoff, got ok=%v problem=%q", ok, problem)
+	}
 }
