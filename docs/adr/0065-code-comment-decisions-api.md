@@ -8,6 +8,11 @@ Accepted. This record is a catalog produced by the comment ban in
 [ADR 0062](0062-code-carries-no-comments.md). Each entry was a code comment that recorded a
 non-obvious decision in `internal/api`. The comment was deleted, and the decision now lives here.
 
+Partly superseded by [ADR 0084](0084-namespace-isolation-observers.md) for listed observer
+ServiceAccounts: **Namespace resolution precedence and isolation**, **Everyone but verified
+ServiceAccounts is held to AHP privacy** and **AHP turn Tasks and Sessions are hidden from other
+people as 404**.
+
 ## Context
 
 Round 2 of the comment cleanup classified every comment left after
