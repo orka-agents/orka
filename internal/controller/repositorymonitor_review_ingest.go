@@ -156,11 +156,11 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	needsRequeue := false
 	for i := range items {
 		item := items[i]
-		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" {
+		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" || repositoryMonitorReviewTemporarilyHeld(item.SkipReason) {
 			continue
 		}
 		var task corev1alpha1.Task
-		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
+		err := r.getRepositoryMonitorReviewTask(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
 		if err != nil {
 			if client.IgnoreNotFound(err) == nil {
 				continue

@@ -219,13 +219,13 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			continue
 		}
 		skipReason := repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run)
-		if skipReason == repositoryMonitorSkipReasonPending && repositoryMonitorPendingReviewCandidate(existing, pr) {
+		if skipReason == repositoryMonitorSkipReasonPending {
 			taskState, err := r.repositoryMonitorReviewTaskState(ctx, monitor.Namespace, existing.LastReviewID)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
-			switch taskState {
-			case repositoryMonitorReviewTaskStateMissing, repositoryMonitorReviewTaskStateRetryable:
+			if taskState == repositoryMonitorReviewTaskStateMissing ||
+				(taskState == repositoryMonitorReviewTaskStateRetryable && !repositoryMonitorReviewTemporarilyHeld(existing.SkipReason)) {
 				existingWithoutTask := *existing
 				existingWithoutTask.LastReviewID = ""
 				item.LastReviewID = ""
@@ -349,6 +349,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			default:
 				item.LastVerdict = repositoryMonitorVerdictSkipped
+				if repositoryMonitorReviewTemporarilyHeld(skipReason) && repositoryMonitorPendingReviewCandidate(existing, pr) {
+					item.LastVerdict = repositoryMonitorRunPhaseQueued
+				}
 			}
 			item.SkipReason = skipReason
 			meaningfullyChanged := monitorItemMeaningfullyChanged(existing, item)
@@ -897,12 +900,20 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 	return nil
 }
 
+func (r *RepositoryMonitorReconciler) getRepositoryMonitorReviewTask(ctx context.Context, key types.NamespacedName, task *corev1alpha1.Task) error {
+	err := r.Get(ctx, key, task)
+	if apierrors.IsNotFound(err) && r.APIReader != nil {
+		return r.APIReader.Get(ctx, key, task)
+	}
+	return err
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx context.Context, namespace, name string) (string, error) {
 	if strings.TrimSpace(name) == "" {
 		return repositoryMonitorReviewTaskStateMissing, nil
 	}
 	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
+	if err := r.getRepositoryMonitorReviewTask(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
 		if apierrors.IsNotFound(err) {
 			return repositoryMonitorReviewTaskStateMissing, nil
 		}
@@ -916,6 +927,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx conte
 	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
 	return repositoryMonitorReviewTaskStateRetryable, nil
+}
+
+func repositoryMonitorReviewTemporarilyHeld(reason string) bool {
+	return reason == repositoryMonitorSkipReasonDraft || reason == repositoryMonitorSkipReasonBlockedLabel
 }
 
 func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {
@@ -1481,7 +1496,7 @@ func filterRepositoryMonitorTargetPullRequests(pullRequests []repositoryMonitorP
 
 func repositoryMonitorPullRequestSkipReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest, existing *store.MonitorItem, includeDrafts bool, selected, maxPerRun int, run *store.MonitorRun) string {
 	if !includeDrafts && pr.Draft {
-		return "draft"
+		return repositoryMonitorSkipReasonDraft
 	}
 	if strings.TrimSpace(pr.HeadSHA) == "" {
 		return "missing_head_sha"
@@ -1490,12 +1505,10 @@ func repositoryMonitorPullRequestSkipReason(spec corev1alpha1.RepositoryMonitorS
 		return "head_sha_mismatch"
 	}
 	if blockedLabel := repositoryMonitorBlockedLabel(spec, pr.Labels); blockedLabel != "" {
-		return "blocked_label"
+		return repositoryMonitorSkipReasonBlockedLabel
 	}
-	if existing != nil && existing.HeadSHA != "" && existing.HeadSHA == pr.HeadSHA && existing.LastReviewID != "" {
-		if existing.LastVerdict == repositoryMonitorRunPhaseQueued {
-			return repositoryMonitorSkipReasonPending
-		}
+	if repositoryMonitorPendingReviewCandidate(existing, pr) {
+		return repositoryMonitorSkipReasonPending
 	}
 	if !repositoryMonitorPullRequestReviewed(spec, pr) {
 		return repositoryMonitorSkipReasonCIOnly
