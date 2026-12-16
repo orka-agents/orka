@@ -4,14 +4,14 @@ Date: 2026-12-10
 
 ## Status
 
-Proposed. This record decides [#1655](https://github.com/orka-agents/orka/issues/1655): an operator-configured list of observer ServiceAccounts that may use a marked set of Orka's read routes in the watched namespace from their own namespace, with Kubernetes RBAC as the grant. The pull request that implements #1655 marks it Accepted.
+Accepted. This record decides [#1655](https://github.com/orka-agents/orka/issues/1655): an operator-configured list of observer ServiceAccounts that may use a marked set of Orka's read routes in the watched namespace from their own namespace, with Kubernetes RBAC as the grant.
 
 - It refines API namespace isolation, which every installation has required since the static modes of [ADR 0018](0018-static-harness-modes-and-namespace-isolation.md) ([#306](https://github.com/orka-agents/orka/pull/306)). 0018 is superseded by [#568](https://github.com/orka-agents/orka/issues/568), but its namespace checks remain, and this record leaves 0018 unchanged.
 - It supersedes three entries of [ADR 0065](0065-code-comment-decisions-api.md), for listed observers only:
   - **Namespace resolution precedence and isolation** (`api.Handlers.resolveNamespace`), which allows an authenticated caller only its own namespace. This record relaxes that on marked routes (sections 3 and 4).
   - **Everyone but verified ServiceAccounts is held to AHP privacy** (`api.ahpPerson`) and **AHP turn Tasks and Sessions are hidden from other people as 404** (`api.ahpTaskHidden`), which let every verified ServiceAccount keep the access RBAC grants it. This record holds observers to AHP privacy on every Orka route, and doesn't change what the same RBAC grants directly through the Kubernetes API (section 5).
 
-  The rest of those entries, and every other 0065 entry, is unchanged. That includes **Namespace isolation refuses namespace-less identities** (`api.ResolveNamespace`), because no marked route uses `ResolveNamespace`. When this record is accepted, 0065's Status names the three entries and points here, and its index row reads "Accepted, partly superseded by 0084".
+  The rest of those entries, and every other 0065 entry, is unchanged. That includes **Namespace isolation refuses namespace-less identities** (`api.ResolveNamespace`), because no marked route uses `ResolveNamespace`. 0065's Status names the three entries and points here, and its index row reads "Accepted, partly superseded by 0084".
 - It relies on [ADR 0043](0043-control-plane-mcp-server.md) (MCP tool calls replay REST routes) and [ADR 0044](0044-operator-workspace-access.md) (operator workspace access) as they are.
 - It is off by default. With an empty list, the controller's behaviour and the rendered chart are unchanged. It adds no readiness gate, no runtime capability, no CRD and no storage `ContractRevision` change.
 

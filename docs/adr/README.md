@@ -127,7 +127,7 @@ How Orka accepts work from and returns work to external systems exactly once. Se
 | [0054](0054-task-webhook-delivery-workers.md) | Deliver Task webhooks from a worker pool, not the Task reconcile | Accepted |
 | [0055](0055-mcp-oauth-protected-resource-metadata.md) | Serve OAuth protected-resource metadata for the MCP server | Accepted |
 | [0058](0058-keyless-azure-openai-providers.md) | Keyless Azure OpenAI Providers authenticate in the controller | Accepted |
-| [0084](0084-namespace-isolation-observers.md) | Let listed observer ServiceAccounts read across namespace isolation, and let RBAC decide | Proposed |
+| [0084](0084-namespace-isolation-observers.md) | Let listed observer ServiceAccounts read across namespace isolation, and let RBAC decide | Accepted |
 
 ### Agent hosts and the Agent Host Protocol
 
@@ -169,7 +169,7 @@ carry. Each cleanup round adds catalog records.
 | [0062](0062-code-carries-no-comments.md) | Code carries no comments; decisions live in ADRs | Accepted |
 | [0063](0063-code-comment-decisions-round-1.md) | Decisions recovered from code comments, round 1 | Accepted |
 | [0064](0064-code-comment-decisions-controller.md) | Decisions recovered from code comments: the controllers | Accepted |
-| [0065](0065-code-comment-decisions-api.md) | Decisions recovered from code comments: the API server | Accepted |
+| [0065](0065-code-comment-decisions-api.md) | Decisions recovered from code comments: the API server | Accepted, partly superseded by 0084 |
 | [0066](0066-code-comment-decisions-acp-runtime.md) | Decisions recovered from code comments: the ACP runtime and agent hosts | Accepted |
 | [0067](0067-code-comment-decisions-storage.md) | Decisions recovered from code comments: storage | Accepted |
 | [0068](0068-code-comment-decisions-platform-packages.md) | Decisions recovered from code comments: the other platform packages | Accepted |
