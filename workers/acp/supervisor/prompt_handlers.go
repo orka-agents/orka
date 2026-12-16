@@ -2366,6 +2366,7 @@ func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.Us
 		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
 		return harnessv2.UsageUpdate{}
 	}
+	update.Complete = !update.MissingInputTokens && !update.MissingOutputTokens
 	return update
 }
 

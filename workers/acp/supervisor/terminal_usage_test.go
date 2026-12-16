@@ -38,7 +38,7 @@ func TestCompletedEventCarriesAgentReportedUsage(t *testing.T) {
 		InputTokens: new(int64(120)), OutputTokens: new(int64(30)), CachedReadTokens: new(int64(80)), CachedWriteTokens: new(int64(10)),
 	})
 	usage := event.Completed.Result.Usage
-	if usage.InputTokens != 120 || usage.OutputTokens != 30 || !usage.Reported || usage.Scope != "attempt" ||
+	if usage.InputTokens != 120 || usage.OutputTokens != 30 || !usage.Reported || !usage.Complete || usage.Scope != "attempt" ||
 		usage.CachedInputTokens == nil || *usage.CachedInputTokens != 80 ||
 		usage.CacheWriteInputTokens == nil || *usage.CacheWriteInputTokens != 10 {
 		t.Fatalf("completed usage = %#v", usage)
@@ -51,7 +51,7 @@ func TestCompletedEventCarriesAgentReportedUsage(t *testing.T) {
 func TestCompletedEventOnlyCarriesSuppliedUsageFields(t *testing.T) {
 	event := completedEventWithUsage(t, &acp.PromptUsage{OutputTokens: new(int64(7))})
 	usage := event.Completed.Result.Usage
-	if usage.OutputTokens != 7 || usage.InputTokens != 0 || !usage.MissingInputTokens || usage.MissingOutputTokens || !usage.Reported ||
+	if usage.OutputTokens != 7 || usage.InputTokens != 0 || !usage.MissingInputTokens || usage.MissingOutputTokens || !usage.Reported || usage.Complete ||
 		usage.CachedInputTokens != nil || usage.CacheWriteInputTokens != nil {
 		t.Fatalf("completed usage = %#v", usage)
 	}
