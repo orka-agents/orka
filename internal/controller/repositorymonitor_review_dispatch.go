@@ -1,0 +1,194 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/tools"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const repositoryMonitorReviewCreatedEvent = "review_task_created"
+
+type repositoryMonitorReviewLaunch struct {
+	task      *corev1alpha1.Task
+	createdAt time.Time
+}
+
+func (l *repositoryMonitorReviewLaunch) record(task *corev1alpha1.Task, created bool) {
+	if l == nil {
+		return
+	}
+	l.task = task
+	if !task.CreationTimestamp.IsZero() {
+		l.createdAt = task.CreationTimestamp.UTC()
+	} else if created {
+		l.createdAt = time.Now().UTC()
+	}
+}
+
+func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, existing *store.MonitorItem, watermark int64, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
+	selected, retry, err := r.selectRepositoryMonitorReviewRun(ctx, monitor, run, owner+"/"+repository, pr, existing)
+	if err != nil {
+		return "", false, nil, err
+	}
+	if retry {
+		name, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
+		if err != nil || name != "" {
+			return name, false, nil, err
+		}
+	}
+	var launch repositoryMonitorReviewLaunch
+	name, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, selected, owner, repository, token, pr, "", watermark, &launch, allowCarry)
+	if err != nil || carried != nil {
+		return name, created, carried, err
+	}
+	return name, created, nil, r.recordRepositoryMonitorReviewLaunch(ctx, monitor, selected, pr, name, created, launch.task)
+}
+
+func (r *RepositoryMonitorReconciler) selectRepositoryMonitorReviewRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, repo string, pr repositoryMonitorPullRequest, existing *store.MonitorItem) (*store.MonitorRun, bool, error) {
+	previous := ""
+	if existing != nil {
+		previous = existing.LastReviewID
+		if strings.HasPrefix(previous, "monrev-") {
+			previous = repositoryMonitorReviewRecordIDForTask(monitor.Namespace, previous)
+		}
+	}
+	const eventType = "item_selected"
+	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, eventType, "review", string(monitor.UID), repo, previous)
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID:               id,
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		RunID:            run.ID,
+		ItemKind:         repositoryMonitorPullRequestKind,
+		ItemNumber:       pr.Number,
+		ItemSHA:          pr.HeadSHA,
+		EventType:        eventType,
+		Actor:            controllerNameValue,
+		Summary:          fmt.Sprintf("Pull request #%d selected for review", pr.Number),
+		Metadata: map[string]any{
+			eventTaskNameField: repositoryMonitorReviewTaskName(monitor, run, pr),
+			"targetNumber":     run.TargetNumber,
+			"targetSHA":        run.TargetSHA,
+		},
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if err := r.Store.CreateMonitorEvent(ctx, event); !store.IsDuplicateCreate(err) {
+		return run, false, err
+	}
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: id,
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: eventType, Limit: 1,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if len(events) != 1 || events[0].ID != id || events[0].ItemSHA != pr.HeadSHA || events[0].Actor != controllerNameValue || strings.TrimSpace(events[0].RunID) == "" {
+		return nil, false, fmt.Errorf("missing or invalid review selection %s", id)
+	}
+	var selected struct {
+		TaskName     string `json:"taskName"`
+		TargetNumber int64  `json:"targetNumber"`
+		TargetSHA    string `json:"targetSHA"`
+	}
+	if err := json.Unmarshal([]byte(events[0].MetadataJSON), &selected); err != nil {
+		return nil, false, fmt.Errorf("decode review selection %s: %w", id, err)
+	}
+	original := &store.MonitorRun{ID: events[0].RunID, TargetNumber: selected.TargetNumber, TargetSHA: selected.TargetSHA}
+	if selected.TaskName != repositoryMonitorReviewTaskName(monitor, original, pr) ||
+		(original.TargetNumber != 0 && original.TargetNumber != pr.Number) ||
+		(original.TargetSHA != "" && original.TargetSHA != pr.HeadSHA) {
+		return nil, false, fmt.Errorf("review selection %s does not match the pull request", id)
+	}
+	return original, true, nil
+}
+
+func repositoryMonitorReviewTaskDigest(task *corev1alpha1.Task) (string, error) {
+	if task == nil || task.UID == "" {
+		return "", nil
+	}
+	encoded, err := json.Marshal([]any{task.UID, task.Name, task.Namespace, task.OwnerReferences, task.Labels, task.Annotations, task.Spec})
+	if err != nil {
+		return "", err
+	}
+	return repositoryMonitorBodyDigest(string(encoded)), nil
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewLaunch(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, name string, created bool, task *corev1alpha1.Task) error {
+	metadata := map[string]any{eventTaskNameField: name, acpSessionOutcomeCreated: created}
+	digest, err := repositoryMonitorReviewTaskDigest(task)
+	if err != nil {
+		return err
+	}
+	if digest != "" {
+		metadata["taskDigest"] = digest
+	}
+	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, fmt.Sprintf("Pull request #%d review task queued", pr.Number), metadata)
+}
+
+func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest) (string, error) {
+	name := repositoryMonitorReviewTaskName(monitor, run, pr)
+	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, run.ID, name)
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: id, RunID: run.ID,
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewCreatedEvent, Limit: 1,
+	})
+	if err != nil || len(events) == 0 {
+		return "", err
+	}
+	var receipt struct {
+		TaskName   string `json:"taskName"`
+		TaskDigest string `json:"taskDigest"`
+	}
+	if len(events) != 1 || events[0].ID != id || events[0].ItemSHA != pr.HeadSHA || events[0].Actor != controllerNameValue ||
+		json.Unmarshal([]byte(events[0].MetadataJSON), &receipt) != nil || receipt.TaskName != name {
+		return "", fmt.Errorf("invalid review creation event %s", id)
+	}
+	if receipt.TaskDigest == "" {
+		return "", nil
+	}
+	var task corev1alpha1.Task
+	err = uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
+	if apierrors.IsNotFound(err) {
+		return name, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := validateRepositoryMonitorReviewTaskRunBinding(&task, monitor, run, owner+"/"+repository, pr); err != nil {
+		return "", err
+	}
+	digest, err := repositoryMonitorReviewTaskDigest(&task)
+	if err != nil {
+		return "", err
+	}
+	if digest != receipt.TaskDigest {
+		return "", fmt.Errorf("review task %s no longer matches its creation event", name)
+	}
+	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
+	actual := repositoryMonitorComparableReviewTaskSpec(task.Spec)
+	expected := repositoryMonitorComparableReviewTaskSpec(authorized)
+	if !reflect.DeepEqual(actual.AgentRef, expected.AgentRef) || !reflect.DeepEqual(actual.Workspace, expected.Workspace) ||
+		actual.AgentRuntime == nil || !slices.Equal(actual.AgentRuntime.AllowedTools, repositoryMonitorReviewAllowedTools(monitor)) ||
+		task.Annotations[labels.AnnotationRepositoryValidationImage] != strings.TrimSpace(monitor.Spec.Validation.Image) {
+		return "", fmt.Errorf("review task %s no longer matches the monitor authorization", name)
+	}
+	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
+		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, &task, monitor); err != nil {
+			return "", err
+		}
+	}
+	return name, nil
+}

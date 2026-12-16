@@ -1198,5 +1198,9 @@ func repositoryMonitorReviewRecordMarksHeadFresh(record *store.ReviewRecord) boo
 }
 
 func repositoryMonitorReviewRecordID(task *corev1alpha1.Task) string {
-	return repositoryMonitorBoundedDNSName("monreview-"+task.Namespace+"-"+task.Name, 120)
+	return repositoryMonitorReviewRecordIDForTask(task.Namespace, task.Name)
+}
+
+func repositoryMonitorReviewRecordIDForTask(namespace, name string) string {
+	return repositoryMonitorBoundedDNSName("monreview-"+namespace+"-"+name, 120)
 }
