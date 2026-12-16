@@ -778,6 +778,56 @@ func TestRepositoryMonitorTrackedReviewReplaysSavedVerdictAndSettlesActions(t *t
 	}
 }
 
+func TestRepositoryMonitorReviewIngestionRecoversMissingEvent(t *testing.T) {
+	t.Parallel()
+	for _, projected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("projected=%t", projected), func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "review-ingestion-event-recovery")
+			monitor.Spec.Review.Publish.Enabled = false
+			task := createRepositoryMonitorRereviewTask(t, r, monitor, "event-recovery-review", "cmd-event-recovery", corev1alpha1.TaskPhaseSucceeded)
+			record := &store.ReviewRecord{
+				ID: repositoryMonitorReviewRecordID(task), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead,
+				TaskName: task.Name, TaskNamespace: task.Namespace, Verdict: repositoryMonitorReviewVerdictNeedsChanges, FindingsJSON: "[]",
+			}
+			if err := db.CreateReviewRecord(ctx, record); err != nil {
+				t.Fatal(err)
+			}
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: record.Kind, ItemKey: "7",
+				Number: record.Number, HeadSHA: record.HeadSHA, LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued,
+			}
+			if projected {
+				item.LastReviewID, item.LastVerdict, item.LastReviewedHeadSHA = record.ID, record.Verdict, record.HeadSHA
+			}
+			if err := db.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			startRepositoryMonitorReviewCommandAction(t, r, monitor, "cmd-event-recovery", task.Name)
+			r.Store = failingMonitorEventStore{RepositoryMonitorStore: db, failEventType: repositoryMonitorReviewIngestedEvent}
+			if _, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err == nil {
+				t.Fatal("ingestion succeeded with an unavailable ingestion event store")
+			}
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-event-recovery"); action.Status != repositoryMonitorWorkActionStatusRunning {
+				t.Fatalf("action = %q, want running until the ingestion event is durable", action.Status)
+			}
+			r.Store = db
+			if handled, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !handled {
+				t.Fatalf("replay = %v err=%v, want completed ingestion", handled, err)
+			}
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-event-recovery"); action.Status != repositoryMonitorWorkActionStatusSucceeded {
+				t.Fatalf("action = %q, want succeeded", action.Status)
+			}
+			item.LastReviewedHeadSHA, item.LastReviewID, item.LastVerdict = record.HeadSHA, "next-task", repositoryMonitorRunPhaseQueued
+			standing, err := r.repositoryMonitorCurrentStandingReview(ctx, monitor, item, record.HeadSHA, time.Now())
+			if err != nil || standing == nil || standing.ID != record.ID {
+				t.Fatalf("standing review = %+v err=%v, want recovered review %q", standing, err, record.ID)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorDetachedReviewOnlyFencedByCurrentStandingReview(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []struct {

@@ -25,6 +25,7 @@ const (
 	repositoryMonitorReviewTaskMissingReason        = "review_task_missing"
 	repositoryMonitorReviewSupersededReason         = "review_superseded"
 	repositoryMonitorDetachedReviewActionLookup     = 50
+	repositoryMonitorReviewIngestedEvent            = "review_result_ingested"
 	repositoryMonitorReviewSupersededEvent          = "review_result_superseded"
 	repositoryMonitorReviewFailureReasonEvent       = "review_result_rejected"
 	repositoryMonitorStandingReviewLookup           = 25
@@ -55,10 +56,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingRecordByID(ctx co
 	if err != nil {
 		return nil, err
 	}
-	if record.MonitorName != monitor.Name || record.Kind != repositoryMonitorPullRequestKind || record.Number != item.Number || record.HeadSHA != item.LastReviewedHeadSHA || !repositoryMonitorReviewVerdictMarksHeadFresh(record.Verdict) {
+	if record.MonitorName != monitor.Name || record.Kind != repositoryMonitorPullRequestKind || record.Number != item.Number || record.HeadSHA != item.LastReviewedHeadSHA {
 		return nil, nil
 	}
 	if discarded, err := r.repositoryMonitorReviewAttemptEvent(ctx, record, repositoryMonitorReviewSupersededEvent); err != nil || discarded != nil {
+		return nil, err
+	}
+	if eligible, err := r.repositoryMonitorReviewRecordFreshnessEligible(ctx, monitor, record); err != nil || !eligible {
 		return nil, err
 	}
 	return record, nil
@@ -83,7 +87,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorStandingReviewRecord(ctx 
 	}
 	filter := store.MonitorEventFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: repositoryMonitorPullRequestKind,
-		ItemNumber: item.Number, EventType: "review_result_ingested", Limit: repositoryMonitorStandingReviewLookup,
+		ItemNumber: item.Number, EventType: repositoryMonitorReviewIngestedEvent, Limit: repositoryMonitorStandingReviewLookup,
 	}
 	for {
 		events, next, err := r.Store.ListMonitorEvents(ctx, filter)
@@ -230,8 +234,21 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorDetachedReviewSuperseded(
 	if record.ID != "" && item.LastReviewID == record.ID {
 		return false, nil
 	}
-	if fresh, err := r.repositoryMonitorStandingRecordFresh(ctx, monitor, record); err != nil || !fresh {
-		return !fresh, err
+	fresh, err := r.repositoryMonitorStandingRecordFresh(ctx, monitor, record)
+	if err != nil {
+		return false, err
+	}
+	if !fresh {
+		if !repositoryMonitorValidationRetryableAfterRepair(record.ValidationStatus) || !repositoryMonitorReviewVerdictMarksHeadFresh(record.Verdict) || strings.TrimSpace(record.ValidationImage) == "" {
+			return true, nil
+		}
+		job, err := r.repositoryMonitorRepairJobForValidation(ctx, monitor, record.Number, record.HeadSHA)
+		if err != nil {
+			return false, err
+		}
+		if job == nil || (!record.CreatedAt.IsZero() && record.CreatedAt.Before(*job.CompletedAt)) {
+			return true, nil
+		}
 	}
 	if !repositoryMonitorItemHasStandingReview(item, record.HeadSHA) {
 		return false, nil

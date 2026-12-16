@@ -126,6 +126,77 @@ func TestRepositoryMonitorPostRepairValidationRetriesAreBounded(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorDetachedPostRepairValidationCountsFinalAttempt(t *testing.T) {
+	t.Parallel()
+	for _, saved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saved=%t", saved), func(t *testing.T) {
+			ctx := t.Context()
+			db := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("detached-post-repair-validation")
+			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			maxRetries := int32(1)
+			monitor.Spec.Repair.MaxValidationRetries = &maxRetries
+			completedAt := time.Now().Add(-time.Hour)
+			job := &store.RepairJob{
+				ID: "repair", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 7,
+				Phase: repositoryMonitorRepairPhaseSucceeded, PushedSHA: repositoryMonitorRereviewHead,
+				CompletedAt: &completedAt, ValidationAttempts: 1,
+			}
+			if err := db.CreateRepairJob(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			prior := store.ReviewRecord{
+				ID: "first-attempt", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+				Number: job.PRNumber, HeadSHA: job.PushedSHA, Verdict: repositoryMonitorReviewVerdictNeedsChanges, FindingsJSON: "[]",
+				ValidationImage: repositoryMonitorValidationTestImage, ValidationStatus: repositoryMonitorValidationStatusFailed,
+			}
+			if err := db.CreateReviewRecord(ctx, &prior); err != nil {
+				t.Fatal(err)
+			}
+			task := repositoryMonitorReviewIngestTestTask("last-attempt", monitor.Name, job.PRNumber, job.PushedSHA)
+			task.Annotations[labels.AnnotationRepositoryValidationImage] = repositoryMonitorValidationTestImage
+			task.Annotations[repositoryMonitorIssueAnnotationCommandID] = "cmd-last-attempt"
+			scheme := repositoryMonitorValidationTestScheme(t)
+			objects := []client.Object{monitor, task}
+			recordID := repositoryMonitorReviewRecordID(task)
+			if saved {
+				record := prior
+				record.ID, record.TaskName, record.TaskNamespace = recordID, task.Name, task.Namespace
+				if err := db.CreateReviewRecord(ctx, &record); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				repositoryMonitorBindValidationForTest(task)
+				validation := repositoryMonitorExecutedValidationTaskForTest(1, "Error")(monitor, task)
+				seedRepositoryMonitorValidationBindingForTest(t, ctx, db, monitor, task, validation, repositoryMonitorValidationTestCommand)
+				objects = append(objects, validation, repositoryMonitorValidationCommandSecretForTest(task, validation, repositoryMonitorValidationTestCommand))
+				if err := db.SaveResult(ctx, task.Namespace, task.Name, repositoryMonitorReviewResultEnvelope(t, job.PRNumber, job.PushedSHA, repositoryMonitorReviewVerdictPassed)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconciler := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build(), Store: db, ResultStore: db}
+			startRepositoryMonitorReviewCommandAction(t, reconciler, monitor, "cmd-last-attempt", task.Name)
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: prior.Kind,
+				ItemKey: "7", Number: job.PRNumber, HeadSHA: job.PushedSHA, LastReviewID: prior.ID, LastVerdict: prior.Verdict,
+			}
+			if handled, err := reconciler.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !handled {
+				t.Fatalf("ingest = %v err=%v, want the last validation attempt ingested", handled, err)
+			}
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-last-attempt"); action.Status != repositoryMonitorWorkActionStatusSucceeded {
+				t.Fatalf("action = %q, want succeeded", action.Status)
+			}
+			updated, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
+			if err != nil || updated.ValidationAttempts != 2 || updated.LastError != repositoryMonitorValidationRetryExhaustedReason {
+				t.Fatalf("job = %+v err=%v, want two attempts and exhausted retries", updated, err)
+			}
+			if item.LastReviewID != recordID || item.LastReviewedHeadSHA != job.PushedSHA {
+				t.Fatalf("item = %+v, want the last attempt applied to the head", item)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhausted(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -211,6 +282,14 @@ func TestRepositoryMonitorPostRepairUnavailableValidationPublishesOnlyWhenExhaus
 			}
 			if tt.wantPosts == 1 && !strings.Contains(publishServer.PostedReview.Body, "<details open><summary>Validation unavailable</summary>") {
 				t.Fatalf("posted review body does not report unavailable validation: %s", publishServer.PostedReview.Body)
+			}
+			if tt.wantPosts == 1 {
+				item.LastReviewID, item.LastVerdict = "failed-rereview", repositoryMonitorRunPhaseQueued
+				failed := &store.ReviewRecord{HeadSHA: record.HeadSHA, Verdict: repositoryMonitorReviewVerdictFailed}
+				kept, err := reconciler.keepRepositoryMonitorStandingReview(ctx, monitor, item, failed)
+				if err != nil || !kept || item.LastReviewID != record.ID || item.LastVerdict != record.Verdict {
+					t.Fatalf("kept = %v err=%v review=%q verdict=%q, want the exhausted published review", kept, err, item.LastReviewID, item.LastVerdict)
+				}
 			}
 		})
 	}
