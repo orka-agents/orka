@@ -458,3 +458,60 @@ func TestRepositoryMonitorAutomaticRepairRetriesOnlyDefinitiveRuntimeLoss(t *tes
 	require.NoError(t, err)
 	require.True(t, gate.Allowed)
 }
+
+func TestRepositoryMonitorExplicitRepairMustPostdateUnknownOutcome(t *testing.T) {
+	task := repairInfraTask("default", "unknown-task", "policy-command-a", repairAcceptedPromptOutcomeUnknown)
+	f := newRepairInfraFixture(t, "explicit-after-unknown", task)
+	job := f.seedQueuedRepair("a", task, time.Now().Add(-time.Hour))
+	ingested, err := f.r.ingestCompletedRepositoryMonitorRepairTasks(f.ctx, f.monitor)
+	require.NoError(t, err)
+	require.True(t, ingested)
+	persisted, err := f.db.GetRepairJob(f.ctx, f.monitor.Namespace, job.ID)
+	require.NoError(t, err)
+	require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, persisted.LastError)
+	settledAt := repositoryMonitorRepairJobSettledAt(persisted)
+
+	command := func(id string, createdAt time.Time) *store.CommandEvent {
+		return &store.CommandEvent{
+			ID: id, CommentID: id, MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+			Kind: repositoryMonitorPullRequestKind, Number: f.pr.Number, HeadSHA: f.pr.HeadSHA, Source: "api",
+			Intent: repositoryMonitorCommandIntentFix, Status: repositoryMonitorCommandAccepted, CreatedAt: createdAt,
+		}
+	}
+	gate, err := f.r.repositoryMonitorPreflightCheckFailureBackoff(f.ctx, f.monitor, f.pr, command("explicit-before", settledAt.Add(-time.Second)), "", time.Now())
+	require.NoError(t, err)
+	require.False(t, gate.Allowed)
+	require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, gate.Reason)
+
+	gate, err = f.r.repositoryMonitorPreflightCheckFailureBackoff(f.ctx, f.monitor, f.pr, command("explicit-after", settledAt.Add(time.Second)), "", time.Now())
+	require.NoError(t, err)
+	require.True(t, gate.Allowed)
+}
+
+func TestRepositoryMonitorStoppedRepairKeepsUnknownOutcome(t *testing.T) {
+	task := repairInfraTask("default", "stopped-unknown-task", "policy-command-a", repairAcceptedPromptOutcomeUnknown)
+	f := newRepairInfraFixture(t, "stopped-unknown", task)
+	job := f.seedQueuedRepair("a", task, time.Now().Add(-time.Hour))
+	desired := store.RepositoryMonitorDesiredActionForActionKind(repositoryMonitorRepairWorkflowActionKind(job.Intent))
+	if desired == "" {
+		desired = store.RepositoryMonitorDesiredActionForIntent(repositoryMonitorRepairWorkflowActionKind(job.Intent))
+	}
+	require.NotEmpty(t, desired)
+	require.NoError(t, f.db.CreateWorkAction(f.ctx, &store.WorkAction{
+		ID: store.RepositoryMonitorWorkActionID("policy-command-a", desired), MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+		CommandEventID: "policy-command-a", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: f.pr.Number, TargetSHA: f.pr.HeadSHA,
+		Intent: job.Intent, DesiredAction: desired, Status: repositoryMonitorWorkActionStatusCancelled,
+	}))
+	ingested, err := f.r.ingestCompletedRepositoryMonitorRepairTasks(f.ctx, f.monitor)
+	require.NoError(t, err)
+	require.True(t, ingested)
+	persisted, err := f.db.GetRepairJob(f.ctx, f.monitor.Namespace, job.ID)
+	require.NoError(t, err)
+	require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, persisted.LastError)
+
+	f.pr.HeadSHA = "new-head"
+	gate, err := f.r.repositoryMonitorPreflightCheckFailureBackoff(f.ctx, f.monitor, f.pr, f.policyOf, "", time.Now())
+	require.NoError(t, err)
+	require.False(t, gate.Allowed)
+	require.Equal(t, repairbudget.ExecutionOutcomeUnknownReason, gate.Reason)
+}

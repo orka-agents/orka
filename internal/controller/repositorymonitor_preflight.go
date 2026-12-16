@@ -291,9 +291,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 	if r == nil || r.Store == nil || monitor == nil || strings.TrimSpace(pr.HeadSHA) == "" {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
-	if repositoryMonitorCommandClearsRepairPark(command) {
-		return repositoryMonitorPreflightResult{Allowed: true}, nil
-	}
+	explicit := repositoryMonitorCommandClearsRepairPark(command)
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -309,6 +307,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 		if err != nil {
 			return repositoryMonitorPreflightResult{}, err
 		}
+		if explicit && command.CreatedAt.After(resetAt) {
+			resetAt = command.CreatedAt
+		}
 		if !resetAt.After(unknownAt) {
 			return repositoryMonitorPreflightResult{
 				FailureClass: repairbudget.ExecutionOutcomeUnknownReason,
@@ -316,6 +317,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 				Detail:       "repair execution outcome is unknown; reconcile its effects before sending an explicit repair command",
 			}, nil
 		}
+	}
+	if explicit {
+		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
 	resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
 	if err != nil {

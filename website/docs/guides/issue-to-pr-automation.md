@@ -264,7 +264,8 @@ an explicit repair command resets the count.
 
 An unknown execution outcome uses repair budget and parks automatic repair for the pull request,
 even on a new head. No workspace publication does not mean the prompt had no external effects.
-Check those effects before sending an explicit repair command; normal repair limits still apply.
+Check those effects before sending an explicit repair command; a command sent before Orka records
+the unknown outcome does not clear it, and normal repair limits still apply.
 Unclassified failures also use the budget. Workflow polling observes CI and completed Tasks without
 requiring another label.
 

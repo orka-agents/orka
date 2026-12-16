@@ -1979,6 +1979,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			completedAt := time.Now()
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorIssueSkipStoppedByCommand
+			if found && repairbudget.HasUnknownExecutionOutcome(task.Status) {
+				job.LastError = repairbudget.ExecutionOutcomeUnknownReason
+			}
 			job.CompletedAt = &completedAt
 			if err := r.Store.UpdateRepairJob(ctx, &job); err != nil {
 				return ingested, err
