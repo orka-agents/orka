@@ -564,7 +564,10 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTaskWith
 		return "", false, err
 	}
 	prompt, err := buildRepositoryMonitorIssueActionPromptWithPlan(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, selectedPlan)
-	if err != nil {
+	planTooLarge := errors.Is(err, errRepositoryMonitorSelectedPlanTooLarge)
+	if planTooLarge {
+		prompt = buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext)
+	} else if err != nil {
 		return "", false, err
 	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
@@ -667,6 +670,9 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTaskWith
 		withoutPlan.Spec.Prompt = buildRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext)
 		return validateRepositoryMonitorRecoveredIssueTask(monitor, withoutPlan, existing)
 	}
+	if planTooLarge {
+		return r.recoverRepositoryMonitorIssueTaskWithOversizedPlan(ctx, monitor, owner, repository, item, task, actionKind, validateRecovered)
+	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorIssueKind, item.Number)
 	if err != nil {
 		return "", false, err
@@ -696,6 +702,24 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTaskWith
 		return "", false, err
 	}
 	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, actionKind, 0)
+}
+
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorIssueTaskWithOversizedPlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, task *corev1alpha1.Task, actionKind string, validateRecovered func(*corev1alpha1.Task) error) (string, bool, error) {
+	var existing corev1alpha1.Task
+	if err := r.Get(ctx, types.NamespacedName{Namespace: task.Namespace, Name: task.Name}, &existing); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", false, errRepositoryMonitorSelectedPlanTooLarge
+		}
+		return "", false, fmt.Errorf("read existing issue action Task for an oversized plan: %w", err)
+	}
+	if err := validateRecovered(&existing); err != nil {
+		return "", false, err
+	}
+	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorIssueKind, item.Number)
+	if err != nil {
+		return "", false, err
+	}
+	return task.Name, false, r.retainMonitorUsageTask(ctx, &existing, usageWorkID, actionKind, 0)
 }
 
 func validateRepositoryMonitorRecoveredIssueTask(monitor *corev1alpha1.RepositoryMonitor, expected, actual *corev1alpha1.Task) error {

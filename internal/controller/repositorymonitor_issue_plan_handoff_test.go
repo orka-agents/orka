@@ -156,3 +156,28 @@ func storeIssueImplementationTestPlan(t *testing.T, r *RepositoryMonitorReconcil
 		Summary: "Plan", PayloadJSON: payload, CreatedAt: createdAt,
 	}))
 }
+
+func TestRepositoryMonitorIssueImplementationRecoversLegacyTaskWhenSelectedPlanExceedsPromptBudget(t *testing.T) {
+	t.Parallel()
+	r, monitor, run, command, item := issueImplementationPlanTestCommand(t)
+	ctx := t.Context()
+	oversized := fmt.Sprintf(`{"status":"ready","risk":"low","steps":[%q]}`, strings.Repeat("x", repositoryMonitorIssueActionPromptBudgetBytes))
+	storeIssueImplementationTestPlan(t, r, monitor, item, "oversized", oversized, time.Now())
+	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, "orka-agents", "orka", repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer)
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NoError(t, r.recordImplementationJobQueued(ctx, monitor, command, item, taskName, repositoryMonitorIssueImplementationBranch(monitor, item, command), "oversized"))
+	var before corev1alpha1.Task
+	taskKey := types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}
+	require.NoError(t, r.Get(ctx, taskKey, &before))
+	require.NotContains(t, before.Spec.Prompt, "selectedPlan")
+
+	n, err := r.queueRepositoryMonitorIssueImplementation(ctx, monitor, run, command, item, "orka-agents", "orka", "oversized")
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.NotEqual(t, repositoryMonitorImplementationPlanTooLarge, item.SkipReason)
+	require.NotEqual(t, repositoryMonitorIssuePhaseBlocked, item.WorkflowPhase)
+	var after corev1alpha1.Task
+	require.NoError(t, r.Get(ctx, taskKey, &after))
+	require.Equal(t, before.Spec.Prompt, after.Spec.Prompt)
+}
