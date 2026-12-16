@@ -36,6 +36,10 @@ func TestAutoCompactTokenLimitChangesConfigurationDigestOnlyWhenSet(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	const preAutoCompactDigest = "sha256:df923e0641e2ebe182fac039c200d0f1f4353037e2f6c5861d015d62394c014b"
+	if unset != preAutoCompactDigest {
+		t.Fatalf("configuration digest without auto compact token limit = %q, want pre-change digest %q", unset, preAutoCompactDigest)
+	}
 	set := base
 	set.AutoCompactTokenLimit = 100000
 	withLimit, err := CanonicalAgentConfigurationDigest(set)
