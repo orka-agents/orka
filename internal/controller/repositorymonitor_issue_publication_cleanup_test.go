@@ -300,6 +300,7 @@ func newIssuePublicationHandoffEnv(t *testing.T, ctx context.Context, objects ..
 	state := setupControllerSQLiteStore(t)
 	kubeClient := withControllerEpochLeaseUIDs(t, fake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithStatusSubresource(&corev1alpha1.ControllerEpoch{}, &corev1alpha1.RuntimeSessionControl{}, &corev1alpha1.BranchClaim{}, &corev1alpha1.ExternalEffect{}, &corev1alpha1.RepositoryMonitor{}).
+		WithIndex(&corev1alpha1.Task{}, acpTaskSessionNameField, acpTaskSessionNameIndex).
 		WithObjects(objects...).Build())
 	controls, err := storekube.NewComposite(kubeClient, "orka-system", state)
 	require.NoError(t, err)
@@ -966,7 +967,7 @@ func TestRepositoryMonitorClaimHandoffWaitDoesNotBlockScheduledReview(t *testing
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`[]`))}, nil
 		}),
 	}}
-	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule)
+	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule, 0)
 	require.NoError(t, err)
 	require.NotNil(t, scheduled)
 	remaining, _, err := restarted.repositoryMonitorWakeupRequeue(ctx, monitor, false)

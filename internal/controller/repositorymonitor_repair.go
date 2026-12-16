@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -1387,7 +1388,8 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if r.DurableControlStore == nil || r.SessionDeleter == nil || r.SessionCleanupCompletions == nil {
 		return nil
 	}
-	err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
+	reader := uncachedReader(r.APIReader, r.Client)
+	err := reader.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
 	if err == nil {
 		return nil
 	}
@@ -1405,12 +1407,27 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if err != nil {
 		return err
 	}
-	stale, err := r.repositoryMonitorRepairSessionStale(ctx, monitor, pr, headOwner, headRepository, control)
+	stale, err := r.repositoryMonitorRepairSessionStale(ctx, monitor, taskName, pr, headOwner, headRepository, control)
 	if err != nil || !stale {
 		return err
 	}
+	for _, lister := range []client.Reader{reader, r.Client} {
+		tasks := &corev1alpha1.TaskList{}
+		if err := lister.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingFields{acpTaskSessionNameField: sessionName}); err != nil {
+			return err
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if ref := task.Spec.SessionRef; ref != nil && strings.TrimSpace(ref.Name) == sessionName && !task.Status.Phase.IsTerminal() {
+				return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorRepairSessionTaskPending, monitor.Namespace, sessionName, task.Name)
+			}
+		}
+	}
 	if control.Lease != nil {
 		return fmt.Errorf("%w: Session %s/%s has an active turn", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
+	}
+	if err := r.requireRepositoryMonitorRepairSessionSuccessor(ctx, monitor, sessionKey, sessionName); err != nil {
+		return err
 	}
 	if err := r.SessionDeleter.DeleteSession(ctx, monitor.Namespace, sessionName); err != nil {
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotReady) {
@@ -1421,7 +1438,18 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) (bool, error) {
+func (r *RepositoryMonitorReconciler) requireRepositoryMonitorRepairSessionSuccessor(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, sessionKey, current string) error {
+	names := repositoryMonitorRepairSessionNames(monitor, sessionKey)
+	for _, name := range names[slices.Index(names, current)+1:] {
+		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, name)
+		if err != nil || !retired {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: no successor repair Session name for %s", store.ErrConflict, sessionKey)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName string, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) (bool, error) {
 	if baseline := control.VerifiedBaseline; baseline != nil && baseline.SHA != pr.HeadSHA {
 		ref, err := canonicalWorkspaceBranchRef(pr.HeadBranch)
 		if err == nil && baseline.Ref == ref && sameWorkspaceRepositoryIdentity(baseline.RepositoryID, "github.com/"+strings.ToLower(headOwner+"/"+headRepository)) {
@@ -1434,6 +1462,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx co
 			}
 			return true, nil
 		}
+	}
+	if r.repositoryMonitorRepairSessionIdentityChanged(ctx, monitor, taskName, pr, headOwner, headRepository, control) {
+		return true, nil
 	}
 	tasks := &corev1alpha1.TaskList{}
 	if err := r.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingLabels{
@@ -2258,4 +2289,47 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 		}
 		cursor = next
 	}
+}
+
+type repositoryMonitorSessionIdentityResolver interface {
+	ExpectedSessionLineage(ctx context.Context, probe *corev1alpha1.Task) (ACPSessionLineageExpectation, error)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChanged(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName string, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) bool {
+	if r.SessionIdentity == nil || control.Lineage == nil || monitor.Spec.Agents.Repairer == nil {
+		return false
+	}
+	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
+	repairer := *monitor.Spec.Agents.Repairer
+	probe := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: monitor.Namespace, Name: taskName, CreationTimestamp: metav1.Now(),
+			Labels:      map[string]string{labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name)},
+			Annotations: map[string]string{labels.AnnotationAgentRuntimeAuthOnly: scheduledRunLabelValue},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:     corev1alpha1.TaskTypeAgent,
+			AgentRef: &repairer,
+			Prompt:   "Repair the pull request",
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: repositoryURL, Branch: pr.HeadBranch, Ref: pr.HeadSHA,
+				PublicationGitRepo: repositoryURL, PushBranch: pr.HeadBranch, ExpectedRemoteSHA: pr.HeadSHA,
+			},
+			SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName, Create: true},
+		},
+	}
+	repositoryMonitorApplyPatchPathLimits(monitor, probe.Spec.Workspace)
+	if err := validateACPWorkspaceAllowedPaths(probe.Spec.Workspace); err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity probe has invalid allowedPaths; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
+	}
+	if err := controllerutil.SetControllerReference(monitor, probe, r.Scheme); err != nil {
+		return false
+	}
+	expected, err := r.SessionIdentity.ExpectedSessionLineage(ctx, probe)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity could not be resolved up front; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
+	}
+	return !expected.matches(control.Lineage.RuntimeIdentity, control.Lineage.ConfigDigest)
 }
