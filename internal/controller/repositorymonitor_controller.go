@@ -1075,7 +1075,7 @@ func repositoryMonitorRunFailureState(err error) string {
 			return repositoryMonitorRunFailurePermanent
 		}
 	}
-	if errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) || apierrors.IsConflict(err) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	lower := strings.ToLower(err.Error())

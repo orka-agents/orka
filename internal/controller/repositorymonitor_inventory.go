@@ -863,21 +863,15 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason
 		queued := existing.LastVerdict == repositoryMonitorRunPhaseQueued
 		if err == nil && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
 			bound := validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil
-			if queued || bound {
-				ready, err := r.repositoryMonitorReviewTaskReadyToRetry(ctx, monitor, &task, bound)
-				if err != nil {
-					return "", err
-				}
-				if !ready {
-					item.LastVerdict = repositoryMonitorRunPhaseQueued
-					if bound && run != nil && run.TargetNumber == pr.Number && run.TargetSHA == pr.HeadSHA && run.CommandEventID == "" &&
-						repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, nil, includeDrafts, selected, maxPerRun, run) == "" {
-						if err := r.deferRepositoryMonitorReviewForHead(ctx, monitor, &task, pr.HeadSHA); err != nil {
-							return "", err
-						}
+			if bound || (queued && task.Status.Phase != corev1alpha1.TaskPhaseFailed && task.Status.Phase != corev1alpha1.TaskPhaseCancelled) {
+				item.LastVerdict = repositoryMonitorRunPhaseQueued
+				if bound && run != nil && run.TargetNumber == pr.Number && run.TargetSHA == pr.HeadSHA && run.CommandEventID == "" &&
+					repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, nil, includeDrafts, selected, maxPerRun, run) == "" {
+					if err := r.deferRepositoryMonitorReviewForHead(ctx, monitor, &task, pr.HeadSHA); err != nil {
+						return "", err
 					}
-					return repositoryMonitorSkipReasonPending, nil
 				}
+				return repositoryMonitorSkipReasonPending, nil
 			}
 		}
 		if queued {

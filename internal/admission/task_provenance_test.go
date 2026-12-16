@@ -403,6 +403,41 @@ func TestTaskProvenanceValidator_Update(t *testing.T) {
 	}
 }
 
+func TestTaskProvenanceValidator_ReviewSupersession(t *testing.T) {
+	validator := newTestTaskProvenanceValidator(t)
+	for _, key := range []string{
+		labels.LabelReviewSupersessionPending,
+		labels.AnnotationReviewSupersessionHead,
+		labels.AnnotationReviewSupersessionRun,
+		labels.AnnotationReviewSupersessionRecovered,
+		labels.AnnotationReviewSupersessionCleanupWake,
+	} {
+		t.Run(key, func(t *testing.T) {
+			plain := newAdmissionTestTask()
+			managed := plain.DeepCopy()
+			if key == labels.LabelReviewSupersessionPending {
+				managed.Labels = map[string]string{key: "monitor-uid"}
+			} else {
+				managed.Annotations = map[string]string{key: "supersession-value"}
+			}
+			for _, test := range []struct {
+				operation admissionv1.Operation
+				old, new  *corev1alpha1.Task
+			}{
+				{admissionv1.Create, nil, managed},
+				{admissionv1.Update, plain, managed},
+				{admissionv1.Update, managed, plain},
+			} {
+				denied := validator.Handle(t.Context(), admissionRequest(t, test.operation, trustedWorkerUser, test.new, test.old, ""))
+				require.False(t, denied.Allowed)
+				require.Contains(t, denied.Result.Message, key)
+				allowed := validator.Handle(t.Context(), admissionRequest(t, test.operation, trustedControllerUser, test.new, test.old, ""))
+				require.True(t, allowed.Allowed)
+			}
+		})
+	}
+}
+
 func newTestTaskProvenanceValidator(t *testing.T) *TaskProvenanceValidator {
 	t.Helper()
 	scheme := runtime.NewScheme()

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -302,7 +303,22 @@ func TestRepositoryMonitorTargetedReviewWaitsForIngestion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
-			env := newSupersedeTestEnv(t, "supersede-deferred", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: test.phase, annotations: test.annotations, trigger: repositoryMonitorReviewTriggerPush})
+			statusUpdated := false
+			patch := func(ctx context.Context, backing client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if task, ok := object.(*corev1alpha1.Task); ok && task.Name == supersedeTestReview && !statusUpdated && task.Annotations[repositoryMonitorSupersessionHead] != "" {
+					var current corev1alpha1.Task
+					if err := backing.Get(ctx, client.ObjectKeyFromObject(task), &current); err != nil {
+						return err
+					}
+					current.Status.Message = "status updated during deferral"
+					if err := backing.Status().Update(ctx, &current); err != nil {
+						return err
+					}
+					statusUpdated = true
+				}
+				return backing.Patch(ctx, object, patch, opts...)
+			}
+			env := newSupersedeTestEnv(t, "supersede-deferred", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: test.phase, annotations: test.annotations, trigger: repositoryMonitorReviewTriggerPush, interceptors: &interceptor.Funcs{Patch: patch}})
 			require.Empty(t, env.monitor.Spec.Schedule)
 			request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)}
 			run := &store.MonitorRun{ID: "synchronize-run", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead, Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now()}
@@ -316,6 +332,7 @@ func TestRepositoryMonitorTargetedReviewWaitsForIngestion(t *testing.T) {
 			require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
 			require.NotContains(t, retained.Annotations, labels.AnnotationCancelRequested)
 			require.Equal(t, supersedeTestNewHead, retained.Annotations[repositoryMonitorSupersessionHead])
+			require.Equal(t, "status updated during deferral", retained.Status.Message)
 
 			require.NoError(t, env.client.Delete(ctx, env.validation))
 			setSupersedeTestTaskPhase(t, env, env.review, corev1alpha1.TaskPhaseSucceeded)
@@ -335,6 +352,53 @@ func TestRepositoryMonitorTargetedReviewWaitsForIngestion(t *testing.T) {
 			require.Equal(t, supersedeTestNewHead, replacement.Annotations[labels.AnnotationMonitorHeadSHA])
 		})
 	}
+}
+
+func TestRepositoryMonitorLiveTerminalReviewWaitsForCachedIngestion(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled} {
+		t.Run(string(phase), func(t *testing.T) {
+			ctx := t.Context()
+			env := newSupersedeTestEnv(t, "supersede-cache-lag", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: phase, trigger: repositoryMonitorReviewTriggerPush})
+			require.NoError(t, env.client.Delete(ctx, env.validation))
+			env.reconciler.APIReader = env.client
+			env.reconciler.Client = supersedeRunningReviewCache{Client: env.client}
+			ingested, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+			require.NoError(t, err)
+			require.False(t, ingested)
+
+			run := &store.MonitorRun{ID: "target-new-head", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead}
+			_, _, _, err = env.reconciler.processPullRequestInventory(ctx, env.monitor, run, "orka-agents", "orka")
+			require.NoError(t, err)
+			require.Len(t, env.reviewTasks(t), 1)
+			require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+			require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+			runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
+			require.NoError(t, err)
+			require.Empty(t, runs)
+
+			env.reconciler.Client = env.client
+			ingested, _, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+			require.NoError(t, err)
+			require.True(t, ingested)
+			require.Equal(t, repositoryMonitorReviewRecordID(env.review), env.item(t).LastReviewID)
+			require.Equal(t, repositoryMonitorReviewVerdictFailed, env.item(t).LastVerdict)
+		})
+	}
+}
+
+type supersedeRunningReviewCache struct {
+	client.Client
+}
+
+func (cache supersedeRunningReviewCache) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := cache.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if task, ok := obj.(*corev1alpha1.Task); ok && task.Name == supersedeTestReview {
+		task.Status.Phase = corev1alpha1.TaskPhaseRunning
+	}
+	return nil
 }
 
 func TestRepositoryMonitorSupersedeLeavesReviewsItDoesNotOwn(t *testing.T) {
@@ -524,6 +588,76 @@ func TestRepositoryMonitorSupersessionRecoversBeforeIngestion(t *testing.T) {
 			require.Equal(t, supersedeTestNewHead, env.item(t).HeadSHA)
 		})
 	}
+}
+
+func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "supersede-adopt", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	env.reconciler.Store = supersedeInterruptedItemStore{RepositoryMonitorStore: env.store}
+	require.ErrorContains(t, env.runInventory(ctx, "original-run"), "replacement item write interrupted")
+	require.Empty(t, env.item(t).LastReviewID)
+	require.Len(t, env.reviewTasks(t), 2)
+
+	env.reconciler.Store = env.store
+	env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor)
+	item := env.item(t)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, item.LastVerdict)
+	var replacement corev1alpha1.Task
+	require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: item.LastReviewID}, &replacement))
+	require.Equal(t, "original-run", replacement.Annotations[labels.AnnotationMonitorRunID])
+	require.Equal(t, supersedeTestNewHead, replacement.Annotations[labels.AnnotationMonitorHeadSHA])
+	runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
+	require.NoError(t, err)
+	require.Empty(t, runs)
+}
+
+type supersedeInterruptedItemStore struct {
+	store.RepositoryMonitorStore
+}
+
+func (adapter supersedeInterruptedItemStore) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
+	if item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID != supersedeTestReview {
+		return errors.New("replacement item write interrupted")
+	}
+	return adapter.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)
+}
+
+func TestRepositoryMonitorSupersessionLeavesPermanentRunFailuresSettled(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	reconciler := &RepositoryMonitorReconciler{Store: db}
+	for _, message := range []string{"[permanent] resource not accessible", "[permanent] retry_attempts_exhausted: service unavailable"} {
+		run := &store.MonitorRun{ID: repositoryMonitorShortHash(message), MonitorNamespace: "default", MonitorName: "supersession", Phase: repositoryMonitorRunPhaseFailed, Error: message, StartedAt: time.Now()}
+		require.NoError(t, db.CreateMonitorRun(ctx, run))
+		settled, err := reconciler.resumeRepositoryMonitorSupersessionRun(ctx, run)
+		require.NoError(t, err)
+		require.True(t, settled)
+		stored, err := db.GetMonitorRun(ctx, run.MonitorNamespace, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, repositoryMonitorRunPhaseFailed, stored.Phase)
+		require.Equal(t, message, stored.Error)
+	}
+}
+
+func TestRepositoryMonitorSupersessionDoesNotCountExpiredReviewAsReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "supersede-expired", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	env.monitor.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: time.Minute}
+	item := env.item(t)
+	item.LastReviewedHeadSHA = supersedeTestNewHead
+	item.LastReviewID = "old-record"
+	item.LastVerdict = repositoryMonitorReviewVerdictPassed
+	require.NoError(t, env.store.CreateReviewRecord(ctx, &store.ReviewRecord{
+		ID: item.LastReviewID, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
+		Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: supersedeTestNewHead,
+		Verdict: repositoryMonitorReviewVerdictPassed, CreatedAt: time.Now().Add(-time.Hour),
+	}))
+	replaced, err := env.reconciler.repositoryMonitorSupersessionHasReplacement(ctx, env.monitor, item, supersedeTestNewHead)
+	require.NoError(t, err)
+	require.False(t, replaced)
 }
 
 type supersedeInterruptedEventStore struct {
