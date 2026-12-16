@@ -168,9 +168,6 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorSupersession(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) deferRepositoryMonitorReviewForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) error {
-	if task.Annotations[labels.AnnotationMonitorHeadSHA] == "" || task.Annotations[labels.AnnotationMonitorHeadSHA] == head {
-		return nil
-	}
 	reader := uncachedReader(r.APIReader, r.Client)
 	key := crclient.ObjectKeyFromObject(task)
 	resource := corev1alpha1.GroupVersion.WithResource("tasks").GroupResource()
@@ -211,7 +208,13 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDeferredReview(c
 		return false, err
 	}
 	if item != nil && item.LastReviewID == task.Name {
-		return false, nil
+		_, released, err := r.releaseHaltedRepositoryMonitorReview(ctx, monitor, task, item)
+		if err != nil || !released {
+			return false, err
+		}
+		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+			return false, err
+		}
 	}
 	settled, err := r.ensureRepositoryMonitorReplacementRun(ctx, monitor, item, task, number)
 	if err != nil || !settled {
@@ -221,6 +224,23 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDeferredReview(c
 	delete(task.Annotations, repositoryMonitorSupersessionHead)
 	delete(task.Labels, repositoryMonitorSupersessionPendingLabel)
 	return true, crclient.IgnoreNotFound(r.Patch(ctx, task, crclient.MergeFromWithOptions(base, crclient.MergeFromWithOptimisticLock{})))
+}
+
+func (r *RepositoryMonitorReconciler) releaseHaltedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, item *store.MonitorItem) (halted, released bool, err error) {
+	if !task.Status.Phase.IsTerminal() {
+		return false, false, nil
+	}
+	halted, err = r.repositoryMonitorWorkActionHalted(ctx, monitor, task.Annotations[repositoryMonitorIssueAnnotationCommandID], repositoryMonitorCommandIntentReview)
+	if err != nil || !halted {
+		return halted, false, err
+	}
+	cleaned, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, &store.ReviewRecord{})
+	if err != nil || !cleaned {
+		return true, false, err
+	}
+	item.LastReviewID = ""
+	item.LastVerdict = ""
+	return true, true, nil
 }
 
 func (r *RepositoryMonitorReconciler) ensureRepositoryMonitorReplacementRun(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, number int64) (bool, error) {
@@ -329,6 +349,18 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 		return false, nil
 	}
 	if _, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, repositoryMonitorReviewRecordID(&task)); !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
+		if err := tools.RecoverReservedRepositoryValidationReviewBinding(ctx, r.Store, &task, monitor); err != nil {
+			return false, err
+		}
+	}
+	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorPullRequestKind, number)
+	if err != nil {
+		return false, err
+	}
+	if err := r.retainMonitorUsageTask(ctx, &task, usageWorkID, repositoryMonitorCommandIntentReview, number); err != nil {
 		return false, err
 	}
 	item.LastReviewID = task.Name

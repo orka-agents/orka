@@ -25,6 +25,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/tools"
 )
 
 const (
@@ -357,32 +358,90 @@ func TestRepositoryMonitorTargetedReviewWaitsForIngestion(t *testing.T) {
 func TestRepositoryMonitorLiveTerminalReviewWaitsForCachedIngestion(t *testing.T) {
 	t.Parallel()
 	for _, phase := range []corev1alpha1.TaskPhase{corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled} {
-		t.Run(string(phase), func(t *testing.T) {
+		for _, run := range []store.MonitorRun{
+			{ID: "full-inventory"},
+			{ID: "target-without-sha", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1},
+			{ID: "target-new-head", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead},
+		} {
+			t.Run(string(phase)+"/"+run.ID, func(t *testing.T) {
+				ctx := t.Context()
+				env := newSupersedeTestEnv(t, "supersede-cache-lag", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: phase, trigger: repositoryMonitorReviewTriggerPush})
+				require.NoError(t, env.client.Delete(ctx, env.validation))
+				env.reconciler.APIReader = env.client
+				env.reconciler.Client = supersedeRunningReviewCache{Client: env.client}
+				ingested, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+				require.NoError(t, err)
+				require.False(t, ingested)
+
+				_, _, _, err = env.reconciler.processPullRequestInventory(ctx, env.monitor, &run, "orka-agents", "orka")
+				require.NoError(t, err)
+				require.Len(t, env.reviewTasks(t), 1)
+				require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+				require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+				runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
+				require.NoError(t, err)
+				require.Empty(t, runs)
+
+				env.reconciler.Client = env.client
+				ingested, _, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+				require.NoError(t, err)
+				require.True(t, ingested)
+				require.Equal(t, repositoryMonitorReviewRecordID(env.review), env.item(t).LastReviewID)
+				require.Equal(t, repositoryMonitorReviewVerdictFailed, env.item(t).LastVerdict)
+				require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+				runs, _, err = env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
+				require.NoError(t, err)
+				require.Len(t, runs, 1)
+				require.Equal(t, supersedeTestNewHead, runs[0].TargetSHA)
+			})
+		}
+	}
+}
+
+func TestRepositoryMonitorReleasesHaltedTerminalReview(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
 			ctx := t.Context()
-			env := newSupersedeTestEnv(t, "supersede-cache-lag", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: phase, trigger: repositoryMonitorReviewTriggerPush})
-			require.NoError(t, env.client.Delete(ctx, env.validation))
-			env.reconciler.APIReader = env.client
-			env.reconciler.Client = supersedeRunningReviewCache{Client: env.client}
-			ingested, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+			const commandID = "halted-review-command"
+			env := newSupersedeTestEnv(t, "halted-review", supersedeTestOptions{
+				listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning,
+				annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: commandID},
+			})
+			require.NoError(t, env.store.CreateWorkAction(ctx, &store.WorkAction{
+				ID:               store.RepositoryMonitorWorkActionID(commandID, repositoryMonitorCommandIntentReview),
+				MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, CommandEventID: commandID,
+				TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, DesiredAction: repositoryMonitorCommandIntentReview,
+				Status: repositoryMonitorWorkActionStatusCancelled, CreatedAt: time.Now(),
+			}))
+			seedRepositoryMonitorValidationBindingForTest(t, ctx, env.store, env.monitor, env.review, env.validation, repositoryMonitorValidationTestCommand)
+			command := repositoryMonitorValidationCommandSecretForTest(env.review, env.validation, repositoryMonitorValidationTestCommand)
+			require.NoError(t, env.client.Create(ctx, command))
+			if deferred {
+				env.inventory(t, "defer-new-head")
+				require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+			}
+			setSupersedeTestTaskPhase(t, env, env.review, corev1alpha1.TaskPhaseCancelled)
+			setSupersedeTestTaskPhase(t, env, env.validation, corev1alpha1.TaskPhaseCancelled)
+			ingested, pending, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 			require.NoError(t, err)
 			require.False(t, ingested)
-
-			run := &store.MonitorRun{ID: "target-new-head", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead}
-			_, _, _, err = env.reconciler.processPullRequestInventory(ctx, env.monitor, run, "orka-agents", "orka")
-			require.NoError(t, err)
-			require.Len(t, env.reviewTasks(t), 1)
-			require.Equal(t, env.review.Name, env.item(t).LastReviewID)
-			require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
-			runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
-			require.NoError(t, err)
-			require.Empty(t, runs)
-
-			env.reconciler.Client = env.client
-			ingested, _, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
-			require.NoError(t, err)
-			require.True(t, ingested)
-			require.Equal(t, repositoryMonitorReviewRecordID(env.review), env.item(t).LastReviewID)
-			require.Equal(t, repositoryMonitorReviewVerdictFailed, env.item(t).LastVerdict)
+			if deferred {
+				require.True(t, pending)
+				require.Empty(t, env.item(t).LastReviewID)
+				runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
+				require.NoError(t, err)
+				require.Len(t, runs, 1)
+				require.Equal(t, supersedeTestNewHead, runs[0].TargetSHA)
+			} else {
+				env.inventory(t, "resume-inventory")
+				require.Len(t, env.reviewTasks(t), 2)
+				require.NotEqual(t, env.review.Name, env.item(t).LastReviewID)
+			}
+			require.True(t, apierrors.IsNotFound(env.client.Get(ctx, client.ObjectKeyFromObject(env.validation), &corev1alpha1.Task{})))
+			require.True(t, apierrors.IsNotFound(env.client.Get(ctx, client.ObjectKeyFromObject(command), &corev1.Secret{})))
+			_, err = env.store.GetReviewRecord(ctx, env.monitor.Namespace, repositoryMonitorReviewRecordID(env.review))
+			require.ErrorIs(t, err, store.ErrNotFound)
 		})
 	}
 }
@@ -610,6 +669,55 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 	runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name})
 	require.NoError(t, err)
 	require.Empty(t, runs)
+}
+
+func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	funcs := &interceptor.Funcs{Create: func(ctx context.Context, kube client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+		if task, ok := obj.(*corev1alpha1.Task); ok {
+			task.UID = "replacement-uid"
+			task.CreationTimestamp = metav1.Now()
+		}
+		return kube.Create(ctx, obj, opts...)
+	}}
+	env := newSupersedeTestEnv(t, "supersede-finalize", supersedeTestOptions{
+		listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning, interceptors: funcs,
+	})
+	env.monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+	usageStore := env.store.(store.UsageStore)
+	env.reconciler.Store = supersedeInterruptedBindingStore{RepositoryMonitorStore: env.store, UsageStore: usageStore}
+	require.ErrorContains(t, env.runInventory(ctx, "original-run"), "binding finalization interrupted")
+	require.Empty(t, env.item(t).LastReviewID)
+	name := repositoryMonitorReviewTaskName(env.monitor, &store.MonitorRun{ID: "original-run"}, repositoryMonitorPullRequest{Number: 1, HeadSHA: supersedeTestNewHead})
+	var replacement corev1alpha1.Task
+	require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: name}, &replacement))
+	require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, env.monitor))
+	modified := replacement.DeepCopy()
+	modified.Spec.Workspace.GitRepo = "https://github.com/other/repo"
+	require.Error(t, tools.RecoverReservedRepositoryValidationReviewBinding(ctx, env.store, modified, env.monitor))
+
+	env.reconciler.Store = env.store
+	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+	require.Equal(t, replacement.Name, env.item(t).LastReviewID)
+	require.NoError(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, env.monitor))
+	data, err := usageStore.LoadUsage(ctx, store.UsageFilter{Namespaces: []string{env.monitor.Namespace}, AsOf: time.Now().UTC()})
+	require.NoError(t, err)
+	require.Len(t, data.Tasks, 1)
+	require.Equal(t, string(replacement.UID), data.Tasks[0].TaskUID)
+	require.Equal(t, repositoryMonitorCommandIntentReview, data.Tasks[0].Role)
+}
+
+type supersedeInterruptedBindingStore struct {
+	store.RepositoryMonitorStore
+	store.UsageStore
+}
+
+func (adapter supersedeInterruptedBindingStore) CreateMonitorEvent(ctx context.Context, event *store.MonitorEvent) error {
+	if strings.HasPrefix(event.ID, "mevt-validation-review-uid-") {
+		return errors.New("binding finalization interrupted")
+	}
+	return adapter.RepositoryMonitorStore.CreateMonitorEvent(ctx, event)
 }
 
 type supersedeInterruptedItemStore struct {

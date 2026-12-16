@@ -244,6 +244,14 @@ func ValidateRepositoryValidationReviewBinding(ctx context.Context, bindingStore
 }
 
 func FinalizeRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, authorized corev1alpha1.TaskSpec) error {
+	return finalizeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor, &authorized)
+}
+
+func RecoverReservedRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) error {
+	return finalizeRepositoryValidationReviewBinding(ctx, bindingStore, reviewTask, monitor, nil)
+}
+
+func finalizeRepositoryValidationReviewBinding(ctx context.Context, bindingStore RepositoryValidationBindingStore, reviewTask *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, authorized *corev1alpha1.TaskSpec) error {
 	expected, err := RepositoryValidationReviewBindingEvent(reviewTask, monitor)
 	if err != nil {
 		return errRepositoryValidationBindingConflict
@@ -258,11 +266,17 @@ func FinalizeRepositoryValidationReviewBinding(ctx context.Context, bindingStore
 	if err := validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, final); !errors.Is(err, errRepositoryValidationBindingMissing) {
 		return err
 	}
-	if !repositoryValidationReviewAuthorizationMatches(reviewTask.Spec, authorized) {
-		return errRepositoryValidationBindingConflict
-	}
-	if err := validateRepositoryValidationReviewReservation(ctx, bindingStore, reviewTask, expected); err != nil {
-		return err
+	if authorized == nil {
+		if err := validateRepositoryValidationReviewBindingEvent(ctx, bindingStore, expected); err != nil {
+			return err
+		}
+	} else {
+		if !repositoryValidationReviewAuthorizationMatches(reviewTask.Spec, *authorized) {
+			return errRepositoryValidationBindingConflict
+		}
+		if err := validateRepositoryValidationReviewReservation(ctx, bindingStore, reviewTask, expected); err != nil {
+			return err
+		}
 	}
 	return EnsureRepositoryValidationReviewBinding(ctx, bindingStore, final)
 }
