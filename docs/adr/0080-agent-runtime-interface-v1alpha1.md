@@ -4,7 +4,7 @@ Date: 2026-12-04
 
 ## Status
 
-Proposed. This record changes no wire behaviour. It publishes the existing `orka.harness.v2` contract as a versioned spec, called the Orka Agent Runtime Interface v1alpha1, with a schema, a standalone conformance kit, a compatibility policy and a reference runtime. It also adds a model-free end-to-end check of external `runtimeRef` dispatch.
+Proposed. This record changes no wire behaviour. It publishes the existing `orka.harness.v2` contract, as the current conformance suite accepts it, as a versioned spec called the Orka Agent Runtime Interface v1alpha1, with a schema, a standalone conformance kit, a compatibility policy and a reference runtime. It also extends the existing model-free end-to-end check of external `runtimeRef` dispatch with the refusals and with kit parity.
 
 ## Context
 
@@ -18,7 +18,7 @@ The contract is HTTP plus bounded NDJSON streams:
 - **Authenticated control:** `/v2/status` and `/v2/drain`.
 - **RuntimeSession operations:** create, prompt, lease, permission, cancel, workspace delta, publication finalization and delete.
 
-Every mutation is bound to an exact fence: the runtime instance and supervisor boot, the controller epoch, and the session and prompt identity. Every mutation carries an operation capability signed with a registration-scoped secret.
+Every mutation is bound to an exact fence: the runtime instance and supervisor boot, the controller epoch, and the session and prompt identity. Every mutation carries an operation capability signed with a registration-scoped secret. Status reads carry a separate status capability under the same secret, with its own audience and no fence, because status is how the controller first learns the fence.
 
 External dispatch already works. `planAgentExecutionRoute` (`internal/controller/agent_execution_plan.go`) routes a Task whose Agent names `spec.runtime.runtimeRef` to the external path only when the registration meets all of these:
 - it uses `orka.harness.v2`;
@@ -38,19 +38,21 @@ What an outside implementer gets today is weaker than what Orka enforces:
   - The gateway already has the standalone form this lacks: `cmd/orka-gateway-conformance`.
 - **Compatibility is implicit.**
   - The registration enum admits exactly `orka.harness.v2`, and skew fails closed.
-  - The one optional extension, Foundry boot retirement, is default-off and advertised in capabilities. Nothing states that this is the rule for future additions.
-- **The external path has no model-free end-to-end check.**
-  - The dispatcher's external path has thorough unit coverage.
-  - `scripts/agent-runtime-e2e.sh` exercises runtimes with real providers.
-  - No model-free lane registers a runtime as an `AgentRuntime`, waits for conformance, and runs a `runtimeRef` Task to completion in a cluster.
-- **The refusals are scattered.** Several Task features are refused for external runtimes, each in its own place:
-  - `Task.spec.execution.workspace`;
-  - `permissionDecisions: requester`;
-  - `maxTurns` and `priorTaskRef`;
-  - toolboxes and skills;
-  - connection-mode tools (`checkExternalConnectorTools`);
-  - every RepositoryMonitor role;
-  - a `trusted-non-governed` registration for a strict Task.
+  - Both sides decode strictly. The conformance suite and the v2 client reject unknown JSON fields (`DisallowUnknownFields` in `internal/harness/v2/conformance/check.go` and `internal/harness/v2/client.go`), so a field one side adds is a decode failure on the other, not something it ignores.
+  - Optional extensions already exist in two forms:
+    - **Requested by header.** Native-session limits (`X-Orka-Native-Session-Limits`) and operator access (`X-Orka-Operator-Access-Capability`) appear in `/v2/capabilities` only when the request asks for them, and the response carries `Vary` on those headers (`workers/acp/supervisor/server.go`; ADR 0066).
+    - **Omitted unless configured.** Other optional fields, such as Foundry recovery and brokered tool approvals, are left out of the response unless the runtime is set up for them, so an older strict reader still decodes it (ADR 0066).
+  - Nothing states which form a future addition must use.
+- **The external path's model-free end-to-end check covers only success.**
+  - The dispatcher's external path has thorough unit coverage, and `scripts/agent-runtime-e2e.sh` exercises runtimes with real providers.
+  - `test/e2e/agentruntime_external_test.go` already registers the deterministic v2 fixture as an `AgentRuntime`, waits for current-generation conformance, and runs a read-intent `runtimeRef` Task to `Succeeded`. It runs model-free in the general Kind lane of `.github/workflows/test-e2e.yml`.
+  - No cluster test covers the refusals, and nothing shows that a standalone conformance run reaches the controller's verdict.
+- **The refusals are scattered.** Many Task and Agent features are refused for external runtimes, each in its own place:
+  - in the route planner (`planAgentExecutionRoute` and `agentV2RuntimeUnsupportedReason` in `internal/controller/agent_execution_plan.go`): `Task.spec.execution.workspace`, `maxTurns`, `priorTaskRef`, `permissionDecisions: Requester`, toolboxes and skills, effective retries, autonomous coordination, custom resources and per-Task execution placement;
+  - in Task and Agent validation (`validateRuntimeRefAgentTaskRestrictions` and `validateHarnessV2RuntimeRefAgentTaskRestrictions` in `internal/controller/task_controller.go`): Agent model, system prompt, skills and enabled tools, default tool, Bash and reasoning policy, per-Task `disallowedTools` and `allowBash`, and `secretRef` credential delivery;
+  - in the registered tool policy (`validateAgentRuntimeCeilingForRegistration` and `buildAgentRuntimeMCPConfigurationWithRegistry`): a Task gets exactly the registration's tools, judged against the Agent's ceiling (ADR 0064);
+  - in binding: connection-mode tools (`checkExternalConnectorTools`);
+  - elsewhere: every RepositoryMonitor role, and a `trusted-non-governed` registration for a strict Task.
 
   An implementer can't see the whole list in one place.
 
@@ -113,14 +115,22 @@ A new command, `cmd/orka-agent-runtime-conformance`, runs the same `conformance.
   - a non-zero exit code on any failure.
 - **Image:** the same command ships as a release image, `orka-agent-runtime-conformance`, digest-pinned with the other release images.
 
-There is one source of truth. The kit and the controller call the same package, and a test pins that both reach the same verdict on the same fixture. A runtime that passes the kit passes registration, unless the cluster's network rules differ: the controller still requires public or pinned backend addresses, and the kit accepts any address the operator can reach.
+There is one source of truth for the protocol. The kit and the controller call the same package, and a test pins that both reach the same verdict on the same fixture. The promise is parity of the **protocol verdict for the same inputs and suite version**, not cluster admission. Passing the kit is necessary for registration but not sufficient, because registration also checks things a standalone run can't see (ADR 0064):
+- the current authentication authority: the two auth Secrets resolve to distinct bytes, carry no surrounding whitespace, and are unchanged after the probe, and a rotated capability Secret forces a fresh deep probe;
+- the dial: public addresses or same-namespace Service DNS only, pinned to verified, serving backends that belong to the last successful check;
+- the physical owner: the controller epoch, and retirement evidence for every older enrolled boot before a new one is adopted.
+
+The kit accepts any address the operator can reach and reports which of these it did not check.
 
 ### 4. Compatibility policy
 
 - **Within `orka.harness.v2`:**
   - Required fields and semantics don't change.
-  - New behaviour arrives only as an optional capability that the runtime advertises in `/v2/capabilities` and the operator opts into. A controller that doesn't know the capability ignores it.
-  - Foundry boot retirement is the existing example.
+  - Readers stay strict. Neither side ignores an unknown field; it rejects it.
+  - **An unnegotiated response omits extension fields.** A new client explicitly requests the extensions it understands, with a request header per extension, and the runtime answers with `Vary` on those headers. A runtime that wasn't asked leaves the field out. Absence means unsupported. For a list-valued field, absent (not negotiated or unsupported) and explicitly empty (negotiated, none offered) are different answers.
+  - No operation that requires an extension starts before discovery has shown it.
+  - Native-session limits and operator access are the existing examples. Existing fields that are omitted unless configured, such as Foundry recovery and brokered tool approvals, keep working as they do, but the controller must be upgraded before a runtime is configured to advertise them. New extensions use the request form.
+  - Each extension is tested in both upgrade directions: an old controller, which never asks, against a new runtime, and a new controller, asking and not asking, against both an old and a new runtime.
 - **A breaking change** gets a new contract id (`orka.harness.v3`). The controller accepts both ids for at least one minor release before dropping the old one. A registration names exactly one id.
 - **Skew fails closed, as today.**
   - An unknown contract id, a capability mismatch or a frozen-binding drift stops admission before any mutation.
@@ -131,19 +141,27 @@ There is one source of truth. The kit and the controller call the same package, 
 
 ### 5. One eligibility table, fail-closed
 
-The spec lists every Task feature with its status for external runtimes. In v1alpha1 everything that is refused today stays refused:
+The spec lists every Task and Agent feature with its status for external runtimes. In v1alpha1 everything that is refused today stays refused:
 
 | Feature | External runtime |
 | --- | --- |
 | `Task.spec.execution.workspace` | refused |
-| `spec.agentRuntime.permissionDecisions: requester` | refused |
+| `spec.agentRuntime.permissionDecisions: Requester` | refused |
 | `maxTurns`, `priorTaskRef` | refused (use `sessionRef`) |
+| Effective retries (`retryPolicy.maxRetries` above 0) | refused |
+| `Agent.spec.coordination.autonomous` | refused |
+| Custom resource requests or limits on the Task or Agent | refused |
+| Per-Task execution placement | refused |
 | Toolboxes and skills on the Agent | refused |
+| Agent model, system prompt and enabled Agent tools | refused (fixed by the registered profile) |
+| Default tool, Bash and reasoning policy, or a non-default turn limit, on the Agent; per-Task `disallowedTools` and `allowBash` | refused |
+| Task tools other than the registration's exact `mcpPolicy` allowlist | refused; the exposed set is judged against the Agent ceiling |
+| `secretRef` credential delivery on the Task or Agent | refused |
 | Connection-mode tools | refused |
 | RepositoryMonitor reviewer, triager, researcher, planner, repairer and implementer roles | refused |
 | Strict read or write Task on a `trusted-non-governed` registration | refused |
 
-External runtimes stay refused for every RepositoryMonitor role in v1alpha1. Each refusal keeps its current check and message. Lifting any of them needs its own record that proves the guarantee the built-in path gives.
+External runtimes stay refused for every RepositoryMonitor role in v1alpha1. Each refusal keeps its current check and message. A table-driven test runs every row, alone and in combination with an otherwise eligible Task, through the planner and the Task and Agent validators, and fails if a refusal exists in code that the table doesn't list or the reverse. Lifting any of them needs its own record that proves the guarantee the built-in path gives.
 
 ### 6. Security boundary, stated as spec
 
@@ -153,23 +171,29 @@ External runtimes stay refused for every RepositoryMonitor role in v1alpha1. Eac
   - model provider keys held by Orka.
 
   The Workspace/Publisher does source clone and publication, and tool calls traverse the controller broker, bound to the session, prompt, lease and arguments digest.
-- **Controller authentication on every v2 status and mutation call:**
-  - the controller bearer token plus an operation capability bound to the exact fence, operation identity, request digest and expiry;
-  - status uses its own capability audience, `orka.harness.v2/status`.
+- **Controller authentication, by call class.** Only `GET /v2/health` and `GET /v2/capabilities` are unauthenticated.
+  - **Status** (`GET /v2/status`) needs the controller bearer token plus a status capability: audience `orka.harness.v2/status`, the profile digest, the runtime instance when the caller knows its target, an expiry and a single-use nonce. It carries no fence, operation identity or request digest, because status is how the controller first learns the supervisor-generated boot and instance (ADR 0066). A status capability never verifies as a mutation capability, or the reverse.
+  - **Mutations** need the controller bearer token plus an operation capability bound to that operation: the exact fence, the operation identity, the request digest and an expiry. The capability authorizes only the operation it names.
+- **Duplicates are classified, not refused, and never executed twice.** A runtime that claims duplicate-safe mutations (every strict registration does) answers an authorized exact resend of an operation identity with its recorded classification and receipt: `duplicate` with the original session, delta or finalization descriptor or deletion tombstone, `already_accepted` or `settled` with the original acceptance time and settlement for a prompt or its cancellation. It never runs the operation again or reconnects a prompt stream. Reusing an operation identity with a different request digest is a `digest_conflict`. After a session is deleted, its tombstone keeps answering exact replays until the controller has retired that session generation (ADR 0066).
+- **The conformance kit tests the boundary as a hostile client.** It checks, as the suite does today, that each of these is refused:
+  - status unauthenticated, with a wrong bearer token, or with a bearer token and no status capability;
+  - a mutation unauthenticated, with a wrong bearer token, with no operation capability, or with an invalid one;
+  - a stale runtime instance fence and a stale RuntimeSession generation (`410` `stale_fence`);
+  - a prompt whose prompt-scoped broker authorization names a different prompt;
+  - conflicting reuse of an operation identity (`digest_conflict`), for each mutation whose exact replay it checks.
 
-  Only `GET /v2/health` and `GET /v2/capabilities` are unauthenticated.
-- **The conformance kit tests the boundary as a hostile client.** It sends unauthenticated, wrong-audience, stale-fence and replayed mutations, and expects each to be refused.
+  It also checks that exact replays of session creation, prompt admission before and after settlement, cancellation, workspace delta, publication finalization and deletion return the recorded classification and receipt, including the tombstone after deletion (`internal/harness/v2/conformance/replay.go`). v1alpha1 adds one negative the suite lacks today: a status capability presented as a mutation capability, and the reverse.
 - **Strict governance is a claim the runtime must prove.** A registration that claims strict governance must pass every strict check. `trusted-non-governed` is an explicit operator escape hatch, and it never satisfies a strict Task.
 
-### 7. A reference runtime and a model-free external dispatch lane
+### 7. A reference runtime and the model-free external dispatch check, extended
 
 - **Reference runtime:** `cmd/orka-harness-v2-e2e-fixture` becomes the documented minimal reference runtime for adapter authors. The built-in supervisor (`workers/acp/supervisor`) stays the full reference. CI runs the conformance kit against the fixture on every change under `internal/harness/v2/**` or `cmd/orka-agent-runtime-conformance/**`.
-- **Model-free Kind lane:** a new lane runs the external path end to end with no model access.
-  - **Success path:** it registers the fixture as a strict-governed `AgentRuntime`, waits for `status.ready`, and runs a read-intent `runtimeRef` Task to `Succeeded`.
-  - **Failure paths:** it checks that each of these fails closed, with no runtime mutation:
+- **Model-free Kind check:** `test/e2e/agentruntime_external_test.go` keeps its existing success path (register the fixture as a strict-governed `AgentRuntime`, wait for current-generation conformance, run a read-intent `runtimeRef` Task to `Succeeded`) in the general Kind lane, and doesn't duplicate it. It gains:
+  - **Failure paths**, each failing closed with no runtime mutation:
     - an `execution.workspace` Task;
     - a strict Task on a `trusted-non-governed` registration;
     - rotating the operation-capability Secret without a new conformance pass.
+  - **Kit parity:** the kit image runs against the same fixture Deployment with the registration's inputs, and its verdict matches the registration's conformance result for the same suite version.
 
 ## Options considered
 
@@ -179,10 +203,21 @@ External runtimes stay refused for every RepositoryMonitor role in v1alpha1. Eac
 - **Publish a public Go module of wire types first.** Deferred. It's the larger change, and the JSON Schema plus the kit serve implementers in every language now.
 - **Ship the conformance kit only as a Go test helper.** Rejected. That still requires importing Orka. The gateway's standalone command is the precedent.
 - **Relax refusals as part of publishing.** Rejected. Publishing the interface and widening what external runtimes may do are separate decisions with separate proofs.
+- **Let readers ignore unknown capability fields.** Rejected. Strict decoding is part of how skew fails closed, and every deployed controller already rejects unknown fields, so a runtime can't rely on being ignored. The request form gives the same additive path without weakening either reader.
 
 ## Consequences
 
-- An implementer can validate payloads against a schema and run one container against their endpoint, without cloning Orka, and see the exact result registration will reach.
+- An implementer can validate payloads against a schema and run one container against their endpoint, without cloning Orka, and see the protocol verdict registration will reach for the same inputs and suite version. Registration still adds its cluster-side authority, dial and ownership checks.
 - The schema and the kit are generated from, or call, the code that enforces the contract, so they can't drift silently.
-- One more release image and one more CI lane to maintain.
+- One more release image to maintain, and a longer external dispatch e2e spec.
 - The eligibility table becomes something users can rely on, so lifting a refusal now also needs a spec change.
+- Future v2 extensions use the request form, so a new runtime never sends an older controller a field it can't decode.
+
+## Impact
+
+- **API:** no CRD or field change. `AgentRuntime`, `Task` and `Agent` are unchanged, and every refusal keeps its current check and message.
+- **Wire:** none. Publication describes `orka.harness.v2` as the current suite accepts it. The one new negative (cross-audience capabilities) tests an existing rule; a runtime that fails it was already accepting a capability for the wrong call class.
+- **Config:** none for the controller or the chart. The kit reads a target file and Secret files or environment variables.
+- **Deploy:** one new release image, `orka-agent-runtime-conformance`, digest-pinned with the other release images, and a generated `agent-runtime.schema.json` that `make verify-generated` keeps in step. The kit records the spec version, the suite version and the Orka version that built it.
+- **Migration:** none. The new suite re-checks a registration on its next conformance pass. A runtime that fails the new negative loses `Ready` then, and the release notes name the check.
+- **Rollback:** roll back the kit image with its spec version; a newer kit's report is not evidence for an older controller. Before downgrading a controller, stop runtimes from advertising any omitted-unless-configured extension the older controller can't decode. Request-form extensions need no step, because an older controller never asks for them.
