@@ -24,9 +24,12 @@ const (
 	repositoryMonitorForkPRMaintainerEditsDisabled = "fork_pr_maintainer_edits_disabled"
 	repositoryMonitorEventFieldFailureClass        = "failureClass"
 
-	repositoryMonitorRepairDefaultMaxRetryableFailures = 3
-	repositoryMonitorRepairDefaultBaseBackoff          = time.Minute
-	repositoryMonitorRepairDefaultMaxBackoff           = time.Hour
+	repositoryMonitorRepairInfrastructureFailureEvent = "repair_task_infrastructure_failure"
+
+	repositoryMonitorRepairDefaultMaxRetryableFailures      = 3
+	repositoryMonitorRepairDefaultMaxInfrastructureFailures = 6
+	repositoryMonitorRepairDefaultBaseBackoff               = time.Minute
+	repositoryMonitorRepairDefaultMaxBackoff                = time.Hour
 )
 
 type repositoryMonitorPreflightResult struct {
@@ -310,7 +313,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 			Allowed:      false,
 			FailureClass: repairFailureClassRepairParked,
 			Reason:       repairFailureClassRepairParked,
-			Detail:       fmt.Sprintf("repairs parked after %d consecutive failures on head %s; push a new commit or send an explicit repair command to retry", state.ConsecutiveFailures, pr.HeadSHA),
+			Detail:       state.parkedDetail(pr.HeadSHA),
 			Retryable:    false,
 		}, nil
 	}
@@ -319,7 +322,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 			Allowed:      false,
 			FailureClass: repairFailureClassRepairBackoff,
 			Reason:       repairFailureClassRepairBackoff,
-			Detail:       fmt.Sprintf("repair backing off after %d failure(s); next retry at %s", state.ConsecutiveFailures, state.NextAttemptAt.UTC().Format(time.RFC3339)),
+			Detail:       fmt.Sprintf("repair backing off after %d failure(s); next retry at %s", state.totalFailures(), state.NextAttemptAt.UTC().Format(time.RFC3339)),
 			Retryable:    true,
 			NextRetryAt:  state.NextAttemptAt,
 		}, nil

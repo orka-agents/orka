@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -30,7 +31,30 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairID(ctx con
 	if err != nil {
 		return "", "", err
 	}
+	infrastructureFailures, err := r.repositoryMonitorInfrastructureFailedRepairs(ctx, monitor, pr)
+	if err != nil {
+		return "", "", err
+	}
+	if infrastructureFailures > 0 {
+		key += fmt.Sprintf("|infrastructure=%d", infrastructureFailures)
+	}
 	return "", "policy-" + repositoryMonitorShortHash(key), nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorInfrastructureFailedRepairs(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest) (int, error) {
+	jobs, err := r.listRepositoryMonitorRepairJobsForPR(ctx, monitor, pr.Number)
+	if err != nil {
+		return 0, err
+	}
+	failed := 0
+	for i := range jobs {
+		job := &jobs[i]
+		if job.Phase == repositoryMonitorRepairPhaseFailed && strings.TrimSpace(job.HeadSHA) == strings.TrimSpace(pr.HeadSHA) &&
+			repairbudget.InfrastructureFailureClass(job.LastError) != "" {
+			failed++
+		}
+	}
+	return failed, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAutomaticRepairKey(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, intent string, prCount, headCount int) (string, error) {
