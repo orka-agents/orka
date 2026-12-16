@@ -286,6 +286,106 @@ func TestRepositoryMonitorSupersededAuthCleanupRetriesWithRetainedTask(t *testin
 	}
 }
 
+func TestRepositoryMonitorSanitizesSupersededImplementationResults(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"task annotation", "action record"} {
+		t.Run(mismatch, func(t *testing.T) {
+			t.Parallel()
+			f := newRepositoryMonitorPausedAuthFixture(t)
+			item := f.item(t)
+			var task corev1alpha1.Task
+			if err := f.r.Get(t.Context(), types.NamespacedName{Namespace: f.task.Namespace, Name: f.task.Name}, &task); err != nil {
+				t.Fatal(err)
+			}
+			oldDigest := item.SnapshotDigest
+			item.SnapshotDigest = "sha256:edited"
+			if mismatch == "action record" {
+				task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest] = item.SnapshotDigest
+			}
+			raw := []byte(`{"summary":"runtime-test-placeholder","status":"patch_ready"}`)
+			if err := f.r.ResultStore.SaveResult(t.Context(), task.Namespace, task.Name, raw); err != nil {
+				t.Fatal(err)
+			}
+			record := repositoryMonitorActionRecordFromTask(f.monitor, item, &task, repositoryMonitorIssueActionImplementation, raw)
+			record.SnapshotDigest = oldDigest
+			if err := f.r.Store.CreateActionRecord(t.Context(), record); err != nil {
+				t.Fatal(err)
+			}
+			f.scanError.Store(true)
+			if handled, err := f.r.ingestCompletedRepositoryMonitorIssueTask(t.Context(), f.monitor, item, &task); err == nil || handled {
+				t.Fatal("supersession proceeded despite credential lookup failure")
+			}
+			f.scanError.Store(false)
+			f.assertSnapshot(t, true)
+			if handled, err := f.r.ingestCompletedRepositoryMonitorIssueTask(t.Context(), f.monitor, item, &task); err != nil || !handled {
+				t.Fatalf("ingest superseded task: handled=%v, err=%v", handled, err)
+			}
+			safe := string(repositoryMonitorSafeBlockedImplementationResult(item))
+			result, err := f.r.ResultStore.GetResult(t.Context(), task.Namespace, task.Name)
+			if err != nil || string(result) != safe {
+				t.Fatalf("stored Task result was not sanitized: %v", err)
+			}
+			stored, err := f.r.Store.GetActionRecord(t.Context(), task.Namespace, record.ID)
+			if err != nil || stored.PayloadJSON != safe || stored.Verdict != repositoryMonitorPatchSensitiveContentReason {
+				t.Fatalf("stored action record was not sanitized: %v", err)
+			}
+			if item.LastActionTaskName != "" || item.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || f.publications.Load() != 0 {
+				t.Fatal("superseded task remained tracked or advanced the workflow")
+			}
+			f.assertSnapshot(t, false)
+		})
+	}
+}
+
+func TestRepositoryMonitorGuardedResetRetainsTrackedImplementation(t *testing.T) {
+	t.Parallel()
+	for _, pausedResult := range []bool{false, true} {
+		t.Run(fmt.Sprintf("paused_result=%t", pausedResult), func(t *testing.T) {
+			t.Parallel()
+			f := newRepositoryMonitorPausedAuthFixture(t)
+			if pausedResult {
+				f.reconcile(t)
+			}
+			before := f.item(t)
+			f.edited.Store(true)
+			run := createResetAttemptsInventoryCommand(t, f.r.Store, f.monitor, repositoryMonitorIssue{Number: before.Number}, repositoryMonitorCommandIntentResetAttempts)
+			if _, created, skipped, err := f.r.processIssueInventoryRun(t.Context(), f.monitor, run, "orka-agents", "orka"); err != nil || created != 0 || skipped != 1 {
+				t.Fatalf("guarded reset: created=%d, skipped=%d, err=%v", created, skipped, err)
+			}
+			after := f.item(t)
+			if after.SnapshotDigest != before.SnapshotDigest || after.Title != before.Title || after.WorkflowPhase != before.WorkflowPhase || after.LastActionID != before.LastActionID || after.LastActionTaskName != before.LastActionTaskName {
+				t.Fatal("guarded reset changed tracked work")
+			}
+			reset, err := f.r.Store.GetWorkAction(t.Context(), f.monitor.Namespace, store.RepositoryMonitorWorkActionID(run.CommandEventID, repositoryMonitorCommandIntentResetAttempts))
+			if err != nil || reset.Status != repositoryMonitorWorkActionStatusBlocked || reset.BlockedReason != repositoryMonitorSkipReasonBlockedLabel {
+				t.Fatalf("guarded reset was not recorded as blocked: %v", err)
+			}
+			f.assertSnapshot(t, true)
+		})
+	}
+}
+
+func TestRepositoryMonitorResetPreservesVerifiedBranchHandoffAfterEdit(t *testing.T) {
+	t.Parallel()
+	f := newRepositoryMonitorPausedAuthFixture(t)
+	before := f.item(t)
+	f.paused.Store(false)
+	f.edited.Store(true)
+	run := createResetAttemptsInventoryCommand(t, f.r.Store, f.monitor, repositoryMonitorIssue{Number: before.Number}, repositoryMonitorCommandIntentResetAttempts)
+	if _, created, _, err := f.r.processIssueInventoryRun(t.Context(), f.monitor, run, "orka-agents", "orka"); err != nil || created != 0 {
+		t.Fatalf("reset inventory: created=%d, err=%v", created, err)
+	}
+	if after := f.item(t); after.SnapshotDigest != before.SnapshotDigest || after.Title != before.Title || after.LastActionTaskName != before.LastActionTaskName {
+		t.Fatal("reset replaced the snapshot belonging to the delivered Task")
+	}
+	if handled, err := f.r.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), f.monitor); err != nil || !handled {
+		t.Fatalf("ingest verified delivery: handled=%v, err=%v", handled, err)
+	}
+	if after := f.item(t); after.WorkflowPhase != repositoryMonitorIssuePhasePROpened || after.LinkedPRNumber != 142 || f.publications.Load() != 1 {
+		t.Fatalf("verified branch was not handed off: phase=%q, linked PR=%d", after.WorkflowPhase, after.LinkedPRNumber)
+	}
+}
+
 type pausedAuthItemWriteErrorStore struct {
 	store.RepositoryMonitorStore
 	phase string

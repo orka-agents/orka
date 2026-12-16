@@ -164,6 +164,15 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 		repositoryMonitorNormalizeLegacyIssuePhase(existing)
 		item := repositoryMonitorItemFromIssue(monitor, issue, existing)
+		if resetAttempts {
+			if reason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, issue); reason != "" {
+				skipped++
+				if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", reason); err != nil {
+					return selected, createdTasks, skipped, err
+				}
+				continue
+			}
+		}
 		supersededPausedResult := existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhasePaused && existing.LastActionID != "" &&
 			existing.SnapshotDigest != item.SnapshotDigest && (resetAttempts || repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) == "")
 		if supersededPausedResult {
@@ -217,12 +226,10 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			if !supersededPausedResult && existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
 				(repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||
 					(existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason))) {
-				if !resetAttempts {
-					item.SnapshotDigest = existing.SnapshotDigest
-					item.Title = existing.Title
-					item.Body = existing.Body
-					item.GitHubUpdatedAt = existing.GitHubUpdatedAt
-				}
+				item.SnapshotDigest = existing.SnapshotDigest
+				item.Title = existing.Title
+				item.Body = existing.Body
+				item.GitHubUpdatedAt = existing.GitHubUpdatedAt
 				item.WorkflowPhase = existing.WorkflowPhase
 				item.LastActionID = existing.LastActionID
 				item.LastActionKind = existing.LastActionKind
@@ -256,17 +263,16 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 		if resetAttempts {
 			if !supersededPausedResult && existing != nil && repositoryMonitorIssuePhaseAwaitingTask(existing.WorkflowPhase) {
+				item.SnapshotDigest = existing.SnapshotDigest
+				item.Title = existing.Title
+				item.Body = existing.Body
+				item.GitHubUpdatedAt = existing.GitHubUpdatedAt
 				item.WorkflowPhase = existing.WorkflowPhase
 				item.LastActionID = existing.LastActionID
 				item.LastActionKind = existing.LastActionKind
 				item.LastActionTaskName = existing.LastActionTaskName
 				item.LastVerdict = existing.LastVerdict
 				item.SkipReason = existing.SkipReason
-			}
-			if existing != nil && existing.SnapshotDigest != item.SnapshotDigest {
-				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-					return selected, createdTasks, skipped, err
-				}
 			}
 		} else {
 			if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {

@@ -126,6 +126,9 @@ func TestRepositoryMonitorImplementationJobErrorClassifiesTaskOutcome(t *testing
 		{"unknown unsafe delta stage", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
 			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(acpPublicationUnsafeDeltaReasonPrefix + "Invented"),
 		}), "failed"},
+		{"missing unsafe delta stage", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationUnsafeDeltaReasonPrefix,
+		}), "failed"},
 		{"credential blocked execution after a verified push", &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
 			Phase:     corev1alpha1.TaskPhaseFailed,
 			Execution: &corev1alpha1.TaskExecutionStatus{Reason: acpCredentialBlockedExecutionReason},
@@ -459,21 +462,41 @@ func TestRepositoryMonitorImplementCommandRetriesAfterARejectionBeforePublicatio
 
 func TestRepositoryMonitorRecoveredPreparationFailureIsRejectedBeforePublication(t *testing.T) {
 	t.Parallel()
-	project := func(state store.PublicationState) *corev1alpha1.Task {
-		status := publicationTaskDeliveryStatus(&corev1alpha1.WorkspaceConfig{}, harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceDeltaDescriptor{Artifact: &harnessv2.ArtifactReference{}}, &store.Publication{State: state}, "")
+	project := func(state store.PublicationState, terminalReason string) *corev1alpha1.Task {
+		status := publicationTaskDeliveryStatus(&corev1alpha1.WorkspaceConfig{}, harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceDeltaDescriptor{Artifact: &harnessv2.ArtifactReference{}}, &store.Publication{State: state, TerminalReason: terminalReason}, "")
 		return &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
 			Phase:     corev1alpha1.TaskPhaseFailed,
 			Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1},
 			Delivery:  &status,
 		}}
 	}
-	if got := repositoryMonitorImplementationJobError("failed", project(store.PublicationPreparationFailed)); got != repositoryMonitorImplementationRejectedBeforePublication {
-		t.Fatalf("recovered preparation failure job error = %q, want the pre-publication reason", got)
+	for _, test := range []struct {
+		reason string
+		want   string
+	}{
+		{"publication preparation failed", repositoryMonitorImplementationRejectedBeforePublication},
+		{publicationPrepareFailureReason(unsafeDeltaClientError(string(publisher.DeltaRejectionArtifactFormat))), repositoryMonitorImplementationRejectedBeforePublication},
+		{publicationPrepareFailureReason(unsafeDeltaClientError("")), "failed"},
+	} {
+		if got := repositoryMonitorImplementationJobError("failed", project(store.PublicationPreparationFailed, test.reason)); got != test.want {
+			t.Errorf("recovered %q job error = %q, want %q", test.reason, got, test.want)
+		}
 	}
 	for _, state := range []store.PublicationState{store.PublicationDeliveryConflict, store.PublicationOutcomeUnknown, store.PublicationPublishing, store.PublicationVerifiedExact} {
-		if got := repositoryMonitorImplementationJobError("failed", project(state)); got != "failed" {
+		if got := repositoryMonitorImplementationJobError("failed", project(state, "")); got != "failed" {
 			t.Errorf("publication state %s job error = %q, want the attempt counted", state, got)
 		}
+	}
+}
+
+func TestRepositoryMonitorScanFailureTakesPrecedenceOverDeliveryRejection(t *testing.T) {
+	t.Parallel()
+	task := &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
+		Phase:    corev1alpha1.TaskPhaseFailed,
+		Delivery: &corev1alpha1.TaskDeliveryStatus{Reason: acpPublicationPrepareFailedReason},
+	}}
+	if got := repositoryMonitorImplementationJobError(repositoryMonitorPatchSensitiveContentReason, task); got != repositoryMonitorPatchSensitiveContentReason {
+		t.Fatalf("job error = %q, want the scan failure", got)
 	}
 }
 

@@ -1031,14 +1031,19 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 	if actionKind == "" {
 		actionKind = item.LastActionKind
 	}
+	recordID := repositoryMonitorIssueActionRecordID(task)
+	storedRecord, err := r.Store.GetActionRecord(ctx, monitor.Namespace, recordID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
 	if digest := task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]; digest != "" && digest != item.SnapshotDigest {
 		record := &store.ActionRecord{ActionKind: actionKind, TaskName: task.Name, SnapshotDigest: digest, CommandEventID: task.Annotations[repositoryMonitorIssueAnnotationCommandID]}
-		return r.discardSupersededIssueTask(ctx, monitor, item, record, task)
+		return r.discardSupersededIssueTask(ctx, monitor, item, record, storedRecord, task)
 	}
-	recordID := repositoryMonitorIssueActionRecordID(task)
-	if record, err := r.Store.GetActionRecord(ctx, monitor.Namespace, recordID); err == nil {
+	if storedRecord != nil {
+		record := storedRecord
 		if record.SnapshotDigest != "" && record.SnapshotDigest != item.SnapshotDigest {
-			return r.discardSupersededIssueTask(ctx, monitor, item, record, task)
+			return r.discardSupersededIssueTask(ctx, monitor, item, record, storedRecord, task)
 		}
 		if actionKind == repositoryMonitorIssueActionImplementation {
 			record, err = r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, item, task, record)
@@ -1051,8 +1056,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 			applyErr = r.cleanupRepositoryMonitorRuntimeAuthSnapshot(ctx, monitor, task)
 		}
 		return handled, applyErr
-	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return false, err
 	}
 
 	var raw []byte
@@ -1077,16 +1080,10 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 		raw, _ = json.Marshal(payload)
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
-		sanitized, err := r.sanitizeRepositoryMonitorImplementationResult(ctx, item, task, raw)
+		raw, err = r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, item, task, raw)
 		if err != nil {
 			return false, err
 		}
-		if !bytes.Equal(sanitized, raw) {
-			if err := r.ResultStore.SaveResult(ctx, task.Namespace, task.Name, sanitized); err != nil {
-				return false, fmt.Errorf("replace sensitive implementation result: %w", err)
-			}
-		}
-		raw = sanitized
 	}
 	record := repositoryMonitorActionRecordFromTask(monitor, item, task, actionKind, raw)
 	if err := r.Store.CreateActionRecord(ctx, record); err != nil {
@@ -1227,6 +1224,19 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorOrphanedRuntimeAut
 		}
 	}
 	return nil
+}
+
+func (r *RepositoryMonitorReconciler) sanitizeAndSaveRepositoryMonitorImplementationResult(ctx context.Context, item *store.MonitorItem, task *corev1alpha1.Task, raw []byte) ([]byte, error) {
+	sanitized, err := r.sanitizeRepositoryMonitorImplementationResult(ctx, item, task, raw)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(sanitized, raw) {
+		if err := r.ResultStore.SaveResult(ctx, task.Namespace, task.Name, sanitized); err != nil {
+			return nil, fmt.Errorf("replace sensitive implementation result: %w", err)
+		}
+	}
+	return sanitized, nil
 }
 
 func (r *RepositoryMonitorReconciler) sanitizeRepositoryMonitorImplementationResult(ctx context.Context, item *store.MonitorItem, task *corev1alpha1.Task, raw []byte) ([]byte, error) {
@@ -1705,7 +1715,14 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 	return "", nil
 }
 
-func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ActionRecord, task *corev1alpha1.Task) (bool, error) {
+func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record, storedRecord *store.ActionRecord, task *corev1alpha1.Task) (bool, error) {
+	implementation := record.ActionKind == repositoryMonitorIssueActionImplementation ||
+		(storedRecord != nil && storedRecord.ActionKind == repositoryMonitorIssueActionImplementation)
+	if implementation {
+		if err := r.sanitizeSupersededImplementationResult(ctx, monitor, item, storedRecord, task); err != nil {
+			return false, err
+		}
+	}
 	jobTaskName := task.Name
 	if record.ActionKind == repositoryMonitorIssueActionMutateToPR && task.Spec.PriorTaskRef != nil {
 		jobTaskName = task.Spec.PriorTaskRef.Name
@@ -1713,7 +1730,7 @@ func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Con
 	if err := r.settleRepositoryMonitorIssueAction(ctx, monitor, item, record, jobTaskName, repositoryMonitorIssueSnapshotSuperseded); err != nil {
 		return false, err
 	}
-	if record.ActionKind == repositoryMonitorIssueActionImplementation {
+	if implementation {
 		if err := r.cleanupRepositoryMonitorRuntimeAuthSnapshot(ctx, monitor, task); err != nil {
 			return false, err
 		}
@@ -1725,6 +1742,24 @@ func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Con
 	item.LastVerdict = ""
 	item.SkipReason = ""
 	return true, r.Store.UpsertMonitorItem(ctx, item)
+}
+
+func (r *RepositoryMonitorReconciler) sanitizeSupersededImplementationResult(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ActionRecord, task *corev1alpha1.Task) error {
+	if r.ResultStore != nil {
+		raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if err == nil {
+			if _, err := r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, item, task, raw); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	if record != nil {
+		_, err := r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, item, task, record)
+		return err
+	}
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationAttempts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
@@ -1859,10 +1894,13 @@ func repositoryMonitorAgentVerdictSkipReason(verdict string) string {
 }
 
 func repositoryMonitorImplementationJobError(verdict string, task *corev1alpha1.Task) string {
+	verdict = strings.TrimSpace(verdict)
+	if strings.EqualFold(verdict, repositoryMonitorPatchSensitiveContentReason) {
+		return repositoryMonitorPatchSensitiveContentReason
+	}
 	if repositoryMonitorTaskRejectedBeforePublication(task) {
 		return repositoryMonitorImplementationRejectedBeforePublication
 	}
-	verdict = strings.TrimSpace(verdict)
 	if strings.EqualFold(verdict, repositoryMonitorImplementationRejectedBeforePublication) {
 		return repositoryMonitorReviewVerdictFailed
 	}

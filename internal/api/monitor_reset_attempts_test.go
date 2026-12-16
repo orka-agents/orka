@@ -34,19 +34,26 @@ func TestCreateRepositoryMonitorCommandEventQueuesResetAttempts(t *testing.T) {
 	t.Parallel()
 	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
 	seedResetAttemptsMonitor(t, handlers, app, "")
-	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":21,"intent":"reset_attempts"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var command store.CommandEvent
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&command))
-	require.Equal(t, "reset_attempts", command.Intent)
-	require.Equal(t, int64(21), command.Number)
+	var commands [2]store.CommandEvent
+	for i := range commands {
+		req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":21,"intent":"reset_attempts"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&commands[i]))
+		require.Equal(t, commandIntentResetAttempts, commands[i].Intent)
+		require.Equal(t, int64(21), commands[i].Number)
+		require.Equal(t, githubCommandStatusAccepted, commands[i].Status)
+	}
 	actions, _, err := handlers.repositoryMonitorStore.ListWorkActions(t.Context(), store.WorkActionFilter{Namespace: "demo", MonitorName: "repo-monitor", TargetKind: "issue", TargetNumber: 21, DesiredAction: "reset_attempts", Limit: 10})
 	require.NoError(t, err)
-	require.Len(t, actions, 1)
-	require.Equal(t, command.ID, actions[0].CommandEventID)
+	require.Len(t, actions, 2)
+	require.NotEqual(t, actions[0].DedupeKey, actions[1].DedupeKey)
+	for _, action := range actions {
+		require.Equal(t, store.RepositoryMonitorWorkActionStatusQueued, action.Status)
+		require.Contains(t, []string{commands[0].ID, commands[1].ID}, action.CommandEventID)
+	}
 }
 
 func TestCreateRepositoryMonitorCommandEventRejectsResetAttemptsForPullRequests(t *testing.T) {

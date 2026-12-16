@@ -76,6 +76,13 @@ func RepositoryMonitorWorkActionID(commandID, desiredAction string) string {
 	return fmt.Sprintf("wa-%d-%s-%s", len(commandID), commandID, desiredAction)
 }
 
+func RepositoryMonitorWorkActionDedupeKeyForCommand(dedupe, desiredAction, commandID string) string {
+	if desiredAction == "reset_attempts" {
+		return "reset_attempts|command:" + strings.TrimSpace(commandID)
+	}
+	return dedupe
+}
+
 func RepositoryMonitorWorkActionDedupeKey(monitorNamespace, monitorName string, generation int64, targetKind string, targetNumber int64, targetSHA, snapshotDigest, desiredAction string) string {
 	return fmt.Sprintf("%s/%s|gen:%d|%s:%d|sha:%s|snap:%s|action:%s", monitorNamespace, monitorName, generation, strings.TrimSpace(targetKind), targetNumber, strings.TrimSpace(targetSHA), strings.TrimSpace(snapshotDigest), strings.TrimSpace(desiredAction))
 }

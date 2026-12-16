@@ -74,7 +74,7 @@ func (f *resetAttemptsFixture) addJob(id string, issue int64, createdAt time.Tim
 func (f *resetAttemptsFixture) reset(item *store.MonitorItem, id string) {
 	f.t.Helper()
 	command := &store.CommandEvent{
-		ID: id, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number,
+		ID: id, CommentID: id, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number,
 		Intent: repositoryMonitorCommandIntentResetAttempts, Status: "accepted", CreatedAt: time.Now(),
 	}
 	if err := f.store.CreateCommandEvent(f.t.Context(), command); err != nil {
@@ -226,7 +226,7 @@ func TestRepositoryMonitorResetAttemptsKeepsCountingAttemptsInFlightAtTheReset(t
 	if reason := f.budget(95); reason != repositoryMonitorImplementationAttemptBudget {
 		t.Fatalf("budget with an attempt in flight at the reset = %q, want it still counted", reason)
 	}
-	done := time.Now().Add(time.Minute)
+	done := time.Now()
 	inFlight.Phase = repositoryMonitorIssuePhaseBlocked
 	inFlight.CompletedAt = &done
 	inFlight.Error = repositoryMonitorReviewVerdictFailed
@@ -236,13 +236,9 @@ func TestRepositoryMonitorResetAttemptsKeepsCountingAttemptsInFlightAtTheReset(t
 	if reason := f.budget(95); reason != repositoryMonitorImplementationAttemptBudget {
 		t.Fatalf("budget once the in-flight attempt finished after the reset = %q, want it counted", reason)
 	}
-	before := time.Now().Add(-time.Minute)
-	inFlight.CompletedAt = &before
-	if err := f.store.UpdateImplementationJob(t.Context(), inFlight); err != nil {
-		t.Fatalf("UpdateImplementationJob() error = %v", err)
-	}
+	f.reset(item, "cmd-reset-95-again")
 	if reason := f.budget(95); reason != "" {
-		t.Fatalf("budget for an attempt that finished before the reset = %q, want admitted", reason)
+		t.Fatalf("budget after a second reset = %q, want the completed attempt cleared", reason)
 	}
 }
 
@@ -292,21 +288,19 @@ func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) 
 			}
 			fresh := repositoryMonitorItemFromIssue(monitor, issue, nil)
 			after := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
-			if after.SnapshotDigest != fresh.SnapshotDigest || after.Title != fresh.Title || after.Body != fresh.Body || after.LabelsJSON != fresh.LabelsJSON {
-				t.Fatalf("reset item = %#v, want the fresh snapshot", after)
+			expectedSnapshot := fresh
+			if tc.running {
+				expectedSnapshot = item
+			}
+			if after.SnapshotDigest != expectedSnapshot.SnapshotDigest || after.Title != expectedSnapshot.Title || after.Body != expectedSnapshot.Body || after.LabelsJSON != fresh.LabelsJSON {
+				t.Fatal("reset did not retain the expected snapshot and live labels")
 			}
 			if !tc.edited || tc.running {
 				if after.WorkflowPhase != item.WorkflowPhase || after.LastActionTaskName != task.Name {
 					t.Fatalf("reset replayed or lost tracked work: %#v", after)
 				}
 			}
-			if tc.running {
-				if handled, err := reconciler.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), monitor); err != nil || !handled {
-					t.Fatalf("ingesting superseded result: handled=%v, err=%v", handled, err)
-				}
-				after = getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
-			}
-			if tc.edited && (after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionID != "" || after.LastActionTaskName != "" || after.LinkedPRNumber != 0) {
+			if tc.edited && !tc.running && (after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionID != "" || after.LastActionTaskName != "" || after.LinkedPRNumber != 0) {
 				t.Fatalf("superseded work remained tracked or advanced: %#v", after)
 			}
 			var tasks corev1alpha1.TaskList
@@ -319,7 +313,8 @@ func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) 
 
 func createResetAttemptsInventoryCommand(t *testing.T, state store.RepositoryMonitorStore, monitor *corev1alpha1.RepositoryMonitor, issue repositoryMonitorIssue, intent string) *store.MonitorRun {
 	t.Helper()
-	command := &store.CommandEvent{ID: "command-" + intent, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: issue.Number, Intent: intent, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	commandID := "command-" + intent
+	command := &store.CommandEvent{ID: commandID, CommentID: commandID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: issue.Number, Intent: intent, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
 	if err := state.CreateCommandEvent(t.Context(), command); err != nil {
 		t.Fatal(err)
 	}

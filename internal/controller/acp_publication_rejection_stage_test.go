@@ -47,15 +47,18 @@ func TestPublicationPrepareFailureReasonNamesEachRejectionStage(t *testing.T) {
 }
 
 func TestPublicationPrepareFailureReasonFallsBackWithoutAKnownStage(t *testing.T) {
-	for _, err := range []error{
-		unsafeDeltaClientError(""),
-		unsafeDeltaClientError("internal/secret-dir/file.go"),
-		&publisherservice.ClientError{StatusCode: 409, Response: publisherservice.ErrorResponse{Code: "source_moved", Message: "moved", Stage: "BaselineAddition"}},
-		errors.New("workspace publisher transport failed"),
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{unsafeDeltaClientError(""), "UnsafeDelta"},
+		{unsafeDeltaClientError("internal/secret-dir/file.go"), "UnsafeDelta"},
+		{&publisherservice.ClientError{StatusCode: 409, Response: publisherservice.ErrorResponse{Code: "source_moved", Message: "moved", Stage: "BaselineAddition"}}, "PublicationPrepareFailed"},
+		{errors.New("workspace publisher transport failed"), "PublicationPrepareFailed"},
 	} {
-		reason := publicationPrepareFailureReason(err)
-		if reason != "PublicationPrepareFailed" {
-			t.Fatalf("publicationPrepareFailureReason(%v) = %q, want PublicationPrepareFailed", err, reason)
+		reason := publicationPrepareFailureReason(test.err)
+		if reason != test.want {
+			t.Fatalf("publicationPrepareFailureReason(%v) = %q, want %q", test.err, reason, test.want)
 		}
 		if strings.Contains(reason, "secret") {
 			t.Fatalf("reason %q leaks publisher text", reason)

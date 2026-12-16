@@ -271,7 +271,12 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				reason:  "PublicationPrepareOutcomeUnknown", message: reason,
 			}
 		}
-		classified := classifyPublisherDeliveryError(publicationPrepareFailureReason(err), err)
+		failureReason := publicationPrepareFailureReason(err)
+		classified := classifyPublisherDeliveryError(failureReason, err)
+		terminalReason := "publication preparation failed"
+		if strings.HasPrefix(failureReason, acpPublicationUnsafeDeltaReasonPrefix) {
+			terminalReason = failureReason
+		}
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
@@ -280,7 +285,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			deliveryState = store.PromptDeliveryCredentialBlocked
 		}
 		publicationID := publication.ID
-		if transitionErr := d.transitionPublicationTerminal(ctx, publication, fence, terminalState, "publication preparation failed"); transitionErr != nil {
+		if transitionErr := d.transitionPublicationTerminal(ctx, publication, fence, terminalState, terminalReason); transitionErr != nil {
 			return acpPublicationResult{PublicationID: publicationID}, transitionErr
 		}
 		publication, err = d.Store.GetPublication(ctx, publicationID)
@@ -682,7 +687,7 @@ func publicationPrepareFailureReason(err error) string {
 	}
 	stage, known := publisher.ParseDeltaRejectionStage(clientErr.Response.Stage)
 	if !known {
-		return acpPublicationPrepareFailedReason
+		return acpPublicationUnsafeDeltaReasonPrefix
 	}
 	return acpPublicationUnsafeDeltaReasonPrefix + string(stage)
 }
@@ -1272,6 +1277,12 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 	case store.PublicationPreparationFailed:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
 		status.Reason = acpPublicationPrepareFailedReason
+		if stage, unsafeDelta := strings.CutPrefix(publication.TerminalReason, acpPublicationUnsafeDeltaReasonPrefix); unsafeDelta {
+			status.Reason = acpPublicationUnsafeDeltaReasonPrefix
+			if knownStage, known := publisher.ParseDeltaRejectionStage(stage); known {
+				status.Reason += corev1alpha1.TaskDeliveryReason(knownStage)
+			}
+		}
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,

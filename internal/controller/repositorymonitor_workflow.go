@@ -101,8 +101,10 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
+	dedupe := store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, targetKind, targetNumber, targetSHA, snapshotDigest, desiredAction)
+	dedupe = store.RepositoryMonitorWorkActionDedupeKeyForCommand(dedupe, desiredAction, actionSeed)
 	if repositoryMonitorWorkActionDedupes(desiredAction) {
-		active, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, DedupeKey: store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, targetKind, targetNumber, targetSHA, snapshotDigest, desiredAction), Limit: 5})
+		active, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, DedupeKey: dedupe, Limit: 5})
 		if err != nil {
 			return err
 		}
@@ -133,7 +135,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 		TargetSnapshotDigest: snapshotDigest,
 		Intent:               command.Intent,
 		DesiredAction:        desiredAction,
-		DedupeKey:            store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, targetKind, targetNumber, targetSHA, snapshotDigest, desiredAction),
+		DedupeKey:            dedupe,
 		IdempotencyKey:       command.IdempotencyKey,
 		Status:               status,
 		Phase:                phase,

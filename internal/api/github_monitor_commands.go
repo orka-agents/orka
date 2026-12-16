@@ -785,7 +785,9 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 		return err
 	}
 	dedupe := repositoryMonitorCommandContextDedupeKey(store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, command.Kind, command.Number, command.HeadSHA, command.IssueSnapshotDigest, desiredAction), extra)
-	if command.Status == githubCommandStatusAccepted && desiredAction != commandIntentStop && desiredAction != commandIntentResume {
+	dedupe = store.RepositoryMonitorWorkActionDedupeKeyForCommand(dedupe, desiredAction, command.ID)
+	isReset := desiredAction == commandIntentResetAttempts
+	if command.Status == githubCommandStatusAccepted && desiredAction != commandIntentStop && desiredAction != commandIntentResume && !isReset {
 		candidate, err := h.repositoryMonitorActiveWorkActionByDedupe(ctx, monitor, dedupe)
 		if err != nil {
 			return err
@@ -828,8 +830,11 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 			if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
 				return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 			}
-			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
+			if getErr == nil && existing.CommandEventID == command.ID && (isReset || existing.DedupeKey == dedupe) {
 				return nil
+			}
+			if isReset {
+				return err
 			}
 			candidate, listErr := h.repositoryMonitorActiveWorkActionByDedupe(ctx, monitor, dedupe)
 			if listErr != nil {
