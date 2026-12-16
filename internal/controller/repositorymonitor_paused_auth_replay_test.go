@@ -32,6 +32,7 @@ type repositoryMonitorPausedAuthFixture struct {
 	monitor      *corev1alpha1.RepositoryMonitor
 	task         *corev1alpha1.Task
 	paused       atomic.Bool
+	guardLabel   atomic.Pointer[string]
 	edited       atomic.Bool
 	scanError    atomic.Bool
 	deleteError  atomic.Bool
@@ -72,7 +73,7 @@ func newRepositoryMonitorPausedAuthFixtureWithObserver(t *testing.T, observePaus
 				title = "Edited issue"
 			}
 			if f.paused.Load() {
-				issueLabels = append(issueLabels, map[string]string{"name": "orka:pause"})
+				issueLabels = append(issueLabels, map[string]string{"name": f.observedGuardLabel()})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 42, "title": title, "body": "Keep scope small", "state": "open", "labels": issueLabels})
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
@@ -150,6 +151,13 @@ func newRepositoryMonitorPausedAuthFixtureWithObserver(t *testing.T, observePaus
 	}
 	markRepositoryMonitorTestTaskDelivered(t, t.Context(), cl, task.Name, task.Spec.Workspace.PushBranch, "head42")
 	return f
+}
+
+func (f *repositoryMonitorPausedAuthFixture) observedGuardLabel() string {
+	if override := f.guardLabel.Load(); override != nil {
+		return *override
+	}
+	return "orka:pause"
 }
 
 func (f *repositoryMonitorPausedAuthFixture) reconcile(t *testing.T) {
@@ -372,25 +380,46 @@ func TestRepositoryMonitorGuardedResetRetainsTrackedImplementation(t *testing.T)
 	}
 }
 
-func TestRepositoryMonitorRefusedResetPersistsPauseBeforeCompletion(t *testing.T) {
+func TestRepositoryMonitorRefusedResetPersistsGuardsBeforeCompletion(t *testing.T) {
 	t.Parallel()
-	fixture := newRepositoryMonitorPausedAuthFixtureWithObserver(t, func(t *testing.T, fixture *repositoryMonitorPausedAuthFixture) {
-		before := fixture.item(t)
-		fixture.edited.Store(true)
-		run := createResetAttemptsInventoryCommand(t, fixture.r.Store, fixture.monitor, repositoryMonitorIssue{Number: before.Number}, repositoryMonitorCommandIntentResetAttempts)
-		if selected, created, skipped, err := fixture.r.processIssueInventoryRun(t.Context(), fixture.monitor, run, "orka-agents", "orka"); err != nil || selected != 0 || created != 0 || skipped != 1 {
-			t.Fatalf("refused reset inventory: selected=%d, created=%d, skipped=%d, err=%v", selected, created, skipped, err)
-		}
-		after := fixture.item(t)
-		if after.WorkflowPhase != before.WorkflowPhase || after.SnapshotDigest != before.SnapshotDigest || after.Title != before.Title || after.LastActionTaskName != before.LastActionTaskName || after.LastActionID != before.LastActionID {
-			t.Fatal("refused reset changed the tracked workflow or snapshot")
-		}
-	})
-	if handled, err := fixture.r.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), fixture.monitor); err != nil || !handled {
-		t.Fatalf("ingest completed implementation: handled=%v, err=%v", handled, err)
-	}
-	if after := fixture.item(t); after.WorkflowPhase != repositoryMonitorIssuePhasePaused || after.LinkedPRNumber != 0 || fixture.publications.Load() != 0 {
-		t.Fatalf("refused reset did not prevent publication: phase=%q, linked PR=%d", after.WorkflowPhase, after.LinkedPRNumber)
+	for _, guard := range []struct{ label, reason string }{
+		{"orka:pause", repositoryMonitorSkipReasonBlockedLabel},
+		{"protected", repositoryMonitorSkipReasonBlockedLabel},
+		{"excluded", repositoryMonitorSkipReasonExcluded},
+		{"unrelated", repositoryMonitorSkipReasonMissingLabel},
+	} {
+		t.Run(guard.label, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRepositoryMonitorPausedAuthFixtureWithObserver(t, func(t *testing.T, fixture *repositoryMonitorPausedAuthFixture) {
+				fixture.guardLabel.Store(&guard.label)
+				switch guard.label {
+				case "protected":
+					fixture.monitor.Spec.Policy.ProtectedLabels = []string{guard.label}
+				case "excluded":
+					fixture.monitor.Spec.Targets.Issues.ExcludeLabels = []string{guard.label}
+				case "unrelated":
+					fixture.monitor.Spec.Targets.Issues.IncludeLabels = []string{"required"}
+				}
+				before := fixture.item(t)
+				fixture.edited.Store(true)
+				run := createResetAttemptsInventoryCommand(t, fixture.r.Store, fixture.monitor, repositoryMonitorIssue{Number: before.Number}, repositoryMonitorCommandIntentResetAttempts)
+				if selected, created, skipped, err := fixture.r.processIssueInventoryRun(t.Context(), fixture.monitor, run, "orka-agents", "orka"); err != nil || selected != 0 || created != 0 || skipped != 1 {
+					t.Fatalf("refused reset inventory: selected=%d, created=%d, skipped=%d, err=%v", selected, created, skipped, err)
+				}
+				after := fixture.item(t)
+				if after.WorkflowPhase != before.WorkflowPhase || after.SnapshotDigest != before.SnapshotDigest || after.Title != before.Title || after.LastActionTaskName != before.LastActionTaskName || after.LastActionID != before.LastActionID {
+					t.Fatal("refused reset changed the tracked workflow or snapshot")
+				}
+			})
+			if handled, err := fixture.r.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), fixture.monitor); err != nil || !handled {
+				t.Fatalf("ingest completed implementation: handled=%v, err=%v", handled, err)
+			}
+			after := fixture.item(t)
+			if after.WorkflowPhase != repositoryMonitorIssuePhasePaused || after.SkipReason != guard.reason || after.LastActionTaskName != fixture.task.Name || after.LastActionID == "" || after.LinkedPRNumber != 0 || fixture.publications.Load() != 0 {
+				t.Fatalf("refused reset did not retain the result without publication: phase=%q, reason=%q, linked PR=%d", after.WorkflowPhase, after.SkipReason, after.LinkedPRNumber)
+			}
+			fixture.assertSnapshot(t, true)
+		})
 	}
 }
 
@@ -413,6 +442,131 @@ func TestRepositoryMonitorResetPreservesVerifiedBranchHandoffAfterEdit(t *testin
 	if after := f.item(t); after.WorkflowPhase != repositoryMonitorIssuePhasePROpened || after.LinkedPRNumber != 142 || f.publications.Load() != 1 {
 		t.Fatalf("verified branch was not handed off: phase=%q, linked PR=%d", after.WorkflowPhase, after.LinkedPRNumber)
 	}
+}
+
+func TestRepositoryMonitorResetHandsOffLateDeliveryAfterEdit(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{repositoryMonitorIssueActionImplementation, repositoryMonitorIssueActionMutateToPR} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			var refreshedDigest string
+			fixture := newRepositoryMonitorPausedAuthFixtureWithObserver(t, func(t *testing.T, fixture *repositoryMonitorPausedAuthFixture) {
+				if kind == repositoryMonitorIssueActionImplementation {
+					refreshedDigest = fixture.resetEditedIssue(t)
+				}
+			})
+			if kind == repositoryMonitorIssueActionMutateToPR {
+				task := fixture.currentTask(t)
+				task.Annotations[repositoryMonitorIssueAnnotationActionKind] = kind
+				if err := fixture.r.Update(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+				task.Status.Delivery = nil
+				if err := fixture.r.Status().Update(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+				raw := fmt.Appendf(nil, `{"version":1,"pushBranch":%q,"headSHA":"head42"}`, task.Spec.Workspace.PushBranch)
+				if err := fixture.r.ResultStore.SaveResult(t.Context(), task.Namespace, task.Name, raw); err != nil {
+					t.Fatal(err)
+				}
+				item := fixture.item(t)
+				item.LastActionKind = kind
+				item.WorkflowPhase = repositoryMonitorIssuePhaseMutatingToPR
+				if err := fixture.r.Store.UpsertMonitorItem(t.Context(), item); err != nil {
+					t.Fatal(err)
+				}
+				refreshedDigest = fixture.resetEditedIssue(t)
+			}
+			if handled, err := fixture.r.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), fixture.monitor); err != nil || !handled {
+				t.Fatalf("ingest delivered task: handled=%v, err=%v", handled, err)
+			}
+			after := fixture.item(t)
+			if after.WorkflowPhase != repositoryMonitorIssuePhasePROpened || after.LinkedPRNumber != 142 || fixture.publications.Load() != 1 || after.SnapshotDigest != refreshedDigest {
+				t.Fatalf("delivery was not handed off without losing the refreshed snapshot: phase=%q, linked PR=%d", after.WorkflowPhase, after.LinkedPRNumber)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorResetSupersededImplementationAttemptAccounting(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name, jobError string
+		storedMismatch bool
+		wantCount      int
+	}{
+		{"task_annotation", repositoryMonitorImplementationRejectedBeforePublication, false, 0},
+		{"stored_record", repositoryMonitorImplementationRejectedBeforePublication, true, 0},
+		{"sensitive_result", repositoryMonitorPatchSensitiveContentReason, false, 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRepositoryMonitorPausedAuthFixtureWithObserver(t, func(t *testing.T, fixture *repositoryMonitorPausedAuthFixture) {
+				fixture.resetEditedIssue(t)
+			})
+			task := fixture.currentTask(t)
+			item := fixture.item(t)
+			if scenario.storedMismatch {
+				record := repositoryMonitorActionRecordFromTask(fixture.monitor, item, task, repositoryMonitorIssueActionImplementation, []byte(`{"status":"failed"}`))
+				record.SnapshotDigest = task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]
+				if err := fixture.r.Store.CreateActionRecord(t.Context(), record); err != nil {
+					t.Fatal(err)
+				}
+				task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest] = item.SnapshotDigest
+				if err := fixture.r.Update(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario.wantCount != 0 {
+				if err := fixture.r.ResultStore.SaveResult(t.Context(), task.Namespace, task.Name, []byte(`{"summary":"runtime-test-placeholder"}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			task.Status.Phase = corev1alpha1.TaskPhaseFailed
+			task.Status.Delivery = &corev1alpha1.TaskDeliveryStatus{Reason: acpWorkspaceValidationFailedReason}
+			if err := fixture.r.Status().Update(t.Context(), task); err != nil {
+				t.Fatal(err)
+			}
+			if handled, err := fixture.r.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), fixture.monitor); err != nil || !handled {
+				t.Fatalf("ingest superseded task: handled=%v, err=%v", handled, err)
+			}
+			job, err := fixture.r.Store.GetImplementationJob(t.Context(), task.Namespace, repositoryMonitorImplementationJobID(task.Name))
+			if err != nil || job.Error != scenario.jobError || job.CompletedAt == nil {
+				t.Fatalf("unexpected settled job: %+v, err=%v", job, err)
+			}
+			if count, err := fixture.r.countIssueImplementationAttempts(t.Context(), fixture.monitor, item.Number); err != nil || count != scenario.wantCount {
+				t.Fatalf("attempt count=%d, want %d, err=%v", count, scenario.wantCount, err)
+			}
+			if after := fixture.item(t); after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionTaskName != "" || fixture.publications.Load() != 0 {
+				t.Fatalf("superseded result advanced or remained tracked: phase=%q, task=%q", after.WorkflowPhase, after.LastActionTaskName)
+			}
+		})
+	}
+}
+
+func (f *repositoryMonitorPausedAuthFixture) currentTask(t *testing.T) *corev1alpha1.Task {
+	t.Helper()
+	var task corev1alpha1.Task
+	if err := f.r.Get(t.Context(), types.NamespacedName{Namespace: f.task.Namespace, Name: f.task.Name}, &task); err != nil {
+		t.Fatal(err)
+	}
+	return &task
+}
+
+func (f *repositoryMonitorPausedAuthFixture) resetEditedIssue(t *testing.T) string {
+	t.Helper()
+	before := f.item(t)
+	f.paused.Store(false)
+	f.edited.Store(true)
+	run := createResetAttemptsInventoryCommand(t, f.r.Store, f.monitor, repositoryMonitorIssue{Number: before.Number}, repositoryMonitorCommandIntentResetAttempts)
+	if selected, created, skipped, err := f.r.processIssueInventoryRun(t.Context(), f.monitor, run, "orka-agents", "orka"); err != nil || selected != 1 || created != 0 || skipped != 0 {
+		t.Fatalf("reset inventory: selected=%d, created=%d, skipped=%d, err=%v", selected, created, skipped, err)
+	}
+	after := f.item(t)
+	if after.SnapshotDigest == before.SnapshotDigest || after.LastActionTaskName != before.LastActionTaskName {
+		t.Fatal("reset did not refresh the snapshot while retaining the tracked Task")
+	}
+	return after.SnapshotDigest
 }
 
 type pausedAuthItemWriteErrorStore struct {

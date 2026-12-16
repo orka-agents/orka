@@ -940,10 +940,10 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorPausedIssue(ctx con
 	if err != nil {
 		return err
 	}
-	return r.settleRepositoryMonitorIssueAction(ctx, monitor, existing, record, record.TaskName, reason)
+	return r.settleRepositoryMonitorIssueAction(ctx, monitor, existing, record, record.TaskName, reason, reason)
 }
 
-func (r *RepositoryMonitorReconciler) settleRepositoryMonitorIssueAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, record *store.ActionRecord, jobTaskName, reason string) error {
+func (r *RepositoryMonitorReconciler) settleRepositoryMonitorIssueAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, record *store.ActionRecord, jobTaskName, reason, jobReason string) error {
 	jobs, _, err := r.Store.ListImplementationJobs(ctx, store.ImplementationJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TaskName: jobTaskName, Limit: 1})
 	if err != nil {
 		return err
@@ -953,7 +953,9 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorIssueAction(ctx con
 		now := time.Now()
 		job.Phase = repositoryMonitorIssuePhaseBlocked
 		job.ValidationState = repositoryMonitorReviewVerdictStale
-		job.Error = reason
+		if job.Error != repositoryMonitorPatchSensitiveContentReason {
+			job.Error = jobReason
+		}
 		job.CompletedAt = &now
 		if err := r.Store.UpdateImplementationJob(ctx, job); err != nil {
 			return err
@@ -1036,17 +1038,25 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	if digest := task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]; digest != "" && digest != item.SnapshotDigest {
-		record := &store.ActionRecord{ActionKind: actionKind, TaskName: task.Name, SnapshotDigest: digest, CommandEventID: task.Annotations[repositoryMonitorIssueAnnotationCommandID]}
-		return r.discardSupersededIssueTask(ctx, monitor, item, record, storedRecord, task)
+	resultItem := item
+	var raw []byte
+	if superseded := repositoryMonitorSupersededIssueRecord(item, task, storedRecord, actionKind); superseded != nil {
+		var delivered bool
+		raw, delivered, err = r.repositoryMonitorResetTrackedDelivery(ctx, item, task, storedRecord, actionKind)
+		if err != nil {
+			return false, err
+		}
+		if !delivered {
+			return r.discardSupersededIssueTask(ctx, monitor, item, superseded, storedRecord, task)
+		}
+		boundItem := *item
+		boundItem.SnapshotDigest = superseded.SnapshotDigest
+		resultItem = &boundItem
 	}
 	if storedRecord != nil {
 		record := storedRecord
-		if record.SnapshotDigest != "" && record.SnapshotDigest != item.SnapshotDigest {
-			return r.discardSupersededIssueTask(ctx, monitor, item, record, storedRecord, task)
-		}
 		if actionKind == repositoryMonitorIssueActionImplementation {
-			record, err = r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, item, task, record)
+			record, err = r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, resultItem, task, record)
 			if err != nil {
 				return false, err
 			}
@@ -1058,34 +1068,33 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 		return handled, applyErr
 	}
 
-	var raw []byte
-	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
+	if raw == nil && task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		result, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				raw = fmt.Appendf(nil, `{"issueNumber":%d,"snapshotDigest":%q,"summary":"missing task result","verdict":"failed"}`, item.Number, item.SnapshotDigest)
+				raw = fmt.Appendf(nil, `{"issueNumber":%d,"snapshotDigest":%q,"summary":"missing task result","verdict":"failed"}`, item.Number, resultItem.SnapshotDigest)
 			} else {
 				return false, err
 			}
 		} else {
 			raw = result
 		}
-	} else {
+	} else if raw == nil {
 		payload := map[string]any{
 			issueNumberField:    item.Number,
-			snapshotDigestField: item.SnapshotDigest,
+			snapshotDigestField: resultItem.SnapshotDigest,
 			summaryField:        repositoryMonitorIssueFailedTaskSummary(actionKind, task),
 			eventVerdictField:   repositoryMonitorReviewVerdictFailed,
 		}
 		raw, _ = json.Marshal(payload)
 	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
-		raw, err = r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, item, task, raw)
+		raw, err = r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, resultItem, task, raw)
 		if err != nil {
 			return false, err
 		}
 	}
-	record := repositoryMonitorActionRecordFromTask(monitor, item, task, actionKind, raw)
+	record := repositoryMonitorActionRecordFromTask(monitor, resultItem, task, actionKind, raw)
 	if err := r.Store.CreateActionRecord(ctx, record); err != nil {
 		if !store.IsDuplicateCreate(err) {
 			return false, err
@@ -1096,6 +1105,51 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 		err = r.cleanupRepositoryMonitorRuntimeAuthSnapshot(ctx, monitor, task)
 	}
 	return handled, err
+}
+
+func repositoryMonitorSupersededIssueRecord(item *store.MonitorItem, task *corev1alpha1.Task, storedRecord *store.ActionRecord, actionKind string) *store.ActionRecord {
+	if digest := task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]; digest != "" && digest != item.SnapshotDigest {
+		return &store.ActionRecord{ActionKind: actionKind, TaskName: task.Name, SnapshotDigest: digest, CommandEventID: task.Annotations[repositoryMonitorIssueAnnotationCommandID]}
+	}
+	if storedRecord != nil && storedRecord.SnapshotDigest != "" && storedRecord.SnapshotDigest != item.SnapshotDigest {
+		return storedRecord
+	}
+	return nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorResetTrackedDelivery(ctx context.Context, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ActionRecord, actionKind string) ([]byte, bool, error) {
+	if !repositoryMonitorIssueHasResetTrackedPublisher(item) || task.Name != item.LastActionTaskName || actionKind != item.LastActionKind ||
+		task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
+		return nil, false, nil
+	}
+	if record != nil {
+		digest := task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]
+		if record.ActionKind != actionKind || record.TaskName != task.Name || (digest != "" && record.SnapshotDigest != "" && digest != record.SnapshotDigest) {
+			return nil, false, nil
+		}
+	}
+	branch := repositoryMonitorIssueTaskPushBranch(task)
+	if actionKind == repositoryMonitorIssueActionImplementation {
+		deliveredBranch, _, verified := repositoryMonitorACPDeliveryReceipt(task)
+		return nil, verified && deliveredBranch == branch, nil
+	}
+	var raw []byte
+	var payload string
+	if record != nil {
+		payload = record.PayloadJSON
+	} else {
+		var err error
+		raw, err = r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		payload = repositoryMonitorIssueActionJSONPayload(strings.TrimSpace(string(raw)))
+	}
+	result := common.ParseStructuredResult(payload)
+	return raw, branch != "" && strings.TrimSpace(result.PushBranch) == branch && strings.TrimSpace(result.PushError) == "" && strings.TrimSpace(result.HeadSHA) != "", nil
 }
 
 func (r *RepositoryMonitorReconciler) sanitizeRepositoryMonitorStoredImplementationRecord(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ActionRecord) (*store.ActionRecord, error) {
@@ -1472,9 +1526,9 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 				return false, fmt.Errorf("invalid stored issue labels: %w", err)
 			}
 		}
-		if repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), currentLabels) != "" {
+		if reason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, repositoryMonitorIssue{Labels: currentLabels}); reason != "" {
 			item.WorkflowPhase = repositoryMonitorIssuePhasePaused
-			item.SkipReason = repositoryMonitorSkipReasonBlockedLabel
+			item.SkipReason = reason
 			if wasPaused {
 				return false, nil
 			}
@@ -1574,7 +1628,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		if err := r.advanceRepositoryMonitorImplementAfterPlan(ctx, monitor, item, record, task); err != nil {
 			return false, err
 		}
-	} else if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, record.ActionKind, workStatus, item.WorkflowPhase, record.TaskName, item.SkipReason); err != nil {
+	} else if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, nil, command, repositoryMonitorIssueKind, item.Number, "", firstNonEmptyString(record.SnapshotDigest, item.SnapshotDigest), record.ActionKind, workStatus, item.WorkflowPhase, record.TaskName, item.SkipReason); err != nil {
 		return false, err
 	}
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
@@ -1716,18 +1770,25 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record, storedRecord *store.ActionRecord, task *corev1alpha1.Task) (bool, error) {
+	jobReason := repositoryMonitorIssueSnapshotSuperseded
 	implementation := record.ActionKind == repositoryMonitorIssueActionImplementation ||
 		(storedRecord != nil && storedRecord.ActionKind == repositoryMonitorIssueActionImplementation)
 	if implementation {
-		if err := r.sanitizeSupersededImplementationResult(ctx, monitor, item, storedRecord, task); err != nil {
+		sensitive, err := r.sanitizeSupersededImplementationResult(ctx, monitor, item, storedRecord, task)
+		if err != nil {
 			return false, err
+		}
+		if sensitive {
+			jobReason = repositoryMonitorPatchSensitiveContentReason
+		} else if repositoryMonitorTaskRejectedBeforePublication(task) {
+			jobReason = repositoryMonitorImplementationRejectedBeforePublication
 		}
 	}
 	jobTaskName := task.Name
 	if record.ActionKind == repositoryMonitorIssueActionMutateToPR && task.Spec.PriorTaskRef != nil {
 		jobTaskName = task.Spec.PriorTaskRef.Name
 	}
-	if err := r.settleRepositoryMonitorIssueAction(ctx, monitor, item, record, jobTaskName, repositoryMonitorIssueSnapshotSuperseded); err != nil {
+	if err := r.settleRepositoryMonitorIssueAction(ctx, monitor, item, record, jobTaskName, repositoryMonitorIssueSnapshotSuperseded, jobReason); err != nil {
 		return false, err
 	}
 	if implementation {
@@ -1744,22 +1805,28 @@ func (r *RepositoryMonitorReconciler) discardSupersededIssueTask(ctx context.Con
 	return true, r.Store.UpsertMonitorItem(ctx, item)
 }
 
-func (r *RepositoryMonitorReconciler) sanitizeSupersededImplementationResult(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ActionRecord, task *corev1alpha1.Task) error {
+func (r *RepositoryMonitorReconciler) sanitizeSupersededImplementationResult(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ActionRecord, task *corev1alpha1.Task) (bool, error) {
+	sensitive := false
 	if r.ResultStore != nil {
 		raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
 		if err == nil {
-			if _, err := r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, item, task, raw); err != nil {
-				return err
+			safe, err := r.sanitizeAndSaveRepositoryMonitorImplementationResult(ctx, item, task, raw)
+			if err != nil {
+				return false, err
 			}
+			sensitive = repositoryMonitorActionRecordFromTask(monitor, item, task, repositoryMonitorIssueActionImplementation, safe).Verdict == repositoryMonitorPatchSensitiveContentReason
 		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
+			return false, err
 		}
 	}
 	if record != nil {
-		_, err := r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, item, task, record)
-		return err
+		safe, err := r.sanitizeRepositoryMonitorStoredImplementationRecord(ctx, monitor, item, task, record)
+		if err != nil {
+			return false, err
+		}
+		sensitive = sensitive || safe.Verdict == repositoryMonitorPatchSensitiveContentReason
 	}
-	return nil
+	return sensitive, nil
 }
 
 func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationAttempts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
@@ -2239,8 +2306,9 @@ func (r *RepositoryMonitorReconciler) ensureRepositoryMonitorGitHubMutationStart
 func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, record *store.ActionRecord, task *corev1alpha1.Task, proposedPullRequestTitle string) (string, int, string, error) {
 	sr := common.ParseStructuredResult(record.PayloadJSON)
 	configuredBranch := repositoryMonitorIssueTaskPushBranch(task)
+	snapshotDigest := firstNonEmptyString(record.SnapshotDigest, item.SnapshotDigest)
 	pushMutationID := "ghmut-" + repositoryMonitorShortHash(record.ID+"-push-"+configuredBranch)
-	pushMutation, auditErr := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: pushMutationID, CommandEventID: record.CommandEventID, Operation: "push_branch", TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, TargetSHA: item.SnapshotDigest, Reason: issueImplementationMutationAction, GitHubURL: configuredBranch})
+	pushMutation, auditErr := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: pushMutationID, CommandEventID: record.CommandEventID, Operation: "push_branch", TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, TargetSHA: snapshotDigest, Reason: issueImplementationMutationAction, GitHubURL: configuredBranch})
 	if auditErr != nil {
 		return "", 0, "", auditErr
 	}
@@ -2293,7 +2361,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		return "", 0, "", err
 	}
 	createMutationID := "ghmut-" + repositoryMonitorShortHash(record.ID+"-create-pr")
-	createMutation, auditErr := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: createMutationID, CommandEventID: record.CommandEventID, Operation: "create_pr", TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, TargetSHA: item.SnapshotDigest, Reason: issueImplementationMutationAction, GitHubURL: configuredBranch})
+	createMutation, auditErr := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: createMutationID, CommandEventID: record.CommandEventID, Operation: "create_pr", TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, TargetSHA: snapshotDigest, Reason: issueImplementationMutationAction, GitHubURL: configuredBranch})
 	if auditErr != nil {
 		return "", 0, "", auditErr
 	}
@@ -2361,7 +2429,7 @@ func (r *RepositoryMonitorReconciler) finishIssueMutation(ctx context.Context, m
 		Kind:              repositoryMonitorIssueKind,
 		Number:            item.Number,
 		ActionKind:        repositoryMonitorIssueActionPRCreated,
-		SnapshotDigest:    item.SnapshotDigest,
+		SnapshotDigest:    snapshotDigest,
 		TaskName:          task.Name,
 		CommandEventID:    record.CommandEventID,
 		MonitorGeneration: monitor.Generation,

@@ -166,8 +166,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 		repositoryMonitorNormalizeLegacyIssuePhase(existing)
 		item := repositoryMonitorItemFromIssue(monitor, issue, existing)
+		guardReason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, issue)
 		if resetAttempts {
-			if reason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, issue); reason != "" {
+			if guardReason != "" {
 				if persistedExisting != nil && persistedExisting.LabelsJSON != item.LabelsJSON {
 					persistedExisting.LabelsJSON = item.LabelsJSON
 					if err := r.Store.UpsertMonitorItem(ctx, persistedExisting); err != nil {
@@ -175,14 +176,15 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 					}
 				}
 				skipped++
-				if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", reason); err != nil {
+				if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", guardReason); err != nil {
 					return selected, createdTasks, skipped, err
 				}
 				continue
 			}
 		}
+		resetTrackedPublisher := repositoryMonitorIssueHasResetTrackedPublisher(existing)
 		supersededPausedResult := existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhasePaused && existing.LastActionID != "" &&
-			existing.SnapshotDigest != item.SnapshotDigest && (resetAttempts || repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) == "")
+			existing.SnapshotDigest != item.SnapshotDigest && guardReason == "" && !resetTrackedPublisher
 		if supersededPausedResult {
 			if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, existing, repositoryMonitorIssueSnapshotSuperseded); err != nil {
 				return selected, createdTasks, skipped, err
@@ -199,7 +201,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 		skipReason := ""
 		if strings.TrimSpace(run.CommandEventID) != "" {
-			skipReason = repositoryMonitorIssueCommandSkipReason(monitor.Spec, issue)
+			skipReason = guardReason
 		} else {
 			skipReason = repositoryMonitorIssueSkipReason(monitor.Spec, issue, selected, maxPerRun)
 			if skipReason == repositoryMonitorSkipReasonOverLimit && !supersededPausedResult &&
@@ -219,7 +221,8 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			}
 		}
 		if skipReason != "" {
-			if !supersededPausedResult && skipReason != repositoryMonitorSkipReasonOverLimit && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) == "" {
+			retainGuarded := repositoryMonitorIssueRetainGuardedWorkflow(monitor.Spec, issue.Labels, guardReason, existing)
+			if guardReason != "" && !retainGuarded {
 				if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, existing, skipReason); err != nil {
 					return selected, createdTasks, skipped, err
 				}
@@ -231,18 +234,12 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 				item.SkipReason = existing.SkipReason
 			}
 			item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-			if !supersededPausedResult && existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
-				(repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||
-					(existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason))) {
+			if retainGuarded {
 				item.SnapshotDigest = existing.SnapshotDigest
 				item.Title = existing.Title
 				item.Body = existing.Body
 				item.GitHubUpdatedAt = existing.GitHubUpdatedAt
-				item.WorkflowPhase = existing.WorkflowPhase
-				item.LastActionID = existing.LastActionID
-				item.LastActionKind = existing.LastActionKind
-				item.LastActionTaskName = existing.LastActionTaskName
-				item.LastVerdict = existing.LastVerdict
+				retainRepositoryMonitorIssueAction(item, existing)
 				if existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
 					item.SkipReason = existing.SkipReason
 				}
@@ -274,14 +271,13 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 				if err := r.retainVerifiedIssueSnapshotForReset(ctx, item, existing); err != nil {
 					return selected, createdTasks, skipped, err
 				}
-				item.WorkflowPhase = existing.WorkflowPhase
-				item.LastActionID = existing.LastActionID
-				item.LastActionKind = existing.LastActionKind
-				item.LastActionTaskName = existing.LastActionTaskName
-				item.LastVerdict = existing.LastVerdict
+				retainRepositoryMonitorIssueAction(item, existing)
 				item.SkipReason = existing.SkipReason
 			}
 		} else {
+			if resetTrackedPublisher {
+				retainRepositoryMonitorIssueAction(item, existing)
+			}
 			if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
 				return selected, createdTasks, skipped, err
 			}
@@ -505,22 +501,45 @@ func repositoryMonitorIssueCommandSkipReason(spec corev1alpha1.RepositoryMonitor
 }
 
 func repositoryMonitorIssueSkipReason(spec corev1alpha1.RepositoryMonitorSpec, issue repositoryMonitorIssue, selected, maxPerRun int) string {
-	if issue.IsPR {
-		return repositoryMonitorSkipReasonPullRequest
-	}
-	if blockedLabel := repositoryMonitorBlockedLabel(spec, issue.Labels); blockedLabel != "" {
-		return repositoryMonitorSkipReasonBlockedLabel
-	}
-	if excluded := repositoryMonitorMatchingLabel(spec.Targets.Issues.ExcludeLabels, issue.Labels); excluded != "" {
-		return repositoryMonitorSkipReasonExcluded
-	}
-	if len(spec.Targets.Issues.IncludeLabels) > 0 && repositoryMonitorMatchingLabel(spec.Targets.Issues.IncludeLabels, issue.Labels) == "" {
-		return repositoryMonitorSkipReasonMissingLabel
+	if reason := repositoryMonitorIssueCommandSkipReason(spec, issue); reason != "" {
+		return reason
 	}
 	if selected >= maxPerRun {
 		return repositoryMonitorSkipReasonOverLimit
 	}
 	return ""
+}
+
+func retainRepositoryMonitorIssueAction(item, existing *store.MonitorItem) {
+	item.WorkflowPhase = existing.WorkflowPhase
+	item.LastActionID = existing.LastActionID
+	item.LastActionKind = existing.LastActionKind
+	item.LastActionTaskName = existing.LastActionTaskName
+	item.LastVerdict = existing.LastVerdict
+}
+
+func repositoryMonitorIssueRetainGuardedWorkflow(spec corev1alpha1.RepositoryMonitorSpec, labels []string, reason string, existing *store.MonitorItem) bool {
+	if existing == nil || reason == "" {
+		return false
+	}
+	pauseLabels := repositoryMonitorPauseLabels(spec)
+	if repositoryMonitorMatchingLabel(pauseLabels, labels) != "" {
+		return repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||
+			(existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason))
+	}
+	if existing.WorkflowPhase == repositoryMonitorIssuePhasePaused {
+		var previousLabels []string
+		if json.Unmarshal([]byte(existing.LabelsJSON), &previousLabels) == nil && repositoryMonitorMatchingLabel(pauseLabels, previousLabels) != "" {
+			return false
+		}
+	}
+	return repositoryMonitorIssuePhaseAwaitingTask(existing.WorkflowPhase)
+}
+
+func repositoryMonitorIssueHasResetTrackedPublisher(item *store.MonitorItem) bool {
+	return item != nil && item.LastCommandIntent == repositoryMonitorCommandIntentResetAttempts && item.LastActionTaskName != "" &&
+		repositoryMonitorIssuePhaseAwaitingTask(item.WorkflowPhase) &&
+		(item.LastActionKind == repositoryMonitorIssueActionImplementation || item.LastActionKind == repositoryMonitorIssueActionMutateToPR)
 }
 
 func repositoryMonitorMatchingLabel(policyLabels, itemLabels []string) string {

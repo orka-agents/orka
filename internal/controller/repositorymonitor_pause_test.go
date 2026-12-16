@@ -88,18 +88,21 @@ func TestRepositoryMonitorPauseInventoryPreservesWorkflow(t *testing.T) {
 
 func TestRepositoryMonitorPauseRetainsTerminalResults(t *testing.T) {
 	t.Parallel()
-	for _, action := range []struct{ kind, verdict string }{
-		{repositoryMonitorIssueActionTriage, "actionable"},
-		{repositoryMonitorIssueActionResearch, "ready"},
-		{repositoryMonitorIssueActionPlan, "ready"},
-		{repositoryMonitorIssueActionImplementation, "patch_ready"},
-		{repositoryMonitorIssueActionMutateToPR, "success"},
+	for _, action := range []struct{ kind, verdict, guard string }{
+		{repositoryMonitorIssueActionTriage, "actionable", "orka:pause"},
+		{repositoryMonitorIssueActionResearch, "ready", "orka:pause"},
+		{repositoryMonitorIssueActionPlan, "ready", "orka:pause"},
+		{repositoryMonitorIssueActionImplementation, "patch_ready", "orka:pause"},
+		{repositoryMonitorIssueActionMutateToPR, "success", "orka:pause"},
+		{repositoryMonitorIssueActionPlan, "ready", "protected"},
+		{repositoryMonitorIssueActionMutateToPR, "success", "protected"},
 	} {
-		t.Run(action.kind, func(t *testing.T) {
+		t.Run(action.kind+"/"+action.guard, func(t *testing.T) {
 			r, monitor, issue := repositoryMonitorPauseTestReconciler(t, true)
+			monitor.Spec.Policy.ProtectedLabels = []string{"protected"}
 			item := repositoryMonitorItemFromIssue(monitor, issue, nil)
 			item.WorkflowPhase = repositoryMonitorIssuePhasePaused
-			item.LabelsJSON = `["bug","orka:pause"]`
+			item.LabelsJSON = fmt.Sprintf(`["bug",%q]`, action.guard)
 			record := &store.ActionRecord{ID: "terminal-result", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: issue.Number, ActionKind: action.kind, TaskName: "completed-task", Verdict: action.verdict, SnapshotDigest: item.SnapshotDigest}
 			if err := r.Store.CreateActionRecord(t.Context(), record); err != nil {
 				t.Fatal(err)
