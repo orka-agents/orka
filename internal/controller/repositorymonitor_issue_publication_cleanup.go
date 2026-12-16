@@ -20,6 +20,8 @@ import (
 const (
 	repositoryMonitorIssuePublicationCleanupPageSize = 50
 	repositoryMonitorClaimHandoffRetryDelay          = 30 * time.Second
+	repositoryMonitorRepairSessionWaitMaxDelay       = 5 * time.Minute
+	repositoryMonitorRunStartedEvent                 = "run_started"
 	repositoryMonitorClaimHandoffMaxWaits            = 120
 	repositoryMonitorClaimHandoffEvent               = store.MonitorRepairClaimHandoffEvent
 )

@@ -1387,7 +1387,7 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 		return err
 	}
 	tasks := &corev1alpha1.TaskList{}
-	if err := reader.List(ctx, tasks, client.InNamespace(monitor.Namespace)); err != nil {
+	if err := reader.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingFields{acpTaskSessionNameField: sessionName}); err != nil {
 		return err
 	}
 	for i := range tasks.Items {
@@ -2278,6 +2278,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChan
 			},
 			SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName, Create: true},
 		},
+	}
+	repositoryMonitorApplyPatchPathLimits(monitor, probe.Spec.Workspace)
+	if err := validateACPWorkspaceAllowedPaths(probe.Spec.Workspace); err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity probe has invalid allowedPaths; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
 	}
 	if err := controllerutil.SetControllerReference(monitor, probe, r.Scheme); err != nil {
 		return false

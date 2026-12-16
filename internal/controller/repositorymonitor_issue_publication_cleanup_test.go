@@ -300,6 +300,7 @@ func newIssuePublicationHandoffEnv(t *testing.T, ctx context.Context, objects ..
 	state := setupControllerSQLiteStore(t)
 	kubeClient := withControllerEpochLeaseUIDs(t, fake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithStatusSubresource(&corev1alpha1.ControllerEpoch{}, &corev1alpha1.RuntimeSessionControl{}, &corev1alpha1.BranchClaim{}, &corev1alpha1.ExternalEffect{}, &corev1alpha1.RepositoryMonitor{}).
+		WithIndex(&corev1alpha1.Task{}, acpTaskSessionNameField, acpTaskSessionNameIndex).
 		WithObjects(objects...).Build())
 	controls, err := storekube.NewComposite(kubeClient, "orka-system", state)
 	require.NoError(t, err)

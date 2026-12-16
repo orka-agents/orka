@@ -475,3 +475,86 @@ func TestExpectedSessionLineageUsesExternalRuntimeUIDAndProfile(t *testing.T) {
 	require.False(t, expected.matches(repairSessionRuntime, expected.ConfigDigest))
 	require.False(t, expected.matches("runtimeRef:old-runtime-uid", expected.ConfigDigest))
 }
+
+func TestRepositoryMonitorRepairIdentityProbeHonorsAllowedPaths(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	changed := ACPSessionLineageExpectation{RuntimeIdentity: repairSessionRuntime, ConfigDigest: repairSessionNewDigest}
+	for name, test := range map[string]struct {
+		allowedPaths []string
+		wantRotation bool
+	}{
+		"valid patterns reach the probe":      {allowedPaths: []string{"internal/**"}, wantRotation: true},
+		"malformed pattern keeps the Session": {allowedPaths: []string{"["}, wantRotation: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRepairSessionHarness(t)
+			h.monitor.Spec.IssueWorkflow.Implementation.AllowedPaths = test.allowedPaths
+			names := repositoryMonitorRepairSessionNames(h.monitor, repairSessionHeadBranch)
+			h.seedSession(names[0], "session-0", head)
+			stub := &repairSessionIdentityStub{expected: changed}
+			h.seedLineage(names[0], stub)
+
+			task, err := h.createRepair(head)
+			require.NoError(t, err)
+			if test.wantRotation {
+				require.Equal(t, names[1], task.Spec.SessionRef.Name)
+				require.Len(t, stub.probes, 1)
+				require.Equal(t, test.allowedPaths, stub.probes[0].Spec.Workspace.AllowedPaths)
+				require.True(t, stub.probes[0].Spec.Workspace.DenyRepositoryControlPaths)
+				return
+			}
+			require.Equal(t, names[0], task.Spec.SessionRef.Name)
+			require.True(t, h.sessionExists(names[0]))
+			require.Empty(t, stub.probes)
+		})
+	}
+}
+
+func TestRepositoryMonitorRepairSessionTaskWaitBacksOffWithoutRepeatingRunStart(t *testing.T) {
+	for name, test := range map[string]struct {
+		waited time.Duration
+		want   time.Duration
+	}{
+		"first wait uses the base delay": {waited: 0, want: repositoryMonitorClaimHandoffRetryDelay},
+		"longer waits back off":          {waited: 4 * time.Minute, want: 2 * time.Minute},
+		"backoff is capped":              {waited: time.Hour, want: repositoryMonitorRepairSessionWaitMaxDelay},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			fixture := newHandoffRepairFixture(t, ctx)
+			monitor, env := fixture.monitor, fixture.env
+			sessionName := repositoryMonitorRepairSessionNames(monitor, handoffRepairTestBranch)[0]
+			seedIssuePublicationSession(t, ctx, env.state, env.controls, env.fence, monitor.Namespace, sessionName, "waiting-repair-session")
+			fixture.reconciler.DurableControlStore = &repairSessionControls{
+				DurableControlStore: fixture.reconciler.DurableControlStore,
+				baselines: map[string]*store.VerifiedBranchBaseline{sessionName: {
+					RepositoryID: repairSessionRepository, Ref: "refs/heads/" + handoffRepairTestBranch, SHA: fixture.head,
+				}},
+			}
+			require.NoError(t, env.kubeClient.Create(ctx, &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "waiting-repair", Namespace: monitor.Namespace},
+				Spec:       corev1alpha1.TaskSpec{SessionRef: &corev1alpha1.SessionReference{Name: sessionName, Create: true}},
+			}))
+			run := *fixture.run
+			if test.waited > 0 {
+				require.NoError(t, env.state.CreateMonitorEvent(ctx, &store.MonitorEvent{
+					ID: "mevt-earlier-start", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID,
+					EventType: repositoryMonitorRunStartedEvent, Summary: "Repository monitor run started", MetadataJSON: "{}",
+					CreatedAt: time.Now().Add(-test.waited),
+				}))
+				run.Phase = repositoryMonitorRunPhaseWaitingForSession
+				require.NoError(t, env.state.UpdateMonitorRun(ctx, &run))
+			}
+
+			waiting, delay, err := fixture.reconciler.executeClaimedMonitorRun(ctx, monitor, run, "orka-agents", "orka")
+			require.NoError(t, err)
+			require.Equal(t, repositoryMonitorRunPhaseWaitingForSession, waiting.Phase)
+			require.InDelta(t, test.want.Seconds(), delay.Seconds(), 2)
+			started, _, err := env.state.ListMonitorEvents(ctx, store.MonitorEventFilter{
+				Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID, EventType: repositoryMonitorRunStartedEvent,
+			})
+			require.NoError(t, err)
+			require.Len(t, started, 1, "a resumed wait does not record another run start")
+		})
+	}
+}
