@@ -260,6 +260,12 @@ func (c *Client) do(request *http.Request, target any) error {
 		return fmt.Errorf("workspace publisher redirects are forbidden")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
+	_, capabilities := target.(*CapabilitiesResponse)
+	if err != nil && capabilities && request.Method == http.MethodGet &&
+		response.StatusCode >= 200 && response.StatusCode < 300 &&
+		errors.Is(request.Context().Err(), context.DeadlineExceeded) {
+		return &transportError{cause: context.DeadlineExceeded}
+	}
 	if err != nil || int64(len(data)) > c.maxResponseBytes {
 		return fmt.Errorf("workspace publisher response is invalid")
 	}

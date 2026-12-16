@@ -969,7 +969,7 @@ environment variables.
 | `ORKA_CODE_EXEC_BACKEND` | `kubernetes` | `kubernetes` runs each call in its own Job. `in-process` runs it as a child of the calling process. |
 | `ORKA_CODE_EXEC_K8S_IMAGE` | unset | Image for every language; overrides the per-language images. |
 | `ORKA_CODE_EXEC_K8S_PYTHON_IMAGE` | `python:3.12-alpine` | Python image. |
-| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:22-alpine` | JavaScript image. |
+| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:24-alpine` | JavaScript image. |
 | `ORKA_CODE_EXEC_K8S_BASH_IMAGE` | `bash:5.2` | Bash image. |
 | `ORKA_CODE_EXEC_K8S_CPU_REQUEST` / `_CPU_LIMIT` | `50m` / `500m` | Job container CPU. |
 | `ORKA_CODE_EXEC_K8S_MEMORY_REQUEST` / `_MEMORY_LIMIT` | `64Mi` / `256Mi` | Job container memory. |

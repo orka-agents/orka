@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	ACPClaimRefreshOperationKind  = "claim-refresh"
+	ACPClaimRefreshEffectKind     = "publisher.claim-refresh"
 	publisherPrepareOperation     = "publisher.prepare"
 	publisherPublishOperation     = "publisher.publish"
 	publisherVerifyOperation      = "publisher.verify"
@@ -687,13 +689,13 @@ func (d *ACPDispatcher) refreshBranchClaimBaseline(
 	}
 	probe := *claim
 	probe.LastVerified = expected
-	operationID := publicationOperationID("claim-refresh", task)
+	operationID := publicationOperationID(ACPClaimRefreshOperationKind, task)
 	request := publisherservice.PublicationPreflightRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publicationID(task), OperationID: operationID},
 		CredentialRef: credential,
 		Request:       publisher.PreflightRequest{Target: target, Claim: publisherBranchClaim(probe)},
 	}
-	identity := store.ExternalEffectIdentity{Kind: "publisher.claim-refresh", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
+	identity := store.ExternalEffectIdentity{Kind: ACPClaimRefreshEffectKind, Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
 	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, request)
 	})
@@ -1172,7 +1174,7 @@ func (d *ACPDispatcher) ensurePublicationExternalEffectsSettled(
 		kind      string
 		operation string
 	}{
-		{kind: "publisher.claim-refresh", operation: "claim-refresh"},
+		{kind: ACPClaimRefreshEffectKind, operation: ACPClaimRefreshOperationKind},
 		{kind: "publisher.preflight", operation: "preflight"},
 		{kind: publisherPrepareOperation, operation: "prepare"},
 		{kind: publisherPublishOperation, operation: "publish"},

@@ -26,7 +26,7 @@ import (
 const (
 	repositoryMonitorSkipReasonRequesterNotAuthorized = "review_requester_not_authorized"
 	repositoryMonitorSkipReasonRequestersUnavailable  = "review_requesters_unavailable"
-	repositoryMonitorEventReviewRequestAccepted       = "review_request_accepted"
+	repositoryMonitorEventReviewRequestAccepted       = store.RepositoryMonitorEventReviewRequestAccepted
 	repositoryMonitorEventReviewFailuresReset         = "review_failures_reset"
 
 	repositoryMonitorReviewRequestersConditionType = "ReviewRequestersReady"
@@ -797,7 +797,7 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
-	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		ID:               repositoryMonitorReviewRequestEventID(monitor, pr.Number, request),
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
@@ -808,12 +808,12 @@ func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx 
 		EventType:        repositoryMonitorEventReviewRequestAccepted,
 		Actor:            request.actor,
 		Summary:          fmt.Sprintf("Pull request #%d review requested by %s applying %q", pr.Number, request.actor, request.label),
-		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q,"githubEventID":%d}`, request.label, request.at.UTC().Format(time.RFC3339), request.id),
+		Metadata:         map[string]any{"label": request.label, "requestedAt": request.at.UTC().Format(time.RFC3339), "githubEventID": request.id},
 	})
-	if errors.Is(err, store.ErrConflict) {
-		return nil
+	if err != nil {
+		return err
 	}
-	return err
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
 func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) error {

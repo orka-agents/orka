@@ -843,8 +843,8 @@ func TestRepositoryMonitorExpiredClaimHandoffNamesTheHoldingSession(t *testing.T
 	defer cancel()
 	f := newHandoffRepairFixture(t, ctx)
 	f.env.setAvailability(t, ctx, f.monitor.Namespace, f.publication.SessionUID, store.SessionReconciliationBlocked)
-	for range repositoryMonitorClaimHandoffMaxWaits {
-		require.NoError(t, f.reconciler.createMonitorEvent(ctx, f.monitor, f.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "repair is waiting for the implementation branch claim", nil))
+	for i := range repositoryMonitorClaimHandoffMaxWaits {
+		require.NoError(t, f.reconciler.createMonitorEvent(ctx, f.monitor, f.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "repair is waiting for the implementation branch claim", map[string]any{repositoryMonitorEventOccurredAtField: fmt.Sprintf("wait-%d", i)}))
 	}
 	_, _ = f.reconciler.Reconcile(ctx, f.request)
 	failed, err := f.env.state.GetMonitorRun(ctx, f.monitor.Namespace, f.run.ID)

@@ -18,6 +18,9 @@ func TestClientPromptNDJSONStreamCompletesWithoutReconnect(t *testing.T) {
 	ctx, handler := clientTestAfterRequestWritten(t, func(w http.ResponseWriter, r *http.Request) {
 		var decoded StartPromptRequest
 		clientTestDecodeMutation(t, r, &decoded, true)
+		if r.Header.Get(PartialUsageHeader) != "1" {
+			t.Error("prompt request must opt in to partial usage")
+		}
 		writeClientTestNDJSON(w,
 			clientTestAcceptedEvent(request, now.Add(time.Millisecond)),
 			clientTestCompletedEvent(request, now.Add(2*time.Millisecond)),
