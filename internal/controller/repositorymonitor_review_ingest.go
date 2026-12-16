@@ -22,7 +22,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -153,18 +152,23 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 
 	ingested := false
 	needsRequeue := false
+	reader := uncachedReader(r.APIReader, r.Client)
 	for i := range items {
 		item := items[i]
 		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" {
 			continue
 		}
 		var task corev1alpha1.Task
-		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
+		err := reader.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
 		if err != nil {
-			if client.IgnoreNotFound(err) == nil {
-				continue
+			if !apierrors.IsNotFound(err) {
+				return ingested, needsRequeue, err
 			}
-			return ingested, needsRequeue, err
+			if err := r.settleMissingRepositoryMonitorReviewTask(ctx, monitor, &item, item.LastReviewID, item.Number, item.HeadSHA); err != nil {
+				return ingested, needsRequeue, err
+			}
+			ingested = true
+			continue
 		}
 		if !task.Status.Phase.IsTerminal() {
 			continue
@@ -1170,6 +1174,13 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecord(ctx con
 		return true, err
 	}
 	if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, reason); err != nil {
+		return false, err
+	}
+	status := repositoryMonitorWorkActionStatusSucceeded
+	if reason != "" {
+		status = repositoryMonitorRejectedReviewWorkActionStatus(record.Verdict)
+	}
+	if _, err := r.settleRepositoryMonitorReviewTaskWorkActions(ctx, monitor, task, item.Number, record.HeadSHA, status, record.Verdict, reason); err != nil {
 		return false, err
 	}
 	if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, record.HeadSHA, "review_result_ingested", fmt.Sprintf("Pull request #%d review result ingested", item.Number), map[string]any{

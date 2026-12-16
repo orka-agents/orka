@@ -831,7 +831,7 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 	case existing == nil || existing.LastReviewedHeadSHA != pr.HeadSHA:
 		item.LastVerdict = repositoryMonitorVerdictSkipped
 	case existing.LastVerdict == repositoryMonitorRunPhaseQueued:
-		standing, err := r.repositoryMonitorStandingReviewRecord(ctx, monitor, existing)
+		standing, err := r.repositoryMonitorCurrentStandingReview(ctx, monitor, existing, pr.HeadSHA, time.Now())
 		if err != nil {
 			return err
 		}
