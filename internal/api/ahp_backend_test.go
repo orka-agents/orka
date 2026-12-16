@@ -3717,3 +3717,20 @@ func TestAHPTurnStoredAnswerReplacesTheStreamedReply(t *testing.T) {
 	require.Equal(t, "the whole answer", turn.partText.String())
 	require.Equal(t, "the whole answer", string(turn.lastText))
 }
+
+func TestAHPReportedTokenCountsLeaveMissingCountsUnset(t *testing.T) {
+	input, output := ahpReportedTokenCounts(harnessv2.UsageUpdate{OutputTokens: 7, MissingInputTokens: true})
+	require.Nil(t, input)
+	require.NotNil(t, output)
+	require.Equal(t, int64(7), *output)
+
+	input, output = ahpReportedTokenCounts(harnessv2.UsageUpdate{InputTokens: 9, MissingOutputTokens: true})
+	require.NotNil(t, input)
+	require.Equal(t, int64(9), *input)
+	require.Nil(t, output)
+
+	input, output = ahpReportedTokenCounts(harnessv2.UsageUpdate{InputTokens: 9})
+	require.NotNil(t, input)
+	require.NotNil(t, output)
+	require.Equal(t, int64(0), *output)
+}
