@@ -14,6 +14,8 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
@@ -166,6 +168,12 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		item := repositoryMonitorItemFromIssue(monitor, issue, existing)
 		if resetAttempts {
 			if reason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, issue); reason != "" {
+				if persistedExisting != nil && persistedExisting.LabelsJSON != item.LabelsJSON {
+					persistedExisting.LabelsJSON = item.LabelsJSON
+					if err := r.Store.UpsertMonitorItem(ctx, persistedExisting); err != nil {
+						return selected, createdTasks, skipped, err
+					}
+				}
 				skipped++
 				if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorIssuePhaseBlocked, "", reason); err != nil {
 					return selected, createdTasks, skipped, err
@@ -263,10 +271,9 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		}
 		if resetAttempts {
 			if !supersededPausedResult && existing != nil && repositoryMonitorIssuePhaseAwaitingTask(existing.WorkflowPhase) {
-				item.SnapshotDigest = existing.SnapshotDigest
-				item.Title = existing.Title
-				item.Body = existing.Body
-				item.GitHubUpdatedAt = existing.GitHubUpdatedAt
+				if err := r.retainVerifiedIssueSnapshotForReset(ctx, item, existing); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 				item.WorkflowPhase = existing.WorkflowPhase
 				item.LastActionID = existing.LastActionID
 				item.LastActionKind = existing.LastActionKind
@@ -530,6 +537,26 @@ func repositoryMonitorMatchingLabel(policyLabels, itemLabels []string) string {
 		}
 	}
 	return ""
+}
+
+func (r *RepositoryMonitorReconciler) retainVerifiedIssueSnapshotForReset(ctx context.Context, item, existing *store.MonitorItem) error {
+	if item.SnapshotDigest == existing.SnapshotDigest || existing.LastActionKind != repositoryMonitorIssueActionImplementation || existing.LastActionTaskName == "" {
+		return nil
+	}
+	var task corev1alpha1.Task
+	if err := r.Get(ctx, types.NamespacedName{Namespace: existing.MonitorNamespace, Name: existing.LastActionTaskName}, &task); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if _, _, verified := repositoryMonitorACPDeliveryReceipt(&task); verified {
+		item.SnapshotDigest = existing.SnapshotDigest
+		item.Title = existing.Title
+		item.Body = existing.Body
+		item.GitHubUpdatedAt = existing.GitHubUpdatedAt
+	}
+	return nil
 }
 
 func repositoryMonitorItemFromIssue(monitor *corev1alpha1.RepositoryMonitor, issue repositoryMonitorIssue, existing *store.MonitorItem) *store.MonitorItem {

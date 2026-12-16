@@ -273,10 +273,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		}
 		failureReason := publicationPrepareFailureReason(err)
 		classified := classifyPublisherDeliveryError(failureReason, err)
-		terminalReason := "publication preparation failed"
-		if strings.HasPrefix(failureReason, acpPublicationUnsafeDeltaReasonPrefix) {
-			terminalReason = failureReason
-		}
+		terminalReason := publicationPrepareTerminalReason(failureReason, "publication preparation failed")
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
@@ -690,6 +687,13 @@ func publicationPrepareFailureReason(err error) string {
 		return acpPublicationUnsafeDeltaReasonPrefix
 	}
 	return acpPublicationUnsafeDeltaReasonPrefix + string(stage)
+}
+
+func publicationPrepareTerminalReason(failureReason, fallback string) string {
+	if strings.HasPrefix(failureReason, acpPublicationUnsafeDeltaReasonPrefix) {
+		return failureReason
+	}
+	return fallback
 }
 
 func (d *ACPDispatcher) refreshBranchClaimBaseline(

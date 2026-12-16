@@ -288,11 +288,7 @@ func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) 
 			}
 			fresh := repositoryMonitorItemFromIssue(monitor, issue, nil)
 			after := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
-			expectedSnapshot := fresh
-			if tc.running {
-				expectedSnapshot = item
-			}
-			if after.SnapshotDigest != expectedSnapshot.SnapshotDigest || after.Title != expectedSnapshot.Title || after.Body != expectedSnapshot.Body || after.LabelsJSON != fresh.LabelsJSON {
+			if after.SnapshotDigest != fresh.SnapshotDigest || after.Title != fresh.Title || after.Body != fresh.Body || after.LabelsJSON != fresh.LabelsJSON {
 				t.Fatal("reset did not retain the expected snapshot and live labels")
 			}
 			if !tc.edited || tc.running {
@@ -308,6 +304,52 @@ func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) 
 				t.Fatalf("reset should leave only the existing task: count=%d, err=%v", len(tasks.Items), err)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorResetSupersedesEditedImplementationPlan(t *testing.T) {
+	t.Parallel()
+	reconciler, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
+	implement := createResetAttemptsInventoryCommand(t, reconciler.Store, monitor, issue, repositoryMonitorCommandIntentImplement)
+	oldIssue := issue
+	oldIssue.Body = "Old requirements"
+	item := repositoryMonitorItemFromIssue(monitor, oldIssue, nil)
+	item.WorkflowPhase = repositoryMonitorIssuePhasePlanning
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-planner", Namespace: monitor.Namespace, Annotations: map[string]string{
+		repositoryMonitorIssueAnnotationSnapshotDigest: item.SnapshotDigest,
+		repositoryMonitorIssueAnnotationActionKind:     repositoryMonitorIssueActionPlan,
+		repositoryMonitorIssueAnnotationCommandID:      implement.CommandEventID,
+	}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}}
+	item.LastActionKind, item.LastActionTaskName = repositoryMonitorIssueActionPlan, task.Name
+	if err := reconciler.Create(t.Context(), task); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconciler.Store.UpsertMonitorItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	reset := createResetAttemptsInventoryCommand(t, reconciler.Store, monitor, issue, repositoryMonitorCommandIntentResetAttempts)
+	if _, created, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, reset, "orka-agents", "orka"); err != nil || created != 0 {
+		t.Fatalf("reset inventory: created=%d, err=%v", created, err)
+	}
+	after := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+	if after.SnapshotDigest != repositoryMonitorItemFromIssue(monitor, issue, nil).SnapshotDigest || after.Body != issue.Body || after.WorkflowPhase != item.WorkflowPhase || after.LastActionTaskName != task.Name {
+		t.Fatal("reset did not refresh the requirements while retaining the planner")
+	}
+	record := &store.ActionRecord{ID: repositoryMonitorIssueActionRecordID(task), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: item.Kind, Number: item.Number, ActionKind: item.LastActionKind, TaskName: task.Name, SnapshotDigest: item.SnapshotDigest, CommandEventID: implement.CommandEventID, Verdict: repositoryMonitorIssueVerdictReady, PayloadJSON: "{}"}
+	if err := reconciler.Store.CreateActionRecord(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	if handled, err := reconciler.ingestCompletedRepositoryMonitorIssueTask(t.Context(), monitor, after, task); err != nil || !handled {
+		t.Fatalf("ingest superseded planner: handled=%v, err=%v", handled, err)
+	}
+	after = getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+	if after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionTaskName != "" {
+		t.Fatalf("superseded planner advanced the workflow: phase=%q, task=%q", after.WorkflowPhase, after.LastActionTaskName)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := reconciler.List(t.Context(), &tasks); err != nil || len(tasks.Items) != 1 {
+		t.Fatalf("superseded planner queued work: count=%d, err=%v", len(tasks.Items), err)
 	}
 }
 

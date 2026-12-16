@@ -212,7 +212,7 @@ func (d *ACPDispatcher) recoverPublicationPreparing(
 			}
 			publicationState := store.PublicationPreparationFailed
 			deliveryState := store.PromptDeliveryConflict
-			reason := "publication preparation failed during recovery"
+			reason := publicationPrepareTerminalReason(publicationPrepareFailureReason(err), "publication preparation failed during recovery")
 			if retryableACPExternalEffectError(err) {
 				publicationState = store.PublicationOutcomeUnknown
 				deliveryState = store.PromptDeliveryPublicationOutcomeUnknown
