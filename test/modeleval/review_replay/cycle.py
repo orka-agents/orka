@@ -151,7 +151,7 @@ def send(proc, obj):
     proc.stdin.flush()
 
 
-def replay(binary, case, clean, arm, run, *, compact_evidence=False):
+def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None):
     transcript = []
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -170,9 +170,13 @@ def replay(binary, case, clean, arm, run, *, compact_evidence=False):
             revision = history.advance(initial, initial=True)
             if compact_evidence:
                 revision["compactEvidence"] = True
+            if audit:
+                revision["audit"] = audit
             send(proc, revision)
             while True:
                 task = receive(proc)
+                if task["stage"] == "concurrent_tasks":
+                    raise RuntimeError("multiple active Tasks for the same cycle")
                 if task["stage"] == "settled":
                     break
                 if task["head"] != history.head:
@@ -207,6 +211,11 @@ def replay(binary, case, clean, arm, run, *, compact_evidence=False):
                     role != "repair" and record["verdict"] != "needs_changes"
                 ):
                     break
+            if audit:
+                summary = receive(proc)
+                if not transcript or summary.get("stage") != "audit":
+                    raise RuntimeError("missing scheduling audit")
+                transcript[-1]["audit"] = summary
         finally:
             proc.stdin.close()
         if proc.stdout.read().strip() != "PASS" or proc.wait() != 0:

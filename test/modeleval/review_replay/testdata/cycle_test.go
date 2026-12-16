@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const cycleRepo = "orka-agents/orka-eval-fixtures"
@@ -31,6 +35,7 @@ var cycleSHA = regexp.MustCompile("^[a-f0-9]{40}$")
 type cycleRevision struct {
 	Base, Head, Title, Body string
 	CompactEvidence         bool
+	Audit                   string
 	previous                string
 	Files, Delta            []repositoryMonitorPullRequestFileResponse
 }
@@ -154,6 +159,69 @@ func cycleCompactRepairEvidence(t *testing.T, prompt string, record *store.Revie
 	return before + repositoryMonitorRepairPromptInputMarker + string(out) + "\n"
 }
 
+var cycleWriteFailure = errors.New("injected cycle write failure")
+
+type cycleAudit struct {
+	store.RepositoryMonitorStore
+	mode        string
+	initialHead string
+	fired       bool
+	launches    []map[string]string
+	deliveries  []string
+}
+
+func (a *cycleAudit) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
+	if !a.fired {
+		if len(a.launches) == 0 {
+			return a.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)
+		}
+		last := a.launches[len(a.launches)-1]
+		queued := item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID == last["task"] && last["agent"] == "reviewer"
+		switch {
+		case a.mode == "ack" && queued && item.HeadSHA == a.initialHead:
+			if err := a.RepositoryMonitorStore.UpsertMonitorItem(ctx, item); err != nil {
+				return err
+			}
+			a.fired = true
+			return cycleWriteFailure
+		case a.mode == "review" && queued && item.HeadSHA == a.initialHead,
+			a.mode == "re_review" && queued && item.HeadSHA != a.initialHead,
+			a.mode == "repair" && item.RepairState == repositoryMonitorRepairPhaseQueued && last["agent"] == "repairer",
+			a.mode == "result" && item.LastReviewedHeadSHA == a.initialHead && item.LastReviewID != "",
+			a.mode == "delivered" && item.RepairState == repositoryMonitorRepairPhaseSucceeded && len(a.deliveries) > 0:
+			a.fired = true
+			return cycleWriteFailure
+		}
+	}
+	return a.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)
+}
+
+func (a *cycleAudit) UpdateRepairJob(ctx context.Context, job *store.RepairJob) error {
+	if !a.fired && a.mode == "push" && job.Phase == repositoryMonitorRepairPhaseSucceeded && job.PushedSHA != "" {
+		a.fired = true
+		return cycleWriteFailure
+	}
+	return a.RepositoryMonitorStore.UpdateRepairJob(ctx, job)
+}
+
+func (a *cycleAudit) create(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+	task, ok := obj.(*corev1alpha1.Task)
+	if !ok {
+		return cl.Create(ctx, obj, opts...)
+	}
+	if task.Spec.AgentRef == nil || task.Spec.Workspace == nil {
+		return errors.New("unbound cycle task")
+	}
+	task.UID = types.UID(fmt.Sprintf("cycle-task-%d", len(a.launches)+1))
+	if err := cl.Create(ctx, task, opts...); err != nil {
+		return err
+	}
+	a.launches = append(a.launches, map[string]string{
+		"agent": task.Spec.AgentRef.Name, "task": task.Name, "head": task.Spec.Workspace.Ref,
+	})
+	return nil
+}
+
 func TestReviewCycle(t *testing.T) {
 	ctx := t.Context()
 	check := func(err error) {
@@ -184,18 +252,17 @@ func TestReviewCycle(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
 		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-	rec := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: db, ResultStore: db, GitHubAPIBaseURL: server.URL}
-	key := types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}
-	reconcile := func() {
-		t.Helper()
-		_, err := rec.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-		check(err)
-		forge.mu.RLock()
-		defer forge.mu.RUnlock()
-		if forge.unexpected {
-			t.Fatal("unexpected synthetic forge request")
-		}
+	audit := &cycleAudit{RepositoryMonitorStore: db, mode: rev.Audit, initialHead: rev.Head, deliveries: []string{}}
+	var state store.RepositoryMonitorStore = db
+	if audit.mode != "" {
+		state = audit
+		cl = interceptor.NewClient(cl, interceptor.Funcs{Create: audit.create})
 	}
+	newController := func() *RepositoryMonitorReconciler {
+		return &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: state, ResultStore: db, GitHubAPIBaseURL: server.URL}
+	}
+	rec := newController()
+	key := types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}
 	run := 0
 	inventory := func() {
 		t.Helper()
@@ -206,11 +273,76 @@ func TestReviewCycle(t *testing.T) {
 			Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute),
 		}))
 	}
+	reconcile := func() {
+		t.Helper()
+		before := audit.fired
+		_, err := rec.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		if !before && audit.fired {
+			if err != nil && !errors.Is(err, cycleWriteFailure) {
+				check(err)
+			}
+			rec = newController()
+			switch audit.mode {
+			case "review", "ack", "repair", "re_review", "delivered":
+				inventory()
+			}
+			_, err = rec.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		}
+		check(err)
+		forge.mu.RLock()
+		defer forge.mu.RUnlock()
+		if forge.unexpected {
+			t.Fatal("unexpected synthetic forge request")
+		}
+	}
 	item := func() *store.MonitorItem {
 		t.Helper()
 		v, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "31")
 		check(err)
 		return v
+	}
+	finish := func() {
+		t.Helper()
+		if audit.mode == "" {
+			return
+		}
+		const polls = 3
+		original := item()
+		before := len(audit.launches)
+		fired := audit.fired
+		for range polls {
+			inventory()
+			reconcile()
+			row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
+			check(err)
+			if row.Phase != repositoryMonitorRunPhaseSucceeded || row.CreatedTaskCount != 0 {
+				t.Fatal("post-completion inventory did not settle")
+			}
+		}
+		last := item()
+		jobs, next, err := db.ListRepairJobs(ctx, store.RepairJobFilter{
+			Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 31, Limit: 10,
+		})
+		check(err)
+		if next != "" || len(jobs) != len(audit.deliveries) {
+			t.Fatal("unexpected repair job count")
+		}
+		repairs := make(map[string]string)
+		for _, job := range jobs {
+			mutation, err := db.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorRepairPushMutationID(job.ID))
+			check(err)
+			if job.Phase != repositoryMonitorRepairPhaseSucceeded || job.Branch != "feature" || job.CompletedAt == nil ||
+				mutation.Status != repositoryMonitorRunPhaseSucceeded || mutation.ExternalID != job.PushedSHA ||
+				mutation.TargetSHA != job.HeadSHA || job.PushedSHA == "" || repairs[job.TaskName] != "" {
+				t.Fatal("repair delivery does not match the durable job and mutation")
+			}
+			repairs[job.TaskName] = job.PushedSHA
+		}
+		check(output.Encode(map[string]any{
+			"stage": "audit", "mode": audit.mode, "fired": fired, "launches": audit.launches, "deliveries": audit.deliveries,
+			"polls": polls, "late": len(audit.launches) - before, "head": last.LastReviewedHeadSHA, "repairs": repairs,
+			"stable": last.LastReviewID != "" && last.LastReviewID == original.LastReviewID,
+		}))
 	}
 	seen := map[string]bool{}
 	inventory()
@@ -225,6 +357,9 @@ func TestReviewCycle(t *testing.T) {
 				q := &tasks.Items[idx]
 				if !seen[q.Name] && !q.Status.Phase.IsTerminal() {
 					if task != nil {
+						if audit.mode != "" {
+							check(output.Encode(map[string]any{"stage": "concurrent_tasks"}))
+						}
 						t.Fatal("concurrent review or repair")
 					}
 					task = q.DeepCopy()
@@ -240,6 +375,7 @@ func TestReviewCycle(t *testing.T) {
 				"repair":  it.RepairState,
 				"skip":    it.SkipReason,
 			}))
+			finish()
 			return
 		}
 		seen[task.Name] = true
@@ -316,6 +452,7 @@ func TestReviewCycle(t *testing.T) {
 			forge.rev = rev
 			forge.mu.Unlock()
 			markRepositoryMonitorTestTaskDelivered(t, ctx, cl, task.Name, "feature", rev.Head)
+			audit.deliveries = append(audit.deliveries, rev.Head)
 		} else {
 			t.Fatal("invalid cycle transition")
 		}
@@ -329,8 +466,8 @@ func TestReviewCycle(t *testing.T) {
 		if stage == "reviewer" && it.LastReviewID != "" {
 			record, err := db.GetReviewRecord(ctx, monitor.Namespace, it.LastReviewID)
 			check(err)
-			if record == nil {
-				t.Fatal("missing review record")
+			if record == nil || record.ID != repositoryMonitorReviewRecordID(task) {
+				t.Fatal("missing or mismatched review record")
 			}
 			status["repairable"] = record.Repairable
 			status["recordHead"] = record.HeadSHA
@@ -351,6 +488,7 @@ func TestReviewCycle(t *testing.T) {
 		}
 		check(output.Encode(status))
 		if reply.Failed || (stage == "reviewer" && it.LastVerdict != repositoryMonitorReviewVerdictNeedsChanges) {
+			finish()
 			return
 		}
 		inventory()
