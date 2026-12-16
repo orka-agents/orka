@@ -151,6 +151,9 @@ def send(proc, obj):
     proc.stdin.flush()
 
 
+STOP_BEFORE_REPAIR = object()
+
+
 def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None):
     transcript = []
     with (
@@ -194,6 +197,11 @@ def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None)
                     "head": history.head,
                     "promptSHA256": hashlib.sha256(prompt.encode()).hexdigest(),
                 }
+                if answer is STOP_BEFORE_REPAIR:
+                    if role != "repair" or audit:
+                        raise ValueError("unexpected repair inspection")
+                    send(proc, {"stop": True})
+                    break
                 if answer is None:
                     send(proc, {"failed": True})
                 elif role == "repair":
@@ -315,6 +323,42 @@ def verify(steps, truth, partial=False):
             or record["repairable"] != (not passed and truth == "defect")
         ):
             raise RuntimeError("unexpected review decision")
+
+
+def verify_launches(steps, mode):
+    receipt = steps[-1]["audit"]
+    expected_fault = mode != "steady"
+    if receipt["mode"] != mode or receipt["fired"] is not expected_fault:
+        raise RuntimeError("fault did not fire as planned")
+    if (
+        receipt["polls"] != 3
+        or receipt["late"] != 0
+        or receipt["stable"] is not True
+        or receipt["head"] != steps[-1]["head"]
+    ):
+        raise RuntimeError("a completed review did not stay settled")
+    launches = []
+    repairs = {}
+    for step in steps:
+        repair = step["role"] == "repair"
+        name = step["record"]["task"]
+        launches.append(
+            {
+                "task": name,
+                "agent": "repairer" if repair else "reviewer",
+                "head": step["head"],
+            }
+        )
+        if repair:
+            repairs[name] = step["deliveredHead"]
+    if (
+        receipt["launches"] != launches
+        or len({entry["task"] for entry in launches}) != len(steps)
+        or len({(entry["head"], entry["agent"]) for entry in launches}) != len(steps)
+    ):
+        raise RuntimeError("accepted Tasks differ from the scripted cycle")
+    if receipt["repairs"] != repairs or receipt["deliveries"] != list(repairs.values()):
+        raise RuntimeError("unexpected repair or delivery")
 
 
 def build_cycle(directory):

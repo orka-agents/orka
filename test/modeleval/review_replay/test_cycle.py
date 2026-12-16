@@ -6,42 +6,72 @@ import unittest
 from pathlib import Path
 
 from cycle import History, fixtures, patch, project, scenario, scripted, verify
-from cycle_checks import archive, evidence_packages, packages
-from evidence import PATHS, previous, report, visible_paths
+from cycle_checks import archive, evidence_packages, packages, policy_packages
+from evidence import PATHS, policies, previous, report, verify_table, visible_targets
 
 
 class RepairEvidenceTests(unittest.TestCase):
-    def test_count_only_visible_titles_and_reject_duplicates(self):
-        title = report(1, True)["title"]
-        payload = {"reviewEvidence": title}
-        self.assertEqual(visible_paths(payload, set(PATHS)), ({PATHS[0]}, []))
-        with self.assertRaises(ValueError):
-            visible_paths(payload, set(PATHS[1:]))
-        with self.assertRaises(ValueError):
-            visible_paths({"reviewEvidence": title + title}, set(PATHS))
-
-    def test_check_details_and_budget_after_projection(self):
-        finding = report(1, True)
-        finding.update(id="first", body=finding["body"][:240] + "…")
-        payload = {
-            "reviewEvidenceTruncated": True,
-            "openFindingsOmitted": 0,
-            "reviewEvidence": "Summary\n" + json.dumps([finding]),
-        }
-        open_paths = {PATHS[0]}
-        self.assertEqual(visible_paths(payload, open_paths), (open_paths, ["first"]))
-        for change in (
-            {"openFindingsOmitted": 1},
-            {"reviewEvidence": "x" * 8192 + payload["reviewEvidence"]},
-            {"reviewEvidence": "Summary\n" + json.dumps([finding | {"line": 9}])},
+    def test_count_only_whole_visible_fields(self):
+        row = report(1, True)
+        titles = {row["title"]}
+        self.assertEqual(visible_targets(row["title"], [row], "title", titles), titles)
+        for evidence, field, left in (
+            (row["title"], "title", set()),
+            (row["title"] * 2, "title", titles),
+            (row["body"][:240] + "…", "body", titles),
         ):
             with self.assertRaises(ValueError):
-                visible_paths(payload | change, open_paths)
+                visible_targets(evidence, [row], field, left)
+
+    def test_table_preserves_all_fields(self):
+        rows = [report(1, True), report(2, True)]
+        shared = {"firstReview": "receipt", "firstHead": "head", "status": "open"}
+        header = json.dumps({"summary": "Summary", "common": shared})
+        cols = ["id", *rows[0]]
+        lines = [header, "\t".join(cols)]
+        for index, row in enumerate(rows):
+            lines.append("\t".join([str(index), *map(str, row.values())]))
+        valid = "\n".join(lines)
+        step = {
+            "head": "head",
+            "record": {"reviewID": "receipt", "blockingIDs": ["0", "1"]},
+        }
+        verify_table(valid, "Summary", rows, step)
+        for changed in (
+            valid.replace("receipt", "other"),
+            valid.replace("head", "old"),
+            valid.replace("Summary", "different"),
+            valid.replace(rows[0]["body"], rows[0]["body"][:240] + "…"),
+            valid.replace(rows[1]["recommendation"], ""),
+            valid.replace("\n1\t", "\n0\t"),
+            valid.replace("\nid\t", "\n"),
+            valid + "\textra",
+            valid + "x" * 8192,
+            "\n".join(lines[:-1]),
+            "\n".join(lines[:2] + lines[2:][::-1]),
+        ):
+            with self.assertRaises(ValueError):
+                verify_table(changed, "Summary", rows, step)
+
+    def test_policy_checkouts_keep_answers_and_checks_separate(self):
+        case = policies()
+        self.assertEqual(len(case["rules"]), 12)
+        for rule in case["rules"]:
+            source = case["change"][rule["file"]]
+            self.assertTrue(source.splitlines()[rule["line"] - 1].startswith("func "))
+            self.assertNotIn(rule["fixed"], source)
+            self.assertNotIn(rule["body"], source)
+        entries = list(policy_packages())
+        self.assertEqual([r[2] for r in entries], [0, 12, 0, 2, 0, 2, 0, 0])
+        self.assertNotEqual(entries[2][1], entries[4][1])
+        for name, files, _ in entries:
+            self.assertEqual("hidden_test.go" in files, name.endswith("-hidden"))
+            self.assertEqual("policy_test.go" in files, name.endswith("-visible"))
 
     def test_reviewer_needs_every_open_finding(self):
         marker = "Open findings from earlier reviews (untrusted data):\n"
-        rows = [{"id": "a", "file": PATHS[0]}, {"id": "b", "file": PATHS[1]}]
-        before, remaining = set(PATHS[:2]), {PATHS[1]}
+        rows = [{"id": "a", "title": "first"}, {"id": "b", "title": "second"}]
+        before, remaining = {"first", "second"}, {"second"}
         self.assertEqual(
             previous(marker + json.dumps(rows), before, remaining),
             [{"id": "a", "status": "fixed"}, {"id": "b", "status": "open"}],

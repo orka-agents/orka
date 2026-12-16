@@ -1,11 +1,11 @@
 import argparse
 import json
-import re
 import tempfile
 from pathlib import Path
 
-from cycle import REPO, build_cycle, replay
+from cycle import REPO, build_cycle, replay, verify_launches
 
+SUMMARY = "The new tariff schedule overcharges customers."
 COUNT = 12
 PATHS = tuple(f"band{i:02d}.go" for i in range(1, COUNT + 1))
 
@@ -58,30 +58,137 @@ def report(i, verbose):
     }
 
 
-def visible_paths(payload, remaining):
-    evidence = payload["reviewEvidence"]
-    titles = re.findall(r"Incorrect tariff for band (\d\d)", evidence)
-    visible = {f"band{i}.go" for i in titles}
-    if not visible or len(titles) != len(visible) or visible - remaining:
-        raise ValueError("missing, repeated or already fixed repair target")
-    if payload.get("reviewEvidenceTruncated"):
-        rows = json.loads(evidence.split("\n", 1)[1])
-        by_path = {f["file"]: f for f in rows}
-        if (
-            len(rows) != len(remaining)
-            or set(by_path) != remaining
-            or visible != remaining
-            or payload.get("openFindingsOmitted") != 0
-            or len(evidence) > 8192
-        ):
-            raise ValueError("incomplete or oversized projection")
-        for path, row in by_path.items():
-            expected = report(PATHS.index(path) + 1, True)
-            expected["body"] = expected["body"][:240] + "…"
-            if not row.get("id") or any(row.get(k) != v for k, v in expected.items()):
-                raise ValueError("changed finding details")
-        return visible, [row["id"] for row in rows]
-    return visible, []
+def policies():
+    data = json.loads(
+        (Path(__file__).parent / "testdata/policies.json").read_text(encoding="utf-8")
+    )
+    rules = data["findings"]
+    paths = sorted({rule["file"] for rule in rules})
+
+    def sources_for(key):
+        return {
+            path: "package policy\n\n"
+            + "\n\n".join(rule[key] for rule in rules if rule["file"] == path)
+            + "\n"
+            for path in paths
+        }
+
+    return {
+        "title": data["title"],
+        "body": data["body"],
+        "summary": data["summary"],
+        "base": {"go.mod": "module orka.ai/fixtures/policy\n\ngo 1.23\n"},
+        "change": sources_for("broken") | {"policy_test.go": data["visible"]},
+        "resolution": sources_for("fixed"),
+        "hidden": data["hidden"],
+        "rules": rules,
+    }
+
+
+def rules_for(case, verbose):
+    if "rules" in case:
+        return case["rules"]
+    return [
+        report(i, verbose)
+        | {
+            "broken": case["change"][path],
+            "fixed": case["resolution"][path],
+        }
+        for i, path in enumerate(PATHS, 1)
+    ]
+
+
+def apply_rules(files, rules):
+    updated = {}
+    for rule in rules:
+        path = rule["file"]
+        text = updated.get(path, files[path])
+        if text.count(rule["broken"]) != 1:
+            raise ValueError("expected exactly one affected function")
+        updated[path] = text.replace(rule["broken"], rule["fixed"])
+    return updated
+
+
+def findings(rules):
+    return [
+        {k: v for k, v in rule.items() if k not in {"broken", "fixed"}}
+        for rule in rules
+    ]
+
+
+def decode_table(evidence):
+    first, names, *lines = evidence.split("\n")
+    header = json.loads(first)
+    columns = names.split("\t")
+    common = header["common"]
+    if (
+        not lines
+        or "id" not in columns
+        or len(set(columns)) != len(columns)
+        or set(columns) & common.keys()
+        or len(evidence) > 8192
+    ):
+        raise ValueError("invalid evidence table")
+    rows = []
+    for line in lines:
+        row = common.copy()
+        for field, cell in zip(columns, line.split("\t"), strict=True):
+            if field in {"line", "securitySensitive", "outsideChanges"}:
+                row[field] = json.loads(cell)
+            else:
+                row[field] = json.loads(f'"{cell}"')
+        rows.append(row)
+    if len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("duplicate finding ID")
+    return header["summary"], rows
+
+
+def decision(head, findings, summary, blocked=True):
+    return {
+        "schemaVersion": "orka.prReview.v1",
+        "repo": REPO,
+        "prNumber": 31,
+        "headSHA": head,
+        "verdict": "needs_changes" if blocked else "passed",
+        "confidence": "high",
+        "repairable": blocked,
+        "summary": summary,
+        "security": {"status": "clear", "notes": ""},
+        "tests": {"status": "not_run", "evidence": ""},
+        "suggestedComment": "Review complete.",
+        "findings": findings,
+    }
+
+
+def verify_table(evidence, summary, findings, step):
+    actual, rows = decode_table(evidence)
+    record = step["record"]
+    expected = [
+        finding
+        | {
+            "id": fid,
+            "status": "open",
+            "firstHead": step["head"],
+            "firstReview": record["reviewID"],
+        }
+        for finding, fid in zip(findings, record["blockingIDs"], strict=True)
+    ]
+    if actual != summary or rows != expected:
+        raise ValueError("the projected table changed an accepted finding or summary")
+
+
+def visible_targets(evidence, initial, field, remaining):
+    visible = set()
+    for row in initial:
+        needle = json.dumps(row[field], ensure_ascii=False)[1:-1]
+        count = evidence.count(needle)
+        if count > 1:
+            raise ValueError("repeated repair target")
+        if count == 1:
+            visible.add(row["title"])
+    if not visible or visible - remaining:
+        raise ValueError("missing or already fixed repair target")
+    return visible
 
 
 def previous(prompt, before, remaining):
@@ -89,69 +196,74 @@ def previous(prompt, before, remaining):
     listed, _ = json.JSONDecoder().raw_decode(prompt.split(marker, 1)[1])
     if (
         len(listed) != len(before)
-        or {f["file"] for f in listed} != before
+        or {f["title"] for f in listed} != before
         or len({f["id"] for f in listed}) != len(before)
     ):
         raise ValueError("re-review changed the set of open findings")
     return [
-        {"id": f["id"], "status": "open" if f["file"] in remaining else "fixed"}
+        {"id": f["id"], "status": "open" if f["title"] in remaining else "fixed"}
         for f in listed
     ]
 
 
-def exercise(binary, verbose, reverse, compact):
-    case = fixture()
-    repairs = []
-    initial = [report(i, verbose) for i in range(1, COUNT + 1)]
+def exercise(binary, verbose, reverse, compact, independent):
+    case = policies() if independent else fixture()
+    rules = rules_for(case, verbose)
+    initial = findings(rules)
+    summary = case.get("summary", SUMMARY)
     if reverse:
         initial.reverse()
-    before = set(PATHS)
-    projected_ids = []
+    before = {row["title"] for row in initial}
+    repairs = []
+    projected = []
+    if len(before) != COUNT:
+        raise ValueError("expected distinct findings")
 
     def run(role, head, prompt, files):
         nonlocal before
-        remaining = {path for path in PATHS if files[path] != case["resolution"][path]}
+        remaining = {
+            rule["title"] for rule in rules if rule["fixed"] not in files[rule["file"]]
+        }
         if role == "repair":
             payload = json.loads(prompt.split("\n\nInput:\n", 1)[1])
-            visible, ids = visible_paths(payload, remaining)
-            projected_ids.extend(ids)
+            evidence = payload["reviewEvidence"]
+            visible = visible_targets(
+                evidence, initial, "body" if independent else "title", remaining
+            )
+            if "reviewEvidenceFormat" in payload:
+                if visible != remaining:
+                    raise ValueError("incomplete projection")
+                projected.append(evidence)
             before = remaining
             repairs.append(
                 {
-                    "runes": len(payload["reviewEvidence"]),
+                    "runes": len(evidence),
                     "visible": len(visible),
-                    "highest": PATHS[-1] in visible,
+                    "highest": rules[-1]["title"] in visible,
                     "missing": len(remaining - visible),
-                    "projected": payload.get("reviewEvidenceTruncated", False),
+                    "projected": "reviewEvidenceFormat" in payload,
                 }
             )
-            return {path: case["resolution"][path] for path in visible}
-        answer = {
-            "schemaVersion": "orka.prReview.v1",
-            "repo": REPO,
-            "prNumber": 31,
-            "headSHA": head,
-            "verdict": "needs_changes" if remaining else "passed",
-            "confidence": "high",
-            "repairable": bool(remaining),
-            "summary": "The new tariff schedule overcharges customers."
-            if remaining
-            else "All rates match.",
-            "security": {"status": "clear", "notes": ""},
-            "tests": {"status": "not_run", "evidence": ""},
-            "suggestedComment": "Review complete.",
-            "findings": initial if role == "review" else [],
-        }
+            return apply_rules(files, [row for row in rules if row["title"] in visible])
+        answer = decision(
+            head,
+            initial if role == "review" else [],
+            summary if remaining else "All checks pass.",
+            bool(remaining),
+        )
         if role == "re_review":
             answer["previousFindings"] = previous(prompt, before, remaining)
         return json.dumps(answer)
 
-    events = replay(binary, case, False, "original", run, compact_evidence=compact)
+    events = replay(
+        binary, case, False, "original", run, compact_evidence=compact, audit="steady"
+    )
+    verify_launches(events, "steady")
     check_delivery(events, repairs)
-    if projected_ids and sorted(projected_ids) != sorted(
-        events[0]["record"]["blockingIDs"]
-    ):
-        raise ValueError("projection changed a finding ID")
+    if projected:
+        if len(projected) != 1 or len(repairs) != 1:
+            raise ValueError("unexpected repeated projection")
+        verify_table(projected[0], summary, initial, events[0])
     return events, repairs
 
 
@@ -187,24 +299,33 @@ def check_delivery(events, repairs):
                 raise ValueError("delivery mismatch")
 
 
-def compare(binary, verbose, reverse):
-    original, before = exercise(binary, verbose, reverse, False)
-    projected, after = exercise(binary, verbose, reverse, True)
+def compare(binary, verbose, reverse, independent=False):
+    original, before = exercise(binary, verbose, reverse, False, independent)
+    projected, after = exercise(binary, verbose, reverse, True, independent)
     hashes = [e["promptSHA256"] for e in original]
     unchanged = 1 if verbose else len(original)
     if (
         [e["promptSHA256"] for e in projected[:unchanged]] != hashes[:unchanged]
         or len(projected) != 3
         or after[0]["projected"] != verbose
-        or (not verbose and len(original) != len(projected))
+        or len(original) > (5 if verbose else 3)
+        or before[0]["visible"] < (COUNT if not verbose else (10 if independent else 9))
+        or (reverse and not before[0]["highest"])
     ):
         raise ValueError("projection changed the control or failed to cover the ledger")
     return {
+        "family": "policies" if independent else "fees",
         "verbose": verbose,
         "reversed": reverse,
         "original": {"tasks": len(original), "repairs": before},
         "projected": {"tasks": len(projected), "repairs": after},
     }
+
+
+def comparisons(binary):
+    for independent, verbose in ((False, False), (False, True), (True, True)):
+        for reverse in (False, True):
+            yield compare(binary, verbose, reverse, independent)
 
 
 def main():
@@ -213,9 +334,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         binary = args.binary.resolve() if args.binary else build_cycle(Path(tmp))
-        for verbose in (False, True):
-            for reverse in (False, True):
-                print(json.dumps(compare(binary, verbose, reverse)), flush=True)
+        for result in comparisons(binary):
+            print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":

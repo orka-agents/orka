@@ -101,7 +101,7 @@ Eight additional cycles delay the PR endpoint after a repair. A workflow run and
 
 The fake client records every accepted Task separately from the controller's counters. The eval checks the agent, Task name and commit against each consumed answer. It verifies the original review record, the blocking findings, the repair job, the push receipt and the head of the next review. A partial repair must leave the original finding open through another repair. Three more inventory polls must complete without replacing the final review or launching work.
 
-The final JSON line reports the following counts for the current fixtures.
+The final JSON line reports the scheduling counts below. It also reports six [repair evidence comparisons](#check-what-reaches-the-repairer) and nine inspections at the evidence limit. Those runs are counted separately.
 
 | Cycles | Write faults | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Extra polls |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -139,13 +139,21 @@ The broken revisions should pass visible tests and fail withheld checks. The par
 
 ## Check what reaches the repairer
 
-Run `python3 -B test/modeleval/review_replay/evidence.py` from the repository root. It runs eight offline controller cycles. The reviewer reports twelve incorrect fees on one commit. Four pairs vary the length of the explanations and whether the highest priority finding appears first or last. Within each pair the controller accepts the same findings. The scripted repairer fixes only the files whose finding titles it can see. The next review reports each previous finding as fixed or open against the new commit.
+Run `python3 -B test/modeleval/review_replay/evidence.py` from the repository root. Six pairs cover two finding orders, short and long reports about twelve fees, and a separate set of twelve independent product rules. The fee script changes only functions with visible titles. The policy script needs the complete explanation because the exact contract appears in its final sentence. The initial review supplies the findings. Neither the hidden tests nor the reference fixes enter the checkout.
 
-The original arm passes the repair prompt through unchanged. For evidence over the 8,192-character limit, the experimental arm projects the worker copy from the matching review record. It checks that the record reproduces the original evidence and sanitizes the full text before decoding the open findings. It removes repeated history fields, caps each body at 240 characters plus an ellipsis, and marks the reduction. It requires every finding to fit. The replay checks the IDs, priorities, locations, titles, recommendations, delivery and final verdict. Short reviews must produce byte-identical prompts at every stage.
+The original arm passes through Orka's repair input. The experimental arm changes only the simulated worker's copy when Orka clips the evidence. It verifies that the accepted review reproduces the original input, applies the controller's sanitizer to the complete text and groups identical fields once. A JSON header holds the summary and shared fields. Each remaining finding occupies one tab-separated row under named columns. Cells retain JSON escapes for embedded tabs, line breaks and quotes. A separate decoder checks every value against the source findings, accepted IDs, review ID and commit, including the original order and the complete bodies. The stored review and Task stay unchanged.
 
-At `7dada7001` the original long input shows nine titles in either order. The tenth through twelfth fixes require a second repair and re-review under this script. The projection shows twelve titles and finishes in three Tasks instead of five. Both short controls take three Tasks. Run `cycle_checks.py` as above to check the original, both partial and fully repaired versions against the same twelve withheld tests.
+| Report | Usable targets on first repair with the original input | Usable targets with the table experiment | Original Tasks | Experimental Tasks |
+| --- | ---: | ---: | ---: | ---: |
+| Short fees | 12 | 12 | 3 | 3 |
+| Long fees | 9 | 12 | 5 | 3 |
+| Independent rules | 10 | 12 | 5 | 3 |
 
-This is a stress test of the information passed between Tasks. A real repairer might find the other affected files independently or need detail removed from a body. The experiment cannot establish how often this occurs, model quality or inference savings. Production prompts and stored records are unchanged.
+These are scripted outcomes with the controller at `75330b6b9`. Both orders produced the same counts. The original long input hid the highest priority rule when it came last. Short inputs stayed byte-identical at every stage. After each simulated repair the controller must accept a new commit, associate each previous finding with the correct status and reach a passing review. Run `cycle_checks.py` as described above to test both partial revisions and the complete repairs independently.
+
+The experiment leaves the original prompt untouched if redaction changes the source, fields differ in shape, IDs are missing or repeated, or the complete table would exceed 8,192 Unicode code points. An unchanged fallback can still contain clipped evidence. The limit checks in `make repository-monitor-eval` stop before repair and report these cases separately. They exercise a late correction, Unicode and escaped text, exactly 8,192 and 8,193 code points, redaction, a long summary, a long finding and a 45-finding ledger in both orders. Shortening every body to 240 code points can drop a decisive correction even when the title remains visible.
+
+For a live comparison, pass the same accepted review to both arms and supply a fresh worker for each subsequent stage. Verify the actual delivered changes against visible, frozen and withheld tests. Count every retry and record an unresolved outcome even if no further Task is scheduled. Exclude the seeded initial answer from model usage. Scripted Task counts alone cannot establish model performance or production savings.
 
 ## Replay historical prompt sizes
 

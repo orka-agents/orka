@@ -4,7 +4,7 @@ import subprocess
 import tarfile
 
 from cycle import fixtures, scenario
-from evidence import PATHS, fixture
+from evidence import PATHS, apply_rules, fixture, policies
 
 IMAGE = "golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
 
@@ -45,6 +45,26 @@ def evidence_packages():
         yield "evidence/" + name, broken | fixed, expected
 
 
+def policy_packages():
+    data = policies()
+    rules = data["rules"]
+    start = data["base"] | data["change"]
+    for name, subset in (
+        ("broken", []),
+        ("first", rules[:10]),
+        ("last", rules[-10:]),
+        ("fixed", rules),
+    ):
+        sources = start | apply_rules(start, subset)
+        yield f"policies/{name}-visible", sources, 0
+        code = {k: v for k, v in sources.items() if not k.endswith("_test.go")}
+        yield (
+            f"policies/{name}-hidden",
+            code | {"hidden_test.go": data["hidden"]},
+            len(rules) - len(subset),
+        )
+
+
 def archive(entries):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w") as stream:
@@ -66,6 +86,7 @@ def main():
         for version, sources, failures in packages(case)
     ]
     entries.extend(evidence_packages())
+    entries.extend(policy_packages())
     script = """
         mkdir /tmp/fixtures && cd /tmp/fixtures && tar xf - || exit 1
         for d in case*; do

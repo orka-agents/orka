@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -117,6 +118,64 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
+func cycleFindingTable(summary, ledger string) (string, bool) {
+	var rows []map[string]json.RawMessage
+	if json.Unmarshal([]byte(ledger), &rows) != nil || len(rows) == 0 {
+		return "", false
+	}
+	ids := make(map[string]bool)
+	for _, row := range rows {
+		var id string
+		if json.Unmarshal(row["id"], &id) != nil || id == "" || ids[id] {
+			return "", false
+		}
+		ids[id] = true
+	}
+	common := make(map[string]json.RawMessage)
+	var columns []string
+	for field, first := range rows[0] {
+		same := true
+		for _, row := range rows[1:] {
+			value, ok := row[field]
+			if !ok || len(row) != len(rows[0]) {
+				return "", false
+			}
+			same = same && string(value) == string(first)
+		}
+		if same {
+			common[field] = first
+		} else {
+			columns = append(columns, field)
+		}
+	}
+	if len(columns) == 0 {
+		return "", false
+	}
+	slices.Sort(columns)
+	header, err := json.Marshal(map[string]any{"summary": summary, "common": common})
+	if err != nil {
+		return "", false
+	}
+	var table strings.Builder
+	table.Write(header)
+	table.WriteByte('\n')
+	table.WriteString(strings.Join(columns, "\t"))
+	for _, row := range rows {
+		table.WriteByte('\n')
+		for i, field := range columns {
+			if i != 0 {
+				table.WriteByte('\t')
+			}
+			value := row[field]
+			if value[0] == '"' {
+				value = value[1 : len(value)-1]
+			}
+			table.Write(value)
+		}
+	}
+	return table.String(), true
+}
+
 func cycleCompactRepairEvidence(t *testing.T, prompt string, record *store.ReviewRecord) string {
 	t.Helper()
 	const limit = repositoryMonitorValidationEvidenceLimit
@@ -139,24 +198,20 @@ func cycleCompactRepairEvidence(t *testing.T, prompt string, record *store.Revie
 	if err != nil || sanitizeRepositoryMonitorReviewText(raw, limit) != evidence {
 		t.Fatal("repair evidence does not match the accepted review")
 	}
+	if redactRepositoryMonitorReviewText(strings.TrimSpace(raw)) != strings.TrimSpace(raw) {
+		return prompt
+	}
 	clean := sanitizeRepositoryMonitorReviewText(raw, len(raw))
-	start := strings.LastIndexByte(clean, '\n') + 1
-	var rows []repositoryMonitorReviewFinding
-	if json.Unmarshal([]byte(clean[start:]), &rows) != nil || len(rows) != len(open) {
-		t.Fatal("cannot project the sanitized ledger")
+	start := strings.LastIndexByte(clean, '\n')
+	if clean == evidence || start < 0 {
+		return prompt
 	}
-	for i := range rows {
-		rows[i].FirstHead, rows[i].FirstReview, rows[i].Status = "", "", ""
-		rows[i].Body = boundedString(rows[i].Body, 240)
-	}
-	compact, err := repositoryMonitorReviewFindingsJSON(rows)
-	projected := clean[:start] + compact
-	if err != nil || utf8.RuneCountInString(projected) > limit {
-		t.Fatal("projected evidence exceeds the budget")
+	projected, ok := cycleFindingTable(clean[:start], clean[start+1:])
+	if !ok || utf8.RuneCountInString(projected) > limit {
+		return prompt
 	}
 	payload["reviewEvidence"] = projected
-	payload["reviewEvidenceTruncated"] = true
-	payload["openFindingsOmitted"] = 0
+	payload["reviewEvidenceFormat"] = "JSON summary and shared fields, then tab-separated findings with JSON escapes"
 	out, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		t.Fatal("cannot encode repair input")
@@ -509,6 +564,7 @@ func TestReviewCycle(t *testing.T) {
 			}
 			status["repairable"] = record.Repairable
 			status["recordHead"] = record.HeadSHA
+			status["reviewID"] = record.ID
 			fs, err := repositoryMonitorReviewFindingsFromRecord(record)
 			check(err)
 			status["open"] = len(repositoryMonitorOpenFindings(fs))
