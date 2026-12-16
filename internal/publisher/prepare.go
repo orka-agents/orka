@@ -114,7 +114,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		return PreparedPublication{}, err
 	}
 	if treeOID == baselineTreeOID {
-		return PreparedPublication{}, operationError(ErrUnsupportedDelta, "prepare publication", "delta does not change the Git tree (for example, it only changes empty directories)", nil)
+		return PreparedPublication{}, rejectDelta(ErrUnsupportedDelta, DeltaRejectionNoTreeChange, "prepare publication", "delta does not change the Git tree (for example, it only changes empty directories)", nil)
 	}
 	authorName, authorEmail, err := ValidateCommitIdentity(request.CommitAuthorName, request.CommitAuthorEmail)
 	if err != nil {
@@ -343,7 +343,7 @@ func (p *Publisher) readTree(ctx context.Context, box *sandbox, repositoryPath, 
 			return nil, operationError(ErrPreparedArtifactCorrupt, "inspect trusted baseline tree", "malformed ls-tree metadata", nil)
 		}
 		if err := validateWorkspacePath(entryPath); err != nil {
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", entryPath, err)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", entryPath, err)
 		}
 		var kind workspacedelta.EntryKind
 		switch metadata[0] {
@@ -354,9 +354,9 @@ func (p *Publisher) readTree(ctx context.Context, box *sandbox, repositoryPath, 
 		case "120000":
 			kind = workspacedelta.EntrySymlink
 		case "160000":
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", fmt.Sprintf("submodule gitlink %q is forbidden", entryPath), nil)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", fmt.Sprintf("submodule gitlink %q is forbidden", entryPath), nil)
 		default:
-			return nil, operationError(ErrUnsafeDelta, "validate trusted baseline tree", fmt.Sprintf("unsupported mode %s for %q", metadata[0], entryPath), nil)
+			return nil, rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineTree, "validate trusted baseline tree", fmt.Sprintf("unsupported mode %s for %q", metadata[0], entryPath), nil)
 		}
 		entries[entryPath] = treeEntry{kind: kind, mode: metadata[0], oid: metadata[2]}
 	}
@@ -368,7 +368,7 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 	for _, deletion := range delta.deletions {
 		before, ok := baseline[deletion.Path]
 		if !ok || before.kind != deletion.Kind {
-			return operationError(ErrUnsafeDelta, "validate delta deletion", fmt.Sprintf("%q does not match trusted baseline", deletion.Path), nil)
+			return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineDeletion, "validate delta deletion", fmt.Sprintf("%q does not match trusted baseline", deletion.Path), nil)
 		}
 		deletions[deletion.Path] = deletion
 	}
@@ -377,24 +377,24 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 		switch change.Operation {
 		case workspacedelta.ChangeAdded:
 			if _, deleted := deletions[change.Path]; deleted {
-				return operationError(ErrUnsafeDelta, "validate delta addition", fmt.Sprintf("%q is both added and deleted", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineAddition, "validate delta addition", fmt.Sprintf("%q is both added and deleted", change.Path), nil)
 			}
 			if exists {
-				return operationError(ErrUnsafeDelta, "validate delta addition", fmt.Sprintf("%q already exists in trusted baseline", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineAddition, "validate delta addition", fmt.Sprintf("%q already exists in trusted baseline", change.Path), nil)
 			}
 		case workspacedelta.ChangeModified:
 			if _, deleted := deletions[change.Path]; deleted {
-				return operationError(ErrUnsafeDelta, "validate delta modification", fmt.Sprintf("%q is both modified and deleted", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineModification, "validate delta modification", fmt.Sprintf("%q is both modified and deleted", change.Path), nil)
 			}
 			if !exists || before.kind != change.Kind {
-				return operationError(ErrUnsafeDelta, "validate delta modification", fmt.Sprintf("%q does not match trusted baseline kind", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineModification, "validate delta modification", fmt.Sprintf("%q does not match trusted baseline kind", change.Path), nil)
 			}
 		case workspacedelta.ChangeReplaced:
 			if !exists || before.kind == change.Kind {
-				return operationError(ErrUnsafeDelta, "validate delta replacement", fmt.Sprintf("%q is not a type replacement", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineReplacement, "validate delta replacement", fmt.Sprintf("%q is not a type replacement", change.Path), nil)
 			}
 			if _, ok := deletions[change.Path]; !ok {
-				return operationError(ErrUnsafeDelta, "validate delta replacement", fmt.Sprintf("%q lacks matching deletion metadata", change.Path), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionBaselineReplacement, "validate delta replacement", fmt.Sprintf("%q lacks matching deletion metadata", change.Path), nil)
 			}
 		}
 	}
@@ -408,7 +408,7 @@ func validateDeltaAgainstBaseline(delta parsedDelta, baseline map[string]treeEnt
 				continue
 			}
 			if _, ok := deletions[entryPath]; !ok {
-				return operationError(ErrUnsafeDelta, "validate directory deletion", fmt.Sprintf("%q omits descendant %q", deletionPath, entryPath), nil)
+				return rejectDelta(ErrUnsafeDelta, DeltaRejectionDirectoryDeletion, "validate directory deletion", fmt.Sprintf("%q omits descendant %q", deletionPath, entryPath), nil)
 			}
 		}
 	}

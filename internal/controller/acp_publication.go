@@ -271,7 +271,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				reason:  "PublicationPrepareOutcomeUnknown", message: reason,
 			}
 		}
-		classified := classifyPublisherDeliveryError("PublicationPrepareFailed", err)
+		classified := classifyPublisherDeliveryError(publicationPrepareFailureReason(err), err)
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
@@ -673,6 +673,18 @@ func classifyPublisherDeliveryError(reason string, err error) error {
 		outcome = corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	}
 	return &acpDeliveryError{state: state, outcome: outcome, reason: corev1alpha1.TaskDeliveryReason(reason), message: err.Error()}
+}
+
+func publicationPrepareFailureReason(err error) string {
+	clientErr, ok := errors.AsType[*publisherservice.ClientError](err)
+	if !ok || clientErr.Response.Code != "unsafe_delta" {
+		return "PublicationPrepareFailed"
+	}
+	stage, known := publisher.ParseDeltaRejectionStage(clientErr.Response.Stage)
+	if !known {
+		return "PublicationPrepareFailed"
+	}
+	return "UnsafeDelta" + string(stage)
 }
 
 func (d *ACPDispatcher) refreshBranchClaimBaseline(
