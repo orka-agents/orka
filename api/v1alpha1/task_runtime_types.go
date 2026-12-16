@@ -103,6 +103,9 @@ const (
 	TaskExecutionReasonAtCapacity         TaskExecutionReason = "AtCapacity"
 	TaskExecutionReasonWaitingForCapacity TaskExecutionReason = "WaitingForCapacity"
 	TaskExecutionReasonRuntimeLost        TaskExecutionReason = "RuntimeLost"
+
+	TaskExecutionReasonProviderRateLimited TaskExecutionReason = "ProviderRateLimited"
+	TaskExecutionReasonWaitingForProvider  TaskExecutionReason = "WaitingForProvider"
 )
 
 // TaskExecutionStatus is the structured execution lifecycle for the current

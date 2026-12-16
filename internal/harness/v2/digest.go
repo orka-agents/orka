@@ -433,6 +433,7 @@ func CanonicalPromptSettlementDigest(settlement PromptSettlement) (string, error
 	if err := settlement.Validate(); err != nil {
 		return "", err
 	}
+	settlement.ProviderRateLimit = nil
 	canonical, err := CanonicalValue(settlement)
 	if err != nil {
 		return "", err

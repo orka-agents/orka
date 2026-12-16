@@ -156,6 +156,22 @@ var (
 		[]string{"contract", "backend"},
 	)
 
+	ACPProviderRateLimitBackoffsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "orka_acp_provider_rate_limit_backoffs_total",
+			Help: "Provider rate-limit backoffs that began holding new ACP prompts, by provider kind",
+		},
+		[]string{"provider_kind"},
+	)
+
+	ACPProviderRateLimitHeldTasksTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "orka_acp_provider_rate_limit_held_tasks_total",
+			Help: "Queued ACP Tasks first held back from starting a prompt during a provider rate-limit backoff, by provider kind",
+		},
+		[]string{"provider_kind"},
+	)
+
 	ACPRuntimePoolDesiredReplicas = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "orka_acp_runtime_pool_desired_replicas",
@@ -463,6 +479,8 @@ func init() {
 		ContextTokenTTSExchangeDuration,
 		TokenExchangeTotal,
 		TokenExchangeDuration,
+		ACPProviderRateLimitBackoffsTotal,
+		ACPProviderRateLimitHeldTasksTotal,
 		ACPRuntimePoolDesiredReplicas,
 		ACPRuntimePoolReadyReplicas,
 		ACPRuntimePoolSessionsActive,

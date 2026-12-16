@@ -476,6 +476,9 @@ func (c *Client) mutateJSON(
 	}
 	setCommonHeaders(req, "application/json")
 	req.Header.Set("Content-Type", "application/json")
+	if operation == "cancel_prompt" {
+		req.Header.Set(ProviderRateLimitHeader, "1")
+	}
 	if operation == "capture_native_session" {
 		req.Header.Set(NativeSessionLimitsHeader, "1")
 	}

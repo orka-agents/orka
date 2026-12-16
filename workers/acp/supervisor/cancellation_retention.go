@@ -62,5 +62,5 @@ func (s *Server) cancelRetiredPromptLocked(w http.ResponseWriter, r *http.Reques
 	tombstone.cancellations[request.Metadata.OperationID] = &operationReplay{done: done, isCancellation: true, cancellation: &response}
 	s.tombstones[tombstone.RuntimeSessionUID] = tombstone
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, filterCancellationProviderRateLimit(r, response))
 }

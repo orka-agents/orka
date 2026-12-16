@@ -31,11 +31,14 @@ type Journal struct {
 }
 
 type PromptTerminalEvidence struct {
-	Identity           MappedUpdateIdentity
-	TerminalEvent      harnessv2.EventType
-	CancellationReason harnessv2.CancelReason
-	FailureCode        string
-	FailureMessage     string
+	Identity            MappedUpdateIdentity
+	TerminalEvent       harnessv2.EventType
+	CancellationReason  harnessv2.CancelReason
+	FailureCode         string
+	FailureMessage      string
+	ProviderRateLimited bool
+
+	FailureRetryAfterSeconds int64
 }
 
 func (j Journal) FindPromptTerminal(ctx context.Context) (*PromptTerminalEvidence, error) {
@@ -82,6 +85,8 @@ func (j Journal) FindPromptTerminal(ctx context.Context) (*PromptTerminalEvidenc
 			return &PromptTerminalEvidence{
 				Identity: identity, TerminalEvent: terminalEvent, CancellationReason: cancellationReason,
 				FailureCode: failure.code, FailureMessage: failure.message,
+				ProviderRateLimited:      failure.providerRateLimited,
+				FailureRetryAfterSeconds: failure.retryAfterSeconds,
 			}, nil
 		}
 		pageEnd = pageStart
@@ -90,8 +95,10 @@ func (j Journal) FindPromptTerminal(ctx context.Context) (*PromptTerminalEvidenc
 }
 
 type promptTerminalFailure struct {
-	code    string
-	message string
+	code                string
+	message             string
+	retryAfterSeconds   int64
+	providerRateLimited bool
 }
 
 func promptTerminalClassification(event store.ExecutionEvent) (harnessv2.EventType, harnessv2.CancelReason, promptTerminalFailure, error) {
@@ -103,6 +110,8 @@ func promptTerminalClassification(event store.ExecutionEvent) (harnessv2.EventTy
 		CancellationReason    harnessv2.CancelReason `json:"cancellationReason"`
 		Code                  string                 `json:"code"`
 		Message               string                 `json:"message"`
+		RetryAfterSeconds     int64                  `json:"retryAfterSeconds"`
+		ProviderRateLimited   bool                   `json:"providerRateLimited"`
 	}
 	if err := json.Unmarshal(event.Content, &content); err != nil {
 		return "", "", promptTerminalFailure{}, fmt.Errorf("%w: decode mapped harness v2 prompt terminal: %v", store.ErrConflict, err)
@@ -144,7 +153,11 @@ func promptTerminalClassification(event store.ExecutionEvent) (harnessv2.EventTy
 	}
 	failure := promptTerminalFailure{}
 	if terminalEvent == harnessv2.EventFailed {
-		failure = promptTerminalFailure{code: content.Code, message: content.Message}
+		failure = promptTerminalFailure{
+			code: content.Code, message: content.Message,
+			providerRateLimited: content.ProviderRateLimited || content.Code == harnessv2.ProviderRateLimitedCode,
+			retryAfterSeconds:   min(max(content.RetryAfterSeconds, 0), harnessv2.MaxFailedRetryAfterSeconds),
+		}
 	}
 	return terminalEvent, content.CancellationReason, failure, nil
 }

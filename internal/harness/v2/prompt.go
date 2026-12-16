@@ -285,10 +285,15 @@ func (r StartPromptRequest) ValidateAt(now time.Time, minLease, maxLease time.Du
 }
 
 type PromptSettlement struct {
-	TerminalEvent EventType     `json:"terminalEvent"`
-	Outcome       PromptOutcome `json:"outcome"`
-	StopReason    ACPStopReason `json:"stopReason,omitempty"`
-	SettledAt     time.Time     `json:"settledAt"`
+	TerminalEvent     EventType          `json:"terminalEvent"`
+	Outcome           PromptOutcome      `json:"outcome"`
+	StopReason        ACPStopReason      `json:"stopReason,omitempty"`
+	SettledAt         time.Time          `json:"settledAt"`
+	ProviderRateLimit *ProviderRateLimit `json:"providerRateLimit,omitempty"`
+}
+
+type ProviderRateLimit struct {
+	RetryAfterSeconds int64 `json:"retryAfterSeconds,omitempty"`
 }
 
 func (s PromptSettlement) Validate() error {
@@ -300,6 +305,10 @@ func (s PromptSettlement) Validate() error {
 	}
 	if err := validateTimestamp("prompt settlement timestamp", s.SettledAt); err != nil {
 		return err
+	}
+	if limit := s.ProviderRateLimit; limit != nil && (s.TerminalEvent != EventFailed ||
+		limit.RetryAfterSeconds < 0 || limit.RetryAfterSeconds > MaxFailedRetryAfterSeconds) {
+		return fmt.Errorf("invalid provider rate limit for prompt settlement")
 	}
 	if s.TerminalEvent == EventOutcomeUnknown {
 		if s.Outcome != PromptOutcomeUnknown {

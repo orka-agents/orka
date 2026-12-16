@@ -150,6 +150,8 @@ type ACPDispatcher struct {
 	approvalRecoveryMu sync.Mutex
 	approvalRecovery   map[acpMCPApprovalTaskKey]acpMCPApprovalRecoveryProgress
 
+	providerBackoff acpProviderBackoff
+
 	permissionHolds            map[string]struct{}
 	permissionHoldWG           sync.WaitGroup
 	permissionHoldPollInterval time.Duration
@@ -299,7 +301,7 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 		hasPool := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.RuntimePoolName) != ""
 		hasExternal := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.AgentRuntimeName) != ""
 		if !taskDispatchableByACP(task) || task.Status.Execution == nil ||
-			(task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued && task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved) ||
+			!acpProviderWaitState(task.Status.Execution.State) ||
 			hasPool == hasExternal {
 			continue
 		}
@@ -323,8 +325,13 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
+	unresolvedPools := d.reconcileProviderWaits(ctx, queued)
 dispatchLoop:
 	for _, queuedTask := range queued {
+		poolKey := types.NamespacedName{Namespace: queuedTask.Namespace, Name: strings.TrimSpace(queuedTask.Status.Execution.RuntimePoolName)}
+		if unresolvedPools[poolKey] {
+			continue
+		}
 		select {
 		case d.sem <- struct{}{}:
 			if !d.markActive(queuedTask.UID) {
@@ -1913,6 +1920,32 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	var cancellationReason harnessv2.CancelReason
 	admissionRetry := 0
 	var lastRejection error
+	requeueRejectedAdmission := func(cause error) error {
+		var runtimeBinding *ACPRuntimeSessionBinding
+		if sessionExecution != nil {
+			runtimeBinding = &sessionExecution.Binding
+		} else if runtimeSessionCleanupPending {
+			if cleanupErr := cleanupRuntimeSession("prompt_admission_requeued"); cleanupErr != nil {
+				runtimeBinding = &ACPRuntimeSessionBinding{
+					SessionUID: string(runtimeFence.RuntimeSessionUID), Generation: runtimeFence.RuntimeSessionGeneration,
+					RuntimeInstanceID: runtimeFence.RuntimeInstanceID, SupervisorBootID: runtimeFence.SupervisorBootID,
+				}
+			}
+		}
+		if err := d.requeueProvenNotAcceptedPromptAdmission(ctx, task, attemptID, fence, cause, runtimeBinding, false); err != nil {
+			return err
+		}
+		if sessionExecution != nil {
+			sessionExecution.requeued = true
+		}
+		if errors.Is(cause, errACPProviderBackoff) {
+			key := acpProviderBackoffKey(target.pool)
+			if deadline := d.providerBackoff.deadline(key, time.Now()); !deadline.IsZero() {
+				d.holdForProviderBackoff(ctx, task, key, deadline)
+			}
+		}
+		return nil
+	}
 	for {
 		if admissionRetry > 0 {
 			var confirmErr error
@@ -1942,6 +1975,11 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if err != nil {
 			stopLease()
 			return err
+		}
+		if d.providerBackoff.blocked(acpProviderBackoffKey(target.pool), time.Now()) {
+			stopLease()
+			promptLease.release()
+			return requeueRejectedAdmission(errACPProviderBackoff)
 		}
 		admitted := make(chan struct{})
 		var admitOnce sync.Once
@@ -2056,30 +2094,8 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			break
 		}
 		if !accepted && !summary.Accepted && isACPRateLimitedClientError(streamErr) {
-			requeueRejectedAdmission := func() error {
-				var runtimeBinding *ACPRuntimeSessionBinding
-				if sessionExecution != nil {
-					runtimeBinding = &sessionExecution.Binding
-				} else if runtimeSessionCleanupPending {
-					if cleanupErr := cleanupRuntimeSession("prompt_admission_requeued"); cleanupErr != nil {
-						runtimeBinding = &ACPRuntimeSessionBinding{
-							SessionUID: string(runtimeFence.RuntimeSessionUID), Generation: runtimeFence.RuntimeSessionGeneration,
-							RuntimeInstanceID: runtimeFence.RuntimeInstanceID, SupervisorBootID: runtimeFence.SupervisorBootID,
-						}
-					}
-				}
-				if err := d.requeueProvenNotAcceptedPromptAdmission(
-					ctx, task, attemptID, fence, streamErr, runtimeBinding, false,
-				); err != nil {
-					return err
-				}
-				if sessionExecution != nil {
-					sessionExecution.requeued = true
-				}
-				return nil
-			}
 			if d.promptAdmissionRejectionRequeues(runtimeCtx, target) {
-				return requeueRejectedAdmission()
+				return requeueRejectedAdmission(streamErr)
 			}
 			if reservationLease != nil {
 				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -2099,8 +2115,11 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			lastRejection = streamErr
 			admissionRetry++
 			reservationLease, err = d.waitForPromptCapacityReservation(runtimeCtx, task, target, fence, runtimeFence.RuntimeInstanceID)
+			if errors.Is(err, errACPProviderBackoff) {
+				return requeueRejectedAdmission(errACPProviderBackoff)
+			}
 			if errors.Is(err, errACPPromptAdmissionInstanceRetiring) {
-				return requeueRejectedAdmission()
+				return requeueRejectedAdmission(streamErr)
 			}
 			if err != nil {
 				_ = cleanupRuntimeSession("prompt_admission_reconciliation_stopped")
@@ -2125,7 +2144,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		cancel()
 		settlementErr := d.handlePromptStreamError(
 			ctx, promptTrace, runtimeClient, createRequest.RuntimeSessionID, task, attemptID, fence, runtimeFence, journalState,
-			accepted || summary.Accepted, summary.WriteEvidence, runtimeContextErr, streamErr, cancellation,
+			accepted || summary.Accepted, summary.WriteEvidence, runtimeContextErr, streamErr, cancellation, target.pool,
 		)
 		if runtimeContextErr == nil {
 			return settlementErr
@@ -2179,6 +2198,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		)
 	}
 	if terminal.Type != harnessv2.EventCompleted {
+		d.startProviderBackoff(ctx, task, target.pool, *terminal)
 		persistableAssistant, assistantContentOmitted := assistantTranscriptForPersistence(
 			assistant.String(), assistantOverflow,
 		)
@@ -3427,6 +3447,11 @@ func (d *ACPDispatcher) claimRuntimePoolReservation(
 			return client.IgnoreNotFound(err)
 		}
 		now := time.Now().UTC()
+		providerKey := acpProviderBackoffKey(latest)
+		if deadline := d.providerBackoff.deadline(providerKey, now); !deadline.IsZero() {
+			d.holdForProviderBackoff(ctx, task, providerKey, deadline)
+			return errACPProviderBackoff
+		}
 		reservations, changed := activeRuntimePoolReservations(latest, fence.Epoch, now)
 		latest.Status.Capacity.Reservations = reservations
 		updateRuntimePoolReservationCounters(&latest.Status.Capacity)
@@ -4023,6 +4048,9 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 			ctx, task, task.Status.Execution.RuntimePoolName, fence, residentSlots,
 		)
 		if claimErr != nil {
+			if errors.Is(claimErr, errACPProviderBackoff) {
+				return nil, acpDispatchTarget{}, nil
+			}
 			if errors.Is(claimErr, errACPRuntimePoolNotAdmitting) {
 				settled, settleErr := d.settleRuntimePoolToolboxUnavailable(ctx, task, attemptID, fence)
 				if settleErr != nil || settled {
@@ -6230,10 +6258,11 @@ func (d *ACPDispatcher) requeueProvenNotAcceptedPromptAdmission(
 	clientErr, ok := errors.AsType[*harnessv2.ClientError](cause)
 	retryableUnsent := ok && clientErr.Retryable && clientErr.WriteEvidence.SafeToResendSameIdentity()
 	rateLimited := ok && isACPRateLimitedClientError(cause)
+	locallyWithheld := errors.Is(cause, errACPProviderBackoff)
 	if preserveBindings && !retryableUnsent {
 		return fmt.Errorf("prompt admission binding preservation requires retryable zero-write proof: %w", cause)
 	}
-	if !preserveBindings && !rateLimited {
+	if !preserveBindings && !rateLimited && !locallyWithheld {
 		return fmt.Errorf("prompt admission requeue requires an authoritative retryable rate-limit rejection: %w", cause)
 	}
 	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
@@ -6249,11 +6278,19 @@ func (d *ACPDispatcher) requeueProvenNotAcceptedPromptAdmission(
 		proof = "retryable_zero_write"
 		message = "runtime prompt submission was not sent and will be retried"
 	}
-	digest, err := acpDomainDigest("proven-unaccepted-prompt-admission-recovery", map[string]any{
+	if locallyWithheld {
+		proof = "locally_withheld_for_provider_backoff"
+		message = "runtime prompt submission was deferred and will be retried"
+	}
+	digestFields := map[string]any{
 		attemptIDField: attempt.ID, stateField: attempt.ExecutionState, versionField: attempt.Version, epochField: fence.Epoch,
-		"statusCode": clientErr.StatusCode, "code": clientErr.Code, acpCancelLogKeyKind: clientErr.Kind,
-		"retryable": clientErr.Retryable, "writeState": clientErr.WriteEvidence.State, "proof": proof,
-	})
+		"proof": proof,
+	}
+	if clientErr != nil {
+		digestFields["statusCode"], digestFields["code"], digestFields[acpCancelLogKeyKind] = clientErr.StatusCode, clientErr.Code, clientErr.Kind
+		digestFields["retryable"], digestFields["writeState"] = clientErr.Retryable, clientErr.WriteEvidence.State
+	}
+	digest, err := acpDomainDigest("proven-unaccepted-prompt-admission-recovery", digestFields)
 	if err != nil {
 		return err
 	}
@@ -6579,6 +6616,7 @@ func (d *ACPDispatcher) handlePromptStreamError(
 	runtimeContextErr error,
 	err error,
 	cancellation *acpPromptCancellationResult,
+	pool *corev1alpha1.RuntimePool,
 ) error {
 	httpStatus, code, kind := 0, harnessv2.ErrorCode(""), harnessv2.ClientErrorKind("")
 	if streamClientErr, ok := errors.AsType[*harnessv2.ClientError](err); ok {
@@ -6658,6 +6696,10 @@ func (d *ACPDispatcher) handlePromptStreamError(
 		}
 		response, cancelErr := cancellation.response, cancellation.err
 		if cancelErr == nil && response.SettlementProven {
+			failure := failedSettlementEvent(response.Settlement)
+			if failure.Failed != nil {
+				d.startProviderBackoff(ctx, task, pool, failure)
+			}
 			if lifecycleErr := appendPromptSettlementLifecycleDetached(
 				ctx, journalState, response.Settlement, reason,
 			); lifecycleErr != nil {
@@ -6685,12 +6727,16 @@ func (d *ACPDispatcher) handlePromptStreamError(
 					d.failTask(ctx, task, corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionOutcomeCancelled, terminalReason, terminalMessage),
 				)
 			case harnessv2.EventFailed:
+				failedReason, failedMessage, _ := acpPromptFailureClassification(failure)
+				if failure.Failed == nil {
+					failedMessage = "prompt failed during cancellation"
+				}
 				if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "cancel-failed"); transitionErr != nil {
 					return transitionErr
 				}
 				return recordACPPromptOutcomeIfSettled(
 					ctx, promptTrace, acpPromptOutcomeFailed,
-					d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, "PromptFailed", "prompt failed during cancellation"),
+					d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, failedReason, failedMessage),
 				)
 			case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested,
 				harnessv2.EventCompleted, harnessv2.EventOutcomeUnknown:
@@ -7032,19 +7078,19 @@ func (d *ACPDispatcher) finishNonSuccessWithCancellationReason(
 		harnessv2.EventCompleted, harnessv2.EventFailed:
 		fallthrough
 	default:
-		message := acpPromptFailedMessage
-		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "failed", acpPromptFailedReason, message); err != nil {
+		failedReason, message, _ := acpPromptFailureClassification(terminal)
+		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "failed", failedReason, message); err != nil {
 			return err
 		}
 		execution := corev1alpha1.TaskExecutionStatus{
 			State: corev1alpha1.TaskExecutionStateFailed, Outcome: corev1alpha1.TaskExecutionOutcomeFailed,
 			Attempt: task.Status.Execution.Attempt, PromptID: task.Status.Execution.PromptID,
-			Reason: acpPromptFailedReason, Message: message,
+			Reason: failedReason, Message: message,
 		}
 		if err := d.finalizeTaskSessionMarker(ctx, task, fence, session, "Failed", message, corev1alpha1.TaskPhaseFailed, execution); err != nil {
 			return err
 		}
-		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, acpPromptFailedReason, message)
+		return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, failedReason, message)
 	}
 }
 
