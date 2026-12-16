@@ -1,12 +1,26 @@
 package repairbudget
 
-import corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+import (
+	"strings"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+)
 
 const PreStartFailureReason = "repair_task_pre_start_failure"
+const ExecutionOutcomeUnknownReason = "repair_task_execution_outcome_unknown"
 
 const (
 	ReasonSessionBaselineMoved         = "SessionBaselineMoved"
 	ReasonSessionConfigurationMismatch = "SessionConfigurationMismatch"
+)
+
+const InfrastructureFailureReasonPrefix = "repair_task_infrastructure_failure:"
+
+const (
+	InfrastructureClassRuntimeLost         = "runtime_lost"
+	InfrastructureClassWorkspaceFailed     = "workspace_failed"
+	InfrastructureClassCredentialBlocked   = "credential_blocked"
+	InfrastructureClassIdentityUnavailable = "identity_unavailable"
 )
 
 const codexNativeToolRefusal = "codex ACP runtime cannot exactly enforce provider-native tool restrictions"
@@ -69,4 +83,59 @@ func unrequestedDelivery(delivery *corev1alpha1.TaskDeliveryStatus) bool {
 		State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
 		LastTransitionTime: delivery.LastTransitionTime,
 	})
+}
+
+func InfrastructureFailureReason(class string) string {
+	return InfrastructureFailureReasonPrefix + class
+}
+
+func InfrastructureFailureClass(lastError string) string {
+	class, ok := strings.CutPrefix(lastError, InfrastructureFailureReasonPrefix)
+	if !ok || !knownInfrastructureClass(class) {
+		return ""
+	}
+	return class
+}
+
+func knownInfrastructureClass(class string) bool {
+	switch class {
+	case InfrastructureClassRuntimeLost, InfrastructureClassWorkspaceFailed,
+		InfrastructureClassCredentialBlocked, InfrastructureClassIdentityUnavailable:
+		return true
+	}
+	return false
+}
+
+func HasUnknownExecutionOutcome(status corev1alpha1.TaskStatus) bool {
+	execution := status.Execution
+	return execution != nil && (execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown ||
+		execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown)
+}
+
+func ClassifyInfrastructureFailure(status corev1alpha1.TaskStatus) string {
+	if status.Phase != corev1alpha1.TaskPhaseFailed || HasUnknownExecutionOutcome(status) {
+		return ""
+	}
+	if delivery := status.Delivery; delivery != nil && delivery.State == corev1alpha1.TaskDeliveryStateCredentialBlocked &&
+		delivery.Outcome == corev1alpha1.TaskDeliveryOutcomeCredentialBlocked {
+		return InfrastructureClassCredentialBlocked
+	}
+	execution := status.Execution
+	if execution == nil || !unrequestedDelivery(status.Delivery) {
+		return ""
+	}
+	if execution.State != corev1alpha1.TaskExecutionStateFailed || execution.Outcome != corev1alpha1.TaskExecutionOutcomeFailed {
+		return ""
+	}
+	switch string(execution.Reason) {
+	case string(corev1alpha1.TaskExecutionReasonRuntimeLost):
+		return InfrastructureClassRuntimeLost
+	case "WorkspaceFailed":
+		return InfrastructureClassWorkspaceFailed
+	case "CredentialBlocked":
+		return InfrastructureClassCredentialBlocked
+	case "IdentityUnavailable":
+		return InfrastructureClassIdentityUnavailable
+	}
+	return ""
 }

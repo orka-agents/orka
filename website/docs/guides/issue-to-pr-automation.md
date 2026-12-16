@@ -256,8 +256,18 @@ checked when the label is added and when it is removed.
 Pull request events on each new head trigger an exact-head review when
 `spec.review.exactEventEnabled` is set. Automatic repair needs `spec.repair.enabled`, a
 repairer Agent, and the publication credentials, and is bounded by
-`maxRepairsPerPR` and `maxRepairsPerHead`. Workflow polling observes CI and completed Tasks
-without requiring another label.
+`maxRepairsPerPR` and `maxRepairsPerHead`. A confirmed infrastructure failure before publication,
+such as losing the runtime before it accepts the prompt, does not use that budget. Retry backoff
+grows with ordinary and infrastructure failures. After six infrastructure failures since the last
+success or reset, Orka parks repairs for that head, even if other failures intervene. A new head or
+an explicit repair command resets the count.
+
+An unknown execution outcome uses repair budget and parks automatic repair for the pull request,
+even on a new head. No workspace publication does not mean the prompt had no external effects.
+Check those effects before sending an explicit repair command; a command sent before Orka records
+the unknown outcome does not clear it, and normal repair limits still apply.
+Unclassified failures also use the budget. Workflow polling observes CI and completed Tasks without
+requiring another label.
 
 GitHub's per-pull-request auto-merge setting owns the merge decision. Orka never enables
 auto-merge or calls the merge endpoint. When auto-merge is off, the pull request stays open

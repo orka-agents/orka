@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -24,9 +25,12 @@ const (
 	repositoryMonitorForkPRMaintainerEditsDisabled = "fork_pr_maintainer_edits_disabled"
 	repositoryMonitorEventFieldFailureClass        = "failureClass"
 
-	repositoryMonitorRepairDefaultMaxRetryableFailures = 3
-	repositoryMonitorRepairDefaultBaseBackoff          = time.Minute
-	repositoryMonitorRepairDefaultMaxBackoff           = time.Hour
+	repositoryMonitorRepairInfrastructureFailureEvent = "repair_task_infrastructure_failure"
+
+	repositoryMonitorRepairDefaultMaxRetryableFailures      = 3
+	repositoryMonitorRepairDefaultMaxInfrastructureFailures = 6
+	repositoryMonitorRepairDefaultBaseBackoff               = time.Minute
+	repositoryMonitorRepairDefaultMaxBackoff                = time.Hour
 )
 
 type repositoryMonitorPreflightResult struct {
@@ -287,9 +291,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 	if r == nil || r.Store == nil || monitor == nil || strings.TrimSpace(pr.HeadSHA) == "" {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
-	if repositoryMonitorCommandClearsRepairPark(command) {
-		return repositoryMonitorPreflightResult{Allowed: true}, nil
-	}
+	explicit := repositoryMonitorCommandClearsRepairPark(command)
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -298,6 +300,25 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 		return repositoryMonitorPreflightResult{}, err
 	}
 	if len(jobs) == 0 {
+		return repositoryMonitorPreflightResult{Allowed: true}, nil
+	}
+	if unknownAt := repositoryMonitorLatestUnknownRepairOutcome(jobs, currentJobID); !unknownAt.IsZero() {
+		resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, pr.Number, "")
+		if err != nil {
+			return repositoryMonitorPreflightResult{}, err
+		}
+		if explicit && command.CreatedAt.After(resetAt) {
+			resetAt = command.CreatedAt
+		}
+		if !resetAt.After(unknownAt) {
+			return repositoryMonitorPreflightResult{
+				FailureClass: repairbudget.ExecutionOutcomeUnknownReason,
+				Reason:       repairbudget.ExecutionOutcomeUnknownReason,
+				Detail:       "repair execution outcome is unknown; reconcile its effects before sending an explicit repair command",
+			}, nil
+		}
+	}
+	if explicit {
 		return repositoryMonitorPreflightResult{Allowed: true}, nil
 	}
 	resetAt, err := r.repositoryMonitorRepairFailureResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
@@ -310,7 +331,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 			Allowed:      false,
 			FailureClass: repairFailureClassRepairParked,
 			Reason:       repairFailureClassRepairParked,
-			Detail:       fmt.Sprintf("repairs parked after %d consecutive failures on head %s; push a new commit or send an explicit repair command to retry", state.ConsecutiveFailures, pr.HeadSHA),
+			Detail:       state.parkedDetail(pr.HeadSHA),
 			Retryable:    false,
 		}, nil
 	}
@@ -319,12 +340,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckFailureBack
 			Allowed:      false,
 			FailureClass: repairFailureClassRepairBackoff,
 			Reason:       repairFailureClassRepairBackoff,
-			Detail:       fmt.Sprintf("repair backing off after %d failure(s); next retry at %s", state.ConsecutiveFailures, state.NextAttemptAt.UTC().Format(time.RFC3339)),
+			Detail:       fmt.Sprintf("repair backing off after %d failure(s); next retry at %s", state.totalFailures(), state.NextAttemptAt.UTC().Format(time.RFC3339)),
 			Retryable:    true,
 			NextRetryAt:  state.NextAttemptAt,
 		}, nil
 	}
 	return repositoryMonitorPreflightResult{Allowed: true}, nil
+}
+
+func repositoryMonitorLatestUnknownRepairOutcome(jobs []store.RepairJob, currentJobID string) time.Time {
+	var latest time.Time
+	for index := range jobs {
+		job := &jobs[index]
+		if job.ID == currentJobID || job.Phase != repositoryMonitorRepairPhaseFailed || job.LastError != repairbudget.ExecutionOutcomeUnknownReason {
+			continue
+		}
+		if settledAt := repositoryMonitorRepairJobSettledAt(job); settledAt.After(latest) {
+			latest = settledAt
+		}
+	}
+	return latest
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairFailureResetAt(
