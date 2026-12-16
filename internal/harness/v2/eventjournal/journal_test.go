@@ -40,24 +40,6 @@ func TestJournalDeduplicatesWithinPassAndAcrossRecovery(t *testing.T) {
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
-	code, message := "provider_upstream_error", "provider upstream returned HTTP 402 for the final inference request"
-	wantCode, wantMessage := code, message
-	if continued {
-		previous, err := journal.Open(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		update := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
-			Kind: harnessv2.UpdatePlan,
-			Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{Content: "previous Task", Status: harnessv2.PlanEntryInProgress}}},
-		})
-		if _, _, err := previous.AppendUpdateIfNew(ctx, update); err != nil {
-			t.Fatal(err)
-		}
-		journal.MapContext.TaskName, journal.MapContext.StreamID = testJournalSecondTaskName, testJournalSecondTaskName
-		code = harnessv2.ProviderRateLimitedCode
-		wantCode, wantMessage = executionevents.ExecutionEventRedactedValue, executionevents.ExecutionEventRedactedValue
-	}
 	state, err := journal.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -2977,6 +2959,24 @@ func testFindPromptTerminalFailureClassification(t *testing.T, retryAfter int64,
 	ctx := context.Background()
 	eventStore := storetest.NewFakeExecutionEventStore()
 	journal := Journal{EventStore: eventStore, MapContext: testMapContext()}
+	code, message := "provider_upstream_error", "provider upstream returned HTTP 402 for the final inference request"
+	wantCode, wantMessage := code, message
+	if continued {
+		previous, err := journal.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+			Kind: harnessv2.UpdatePlan,
+			Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{Content: "previous Task", Status: harnessv2.PlanEntryInProgress}}},
+		})
+		if _, _, err := previous.AppendUpdateIfNew(ctx, update); err != nil {
+			t.Fatal(err)
+		}
+		journal.MapContext.TaskName, journal.MapContext.StreamID = testJournalSecondTaskName, testJournalSecondTaskName
+		code = harnessv2.ProviderRateLimitedCode
+		wantCode, wantMessage = executionevents.ExecutionEventRedactedValue, executionevents.ExecutionEventRedactedValue
+	}
 	state, err := journal.Open(ctx)
 	if err != nil {
 		t.Fatal(err)

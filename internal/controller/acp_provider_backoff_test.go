@@ -26,9 +26,6 @@ func rateLimitedTerminal(retryAfterSeconds int64) harnessv2.Event {
 			Message: "provider rate limited the final inference request", RetryAfterSeconds: retryAfterSeconds,
 		},
 	}
-	reserved := limited.DeepCopy()
-	reserved.Name, reserved.UID = "reserved", "reserved-uid"
-	reserved.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 }
 
 func TestACPPromptFailureClassification(t *testing.T) {
@@ -192,6 +189,9 @@ func TestACPDispatcherHoldsQueuedTasksDuringProviderBackoff(t *testing.T) {
 			},
 		},
 	}
+	reserved := limited.DeepCopy()
+	reserved.Name, reserved.UID = "reserved", "reserved-uid"
+	reserved.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 	pools := []*corev1alpha1.RuntimePool{
 		providerBackoffPool("limited-pool", "codex", "gpt-5"), providerBackoffPool("other-pool", "codex", "gpt-5-mini"),
 	}
