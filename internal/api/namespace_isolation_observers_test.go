@@ -769,6 +769,10 @@ func TestTaskEvidenceReadsConfirmTheAuthorizedTaskUID(t *testing.T) {
 	require.NoError(t, storage.SaveResult(t.Context(), "default", name, []byte("replacement-only evidence")))
 	require.NoError(t, storage.SavePlan(t.Context(), "default", name, &store.PlanState{Summary: "replacement-only evidence"}))
 	appendStreamTestEvent(t, storage, name, "replacement-only evidence")
+	require.NoError(t, storage.SaveArtifact(t.Context(), store.SaveArtifactRequest{
+		Owner:    store.ArtifactOwner{Namespace: "default", TaskName: name, TaskUID: "uid-replacement"},
+		Filename: "evidence.txt", ContentType: "text/plain", Data: []byte("replacement-only evidence"),
+	}))
 
 	for _, test := range []struct {
 		name   string
@@ -783,7 +787,7 @@ func TestTaskEvidenceReadsConfirmTheAuthorizedTaskUID(t *testing.T) {
 			h := NewHandlers(HandlersConfig{
 				Client:      fake.NewClientBuilder().WithScheme(scheme).WithObjects(authorized.DeepCopy()).Build(),
 				APIReader:   fake.NewClientBuilder().WithScheme(scheme).WithObjects(test.reader.DeepCopy()).Build(),
-				ResultStore: storage, PlanStore: storage, ExecutionEventStore: storage,
+				ResultStore: storage, PlanStore: storage, ExecutionEventStore: storage, ArtifactStore: storage,
 			})
 			app := fiber.New()
 			app.Get("/api/v1/tasks/:id", h.GetTask)
@@ -793,7 +797,10 @@ func TestTaskEvidenceReadsConfirmTheAuthorizedTaskUID(t *testing.T) {
 			app.Get("/api/v1/tasks/:id/result", h.GetTaskResult)
 			app.Get("/api/v1/tasks/:id/plan", h.GetTaskPlan)
 			app.Get("/api/v1/tasks/:id/approvals", h.ListTaskApprovals)
-			for _, suffix := range []string{"", "/logs", "/events", "/trace", "/result", "/plan", "/approvals"} {
+			app.Get("/api/v1/tasks/:id/artifacts", h.ListTaskArtifacts)
+			app.Get("/api/v1/tasks/:id/artifacts/:filename", h.DownloadTaskArtifact)
+			for _, suffix := range []string{"", "/logs", "/events", "/trace", "/result", "/plan", "/approvals",
+				"/artifacts", "/artifacts/evidence.txt"} {
 				response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/tasks/"+name+suffix+"?namespace=default", nil))
 				require.NoError(t, err)
 				body, err := io.ReadAll(response.Body)

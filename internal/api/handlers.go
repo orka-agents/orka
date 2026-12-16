@@ -2304,6 +2304,9 @@ func (h *Handlers) ListTaskArtifacts(c fiber.Ctx) error {
 	if artifacts == nil {
 		artifacts = []store.ArtifactMetadata{}
 	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
 
 	return c.JSON(fiber.Map{"artifacts": artifacts})
 }
@@ -2331,6 +2334,9 @@ func (h *Handlers) DownloadTaskArtifact(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "artifact not found")
 		}
 		return storageFailure(err, fmt.Sprintf("failed to get artifact: %v", err))
+	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
 	}
 
 	safeFilename := strings.Map(func(r rune) rune {
