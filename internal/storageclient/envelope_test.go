@@ -94,6 +94,7 @@ func (s *lossyStore) intercept(ctx context.Context, method string, call func(con
 		return storagev1.ErrTaskJobRevoked
 	case stepCleanupChanged:
 		return storagev1.ErrTaskDataCleanupChanged
+	case stepPass, stepLose, stepLoseThenDown, stepLoseThenRun, stepSlow:
 	}
 	if err := call(ctx); err != nil {
 		return err
@@ -107,6 +108,8 @@ func (s *lossyStore) intercept(ctx context.Context, method string, call func(con
 	case stepLoseThenDown:
 		s.setDown(true)
 		return fmt.Errorf("%w: response lost", storagev1.ErrOutcomeUnknown)
+	case stepPass, stepUnknown, stepUnavailable, stepRefuse, stepClockSkew, stepJobRevoked,
+		stepCleanupChanged, stepStall, stepUnavailableThenRun, stepSlow:
 	}
 	return nil
 }

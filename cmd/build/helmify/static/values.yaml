@@ -146,6 +146,15 @@ controller:
     # above the number of coordinators that can wait at once.
     dispatch:
       maxConcurrentTasks: 4
+    # Scheduling for built-in runtime Pods, for example to run them on a
+    # dedicated, tainted node pool. nodeSelector is merged with
+    # kubernetes.io/os=linux, which cannot be overridden; tolerations are
+    # Kubernetes toleration objects; runtimeClassName must name an existing
+    # RuntimeClass. Workspace-backed pools are placed by their provider.
+    # Changing any of these replaces running pools after an authenticated drain.
+    nodeSelector: {}
+    tolerations: []
+    runtimeClassName: ""
     # Planned controller upgrades use a same-binary preStop child to call a
     # loopback-only coordinator. Keep terminationGracePeriodSeconds greater
     # than timeout and triggerTimeout so SIGTERM shutdown still has headroom.
@@ -684,14 +693,16 @@ providerProxy:
     identity: ""
     tokenAudience: ""
     identities: []
-  # Retry an upstream HTTP 429, or a request the proxy could not send, before
+  # Retry an upstream HTTP 429, a rate-limit refusal that a 2xx event stream
+  # reports before any output, or a request the proxy could not send, before
   # any response byte reaches the runtime. At most three sends, honouring
   # Retry-After within 60 seconds. Off by default: enable it only when
   # upstreamBaseURL relays the provider's own status unchanged, without
   # retrying or rewriting streams. A gateway can turn a stream that already
   # failed into a 429, and clients that keep their own retries would multiply
   # sends. Requests larger than 4 MiB, or that do not fit in bufferBytes
-  # across all in-flight requests, stream through without a retry.
+  # across all in-flight requests, stream through without a retry. Each held
+  # stream start also counts against bufferBytes.
   upstreamRetry:
     enabled: false
     bufferBytes: 33554432

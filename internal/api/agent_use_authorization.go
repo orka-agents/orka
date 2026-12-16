@@ -31,31 +31,45 @@ func authorizeAgentUse(
 		return nil
 	}
 	namespace = strings.TrimSpace(namespace)
-	spec, ok := agentUseReviewSubject(userInfo)
-	logValues := []any{"user", spec.User, "agentNamespace", namespace, "agentName", agentName, "objectKind", objectKind, "object", objectName}
-	if namespace == "" || !ok || kubernetesClientsetIsNil(clientset) {
-		log.Info("agent use authorization unavailable", logValues...)
-		return agentUseForbidden(agentName)
-	}
-
-	spec.ResourceAttributes = &authorizationv1.ResourceAttributes{
+	return reviewUse(ctx, clientset, userInfo, authorizationv1.ResourceAttributes{
 		Namespace: namespace,
 		Verb:      agentUseVerb,
 		Group:     corev1alpha1.GroupVersion.Group,
 		Version:   corev1alpha1.GroupVersion.Version,
 		Resource:  "agents",
 		Name:      agentName,
+	}, agentUseForbidden(agentName), "agent use", "user",
+		"agentNamespace", namespace, "agentName", agentName, "objectKind", objectKind, "object", objectName)
+}
+
+func reviewUse(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	userInfo *UserInfo,
+	attributes authorizationv1.ResourceAttributes,
+	forbidden error,
+	action string,
+	userLogKey string,
+	logValues ...any,
+) error {
+	spec, ok := agentUseReviewSubject(userInfo)
+	logValues = append([]any{userLogKey, spec.User}, logValues...)
+	if strings.TrimSpace(attributes.Namespace) == "" || !ok || kubernetesClientsetIsNil(clientset) {
+		log.Info(action+" authorization unavailable", logValues...)
+		return forbidden
 	}
+
+	spec.ResourceAttributes = &attributes
 	review, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
 		Spec: spec,
 	}, metav1.CreateOptions{})
 	if err != nil {
-		log.Error(err, "agent use authorization check failed", logValues...)
-		return agentUseForbidden(agentName)
+		log.Error(err, action+" authorization check failed", logValues...)
+		return forbidden
 	}
 	if review == nil || !review.Status.Allowed || review.Status.Denied || review.Status.EvaluationError != "" {
-		log.Info("agent use authorization denied", logValues...)
-		return agentUseForbidden(agentName)
+		log.Info(action+" authorization denied", logValues...)
+		return forbidden
 	}
 	return nil
 }

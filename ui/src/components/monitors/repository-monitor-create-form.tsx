@@ -1,5 +1,5 @@
+import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,7 +43,7 @@ function maybeObject<T extends Record<string, unknown>>(value: T) {
 }
 
 export function RepositoryMonitorCreateForm() {
-  const navigate = useNavigate()
+  const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const createMonitor = useCreateRepositoryMonitor()
   const { data: agents, isLoading: agentsLoading } = useAgentList()
@@ -105,7 +105,7 @@ export function RepositoryMonitorCreateForm() {
     return ''
   }
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.SubmitEvent) => {
     event.preventDefault()
 
     const validationError = validate()
@@ -153,7 +153,7 @@ export function RepositoryMonitorCreateForm() {
       const monitorName = monitor.metadata.name || body.name
       setFormError('')
       toast.success('Repository monitor created')
-      navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
+      void navigate({ to: '/monitors/$monitorId', params: { monitorId: monitorName } })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error'
       setFormError(message)

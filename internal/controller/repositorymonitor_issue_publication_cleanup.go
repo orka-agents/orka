@@ -21,7 +21,7 @@ const (
 	repositoryMonitorIssuePublicationCleanupPageSize = 50
 	repositoryMonitorClaimHandoffRetryDelay          = 30 * time.Second
 	repositoryMonitorClaimHandoffMaxWaits            = 120
-	repositoryMonitorClaimHandoffEvent               = "repair_claim_handoff_pending"
+	repositoryMonitorClaimHandoffEvent               = store.MonitorRepairClaimHandoffEvent
 )
 
 var (
@@ -554,30 +554,31 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 	if len(waits) >= repositoryMonitorClaimHandoffMaxWaits {
 		return 0, false, nil
 	}
-	delay, err := r.deferRepositoryMonitorRepairRun(ctx, run, repositoryMonitorRunPhaseQueued)
-	if err != nil {
+	delay, wakeup := r.repositoryMonitorRepairRunWakeup()
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), map[string]any{store.MonitorRepairClaimHandoffWakeupField: wakeup}); err != nil {
+		return 0, false, err
+	}
+	if err := r.deferRepositoryMonitorRepairRun(ctx, run, repositoryMonitorRunPhaseQueued, wakeup); err != nil {
 		return 0, false, err
 	}
 	r.repairRunDeferred.Store(run.ID, repositoryMonitorReasonRepairClaimHandoffPending)
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), nil); err != nil {
-		return 0, false, err
-	}
 	return delay, true, nil
 }
 
-func (r *RepositoryMonitorReconciler) deferRepositoryMonitorRepairRun(ctx context.Context, run *store.MonitorRun, phase string) (time.Duration, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairRunWakeup() (time.Duration, time.Time) {
 	delay := r.claimHandoffRetryDelay
 	if delay <= 0 {
 		delay = repositoryMonitorClaimHandoffRetryDelay
 	}
+	return delay, time.Now().Add(delay).UTC().Truncate(time.Millisecond)
+}
+
+func (r *RepositoryMonitorReconciler) deferRepositoryMonitorRepairRun(ctx context.Context, run *store.MonitorRun, phase string, wakeup time.Time) error {
 	run.Phase = phase
-	run.StartedAt = time.Now().Add(delay)
+	run.StartedAt = wakeup
 	run.CompletedAt = nil
 	run.Error = ""
-	if err := r.Store.UpdateMonitorRun(ctx, run); err != nil {
-		return 0, err
-	}
-	return delay, nil
+	return r.Store.UpdateMonitorRun(ctx, run)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorClaimHandoffExpired(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, cause error) error {

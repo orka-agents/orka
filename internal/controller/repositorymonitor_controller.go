@@ -165,10 +165,13 @@ func (r *RepositoryMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err == nil && !state.suspended && repositoryMonitorPullRequestsEnabled(monitor.Spec) && repositoryMonitorManagedWorkflow(monitor) && (result.RequeueAfter == 0 || result.RequeueAfter > repositoryMonitorWorkflowPollInterval) {
 		result.RequeueAfter = repositoryMonitorWorkflowPollInterval
 	}
-	if err == nil && !state.suspended {
-		next, wakeErr := r.repositoryMonitorSettleWakeupRequeue(ctx, monitor)
+	if err == nil {
+		next, due, wakeErr := r.repositoryMonitorWakeupRequeue(ctx, monitor, state.suspended)
 		if wakeErr != nil {
 			return result, wakeErr
+		}
+		if due && result.RequeueAfter != 0 {
+			next = 0
 		}
 		if next > 0 && (result.RequeueAfter == 0 || next < result.RequeueAfter) {
 			result.RequeueAfter = next
@@ -405,6 +408,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorReviewerAgent(ctx
 		if err := ValidateOpenCodeAgentSpec(agent); err != nil {
 			return repositoryMonitorReasonUnsupportedReviewerAgent, fmt.Sprintf("spec.agents.reviewer %q has an invalid OpenCode configuration: %v", reviewer.Name, err), nil
 		}
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return repositoryMonitorReasonUnsupportedReviewerAgent, fmt.Sprintf("spec.agents.reviewer %q runtime %q is not supported for read-only repository monitor reviews; use claude, codex, or opencode", reviewer.Name, agent.Spec.Runtime.Type), nil
 	}
@@ -444,9 +449,9 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorImplementerAgent(
 		return "", "", nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q cannot use copilot because its runtime credential can mutate GitHub; use codex or claude", ref.Name), nil
-	default:
-		return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type), nil
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return repositoryMonitorReasonUnsupportedImplementerAgent, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type), nil
 }
 
 func (r *RepositoryMonitorReconciler) validateRepositoryMonitorIssueReadOnlyAgents(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (string, string, error) {
@@ -494,6 +499,8 @@ func (r *RepositoryMonitorReconciler) validateRepositoryMonitorIssueReadOnlyAgen
 			return "Unsupported" + reasonPrefix + "Agent", fmt.Sprintf("%s %q has an invalid OpenCode configuration: %v", field, ref.Name, err), nil
 		}
 	case corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCodex:
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return "Unsupported" + reasonPrefix + "Agent", fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use claude, codex, or opencode", field, ref.Name, agent.Spec.Runtime.Type), nil
 	}
@@ -577,6 +584,13 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	if processedRun != nil {
 		if err := r.updateStatusAfterMonitorRun(ctx, monitor, processedRun); err != nil {
 			return ctrl.Result{}, err
+		}
+		dormant, err := store.MonitorRunIsDormantWakeup(ctx, r.Store, *processedRun, time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if dormant {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		return ctrl.Result{RequeueAfter: minimumRepositoryMonitorRequeueAfter(minPositiveDuration(requeueAfter, 15*time.Second))}, nil
 	}
@@ -874,8 +888,8 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	run.CreatedTaskCount = createdTasks
 	run.SkippedCount = skipped
 	if errors.Is(processErr, errRepositoryMonitorRepairSessionTaskPending) {
-		delay, err := r.deferRepositoryMonitorRepairRun(ctx, &run, repositoryMonitorRunPhaseWaitingForSession)
-		if err != nil {
+		delay, wakeup := r.repositoryMonitorRepairRunWakeup()
+		if err := r.deferRepositoryMonitorRepairRun(ctx, &run, repositoryMonitorRunPhaseWaitingForSession, wakeup); err != nil {
 			return nil, 0, err
 		}
 		return &run, delay, nil

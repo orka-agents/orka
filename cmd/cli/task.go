@@ -299,9 +299,7 @@ func newTaskGetCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			detail, err := c.GetTask(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			detail, err := c.GetTask(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -329,7 +327,7 @@ func newTaskGetCmd() *cobra.Command {
 			}
 			view := toGenericMap(detail)
 			if len(nestedMap(view, "status", "resultRef")) > 0 {
-				result, err := c.GetTaskResult(context.Background(), args[0], client.GetOptions{Namespace: c.Namespace})
+				result, err := c.GetTaskResult(context.Background(), args[0])
 				switch {
 				case err != nil:
 					view["result"] = "unavailable: " + err.Error()
@@ -382,9 +380,7 @@ func newTaskLogsCmd() *cobra.Command {
 				return nil
 			}
 
-			logsResp, err := c.GetTaskLogs(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			})
+			logsResp, err := c.GetTaskLogs(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -410,7 +406,7 @@ func newTaskResultCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			result, err := c.GetTaskResult(context.Background(), args[0], client.GetOptions{Namespace: c.Namespace})
+			result, err := c.GetTaskResult(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -439,7 +435,7 @@ func newTaskPlanCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			result, err := c.GetTaskPlan(context.Background(), args[0], client.GetOptions{Namespace: c.Namespace})
+			result, err := c.GetTaskPlan(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -457,7 +453,7 @@ func newTaskChildrenCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			result, err := c.GetTaskChildren(context.Background(), args[0], client.GetOptions{Namespace: c.Namespace})
+			result, err := c.GetTaskChildren(context.Background(), args[0])
 			if err != nil {
 				return err
 			}
@@ -510,7 +506,7 @@ func newTaskWaitCmd() *cobra.Command {
 				args[0],
 				2*time.Second,
 				func(ctx context.Context) (string, error) {
-					detail, err := c.GetTask(ctx, args[0], client.GetOptions{Namespace: c.Namespace})
+					detail, err := c.GetTask(ctx, args[0])
 					if err != nil {
 						return "", err
 					}
@@ -612,9 +608,7 @@ func newTaskDeleteCmd() *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			if err := c.DeleteTask(context.Background(), args[0], client.GetOptions{
-				Namespace: c.Namespace,
-			}); err != nil {
+			if err := c.DeleteTask(context.Background(), args[0]); err != nil {
 				return err
 			}
 			fmt.Printf("Task deleted: %s\n", args[0])

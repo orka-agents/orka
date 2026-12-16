@@ -321,7 +321,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			switch skipReason {
 			case repositoryMonitorSkipReasonReviewBackoff:
-				item.LastVerdict = repositoryMonitorReviewVerdictFailed
+				item.LastVerdict = failureState.backoffVerdict()
 			case repositoryMonitorSkipReasonReviewFailedRepeatedly:
 				item.LastVerdict = repositoryMonitorReviewVerdictNeedsHuman
 				announced, err := r.repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx, monitor, pr.Number, pr.HeadSHA, failureState.LastFailureAt)
@@ -329,9 +329,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 					return selected, createdTasks, skipped, err
 				}
 				if !announced {
-					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failures), map[string]any{
+					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failed), map[string]any{
 						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
-						"failedAttempts":    failureState.Failures,
+						"failedAttempts":    failureState.Failed,
 						"maxFailedAttempts": failureState.MaxAttempts,
 					}); err != nil {
 						return selected, createdTasks, skipped, err
@@ -867,9 +867,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx conte
 		return repositoryMonitorReviewTaskStatePending, nil
 	case corev1alpha1.TaskPhaseSucceeded:
 		return repositoryMonitorReviewTaskStateSucceeded, nil
-	default:
-		return repositoryMonitorReviewTaskStateRetryable, nil
+	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
+	return repositoryMonitorReviewTaskStateRetryable, nil
 }
 
 func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {
@@ -943,7 +943,7 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
 	validationInstructions := `No validation image is configured for this repository. Do not claim that Orka ran tests; return tests.status "not_run".`
 	if strings.TrimSpace(monitor.Spec.Validation.Image) != "" {
-		validationInstructions = fmt.Sprintf(`Validation is required for a passed verdict. Inspect the repository to choose the smallest relevant offline build, test, lint, or configuration checks, then call run_validation once with one shell command. run_validation executes in a separate container with the checkout at /workspace and starts in the configured checkout directory. Write the command relative to that starting directory, for example "npm test"; do not copy your reviewer session's absolute path into the command. Orka fixes the image and exact checkout; the checkout is read-only and the command has no network access, so choose a command whose tools and dependencies are already present. Call wait_for_tasks with only the returned child task name and set timeout to %q. If completed is false, call wait_for_tasks again for the same child until it reaches Succeeded, Failed, or Cancelled. A polling timeout means validation is still pending. Keep waiting for the original child instead of changing the command or calling run_validation again. Report the terminal result in tests. If validation cannot run or fails, the verdict must not be "passed".`, tools.RepositoryValidationWaitTimeout.String())
+		validationInstructions = fmt.Sprintf(`Validation is required for a passed verdict. Inspect the repository to choose the smallest relevant offline build, test, lint, or configuration checks, then call run_validation once with one shell command. run_validation executes in a separate container with the checkout at /workspace and starts in the configured checkout directory. Write the command relative to that starting directory, for example "npm test"; do not copy your reviewer session's absolute path into the command. Orka fixes the image and exact checkout; the checkout is read-only and the command has no network access, so choose a command whose tools and dependencies are already present. Call wait_for_tasks with only the returned child task name and set timeout to %q; the call returns as soon as the child finishes, so one call normally covers the whole validation and you must not poll in short intervals. If completed is false, call wait_for_tasks again for the same child until it reaches Succeeded, Failed, or Cancelled. A polling timeout means validation is still pending. Keep waiting for the original child instead of changing the command or calling run_validation again. Report the terminal result in tests. If validation cannot run or fails, the verdict must not be "passed".`, tools.RepositoryValidationWaitTimeout.String())
 	}
 	followUp := ""
 	incrementalChangedLinesAvailable := false

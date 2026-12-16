@@ -13,7 +13,6 @@ import {
 import { namespaceOptions, useUIStore, type ThemePreference } from '@/stores/ui'
 import { isKubernetesNamespace } from '@/lib/connectors'
 import { useAuthStore } from '@/stores/auth'
-import { useNavigate } from '@tanstack/react-router'
 
 const THEMES = [
   { value: 'system', label: 'System', Icon: Monitor },
@@ -113,12 +112,6 @@ export function Header() {
   const setTheme = useUIStore((s) => s.setTheme)
   const current = THEMES.find((option) => option.value === theme) ?? THEMES[0]
   const { clearToken } = useAuthStore()
-  const navigate = useNavigate()
-
-  const handleLogout = () => {
-    clearToken()
-    navigate({ to: '/login' })
-  }
 
   return (
     <header className="z-20 flex h-14 shrink-0 items-center justify-between border-b border-border bg-card/80 px-6 backdrop-blur-md">
@@ -154,7 +147,7 @@ export function Header() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={handleLogout}
+          onClick={clearToken}
           aria-label="Log out"
         >
           <LogOut className="h-4 w-4" />

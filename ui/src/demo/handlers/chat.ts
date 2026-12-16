@@ -12,7 +12,7 @@ let agents: Agent[] = seedAgents()
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve()
+    if (signal.aborted) { resolve(); return; }
     const timer = setTimeout(resolve, ms)
     signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
   })
@@ -100,11 +100,11 @@ export const chatHandlers: RequestHandler[] = [
   http.get(api('/agents'), ({ request }) => list(inDemoNamespace(request) ? agents : [])),
   http.get(api('/agents/:name'), ({ request, params }) => {
     const agent = inDemoNamespace(request) ? findAgent(String(params.name)) : undefined
-    return agent ? HttpResponse.json(agent) : notFound(`agent "${params.name}"`)
+    return agent ? HttpResponse.json(agent) : notFound(`agent "${String(params.name)}"`)
   }),
   http.get(api('/agents/:name/system-prompt'), ({ request, params }) => {
     const agent = inDemoNamespace(request) ? findAgent(String(params.name)) : undefined
-    if (!agent) return notFound(`agent "${params.name}"`)
+    if (!agent) return notFound(`agent "${String(params.name)}"`)
     const ref = agent.spec.systemPrompt?.configMapRef
     if (!ref) return notFound('ConfigMap system prompt')
     const content = promptConfigMaps[ref.name]?.[ref.key]
@@ -147,6 +147,6 @@ export const chatHandlers: RequestHandler[] = [
   http.get(api('/agent-runtimes'), ({ request }) => list(inDemoNamespace(request) ? agentRuntimes : [])),
   http.get(api('/agent-runtimes/:name'), ({ request, params }) => {
     const runtime = inDemoNamespace(request) ? agentRuntimes.find((item) => item.metadata.name === params.name) : undefined
-    return runtime ? HttpResponse.json(runtime) : notFound(`agentruntime "${params.name}"`)
+    return runtime ? HttpResponse.json(runtime) : notFound(`agentruntime "${String(params.name)}"`)
   }),
 ]

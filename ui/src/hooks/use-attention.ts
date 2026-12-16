@@ -45,8 +45,8 @@ export function useAttentionAll(pageLimit = 200, refetchInterval: number | false
         const page = await api.get<AttentionResponse>('/attention', pageParams({ namespace, limit: String(pageLimit) }, next))
         first ??= page
         sources = {
-          approvals: (sources ? mergeApprovalsSource(sources.approvals, page.sources?.approvals) : page.sources?.approvals)!,
-          monitors: sources && sources.monitors !== 'included' ? sources.monitors : page.sources?.monitors,
+          approvals: sources ? mergeApprovalsSource(sources.approvals, page.sources.approvals) : page.sources.approvals,
+          monitors: sources && sources.monitors !== 'included' ? sources.monitors : page.sources.monitors,
         }
         for (const item of page.items) {
           items.delete(item.id)
@@ -59,7 +59,7 @@ export function useAttentionAll(pageLimit = 200, refetchInterval: number | false
         if (next) seen.add(next)
         pages += 1
       } while (next && pages < maxAttentionWalkPages)
-      return { ...first!, sources: sources!, items: [...items.values()], incomplete, incompleteReasons: [...reasons].sort(), metadata: {}, truncated: Boolean(next) }
+      return { ...first, sources: sources, items: [...items.values()], incomplete, incompleteReasons: [...reasons].sort(), metadata: {}, truncated: Boolean(next) }
     },
     retry: retryUnlessForbidden,
     refetchInterval: pollUnlessForbidden(refetchInterval),
@@ -115,9 +115,9 @@ export function useInboxDecision() {
       }
     },
     onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['approvals'] })
-      queryClient.invalidateQueries({ queryKey: ['attention'] })
-      queryClient.invalidateQueries({ queryKey: ['taskApprovals', variables.taskName, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      void queryClient.invalidateQueries({ queryKey: ['attention'] })
+      void queryClient.invalidateQueries({ queryKey: ['taskApprovals', variables.taskName, namespace] })
     },
   })
 }
