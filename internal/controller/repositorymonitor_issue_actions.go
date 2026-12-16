@@ -32,6 +32,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -1716,14 +1717,18 @@ func repositoryMonitorTaskRejectedBeforePublication(task *corev1alpha1.Task) boo
 	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
 		return false
 	}
-	if execution := task.Status.Execution; execution != nil && execution.Reason == acpCredentialBlockedExecutionReason {
-		return true
-	}
+	execution := task.Status.Execution
 	delivery := task.Status.Delivery
-	if delivery == nil || delivery.VerifiedRemoteSHA != "" || delivery.PRReceipt != nil {
+	if execution != nil && execution.Attempt > 1 {
 		return false
 	}
-	if execution := task.Status.Execution; execution != nil && execution.Attempt > 1 {
+	if delivery != nil && (delivery.VerifiedRemoteSHA != "" || delivery.PRReceipt != nil) {
+		return false
+	}
+	if execution != nil && execution.Reason == acpCredentialBlockedExecutionReason {
+		return true
+	}
+	if delivery == nil {
 		return false
 	}
 	if delivery.State == corev1alpha1.TaskDeliveryStateCredentialBlocked || delivery.Outcome == corev1alpha1.TaskDeliveryOutcomeCredentialBlocked {
@@ -1734,7 +1739,11 @@ func repositoryMonitorTaskRejectedBeforePublication(task *corev1alpha1.Task) boo
 	case string(corev1alpha1.ExecutionWorkspaceReasonValidationFailed), acpPublicationPreflightFailedReason, acpPublicationPrepareFailedReason:
 		return true
 	}
-	return strings.HasPrefix(reason, acpPublicationUnsafeDeltaReasonPrefix)
+	if stage, found := strings.CutPrefix(reason, acpPublicationUnsafeDeltaReasonPrefix); found {
+		_, known := publisher.ParseDeltaRejectionStage(stage)
+		return known
+	}
+	return false
 }
 
 func repositoryMonitorImplementationJobActive(phase string) bool {

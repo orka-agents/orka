@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -117,8 +118,16 @@ func TestRepositoryMonitorImplementationJobErrorClassifiesTaskOutcome(t *testing
 			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationPrepareFailedReason,
 		}), repositoryMonitorImplementationRejectedBeforePublication},
 		{"unsafe delta rejection", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
-			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationUnsafeDeltaReasonPrefix + "Content",
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(acpPublicationUnsafeDeltaReasonPrefix + string(publisher.DeltaRejectionArtifactFormat)),
 		}), repositoryMonitorImplementationRejectedBeforePublication},
+		{"unknown unsafe delta stage", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(acpPublicationUnsafeDeltaReasonPrefix + "Invented"),
+		}), "failed"},
+		{"credential blocked execution after a verified push", &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
+			Phase:     corev1alpha1.TaskPhaseFailed,
+			Execution: &corev1alpha1.TaskExecutionStatus{Reason: acpCredentialBlockedExecutionReason},
+			Delivery:  &corev1alpha1.TaskDeliveryStatus{VerifiedRemoteSHA: "abc"},
+		}}, "failed"},
 		{"credential blocked delivery", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
 			State: corev1alpha1.TaskDeliveryStateCredentialBlocked, Outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
 		}), repositoryMonitorImplementationRejectedBeforePublication},
