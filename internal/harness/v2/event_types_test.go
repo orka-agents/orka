@@ -110,3 +110,33 @@ func TestPromptResultValidateRejectsInvalidContextWindowUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestNonSuccessUsageRequiresPartialAttemptCounts(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		usage   *UsageUpdate
+		invalid bool
+	}{
+		{name: "omitted"},
+		{name: "zero", usage: &UsageUpdate{Scope: "attempt", Reported: true}},
+		{name: "output only", usage: &UsageUpdate{Scope: "attempt", Reported: true, MissingInputTokens: true, OutputTokens: 8}},
+		{name: "cache only", usage: &UsageUpdate{Scope: "attempt", Reported: true, MissingInputTokens: true, MissingOutputTokens: true, CachedInputTokens: new(uint64(27))}},
+		{name: "absent", usage: &UsageUpdate{Scope: "attempt", Reported: true, MissingInputTokens: true, MissingOutputTokens: true}, invalid: true},
+		{name: "unreported", usage: &UsageUpdate{Scope: "attempt", InputTokens: 7}, invalid: true},
+		{name: "complete", usage: &UsageUpdate{Scope: "attempt", Reported: true, Complete: true}, invalid: true},
+		{name: "session", usage: &UsageUpdate{Scope: "session", Reported: true, InputTokens: 9}, invalid: true},
+		{name: "occupancy", usage: &UsageUpdate{Scope: "attempt", Reported: true, ContextWindowUsed: new(uint64(1)), ContextWindowSize: new(uint64(30))}, invalid: true},
+		{name: "cache exceeds input", usage: &UsageUpdate{Scope: "attempt", Reported: true, InputTokens: 3, CachedInputTokens: new(uint64(4))}, invalid: true},
+		{name: "contradictory count", usage: &UsageUpdate{Scope: "attempt", Reported: true, MissingInputTokens: true, InputTokens: 3}, invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			failed := FailedEvent{StopReason: ACPStopReasonMaxTokens, Code: "limit", Message: "limit exceeded", Usage: tt.usage}
+			cancelled := CancelledEvent{StopReason: ACPStopReasonCancelled, Usage: tt.usage}
+			for _, err := range []error{failed.Validate(), cancelled.Validate()} {
+				if (err != nil) != tt.invalid {
+					t.Fatalf("validation error = %v, want invalid = %t", err, tt.invalid)
+				}
+			}
+		})
+	}
+}

@@ -1612,6 +1612,17 @@ func TestSupervisorACPHelper(t *testing.T) {
 					os.Exit(4)
 				}
 			}
+			if mode == maxTokensUsageMode || mode == cancelledUsageMode {
+				reason := acp.StopReasonMaxTokens
+				if mode == cancelledUsageMode {
+					reason = acp.StopReasonCancelled
+				}
+				writeHelperMessage(writer, map[string]any{testJSONRPCKey: testJSONRPCVersion, "id": rawID(promptID), "result": map[string]any{
+					"stopReason": reason, "usage": map[string]any{"inputTokens": 45, "outputTokens": 15, "cachedReadTokens": 12, "totalTokens": 72},
+				}})
+				promptID = nil
+				continue
+			}
 			if mode == genAITelemetryMode {
 				writeGenAITelemetryHelperTurn(writer, sessionID, promptID)
 				promptID = nil

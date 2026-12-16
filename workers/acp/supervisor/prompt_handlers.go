@@ -165,6 +165,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
 		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
 		partialUsage:         r.Header.Get(harnessv2.PartialUsageHeader) == "1",
+		extendedUsage:        r.Header.Get(harnessv2.TerminalUsageHeader) == "1",
 		redactor:             redactor,
 		assistantRedaction:   redactor.stream(),
 		thoughtRedaction:     redactor.stream(),
@@ -2238,6 +2239,7 @@ func (s *Server) terminalEvent(
 	_, overflow := prompt.terminalResultText()
 	if !overflow || effective.Outcome != acp.PromptOutcomeCompleted {
 		if serializedEventWithinLimit(event, limit) {
+			attachFailureUsage(&event, prompt, result.Usage, limit)
 			return event, effective, nil
 		}
 		if event.Completed != nil && event.Completed.Result.Usage != (harnessv2.UsageUpdate{}) {
@@ -2266,7 +2268,32 @@ func (s *Server) terminalEvent(
 	if !serializedEventWithinLimit(event, limit) {
 		return event, effective, fmt.Errorf("bounded terminal failure event exceeds %d bytes", limit)
 	}
+	attachFailureUsage(&event, prompt, result.Usage, limit)
 	return event, effective, nil
+}
+
+func attachFailureUsage(event *harnessv2.Event, prompt *promptState, reported *acp.PromptUsage, limit int) {
+	if !prompt.extendedUsage || reported == nil {
+		return
+	}
+	var target **harnessv2.UsageUpdate
+	switch {
+	case event.Failed != nil:
+		target = &event.Failed.Usage
+	case event.Cancelled != nil:
+		target = &event.Cancelled.Usage
+	default:
+		return
+	}
+	usage := terminalUsageUpdate(reported, prompt.partialUsage)
+	if !usage.Reported {
+		return
+	}
+	usage.Complete = false
+	*target = &usage
+	if !serializedEventWithinLimit(*event, limit) {
+		*target = nil
+	}
 }
 
 func (s *Server) buildTerminalEventLocked(
@@ -2352,18 +2379,21 @@ func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.Us
 	}
 	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
 		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
-		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the completed result")
+		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the terminal event")
 		return harnessv2.UsageUpdate{}
 	}
 	if update.MissingOutputTokens && terminalCacheTokens(&update) > update.InputTokens {
 		update.InputTokens = 0
 		update.MissingInputTokens = true
 	}
+	if update.MissingInputTokens && update.MissingOutputTokens && update.CachedInputTokens == nil && update.CacheWriteInputTokens == nil {
+		return harnessv2.UsageUpdate{}
+	}
 	if !partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
 		return harnessv2.UsageUpdate{}
 	}
 	if update.Validate() != nil {
-		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
+		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the terminal event")
 		return harnessv2.UsageUpdate{}
 	}
 	update.Complete = !update.MissingInputTokens && !update.MissingOutputTokens

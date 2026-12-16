@@ -1395,29 +1395,44 @@ func mapToolUpdateWithoutMetadata(event harnessv2.Event, mapCtx MapContext) (*st
 	return mapUpdate(event, mapCtx, mapUpdateOptions{omitToolMetadata: true})
 }
 
+func terminalUsage(event harnessv2.Event) (*harnessv2.UsageUpdate, error) {
+	switch {
+	case event.Type == harnessv2.EventCompleted && event.Completed != nil:
+		return &event.Completed.Result.Usage, nil
+	case event.Type == harnessv2.EventFailed && event.Failed != nil:
+		return event.Failed.Usage, event.Failed.Validate()
+	case event.Type == harnessv2.EventCancelled && event.Cancelled != nil:
+		return event.Cancelled.Usage, event.Cancelled.Validate()
+	case event.Type == harnessv2.EventOutcomeUnknown && event.OutcomeUnknown != nil:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("terminal harness v2 event is required")
+	}
+}
+
 func mapTerminalUsageWithHistory(
 	event harnessv2.Event,
 	mapCtx MapContext,
 	history []logicalFieldBoundaries,
 	historySaturated bool,
 ) (*store.ExecutionEvent, []logicalFieldBoundaries, error) {
-	if event.Type != harnessv2.EventCompleted || event.Completed == nil {
-		return nil, nil, fmt.Errorf("completed harness v2 event is required")
+	usage, err := terminalUsage(event)
+	if err != nil {
+		return nil, nil, err
 	}
-	usage := event.Completed.Result.Usage
-	if !hasUsageTelemetry(usage) {
-		return nil, nil, fmt.Errorf("completed harness v2 usage is required")
+	if usage == nil || !hasUsageTelemetry(*usage) {
+		return nil, nil, fmt.Errorf("terminal harness v2 usage is required")
 	}
 	if err := usage.Validate(); err != nil {
-		return nil, nil, fmt.Errorf("invalid completed usage: %w", err)
+		return nil, nil, fmt.Errorf("invalid terminal usage: %w", err)
 	}
-	if event.Completed.Result.Model != "" {
+	if event.Completed != nil && event.Completed.Result.Model != "" {
 		mapCtx.Model = event.Completed.Result.Model
 	}
-	update := event
-	update.Type = harnessv2.EventUpdate
-	update.Completed = nil
-	update.Update = &harnessv2.UpdateEvent{Kind: harnessv2.UpdateUsage, Usage: &usage}
+	update := harnessv2.Event{
+		Protocol: event.Protocol, Type: harnessv2.EventUpdate, Identity: event.Identity,
+		Update: &harnessv2.UpdateEvent{Kind: harnessv2.UpdateUsage, Usage: usage},
+	}
 	return mapUsageUpdateWithHistory(update, mapCtx, mappedTerminalUsageKind, history, historySaturated)
 }
 

@@ -21,6 +21,9 @@ func TestClientPromptNDJSONStreamCompletesWithoutReconnect(t *testing.T) {
 		if r.Header.Get(PartialUsageHeader) != "1" {
 			t.Error("prompt request must opt in to partial usage")
 		}
+		if r.Header.Get(TerminalUsageHeader) != "1" {
+			t.Error("prompt request must opt in to failure usage")
+		}
 		writeClientTestNDJSON(w,
 			clientTestAcceptedEvent(request, now.Add(time.Millisecond)),
 			clientTestCompletedEvent(request, now.Add(2*time.Millisecond)),

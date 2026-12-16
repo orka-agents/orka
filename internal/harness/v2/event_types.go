@@ -155,6 +155,7 @@ type UpdateKind string
 
 const LiveUpdatesHeader = "X-Orka-Live-Updates"
 const PartialUsageHeader = "X-Orka-Partial-Usage"
+const TerminalUsageHeader = "X-Orka-Terminal-Usage"
 
 const (
 	UpdateAssistantMessageChunk UpdateKind = "assistant_message_chunk"
@@ -533,13 +534,17 @@ func (e CompletedEvent) Validate() error {
 type CancelledEvent struct {
 	StopReason ACPStopReason `json:"stopReason"`
 	Reason     string        `json:"reason,omitempty"`
+	Usage      *UsageUpdate  `json:"usage,omitempty"`
 }
 
 func (e CancelledEvent) Validate() error {
 	if e.StopReason != ACPStopReasonCancelled {
 		return fmt.Errorf("cancelled event requires cancelled stop reason, got %q", e.StopReason)
 	}
-	return validateBoundedString("cancellation reason", e.Reason, false, MaxDiagnosticBytes)
+	if err := validateBoundedString("cancellation reason", e.Reason, false, MaxDiagnosticBytes); err != nil {
+		return err
+	}
+	return validateFailureUsage(e.Usage)
 }
 
 type FailedEvent struct {
@@ -547,6 +552,7 @@ type FailedEvent struct {
 	Code       string        `json:"code"`
 	Message    string        `json:"message"`
 	Retryable  bool          `json:"retryable"`
+	Usage      *UsageUpdate  `json:"usage,omitempty"`
 }
 
 func (e FailedEvent) Validate() error {
@@ -562,7 +568,23 @@ func (e FailedEvent) Validate() error {
 	if e.Retryable {
 		return fmt.Errorf("accepted prompt failure must not advertise automatic replay")
 	}
-	return nil
+	return validateFailureUsage(e.Usage)
+}
+
+func validateFailureUsage(usage *UsageUpdate) error {
+	if usage == nil {
+		return nil
+	}
+	if !usage.Reported || usage.Scope != "attempt" || usage.ContextWindowUsed != nil || usage.ContextWindowSize != nil {
+		return fmt.Errorf("failure usage must report attempt token counts")
+	}
+	if usage.Complete {
+		return fmt.Errorf("failed or cancelled usage cannot establish complete coverage")
+	}
+	if usage.MissingInputTokens && usage.MissingOutputTokens && usage.CachedInputTokens == nil && usage.CacheWriteInputTokens == nil {
+		return fmt.Errorf("failure usage has no token counts")
+	}
+	return usage.Validate()
 }
 
 type OutcomeUnknownEvent struct {
