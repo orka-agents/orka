@@ -1069,9 +1069,6 @@ func repositoryMonitorRepairJobCanBeExempt(job *store.RepairJob) bool {
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobBudget(ctx context.Context, namespace string, job *store.RepairJob) (repairJobBudget, error) {
-	if job.LastError == repairbudget.ExecutionOutcomeUnknownReason {
-		return repairJobCharged, nil
-	}
 	queued := strings.TrimSpace(job.Phase) == repositoryMonitorRepairPhaseQueued
 	canExempt := repositoryMonitorRepairJobCanBeExempt(job)
 	if !queued && (!canExempt || job.Phase != repositoryMonitorRepairPhaseFailed) {
@@ -1121,9 +1118,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx
 		return repairJobCharged, nil
 	}
 	if repairbudget.HasUnknownExecutionOutcome(task.Status) {
-		if failed {
-			job.LastError = repairbudget.ExecutionOutcomeUnknownReason
-		}
 		return repairJobCharged, nil
 	}
 	if storedInfrastructureFailure {
@@ -1979,9 +1973,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			completedAt := time.Now()
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorIssueSkipStoppedByCommand
-			if found && repairbudget.HasUnknownExecutionOutcome(task.Status) {
-				job.LastError = repairbudget.ExecutionOutcomeUnknownReason
-			}
 			job.CompletedAt = &completedAt
 			if err := r.Store.UpdateRepairJob(ctx, &job); err != nil {
 				return ingested, err
@@ -2094,14 +2085,7 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx conte
 }
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFailure(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, task *corev1alpha1.Task, mutation *store.GitHubMutationRecord) error {
-	if !repositoryMonitorRepairTaskIsOriginal(mutation, task) {
-		return nil
-	}
-	if job.Phase == repositoryMonitorRepairPhaseFailed && repairbudget.HasUnknownExecutionOutcome(task.Status) {
-		job.LastError = repairbudget.ExecutionOutcomeUnknownReason
-		return nil
-	}
-	if !repositoryMonitorRepairJobCanBeExempt(job) {
+	if !repositoryMonitorRepairJobCanBeExempt(job) || !repositoryMonitorRepairTaskIsOriginal(mutation, task) {
 		return nil
 	}
 	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)

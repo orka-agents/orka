@@ -355,7 +355,7 @@ func repositoryMonitorRepairFailureStateFromJobs(
 			continue
 		}
 		switch job.LastError {
-		case repositoryMonitorIssueSkipStoppedByCommand, repairbudget.PreStartFailureReason, repairbudget.ExecutionOutcomeUnknownReason:
+		case repositoryMonitorIssueSkipStoppedByCommand, repairbudget.PreStartFailureReason:
 			continue
 		}
 		if state.totalFailures() == 0 {

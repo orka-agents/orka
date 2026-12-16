@@ -7,7 +7,6 @@ import (
 )
 
 const PreStartFailureReason = "repair_task_pre_start_failure"
-const ExecutionOutcomeUnknownReason = "repair_task_execution_outcome_unknown"
 
 const (
 	ReasonSessionBaselineMoved         = "SessionBaselineMoved"

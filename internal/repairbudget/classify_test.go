@@ -186,7 +186,7 @@ func TestInfrastructureFailureClassRoundTrip(t *testing.T) {
 			t.Fatalf("round trip %q = %q", class, got)
 		}
 	}
-	for _, lastError := range []string{"", "task ended in phase Failed", PreStartFailureReason, ExecutionOutcomeUnknownReason, InfrastructureFailureReasonPrefix, InfrastructureFailureReasonPrefix + "unknown"} {
+	for _, lastError := range []string{"", "task ended in phase Failed", PreStartFailureReason, "repair_task_execution_outcome_unknown", InfrastructureFailureReasonPrefix, InfrastructureFailureReasonPrefix + "unknown"} {
 		if got := InfrastructureFailureClass(lastError); got != "" {
 			t.Fatalf("InfrastructureFailureClass(%q) = %q, want empty", lastError, got)
 		}
