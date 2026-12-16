@@ -1777,20 +1777,13 @@ func (e *repositoryMonitorRepairReviewEvidence) packFindings(ranked []repository
 	selected := make([]repositoryMonitorRepairFindingAllocation, 0, len(ranked))
 	for _, entry := range ranked {
 		allocation := repositoryMonitorRepairFindingAllocation{full: entry.completeFinding()}
-		encoded := allocation.admit(excerptAllowance)
-		if allocation.cost > budget {
+		encoded := allocation.admit(excerptAllowance, budget)
+		if encoded == nil {
 			break
 		}
 		selected = append(selected, allocation)
 		e.appendFinding(entry, encoded)
 		budget -= allocation.cost
-	}
-	for index := range selected {
-		allocation := &selected[index]
-		if allocation.full.Body == "" && allocation.full.Recommendation == "" {
-			limit := allocation.cost + min(budget, excerptAllowance)
-			budget -= allocation.update(&e.Findings[start+index], allocation.fitTitle(limit), budget)
-		}
 	}
 	for index := range selected {
 		allocation := &selected[index]
@@ -1854,18 +1847,28 @@ type repositoryMonitorRepairFindingAllocation struct {
 	cost          int
 }
 
-func (allocation *repositoryMonitorRepairFindingAllocation) admit(excerptAllowance int) []byte {
+func (allocation *repositoryMonitorRepairFindingAllocation) admit(excerptAllowance, budget int) []byte {
 	value := allocation.full
 	value.Title, value.File, value.Line, value.AlreadyRaised = "", "", 0, ""
 	value.Body, value.Recommendation = "", ""
 	allocation.current = value
-	limit := utf8.RuneCount(allocation.encode(value)) + 1 + excerptAllowance
-	value = allocation.fitDetails(limit)
+	limit := min(budget, utf8.RuneCount(allocation.encode(value))+1+excerptAllowance)
+	hasDetails := allocation.full.Body != "" || allocation.full.Recommendation != ""
+	if hasDetails {
+		value = allocation.fitDetails(limit)
+	} else {
+		value = allocation.fitTitle(limit)
+	}
 	encoded := allocation.encode(value)
 	if full := allocation.encode(allocation.full); utf8.RuneCount(full) <= utf8.RuneCount(encoded) {
 		value, encoded = allocation.full, full
 	}
-	allocation.current, allocation.cost = value, utf8.RuneCount(encoded)+1
+	cost := utf8.RuneCount(encoded) + 1
+	if cost > budget || hasDetails && value.Body == "" && value.Recommendation == "" ||
+		!hasDetails && allocation.full.Title != "" && value.Title == "" {
+		return nil
+	}
+	allocation.current, allocation.cost = value, cost
 	return encoded
 }
 

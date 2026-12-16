@@ -95,6 +95,9 @@ func TestRepositoryMonitorRepairReviewEvidenceReportsOmittedBlockers(t *testing.
 		if !finding.Blocking {
 			t.Fatal("default P1 blocker was not marked blocking")
 		}
+		if finding.Title == "" {
+			t.Fatalf("retained title-only blocker %q lost its title", finding.ID)
+		}
 		if finding.SecuritySensitive {
 			shownSensitive++
 		}
@@ -317,6 +320,41 @@ func TestRepositoryMonitorRepairReviewEvidenceCompactsHigherRankedFindingAgainst
 		if len(got.Findings) != 2 || got.Findings[0].ID != "f-first" || got.Findings[1].ID != "f-higher" || got.Findings[1].File != "" || !got.Findings[1].Truncated || got.OmittedFindings != 1 {
 			t.Fatal("a lower-ranked finding displaced a higher-ranked finding that could fit after compaction")
 		}
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceShortensExcerptAgainstRemainingSpace(t *testing.T) {
+	t.Parallel()
+	const prefix = "Return the error. "
+	for _, group := range []struct {
+		priority string
+		blocking bool
+	}{
+		{priority: "P1", blocking: true},
+		{priority: "P3", blocking: false},
+	} {
+		t.Run(group.priority, func(t *testing.T) {
+			ranked := []repositoryMonitorRankedRepairFinding{
+				{repositoryMonitorReviewFinding: repositoryMonitorReviewFinding{ID: "f-first", Priority: group.priority, Title: "First finding"}, blocking: group.blocking},
+				{repositoryMonitorReviewFinding: repositoryMonitorReviewFinding{ID: "f-next", Priority: group.priority, Recommendation: strings.Repeat(prefix, 10)}, blocking: group.blocking},
+			}
+			first, _ := json.Marshal(ranked[0].completeFinding())
+			shortened := ranked[1].completeFinding()
+			shortened.Recommendation, shortened.Truncated = prefix, true
+			excerpt, _ := json.Marshal(shortened)
+			budget := len(first) + len(excerpt) + 2
+			evidence := repositoryMonitorRepairReviewEvidence{OmittedFindings: len(ranked)}
+			if group.blocking {
+				evidence.OmittedBlockingFindings = len(ranked)
+			}
+			remaining := evidence.packFindings(ranked, budget, group.blocking)
+			if remaining != 0 || len(evidence.Findings) != len(ranked) || evidence.OmittedFindings != 0 || evidence.OmittedBlockingFindings != 0 {
+				t.Fatalf("shortened finding did not fit: %d admitted, %d runes remaining", len(evidence.Findings), remaining)
+			}
+			if string(evidence.Findings[1]) != string(excerpt) {
+				t.Fatalf("got %s, want %s", evidence.Findings[1], excerpt)
+			}
+		})
 	}
 }
 
