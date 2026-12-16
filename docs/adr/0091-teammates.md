@@ -20,7 +20,7 @@ Proposed. This record decides the first part of #1662: that a Teammate is a thin
 - **What it needs first.** Task provenance admission must be installed (11). Budgets come from the proposed [ADR 0079](https://github.com/orka-agents/orka/pull/1533) when it lands; until then wake and message caps bound a Teammate (7.3).
 - **It amends and supersedes no earlier record.**
 
-Line references are to `main` at `8ee7736`, except in 2.3, 5.2 and the Impact section's storage and rollback items, which are to `main` at `9061f21`. Paths that start with `api/v1alpha1/`, `cmd/`, `config/`, `docs/`, `pkg/`, `workers/` or `website/` are from the repository root; all other paths are under `internal/`.
+Line references are to `main` at `8ee7736`, except in 2.3, 3.2, 5.2, 6.4 and the Impact section's storage and rollback items, which are to `main` at `9061f21`. Paths that start with `api/v1alpha1/`, `cmd/`, `config/`, `docs/`, `pkg/`, `workers/` or `website/` are from the repository root; all other paths are under `internal/`.
 
 ## Context
 
@@ -178,7 +178,7 @@ The same person can return with an independently authorized OIDC identity. A dur
 
 Every read passes all of these, and any one refuses:
 
-1. **RBAC.** `spec.serviceAccountName` is the subject of a SubjectAccessReview for each read, with the verbs and resource names the equivalent `GET` route uses. The ServiceAccount exists only to be checked. The Teammate controller never mints a token for it, and nothing in a turn holds one. The API refuses every route, reads and `POST /mcp` included, to a caller authenticated as a Teammate's ServiceAccount, and 2.2's second policy refuses its writes through the Kubernetes API. A token someone mints for it, or a Pod that mounts it, therefore can't write, and can't read Orka's routes around `teammate_read`'s projections and turn privacy either. The Role should grant only what `teammate_read`'s queries check, preferably on Orka's own subresources such as `repositorymonitors/items`, which the Kubernetes API doesn't serve; a grant on a resource the Kubernetes API serves stays readable there to anyone who can act as the ServiceAccount (Known limitations). The ServiceAccount must set `automountServiceAccountToken: false`, or the Teammate is not Ready. A Pod can still override that and mount it, so the API's refusal and the write denials, not the automount setting, are the control. An error denies.
+1. **RBAC.** `spec.serviceAccountName` is the subject of a SubjectAccessReview for each read, with the verbs and resource names the equivalent `GET` route uses. The ServiceAccount exists only to be checked. The Teammate controller never mints a token for it, and nothing in a turn holds one. The API refuses every route, reads and `POST /mcp` included, to a caller authenticated as a Teammate's ServiceAccount. Through the Kubernetes API, 2.2's second policy refuses its writes to `core.orka.ai` and `gateway.orka.ai` objects; writes in every other API group are bounded only by its RBAC, so its Role should hold no write verb at all (Known limitations). A token someone mints for it, or a Pod that mounts it, therefore can't write Orka's objects, and can't read Orka's routes around `teammate_read`'s projections and turn privacy either. The Role should grant only what `teammate_read`'s queries check, preferably on Orka's own subresources such as `repositorymonitors/items`, which the Kubernetes API doesn't serve; a grant on a resource the Kubernetes API serves stays readable there to anyone who can act as the ServiceAccount (Known limitations). The ServiceAccount must set `automountServiceAccountToken: false`, or the Teammate is not Ready. A Pod can still override that and mount it, so the API's refusal, the policy's write denials and the Role, not the automount setting, are the control. An error denies.
 2. **`spec.purview`.** Monitors and Tools must be listed. RBAC is the ceiling an administrator controls; the lists narrow it for this Teammate.
 3. **The Agent's ceiling** (ADR 0048) bounds the turn's tools (3.3).
 4. **Suspension and bounds** (sections 7 and 8).
@@ -188,7 +188,7 @@ Every read passes all of these, and any one refuses:
 The Teammate holds no credential. Its turns run without a forge, cloud or Orka token. They read only through:
 
 - **`teammate_read`**, which reads Orka's own records with the ServiceAccount as the subject of each check (3.3);
-- **read-only Tools** in `purview.tools`, which hold their own credentials outside the runtime. The operator vouches that they are read-only by listing them;
+- **read-only Tools** in `purview.tools`, which hold their own credentials outside the runtime. Each must declare `brokeredToolClass: read` (`api/v1alpha1/agent_runtime_crd_types.go:36-38`); the Teammate isn't Ready while any listed Tool declares `write`, `coordination` or no class, and the controller builds each turn's tool policy from the Tools' current specs, so a Tool edited to another class drops out of the next turn;
 - **the turn workspace**, when set: a read-only checkout of one purview monitor's repository, cloned with that monitor's credential reference, which stays out of the ACP process tree as `readCredentialRef` does for any `Task.spec.workspace`.
 
 #### 3.3 Tools a turn gets
@@ -198,9 +198,9 @@ Every turn declares read intent, with or without a workspace, which is also what
 - **Always:** `teammate_read`.
 - **With a turn workspace:** read-only file tools on that checkout.
 - **From the purview:** the Tools in `purview.tools`.
-- **Memory:** `recall_memory`, plus `remember` and `propose_memory`, which only create proposals people review.
+- **Memory:** `recall_memory` only.
 
-It never offers tools that create Tasks or Agents (`delegate_task`, `create_container_task`, `create_agent`, `cancel_task`), sibling messaging (`send_message`, `check_messages`), forge write tools, publication, `park_until`, `reply_in_conversation`, or `web_fetch` and `web_search`, which the broker counts as read-only but which are an outbound channel and an untrusted input (#1658).
+It never offers tools that create Tasks or Agents (`delegate_task`, `create_container_task`, `create_agent`, `cancel_task`), sibling messaging (`send_message`, `check_messages`), the memory-writing tools `remember` and `propose_memory`, forge write tools, publication, `park_until`, `reply_in_conversation`, or `web_fetch` and `web_search`, which the broker counts as read-only but which are an outbound channel and an untrusted input (#1658).
 
 **`teammate_read`** is a brokered built-in tool. The broker offers it only to a Teammate's turn Task, proven by exact Task UID against the turn the controller recorded on its inbox entry (5.2). It answers typed queries:
 
@@ -258,7 +258,9 @@ A queued entry is re-checked before its turn starts: it runs only while the Team
 
 #### 5.2 Where the inbox lives
 
-Inbox entries are an optional record family, `teammateInbox.v1`, which a storage backend announces in `ProviderInfo.Capabilities`. [ADR 0067](0067-code-comment-decisions-storage.md) provides that route for optional families ("Contract revisions gate mandatory obligations"), so the family adds no mandatory obligation and no `ContractRevision` change. The controller enables turns only on a backend that announces it. On any other backend, every Teammate is not Ready with a reason that names the missing capability, and the messages route refuses a message before storing it. Out-of-tree backends announce it through their `Describe` capabilities, as they announce `export.v1`.
+Inbox entries are an optional record family, `teammateInbox.v1`, which a storage backend announces in `ProviderInfo.Capabilities`. [ADR 0067](0067-code-comment-decisions-storage.md) provides that route for optional families ("Contract revisions gate mandatory obligations"), so the family adds no mandatory obligation and no `ContractRevision` change.
+
+The family is an optional interface, `storagev1.TeammateInboxStore`, outside the mandatory `StateProvider` (`pkg/storage/v1/provider.go:27`), as `DatasetExporter` sits outside it behind `export.v1` (`pkg/storage/v1/export.go:76`). Its methods admit an entry, claim the next one, record the turn Task, commit a turn's terminal projection, write the controller's own messages, list a Teammate's entries and Sessions, and delete them. The wire protocol gains one method for each, which the client calls only after `Describe` reports the capability, so an adapter that doesn't serve them is never asked. The conformance suite fails a provider that reports the capability without the interface, as it does for `export.v1`, and runs the family's contract tests only against providers that report it. The controller enables turns only on a backend that announces it. On any other backend, every Teammate is not Ready with a reason that names the missing capability, and the messages route refuses a message before storing it. Out-of-tree backends announce it through their `Describe` capabilities, as they announce `export.v1`.
 
 **Why not gateway event records.** Writing Teammate entries as gateway events, with the Teammate's UID and name in their gateway and binding identity fields, fails before any reader sees them. The terminal projection that commits a turn's reply (`ProjectGatewayTerminal`, `store/sqlite/gateway_store.go:1154-1180`) validates its delivery against the admitted event (`validateGatewayTerminalProjection`, `:1244-1276`). The delivery must be `Pending`, and its gateway UID, generation and name, its binding and its conversation fields must equal the event's. A reply that no adapter delivers would have to be written already delivered, and a later chat reply would have to name the adapter's real Gateway and binding while its event names the Teammate. Protocol-aware readers would fix lookup but not these writes, and the owner-only API inbox already hits the first conflict. So the family reuses the gateway's ordering, claim and replay logic, not fictional Gateway identities.
 
@@ -274,10 +276,16 @@ The Teammate controller claims entries itself, oldest first and one at a time pe
 
 **Sessions.** A Teammate Session's transcript messages are written only through the family. Its ACP turns record turn and lineage state through the Session turn store with transcript append skipped, as gateway turns do (`store/sqlite/session_turn_persistence.go:198`). A Teammate Session carries the Session type the gateway uses, because every Session reader other than the gateway's already hides that type: the general Session API (`api/handlers.go:1291`, `:1364`), transcript search (`api/task_transcript_search.go:80`) and scheduled consolidation, which reads only `task` and `chat` Sessions (`store/sqlite/memory_consolidation_runs.go:346`). An older controller's readers hide them too, which a new Session type wouldn't give. Its owner type is `teammate`, with the Teammate's UID as the owner reference, so the type is a visibility class and not a Gateway identity. Gateway admission accepts only a Session whose type, owner type and owner reference are its own (`store/sqlite/gateway_store.go:323-347`), so no gateway event can reach a Teammate Session.
 
+**Teammate turns on the ACP path.** Main picks a Session's type from the through-message prefix (`controller/acp_dispatcher_session.go:388-390`) and verifies a gateway-type Session without lineage against a gateway event (`controller/acp_session.go:405-420`, `:427-445`). A Teammate turn has neither, so the ACP path gains a Teammate-aware branch:
+
+- `planTaskSession` (`controller/acp_dispatcher_session.go:364`) selects the gateway Session type for a Task that is a verified Teammate turn: it carries the Teammate label and owner reference that Task provenance admission protects, and the family's claimed entry records its name and UID. The prefix never decides it, and no other Task gets that type through this branch.
+- Lineage classification verifies a Teammate Session, one with owner type `teammate`, against that entry instead of a gateway event, and refuses it when the entry doesn't name this Task.
+- Teammate turns use no native runtime session. The native-session store refuses the gateway Session type (`store/sqlite/native_session_store.go:53-55`), and this record keeps that refusal, so every turn replays the bounded transcript through its `throughMessageId`, as gateway turns do.
+
 **Session writes.** Main's lock and append paths guard only the gateway owner type (`store/sqlite/session_store.go:482-514`, `:958-960`), so a Session with owner type `teammate` needs its own guards:
 
-- The store refuses a Session lock, a message append and a turn write on a Session with owner type `teammate` to every caller except the turn Task that holds the family's lock for the entry it was created for. This holds on every installation, whatever `--teammates-enabled` says, and is an obligation of every backend that announces the family.
-- Between turns, the family holds each Teammate Session under its own lock, with no expiry and an `active_task` value that no Task name can take. A turn takes over that lock through the family. A turn's lock has no expiry and names the turn Task's name and UID from the moment it is taken. Every turn end, cancellation and failure included, returns the idle lock in the transaction that settles the entry. Main's lock path takes only an empty, expired or same-Task lock (`store/sqlite/session_store.go:522-529`), and its native append returns early without the lock (`controller/session_manager.go:195-197`), so a controller that doesn't know the family, an older one after a rollback included, can't lock or append to a Teammate Session. Agent Tasks never take that lock (`controller/task_controller.go:938`); they are held back by the Session type check (`controller/acp_dispatcher_session.go:389`, `controller/acp_session.go:247`) and, on a `gateway:` through-message, by the missing message (`controller/acp_dispatcher_session.go:481-489`).
+- The store refuses a Session lock and a message append on a Session with owner type `teammate` to every caller except the family's own methods: entry admission, the terminal projection, and the controller's own messages, such as the next epoch's opening message (6.2) and the reply to a message sent while suspended (8). It refuses an ACP Session lease, a turn record and a turn finalization on such a Session unless the turn's Task name and UID are the ones the family recorded on the claimed entry. This holds on every installation, whatever `--teammates-enabled` says, and is an obligation of every backend that announces the family; a backend that doesn't never holds such a Session (Impact).
+- The family creates each Teammate Session with a permanent lock in `active_task`: a value no Task name can take, with no expiry, held until the family deletes the Session. Teammate turns never need it, because they are ACP agent Tasks, which never take that lock (`controller/task_controller.go:938`). They take the ACP Session lease when they dispatch, once the Task exists, bound to its name and UID, and that lease keeps its existing expiry and recovery rules. So no lock ever names a Task before the Task exists, and a controller crash leaves no lock to recover: the claim's lease expires, the re-claim adopts the turn Task by its derived name, and the ACP lease recovers as for any ACP turn. Main's lock path takes only an empty, expired or same-Task lock (`store/sqlite/session_store.go:522-529`), and its native append returns early without the lock (`controller/session_manager.go:195-197`), so a controller that doesn't know the family, an older one after a rollback included, can't lock or append to a Teammate Session through the native path. Its agent Tasks are held back by the Session type check (`controller/acp_dispatcher_session.go:389`, `controller/acp_session.go:247`) and, on a `gateway:` through-message, by the missing message (`controller/acp_dispatcher_session.go:481-489`).
 - Teammate message IDs never start with `gateway:`, which the ACP path reads as a gateway turn (`controller/acp_dispatcher_session.go:389`).
 
 #### 5.3 The API channel
@@ -354,7 +362,7 @@ It is an index of IDs, kinds, states and ages, never raw forge or agent text. Th
 
 #### 6.4 Durable knowledge
 
-`remember` and `propose_memory` only create proposals. The owner reviews them; anyone else with the review permission can too, under ADR 0051's rules.
+Turns get no memory-writing tool. `remember` and `propose_memory` store a proposal's title and content for anyone with the namespace's review permission (`tools/memory_tools.go:630`), which would carry the private conversation out of it. Owner-scoped proposals are left to #1664's memory-scope record.
 
 Long-form project knowledge, such as an agent-maintained wiki (#1542), reaches a Teammate as a read-only Tool in `purview.tools`, like any other Tool.
 
@@ -366,7 +374,7 @@ Scheduled consolidation (ADR 0051) reads only `task` and `chat` Sessions, so it 
 
 #### 6.6 What never enters memory or status
 
-Secrets and raw tokens never enter a reply the Teammate writes, the journal, a handover, a proposal or status:
+Secrets and raw tokens never enter a reply the Teammate writes, the journal, a handover or status:
 
 - the credential detectors refuse such text where the Teammate writes it;
 - status holds only names, counts, times and digests.
@@ -414,7 +422,7 @@ A namespace may hold any number of Teammates. Each has its own Agent, ServiceAcc
   - the storage backend announces `teammateInbox.v1` (5.2);
   - the Agent exists, is an ACP runtime Agent, is this Teammate's alone, is `Held` (3.3), and its ceiling fits 3.3;
   - the ServiceAccount exists, is this Teammate's alone, holds no write on `teammates`, and sets `automountServiceAccountToken: false`;
-  - every purview reference resolves;
+  - every purview reference resolves, and every `purview.tools` entry declares `brokeredToolClass: read` (3.2);
   - the runtime advertises what its turns need (section 11).
 - **Create.** The controller creates the first Session lazily, at the first turn.
 - **Delete.** A finalizer:
@@ -456,7 +464,7 @@ spec:
   wake: {schedule: "0 * * * *", timeZone: UTC}
 ```
 
-The installation-teammate ServiceAccount's Role allows `get` and `list` on the monitor items, work actions and events of `project` and `platform`, and nothing else. Nothing holds a token for it (3.1). The Teammate's Agent allows read-only file tools, `teammate_read`, the memory tools and `cluster-status`.
+The installation-teammate ServiceAccount's Role allows `get` and `list` on the monitor items, work actions and events of `project` and `platform`, and nothing else. Nothing holds a token for it (3.1). The Teammate's Agent allows read-only file tools, `teammate_read`, `recall_memory` and `cluster-status`, which declares `brokeredToolClass: read`.
 
 What it does:
 
@@ -492,7 +500,8 @@ What it does:
   - the `Teammate` kind, its controller, its two admission policies and its roles;
   - `teammate_read` and its query projections;
   - the Teammate routes, their CLI commands and three MCP tools;
-  - the `teammateInbox.v1` family, its capability and Sessions with owner type `teammate`;
+  - the `teammateInbox.v1` family: its optional interface, wire methods, capability, SQLite layout, and Sessions with owner type `teammate`;
+  - the Teammate-aware branch of ACP Session planning and lineage classification (5.2);
   - channel and sender headers in the replayed transcript;
   - Task admission for Teammate Sessions and Agents, and AHP-style privacy for turn Tasks;
   - the API's refusal of every request authenticated as a Teammate's ServiceAccount, and of context-token callers on Teammate work and turn-Task approvals;
@@ -501,7 +510,7 @@ What it does:
 
 ## Impact on existing installations
 
-- **Nothing else changes without a Teammate.** The kind is new and `--teammates-enabled` is off by default. Every rule below applies only to objects that name a Teammate, to a Teammate's Sessions and Tasks, or to its ServiceAccount, except one that applies on every installation: the end of a retry loop (Tasks on another source's Session).
+- **Nothing else changes without a Teammate.** The kind is new and `--teammates-enabled` is off by default. Every rule below applies only to objects that name a Teammate, to a Teammate's Sessions and Tasks, or to its ServiceAccount, except two that apply on every installation: the end of a retry loop (Tasks on another source's Session) and the in-tree SQLite layout (Storage).
 - **Task provenance admission** must be installed before `--teammates-enabled` can be turned on (11).
 - **Task admission** refuses creating a Task that names a Teammate's Agent or Session unless the Teammate controller created it. An Agent is fenced only from the moment a Teammate marks it (3.3). Tasks, RepositoryMonitors and GatewayBindings that already use it when a Teammate names it keep working as before: the Teammate doesn't mark it, or drops the mark, isn't Ready until they end, and says so.
 - **Tasks on another source's Session, on every installation.** A Task whose `sessionRef` reaches a Session a gateway binding owns now fails with a reason that names the owner, instead of requeueing until its deadline (6.1). Such a Task could never run, so only how it ends changes.
@@ -515,9 +524,11 @@ What it does:
 - **Storage.** No `ContractRevision` change.
   - Inbox entries, turn commits and Teammate transcript messages are written through the optional `teammateInbox.v1` family, announced in `ProviderInfo.Capabilities` (5.2). A backend that doesn't announce it never holds a Teammate Session: the controller writes none there, and import refuses a dataset that holds one (below). Its Teammates are not Ready.
   - Teammate Sessions use the gateway Session type with owner type `teammate`, so existing Session readers hide them without change. The store's write guards (5.2) apply on every installation.
+  - The in-tree SQLite backend gains the family's tables as a new documented layout, added by its forward migration (`website/docs/operations/upgrading.md`), on every installation that upgrades, whether or not it uses Teammates. SQLite compares the complete schema (`store/sqlite/schema.go:120-138`), so an image older than that layout refuses to open the store. Migration is forward-only, as for every layout change: rolling back past it needs the documented offline restoration of the database, its key, configuration and Kubernetes state, which also removes every Teammate record.
+  - Out-of-tree backends add the family behind the capability, through the optional interface and its wire methods (5.2). An older adapter keeps serving everything else.
   - Export carries Teammate Sessions and their messages in the required `sessions` and `session_messages` families (`pkg/storage/v1/export_families.go:23-34`), and doesn't carry inbox entries. Orka's import refuses a dataset that holds a Session with owner type `teammate` unless the target backend announces `teammateInbox.v1`, so a private conversation never lands where nothing guards or deletes it. After an import, the controller finds no entries for a Teammate's current epoch and starts the next one, so it never replays a conversation its inbox didn't carry. Retention and the finalizer find the imported Sessions by owner reference (6.2, 10).
 - **Upgrade order.** Apply the CRDs before the controller.
-- **Rollback.** First suspend every Teammate (8). Then wait until each one's `Suspended` condition is `True` with `observedGeneration` equal to its `metadata.generation`, and its `status.inbox` reads `{queued: 0, claimed: 0}`. The controller writes `Suspended=True` only from a reconcile that no longer claims and that found, in one read of the family, no queued or claimed entry (expired claim leases included) and every Teammate Session under the idle lock (5.2). It writes `status.inbox` from that same read, so the status agrees with the store and no later reconcile claims again. Then delete every turn Task that carries `orka.ai/teammate=<name>`, wait until they are gone, and remove `--teammates-enabled` from the controller's arguments, which an older controller rejects at start-up. Suspension cancels each Teammate's running turn, answers its queued messages and starts no new turn. What an older controller still does:
+- **Turning Teammates off, or rolling back.** On the in-tree SQLite backend, rolling back past the family's layout is the documented offline restoration (Storage, above), not these steps. These steps turn Teammates off on a release that keeps the layout, and roll back a backend whose older adapter still opens the store. First suspend every Teammate (8). Then wait until each one's `Suspended` condition is `True` with `observedGeneration` equal to its `metadata.generation`, and its `status.inbox` reads `{queued: 0, claimed: 0}`. The controller writes `Suspended=True` only from a reconcile that no longer claims and that found, in one read of the family, no queued or claimed entry (expired claim leases included) and no ACP Session lease held on any Teammate Session (5.2). It writes `status.inbox` from that same read, so the status agrees with the store and no later reconcile claims again. Then delete every turn Task that carries `orka.ai/teammate=<name>`, wait until they are gone, and remove `--teammates-enabled` from the controller's arguments, which an older controller rejects at start-up. Suspension cancels each Teammate's running turn, answers its queued messages and starts no new turn. What an older controller still does:
   - It ignores the `Teammate` kind and has no messages route. It never reads the inbox family, so a queued entry stays queued and runs nothing.
   - Its Session readers hide Teammate Sessions, because they hide the gateway Session type (5.2). Its lock path can't take the lock the family holds on each idle Teammate Session (`store/sqlite/session_store.go:522-529`), and its native append returns early without that lock (`controller/session_manager.go:195-197`), so no Task writes into a Teammate's history.
   - Its API knows no turn privacy, so a turn Task left in place would be readable by anyone who may read Tasks in the namespace. That is why the procedure deletes them; their replies are already in the Session.
@@ -541,7 +552,7 @@ These are known gaps, left for the slices or a later record:
 - **Only the fields listed in 1.2 are refused.** A field a later record adds beyond them is pruned by this record's CRD unless the client requests strict field validation.
 - **No transaction-token subset checks, and no transaction-scoped callers.** Teammate turns carry no transaction, so the child checks of `delegate_task` don't apply, and this record starts no child. Context-token callers are refused (2.3). A durable grant that would let them in needs its own scope, expiry, revocation and execution-time checks, and is out of scope.
 - **Direct readers of the store or of Task objects** are outside Orka's privacy checks, as for every Session and Task (5.4).
-- **Kubernetes reads as the ServiceAccount.** Orka refuses every route to a Teammate's ServiceAccount (3.1), but whatever its Role grants on resources the Kubernetes API serves stays readable there to anyone who can mint a token for it or run a Pod as it. Its namespace's token and Pod creators are trusted with those reads.
+- **Kubernetes access as the ServiceAccount.** Orka refuses every route to a Teammate's ServiceAccount (3.1), and 2.2's policy refuses its writes to `core.orka.ai` and `gateway.orka.ai` objects. Whatever else its RBAC grants, reads on resources the Kubernetes API serves and writes in other API groups, stays usable there by anyone who can mint a token for it or run a Pod as it. Its namespace's token and Pod creators are trusted with that, and its Role should hold no write verb.
 
 Open questions for the owner of this record:
 
@@ -562,18 +573,21 @@ Each slice maps to one issue. Implementation waits for the scope change on #1662
    - A Task whose `sessionRef` names a gateway binding's Session fails with a reason that names the owner, instead of requeueing at session preparation until its deadline.
 3. **The `Teammate` kind and its admission.** The CRD, with the follow-up record's fields declared and refused (1.2); admin and viewer roles; both admission policies of 2.2; Ready conditions for the Agent, the ServiceAccount, purview references and the shared Agent or ServiceAccount tie-break; the two-step Agent hold (3.3); the API's refusal of every request authenticated as a Teammate's ServiceAccount; the start-up check for Task provenance admission. No turns yet.
    - Creating a Teammate without `impersonate` on its ServiceAccount, or without `use` on its Agent, is refused.
-   - A manifest that sets `autonomy`, `channels.delegates`, `purview.taskTemplates` or any other field 1.2 refuses is refused at admission, with and without strict field validation on the request.
+   - A manifest that sets `autonomy`, `channels.delegates`, `purview.taskTemplates` or another field that 1.2 reserves is rejected at admission, with and without strict field validation on the request.
    - A request authenticated as a Teammate's ServiceAccount to any Orka route, `GET` routes and `POST /mcp` included, gets 403, and its `create` of a Task through the Kubernetes API is denied. With no Teammate in the namespace, requests by every other caller are unaffected.
    - Naming an Agent that a running Task of another creator uses leaves that Task running and resumable; the Teammate reports `InUse` and holds the Agent once the Task ends. A Task of another creator created after the Teammate holds the Agent is refused at admission.
    - The controller refuses to start with `--teammates-enabled` and no Task provenance admission.
 4. **`providerHostedTools` in the runtime capability response** (3.3), sent only on the opt-in request header, in the built-in runtime images and the controller.
    - Each built-in runtime reports its provider-hosted tools when asked, and a runtime that sends a hosted web search lists it.
    - A controller that receives no field treats it as unknown, and a request without the header gets a response without the field, so an older controller still decodes responses from a runtime of this release.
-5. **The Teammate's Session and its owner-only inbox.** The `teammateInbox.v1` family and its capability in the in-tree backends, with the controller's claim loop, local replies and replay (5.2); the messages routes for the owner only, with the authentication-method check (2.3); one turn per entry; replay headers (6.1); Task admission and lock checks for Teammate Sessions and Agents; turn privacy on every Task route and on the approval paths (5.4); `teammate_read`; the status, suspend and resume routes.
+5. **The Teammate's Session and its owner-only inbox.** The `teammateInbox.v1` family: its optional interface, wire methods, conformance tests, SQLite layout and capability, with the controller's claim loop, local replies and replay (5.2); the Teammate-aware ACP Session branch (5.2); the messages routes for the owner only, with the authentication-method check (2.3); one turn per entry; replay headers (6.1); Task admission and lock checks for Teammate Sessions and Agents; turn privacy on every Task route and on the approval paths (5.4); `teammate_read`; the status, suspend and resume routes.
    - The owner posts a message, a turn answers it, and `GET .../messages` shows the reply. A scheduled wake then appends its turn to the same Session.
    - **Restart after commit.** With a Gateway and an adapter that counts its sends in the namespace, restarting the controller right after a turn's terminal projection commits leaves one readable local reply for the owner, zero adapter sends, and no second turn when the entry is replayed.
    - The replayed transcript of the third turn shows each earlier message's channel and whether it came from the owner or a wake.
-   - A native or ACP Task whose `sessionRef` names an idle Teammate Session, created with Task admission bypassed and with `--teammates-enabled` off, can neither lock the Session nor append to it.
+   - A native or ACP Task whose `sessionRef` names an idle Teammate Session, created with Task admission bypassed and with `--teammates-enabled` off, can neither lock the Session nor append to it, and an ACP Task that isn't the claimed entry's turn gets no lease or turn record on it.
+   - A turn's ACP plan selects the gateway Session type and runs with no native runtime session, and its lineage is verified against the family's entry.
+   - The next epoch's opening message and the reply to a message sent while suspended are written, though no turn Task holds the Session.
+   - A provider that reports `teammateInbox.v1` without the interface fails conformance, and a wire client never calls the family's methods on an adapter that doesn't report it.
    - Importing a dataset that holds a Teammate Session into a backend that doesn't announce the family is refused.
    - A Task the Teammate controller didn't create, naming the Teammate's Session, is refused at admission.
    - A namespace reader who isn't the owner gets 404 for a turn's result and 403 from the messages route. A context-token caller whose issuer and subject equal the owner's gets 403 from every Teammate route and 404 from the turn's Task routes, on REST and MCP, and can't decide an approval on a turn Task. The same caller still decides an approval on an ordinary Task as today.
