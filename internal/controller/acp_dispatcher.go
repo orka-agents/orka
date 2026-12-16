@@ -325,11 +325,11 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
-	unresolvedPools := d.reconcileProviderWaits(ctx, queued)
+	deferredPools := d.reconcileProviderWaits(ctx, queued)
 dispatchLoop:
 	for _, queuedTask := range queued {
 		poolKey := types.NamespacedName{Namespace: queuedTask.Namespace, Name: strings.TrimSpace(queuedTask.Status.Execution.RuntimePoolName)}
-		if unresolvedPools[poolKey] {
+		if deferredPools[poolKey] {
 			continue
 		}
 		select {
@@ -6281,6 +6281,7 @@ func (d *ACPDispatcher) requeueProvenNotAcceptedPromptAdmission(
 	if locallyWithheld {
 		proof = "locally_withheld_for_provider_backoff"
 		message = "runtime prompt submission was deferred and will be retried"
+		preserveBindings = task.Spec.SessionRef != nil
 	}
 	digestFields := map[string]any{
 		attemptIDField: attempt.ID, stateField: attempt.ExecutionState, versionField: attempt.Version, epochField: fence.Epoch,
@@ -6731,7 +6732,7 @@ func (d *ACPDispatcher) handlePromptStreamError(
 				if failure.Failed == nil {
 					failedMessage = "prompt failed during cancellation"
 				}
-				if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "cancel-failed"); transitionErr != nil {
+				if transitionErr := d.transitionAttemptToFailed(ctx, attemptID, fence, "cancel-failed", failedReason, failedMessage); transitionErr != nil {
 					return transitionErr
 				}
 				return recordACPPromptOutcomeIfSettled(

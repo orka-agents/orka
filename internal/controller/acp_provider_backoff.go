@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -153,7 +154,7 @@ func (d *ACPDispatcher) reconcileProviderWaits(ctx context.Context, queued []*co
 		err      error
 	}
 	pools := make(map[types.NamespacedName]poolLookup)
-	unresolved := make(map[types.NamespacedName]bool)
+	deferred := make(map[types.NamespacedName]bool)
 	for _, task := range queued {
 		poolName := strings.TrimSpace(task.Status.Execution.RuntimePoolName)
 		waiting := task.Status.Execution.Reason == corev1alpha1.TaskExecutionReasonWaitingForProvider
@@ -164,11 +165,14 @@ func (d *ACPDispatcher) reconcileProviderWaits(ctx context.Context, queued []*co
 		lookup, found := pools[poolKey]
 		if !found {
 			pool := &corev1alpha1.RuntimePool{}
-			lookup.err = d.Client.Get(ctx, poolKey, pool)
-			lookup.provider = acpProviderBackoffKey(pool)
+			if err := d.Client.Get(ctx, poolKey, pool); err == nil {
+				lookup.provider = acpProviderBackoffKey(pool)
+			} else {
+				lookup.err = client.IgnoreNotFound(err)
+			}
 			pools[poolKey] = lookup
 			if lookup.err != nil {
-				unresolved[poolKey] = true
+				deferred[poolKey] = true
 				logf.FromContext(ctx).Error(lookup.err, "resolve RuntimePool for provider rate-limit backoff", "pool", poolKey)
 			}
 		}
@@ -176,6 +180,7 @@ func (d *ACPDispatcher) reconcileProviderWaits(ctx context.Context, queued []*co
 			continue
 		}
 		if deadline := d.providerBackoff.deadline(lookup.provider, time.Now()); !deadline.IsZero() {
+			deferred[poolKey] = true
 			d.holdForProviderBackoff(ctx, task, lookup.provider, deadline)
 		} else if waiting {
 			if err := d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
@@ -187,7 +192,7 @@ func (d *ACPDispatcher) reconcileProviderWaits(ctx context.Context, queued []*co
 			}
 		}
 	}
-	return unresolved
+	return deferred
 }
 
 func acpProviderWaitState(state corev1alpha1.TaskExecutionState) bool {

@@ -227,6 +227,27 @@ func TestACPDispatcherHoldsQueuedTasksDuringProviderBackoff(t *testing.T) {
 			}
 		}
 	}
+	poolKey := client.ObjectKeyFromObject(pools[0])
+	if !dispatcher.reconcileProviderWaits(t.Context(), []*corev1alpha1.Task{limited})[poolKey] {
+		t.Fatal("held pool was not deferred before reservation")
+	}
+	if err := kubeClient.Delete(t.Context(), pools[0]); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher.providerBackoff.blocked("codex/gpt-5", now.Add(2*time.Minute))
+	for _, task := range []*corev1alpha1.Task{limited, reserved} {
+		if err := kubeClient.Get(t.Context(), client.ObjectKeyFromObject(task), task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dispatcher.reconcileProviderWaits(t.Context(), []*corev1alpha1.Task{limited, reserved})[poolKey] {
+		t.Fatal("deleted pool was deferred instead of leaving it to normal admission")
+	}
+	for _, task := range []*corev1alpha1.Task{limited, reserved} {
+		if task.Status.Execution.Reason != "" || task.Status.Execution.Message != "" {
+			t.Fatalf("%s retained a stale provider wait: %#v", task.Name, task.Status.Execution)
+		}
+	}
 }
 
 func TestACPProviderHoldStartsDuringPoolResolution(t *testing.T) {

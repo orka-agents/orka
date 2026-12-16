@@ -1509,8 +1509,17 @@ func TestPromptCancellationSettlementKeepsProviderBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if completed.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonProviderRateLimited ||
+		completed.Status.Execution.Message != "rate limited by provider (retry after 60s)" ||
 		!fixture.dispatcher.providerBackoff.blocked(acpProviderBackoffKey(pool), time.Now()) {
 		t.Fatalf("provider rate limit lost: %#v", completed.Status.Execution)
+	}
+	attempt, err := fixture.controlStore.GetPromptAttempt(fixture.ctx, fixture.attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ExecutionState != store.PromptExecutionFailed || attempt.TerminalReason != string(completed.Status.Execution.Reason) ||
+		attempt.OutcomeMarker != completed.Status.Execution.Message {
+		t.Fatalf("provider rate limit was not persisted on the failed PromptAttempt: %s, %q, %q", attempt.ExecutionState, attempt.TerminalReason, attempt.OutcomeMarker)
 	}
 	fixture.assertTerminalLifecycle(t, harnessv2.EventFailed, true)
 }
@@ -1569,7 +1578,8 @@ func TestPromptTimeoutPersistsProvenCancellationSettlement(t *testing.T) {
 				StopReason: harnessv2.ACPStopReasonRefusal, SettledAt: time.Now().UTC(),
 			},
 			wantState: corev1alpha1.TaskExecutionStateFailed, wantReason: "PromptFailed",
-			wantAttempt: store.PromptExecutionFailed, wantTerminal: harnessv2.EventFailed,
+			wantAttempt: store.PromptExecutionFailed, attemptReason: "PromptFailed",
+			attemptMessage: "prompt failed during cancellation", wantTerminal: harnessv2.EventFailed,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -3140,6 +3150,76 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 	}
 	if control.Lease != nil {
 		t.Fatalf("pre-prompt failure leaked Session mutation lease: %#v", control.Lease)
+	}
+}
+
+func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
+	ctx := t.Context()
+	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "withheld-prompt.db"))
+	defer closeStore()
+	continuity := newACPSessionTestContinuity(t, controlStore, ACPBootstrapLimits{})
+	control := ensureACPSessionForTest(t, continuity, fence, "withheld-prompt")
+	const taskUID, promptID, prompt = "withheld-task", "withheld-prompt", "inspect pwd"
+	turn, attempt := openACPSessionTurnForTest(t, continuity, controlStore, fence, control, taskUID, promptID, prompt)
+	for _, next := range []store.PromptExecutionState{
+		store.PromptExecutionReserved, store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+	} {
+		operation := "withheld-" + string(next)
+		var err error
+		attempt, err = controlStore.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
+			ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
+			NewState: next, OperationID: operation, OperationDigest: testControlDigestForDispatcher(operation),
+			UpdatedAt: attempt.UpdatedAt.Add(time.Second),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := providerBackoffPool("pool", "codex", "gpt-5")
+	pool.Namespace = control.Namespace
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: control.Namespace, Name: "withheld-task", UID: types.UID(taskUID)},
+		Spec: corev1alpha1.TaskSpec{
+			Type: corev1alpha1.TaskTypeAgent, Prompt: prompt,
+			SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName, Append: true},
+		},
+		Status: corev1alpha1.TaskStatus{Attempts: 1, Execution: &corev1alpha1.TaskExecutionStatus{
+			State: corev1alpha1.TaskExecutionStateSubmitting, Attempt: 1, PromptID: promptID,
+			ControllerEpoch: fence.Epoch, RequestDigest: attempt.RequestDigest, RuntimePoolName: pool.Name,
+		}},
+	}
+	kube := fake.NewClientBuilder().WithScheme(newTestScheme()).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool).Build()
+	epochs := NewControllerEpochManager(nil, fence.HolderID)
+	epochs.current = &store.ControllerEpoch{Name: fence.Name, Epoch: fence.Epoch, HolderID: fence.HolderID}
+	close(epochs.ready)
+	dispatcher := &ACPDispatcher{Client: kube, Store: controlStore, Sessions: continuity, Epochs: epochs}
+	provider := acpProviderBackoffKey(pool)
+	deadline, _ := dispatcher.providerBackoff.start(provider, time.Minute, time.Now())
+	binding := &ACPRuntimeSessionBinding{SessionUID: control.SessionUID, Generation: uint64(turn.Lease.Key.LeaseGeneration)}
+	if err := dispatcher.requeueProvenNotAcceptedPromptAdmission(ctx, task, attempt.ID, fence, errACPProviderBackoff, binding, false); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher.holdForProviderBackoff(ctx, task, provider, deadline)
+	if task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved || task.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForProvider {
+		t.Fatalf("Task did not wait for provider without submitting: %#v", task.Status.Execution)
+	}
+	if err := kube.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+		t.Fatal(err)
+	}
+	task.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
+	if err := kube.Update(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := dispatcher.settleQueuedTaskBeforeAdmission(ctx, task); err != nil || keep {
+		t.Fatalf("cancel held Task: keep=%t, err=%v", keep, err)
+	}
+	finalized, err := controlStore.GetSessionTurn(ctx, turn.Turn.ID)
+	if err != nil || finalized.State != store.SessionTurnFinalized || finalized.TerminalKind != store.SessionTurnOutcomeMarker {
+		t.Fatalf("withheld turn was not finalized: turn=%#v, err=%v", finalized, err)
+	}
+	control, err = controlStore.GetSessionControl(ctx, control.Namespace, control.SessionName)
+	if err != nil || control.Lease != nil {
+		t.Fatalf("withheld turn mutation lease was not released: control=%#v, err=%v", control, err)
 	}
 }
 
