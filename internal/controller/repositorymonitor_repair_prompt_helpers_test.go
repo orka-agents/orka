@@ -222,6 +222,83 @@ func TestRepositoryMonitorRepairReviewEvidencePreservesCompleteFindingsWhenTheyF
 	}
 }
 
+func TestRepositoryMonitorRepairReviewEvidenceKeepsLaterTitleOnlyBlocker(t *testing.T) {
+	t.Parallel()
+	findings := []repositoryMonitorReviewFinding{
+		{ID: "f-large", Priority: "P0", Title: strings.Repeat("T", repositoryMonitorValidationEvidenceLimit)},
+		{ID: "f-later", Priority: "P1", Title: "Missing error check", File: "worker.go", Line: 42},
+	}
+	record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+	evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+	if len(evidence.Findings) != 2 || evidence.OmittedBlockingFindings != 0 || evidence.Findings[0].ID != findings[0].ID ||
+		!evidence.Findings[0].Truncated || evidence.Findings[0].Title == "" {
+		t.Fatal("oversized title crowded out a blocker or lost its own excerpt")
+	}
+	got, want := evidence.Findings[1], findings[1]
+	if got.ID != want.ID || got.Title != want.Title || got.File != want.File || got.Line != want.Line || got.Truncated {
+		t.Fatalf("later blocker did not keep its complete evidence: %+v", got)
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceRestoresLocationsBeforeExpandingBodies(t *testing.T) {
+	t.Parallel()
+	const count = 20
+	findings := make([]repositoryMonitorReviewFinding, 0, count)
+	for index := range count {
+		findings = append(findings, repositoryMonitorReviewFinding{
+			ID: fmt.Sprintf("f-%03d", index), Priority: "P1", Title: "Check write errors",
+			File: strings.Repeat("subdir/", 36) + "write.go", Line: int64(index + 1),
+			Body: strings.Repeat("diagnostic ", 10), Recommendation: "Return the error.",
+		})
+	}
+	record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+	evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+	if len(evidence.Findings) != count || evidence.OmittedBlockingFindings != 0 {
+		t.Fatal("locations displaced blocker identities")
+	}
+	for index, got := range evidence.Findings {
+		want := findings[index]
+		if got.ID != want.ID || got.Recommendation != want.Recommendation ||
+			got.File != "" && (got.File != want.File || got.Line != want.Line) || got.File == "" && got.Line != 0 {
+			t.Fatalf("blocker lost its recommendation or got an altered location: %+v", got)
+		}
+	}
+	if evidence.Findings[0].File == "" {
+		t.Fatal("no location was restored for the highest-ranked blocker")
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceUsesEncodedCostForShortFindings(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		priority string
+		total    int
+		want     int
+	}{
+		{priority: "P1", total: 160, want: 139},
+		{priority: "P3", total: 220, want: 193},
+	} {
+		t.Run(test.priority, func(t *testing.T) {
+			findings := make([]repositoryMonitorReviewFinding, 0, test.total)
+			for index := range test.total {
+				findings = append(findings, repositoryMonitorReviewFinding{
+					ID: fmt.Sprintf("f-%03d", index), Priority: test.priority, Body: "x",
+				})
+			}
+			record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+			evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+			if len(evidence.Findings) < test.want || evidence.OmittedFindings != test.total-len(evidence.Findings) {
+				t.Fatalf("packed %d complete short findings and reported %d omissions; want at least %d findings", len(evidence.Findings), evidence.OmittedFindings, test.want)
+			}
+			for index, got := range evidence.Findings {
+				if got.ID != findings[index].ID || got.Body != findings[index].Body || got.Truncated || got.DetailsOmitted {
+					t.Fatalf("short finding was altered or out of order: %+v", got)
+				}
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorRepairReviewEvidenceCompactsHigherRankedFindingAgainstRemainingSpace(t *testing.T) {
 	t.Parallel()
 	ranked := []repositoryMonitorRankedRepairFinding{
