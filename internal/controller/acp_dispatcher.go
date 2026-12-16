@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -63,6 +64,11 @@ const (
 )
 
 const ACPTaskTimeoutReason = "TaskTimeout"
+
+const (
+	acpPullRequestHeadChangedReason  = "PullRequestHeadChanged"
+	acpPullRequestHeadChangedMessage = "pull request head changed before runtime admission"
+)
 
 const (
 	DefaultACPDispatchInterval               = time.Second
@@ -128,6 +134,7 @@ type ACPDispatcher struct {
 	LiveEvents               *liveevents.Broker
 	SubstrateRouter          *RuntimePoolSubstrateRouter
 	Informers                cache.Informers
+	MonitorPullRequestHead   func(context.Context, *corev1alpha1.RepositoryMonitor, int64) (string, error)
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
 	ACPProviderProxyEntraIdentity     string
@@ -3963,6 +3970,138 @@ func (d *ACPDispatcher) finalizeRecoveredTaskSessionAfterTerminal(
 	return d.reconcileUnfinalizedTaskSession(cleanupCtx, task, fence, session, cause)
 }
 
+func monitorDequeueWorkflow(task *corev1alpha1.Task) bool {
+	owner := metav1.GetControllerOf(task)
+	return (strings.HasPrefix(task.Name, "monrev-") || strings.HasPrefix(task.Name, "monrepair-")) &&
+		(task.Labels[labels.LabelCreatedBy] == repositoryMonitorTaskCreatedBy || (owner != nil && owner.Kind == "RepositoryMonitor"))
+}
+
+func monitorDequeueHeadValid(head string) bool {
+	if len(head) != 40 {
+		return false
+	}
+	_, err := hex.DecodeString(head)
+	return err == nil && head != strings.Repeat("0", 40)
+}
+
+func monitorDequeueBinding(task *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor) (repositoryMonitorPullRequest, bool) {
+	annotations := task.Annotations
+	number, err := strconv.ParseInt(annotations[labels.AnnotationMonitorItemNumber], 10, 64)
+	pr := repositoryMonitorPullRequest{Number: number, HeadSHA: annotations[labels.AnnotationMonitorHeadSHA]}
+	if err != nil || number <= 0 || !monitorDequeueHeadValid(pr.HeadSHA) || !monitor.DeletionTimestamp.IsZero() ||
+		validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, number) != nil {
+		return pr, false
+	}
+	owner, repo, err := repositoryMonitorOwnerRepository(monitor)
+	runID := annotations[labels.AnnotationMonitorRunID]
+	workspace := task.Spec.Workspace
+	if err != nil || !strings.EqualFold(annotations[labels.AnnotationGitHubRepository], owner+"/"+repo) ||
+		runID == "" || task.Spec.Type != corev1alpha1.TaskTypeAgent || workspace == nil || workspace.Ref != pr.HeadSHA {
+		return pr, false
+	}
+	if strings.HasPrefix(task.Name, "monrepair-") {
+		commandID := annotations[repositoryMonitorIssueAnnotationCommandID]
+		return pr, commandID != "" && workspace.Intent == corev1alpha1.WorkspaceIntentWrite && workspace.ExpectedRemoteSHA == pr.HeadSHA &&
+			task.Name == repositoryMonitorRepairTaskName(monitor, pr, &store.CommandEvent{ID: commandID})
+	}
+	if request := annotations[labels.AnnotationMonitorReviewLabelRequest]; request != "" {
+		runID = request
+	}
+	return pr, workspace.Intent == corev1alpha1.WorkspaceIntentRead && task.Name == repositoryMonitorReviewTaskName(monitor, &store.MonitorRun{ID: runID}, pr)
+}
+
+func monitorDequeueAttemptMatches(task *corev1alpha1.Task, attempt *store.PromptAttempt, attemptID string, fence store.ControllerEpochFence) bool {
+	return queuedPromptAttemptMatchesTask(attempt, task) && attempt.ID == attemptID &&
+		attempt.ControllerEpochName == fence.Name && attempt.ControllerEpoch == fence.Epoch && task.Status.Execution.ControllerEpoch == fence.Epoch
+}
+
+func monitorDequeueAttemptUnbound(attempt *store.PromptAttempt) bool {
+	return attempt.SessionUID == "" && attempt.SessionLeaseGeneration == 0 && attempt.RuntimeInstanceID == "" &&
+		attempt.DeliveryState == store.PromptDeliveryNotRequested
+}
+
+func (d *ACPDispatcher) guardMonitorPullRequestHead(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence) (bool, error) {
+	if !monitorDequeueWorkflow(task) {
+		return true, nil
+	}
+	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil || !monitorDequeueAttemptMatches(task, attempt, attemptID, fence) {
+		return false, err
+	}
+	if task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved &&
+		(attempt.ExecutionState == store.PromptExecutionSessionStarting || attempt.ExecutionState == store.PromptExecutionPlanned) {
+		return false, d.requeuePreSubmissionTask(ctx, task, attemptID, fence, errors.New("recover incomplete pre-submission rollback"))
+	}
+	if attempt.ExecutionState == store.PromptExecutionCancelled && attempt.TerminalReason == acpPullRequestHeadChangedReason {
+		return false, d.recoverMissingStandaloneTerminalProjection(ctx, task, attempt)
+	}
+	if attempt.ExecutionState != store.PromptExecutionQueued && attempt.ExecutionState != store.PromptExecutionReserved {
+		return false, nil
+	}
+	head, expected, checked := d.readMonitorDequeueHead(ctx, task)
+	if !checked {
+		return false, nil
+	}
+	latest := &corev1alpha1.Task{}
+	reader := uncachedReader(d.APIReader, d.Client)
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(task), latest); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if latest.UID != task.UID || latest.Status.Execution == nil || latest.Status.Execution.State != task.Status.Execution.State {
+		return false, nil
+	}
+	current, err := d.Store.GetPromptAttempt(ctx, attemptID)
+	if err != nil || !monitorDequeueAttemptMatches(latest, current, attemptID, fence) ||
+		current.Version != attempt.Version || current.ExecutionState != attempt.ExecutionState {
+		return false, err
+	}
+	if settled, err := d.settleTaskBeforeRuntimeAdmission(ctx, latest); settled || err != nil {
+		return false, err
+	}
+	if latest.ResourceVersion != task.ResourceVersion {
+		return false, nil
+	}
+	if strings.EqualFold(head, expected) {
+		return true, nil
+	}
+	if !monitorDequeueAttemptUnbound(current) {
+		return false, nil
+	}
+	if err := d.cancelPromptAttempt(ctx, current, fence, "pull-request-head-changed-before-admission", acpPullRequestHeadChangedReason, acpPullRequestHeadChangedMessage); err != nil {
+		return false, err
+	}
+	return false, d.failTaskBeforeRuntimeAdmission(ctx, latest, attemptID, corev1alpha1.TaskExecutionStateCancelled,
+		corev1alpha1.TaskExecutionOutcomeCancelled, acpPullRequestHeadChangedReason, acpPullRequestHeadChangedMessage)
+}
+
+func (d *ACPDispatcher) readMonitorDequeueHead(ctx context.Context, task *corev1alpha1.Task) (string, string, bool) {
+	owner := metav1.GetControllerOf(task)
+	if d.MonitorPullRequestHead == nil || owner == nil || owner.UID == "" || owner.Kind != "RepositoryMonitor" || owner.APIVersion != corev1alpha1.GroupVersion.String() {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	reader := uncachedReader(d.APIReader, d.Client)
+	monitor := &corev1alpha1.RepositoryMonitor{}
+	key := types.NamespacedName{Namespace: task.Namespace, Name: owner.Name}
+	if err := reader.Get(ctx, key, monitor); err != nil || monitor.UID != owner.UID {
+		return "", "", false
+	}
+	pr, valid := monitorDequeueBinding(task, monitor)
+	if !valid {
+		return "", "", false
+	}
+	head, err := d.MonitorPullRequestHead(ctx, monitor, pr.Number)
+	if err != nil || !monitorDequeueHeadValid(head) || ctx.Err() != nil {
+		return "", "", false
+	}
+	latest := &corev1alpha1.RepositoryMonitor{}
+	if err := reader.Get(ctx, key, latest); err != nil || latest.UID != monitor.UID || latest.Generation != monitor.Generation || !latest.DeletionTimestamp.IsZero() {
+		return "", "", false
+	}
+	return head, pr.HeadSHA, true
+}
+
 //nolint:gocyclo // Reservation and its rollback paths form one fenced state transition.
 func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Task) (*corev1alpha1.Task, acpDispatchTarget, error) {
 	steps := newACPDispatchScanTimer(time.Now, false)
@@ -3987,6 +4126,9 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 	}
 	attemptID, err := promptAttemptIDFromTask(task)
 	if err != nil {
+		return nil, acpDispatchTarget{}, err
+	}
+	if ready, err := d.guardMonitorPullRequestHead(ctx, task, attemptID, fence); err != nil || !ready {
 		return nil, acpDispatchTarget{}, err
 	}
 	var target acpDispatchTarget
@@ -7245,13 +7387,18 @@ func (d *ACPDispatcher) transitionAttemptToCancelled(
 	reason corev1alpha1.TaskExecutionReason,
 	message string,
 ) error {
-	if strings.TrimSpace(string(reason)) == "" || strings.TrimSpace(message) == "" {
-		return errors.New("terminal attempt classification requires a reason and message")
-	}
 	attempt, err := d.Store.GetPromptAttempt(ctx, id)
 	if err != nil {
 		return err
 	}
+	return d.cancelPromptAttempt(ctx, attempt, fence, operation, reason, message)
+}
+
+func (d *ACPDispatcher) cancelPromptAttempt(ctx context.Context, attempt *store.PromptAttempt, fence store.ControllerEpochFence, operation string, reason corev1alpha1.TaskExecutionReason, message string) error {
+	if strings.TrimSpace(string(reason)) == "" || strings.TrimSpace(message) == "" {
+		return errors.New("terminal attempt classification requires a reason and message")
+	}
+	id := attempt.ID
 	target := store.PromptExecutionCancelled
 	if attempt.ExecutionState == target {
 		if attempt.TerminalReason != string(reason) || attempt.OutcomeMarker != message {

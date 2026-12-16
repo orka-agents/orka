@@ -115,6 +115,56 @@ func TestRepositoryMonitorInventoryPreservesPreTaskRepairFailure(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorRepairSkipsDequeuedStaleHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("dequeued-repair")
+	task := repositoryMonitorReviewIngestTestTask("stale-repair-task", monitor.Name, 3, "old-head")
+	task.UID = "stale-repair-uid"
+	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateCancelled, Reason: acpPullRequestHeadChangedReason}
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	r := &RepositoryMonitorReconciler{Store: db, Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(task).Build()}
+	job := &store.RepairJob{ID: "stale-repair-job", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		PRNumber: 3, HeadSHA: "old-head", TaskName: task.Name, Phase: repositoryMonitorRepairPhaseQueued}
+	if err := db.CreateRepairJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	mutation := &store.GitHubMutationRecord{ID: repositoryMonitorRepairPushMutationID(job.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Operation: pushBranchAction, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: job.PRNumber, TargetSHA: job.HeadSHA,
+		RequestDigest: repositoryMonitorRepairTaskDigest(task), Status: repositoryMonitorAutomergeStateStarted, PendingAt: &now}
+	if err := db.CreateGitHubMutationRecord(ctx, mutation); err != nil {
+		t.Fatal(err)
+	}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		ItemKey: "3", Number: 3, HeadSHA: "new-head", RepairState: repositoryMonitorRepairPhaseQueued}
+	if err := db.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if ingested, err := r.ingestCompletedRepositoryMonitorRepairTasks(ctx, monitor); err != nil || ingested != want {
+			t.Fatalf("ingested=%t err=%v, want %t", ingested, err, want)
+		}
+	}
+	gotJob, err := db.GetRepairJob(ctx, monitor.Namespace, job.ID)
+	if err != nil || gotJob.Phase != repositoryMonitorRepairPhaseSkipped || gotJob.CompletedAt == nil || gotJob.LastError != "" || gotJob.PushedSHA != "" {
+		t.Fatalf("unexpected stale job settlement: job=%+v err=%v", gotJob, err)
+	}
+	gotMutation, err := db.GetGitHubMutationRecord(ctx, monitor.Namespace, mutation.ID)
+	if err != nil || gotMutation.Status != repositoryMonitorRepairPhaseSkipped || gotMutation.PendingAt != nil || gotMutation.ExternalID != "" {
+		t.Fatalf("unexpected stale push settlement: mutation=%+v err=%v", gotMutation, err)
+	}
+	gotItem, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, item.Kind, item.ItemKey)
+	if err != nil || gotItem.HeadSHA != item.HeadSHA || gotItem.RepairState != item.RepairState {
+		t.Fatalf("new head changed: item=%+v err=%v", gotItem, err)
+	}
+}
+
 func TestRepositoryMonitorTerminalRepairProjectionUsesCurrentHeadEvidence(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
