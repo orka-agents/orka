@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { SonarPing } from '@/components/ui/sonar-ping'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useFreshness } from '@/hooks/use-freshness'
@@ -40,15 +40,15 @@ export function ActivitySpotlight({ task, latestEvent, following, eventError = f
 
   if (!task) {
     return (
-      <Card>
-        <CardContent className="flex flex-col items-center gap-3 py-8">
+      <section>
+        <div className="flex flex-col items-center gap-3 rounded-[10px] border border-border bg-background px-4 py-8">
           <SonarPing />
           <p className="text-sm font-medium">No active task</p>
           <p className="text-xs text-muted-foreground">
             Running agents in this namespace will spotlight here as they start.
           </p>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     )
   }
 
@@ -60,12 +60,10 @@ export function ActivitySpotlight({ task, latestEvent, following, eventError = f
   const liveLabel = terminal ? 'Completed' : running ? (following ? 'Following live' : 'Paused') : 'Not running'
 
   return (
-    <Card className={cn('border-l-2', running ? 'border-l-live' : 'border-l-transparent', justUpdated && 'motion-safe:animate-freshness')}>
-      <CardContent className="space-y-2 py-5">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            {heading}
-          </p>
+    <section className="space-y-3">
+      <SectionHeader title={heading} />
+      <div className={cn('space-y-2 rounded-[10px] border border-l-2 border-border bg-background px-4 py-4', running ? 'border-l-live' : 'border-l-border', justUpdated && 'motion-safe:animate-freshness')}>
+        <div className="flex items-center justify-end gap-3">
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
             <span
               aria-hidden="true"
@@ -105,7 +103,7 @@ export function ActivitySpotlight({ task, latestEvent, following, eventError = f
         ) : (
           headline && <p className="truncate text-sm text-muted-foreground">{headline}</p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

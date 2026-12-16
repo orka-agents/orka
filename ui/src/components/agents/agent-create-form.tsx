@@ -1,9 +1,11 @@
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useCreateAgent } from '@/hooks/use-agents'
 import { useProviderList } from '@/hooks/use-providers'
@@ -17,6 +19,15 @@ import {
 } from '@/lib/agent-runtime'
 
 const PROVIDER_DOCS_URL = 'https://orka-agents.github.io/orka/docs/reference/configuration#provider'
+
+function FormGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="label-mono text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  )
+}
 
 export function AgentCreateForm() {
   const navigate = useAppNavigate()
@@ -176,21 +187,29 @@ export function AgentCreateForm() {
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Create Agent" description="Configure a native AI agent or an ACP runtime profile" />
-      <Card>
-        <CardHeader>
-          <CardTitle>Agent Configuration</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
+    <Page>
+      <div className="mx-auto flex w-full max-w-[720px] min-w-0 flex-col gap-8">
+      <PageHeader
+        breadcrumb={
+          <>
+            <Link to="/agents" className="font-medium hover:text-foreground">Agents</Link>
+            <span aria-hidden="true">/</span>
+            <span>New</span>
+          </>
+        }
+        title="Create agent"
+        description="Configure a native AI agent or an ACP runtime profile."
+      />
+      <Card className="gap-0 p-5 min-[700px]:p-7">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-7">
+            <FormGroup label="Agent">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="agent-name" className="text-sm font-medium">Name</label>
-                <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-agent" required />
+                <label htmlFor="agent-name" className="text-[13px] font-semibold">Name</label>
+                <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. release-captain" required />
               </div>
               <div className="space-y-2">
-                <label htmlFor="agent-mode" className="text-sm font-medium">Mode</label>
+                <label htmlFor="agent-mode" className="text-[13px] font-semibold">Mode</label>
                 <Select value={mode} onValueChange={handleModeChange}>
                   <SelectTrigger id="agent-mode"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -200,12 +219,13 @@ export function AgentCreateForm() {
                 </Select>
               </div>
             </div>
+            </FormGroup>
 
             {mode === 'ai' && (
-              <div className="space-y-4">
+              <FormGroup label="Model">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="agent-provider" className="text-sm font-medium">Provider</label>
+                    <label htmlFor="agent-provider" className="text-[13px] font-semibold">Provider</label>
                     <Select
                       value={provider}
                       onValueChange={(value) => {
@@ -232,55 +252,55 @@ export function AgentCreateForm() {
                       </SelectContent>
                     </Select>
                     {providersError ? (
-                      <p role="alert" className="text-xs text-destructive">
+                      <p role="alert" className="text-[13px] text-destructive">
                         Providers unavailable: {providersError instanceof Error ? providersError.message : 'unknown error'}
                       </p>
                     ) : !providersLoading && providers.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-[13px] text-muted-foreground">
                         No Providers in {namespace}. Create a Provider resource first;{' '}
                         <a href={PROVIDER_DOCS_URL} target="_blank" rel="noreferrer" className="text-primary underline">see the Provider reference</a>.
                       </p>
                     ) : null}
                     {providerMissing && (
-                      <p id="agent-provider-error" role="alert" className="text-xs text-destructive">
+                      <p id="agent-provider-error" role="alert" className="text-[13px] text-destructive">
                         Select a Provider for native AI agents.
                       </p>
                     )}
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="agent-model" className="text-sm font-medium">Model</label>
+                    <label htmlFor="agent-model" className="text-[13px] font-semibold">Model</label>
                     <Input
                       id="agent-model"
                       value={model}
                       onChange={(e) => setModel(e.target.value)}
                       placeholder={selectedProvider?.defaultModel || 'Model identifier'}
                     />
-                    <p className="text-xs text-muted-foreground">Leave empty to use the Provider&apos;s default model.</p>
+                    <p className="text-[13px] text-muted-foreground">Leave empty to use the Provider&apos;s default model.</p>
                   </div>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="agent-temperature" className="text-sm font-medium">Temperature</label>
+                    <label htmlFor="agent-temperature" className="text-[13px] font-semibold">Temperature</label>
                     <Input id="agent-temperature" type="number" step="any" min="0" max="2" value={temperature} onChange={(e) => setTemperature(e.target.value)} />
-                    <p className="text-xs text-muted-foreground">Leave empty to use the model&apos;s default. Claude Opus 4.7 and later models don&apos;t accept a temperature, so Orka doesn&apos;t send one.</p>
+                    <p className="text-[13px] text-muted-foreground">Leave empty to use the model&apos;s default. Claude Opus 4.7 and later models don&apos;t accept a temperature, so Orka doesn&apos;t send one.</p>
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="agent-max-tokens" className="text-sm font-medium">Max Tokens</label>
+                    <label htmlFor="agent-max-tokens" className="text-[13px] font-semibold">Max tokens</label>
                     <Input id="agent-max-tokens" type="number" min="1" step="1" value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="agent-secret-ref" className="text-sm font-medium">Secret Reference</label>
-                  <SecretNameField id="agent-secret-ref" value={secretRef} onChange={setSecretRef} placeholder="Select a secret..." />
-                  <p className="text-xs text-muted-foreground">Kubernetes Secret containing native AI provider credentials</p>
+                  <label htmlFor="agent-secret-ref" className="text-[13px] font-semibold">Secret reference</label>
+                  <SecretNameField id="agent-secret-ref" value={secretRef} onChange={setSecretRef} placeholder="Select a secret…" />
+                  <p className="text-[13px] text-muted-foreground">Kubernetes Secret containing native AI provider credentials.</p>
                 </div>
-              </div>
+              </FormGroup>
             )}
 
             {mode === 'runtime' && (
-              <div className="space-y-4 rounded-md border bg-muted/20 p-4">
+              <FormGroup label="Runtime">
                 <div className="space-y-2">
-                  <label htmlFor="agent-runtime-source" className="text-sm font-medium">Runtime source</label>
+                  <label htmlFor="agent-runtime-source" className="text-[13px] font-semibold">Runtime source</label>
                   <Select value={runtimeSource} onValueChange={(value) => setRuntimeSource(value as 'built-in' | 'external')}>
                     <SelectTrigger id="agent-runtime-source"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -288,14 +308,14 @@ export function AgentCreateForm() {
                       <SelectItem value="external">External v2 AgentRuntime</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     Runtime credentials and publication credentials are never copied into the ACP process tree.
                   </p>
                 </div>
 
                 {runtimeSource === 'built-in' ? (
                   <div className="space-y-2">
-                    <label htmlFor="agent-runtime-profile" className="text-sm font-medium">Runtime profile</label>
+                    <label htmlFor="agent-runtime-profile" className="text-[13px] font-semibold">Runtime profile</label>
                     <Select value={runtimeType} onValueChange={(value) => setRuntimeType(value as BuiltInAgentRuntimeType)}>
                       <SelectTrigger id="agent-runtime-profile"><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -306,14 +326,14 @@ export function AgentCreateForm() {
                       </SelectContent>
                     </Select>
                     {runtimeType === 'opencode' && (
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-[13px] text-muted-foreground">
                         Reviewed native-tool defaults: Read, Write, Edit, Bash, Glob, and Grep; bash enabled.
                       </p>
                     )}
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <label htmlFor="agent-runtime-ref" className="text-sm font-medium">AgentRuntime name</label>
+                    <label htmlFor="agent-runtime-ref" className="text-[13px] font-semibold">AgentRuntime name</label>
                     <Input
                       id="agent-runtime-ref"
                       value={runtimeRef}
@@ -321,13 +341,13 @@ export function AgentCreateForm() {
                       placeholder="external-codex"
                       required
                     />
-                    <p className="text-xs text-muted-foreground">The registration must pass the orka.harness.v2 conformance profile.</p>
+                    <p className="text-[13px] text-muted-foreground">The registration must pass the orka.harness.v2 conformance profile.</p>
                   </div>
                 )}
 
                 {runtimeSource === 'built-in' && (
                   <div className="space-y-2">
-                    <label htmlFor="runtime-model" className="text-sm font-medium">Model</label>
+                    <label htmlFor="runtime-model" className="text-[13px] font-semibold">Model</label>
                     <Input
                       id="runtime-model"
                       value={model}
@@ -336,14 +356,14 @@ export function AgentCreateForm() {
                       required
                     />
                     {runtimeType === 'opencode' && (
-                      <p className="text-xs text-muted-foreground">OpenCode model IDs use provider/model form.</p>
+                      <p className="text-[13px] text-muted-foreground">OpenCode model IDs use provider/model form.</p>
                     )}
                   </div>
                 )}
                 {runtimeSource === 'built-in' && runtimeType === 'opencode' && (
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
-                      <label htmlFor="runtime-context-window" className="text-sm font-medium">Context Window</label>
+                      <label htmlFor="runtime-context-window" className="text-[13px] font-semibold">Context Window</label>
                       <Input
                         id="runtime-context-window"
                         type="number"
@@ -355,7 +375,7 @@ export function AgentCreateForm() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <label htmlFor="runtime-max-tokens" className="text-sm font-medium">Max Output Tokens</label>
+                      <label htmlFor="runtime-max-tokens" className="text-[13px] font-semibold">Max Output Tokens</label>
                       <Input
                         id="runtime-max-tokens"
                         type="number"
@@ -366,47 +386,46 @@ export function AgentCreateForm() {
                         placeholder="4096"
                       />
                     </div>
-                    <p className="text-xs text-muted-foreground md:col-span-2">
+                    <p className="text-[13px] text-muted-foreground md:col-span-2">
                       Use reviewed ceilings for the selected model. Orka pins them into the immutable runtime profile.
                     </p>
                   </div>
                 )}
-              </div>
+              </FormGroup>
             )}
 
             {(mode === 'ai' || runtimeSource === 'built-in') && (
+              <FormGroup label="Behaviour">
               <div className="space-y-2">
-                <label htmlFor="agent-system-prompt" className="text-sm font-medium">System Prompt</label>
+                <label htmlFor="agent-system-prompt" className="text-[13px] font-semibold">System prompt</label>
                 <textarea
                   id="agent-system-prompt"
-                  className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-24 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   value={systemPrompt}
                   onChange={(e) => setSystemPrompt(e.target.value)}
-                  placeholder="Optional system prompt..."
+                  placeholder="What this agent does and how it should work"
                 />
               </div>
-            )}
-
-            {(mode === 'ai' || runtimeSource === 'built-in') && (
               <div className="space-y-2">
-                <label htmlFor="agent-soul" className="text-sm font-medium">Soul (optional)</label>
-                <textarea className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" id="agent-soul" value={soul} onChange={(e) => setSoul(e.target.value)} rows={5} maxLength={8192}
+                <label htmlFor="agent-soul" className="text-[13px] font-semibold">Soul (optional)</label>
+                <textarea className="flex min-h-24 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" id="agent-soul" value={soul} onChange={(e) => setSoul(e.target.value)} rows={5} maxLength={8192}
                   placeholder="Persistent persona and communication defaults, separate from role instructions." />
-                <p className="text-xs text-muted-foreground">Maximum 8 KiB. New revisions require a new Session. Use YAML for digest-pinned ConfigMap sources.</p>
+                <p className="text-[13px] text-muted-foreground">Maximum 8 KiB. New revisions require a new Session. Use YAML for digest-pinned ConfigMap sources.</p>
               </div>
+              </FormGroup>
             )}
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={createAgent.isPending}>
-                {createAgent.isPending ? 'Creating...' : 'Create Agent'}
+                {createAgent.isPending ? 'Creating...' : 'Create agent'}
               </Button>
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/agents' })}>
                 Cancel
               </Button>
             </div>
           </form>
-        </CardContent>
       </Card>
-    </div>
+      </div>
+    </Page>
   )
 }

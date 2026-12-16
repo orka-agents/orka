@@ -117,6 +117,8 @@ describe('ToolList', () => {
     expect(screen.getByText('custom-tool')).toBeInTheDocument()
     expect(screen.getByText('Create a task')).toBeInTheDocument()
     expect(screen.getByText('A custom tool')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Custom' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Built-in' })).toBeInTheDocument()
   })
 
   it('built-in tools show "Built-in" badge', async () => {
@@ -133,8 +135,9 @@ describe('ToolList', () => {
 
     render(<ToolList />)
     await waitFor(() => {
-      expect(screen.getByText('Built-in')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Built-in' })).toBeInTheDocument()
     })
+    expect(screen.queryByRole('heading', { name: 'Custom' })).not.toBeInTheDocument()
   })
 
   it('built-in tools report no availability status instead of a fixed "Available"', async () => {
@@ -191,8 +194,9 @@ describe('ToolList', () => {
 
     render(<ToolList />)
     await waitFor(() => {
-      expect(screen.getByText('Custom')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Custom' })).toBeInTheDocument()
     })
+    expect(screen.queryByRole('heading', { name: 'Built-in' })).not.toBeInTheDocument()
   })
 
   it('available tool shows "Available" status badge', async () => {

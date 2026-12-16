@@ -46,7 +46,7 @@ import { useAuthStore } from '@/stores/auth'
 import { TaskCreateForm } from './task-create-form'
 
 async function openWriteWorkspace(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByText(/Advanced Options/))
+  await user.click(screen.getByText(/Advanced options/))
   await user.click(screen.getByText(/Workspace policy/))
   const intentTrigger = screen.getByText('Workspace intent').closest('.space-y-2')!.querySelector('[role="combobox"]')!
   fireEvent.pointerDown(intentTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
@@ -166,15 +166,15 @@ describe('TaskCreateForm', () => {
     render(<TaskCreateForm />)
     expect(screen.getByText('Name')).toBeInTheDocument()
     expect(screen.getByText('Type')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('my-task')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('e.g. nightly-report')).toBeInTheDocument()
   })
 
   it('container type shows image and command inputs', () => {
     render(<TaskCreateForm />)
     expect(screen.getByText('Image')).toBeInTheDocument()
     expect(screen.getByText('Command')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('alpine:latest')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('echo hello')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('e.g. alpine:3.20')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('sh -c "echo hello world"')).toBeInTheDocument()
   })
 
   it('AI type shows provider, model, prompt fields', async () => {
@@ -205,14 +205,14 @@ describe('TaskCreateForm', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Agent' }))
 
     await waitFor(() => {
-      expect(screen.getByText('Agent Reference')).toBeInTheDocument()
+      expect(screen.getByText('Agent reference')).toBeInTheDocument()
     })
     expect(screen.getByText('Prompt')).toBeInTheDocument()
   })
 
-  it('renders Create Task and Cancel buttons', () => {
+  it('renders Create task and Cancel buttons', () => {
     render(<TaskCreateForm />)
-    expect(screen.getByRole('button', { name: 'Create Task' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create task' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
@@ -220,11 +220,11 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'test-task')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'nginx:latest')
-    await user.type(screen.getByPlaceholderText('echo hello'), 'ls -la')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'test-task')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'nginx:latest')
+    await user.type(screen.getByPlaceholderText('sh -c "echo hello world"'), 'ls -la')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('Task created')
@@ -243,10 +243,10 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'quoted')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine:latest')
-    await user.type(screen.getByPlaceholderText('echo hello'), 'sh -c "echo UI_TASK_OK"')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'quoted')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine:latest')
+    await user.type(screen.getByPlaceholderText('sh -c "echo hello world"'), 'sh -c "echo UI_TASK_OK"')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('Task created')
@@ -259,14 +259,14 @@ describe('TaskCreateForm', () => {
     render(<TaskCreateForm />)
 
     expect(screen.getByText(/Split like a shell/)).toBeInTheDocument()
-    await user.type(screen.getByPlaceholderText('my-task'), 'bad-quote')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine:latest')
-    await user.type(screen.getByPlaceholderText('echo hello'), 'sh -c "echo oops')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'bad-quote')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine:latest')
+    await user.type(screen.getByPlaceholderText('sh -c "echo hello world"'), 'sh -c "echo oops')
 
     expect(screen.getByRole('alert')).toHaveTextContent('Unterminated double quote in command')
-    expect(screen.getByPlaceholderText('echo hello')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByPlaceholderText('sh -c "echo hello world"')).toHaveAttribute('aria-invalid', 'true')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(toast.error).toHaveBeenCalledWith('Command is invalid: Unterminated double quote in command')
     expect(toast.success).not.toHaveBeenCalled()
     expect(mockNavigate).not.toHaveBeenCalled()
@@ -276,10 +276,10 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'no-cmd-task')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'nginx:latest')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'no-cmd-task')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'nginx:latest')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('Task created')
@@ -301,10 +301,10 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'bad-task')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'nginx')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'bad-task')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'nginx')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalled()
@@ -316,14 +316,14 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'ai-task')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
     const providerTrigger = screen.getByRole('combobox', { name: 'AI provider' })
     fireEvent.pointerDown(providerTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: 'Anthropic' }))
     await user.type(screen.getByPlaceholderText('claude-sonnet-4-20250514'), 'my-model')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Hello AI')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Hello AI')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('Task created')
@@ -363,9 +363,9 @@ describe('TaskCreateForm', () => {
     expect(screen.getByText(/Provider \/ model overrides/)).toBeInTheDocument()
     expect(screen.getByText(/built-in CLI runtime are hidden/)).toBeInTheDocument()
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'ai-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Summarize')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Summarize')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted).toMatchObject({ type: 'ai', agentRef: { name: 'native-agent' }, ai: { prompt: 'Summarize' } })
@@ -409,9 +409,9 @@ describe('TaskCreateForm', () => {
     await waitFor(() => expect(agentCalls).toBeGreaterThan(1))
     await waitFor(() => expect(screen.queryByTestId('ai-agent-info-card')).not.toBeInTheDocument())
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'ai-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Summarize')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Summarize')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(toast.error).toHaveBeenCalledWith('Select an Agent or a Provider for the AI task')
     expect(submitted).toBeUndefined()
   })
@@ -456,9 +456,9 @@ describe('TaskCreateForm', () => {
     expect(disclosure).toHaveAttribute('aria-controls', 'ai-model-overrides')
     expect(document.getElementById('ai-model-overrides')).toBeNull()
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'ai-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Summarize')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Summarize')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     await waitFor(() => expect(submitted).toHaveLength(1))
     expect(submitted[0]).toMatchObject({ agentRef: { name: 'native-agent' }, ai: { prompt: 'Summarize' } })
     expect(submitted[0].ai).not.toHaveProperty('provider')
@@ -469,8 +469,8 @@ describe('TaskCreateForm', () => {
     render(<TaskCreateForm />)
     await enterInlineProvider()
     await pickAgent()
-    await user.type(screen.getByPlaceholderText('my-task'), 'ai-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Summarize')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ai-task')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Summarize')
     disclosure = screen.getByRole('button', { name: /Provider \/ model overrides/ })
 
     await user.click(disclosure)
@@ -478,7 +478,7 @@ describe('TaskCreateForm', () => {
     expect(document.getElementById('ai-model-overrides')).not.toBeNull()
     expect(screen.getByPlaceholderText('Agent default')).toHaveValue('')
     await user.type(screen.getByPlaceholderText('Agent default'), 'claude-opus-4-1')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     await waitFor(() => expect(submitted).toHaveLength(2))
     expect(submitted[1].ai).toEqual({ prompt: 'Summarize', model: 'claude-opus-4-1' })
   })
@@ -520,14 +520,14 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'bad-escape')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine:latest')
-    await user.type(screen.getByPlaceholderText('echo hello'), 'echo foo\\')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'bad-escape')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine:latest')
+    await user.type(screen.getByPlaceholderText('sh -c "echo hello world"'), 'echo foo\\')
 
     expect(screen.getByRole('alert')).toHaveTextContent('Trailing backslash in command')
-    expect(screen.getByPlaceholderText('echo hello')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByPlaceholderText('sh -c "echo hello world"')).toHaveAttribute('aria-invalid', 'true')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(toast.error).toHaveBeenCalledWith('Command is invalid: Trailing backslash in command')
     expect(toast.success).not.toHaveBeenCalled()
   })
@@ -563,16 +563,16 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'inline-ai')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Hello')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'inline-ai')
+    await user.type(screen.getByPlaceholderText('What should the model do?'), 'Hello')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(toast.error).toHaveBeenCalledWith('Select an Agent or a Provider for the AI task')
 
     const providerTrigger = screen.getByRole('combobox', { name: 'AI provider' })
     fireEvent.pointerDown(providerTrigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: 'OpenAI' }))
     await user.type(screen.getByPlaceholderText('claude-sonnet-4-20250514'), 'gpt-5')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted).toMatchObject({ type: 'ai', ai: { provider: 'openai', model: 'gpt-5', prompt: 'Hello' } })
@@ -593,10 +593,10 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'agent-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Do something')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'agent-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Do something')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith('Task created')
@@ -611,7 +611,7 @@ describe('TaskCreateForm', () => {
     expect(screen.queryByText('Priority')).not.toBeInTheDocument()
     expect(screen.queryByText('Timeout')).not.toBeInTheDocument()
 
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.click(screen.getByText(/Advanced options/))
 
     expect(screen.getByText('Priority')).toBeInTheDocument()
     expect(screen.getByText('Timeout')).toBeInTheDocument()
@@ -633,7 +633,7 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.click(screen.getByText(/Advanced options/))
     expect(screen.queryByText('Max Turns')).not.toBeInTheDocument()
     expect(screen.queryByText('Allow Bash')).not.toBeInTheDocument()
 
@@ -692,9 +692,9 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'prompt-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Answer a question')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'prompt-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Answer a question')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted.workspace).toBeUndefined()
@@ -713,12 +713,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'branch-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Review the repository')
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'branch-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Review the repository')
+    await user.click(screen.getByText(/Advanced options/))
     await user.click(screen.getByText(/Workspace policy/))
     await user.type(screen.getByLabelText('Source branch'), 'main')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith('Source branch requires a source repository URL'),
@@ -739,12 +739,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'ssh-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Review the repository')
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'ssh-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Review the repository')
+    await user.click(screen.getByText(/Advanced options/))
     await user.click(screen.getByText(/Workspace policy/))
     await user.type(screen.getByLabelText('Source repository URL'), 'git@github.com:owner/repo.git')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted.workspace.gitRepo).toBe('https://github.com/owner/repo')
@@ -763,12 +763,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'bad-url-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Review the repository')
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'bad-url-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Review the repository')
+    await user.click(screen.getByText(/Advanced options/))
     await user.click(screen.getByText(/Workspace policy/))
     await user.type(screen.getByLabelText('Source repository URL'), 'http://github.com/owner/repo')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('credential-free HTTPS URL')),
@@ -789,9 +789,9 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'write-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Update the repository')
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'write-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Update the repository')
+    await user.click(screen.getByText(/Advanced options/))
     await user.click(screen.getByText(/Workspace policy/))
 
     const intentTrigger = screen.getByText('Workspace intent').closest('.space-y-2')!.querySelector('[role="combobox"]')!
@@ -816,7 +816,7 @@ describe('TaskCreateForm', () => {
     await user.type(screen.getByPlaceholderText('Leave empty for an Orka-owned branch'), 'orka/change')
     await user.type(screen.getByLabelText('Pull request base branch'), 'main')
     await user.click(screen.getByRole('switch', { name: /Reconcile a pull request/ }))
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted.workspace).toEqual({
@@ -852,12 +852,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'write-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Update the repository')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'write-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Update the repository')
     await openWriteWorkspace(user)
     await user.type(screen.getByLabelText('Source repository URL'), '   ')
     await user.type(screen.getByLabelText('Publication write credential Secret'), 'target-write')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     expect(toast.error).toHaveBeenCalledWith('Source repository URL is required for write workspaces')
     expect(postCount).toBe(0)
@@ -877,12 +877,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'write-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Update the repository')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'write-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Update the repository')
     await openWriteWorkspace(user)
     await user.type(screen.getByLabelText('Source repository URL'), 'https://github.com/source/repo')
     await user.type(screen.getByLabelText('Publication write credential Secret'), '   ')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     expect(toast.error).toHaveBeenCalledWith('Publication write credential Secret is required for write workspaces')
     expect(postCount).toBe(0)
@@ -902,15 +902,15 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'write-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Update the repository')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'write-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Update the repository')
     await openWriteWorkspace(user)
     await user.type(screen.getByLabelText('Source repository URL'), 'https://github.com/source/repo')
     await user.type(screen.getByLabelText('Publication write credential Secret'), 'target-write')
     await user.type(screen.getByLabelText('Forge credential Secret'), 'forge-api')
     await user.type(screen.getByLabelText('Pull request base branch'), '   ')
     await user.click(screen.getByRole('switch', { name: /Reconcile a pull request/ }))
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     expect(toast.error).toHaveBeenCalledWith('Pull request base branch is required when creating a pull request')
     expect(postCount).toBe(0)
@@ -930,14 +930,14 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'write-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Update the repository')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'write-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Update the repository')
     await openWriteWorkspace(user)
     await user.type(screen.getByLabelText('Source repository URL'), 'https://github.com/source/repo')
     await user.type(screen.getByLabelText('Publication write credential Secret'), 'target-write')
     await user.type(screen.getByLabelText('Pull request base branch'), 'main')
     await user.click(screen.getByRole('switch', { name: /Reconcile a pull request/ }))
-    const submitButton = screen.getByRole('button', { name: 'Create Task' })
+    const submitButton = screen.getByRole('button', { name: 'Create task' })
     fireEvent.submit(submitButton.closest('form')!)
 
     expect(toast.error).toHaveBeenCalledWith('Forge credential Secret is required when creating a pull request')
@@ -949,7 +949,7 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.click(screen.getByText(/Advanced Options/))
+    await user.click(screen.getByText(/Advanced options/))
 
     expect(screen.queryByText('Workspace policy')).not.toBeInTheDocument()
   })
@@ -975,7 +975,7 @@ describe('TaskCreateForm', () => {
     )
     render(<TaskCreateForm />)
 
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     await waitFor(() => {
@@ -1026,9 +1026,9 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'external-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Inspect the repository')
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'external-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Inspect the repository')
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
 
@@ -1036,7 +1036,7 @@ describe('TaskCreateForm', () => {
     expect(screen.getByRole('option', { name: /external-agent/ })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /provider-agent/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('option', { name: /external-agent/ }))
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted).toMatchObject({
@@ -1069,9 +1069,9 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'external-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Inspect the repository')
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'external-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Inspect the repository')
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: /external-agent/ }))
@@ -1081,7 +1081,7 @@ describe('TaskCreateForm', () => {
       await user.type(screen.getByLabelText('Source repository URL'), 'https://github.com/source/repo')
       await user.type(screen.getByLabelText('Publication write credential Secret'), 'target-write')
     }
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
       `AgentRuntime external-codex profile workspace intent "${profileIntent}" does not match Task intent "${taskIntent}"`,
@@ -1111,13 +1111,13 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'external-v1-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Inspect the repository')
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'external-v1-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Inspect the repository')
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: /external-agent/ }))
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
       expect.stringContaining('orka.harness.v2'),
@@ -1159,13 +1159,13 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
 
-    await user.type(screen.getByPlaceholderText('my-task'), 'external-task')
-    await user.type(screen.getByPlaceholderText('Enter your prompt...'), 'Inspect the repository')
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'external-task')
+    await user.type(screen.getByPlaceholderText('What should the agent do?'), 'Inspect the repository')
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: /external-agent/ }))
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expectedError))
     expect(submitted).toBe(false)
@@ -1184,7 +1184,7 @@ describe('TaskCreateForm', () => {
     )
     render(<TaskCreateForm />)
 
-    const trigger = screen.getByText('Agent Reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
+    const trigger = screen.getByText('Agent reference').closest('.space-y-2')!.querySelector('[role="combobox"]')!
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: /shared-agent/ }))
@@ -1206,10 +1206,10 @@ describe('TaskCreateForm', () => {
     )
     const user = userEvent.setup()
     render(<TaskCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-task'), 'once')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'once')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
 
-    const form = screen.getByRole('button', { name: 'Create Task' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Create task' }).closest('form')!
     fireEvent.submit(form)
     fireEvent.submit(form)
 
@@ -1231,11 +1231,11 @@ describe('TaskCreateForm', () => {
     const nameInput = screen.getByLabelText('Name')
     await user.type(nameInput, 'My_Task')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
     expect(screen.getByRole('alert')).toHaveTextContent('Use lowercase letters, numbers, "-", or "."')
     expect(nameInput).toHaveAttribute('aria-invalid', 'true')
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(posted).toBe(false)
     expect(toast.error).not.toHaveBeenCalled()
 
@@ -1248,12 +1248,12 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'a'.repeat(254) } })
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Name must be at most 253 characters.')
   })
 
-  it('reveals collapsed Advanced Options when a hidden value is invalid', async () => {
+  it('reveals collapsed Advanced options when a hidden value is invalid', async () => {
     let posted = false
     server.use(
       http.post('/api/v1/tasks', () => {
@@ -1263,17 +1263,17 @@ describe('TaskCreateForm', () => {
     )
     const user = userEvent.setup()
     render(<TaskCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-task'), 'prio-task')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
-    await user.click(screen.getByRole('button', { name: /Advanced Options/ }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'prio-task')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
+    await user.click(screen.getByRole('button', { name: /Advanced options/ }))
     await user.type(screen.getByLabelText('Priority'), '2000')
     await user.type(screen.getByLabelText('Timeout'), '30')
-    await user.click(screen.getByRole('button', { name: /Advanced Options/ }))
+    await user.click(screen.getByRole('button', { name: /Advanced options/ }))
     expect(screen.queryByLabelText('Priority')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(posted).toBe(false)
-    expect(screen.getByRole('button', { name: /Advanced Options/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /Advanced options/ })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByLabelText('Priority')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText('Priority must be a whole number from 0 to 1000.')).toBeInTheDocument()
     expect(screen.getByText('Timeout must be a duration such as 90s, 30m, or 1h30m.')).toBeInTheDocument()
@@ -1289,11 +1289,11 @@ describe('TaskCreateForm', () => {
     )
     const user = userEvent.setup()
     render(<TaskCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-task'), 'zero-timeout')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
-    await user.click(screen.getByRole('button', { name: /Advanced Options/ }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'zero-timeout')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
+    await user.click(screen.getByRole('button', { name: /Advanced options/ }))
     await user.type(screen.getByLabelText('Timeout'), zero)
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     expect(posted).toBe(false)
     expect(screen.getByLabelText('Timeout')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('alert')).toHaveTextContent('Timeout must be greater than zero, such as 90s, 30m, or 1h30m.')
@@ -1309,12 +1309,12 @@ describe('TaskCreateForm', () => {
     )
     const user = userEvent.setup()
     render(<TaskCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-task'), 'prio-task')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
-    await user.click(screen.getByRole('button', { name: /Advanced Options/ }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'prio-task')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
+    await user.click(screen.getByRole('button', { name: /Advanced options/ }))
     await user.type(screen.getByLabelText('Priority'), '750')
     await user.type(screen.getByLabelText('Timeout'), '1h30m')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Task created'))
     expect(submitted?.priority).toBe(750)
     expect(submitted?.timeout).toBe('1h30m')
@@ -1328,9 +1328,9 @@ describe('TaskCreateForm', () => {
     )
     const user = userEvent.setup()
     render(<TaskCreateForm />)
-    await user.type(screen.getByPlaceholderText('my-task'), 'denied')
-    await user.type(screen.getByPlaceholderText('alpine:latest'), 'alpine')
-    await user.click(screen.getByRole('button', { name: 'Create Task' }))
+    await user.type(screen.getByPlaceholderText('e.g. nightly-report'), 'denied')
+    await user.type(screen.getByPlaceholderText('e.g. alpine:3.20'), 'alpine')
+    await user.click(screen.getByRole('button', { name: 'Create task' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to create task: admission webhook denied'))
   })
 
@@ -1339,8 +1339,8 @@ describe('TaskCreateForm', () => {
     const user = userEvent.setup()
     render(<TaskCreateForm />)
     expect(screen.getByLabelText('Type')).toHaveAttribute('role', 'combobox')
-    expect(screen.getByLabelText('Agent Reference')).toHaveAttribute('role', 'combobox')
-    await user.click(screen.getByRole('button', { name: /Advanced Options/ }))
+    expect(screen.getByLabelText('Agent reference')).toHaveAttribute('role', 'combobox')
+    await user.click(screen.getByRole('button', { name: /Advanced options/ }))
     await user.click(screen.getByRole('button', { name: /Workspace policy/ }))
     expect(screen.getByLabelText('Workspace intent')).toHaveAttribute('role', 'combobox')
   })
@@ -1363,7 +1363,7 @@ describe('TaskCreateForm', () => {
 
     useStateTypeOverride = 'agent'
     render(<TaskCreateForm />)
-    const agentRef = screen.getByLabelText('Agent Reference')
+    const agentRef = screen.getByLabelText('Agent reference')
     expect(agentRef).toHaveClass('max-w-full')
     expect(within(agentRef).getByText('Select an agent').closest('span.truncate')).toHaveClass('min-w-0')
   })
@@ -1378,10 +1378,15 @@ describe('TaskCreateForm', () => {
       ),
     )
     render(<TaskCreateForm />)
-    const trigger = screen.getByLabelText('Agent Reference')
+    const trigger = screen.getByLabelText('Agent reference')
     await waitFor(() => expect(trigger).not.toBeDisabled())
     fireEvent.pointerDown(trigger, { button: 0, pointerId: 1, pointerType: 'mouse' })
     fireEvent.click(await screen.findByRole('option', { name: /solo-agent/ }))
     expect(await screen.findByText('1 tool')).toBeInTheDocument()
+  })
+
+  it('starts on the type given by initialType', () => {
+    render(<TaskCreateForm initialType="ai" />)
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent(/AI/i)
   })
 })

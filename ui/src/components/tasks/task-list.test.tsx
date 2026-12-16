@@ -29,6 +29,10 @@ import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
 import { TaskList } from './task-list'
 
+function dataRows() {
+  return screen.getAllByRole('row').filter((row) => row.querySelector('td'))
+}
+
 describe('TaskList', () => {
   beforeEach(() => {
     useUIStore.setState({ sidebarCollapsed: false, theme: 'light', namespace: 'default' })
@@ -73,13 +77,31 @@ describe('TaskList', () => {
     expect(screen.queryByText('Ai')).not.toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     expect(screen.getByText('Succeeded')).toBeInTheDocument()
-    expect(screen.getByText('default')).toBeInTheDocument()
-    expect(screen.getByText('prod')).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
+  })
+
+  it('shows the agent name for a task with an agent reference and a dash otherwise', async () => {
+    server.use(
+      http.get('/api/v1/tasks', () =>
+        HttpResponse.json({
+          items: [
+            { metadata: { name: 'with-agent', namespace: 'default', uid: 'a1' }, spec: { type: 'agent', agentRef: { name: 'incident-responder' } }, status: { phase: 'Running' } },
+            { metadata: { name: 'no-agent', namespace: 'default', uid: 'a2' }, spec: { type: 'container' }, status: { phase: 'Running' } },
+          ],
+          metadata: {},
+        }),
+      ),
+    )
+    render(<TaskList />)
+    const withAgent = (await screen.findByText('with-agent')).closest('tr')!
+    expect(withAgent.querySelector('td[data-l="Agent"]')).toHaveTextContent('incident-responder')
+    expect(screen.getByText('no-agent').closest('tr')!.querySelector('td[data-l="Agent"]')).toHaveTextContent('–')
+    expect(screen.getByRole('columnheader', { name: 'Agent' })).toBeInTheDocument()
   })
 
   it('New Task button links to /tasks/new', async () => {
     render(<TaskList />)
-    const link = screen.getByText('New Task').closest('a')
+    const link = screen.getByText('New task').closest('a')
     expect(link).toHaveAttribute('href', '/tasks/new')
   })
 
@@ -267,8 +289,9 @@ describe('TaskList paging and access', () => {
     )
     render(<TaskList />)
     await screen.findByText('zeta-task')
-    const names = screen.getAllByRole('row').slice(1).map((row) => row.querySelector('a')?.textContent)
-    expect(names).toEqual(['zeta-task', 'alpha-task'])
+    const names = dataRows().map((row) => row.querySelector('a')?.textContent)
+    expect(names).toEqual(expect.arrayContaining(['zeta-task', 'alpha-task']))
+    expect(names).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/More tasks exist/)).not.toBeInTheDocument()
   })
@@ -289,7 +312,9 @@ describe('TaskList paging and access', () => {
     const user = userEvent.setup()
     render(<TaskList />)
     await screen.findByText('task-29')
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 25)
+    expect(dataRows()).toHaveLength(10)
+    await user.click(screen.getByRole('button', { name: 'Show 15 older tasks' }))
+    expect(dataRows()).toHaveLength(25)
     expect(screen.queryByText('task-00')).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('Filter tasks'), 'task-00')
     expect(screen.getByText('task-00')).toBeInTheDocument()
@@ -297,7 +322,7 @@ describe('TaskList paging and access', () => {
     await user.clear(screen.getByLabelText('Filter tasks'))
 
     await user.click(screen.getByRole('button', { name: 'Show more (5 remaining)' }))
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 30)
+    expect(dataRows()).toHaveLength(30)
     expect(screen.getByText('task-00')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
   })
@@ -337,13 +362,13 @@ describe('TaskList paging and access', () => {
     const cell = link.closest('td')!
     expect(cell).toHaveClass('w-full', 'max-w-0')
     expect(cell.className).not.toMatch(/\b(sm|md|lg|xl):(w-auto|max-w-none)\b/)
-    const phaseCell = cell.closest('tr')!.querySelectorAll('td')[2]
+    const phaseCell = cell.closest('tr')!.querySelectorAll('td')[3]
     expect(phaseCell.firstElementChild).toHaveClass('flex-wrap', 'lg:flex-nowrap')
-    expect(screen.getByRole('columnheader', { name: 'Age' })).toHaveClass('hidden', 'sm:table-cell')
+    expect(screen.getByRole('columnheader', { name: 'Age' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Delete task ${name}` }).closest('td')).not.toHaveClass('hidden')
   })
 
-  it('lists loaded tasks newest first and keeps Name and Phase visible on narrow screens', async () => {
+  it('lists loaded tasks newest first and keeps Task and Status visible on narrow screens', async () => {
     server.use(
       http.get('/api/v1/tasks', () =>
         HttpResponse.json({
@@ -358,12 +383,12 @@ describe('TaskList paging and access', () => {
     )
     render(<TaskList />)
     await screen.findByText('zzz-newest')
-    const names = screen.getAllByRole('row').slice(1).map((row) => row.querySelector('a')?.textContent)
-    expect(names).toEqual(['zzz-newest', 'mmm-middle', 'aaa-oldest'])
-    expect(screen.getByRole('columnheader', { name: 'Namespace' })).toHaveClass('hidden', 'md:table-cell')
-    expect(screen.getByRole('columnheader', { name: 'Type' })).toHaveClass('hidden', 'sm:table-cell')
-    expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: 'Phase' })).not.toHaveClass('hidden')
+    const names = dataRows().map((row) => row.querySelector('a')?.textContent)
+    expect(names).toEqual(['mmm-middle', 'zzz-newest', 'aaa-oldest'])
+    expect(screen.queryByRole('columnheader', { name: 'Namespace' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader', { name: 'Type' })[0]).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader', { name: 'Actions' })[0]).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader', { name: 'Status' })[0]).not.toHaveClass('hidden')
   })
 
   it('filtering by "ai" does not match Container tasks', async () => {
@@ -395,5 +420,167 @@ describe('TaskList paging and access', () => {
     render(<TaskList />)
     await waitFor(() => expect(screen.getByText('Not authorized to view tasks')).toBeInTheDocument())
     expect(screen.queryByText(/No tasks found/)).not.toBeInTheDocument()
+  })
+
+  describe('status filter and groups', () => {
+    const items = [
+      { metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Container exited with code 1' } },
+      { metadata: { name: 'busy', namespace: 'default', uid: '2', creationTimestamp: '2026-03-02T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Running', message: 'working hard' } },
+      { metadata: { name: 'done', namespace: 'default', uid: '3', creationTimestamp: '2026-03-03T00:00:00Z' }, spec: { type: 'container' }, status: { phase: 'Succeeded', message: 'all good' } },
+    ]
+
+    it('offers Run again only on failed rows in Needs you and creates a copy', async () => {
+      const user = userEvent.setup()
+      let created: Record<string, unknown> | undefined
+      const failed = {
+        metadata: { name: 'broke', namespace: 'default', uid: '1', creationTimestamp: '2026-03-01T00:00:00Z' },
+        spec: { type: 'container', image: 'busybox', command: ['false'] },
+        status: { phase: 'Failed', message: 'Container exited with code 1' },
+      }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [failed, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(failed)),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          created = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+        }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      expect(screen.getAllByRole('button', { name: /^Run again/ })).toHaveLength(1)
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(created).toBeDefined())
+      expect(created).toMatchObject({ type: 'container', image: 'busybox', command: ['false'], namespace: 'default' })
+      expect(String(created?.name)).toMatch(/^broke-again-[a-z0-9]{5}$/)
+      expect(created?.annotations).toEqual({ 'ai.orka.dashboard/run-again-of': 'broke', 'ai.orka.dashboard/run-again-of-uid': '1' })
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('broke-again-'), expect.anything()))
+      expect(navigateMock).not.toHaveBeenCalled()
+    })
+
+    it('revalidates the row against the live task and refuses a replaced or recovered one', async () => {
+      const user = userEvent.setup()
+      const post = vi.fn()
+      const failed = { ...items[0], spec: { type: 'container', image: 'busybox' } }
+      let current: unknown = { ...failed, metadata: { ...failed.metadata, uid: 'replacement' } }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [failed, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(current)),
+        http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed')))
+      current = { ...failed, status: { phase: 'Running' } }
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2))
+      expect(post).not.toHaveBeenCalled()
+    })
+
+    it('offers Run again for a stored task with server defaults and does not copy them', async () => {
+      const user = userEvent.setup()
+      let created: Record<string, unknown> | undefined
+      const stored = {
+        ...items[0],
+        spec: {
+          type: 'container',
+          image: 'busybox',
+          failedRunsHistoryLimit: 1,
+          successfulRunsHistoryLimit: 3,
+          startingDeadlineSeconds: 100,
+          requestedBy: { subject: 'u' },
+        },
+      }
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [stored, ...items.slice(1)], metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json(stored)),
+        http.post('/api/v1/tasks', async ({ request }) => {
+          created = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+        }),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(created).toBeDefined())
+      expect(created).not.toHaveProperty('requestedBy')
+      expect(created).not.toHaveProperty('failedRunsHistoryLimit')
+    })
+
+    it('shows no Run again button when nothing has failed', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: items.slice(1), metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('busy')
+      expect(screen.queryByRole('button', { name: /^Run again/ })).not.toBeInTheDocument()
+    })
+
+    it('shows the create error and re-enables the button when the copy fails', async () => {
+      const user = userEvent.setup()
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })),
+        http.get('/api/v1/tasks/broke', () => HttpResponse.json({ ...items[0], spec: { type: 'container', image: 'busybox' } })),
+        http.post('/api/v1/tasks', () => HttpResponse.json({ error: { code: 409, message: 'task already exists' } }, { status: 409 })),
+      )
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('button', { name: 'Run again broke' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Failed to create task')))
+      expect(screen.getByRole('button', { name: 'Run again broke' })).toBeEnabled()
+    })
+
+    it('splits All into sections with counts and shows the reason only under Needs you', async () => {
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('broke')
+      expect(screen.getByRole('heading', { name: 'Needs you' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'In progress' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Finished' })).toBeInTheDocument()
+      expect(screen.getAllByRole('table')).toHaveLength(3)
+      expect(screen.getByText('Container exited with code 1')).toBeInTheDocument()
+      expect(screen.queryByText('working hard')).not.toBeInTheDocument()
+      expect(screen.queryByText('all good')).not.toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'All 3' })).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: 'Needs you 1' })).toBeInTheDocument()
+    })
+
+    it('shows one table without a header for a chosen option and combines with the text filter', async () => {
+      const user = userEvent.setup()
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('broke')
+      await user.click(screen.getByRole('radio', { name: 'In progress 1' }))
+      expect(screen.getAllByRole('table')).toHaveLength(1)
+      expect(screen.queryByRole('heading', { name: 'In progress' })).not.toBeInTheDocument()
+      expect(dataRows().map((row) => row.querySelector('a')?.textContent)).toEqual(['busy'])
+      await user.type(screen.getByLabelText('Filter tasks'), 'zzz')
+      expect(screen.getByText('No loaded tasks match "zzz".')).toBeInTheDocument()
+    })
+
+    it('says so when a chosen group is empty', async () => {
+      const user = userEvent.setup()
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [items[2]], metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('done')
+      expect(screen.queryByRole('heading', { name: 'Needs you' })).not.toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Needs you 0' }))
+      expect(screen.getByText('No loaded tasks are in "Needs you".')).toBeInTheDocument()
+    })
+
+    it('caps Finished at the newest ten until older tasks are revealed', async () => {
+      const user = userEvent.setup()
+      const many = Array.from({ length: 12 }, (_, i) => ({
+        metadata: { name: `old-${String(i).padStart(2, '0')}`, namespace: 'default', uid: `u${i}`, creationTimestamp: new Date(Date.parse('2026-01-01T00:00:00Z') + i * 60_000).toISOString() },
+        spec: { type: 'container' },
+        status: { phase: 'Succeeded' },
+      }))
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: many, metadata: {} })))
+      render(<TaskList />)
+      await screen.findByText('old-11')
+      expect(dataRows()).toHaveLength(10)
+      expect(screen.queryByText('old-00')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Show 2 older tasks' }))
+      expect(dataRows()).toHaveLength(12)
+      expect(screen.getByText('old-00')).toBeInTheDocument()
+    })
   })
 })
