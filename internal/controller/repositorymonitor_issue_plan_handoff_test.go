@@ -21,19 +21,22 @@ func TestRepositoryMonitorIssueImplementationReceivesSelectedPlanVerbatim(t *tes
 	for _, tc := range []struct {
 		name    string
 		payload string
+		newer   int
 	}{
-		{name: "empty steps", payload: `{"status":"ready","risk":"low","steps":[]}`},
-		{name: "object steps", payload: `{"status":"ready","risk":"low","steps":[{"text":"Edit the handler"}]}`},
-		{name: "no schema version", payload: `{"status":"ready","risk":"low","summary":"Short plan"}`},
-		{name: "long plan", payload: fmt.Sprintf(`{"schemaVersion":"orka.issuePlan.v1","status":"ready","risk":"low","steps":[%q]}`, long)},
+		{name: "empty steps", payload: `{"status":"ready","risk":"low","steps":[]}`, newer: 12},
+		{name: "object steps", payload: `{"status":"ready","risk":"low","steps":[{"text":"Edit the handler"}]}`, newer: 12},
+		{name: "no schema version", payload: `{"status":"ready","risk":"low","summary":"Short plan"}`, newer: 12},
+		{name: "long plan", payload: fmt.Sprintf(`{"schemaVersion":"orka.issuePlan.v1","status":"ready","risk":"low","steps":[%q]}`, long), newer: 12},
+		{name: "within prior action window", payload: `{"status":"ready","risk":"low","steps":["Edit the handler"]}`, newer: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r, monitor, run, _, item := issueImplementationPlanTestCommand(t)
 			ctx := t.Context()
 			now := time.Now()
+			storeIssueImplementationTestPlan(t, r, monitor, item, "competing", `{"status":"ready","risk":"low","steps":["COMPETING-PLAN-MARKER"]}`, now.Add(-2*time.Hour))
 			storeIssueImplementationTestPlan(t, r, monitor, item, "selected", tc.payload, now.Add(-time.Hour))
-			for i := range 12 {
+			for i := range tc.newer {
 				require.NoError(t, r.Store.CreateActionRecord(ctx, &store.ActionRecord{
 					ID: fmt.Sprintf("research-%d", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 					Kind: item.Kind, Number: item.Number, ActionKind: repositoryMonitorIssueActionResearch, SnapshotDigest: item.SnapshotDigest,
@@ -53,13 +56,37 @@ func TestRepositoryMonitorIssueImplementationReceivesSelectedPlanVerbatim(t *tes
 			require.NoError(t, json.Unmarshal([]byte(tc.payload), &want))
 			require.Equal(t, want, input["selectedPlan"])
 			require.Equal(t, strings.Count(tc.payload, marker), strings.Count(task.Spec.Prompt, marker))
+			require.NotContains(t, task.Spec.Prompt, "COMPETING-PLAN-MARKER")
 			prior, ok := input["priorActions"].([]any)
 			require.True(t, ok)
+			require.Len(t, prior, min(tc.newer, 10))
 			for _, entry := range prior {
 				require.NotEqual(t, repositoryMonitorIssueActionPlan, entry.(map[string]any)[repositoryMonitorEventActionKindKey])
 			}
 		})
 	}
+}
+
+func TestRepositoryMonitorIssueImplementationFallsBackWhenSelectedPlanExceedsPromptBudget(t *testing.T) {
+	t.Parallel()
+	r, monitor, run, _, item := issueImplementationPlanTestCommand(t)
+	ctx := t.Context()
+	oversized := fmt.Sprintf(`{"status":"ready","risk":"low","steps":[%q]}`, strings.Repeat("x", repositoryMonitorIssueActionPromptBudgetBytes))
+	storeIssueImplementationTestPlan(t, r, monitor, item, "oversized", oversized, time.Now())
+
+	created, err := r.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.Equal(t, 1, created)
+	var task corev1alpha1.Task
+	require.NoError(t, r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastActionTaskName}, &task))
+	require.LessOrEqual(t, len(task.Spec.Prompt), repositoryMonitorIssueActionPromptBudgetBytes)
+	input := repositoryMonitorCommandContextTestPromptInput(t, task.Spec.Prompt)
+	require.NotContains(t, input, "selectedPlan")
+	require.NotContains(t, input, "planID")
+	prior, ok := input["priorActions"].([]any)
+	require.True(t, ok)
+	require.Len(t, prior, 1)
+	require.Equal(t, repositoryMonitorIssueActionPlan, prior[0].(map[string]any)[repositoryMonitorEventActionKindKey])
 }
 
 func TestRepositoryMonitorIssueImplementationIgnoresPlanForAnotherSnapshot(t *testing.T) {

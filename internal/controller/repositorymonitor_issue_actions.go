@@ -780,8 +780,20 @@ func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMon
 
 func buildRepositoryMonitorIssueActionPromptWithPlan(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext, selectedPlan *store.ActionRecord) string {
 	if selectedPlan != nil {
-		priorActions = slices.DeleteFunc(slices.Clone(priorActions), func(record store.ActionRecord) bool { return record.ID == selectedPlan.ID })
+		withPlan := renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase,
+			slices.DeleteFunc(slices.Clone(priorActions), func(record store.ActionRecord) bool {
+				return record.ActionKind == repositoryMonitorIssueActionPlan
+			}), commandContext, selectedPlan)
+		if len(withPlan) <= repositoryMonitorIssueActionPromptBudgetBytes {
+			return withPlan
+		}
 	}
+	return renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, nil)
+}
+
+const repositoryMonitorIssueActionPromptBudgetBytes = maxContainerDeliveredPromptBytes
+
+func renderRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext, selectedPlan *store.ActionRecord) string {
 	payload := map[string]any{
 		schemaVersionField:                  "orka.issueAction.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
