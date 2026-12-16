@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -29,6 +30,7 @@ var cycleSHA = regexp.MustCompile("^[a-f0-9]{40}$")
 
 type cycleRevision struct {
 	Base, Head, Title, Body string
+	CompactEvidence         bool
 	previous                string
 	Files, Delta            []repositoryMonitorPullRequestFileResponse
 }
@@ -105,6 +107,53 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
+func cycleCompactRepairEvidence(t *testing.T, prompt string, record *store.ReviewRecord) string {
+	t.Helper()
+	const limit = repositoryMonitorValidationEvidenceLimit
+	before, input, ok := strings.Cut(prompt, repositoryMonitorRepairPromptInputMarker)
+	var payload map[string]any
+	if !ok || json.Unmarshal([]byte(input), &payload) != nil {
+		t.Fatal("invalid repair input")
+	}
+	evidence, ok := payload["reviewEvidence"].(string)
+	if !ok || utf8.RuneCountInString(evidence) <= limit {
+		return prompt
+	}
+	findings, err := repositoryMonitorReviewFindingsFromRecord(record)
+	if err != nil {
+		t.Fatal("invalid review ledger")
+	}
+	open := repositoryMonitorOpenFindings(findings)
+	encoded, err := repositoryMonitorReviewFindingsJSON(open)
+	raw := record.Summary + "\n" + encoded
+	if err != nil || sanitizeRepositoryMonitorReviewText(raw, limit) != evidence {
+		t.Fatal("repair evidence does not match the accepted review")
+	}
+	clean := sanitizeRepositoryMonitorReviewText(raw, len(raw))
+	start := strings.LastIndexByte(clean, '\n') + 1
+	var rows []repositoryMonitorReviewFinding
+	if json.Unmarshal([]byte(clean[start:]), &rows) != nil || len(rows) != len(open) {
+		t.Fatal("cannot project the sanitized ledger")
+	}
+	for i := range rows {
+		rows[i].FirstHead, rows[i].FirstReview, rows[i].Status = "", "", ""
+		rows[i].Body = boundedString(rows[i].Body, 240)
+	}
+	compact, err := repositoryMonitorReviewFindingsJSON(rows)
+	projected := clean[:start] + compact
+	if err != nil || utf8.RuneCountInString(projected) > limit {
+		t.Fatal("projected evidence exceeds the budget")
+	}
+	payload["reviewEvidence"] = projected
+	payload["reviewEvidenceTruncated"] = true
+	payload["openFindingsOmitted"] = 0
+	out, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		t.Fatal("cannot encode repair input")
+	}
+	return before + repositoryMonitorRepairPromptInputMarker + string(out) + "\n"
+}
+
 func TestReviewCycle(t *testing.T) {
 	ctx := t.Context()
 	check := func(err error) {
@@ -119,6 +168,7 @@ func TestReviewCycle(t *testing.T) {
 	var rev cycleRevision
 	check(input.Decode(&rev))
 	rev.validate(t, nil)
+	compactEvidence := rev.CompactEvidence
 	forge.rev = rev
 	server := httptest.NewServer(forge)
 	defer server.Close()
@@ -197,6 +247,7 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("missing agent or workspace")
 		}
 		stage := task.Spec.AgentRef.Name
+		prompt := task.Spec.Prompt
 		if stage == "repairer" && (task.Spec.Workspace.ExpectedRemoteSHA != rev.Head || task.Spec.Workspace.PushBranch != "feature") {
 			t.Fatal("repair binding mismatch")
 		}
@@ -216,13 +267,22 @@ func TestReviewCycle(t *testing.T) {
 			if !strings.Contains(task.Spec.Prompt, rev.Head) {
 				t.Fatal("unbound repair prompt")
 			}
+			if compactEvidence {
+				record, err := db.GetReviewRecord(ctx, monitor.Namespace, it.LastReviewID)
+				check(err)
+				if record == nil || record.MonitorNamespace != monitor.Namespace || record.MonitorName != monitor.Name ||
+					record.Kind != repositoryMonitorPullRequestKind || record.Number != it.Number || record.HeadSHA != rev.Head {
+					t.Fatal("repair projection has no matching review")
+				}
+				prompt = cycleCompactRepairEvidence(t, prompt, record)
+			}
 		default:
 			t.Fatal("unexpected agent")
 		}
 		check(output.Encode(map[string]any{
 			"stage":   stage,
 			"task":    task.Name,
-			"prompt":  task.Spec.Prompt,
+			"prompt":  prompt,
 			"head":    rev.Head,
 			"verdict": it.LastVerdict,
 			"repair":  it.RepairState,

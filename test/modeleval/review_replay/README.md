@@ -117,6 +117,16 @@ python3 -B "$replay/cycle_checks.py"
 
 The broken revisions should pass visible tests and fail withheld checks. The partial revision should retain one failure. Clean revisions should pass both suites. Keep withheld files out of the workspace and agent inputs. Evaluate actual repairs in isolation against the submitted tests, the frozen original tests and the withheld tests in three separate packages. A new test can legitimately share a name with a withheld test.
 
+## Check what reaches the repairer
+
+Run `python3 -B test/modeleval/review_replay/evidence.py` from the repository root. It runs eight offline controller cycles. The reviewer reports twelve incorrect fees on one commit. Four pairs vary the length of the explanations and whether the highest priority finding appears first or last. Within each pair the controller accepts the same findings. The scripted repairer fixes only the files whose finding titles it can see. The next review reports each previous finding as fixed or open against the new commit.
+
+The original arm passes the repair prompt through unchanged. For evidence over the 8,192-character limit, the experimental arm projects the worker copy from the matching review record. It checks that the record reproduces the original evidence and sanitizes the full text before decoding the open findings. It removes repeated history fields, caps each body at 240 characters plus an ellipsis, and marks the reduction. It requires every finding to fit. The replay checks the IDs, priorities, locations, titles, recommendations, delivery and final verdict. Short reviews must produce byte-identical prompts at every stage.
+
+At `7dada7001` the original long input shows nine titles in either order. The tenth through twelfth fixes require a second repair and re-review under this script. The projection shows twelve titles and finishes in three Tasks instead of five. Both short controls take three Tasks. Run `cycle_checks.py` as above to check the original, both partial and fully repaired versions against the same twelve withheld tests.
+
+This is a stress test of the information passed between Tasks. A real repairer might find the other affected files independently or need detail removed from a body. The experiment cannot establish how often this occurs, model quality or inference savings. Production prompts and stored records are unchanged.
+
 ## Replay historical prompt sizes
 
 Use a full clone with the revisions from `testdata/heads.txt` already present. Each row contains a public PR number and the pinned head SHA, in descending PR order. The manifest contains 300 public Orka PR tips through PR 1837. Branches can be rewritten or removed. The replay fails on missing Git objects and never fetches them implicitly.

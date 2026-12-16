@@ -151,7 +151,7 @@ def send(proc, obj):
     proc.stdin.flush()
 
 
-def replay(binary, case, clean, arm, run):
+def replay(binary, case, clean, arm, run, *, compact_evidence=False):
     transcript = []
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -167,7 +167,10 @@ def replay(binary, case, clean, arm, run):
         try:
             case, initial = scenario(case, clean)
             history = History(tmp, case)
-            send(proc, history.advance(initial, initial=True))
+            revision = history.advance(initial, initial=True)
+            if compact_evidence:
+                revision["compactEvidence"] = True
+            send(proc, revision)
             while True:
                 task = receive(proc)
                 if task["stage"] == "settled":
@@ -305,22 +308,23 @@ def verify(steps, truth, partial=False):
             raise RuntimeError("unexpected review decision")
 
 
+def build_cycle(directory):
+    subprocess.run(["make", "ensure-ui-embed"], cwd=ROOT, check=True)
+    return compile_overlay(
+        directory,
+        "cycle",
+        "internal/controller",
+        "repositorymonitor_cycle_eval_test.go",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--arm", choices=["original", "P", "S"], default="original")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        if args.binary:
-            binary = args.binary.resolve()
-        else:
-            subprocess.run(["make", "ensure-ui-embed"], cwd=ROOT, check=True)
-            binary = compile_overlay(
-                Path(tmp),
-                "cycle",
-                "internal/controller",
-                "repositorymonitor_cycle_eval_test.go",
-            )
+        binary = args.binary.resolve() if args.binary else build_cycle(Path(tmp))
         for case in fixtures():
             for clean in (False, True):
                 truth = "clean" if clean else case["truth"]

@@ -4,6 +4,7 @@ import subprocess
 import tarfile
 
 from cycle import fixtures, scenario
+from evidence import PATHS, fixture
 
 IMAGE = "golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
 
@@ -23,6 +24,25 @@ def packages(case):
             kind == "broken" and "partial" in versions
         )
         yield kind + "-hidden", code | {"hidden_test.go": case["hidden"]}, failures
+
+
+def evidence_packages():
+    case = fixture()
+    hidden = 'package bands\n\nimport "testing"\n\n' + "\n".join(
+        f"func TestFee{i:02d}(t *testing.T) {{\n"
+        f'\tif Fee{i:02d}(10) != {10 * i} {{ t.Fatal("incorrect charge") }}\n'
+        "}\n"
+        for i in range(1, 13)
+    )
+    broken = case["base"] | case["change"] | {"hidden_test.go": hidden}
+    for name, applied, expected in (
+        ("broken", (), 12),
+        ("first-nine", PATHS[:9], 3),
+        ("last-nine", PATHS[-9:], 3),
+        ("complete", PATHS, 0),
+    ):
+        fixed = {path: case["resolution"][path] for path in applied}
+        yield "evidence/" + name, broken | fixed, expected
 
 
 def archive(entries):
@@ -45,6 +65,7 @@ def main():
         for case in fixtures()
         for version, sources, failures in packages(case)
     ]
+    entries.extend(evidence_packages())
     script = """
         mkdir /tmp/fixtures && cd /tmp/fixtures && tar xf - || exit 1
         for d in case*; do

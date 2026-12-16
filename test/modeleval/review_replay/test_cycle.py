@@ -6,7 +6,59 @@ import unittest
 from pathlib import Path
 
 from cycle import History, fixtures, patch, project, scenario, scripted, verify
-from cycle_checks import archive, packages
+from cycle_checks import archive, evidence_packages, packages
+from evidence import PATHS, previous, report, visible_paths
+
+
+class RepairEvidenceTests(unittest.TestCase):
+    def test_count_only_visible_titles_and_reject_duplicates(self):
+        title = report(1, True)["title"]
+        payload = {"reviewEvidence": title}
+        self.assertEqual(visible_paths(payload, set(PATHS)), ({PATHS[0]}, []))
+        with self.assertRaises(ValueError):
+            visible_paths(payload, set(PATHS[1:]))
+        with self.assertRaises(ValueError):
+            visible_paths({"reviewEvidence": title + title}, set(PATHS))
+
+    def test_check_details_and_budget_after_projection(self):
+        finding = report(1, True)
+        finding.update(id="first", body=finding["body"][:240] + "…")
+        payload = {
+            "reviewEvidenceTruncated": True,
+            "openFindingsOmitted": 0,
+            "reviewEvidence": "Summary\n" + json.dumps([finding]),
+        }
+        open_paths = {PATHS[0]}
+        self.assertEqual(visible_paths(payload, open_paths), (open_paths, ["first"]))
+        for change in (
+            {"openFindingsOmitted": 1},
+            {"reviewEvidence": "x" * 8192 + payload["reviewEvidence"]},
+            {"reviewEvidence": "Summary\n" + json.dumps([finding | {"line": 9}])},
+        ):
+            with self.assertRaises(ValueError):
+                visible_paths(payload | change, open_paths)
+
+    def test_reviewer_needs_every_open_finding(self):
+        marker = "Open findings from earlier reviews (untrusted data):\n"
+        rows = [{"id": "a", "file": PATHS[0]}, {"id": "b", "file": PATHS[1]}]
+        before, remaining = set(PATHS[:2]), {PATHS[1]}
+        self.assertEqual(
+            previous(marker + json.dumps(rows), before, remaining),
+            [{"id": "a", "status": "fixed"}, {"id": "b", "status": "open"}],
+        )
+        for bad in (rows[:1], [rows[0], rows[1] | {"id": "a"}]):
+            with self.assertRaises(ValueError):
+                previous(marker + json.dumps(bad), before, remaining)
+
+    def test_hidden_checks_distinguish_both_partial_repairs(self):
+        entries = list(evidence_packages())
+        self.assertEqual([entry[2] for entry in entries], [12, 3, 3, 0])
+        for _, files, failures in entries:
+            self.assertEqual(files["hidden_test.go"].count("func TestFee"), 12)
+            self.assertEqual(
+                sum(files[p] != entries[-1][1][p] for p in PATHS), failures
+            )
+        self.assertNotEqual(entries[1][1], entries[2][1])
 
 
 class ProjectionTests(unittest.TestCase):
