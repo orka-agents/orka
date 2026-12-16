@@ -13,6 +13,9 @@
 {{- include "orka.validateTaskWebhooks" . }}
 {{- $substrateCredentials := .Values.controller.substrate.apiCredentials | default dict -}}
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
+{{- include "orka.validateSingleNode" . }}
+{{- $single := (.Values.singleNode | default dict).enabled | default false -}}
+{{- $defaultStartup := and (eq (int ($startupProbe.periodSeconds | default 10)) 10) (eq (int ($startupProbe.failureThreshold | default 60)) 60) -}}
 {{- if not .Values.publisher.enabled }}
 {{- fail "publisher must be enabled when controller.mode=harness-v2" }}
 {{- end }}
@@ -637,8 +640,8 @@ spec:
             httpGet:
               path: /healthz
               port: health
-            failureThreshold: {{ $startupProbe.failureThreshold | default 60 }}
-            periodSeconds: {{ $startupProbe.periodSeconds | default 10 }}
+            failureThreshold: {{ ternary 600 ($startupProbe.failureThreshold | default 60) (and $single $defaultStartup) }}
+            periodSeconds: {{ ternary 1 ($startupProbe.periodSeconds | default 10) (and $single $defaultStartup) }}
             timeoutSeconds: {{ $startupProbe.timeoutSeconds | default 1 }}
           livenessProbe:
             httpGet:
@@ -650,8 +653,8 @@ spec:
             httpGet:
               path: /readyz
               port: health
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            initialDelaySeconds: {{ ternary 0 5 $single }}
+            periodSeconds: {{ ternary 1 10 $single }}
           {{- with .Values.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}

@@ -1,5 +1,8 @@
 # Orka Helm Chart Values
 
+singleNode:
+  enabled: false
+
 # Cluster DNS domain. The controller API and provider proxy URLs handed to
 # runtimes use fully qualified Service names under it, because native workspace
 # runtimes (Agent Substrate Actors) cannot resolve "<service>.<namespace>.svc".

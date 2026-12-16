@@ -19,6 +19,20 @@ and a `development-images-<full-commit>` artifact containing `images.json` and
 `values.json`. Pass the latter with `--values` to pin all nine images together.
 See [Build from source](https://orka-agents.github.io/orka/docs/build-from-source).
 
+## Single-node installation
+
+Set `singleNode.enabled` for a cluster with one node.
+
+```yaml
+singleNode:
+  enabled: true
+```
+
+The controller, Publisher and SCM proxy check readiness every second. The
+controller starts probing without the normal readiness delay and checks startup
+every second for up to 600 failures. Changing the default startup period or
+failure count keeps the explicit settings. Liveness and admission stay enabled.
+
 ## Values
 
 [values.yaml](values.yaml) contains the chart defaults. Pass your settings to
