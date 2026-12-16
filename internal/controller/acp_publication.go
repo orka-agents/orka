@@ -189,7 +189,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			)
 		}
 		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError("PublicationPreflightFailed", err),
+			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError(acpPublicationPreflightFailedReason, err),
 		)
 	}
 	if !preflight.Result.Matches || !preflight.Result.Observed.Equal(publisherRemoteRef(claim.LastVerified)) {
@@ -678,13 +678,13 @@ func classifyPublisherDeliveryError(reason string, err error) error {
 func publicationPrepareFailureReason(err error) string {
 	clientErr, ok := errors.AsType[*publisherservice.ClientError](err)
 	if !ok || clientErr.Response.Code != "unsafe_delta" {
-		return "PublicationPrepareFailed"
+		return acpPublicationPrepareFailedReason
 	}
 	stage, known := publisher.ParseDeltaRejectionStage(clientErr.Response.Stage)
 	if !known {
-		return "PublicationPrepareFailed"
+		return acpPublicationPrepareFailedReason
 	}
-	return "UnsafeDelta" + string(stage)
+	return acpPublicationUnsafeDeltaReasonPrefix + string(stage)
 }
 
 func (d *ACPDispatcher) refreshBranchClaimBaseline(
@@ -1267,8 +1267,11 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.SupersedingRemoteSHA = status.VerifiedRemoteSHA
 	case store.PublicationCancelledBeforePublish:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCancelledBeforePublish, corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish
-	case store.PublicationDeliveryConflict, store.PublicationPreparationFailed:
+	case store.PublicationDeliveryConflict:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+	case store.PublicationPreparationFailed:
+		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+		status.Reason = acpPublicationPrepareFailedReason
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,

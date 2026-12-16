@@ -32,6 +32,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
+	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/security"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/workerenv"
@@ -43,6 +44,13 @@ const (
 	issueNumberField                  = "issueNumber"
 	issueImplementationMutationAction = "issue_implementation_mutation"
 	targetField                       = "target"
+)
+
+const (
+	acpPublicationPreflightFailedReason                      = "PublicationPreflightFailed"
+	acpPublicationPrepareFailedReason                        = "PublicationPrepareFailed"
+	acpPublicationUnsafeDeltaReasonPrefix                    = "UnsafeDelta"
+	repositoryMonitorImplementationRejectedBeforePublication = "implementation_rejected_before_publication"
 )
 
 const (
@@ -237,7 +245,10 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 			return 0, nil
 		}
 	}
-	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) &&
+	retryableRejection := actionKind == repositoryMonitorIssueActionImplementation && phase == repositoryMonitorIssuePhaseImplementationQueued &&
+		item.LastActionKind == repositoryMonitorIssueActionImplementation &&
+		item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && item.SkipReason == repositoryMonitorImplementationRejectedBeforePublication
+	if !repositoryMonitorIssuePhaseTransitionAllowed(item.WorkflowPhase, phase) && !retryableRejection &&
 		(actionKind != repositoryMonitorIssueActionPlan || item.WorkflowPhase != repositoryMonitorIssuePhasePlanned) {
 		reason := fmt.Sprintf("phase_transition_not_allowed:%s_to_%s", item.WorkflowPhase, phase)
 		if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, actionKind, "phase_transition_not_allowed", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{"fromPhase": item.WorkflowPhase, "toPhase": phase}); err != nil {
@@ -1297,7 +1308,11 @@ func repositoryMonitorWorkspaceValidationGuidance(task *corev1alpha1.Task) strin
 	lower := strings.ToLower(task.Status.Delivery.Message)
 	switch {
 	case strings.Contains(lower, "secret-like"):
-		return "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values, then request implementation again"
+		guidance := "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values, then request implementation again"
+		if repositoryMonitorTaskRejectedBeforePublication(task) {
+			return guidance + ". This attempt was rejected before publication, so it does not count against the per-issue attempt limit"
+		}
+		return guidance + ". This attempt counts against the per-issue attempt limit"
 	case strings.Contains(lower, "binary"):
 		return "a changed file is binary, and implementation may only publish text changes"
 	default:
@@ -1431,15 +1446,18 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 	}
 	if recordBlocksProgress {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-		item.SkipReason = record.Verdict
+		item.SkipReason = repositoryMonitorAgentVerdictSkipReason(record.Verdict)
 		if record.ActionKind == repositoryMonitorIssueActionImplementation {
-			_ = r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
+			item.SkipReason = repositoryMonitorImplementationJobError(record.Verdict, task)
+			if err := r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
 				job.Phase = repositoryMonitorIssuePhaseBlocked
 				job.ValidationState = repositoryMonitorReviewVerdictFailed
-				job.Error = firstNonEmptyString(record.Verdict, "implementation_not_ready")
+				job.Error = repositoryMonitorImplementationJobError(record.Verdict, task)
 				now := time.Now()
 				job.CompletedAt = &now
-			})
+			}); err != nil {
+				return false, err
+			}
 		}
 	} else {
 		switch record.ActionKind {
@@ -1450,7 +1468,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		case repositoryMonitorIssueActionPlan:
 			if !repositoryMonitorPlanReadyVerdict(record.Verdict) {
 				item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-				item.SkipReason = firstNonEmptyString(record.Verdict, "invalid_plan_result")
+				item.SkipReason = firstNonEmptyString(repositoryMonitorAgentVerdictSkipReason(record.Verdict), "invalid_plan_result")
 				break
 			}
 			item.WorkflowPhase = repositoryMonitorIssuePhasePlanned
@@ -1459,14 +1477,16 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		case repositoryMonitorIssueActionImplementation:
 			if !repositoryMonitorImplementationReadyVerdict(record.Verdict) {
 				item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-				item.SkipReason = firstNonEmptyString(record.Verdict, "implementation_not_ready")
-				_ = r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
+				item.SkipReason = repositoryMonitorImplementationJobError(record.Verdict, task)
+				if err := r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
 					job.Phase = repositoryMonitorIssuePhaseBlocked
 					job.ValidationState = repositoryMonitorReviewVerdictFailed
-					job.Error = firstNonEmptyString(record.Verdict, "implementation_not_ready")
+					job.Error = repositoryMonitorImplementationJobError(record.Verdict, task)
 					now := time.Now()
 					job.CompletedAt = &now
-				})
+				}); err != nil {
+					return false, err
+				}
 				break
 			}
 			phase, mutationTaskName, reason, err := r.finishIssueImplementation(ctx, monitor, item, record, task)
@@ -1623,9 +1643,7 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 		}
 	}
 	if maxAttempts := repositoryMonitorImplementationMaxAttemptsPerIssue(monitor); maxAttempts >= 0 {
-		count, err := r.Store.CountImplementationJobs(ctx, store.ImplementationJobFilter{
-			Namespace: monitor.Namespace, MonitorName: monitor.Name, IssueNumber: item.Number,
-		})
+		count, err := r.countIssueImplementationAttempts(ctx, monitor, item.Number)
 		if err != nil {
 			return "", err
 		}
@@ -1658,6 +1676,90 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 		}
 	}
 	return "", nil
+}
+
+func (r *RepositoryMonitorReconciler) countIssueImplementationAttempts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64) (int, error) {
+	count := 0
+	cursor := ""
+	for {
+		jobs, next, err := r.Store.ListImplementationJobs(ctx, store.ImplementationJobFilter{
+			Namespace: monitor.Namespace, MonitorName: monitor.Name, IssueNumber: issueNumber, Limit: 200, Cursor: cursor,
+		})
+		if err != nil {
+			return 0, err
+		}
+		for i := range jobs {
+			if !repositoryMonitorImplementationJobRejectedBeforePublication(&jobs[i]) {
+				count++
+			}
+		}
+		if next == "" {
+			return count, nil
+		}
+		cursor = next
+	}
+}
+
+func repositoryMonitorImplementationJobRejectedBeforePublication(job *store.ImplementationJob) bool {
+	return job != nil &&
+		job.Phase == repositoryMonitorIssuePhaseBlocked &&
+		job.CompletedAt != nil &&
+		job.Error == repositoryMonitorImplementationRejectedBeforePublication &&
+		job.PRNumber == 0 &&
+		job.PatchArtifactID == "" &&
+		job.MutationTaskName == ""
+}
+
+func repositoryMonitorAgentVerdictSkipReason(verdict string) string {
+	verdict = strings.TrimSpace(verdict)
+	if strings.EqualFold(verdict, repositoryMonitorImplementationRejectedBeforePublication) {
+		return repositoryMonitorReviewVerdictFailed
+	}
+	return verdict
+}
+
+func repositoryMonitorImplementationJobError(verdict string, task *corev1alpha1.Task) string {
+	if repositoryMonitorTaskRejectedBeforePublication(task) {
+		return repositoryMonitorImplementationRejectedBeforePublication
+	}
+	verdict = strings.TrimSpace(verdict)
+	if strings.EqualFold(verdict, repositoryMonitorImplementationRejectedBeforePublication) {
+		return repositoryMonitorReviewVerdictFailed
+	}
+	return firstNonEmptyString(verdict, "implementation_not_ready")
+}
+
+func repositoryMonitorTaskRejectedBeforePublication(task *corev1alpha1.Task) bool {
+	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
+		return false
+	}
+	execution := task.Status.Execution
+	delivery := task.Status.Delivery
+	if execution != nil && execution.Attempt > 1 {
+		return false
+	}
+	if delivery != nil && (delivery.VerifiedRemoteSHA != "" || delivery.PRReceipt != nil) {
+		return false
+	}
+	if execution != nil && execution.Reason == acpCredentialBlockedExecutionReason {
+		return true
+	}
+	if delivery == nil {
+		return false
+	}
+	if delivery.State == corev1alpha1.TaskDeliveryStateCredentialBlocked || delivery.Outcome == corev1alpha1.TaskDeliveryOutcomeCredentialBlocked {
+		return true
+	}
+	reason := string(delivery.Reason)
+	switch reason {
+	case string(corev1alpha1.ExecutionWorkspaceReasonValidationFailed), acpPublicationPreflightFailedReason, acpPublicationPrepareFailedReason:
+		return true
+	}
+	if stage, found := strings.CutPrefix(reason, acpPublicationUnsafeDeltaReasonPrefix); found {
+		_, known := publisher.ParseDeltaRejectionStage(stage)
+		return known
+	}
+	return false
 }
 
 func repositoryMonitorImplementationJobActive(phase string) bool {
