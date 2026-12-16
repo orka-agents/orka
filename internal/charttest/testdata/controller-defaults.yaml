@@ -1,0 +1,90 @@
+args:
+    - --api-port=8080
+    - --controller-url=http://test-orka.orka-test.svc.cluster.local:8080
+    - --metrics-bind-address=:8081
+    - --health-probe-bind-address=:8082
+    - --watch-namespace=orka-test
+    - --leader-elect=true
+    - --controller-mode=harness-v2
+    - --execution-mode-controller-usernames=system:serviceaccount:orka-test:test-orka
+    - --webhook-cert-path=/var/run/orka/webhook/tls
+    - --webhook-cert-name=tls.crt
+    - --webhook-cert-key=tls.key
+    - --webhook-cert-rotation-secret=test-orka-webhook-tls
+    - --webhook-cert-rotation-webhook=test-orka-controller
+    - --webhook-cert-rotation-dns-name=test-orka-webhook.orka-test.svc
+    - --task-provenance-admission-enabled=true
+    - --task-provenance-admission-trusted-users=system:serviceaccount:orka-test:test-orka
+    - --workspace-class-use-admission-enabled=true
+    - --agent-execution-snapshot-key-file=/var/run/orka/agent-execution-snapshot/key
+    - --agent-execution-snapshot-secret=test-orka-agent-execution-snapshot
+    - --agent-execution-snapshot-secret-key=key
+    - --task-webhook-signing-secret=test-orka-task-webhook-signing
+    - --task-webhook-signing-namespace=orka-test-task-webhook-signing
+    - --agent-execution-snapshot-retention=720h
+    - --agent-execution-snapshot-retention-interval=1h
+    - --acp-runtime-namespace=orka-runtimes
+    - --acp-runtime-pool-max-running-prompts=4
+    - --acp-runtime-pool-max-resident-sessions=10
+    - --acp-dispatch-max-concurrent-tasks=4
+    - --acp-upgrade-drain-bind-address=127.0.0.1:8083
+    - --acp-upgrade-drain-timeout=5m
+    - --acp-upgrade-drain-poll-interval=1s
+    - --acp-upgrade-drain-trigger-timeout=5m15s
+    - --acp-upgrade-drain-marker-namespace=orka-test
+    - --acp-codex-runtime-image=ghcr.io/orka-agents/orka/acp-codex-runtime:0.0.0-dev
+    - --acp-claude-runtime-image=ghcr.io/orka-agents/orka/acp-claude-runtime:0.0.0-dev
+    - --acp-copilot-runtime-image=ghcr.io/orka-agents/orka/acp-copilot-runtime:0.0.0-dev
+    - --acp-opencode-runtime-image=ghcr.io/orka-agents/orka/acp-opencode-runtime:0.0.0-dev
+    - --zap-log-level=info
+    - --gateway-enabled=false
+    - --gateway-pending-per-session=100
+    - --gateway-interim-messages-per-task=10
+    - --gateway-max-records-per-gateway=1000
+    - --gateway-max-rejected-records-per-gateway=250
+    - --gateway-event-expiry=24h
+    - --gateway-terminal-retention=720h
+    - --gateway-delivery-timeout=15s
+    - --gateway-delivery-max-attempts=10
+    - --gateway-claim-lease=1m
+    - --gateway-poll-interval=500ms
+    - --gateway-batch-size=25
+    - --store-backend=sqlite
+    - --store-path=/data/orka.db
+    - --store-sqlite-synchronous=normal
+    - --ai-worker-image=ghcr.io/orka-agents/orka/ai-worker:0.0.0-dev
+    - --general-worker-image=ghcr.io/orka-agents/orka/general-worker:0.0.0-dev
+    - --session-loader-image=docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+    - --ai-worker-service-account-name=test-orka-ai-worker
+    - --vendor-worker-service-account-name=test-orka-vendor-worker
+    - --container-worker-service-account-name=test-orka-container-worker
+    - --ai-worker-cluster-role-name=test-orka-ai-worker-role
+    - --vendor-worker-cluster-role-name=test-orka-vendor-worker-role
+    - --container-worker-cluster-role-name=test-orka-container-worker-role
+    - --worker-role-binding-prefix=test-orka
+    - --enforce-namespace-isolation=true
+    - --repository-monitor-comment-asset-base-url=https://orka-agents.github.io/orka/bot/v1
+    - --substrate-api-endpoint=api.ate-system.svc:443
+    - --substrate-router-url=https://atenet-router.ate-system.svc:443
+    - --substrate-claim-timeout=2m
+    - --substrate-command-timeout=30m
+    - --substrate-cleanup-policy=delete
+env:
+    - name: ORKA_AI_WORKER_CLUSTER_ROLE_NAME
+      value: test-orka-ai-worker-role
+    - name: ORKA_VENDOR_WORKER_CLUSTER_ROLE_NAME
+      value: test-orka-vendor-worker-role
+    - name: ORKA_CONTAINER_WORKER_CLUSTER_ROLE_NAME
+      value: test-orka-container-worker-role
+    - name: ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE
+      value: /var/run/orka/acp-artifacts/capability-secret
+    - name: ORKA_ACP_ARTIFACT_ROOT
+      value: /data/acp-artifacts
+    - name: ORKA_ACP_ARTIFACT_MAX_BYTES
+      value: "536870912"
+    - name: ORKA_WORKSPACE_PUBLISHER_URL
+      value: http://test-orka-workspace-publisher:8080
+    - name: ORKA_WORKSPACE_PUBLISHER_CONTROLLER_TOKEN_FILE
+      value: /var/run/orka/publisher-auth/controller-token
+    - name: ORKA_WORKSPACE_PUBLISHER_CAPABILITY_SECRET_FILE
+      value: /var/run/orka/publisher-auth/operation-capability-secret

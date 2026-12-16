@@ -35,6 +35,14 @@ and webhook certificate. The settings you are most likely to change later:
 | `webhooks.tls.existingSecret`, `.caBundle`, `.caInjectionAnnotations` | Empty by default; the controller issues and renews a self-signed webhook certificate. Set to bring your own certificate or use cert-manager. |
 | `providerProxy.enabled`, `.upstreamBaseURL` | Off by default. Enable and name your model gateway's in-cluster Service to connect built-in coding agents; the chart derives the egress rule from that Service. Set `.egress` yourself for anything else. See [Provider proxy](https://orka-agents.github.io/orka/docs/provider-proxy). |
 | `controller.watchNamespace` | The one namespace Orka watches. Defaults to the Helm namespace and cannot change after installation. |
+| `controller.mcp.enabled` | Enables the controller's `/mcp` endpoint. Defaults to `false`. |
+| `controller.extraEnv` | Appends Kubernetes `EnvVar` entries to the controller container. Duplicate and chart-owned names are rejected, even when the owning feature is disabled. |
+| `controller.extraArgs` | Appends controller flags in order. Duplicate and chart-owned flags are rejected, even when the owning feature is disabled. |
+
+Write each extra argument as one `--name=value` token (use `=true` for boolean
+switches), not as separate flag and value entries. Chart-owned environment names
+include the `ORKA_*` forms of reserved flags. Use `valueFrom.secretKeyRef` in `extraEnv` for
+sensitive values instead of putting them in Helm values or command-line arguments.
 
 Use a distinct Helm release name and namespace for each installation in a cluster.
 Each installation also needs its own `controller.acpRuntime.namespace`.

@@ -10,6 +10,11 @@ controller:
   # Fixed execution protocol identity. Only harness-v2 is supported.
   mode: harness-v2
 
+  mcp:
+    enabled: false
+  extraEnv: []
+  extraArgs: []
+
   # Number of controller replicas
   replicas: 1
 
