@@ -267,6 +267,9 @@ func (s *Server) authorizePublicationCredential(
 	} else if credentialRole != publisherservice.CredentialRole(promptCredentialRoleForOperation(request.ParentOperation)) {
 		return nil, nil, "", "", fmt.Errorf("publication credential role is invalid for the requested operation")
 	}
+	if request.ParentOperation == publisherservice.OperationPublicationPreflight {
+		kind, _ = preflightOperationKinds(request.Metadata.OperationID)
+	}
 	reference, frozenVersion := publicationCredentialBinding(task, request.ParentOperation, credentialRole)
 	if kind == "" || reference == nil || frozenVersion == "" || request.Reference.Kind != expectedCredentialKind ||
 		request.Reference.Name != reference.Name || request.Metadata.OperationID != controller.ACPPublicationOperationID(kind, task) {
@@ -350,6 +353,13 @@ func publicationCredentialOperation(operation publisherservice.Operation) (strin
 		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
 	}
 	return "", "", ""
+}
+
+func preflightOperationKinds(operationID string) (string, string) {
+	if strings.HasPrefix(operationID, controller.ACPClaimRefreshOperationKind+"-") {
+		return controller.ACPClaimRefreshOperationKind, controller.ACPClaimRefreshEffectKind
+	}
+	return "preflight", "publisher.preflight"
 }
 
 func promptCredentialRoleForOperation(operation publisherservice.Operation) string {
