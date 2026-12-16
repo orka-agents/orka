@@ -251,9 +251,14 @@ func TestRepositoryMonitorResetAttemptsPreservesInFlightImplementationTracking(t
 	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
 		t.Fatalf("UpsertMonitorItem() error = %v", err)
 	}
+	stored.Title, stored.Body, stored.LabelsJSON = "stored title", "stored body", `["stored"]`
+	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
 	rebuilt := &store.MonitorItem{
 		MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "97", Number: 97,
 		State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:changed", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered,
+		Title: "new title", Body: "new body", LabelsJSON: `["new"]`,
 	}
 
 	f.reset(rebuilt, "cmd-reset-97")
@@ -262,7 +267,7 @@ func TestRepositoryMonitorResetAttemptsPreservesInFlightImplementationTracking(t
 	if err != nil || after.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || after.LastActionTaskName != "monissue-97-impl" || after.SnapshotDigest != "sha256:stored" {
 		t.Fatalf("stored item = %#v err = %v, want the in-flight implementation tracking untouched", after, err)
 	}
-	if rebuilt.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || rebuilt.LastActionTaskName != "monissue-97-impl" || rebuilt.LastActionID != "act-97" || rebuilt.SnapshotDigest != "sha256:stored" {
+	if rebuilt.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || rebuilt.LastActionTaskName != "monissue-97-impl" || rebuilt.LastActionID != "act-97" || rebuilt.SnapshotDigest != "sha256:stored" || rebuilt.Title != "stored title" || rebuilt.Body != "stored body" || rebuilt.LabelsJSON != `["stored"]` {
 		t.Fatalf("in-memory item = %#v, want the stored tracking so the inventory write keeps it", rebuilt)
 	}
 	action, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-97", repositoryMonitorCommandIntentResetAttempts))
@@ -378,5 +383,35 @@ func TestValidateRepositoryMonitorCommentTriggersRejectsResetAttempts(t *testing
 	}
 	if err := ValidateRepositoryMonitorCommentTriggers(spec); err == nil {
 		t.Fatal("reset_attempts must not be configurable as a GitHub comment command")
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsReplayDoesNotClearANewBudgetBlock(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(100, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-100-old", 100, time.Now().Add(-time.Hour))
+	f.reset(item, "cmd-reset-100")
+	f.addJob("impl-100-new", 100, time.Now().Add(time.Minute))
+	blocked, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "100")
+	if err != nil {
+		t.Fatalf("GetMonitorItem() error = %v", err)
+	}
+	blocked.WorkflowPhase, blocked.SkipReason = repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget
+	if err := f.store.UpsertMonitorItem(t.Context(), blocked); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	command, err := f.store.GetCommandEvent(t.Context(), defaultNS, "cmd-reset-100")
+	if err != nil {
+		t.Fatalf("GetCommandEvent() error = %v", err)
+	}
+
+	if err := f.reconciler.resetRepositoryMonitorIssueImplementationAttempts(t.Context(), f.monitor, nil, command, blocked); err != nil {
+		t.Fatalf("replayed reset error = %v", err)
+	}
+
+	after, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "100")
+	if err != nil || after.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || after.SkipReason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("item after replay = %#v err = %v, want the new budget block kept", after, err)
 	}
 }

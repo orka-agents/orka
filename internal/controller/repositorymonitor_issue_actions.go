@@ -1680,15 +1680,16 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationA
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if existing != nil && !repositoryMonitorAttemptResetRecorded(existing, item.Number) &&
-		(existing.Status == repositoryMonitorWorkActionStatusCompleted || existing.Status == repositoryMonitorWorkActionStatusCancelled) {
-		return nil
+	if existing != nil {
+		if repositoryMonitorAttemptResetRecorded(existing, item.Number) {
+			return nil
+		}
+		if existing.Status == repositoryMonitorWorkActionStatusCompleted || existing.Status == repositoryMonitorWorkActionStatusCancelled {
+			return nil
+		}
 	}
 	if err := r.settleIssueAfterAttemptReset(ctx, monitor, item); err != nil {
 		return err
-	}
-	if existing != nil && repositoryMonitorAttemptResetRecorded(existing, item.Number) {
-		return nil
 	}
 	return r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionPhaseAttemptsReset, "", "")
 }
@@ -1716,6 +1717,10 @@ func (r *RepositoryMonitorReconciler) settleIssueAfterAttemptReset(ctx context.C
 	if repositoryMonitorIssuePhaseAwaitingTask(stored.WorkflowPhase) || stored.WorkflowPhase == repositoryMonitorIssuePhasePatchReady {
 		item.WorkflowPhase = stored.WorkflowPhase
 		item.SnapshotDigest = stored.SnapshotDigest
+		item.Title = stored.Title
+		item.Body = stored.Body
+		item.GitHubUpdatedAt = stored.GitHubUpdatedAt
+		item.LabelsJSON = stored.LabelsJSON
 		item.LastActionID = stored.LastActionID
 		item.LastActionKind = stored.LastActionKind
 		item.LastActionTaskName = stored.LastActionTaskName
