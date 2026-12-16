@@ -129,7 +129,22 @@ func newRepositoryMonitorValidationOutputTailFixture(t *testing.T, outputTailByt
 	task.UID = types.UID(name + "-validation-uid")
 	task.Status.ResultRef = nil
 	seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, task, repositoryMonitorValidationTestCommand)
-	job := repositoryMonitorValidationRuntimeJob(t, task, scheme, setupJobBuilder())
+	builder := setupJobBuilder()
+	renderTask := task.DeepCopy()
+	if renderTask.Status.Attempts > 0 {
+		renderTask.Status.Attempts--
+	}
+	job, err := builder.BuildWithOptions(ctx, renderTask, nil, nil, JobBuildOptions{RepositoryMonitorValidation: true, ValidationOutputTailBytes: outputTailBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controllerutil.SetControllerReference(task, job, scheme); err != nil {
+		t.Fatal(err)
+	}
+	job.UID = types.UID(name + "-job-uid")
+	if err := defaultExpectedRepositoryMonitorValidationJob(job, job); err != nil {
+		t.Fatal(err)
+	}
 	task.Status.JobName = job.Name
 	task.Status.JobUID = string(job.UID)
 	pod := repositoryMonitorValidationRuntimePod(job)
@@ -148,9 +163,10 @@ func newRepositoryMonitorValidationOutputTailFixture(t *testing.T, outputTailByt
 		objects = append(objects, second)
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithStatusSubresource(pod).Build()
+	builder.Client = k8sClient
 	return &repositoryMonitorValidationOutputTailFixture{
 		reconciler: &TaskReconciler{
-			Client: k8sClient, APIReader: k8sClient, Scheme: scheme,
+			Client: k8sClient, APIReader: k8sClient, Scheme: scheme, JobBuilder: builder,
 			ResultStore: monitorStore, RepositoryValidationBindings: monitorStore,
 		},
 		task: task, job: job, pod: pod, results: monitorStore, client: k8sClient,
@@ -301,6 +317,16 @@ func TestRepositoryMonitorValidationOutputTailRequiresIntactConfinement(t *testi
 		"container never started": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
 			fixture.pod.Status.ContainerStatuses[0].State.Terminated.Reason = "StartError"
 			if err := fixture.client.Status().Update(ctx, fixture.pod); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"Job differs from the rendered contract": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			job := fixture.job.DeepCopy()
+			if err := fixture.client.Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
+				t.Fatal(err)
+			}
+			job.Spec.ActiveDeadlineSeconds = new(int64(86400))
+			if err := fixture.client.Update(ctx, job); err != nil {
 				t.Fatal(err)
 			}
 		},

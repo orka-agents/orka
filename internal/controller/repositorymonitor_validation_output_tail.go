@@ -89,7 +89,7 @@ func (r *TaskReconciler) repositoryMonitorValidationOutputTailResult(ctx context
 	if err != nil || pod == nil {
 		return nil, false, err
 	}
-	confined, err := r.repositoryMonitorValidationOutputTailConfined(ctx, task)
+	confined, err := r.repositoryMonitorValidationOutputTailConfined(ctx, task, job)
 	if err != nil || !confined || repositoryMonitorValidationPodDisrupted(pod) {
 		return nil, false, err
 	}
@@ -120,7 +120,13 @@ func (r *TaskReconciler) repositoryMonitorValidationOutputTailResult(ctx context
 	return nil, false, nil
 }
 
-func (r *TaskReconciler) repositoryMonitorValidationOutputTailConfined(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+func (r *TaskReconciler) repositoryMonitorValidationOutputTailConfined(ctx context.Context, task *corev1alpha1.Task, job *batchv1.Job) (bool, error) {
+	if err := r.validateConfinedVerificationJob(ctx, task, job, true); err != nil {
+		if errors.Is(err, errRepositoryMonitorValidationConfinement) {
+			return false, nil
+		}
+		return false, err
+	}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
 	gate := &corev1.ConfigMap{}
 	if err := r.validationResourceReader().Get(ctx, key, gate); err != nil {
