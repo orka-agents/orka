@@ -480,13 +480,31 @@ func TestSingleNodeClaimUpgrades(t *testing.T) {
 	for role, claim := range map[string]string{"store": "test-orka-store", "publisher": "test-orka-workspace-publisher"} {
 		target := "held-" + role
 		for _, tc := range []struct {
-			name, volume, class, want  string
-			missing, dynamic, recorded bool
-			settings                   string
+			name, volume, class, want              string
+			missing, dynamic, recorded, emptyClass bool
+			settings                               string
 		}{
 			{name: "missing", missing: true},
 			{name: "unbound"},
-			{name: "unchanged classless binding", volume: target},
+			{
+				name:     "assign class to pending claim without class",
+				settings: role + ".persistence.storageClass=local-path",
+			},
+			{
+				name: "keep class on pending claim", class: "local-path",
+				settings: role + ".persistence.storageClass=local-path",
+			},
+			{
+				name: "clear class on pending claim", class: "local-path",
+				want: role + ".persistence.storageClass must match",
+			},
+			{name: "keep empty class on pending claim", emptyClass: true},
+			{
+				name: "replace empty class on pending claim", emptyClass: true,
+				settings: role + ".persistence.storageClass=local-path",
+				want:     role + ".persistence.storageClass must match",
+			},
+			{name: "unchanged classless binding", volume: target, emptyClass: true},
 			{
 				name: "unchanged default class", volume: target, class: "local-path",
 				settings: role + ".persistence.storageClass=local-path",
@@ -510,7 +528,7 @@ func TestSingleNodeClaimUpgrades(t *testing.T) {
 				if !tc.missing {
 					live := corev1.PersistentVolumeClaim{}
 					live.Spec.VolumeName = tc.volume
-					if tc.class != "" {
+					if tc.class != "" || tc.emptyClass {
 						live.Spec.StorageClassName = &tc.class
 					}
 					if tc.recorded {

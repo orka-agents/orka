@@ -15,11 +15,15 @@
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
 {{- include "orka.validateSingleNode" . }}
 {{- $single := (.Values.singleNode | default dict).enabled | default false -}}
-{{- $startupPeriod := dig "periodSeconds" 10 $startupProbe | toString -}}
-{{- $startupFailures := dig "failureThreshold" 60 $startupProbe | toString -}}
+{{- $startupPeriod := $startupProbe.periodSeconds | default 10 | toString -}}
+{{- $startupFailures := $startupProbe.failureThreshold | default 60 | toString -}}
+{{- if $single -}}
+{{- $startupPeriod = dig "periodSeconds" 10 $startupProbe | toString -}}
+{{- $startupFailures = dig "failureThreshold" 60 $startupProbe | toString -}}
 {{- range $name, $value := dict "periodSeconds" $startupPeriod "failureThreshold" $startupFailures -}}
 {{- if not (regexMatch "^[1-9][0-9]*$" $value) -}}
 {{- fail (printf "controller.startupProbe.%s must be a positive integer" $name) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $defaultStartup := and (eq $startupPeriod "10") (eq $startupFailures "60") -}}

@@ -98,6 +98,16 @@ func TestControllerStartupProbeReusedValues(t *testing.T) {
 		{name: "absent settings", timing: [3]int32{60, 10, 1}},
 		{name: "empty settings", settings: map[string]any{}, timing: [3]int32{60, 10, 1}},
 		{name: "partial settings", settings: map[string]any{"periodSeconds": 15}, timing: [3]int32{60, 15, 1}},
+		{
+			name:     "zero period",
+			settings: map[string]any{"periodSeconds": 0, "failureThreshold": 120},
+			timing:   [3]int32{120, 10, 1},
+		},
+		{
+			name:     "zero failure threshold",
+			settings: map[string]any{"periodSeconds": 15, "failureThreshold": 0},
+			timing:   [3]int32{60, 15, 1},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			chartDir := filepath.Join(t.TempDir(), "chart")

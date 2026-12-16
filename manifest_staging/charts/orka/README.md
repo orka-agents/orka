@@ -49,10 +49,11 @@ To adopt existing bound claims, read `spec.volumeName` and
 `spec.storageClassName` from each live claim and set the corresponding chart
 values to match. If the cluster assigned a default class, set that actual class
 explicitly. For a classless claim, keep the class `""`. A live Helm upgrade
-checks both claims and rejects retargeting, changing the class of a bound
-claim during adoption, or removing a recorded prebinding. The Helm client
-needs permission to read both claims. Offline rendering cannot check them.
-Resolve a pending claim in place rather than deleting it.
+checks both claims and rejects retargeting, changing an already-set class
+(including an explicit `""`) during prebinding, or removing a recorded
+prebinding. The Helm client needs permission to read both claims. Offline
+rendering cannot check them. Resolve a pending claim in place rather than
+deleting it.
 
 Treat the first upgrade that records the bindings as a rollback boundary.
 Helm rollback uses the earlier revision's stored manifests, not your current

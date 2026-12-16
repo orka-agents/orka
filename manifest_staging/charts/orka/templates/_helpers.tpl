@@ -1171,12 +1171,12 @@ orka-ahp-workspaces
 {{- if and (not $volume) (hasKey ($existing.metadata.annotations | default dict) "storage.orka.ai/prebound-volume") -}}
 {{- fail (printf "cannot remove the prebinding for persistent volume claim %s" $claim) -}}
 {{- end -}}
-{{- if and $volume $existing.spec.volumeName -}}
-{{- if ne $existing.spec.volumeName $volume -}}
+{{- if and $volume $existing.spec.volumeName (ne $existing.spec.volumeName $volume) -}}
 {{- fail (printf "cannot retarget existing persistent volume claim %s" $claim) -}}
 {{- end -}}
+{{- $liveClass := $existing.spec.storageClassName -}}
+{{- if and $volume (ne $liveClass nil) -}}
 {{- $class := $persistence.storageClass | default "" | toString -}}
-{{- $liveClass := $existing.spec.storageClassName | default "" -}}
 {{- if ne $liveClass $class -}}
 {{- fail (printf "%s.persistence.storageClass must match existing persistent volume claim %s (storageClassName: %q)" $role $claim $liveClass) -}}
 {{- end -}}
