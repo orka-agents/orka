@@ -10,6 +10,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 )
 
@@ -29,4 +31,12 @@ func installValidationNetworkSandbox() error {
 
 func execValidationNetworkSandbox(string, []string, []string) error {
 	return fmt.Errorf("validation network sandbox requires Linux, current OS is %s", runtime.GOOS)
+}
+
+func configureValidationCommandProcessGroup(*exec.Cmd) {}
+
+func signalValidationCommandProcessGroup(process *os.Process, sig os.Signal) {
+	if process != nil {
+		_ = process.Signal(sig)
+	}
 }

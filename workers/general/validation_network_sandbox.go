@@ -104,13 +104,14 @@ func runValidationCommandWithOutputTail(command []string, outputTailBytes int) e
 	}
 	signals := make(chan os.Signal, 16)
 	signal.Notify(signals)
+	defer signal.Stop(signals)
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Env = os.Environ()
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = writer
 	cmd.Stderr = writer
+	configureValidationCommandProcessGroup(cmd)
 	if err := validationOutputTailStart(cmd); err != nil {
-		signal.Stop(signals)
 		_ = writer.Close()
 		_ = reader.Close()
 		return fmt.Errorf("%w: start validation command in network sandbox: %w", errValidationCommandUnavailable, err)
@@ -123,12 +124,13 @@ func runValidationCommandWithOutputTail(command []string, outputTailBytes int) e
 		_, _ = io.Copy(tail, reader)
 		close(drained)
 	}()
-	go func() {
-		for sig := range signals {
-			if sig == syscall.SIGTERM || sig == syscall.SIGINT {
-				_ = cmd.Process.Signal(sig)
-			}
-		}
+	process := cmd.Process
+	stopForwarding := make(chan struct{})
+	forwarding := make(chan struct{})
+	go forwardValidationCommandSignals(process, signals, stopForwarding, forwarding)
+	defer func() {
+		close(stopForwarding)
+		<-forwarding
 	}()
 	code, waitErr := validationWaitCommand(cmd)
 	select {
@@ -140,7 +142,9 @@ func runValidationCommandWithOutputTail(command []string, outputTailBytes int) e
 
 	captured, wrapped := tail.contents()
 	output := renderValidationOutputTail(captured, wrapped, outputTailBytes)
-	_ = os.WriteFile(validationTerminationLogPath, []byte(output), 0o644)
+	if err := os.WriteFile(validationTerminationLogPath, []byte(output), 0o644); err != nil {
+		return fmt.Errorf("%w: write validation output tail: %w", errValidationCommandUnavailable, err)
+	}
 
 	if waitErr != nil {
 		return fmt.Errorf("%w: wait for validation command: %w", errValidationCommandUnavailable, waitErr)
@@ -152,6 +156,25 @@ func runValidationCommandWithOutputTail(command []string, outputTailBytes int) e
 		code = 1
 	}
 	return validationCommandExitError{code: code}
+}
+
+func forwardValidationCommandSignals(
+	process *os.Process,
+	signals <-chan os.Signal,
+	stop <-chan struct{},
+	done chan<- struct{},
+) {
+	defer close(done)
+	for {
+		select {
+		case <-stop:
+			return
+		case sig := <-signals:
+			if sig == syscall.SIGTERM || sig == syscall.SIGINT {
+				signalValidationCommandProcessGroup(process, sig)
+			}
+		}
+	}
 }
 
 func validationWaitCommandDirect(cmd *exec.Cmd) (int, error) {

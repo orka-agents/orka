@@ -20,6 +20,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -138,7 +139,9 @@ func newRepositoryMonitorValidationOutputTailFixture(t *testing.T, outputTailByt
 			ExitCode: 13, Reason: "Error", Message: message, StartedAt: metav1.Now(),
 		}},
 	}}
-	objects := []client.Object{monitor, reviewTask, task, job, pod}
+	gate := repositoryMonitorValidationGateConfigMap(task)
+	gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGateReady
+	objects := []client.Object{monitor, reviewTask, task, job, pod, gate, repositoryMonitorValidationNetworkPolicy(task)}
 	if extraPod {
 		second := pod.DeepCopy()
 		second.Name += "-second"
@@ -249,12 +252,77 @@ func TestRepositoryMonitorValidationOutputTailDeferredConfinement(t *testing.T) 
 	ctx := context.Background()
 	fixture := newRepositoryMonitorValidationOutputTailFixture(t, 256, "output", true)
 	if err := fixture.reconciler.stageDeferredTaskFinalization(ctx, fixture.task, deferredTaskFinalization{
-		Phase: corev1alpha1.TaskPhaseFailed, OutcomePhase: corev1alpha1.TaskPhaseFailed, Message: "validation failed",
-	}); !errors.Is(err, errRepositoryMonitorValidationConfinement) {
-		t.Fatalf("stageDeferredTaskFinalization() error = %v, want confinement refusal", err)
+		Phase: corev1alpha1.TaskPhaseCancelled, OutcomePhase: corev1alpha1.TaskPhaseCancelled, Message: "cancelled",
+	}); err != nil {
+		t.Fatalf("stageDeferredTaskFinalization() error = %v, want cleanup to proceed without the tail", err)
 	}
-	if intent, err := fixture.reconciler.loadDeferredTaskFinalization(ctx, fixture.task); err != nil || intent != nil {
-		t.Fatalf("loadDeferredTaskFinalization() = %v, %v; want no staged intent", intent, err)
+	intent, err := fixture.reconciler.loadDeferredTaskFinalization(ctx, fixture.task)
+	if err != nil || intent == nil || intent.ResultChunks != 0 || intent.ResultDigest != "" {
+		t.Fatalf("loadDeferredTaskFinalization() = %#v, %v; want an intent without output", intent, err)
+	}
+}
+
+func TestRepositoryMonitorValidationOutputTailRequiresIntactConfinement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := map[string]func(*testing.T, *repositoryMonitorValidationOutputTailFixture){
+		"NetworkPolicy removed": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			if err := fixture.client.Delete(ctx, repositoryMonitorValidationNetworkPolicy(fixture.task)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"NetworkPolicy widened": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			policy := repositoryMonitorValidationNetworkPolicy(fixture.task)
+			if err := fixture.client.Get(ctx, client.ObjectKeyFromObject(policy), policy); err != nil {
+				t.Fatal(err)
+			}
+			policy.Spec.PolicyTypes = []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}
+			if err := fixture.client.Update(ctx, policy); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"network gate never released": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			gate := repositoryMonitorValidationGateConfigMap(fixture.task)
+			if err := fixture.client.Get(ctx, client.ObjectKeyFromObject(gate), gate); err != nil {
+				t.Fatal(err)
+			}
+			gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGatePending
+			if err := fixture.client.Update(ctx, gate); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"container OOMKilled": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			fixture.pod.Status.ContainerStatuses[0].State.Terminated.Reason = repositoryMonitorValidationOOMKilledReason
+			fixture.pod.Status.ContainerStatuses[0].State.Terminated.ExitCode = 137
+			if err := fixture.client.Status().Update(ctx, fixture.pod); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"container never started": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			fixture.pod.Status.ContainerStatuses[0].State.Terminated.Reason = "StartError"
+			if err := fixture.client.Status().Update(ctx, fixture.pod); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"Pod evicted": func(t *testing.T, fixture *repositoryMonitorValidationOutputTailFixture) {
+			fixture.pod.Status.Reason = "Evicted"
+			if err := fixture.client.Status().Update(ctx, fixture.pod); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newRepositoryMonitorValidationOutputTailFixture(t, 256, "API_TOKEN=forged\noutput\n", false)
+			mutate(t, fixture)
+			if err := fixture.reconciler.collectResult(ctx, fixture.task); err != nil {
+				t.Fatalf("collectResult() error = %v", err)
+			}
+			if _, err := fixture.results.GetResult(ctx, fixture.task.Namespace, fixture.task.Name); !errors.Is(err, store.ErrNotFound) || fixture.task.Status.ResultRef != nil {
+				t.Fatalf("stored result (%v), resultRef %#v, want nothing stored", err, fixture.task.Status.ResultRef)
+			}
+		})
 	}
 }
 

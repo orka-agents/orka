@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -87,6 +89,10 @@ func (r *TaskReconciler) repositoryMonitorValidationOutputTailResult(ctx context
 	if err != nil || pod == nil {
 		return nil, false, err
 	}
+	confined, err := r.repositoryMonitorValidationOutputTailConfined(ctx, task)
+	if err != nil || !confined || repositoryMonitorValidationPodDisrupted(pod) {
+		return nil, false, err
+	}
 	for i := range pod.Status.ContainerStatuses {
 		status := &pod.Status.ContainerStatuses[i]
 		if status.Name != repositoryMonitorValidationWorkerContainer {
@@ -96,7 +102,7 @@ func (r *TaskReconciler) repositoryMonitorValidationOutputTailResult(ctx context
 		if terminated == nil {
 			terminated = status.LastTerminationState.Terminated
 		}
-		if terminated == nil {
+		if !repositoryMonitorValidationTerminationExecuted(terminated) || terminated.Reason == repositoryMonitorValidationOOMKilledReason {
 			return nil, false, nil
 		}
 		label := repositoryMonitorValidationOutputTailLabel(binding.OutputTailBytes)
@@ -112,6 +118,29 @@ func (r *TaskReconciler) repositoryMonitorValidationOutputTailResult(ctx context
 		return result, true, nil
 	}
 	return nil, false, nil
+}
+
+func (r *TaskReconciler) repositoryMonitorValidationOutputTailConfined(ctx context.Context, task *corev1alpha1.Task) (bool, error) {
+	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
+	gate := &corev1.ConfigMap{}
+	if err := r.validationResourceReader().Get(ctx, key, gate); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if validateRepositoryMonitorValidationGateConfigMap(task, gate) != nil ||
+		gate.Data[repositoryMonitorValidationNetworkGateKey] != repositoryMonitorValidationNetworkGateReady {
+		return false, nil
+	}
+	policy := &networkingv1.NetworkPolicy{}
+	if err := r.validationResourceReader().Get(ctx, key, policy); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return validateRepositoryMonitorValidationNetworkPolicy(task, policy) == nil, nil
 }
 
 const repositoryMonitorValidationOutputTailResultLimit = 4096

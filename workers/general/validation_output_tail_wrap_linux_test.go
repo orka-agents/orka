@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -126,5 +127,60 @@ func TestRunValidationNetworkSandboxOutputTailAsNamespaceInit(t *testing.T) {
 	}
 	if got := readValidationTerminationLog(t, logPath); got != "before\n" {
 		t.Fatalf("termination log = %q, want the captured tail, not a descendant's rewrite", got)
+	}
+}
+
+func TestRunValidationNetworkSandboxOutputTailForwardsTerminationToNestedCommand(t *testing.T) {
+	if validationTailProbe("nested-sigterm") {
+		validationProcessLimitInstall = func() error { return nil }
+		validationNetworkSandboxInstall = func() error { return nil }
+		validationTerminationLogPath = os.Getenv(validationOutputTailLogEnv)
+		inner := `trap 'echo inner terminated; exit 0' TERM; touch "$0"; while :; do sleep 0.05; done`
+		script := `/bin/sh -c "$2" "$1"; echo outer done`
+		ready := os.Getenv(validationTailReadyFileEnv)
+		exitValidationTailProbe(runValidationNetworkSandbox(validationTailArgs(script, ready, inner)))
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	readyEnv := validationTailReadyFileEnv + "=" + ready
+	command, logPath := runValidationTailHardeningProbe(t, t.Name(), "nested-sigterm", readyEnv)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = command.Process.Kill()
+			t.Fatal("nested validation command never started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		_ = command.Process.Kill()
+		t.Fatal("supervisor did not exit after TERM; the nested command kept running")
+	}
+	if got := readValidationTerminationLog(t, logPath); !strings.Contains(got, "inner terminated\n") {
+		t.Fatalf("termination log = %q, want the nested command to handle the forwarded TERM", got)
+	}
+}
+
+func TestRunValidationNetworkSandboxOutputTailFailsClosedWhenTheTailCannotBeWritten(t *testing.T) {
+	stubValidationOutputTailSandbox(t)
+	validationTerminationLogPath = filepath.Join(t.TempDir(), "missing", "termination-log")
+	err := runValidationNetworkSandbox(validationTailArgs(`echo ok`))
+	if !errors.Is(err, errValidationCommandUnavailable) {
+		t.Fatalf("runValidationNetworkSandbox() error = %v, want the command reported unavailable", err)
 	}
 }

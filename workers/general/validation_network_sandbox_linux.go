@@ -93,6 +93,25 @@ func killValidationDescendants() {
 	}
 }
 
+func configureValidationCommandProcessGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &unix.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+}
+
+func signalValidationCommandProcessGroup(process *os.Process, sig os.Signal) {
+	if process == nil {
+		return
+	}
+	if number, ok := sig.(unix.Signal); ok && process.Pid > 0 {
+		if err := unix.Kill(-process.Pid, number); err == nil || errors.Is(err, unix.ESRCH) {
+			return
+		}
+	}
+	_ = process.Signal(sig)
+}
+
 func execValidationNetworkSandbox(path string, args, env []string) error {
 	return unix.Exec(path, args, env)
 }
