@@ -2152,7 +2152,7 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	}
 	switch observed.State {
 	case harnessv2.RuntimeSessionStateValidating:
-		if runtimeCleanup != nil || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
+		if sessionDeletion || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
 			return false, nil
 		}
 		if err := d.recoverAbandonedWorkspaceValidation(ctx, task, taskUID, target.pool); err != nil {

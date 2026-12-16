@@ -188,7 +188,7 @@ func TestRetainedPoolCleanupPodAddressNormalization(t *testing.T) {
 
 func TestStandaloneReadCleanupAfterPoolEpochChange(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"terminal", "unfinished", "different generation", "different runtime", "takeover"} {
+	for _, scenario := range []string{"terminal", "workspace lost", "unrelated conflict", "unfinished", "different generation", "different runtime", "takeover"} {
 		t.Run(scenario, func(t *testing.T) {
 			d, task, control, fence := newValidationRecoveryFixture(t, false, false)
 			control.fence.Epoch = 2
@@ -204,6 +204,12 @@ func TestStandaloneReadCleanupAfterPoolEpochChange(t *testing.T) {
 			control.attempt.SessionLeaseGeneration = e.RuntimeSessionGeneration
 			control.attempt.ExecutionState = store.PromptExecutionSucceeded
 			switch scenario {
+			case "workspace lost":
+				control.attempt.DeliveryState = store.PromptDeliveryConflict
+				control.attempt.TerminalReason = acpRecoveredWorkspaceLostMessage
+			case "unrelated conflict":
+				control.attempt.DeliveryState = store.PromptDeliveryConflict
+				control.attempt.TerminalReason = "other conflict"
 			case "unfinished":
 				control.attempt.ExecutionState = store.PromptExecutionRunning
 			case "different generation":
@@ -242,13 +248,14 @@ func TestStandaloneReadCleanupAfterPoolEpochChange(t *testing.T) {
 			}))
 			defer server.Close()
 			validationRecoveryPoolForServer(t, d, task, server.URL)
-			if scenario == "terminal" {
+			wantCleanup := scenario == "terminal" || scenario == "workspace lost"
+			if wantCleanup {
 				if err := d.finalizeRecoveredTerminalSession(t.Context(), task, control.attempt, control.fence); err != nil || deleted.Load() != 0 {
 					t.Fatalf("prepare settlement: deleted=%d err=%v", deleted.Load(), err)
 				}
 			}
 			complete, err := d.cleanupRecoveredTaskScopedRuntimeSession(t.Context(), task)
-			if scenario != "terminal" {
+			if !wantCleanup {
 				if complete || deleted.Load() != 0 {
 					t.Fatalf("cleanup without terminal authority: complete=%v deleted=%d", complete, deleted.Load())
 				}
