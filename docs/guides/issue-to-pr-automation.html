@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Issue-to-PR automation | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/guides/issue-to-pr-automation"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Issue-to-PR automation | Orka"><meta data-rh="true" name="description" content="Label a GitHub issue orka:implement and let Orka plan, implement, open, review, and repair the pull request."><meta data-rh="true" property="og:description" content="Label a GitHub issue orka:implement and let Orka plan, implement, open, review, and repair the pull request."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/guides/issue-to-pr-automation"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/issue-to-pr-automation" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/issue-to-pr-automation" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Issue-to-PR automation","item":"https://orka-agents.github.io/orka/docs/guides/issue-to-pr-automation"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.c4d7ca5e.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.889dd85b.js" defer="defer"></script>
 <script src="/orka/assets/js/main.cf31e725.js" defer="defer"></script>
 </head>
 <body>
@@ -203,8 +203,13 @@ checked when the label is added and when it is removed.</p>
 <p>Pull request events on each new head trigger an exact-head review when
 <code>spec.review.exactEventEnabled</code> is set. Automatic repair needs <code>spec.repair.enabled</code>, a
 repairer Agent, and the publication credentials, and is bounded by
-<code>maxRepairsPerPR</code> and <code>maxRepairsPerHead</code>. Workflow polling observes CI and completed Tasks
-without requiring another label.</p>
+<code>maxRepairsPerPR</code> and <code>maxRepairsPerHead</code>. A confirmed infrastructure failure before publication,
+such as losing the runtime before it accepts the prompt, does not use that budget. Retry backoff
+grows with ordinary and infrastructure failures. After six infrastructure failures since the last
+success or reset, Orka parks repairs for that head, even if other failures intervene. A new head or
+an explicit repair command resets the count.</p>
+<p>An unknown execution outcome and unclassified failures use the repair budget. Workflow polling
+observes CI and completed Tasks without requiring another label.</p>
 <p>GitHub&#x27;s per-pull-request auto-merge setting owns the merge decision. Orka never enables
 auto-merge or calls the merge endpoint. When auto-merge is off, the pull request stays open
 and ready. <a class="" href="/orka/docs/repository-monitors#github-merge-readiness">Repository monitors</a> describes the
