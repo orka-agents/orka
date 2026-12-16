@@ -9,7 +9,7 @@ from cycle import build_cycle, fixtures, replay, scripted, verify
 from renderer import ROOT
 
 COMMON = ("steady", "review", "ack", "result")
-REPAIR = ("repair", "push", "delivered", "re_review")
+REPAIR = ("repair", "push", "delivered", "re_review", "lag")
 
 
 def scenarios():
@@ -55,9 +55,7 @@ def verify_launches(steps, mode):
         or len({(entry["head"], entry["agent"]) for entry in launches}) != len(steps)
     ):
         raise RuntimeError("accepted Tasks differ from the scripted cycle")
-    if receipt["repairs"] != repairs or receipt["deliveries"] != list(
-        repairs.values()
-    ):
+    if receipt["repairs"] != repairs or receipt["deliveries"] != list(repairs.values()):
         raise RuntimeError("unexpected repair or delivery")
 
 
@@ -74,6 +72,7 @@ def controller_tests(binary):
         "TemporarySkipDoesNotSuppressReplacement",
         "FailedReviewTaskBacksOffNextInventory",
         "RepairRestartReusesTaskAndPushRecord",
+        "ChecksTheRepairBranchBeforeDeferring",
         "ExhaustiveReviewPasses",
         "ReviewTaskAdoptionRejectsFabricatedContext",
         "ReviewTaskAdoptionFailsClosedWhenContextCannotBeReproduced",
@@ -111,7 +110,8 @@ def evaluate(binary):
             raise RuntimeError(f"failed {case['id']} {kind} {mode}") from exc
         totals.update(step["role"] for step in steps)
         totals["cycles"] += 1
-        totals["faults"] += int(mode != "steady")
+        totals["faults"] += int(mode not in ("steady", "lag"))
+        totals["delayed_heads"] += int(mode == "lag")
         totals["tasks"] += len(steps[-1]["audit"]["launches"])
         totals["post_completion_polls"] += steps[-1]["audit"]["polls"]
     return totals

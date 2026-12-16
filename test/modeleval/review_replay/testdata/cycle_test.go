@@ -53,6 +53,8 @@ func (r cycleRevision) validate(t *testing.T, previous *cycleRevision) {
 type cycleForge struct {
 	mu         sync.RWMutex
 	rev        cycleRevision
+	branchHead string
+	refReads   int
 	unexpected bool
 }
 
@@ -78,6 +80,9 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		g.unexpected = true
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
+	case path == cycleAPI+"/git/ref/heads/feature" && g.branchHead != "":
+		g.refReads++
+		reply = map[string]any{"ref": "refs/heads/feature", "object": map[string]string{"type": "commit", "sha": g.branchHead}}
 	case path == p || path == cycleAPI+"/pulls":
 		repo := map[string]any{"full_name": cycleRepo, "clone_url": "https://github.com/" + cycleRepo + ".git", "html_url": "https://github.com/" + cycleRepo}
 		reply = map[string]any{
@@ -264,14 +269,17 @@ func TestReviewCycle(t *testing.T) {
 	rec := newController()
 	key := types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}
 	run := 0
-	inventory := func() {
+	queue := func(trigger string, number int64, head string) {
 		t.Helper()
 		run++
 		check(db.CreateMonitorRun(ctx, &store.MonitorRun{
 			ID: fmt.Sprintf("cycle-%d", run), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
-			Trigger: "workflow", TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 31, TargetSHA: rev.Head,
+			Trigger: trigger, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head,
 			Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now().Add(-time.Minute),
 		}))
+	}
+	inventory := func() {
+		queue("workflow", 31, rev.Head)
 	}
 	reconcile := func() {
 		t.Helper()
@@ -430,6 +438,7 @@ func TestReviewCycle(t *testing.T) {
 			Failed   bool
 		}
 		check(input.Decode(&reply))
+		source := rev
 		if reply.Stop {
 			return
 		}
@@ -457,6 +466,35 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("invalid cycle transition")
 		}
 		reconcile()
+
+		if stage == "repairer" && audit.mode == "lag" && !audit.fired {
+			audit.fired = true
+			before := len(audit.launches)
+			forge.mu.Lock()
+			forge.rev, forge.branchHead = source, rev.Head
+			forge.mu.Unlock()
+			for _, trigger := range []string{"workflow", "schedule"} {
+				rec = newController()
+				if trigger == "workflow" {
+					queue(trigger, 31, source.Head)
+				} else {
+					queue(trigger, 0, "")
+				}
+				reconcile()
+				row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
+				check(err)
+				if row.Phase != repositoryMonitorRunPhaseSucceeded || len(audit.launches) != before || row.SkippedCount != 1 {
+					t.Fatal("stale pull request after repair was not deferred")
+				}
+			}
+			forge.mu.Lock()
+			forge.rev, forge.branchHead = rev, ""
+			reads := forge.refReads
+			forge.mu.Unlock()
+			if reads != 2 {
+				t.Fatal("expected one branch check per stale poll")
+			}
+		}
 
 		it = item()
 		status := map[string]any{

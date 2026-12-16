@@ -2188,34 +2188,73 @@ func repositoryMonitorResetItemAfterRepairPush(item *store.MonitorItem) {
 	item.LastVerdict = ""
 }
 
-//nolint:gocyclo // Project task, mutation, and pre-Task terminal evidence together.
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, job *store.RepairJob, now time.Time) bool {
+	if job == nil || job.Phase != repositoryMonitorRepairPhaseSucceeded || job.CompletedAt == nil ||
+		job.PRNumber != pr.Number || !strings.EqualFold(job.Repo, repo) || job.Branch != pr.HeadBranch ||
+		job.HeadSHA != pr.HeadSHA || job.PushedSHA == "" || job.PushedSHA == pr.HeadSHA {
+		return false
+	}
+	if age := now.Sub(*job.CompletedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+		return false
+	}
+	headRepo, reason := repositoryMonitorRepairRepository(monitor, repo, pr)
+	if reason != "" {
+		return false
+	}
+	ref, err := canonicalWorkspaceBranchRef(pr.HeadBranch)
+	if err != nil || ref != "refs/heads/"+pr.HeadBranch {
+		return false
+	}
+	owner, repository, _ := strings.Cut(headRepo, "/")
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/git/ref/heads/%s", r.repositoryMonitorGitHubBaseURL(), url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(pr.HeadBranch))
+	var tip struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"object"`
+	}
+	read := repositoryMonitorGitHubRead{operation: "repair branch head"}
+	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, read, &tip); err != nil {
+		return false
+	}
+	return tip.Ref == ref && tip.Object.Type == "commit" && tip.Object.SHA == job.PushedSHA
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, error) {
+	state, _, err := r.repositoryMonitorRepairStateAndJobForHead(ctx, monitor, number, head)
+	return state, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, *store.RepairJob, error) {
 	cursor, state := "", ""
 	var latest time.Time
+	var latestJob *store.RepairJob
 	projectedJobs := map[string]struct{}{}
 	projectedCommands := map[string]struct{}{}
 	for {
 		jobs, next, err := r.Store.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: number, Limit: 200, Cursor: cursor})
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		for _, job := range jobs {
+		for i := range jobs {
+			job := &jobs[i]
 			if job.HeadSHA != head && (job.PushedSHA == "" || job.PushedSHA != head) {
 				continue
 			}
 			if job.Phase == repositoryMonitorRepairPhaseQueued {
-				active, err := r.repositoryMonitorQueuedRepairJobHasTask(ctx, monitor.Namespace, &job)
+				active, err := r.repositoryMonitorQueuedRepairJobHasTask(ctx, monitor.Namespace, job)
 				if err != nil {
-					return "", err
+					return "", nil, err
 				}
 				if active {
-					return repositoryMonitorRepairPhaseQueued, nil
+					return repositoryMonitorRepairPhaseQueued, nil, nil
 				}
 				continue
 			}
 			projectedJobs[job.ID] = struct{}{}
 			if state == "" || job.CreatedAt.After(latest) {
-				state, latest = job.Phase, job.CreatedAt
+				state, latest, latestJob = job.Phase, job.CreatedAt, job
 			}
 		}
 		if next == "" {
@@ -2227,16 +2266,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 	for {
 		mutations, next, err := r.Store.ListGitHubMutationRecords(ctx, store.GitHubMutationRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Operation: repositoryMonitorUpdateBranchOperation, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head, Limit: 200, Cursor: cursor})
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		for _, mutation := range mutations {
 			switch mutation.Status {
 			case repositoryMonitorAutomergeStateStarted, repositoryMonitorUpdateBranchSubmitting, repositoryMonitorAutomergeStatePending:
-				return repositoryMonitorRepairPhaseQueued, nil
+				return repositoryMonitorRepairPhaseQueued, nil, nil
 			case repositoryMonitorRunPhaseFailed, repositoryMonitorRunPhaseSucceeded:
 				projectedCommands[mutation.CommandEventID] = struct{}{}
 				if state == "" || mutation.CreatedAt.After(latest) {
-					state, latest = mutation.Status, mutation.CreatedAt
+					state, latest, latestJob = mutation.Status, mutation.CreatedAt, nil
 				}
 			}
 		}
@@ -2249,43 +2288,23 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 	for {
 		commands, next, err := r.Store.ListCommandEvents(ctx, store.CommandEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 200, Cursor: cursor})
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
-		for _, command := range commands {
-			if command.Source != repositoryMonitorControllerPolicySource || command.HeadSHA != head {
-				continue
-			}
-			if command.Status != repositoryMonitorCommandAccepted && command.Status != repositoryMonitorCommandProcessed {
-				continue
-			}
-			switch command.Intent {
-			case repositoryMonitorCommandIntentFix, repositoryMonitorCommandIntentFixCI, repositoryMonitorCommandIntentUpdateBranch:
-			default:
-				continue
-			}
-			if _, projected := projectedJobs["repair-"+repositoryMonitorShortHash(command.ID)]; projected {
-				continue
-			}
-			if _, projected := projectedCommands[command.ID]; projected {
-				continue
-			}
-			actionID := store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent))
-			action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, actionID)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
+		for i := range commands {
+			command := &commands[i]
+			failed, err := r.repositoryMonitorRepairCommandFailedBeforeTask(ctx, monitor.Namespace, head, command, projectedJobs, projectedCommands)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
-			if action.Status != repositoryMonitorWorkActionStatusFailed && action.Status != repositoryMonitorWorkActionStatusBlocked {
+			if !failed {
 				continue
 			}
 			if state == "" || command.CreatedAt.After(latest) {
-				state, latest = repositoryMonitorRepairPhaseFailed, command.CreatedAt
+				state, latest, latestJob = repositoryMonitorRepairPhaseFailed, command.CreatedAt, nil
 			}
 		}
 		if next == "" {
-			return state, nil
+			return state, latestJob, nil
 		}
 		cursor = next
 	}
@@ -2332,4 +2351,33 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChan
 		return false
 	}
 	return !expected.matches(control.Lineage.RuntimeIdentity, control.Lineage.ConfigDigest)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairCommandFailedBeforeTask(ctx context.Context, namespace, head string, command *store.CommandEvent, projectedJobs, projectedCommands map[string]struct{}) (bool, error) {
+	if command.Source != repositoryMonitorControllerPolicySource || command.HeadSHA != head {
+		return false, nil
+	}
+	if command.Status != repositoryMonitorCommandAccepted && command.Status != repositoryMonitorCommandProcessed {
+		return false, nil
+	}
+	switch command.Intent {
+	case repositoryMonitorCommandIntentFix, repositoryMonitorCommandIntentFixCI, repositoryMonitorCommandIntentUpdateBranch:
+	default:
+		return false, nil
+	}
+	if _, projected := projectedJobs["repair-"+repositoryMonitorShortHash(command.ID)]; projected {
+		return false, nil
+	}
+	if _, projected := projectedCommands[command.ID]; projected {
+		return false, nil
+	}
+	actionID := store.RepositoryMonitorWorkActionID(command.ID, store.RepositoryMonitorDesiredActionForIntent(command.Intent))
+	action, err := r.Store.GetWorkAction(ctx, namespace, actionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return action.Status == repositoryMonitorWorkActionStatusFailed || action.Status == repositoryMonitorWorkActionStatusBlocked, nil
 }
