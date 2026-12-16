@@ -68,6 +68,7 @@ const (
 	repositoryMonitorCommandIntentResume            = "resume"
 	repositoryMonitorIssueSkipStoppedByCommand      = "stopped_by_command"
 	repositoryMonitorImplementationActiveBudget     = "implementation_active_budget_exhausted"
+	repositoryMonitorImplementationPlanTooLarge     = "selected_plan_too_large"
 	repositoryMonitorImplementationBudgetQueuePhase = "queued_for_active_slot"
 	repositoryMonitorImplementationDequeuedPhase    = "dequeued_for_active_slot"
 	repositoryMonitorIssuePlanReusedEvent           = "issue_plan_reused"
@@ -429,6 +430,14 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 		return 0, r.Store.UpsertMonitorItem(ctx, item)
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTaskWithPlan(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation, repositoryMonitorIssuePhaseImplementationQueued, monitor.Spec.Agents.Implementer, planID)
+	if errors.Is(err, errRepositoryMonitorSelectedPlanTooLarge) {
+		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+		item.SkipReason = repositoryMonitorImplementationPlanTooLarge
+		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", item.SkipReason); err != nil {
+			return 0, err
+		}
+		return 0, r.Store.UpsertMonitorItem(ctx, item)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -554,6 +563,10 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTaskWith
 	if err != nil {
 		return "", false, err
 	}
+	prompt, err := buildRepositoryMonitorIssueActionPromptWithPlan(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, selectedPlan)
+	if err != nil {
+		return "", false, err
+	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := int32(750)
 	agentRef := *agent
@@ -630,7 +643,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorIssueActionTaskWith
 		Spec: corev1alpha1.TaskSpec{
 			Type:         corev1alpha1.TaskTypeAgent,
 			AgentRef:     &agentRef,
-			Prompt:       buildRepositoryMonitorIssueActionPromptWithPlan(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, selectedPlan),
+			Prompt:       prompt,
 			Timeout:      &timeout,
 			Priority:     &priority,
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{AllowedTools: allowedTools},
@@ -775,23 +788,26 @@ func repositoryMonitorIssueImplementationBranch(monitor *corev1alpha1.Repository
 }
 
 func buildRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext) string {
-	return buildRepositoryMonitorIssueActionPromptWithPlan(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, nil)
-}
-
-func buildRepositoryMonitorIssueActionPromptWithPlan(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext, selectedPlan *store.ActionRecord) string {
-	if selectedPlan != nil {
-		withPlan := renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase,
-			slices.DeleteFunc(slices.Clone(priorActions), func(record store.ActionRecord) bool {
-				return record.ActionKind == repositoryMonitorIssueActionPlan
-			}), commandContext, selectedPlan)
-		if len(withPlan) <= repositoryMonitorIssueActionPromptBudgetBytes {
-			return withPlan
-		}
-	}
 	return renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, nil)
 }
 
+func buildRepositoryMonitorIssueActionPromptWithPlan(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext, selectedPlan *store.ActionRecord) (string, error) {
+	if selectedPlan == nil {
+		return renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase, priorActions, commandContext, nil), nil
+	}
+	withPlan := renderRepositoryMonitorIssueActionPrompt(monitor, owner, repository, item, actionKind, phase,
+		slices.DeleteFunc(slices.Clone(priorActions), func(record store.ActionRecord) bool {
+			return record.ActionKind == repositoryMonitorIssueActionPlan
+		}), commandContext, selectedPlan)
+	if len(withPlan) > repositoryMonitorIssueActionPromptBudgetBytes {
+		return "", errRepositoryMonitorSelectedPlanTooLarge
+	}
+	return withPlan, nil
+}
+
 const repositoryMonitorIssueActionPromptBudgetBytes = maxContainerDeliveredPromptBytes
+
+var errRepositoryMonitorSelectedPlanTooLarge = errors.New("selected plan does not fit the implementation prompt budget")
 
 func renderRepositoryMonitorIssueActionPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, item *store.MonitorItem, actionKind, phase string, priorActions []store.ActionRecord, commandContext *repositoryMonitorPromptCommandContext, selectedPlan *store.ActionRecord) string {
 	payload := map[string]any{

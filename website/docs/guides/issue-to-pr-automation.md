@@ -332,7 +332,10 @@ orka monitor doctor orka-main
 ```
 
 Blocked records carry a short reason such as `stale_command_snapshot`, `security_sensitive`,
-`patch_path_denied`, `validation_failed`, or `stopped_by_command`. The dashboard's
+`patch_path_denied`, `validation_failed`, or `stopped_by_command`. An implementation whose
+ready plan does not fit the 110 KiB implementation prompt is blocked with
+`selected_plan_too_large` instead of starting with a partial plan; produce a shorter plan
+and request the implementation again. The dashboard's
 **Monitors** page shows the same reason next to implementation jobs and GitHub mutation
 records. Patch previews return safe `orka.patch.v1` metadata, also available from
 `GET /api/v1/monitors/implementation-jobs/{id}/patch-preview`.

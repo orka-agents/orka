@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
@@ -67,7 +68,7 @@ func TestRepositoryMonitorIssueImplementationReceivesSelectedPlanVerbatim(t *tes
 	}
 }
 
-func TestRepositoryMonitorIssueImplementationFallsBackWhenSelectedPlanExceedsPromptBudget(t *testing.T) {
+func TestRepositoryMonitorIssueImplementationBlocksWhenSelectedPlanExceedsPromptBudget(t *testing.T) {
 	t.Parallel()
 	r, monitor, run, _, item := issueImplementationPlanTestCommand(t)
 	ctx := t.Context()
@@ -76,17 +77,14 @@ func TestRepositoryMonitorIssueImplementationFallsBackWhenSelectedPlanExceedsPro
 
 	created, err := r.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka")
 	require.NoError(t, err)
-	require.Equal(t, 1, created)
+	require.Zero(t, created)
+	require.Equal(t, repositoryMonitorIssuePhaseBlocked, item.WorkflowPhase)
+	require.Equal(t, repositoryMonitorImplementationPlanTooLarge, item.SkipReason)
 	var task corev1alpha1.Task
-	require.NoError(t, r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastActionTaskName}, &task))
-	require.LessOrEqual(t, len(task.Spec.Prompt), repositoryMonitorIssueActionPromptBudgetBytes)
-	input := repositoryMonitorCommandContextTestPromptInput(t, task.Spec.Prompt)
-	require.NotContains(t, input, "selectedPlan")
-	require.NotContains(t, input, "planID")
-	prior, ok := input["priorActions"].([]any)
-	require.True(t, ok)
-	require.Len(t, prior, 1)
-	require.Equal(t, repositoryMonitorIssueActionPlan, prior[0].(map[string]any)[repositoryMonitorEventActionKindKey])
+	taskName := repositoryMonitorIssueActionTaskName(monitor, run, item, repositoryMonitorIssueActionImplementation)
+	require.True(t, apierrors.IsNotFound(r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &task)))
+	_, err = r.Store.GetImplementationJob(ctx, monitor.Namespace, repositoryMonitorImplementationJobID(taskName))
+	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestRepositoryMonitorIssueImplementationIgnoresPlanForAnotherSnapshot(t *testing.T) {
