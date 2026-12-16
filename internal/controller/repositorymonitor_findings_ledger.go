@@ -157,7 +157,7 @@ func repositoryMonitorReviewPromptPlan(prompt string) (repositoryMonitorPromptRe
 func (r *RepositoryMonitorReconciler) latestRepositoryMonitorAcceptedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (*store.ReviewRecord, error) {
 	cursor := ""
 	for {
-		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		records, next, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 			Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 50, Cursor: cursor,
 		})
 		if err != nil {
@@ -688,7 +688,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorExhaustivePassPending(ctx
 	var first store.ReviewRecord
 	accepted := 0
 	for {
-		records, next, err := r.Store.ListReviewRecords(ctx, filter)
+		records, next, err := r.listRepositoryMonitorReviewHistory(ctx, filter)
 		if err != nil {
 			return false, err
 		}

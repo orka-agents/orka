@@ -28,7 +28,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRoundsFor(ctx conte
 	heads := map[string]struct{}{headSHA: {}}
 	cursor := ""
 	for {
-		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		records, next, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 			Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 50, Cursor: cursor,
 		})
 		if err != nil {

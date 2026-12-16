@@ -49,6 +49,9 @@ func seedRepositoryMonitorStandingReview(t *testing.T, db *storageclient.Client,
 	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "published-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictPassed, Confidence: repositoryMonitorReviewConfidenceHigh, FindingsJSON: "[]", CreatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.CreateReviewPublishRecord(ctx, &store.ReviewPublishRecord{ID: "standing-publication", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: repositoryMonitorPullRequestKind, ItemNumber: 7, HeadSHA: repositoryMonitorRereviewHead, ReviewRecordID: "published-review", Phase: repositoryMonitorPublishPhaseSucceeded, CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
 	item.MonitorNamespace = monitor.Namespace
 	item.MonitorName = monitor.Name
 	item.Kind = repositoryMonitorPullRequestKind
@@ -66,6 +69,12 @@ func seedRepositoryMonitorStandingReview(t *testing.T, db *storageclient.Client,
 func createRepositoryMonitorRereviewTask(t *testing.T, r *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, name, commandID string, phase corev1alpha1.TaskPhase) *corev1alpha1.Task {
 	t.Helper()
 	task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, 7, repositoryMonitorRereviewHead)
+	task.Labels = map[string]string{
+		labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name),
+		labels.LabelGitHubTarget:      repositoryMonitorPullRequestKind,
+		labels.LabelGitHubNumber:      "7",
+		labels.LabelCreatedBy:         repositoryMonitorTaskCreatedBy,
+	}
 	if commandID != "" {
 		task.Annotations[repositoryMonitorIssueAnnotationCommandID] = commandID
 	}
@@ -291,16 +300,21 @@ func TestRepositoryMonitorRereviewFailureNoteOnFakeClock(t *testing.T) {
 	if got := repositoryMonitorReadinessDescriptionWithNote(repositoryMonitorStatusSuccess, repositoryMonitorReadinessSuccess, during); got != during {
 		t.Fatalf("success description = %q, want the note within the status limit", got)
 	}
-	longReason := strings.Repeat("a", repositoryMonitorRereviewFailureReasonMaxLength-1) + "界界"
+	olderReason := repositoryMonitorReviewSkipReasonTaskFailed
 	if err := db.CreateWorkAction(ctx, &store.WorkAction{
 		ID: "failed-action", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: pr.Number, TargetSHA: pr.HeadSHA,
-		DesiredAction: repositoryMonitorReviewDesiredAction, Status: repositoryMonitorWorkActionStatusFailed, Error: longReason,
+		DesiredAction: repositoryMonitorReviewDesiredAction, Status: repositoryMonitorWorkActionStatusFailed, Error: olderReason,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := r.repositoryMonitorLatestFailedReviewReason(ctx, monitor, pr); err != nil || !utf8.ValidString(reason) || !strings.HasSuffix(reason, "界…") {
-		t.Fatalf("failure reason = %q err=%v, want a whole rune before the ellipsis", reason, err)
+	failure := &store.ReviewRecord{ID: "rereview-note-failure", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: pr.HeadSHA}
+	if err := r.recordRepositoryMonitorReviewAttemptEvent(ctx, failure, repositoryMonitorReviewFailureReasonEvent, "malformed retry", map[string]any{eventReasonField: repositoryMonitorReviewSkipReasonMalformed}); err != nil {
+		t.Fatal(err)
+	}
+	note, err := r.repositoryMonitorRereviewFailureNote(ctx, monitor, pr, item, state.NextAttemptAt.Add(-time.Second))
+	if err != nil || !strings.Contains(note, repositoryMonitorReviewSkipReasonMalformed) || strings.Contains(note, olderReason) {
+		t.Fatalf("note = %q err=%v, want the automatic retry's reason", note, err)
 	}
 }
 
@@ -339,7 +353,7 @@ func TestRepositoryMonitorReviewCommandAttachesToRunningReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr := repositoryMonitorPullRequest{Number: 7, State: repositoryMonitorItemStateOpen, BaseBranch: "main", BaseSHA: "base", HeadBranch: "feature", HeadRepo: "orka-agents/orka", HeadSHA: repositoryMonitorRereviewHead}
-	item := repositoryMonitorItemFromPullRequest(monitor, pr, &store.MonitorItem{HeadSHA: repositoryMonitorRereviewHead, LastReviewID: running.Name, LastVerdict: repositoryMonitorRunPhaseQueued})
+	item := repositoryMonitorItemFromPullRequest(monitor, pr, nil)
 	if err := db.UpsertMonitorItem(ctx, item); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +405,7 @@ func TestRepositoryMonitorFailedRetryTaskIsIngestedBeforeAnotherRetry(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "rereview-uningested")
+	monitor.Spec.Review.StaleReviewTTL = &metav1.Duration{Duration: 30 * time.Minute}
 	retry := createRepositoryMonitorRereviewTask(t, r, monitor, "rereview-retry-failed", "", corev1alpha1.TaskPhaseFailed)
 	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: retry.Name, LastVerdict: repositoryMonitorRunPhaseQueued})
 	if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: "rereview-earlier-failure", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: time.Now().Add(-10 * time.Minute)}); err != nil {
@@ -412,7 +427,9 @@ func TestRepositoryMonitorFailedRetryTaskIsIngestedBeforeAnotherRetry(t *testing
 	if err != nil || state.Failures != 2 {
 		t.Fatalf("failure state = %+v err=%v, want both failures counted", state, err)
 	}
-	assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+	if !state.backingOff(time.Now()) {
+		t.Fatalf("failure state = %+v, want backoff after the expired review's retry failed", state)
+	}
 }
 
 func TestRepositoryMonitorDetachedReviewSettlesAllActiveActionStates(t *testing.T) {
@@ -443,8 +460,8 @@ func TestRepositoryMonitorDetachedReviewIngestPagesThroughRunningActions(t *test
 	t.Parallel()
 	ctx := context.Background()
 	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "rereview-pages")
-	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "published-review", LastVerdict: repositoryMonitorReviewVerdictPassed})
-	total := repositoryMonitorDetachedReviewActionLookup*2 + 1
+	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "gone-0", LastVerdict: repositoryMonitorRunPhaseQueued})
+	total := repositoryMonitorDetachedReviewActionLookup*20 + 1
 	for i := range total {
 		commandID := "cmd-page-" + strconv.Itoa(i)
 		if err := db.CreateWorkAction(ctx, &store.WorkAction{ID: store.RepositoryMonitorWorkActionID(commandID, repositoryMonitorReviewDesiredAction), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: commandID, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 7, TargetSHA: repositoryMonitorRereviewHead, Intent: repositoryMonitorCommandIntentReview, DesiredAction: repositoryMonitorReviewDesiredAction, Status: repositoryMonitorWorkActionStatusRunning, TaskName: "gone-" + strconv.Itoa(i), CreatedAt: time.Now()}); err != nil {
@@ -652,6 +669,10 @@ func TestRepositoryMonitorDetachedReviewReplaysSavedVerdict(t *testing.T) {
 				t.Fatalf("work action status = %s, want %s", action.Status, scenario.wantStatus)
 			}
 			if scenario.wantStatus == repositoryMonitorWorkActionStatusBlocked {
+				accepted, err := reconciler.latestRepositoryMonitorAcceptedReview(ctx, monitor, item.Number)
+				if err != nil || accepted == nil || accepted.ID != "published-review" {
+					t.Fatalf("accepted review = %+v err=%v, want superseded record excluded", accepted, err)
+				}
 				standing := assertRepositoryMonitorStandingReviewKept(t, db, monitor)
 				if scenario.name == "keep_current" {
 					if fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, standing, standing.HeadSHA); err != nil || !fresh {
@@ -875,5 +896,66 @@ func TestRepositoryMonitorFailedRereviewAfterStaleReviewTTLIsNotKept(t *testing.
 	}
 	if note, err := r.repositoryMonitorRereviewFailureNote(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: repositoryMonitorRereviewHead}, item, time.Now()); err != nil || note != "" {
 		t.Fatalf("note = %q err=%v, want none once the review has expired", note, err)
+	}
+}
+
+func TestRepositoryMonitorSkippedRereviewKeepsPublishedReview(t *testing.T) {
+	t.Parallel()
+	for _, replay := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replay=%t", replay), func(t *testing.T) {
+			ctx := context.Background()
+			db := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("rereview-skipped")
+			reconciler := &RepositoryMonitorReconciler{Store: db}
+			task := repositoryMonitorReviewIngestTestTask("skipped-task", monitor.Name, 7, repositoryMonitorRereviewHead)
+			task.Annotations[repositoryMonitorIssueAnnotationCommandID] = "cmd-skipped"
+			seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued})
+			newer := &store.ReviewRecord{ID: "unpublished", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorReviewVerdictNeedsChanges}
+			if err := db.CreateReviewRecord(ctx, newer); err != nil {
+				t.Fatal(err)
+			}
+			startRepositoryMonitorReviewCommandAction(t, reconciler, monitor, "cmd-skipped", task.Name)
+			item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := &store.ReviewRecord{ID: repositoryMonitorReviewRecordID(task), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: repositoryMonitorRereviewHead, Verdict: repositoryMonitorVerdictSkipped}
+			var handled bool
+			if replay {
+				if err := db.CreateReviewRecord(ctx, record); err != nil {
+					t.Fatal(err)
+				}
+				handled, err = reconciler.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task)
+			} else {
+				handled, err = reconciler.finishRepositoryMonitorReviewIngestion(ctx, monitor, item, task, record)
+			}
+			if err != nil || !handled {
+				t.Fatalf("ingest = %v err=%v, want skipped result handled", handled, err)
+			}
+			assertRepositoryMonitorStandingReviewKept(t, db, monitor)
+			if action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-skipped"); action.Status != repositoryMonitorWorkActionStatusBlocked {
+				t.Fatalf("work action status = %q, want blocked", action.Status)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorSupersededFailureDoesNotCount(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	reconciler, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "rereview-superseded-failure")
+	task := createRepositoryMonitorRereviewTask(t, reconciler, monitor, "old-review", "cmd-old-review", corev1alpha1.TaskPhaseFailed)
+	seedRepositoryMonitorStandingReview(t, db, monitor, time.Now().Add(-time.Hour), store.MonitorItem{LastReviewID: "other-task", LastVerdict: repositoryMonitorRunPhaseQueued})
+	startRepositoryMonitorReviewCommandAction(t, reconciler, monitor, "cmd-old-review", task.Name)
+	if handled, err := reconciler.ingestDetachedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !handled {
+		t.Fatalf("ingest = %v err=%v, want superseded failure handled", handled, err)
+	}
+	state, err := reconciler.repositoryMonitorReviewFailureStateFor(ctx, monitor, 7, repositoryMonitorRereviewHead)
+	if err != nil || state.Failures != 0 {
+		t.Fatalf("failure state = %+v err=%v, want superseded failure excluded", state, err)
+	}
+	action := repositoryMonitorReviewCommandAction(t, db, monitor, "cmd-old-review")
+	if action.Status != repositoryMonitorWorkActionStatusBlocked || action.BlockedReason != repositoryMonitorReviewSupersededReason {
+		t.Fatalf("action status = %q, reason = %q", action.Status, action.BlockedReason)
 	}
 }

@@ -156,7 +156,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairValidationAttemptCo
 	attempts := 0
 	cursor := ""
 	for {
-		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		records, next, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 			Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
 			Number: job.PRNumber, HeadSHA: job.PushedSHA, Limit: 200, Cursor: cursor,
 		})
@@ -219,6 +219,9 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 	}
 	switch command.Intent {
 	case repositoryMonitorCommandIntentStop:
+		if err := r.discardRepositoryMonitorTrackedReview(ctx, monitor, item); err != nil {
+			return true, 0, err
+		}
 		item.RepairState = repositoryMonitorRepairPhaseFailed
 		item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
 		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
@@ -241,6 +244,11 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 				return true, 0, err
 			}
 			return true, 0, nil
+		}
+		if item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+			if err := r.discardRepositoryMonitorTrackedReview(ctx, monitor, item); err != nil {
+				return true, 0, err
+			}
 		}
 		item.RepairState = ""
 		item.SkipReason = ""

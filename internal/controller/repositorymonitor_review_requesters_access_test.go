@@ -70,6 +70,9 @@ func TestRepositoryMonitorReviewRequestersRefusalAfterADeadReReviewRestoresTheVe
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := h.reconciler.createMonitorEvent(h.ctx, h.monitor, "", repositoryMonitorPullRequestKind, 7, "head7", "review_result_ingested", "review applied", map[string]any{eventReviewIDField: "review-7"}); err != nil {
+		t.Fatal(err)
+	}
 	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "deleted-rereview", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewedHeadSHA: "head7"})
 	h.run(repositoryMonitorRequestersPollRun("poll"))
 	item := h.item()
@@ -88,6 +91,9 @@ func TestRepositoryMonitorReviewRequestersAdmittedHeadAfterADeadReReviewRestores
 		ID: "review-7", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind,
 		Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusNotRun, CreatedAt: time.Now().Add(-2 * time.Hour),
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reconciler.createMonitorEvent(h.ctx, h.monitor, "", repositoryMonitorPullRequestKind, 7, "head7", "review_result_ingested", "review applied", map[string]any{eventReviewIDField: "review-7"}); err != nil {
 		t.Fatal(err)
 	}
 	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "deleted-rereview", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewedHeadSHA: "head7"})

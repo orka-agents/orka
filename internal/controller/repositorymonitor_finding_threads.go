@@ -589,7 +589,7 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorPublishedSameHeadOnG
 	if strings.TrimSpace(pr.HeadSHA) == "" {
 		return false, nil
 	}
-	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+	records, _, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 		Namespace:   monitor.Namespace,
 		MonitorName: monitor.Name,
 		Kind:        repositoryMonitorPullRequestKind,

@@ -744,7 +744,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 	if existing != nil {
 		taskNames = append(taskNames, existing.LastReviewID)
 	}
-	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 1})
+	records, _, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, Limit: 1})
 	if err != nil {
 		return time.Time{}, 0, err
 	}
@@ -839,14 +839,7 @@ func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx c
 			item.LastVerdict, item.LastReviewID = standing.Verdict, standing.ID
 			break
 		}
-		records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, Limit: 1})
-		if err != nil {
-			return err
-		}
-		item.LastVerdict, item.LastReviewID = repositoryMonitorVerdictSkipped, ""
-		if len(records) > 0 && strings.TrimSpace(records[0].Verdict) != "" {
-			item.LastVerdict, item.LastReviewID = records[0].Verdict, records[0].ID
-		}
+		item.LastVerdict, item.LastReviewID, item.LastReviewedHeadSHA = repositoryMonitorVerdictSkipped, "", ""
 	}
 	item.SkipReason = reason
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {

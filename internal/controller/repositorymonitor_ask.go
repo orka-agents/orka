@@ -419,7 +419,7 @@ func (r *RepositoryMonitorReconciler) countUnrecordedRepositoryMonitorAskTasks(c
 func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadReviewedSensitive(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (bool, error) {
 	cursor := ""
 	for {
-		records, next, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+		records, next, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 			Namespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: number, HeadSHA: headSHA, Limit: 50, Cursor: cursor,
 		})
 		if err != nil {

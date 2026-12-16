@@ -339,7 +339,7 @@ func (h *repositoryMonitorRequestersHarness) seedReviewedHead(reviewedAt time.Ti
 	}
 	item := &store.MonitorItem{
 		MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7,
-		State: repositoryMonitorItemStateOpen, BaseBranch: "main", HeadSHA: "head7", LastReviewID: "missing-task",
+		State: repositoryMonitorItemStateOpen, BaseBranch: "main", HeadSHA: "head7", LastReviewID: record.ID,
 		LastVerdict: repositoryMonitorReviewVerdictPassed, LastReviewedHeadSHA: "head7",
 	}
 	if err := h.store.UpsertMonitorItem(h.ctx, item); err != nil {

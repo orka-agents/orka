@@ -920,6 +920,7 @@ func TestRepositoryMonitorReconcileProcessesQueuedPRInventoryRun(t *testing.T) {
 		Kind:                repositoryMonitorPullRequestKind,
 		Number:              5,
 		LastReviewedHeadSHA: "sha5",
+		LastReviewID:        "review-record-pr-5-sha5",
 		LastVerdict:         repositoryMonitorVerdictSkipped,
 		SkipReason:          "blocked_label",
 	}); err != nil {
@@ -1053,6 +1054,7 @@ func TestRepositoryMonitorReviewedHeadFreshHonorsStaleReviewTTL(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateReviewRecord(fresh) error = %v", err)
 	}
+	item.LastReviewID = "fresh-review-record"
 	fresh, err = reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, "sha1")
 	if err != nil {
 		t.Fatalf("repositoryMonitorReviewedHeadFresh(fresh) error = %v", err)
@@ -1116,6 +1118,7 @@ func TestRepositoryMonitorReviewedHeadFreshRequiresCurrentValidationImage(t *tes
 	}); err != nil {
 		t.Fatal(err)
 	}
+	item.LastReviewID = "review-with-current-validation-image"
 	fresh, err = reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, item.HeadSHA)
 	if err != nil {
 		t.Fatal(err)
@@ -1179,6 +1182,7 @@ func TestRepositoryMonitorReconcileExpiredReviewedHeadRespectsMaxPerRun(t *testi
 		State:               repositoryMonitorItemStateOpen,
 		HeadSHA:             "sha2",
 		LastReviewedHeadSHA: "sha2",
+		LastReviewID:        "expired-review-record",
 		LastVerdict:         repositoryMonitorReviewVerdictPassed,
 	}); err != nil {
 		t.Fatalf("UpsertMonitorItem(reviewed) error = %v", err)

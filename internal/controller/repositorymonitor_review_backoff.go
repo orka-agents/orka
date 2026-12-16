@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -30,10 +31,11 @@ const (
 )
 
 type repositoryMonitorReviewFailureState struct {
-	Failures      int
-	MaxAttempts   int
-	LastFailureAt time.Time
-	NextAttemptAt time.Time
+	Failures          int
+	MaxAttempts       int
+	LastFailureAt     time.Time
+	LastFailureReason string
+	NextAttemptAt     time.Time
 }
 
 func (s repositoryMonitorReviewFailureState) exhausted() bool {
@@ -121,7 +123,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 	if r.Store == nil || strings.TrimSpace(headSHA) == "" {
 		return repositoryMonitorReviewFailureState{MaxAttempts: maxAttempts}, nil
 	}
-	records, _, err := r.Store.ListReviewRecords(ctx, store.ReviewRecordFilter{
+	records, _, err := r.listRepositoryMonitorReviewHistory(ctx, store.ReviewRecordFilter{
 		Namespace:   monitor.Namespace,
 		MonitorName: monitor.Name,
 		Kind:        repositoryMonitorPullRequestKind,
@@ -139,7 +141,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureStateFor(ctx
 	if err != nil {
 		return repositoryMonitorReviewFailureState{}, err
 	}
-	return repositoryMonitorReviewFailureStateFromRecords(monitor.Spec, records, resetAt), nil
+	state := repositoryMonitorReviewFailureStateFromRecords(monitor.Spec, records, resetAt)
+	if state.Failures > 0 {
+		state.LastFailureReason, err = r.repositoryMonitorReviewFailureReason(ctx, &records[0])
+	}
+	return state, err
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureReason(ctx context.Context, record *store.ReviewRecord) (string, error) {
+	event, err := r.repositoryMonitorReviewAttemptEvent(ctx, record, repositoryMonitorReviewFailureReasonEvent)
+	if err != nil || event == nil {
+		return repositoryMonitorReviewSkipReasonFailed, err
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(event.MetadataJSON), &metadata); err != nil {
+		return "", err
+	}
+	reason, _ := metadata[eventReasonField].(string)
+	return firstNonEmptyString(reason, repositoryMonitorReviewSkipReasonFailed), nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewFailureResetAt(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA string) (time.Time, error) {
