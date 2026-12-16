@@ -427,7 +427,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
 		}
 		var taskCreatedAt time.Time
-		taskName, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt, !continuation && !requestRetry)
+		taskName, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt, !continuation && !requestRetry && failureState.Failures == 0)
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}

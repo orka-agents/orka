@@ -593,10 +593,12 @@ spec:
                       CarryForward controls whether a pull request head that only brings in
                       base branch changes keeps the last review instead of getting a new one.
                       mergeOnly carries the last accepted passed or needs_changes review to a
-                      head that builds on the last reviewed head when the pull request's own
-                      diff matches the reviewed diff file by file: the same files with the
-                      same complete patches, apart from hunk line numbers. A conflict
-                      resolution in the merge changes those patches, so it gets a review.
+                      head whose new commit merges the current base tip into the last
+                      reviewed head, when the pull request's own diff matches the reviewed
+                      diff file by file with the same complete patches, hunk line numbers
+                      included, and the base changes touch no file the pull request changes.
+                      A merge that shifts a hunk, resolves a conflict, or changes a file the
+                      pull request touches gets a review.
                       Security-sensitive or needs_human reviews, reviews that did not see
                       every change, review commands and admitted review requests, and
                       monitors with StaleReviewTTL set are never carried. With a validation

@@ -268,17 +268,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedReviewRecordLink(c
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord, plan repositoryMonitorReviewPlan) error {
 	link := repositoryMonitorCarriedReviewLink{ReviewID: record.ID, SourceReviewID: plan.sourceID(), BaseReviewID: plan.baseID()}
-	if record.TaskName == "" {
-		task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, plan.Source)
-		if err != nil {
-			return err
-		}
-		link.ReviewStart = plan.Source.CreatedAt.UTC()
-		if task != nil && !task.CreationTimestamp.IsZero() {
-			link.ReviewStart = task.CreationTimestamp.UTC()
-			link.RequestWatermark, _ = strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
-		}
+	start, watermark, err := r.repositoryMonitorReviewRecordStart(ctx, monitor, plan.Source)
+	if err != nil {
+		return err
 	}
+	link.ReviewStart, link.RequestWatermark = start.UTC(), watermark
 	metadata, err := json.Marshal(link)
 	if err != nil {
 		return err
@@ -311,6 +305,31 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewCarry(ctx con
 		return fmt.Errorf("carried review link %s conflicts with the recorded link", event.ID)
 	}
 	return nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (time.Time, int64, error) {
+	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, record)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if task != nil && !task.CreationTimestamp.IsZero() {
+		watermark, _ := strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
+		return task.CreationTimestamp.Time, watermark, nil
+	}
+	return record.CreatedAt, 0, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedTaskReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task) (time.Time, int64, bool, error) {
+	plan, ok := repositoryMonitorReviewPromptPlan(task.Spec.Prompt)
+	if !ok || plan.Mode != repositoryMonitorReviewModeCarriedForward {
+		return time.Time{}, 0, false, nil
+	}
+	source, err := r.repositoryMonitorCarrySourceRecord(ctx, monitor, &store.ReviewRecord{Number: number}, plan.Source)
+	if err != nil || source == nil {
+		return time.Time{}, 0, false, err
+	}
+	start, watermark, err := r.repositoryMonitorReviewRecordStart(ctx, monitor, source)
+	return start, watermark, err == nil, err
 }
 
 func repositoryMonitorCarriedReviewSummary(plan repositoryMonitorReviewPlan) string {
@@ -469,8 +488,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedValidationVerdict(
 	if validation.Status == repositoryMonitorValidationStatusFailed && validation.CommandFailed {
 		verdict, repairable = repositoryMonitorReviewVerdictNeedsChanges, true
 	}
-	if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {
+	if validation.Status == repositoryMonitorValidationStatusEnvFailed {
+		summary = fmt.Sprintf("Required validation was %s on this head. %s %s", validation.Status, repositoryMonitorValidationEnvFailedSummary, summary)
+	} else if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {
 		summary = fmt.Sprintf("Required validation was %s on this head. %s", validation.Status, summary)
+	}
+	if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {
 		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d carried review assessed as %s after required validation", number, verdict), map[string]any{
 			eventTaskNameField: task.Name,
 			eventReasonField:   "validation_" + validation.Status,

@@ -51,6 +51,7 @@ type carryTestGitHub struct {
 	files         []repositoryMonitorPullRequestFileResponse
 	compareStatus string
 	prOnly        bool
+	compareFiles  []repositoryMonitorPullRequestFileResponse
 	requesters    *repositoryMonitorRequestersGitHub
 }
 
@@ -92,9 +93,13 @@ func (g *carryTestGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if !g.prOnly {
 			parents = append(parents, map[string]string{"sha": carryTestNewBase})
 		}
+		compareFiles := []repositoryMonitorPullRequestFileResponse{carryTestFile("from-main.go", "modified", 1, 1, "@@ -1 +1 @@\n-a\n+b")}
+		if g.compareFiles != nil {
+			compareFiles = g.compareFiles
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":  g.compareStatus,
-			"files":   []repositoryMonitorPullRequestFileResponse{carryTestFile("from-main.go", "modified", 1, 1, "@@ -1 +1 @@\n-a\n+b")},
+			"files":   compareFiles,
 			"commits": []map[string]any{{"sha": g.head, "parents": parents}},
 		})
 	default:
@@ -262,6 +267,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		files         []repositoryMonitorPullRequestFileResponse
 		compareStatus string
 		prOnly        bool
+		compareFiles  []repositoryMonitorPullRequestFileResponse
 		run           *store.MonitorRun
 		monitor       func(*corev1alpha1.RepositoryMonitor)
 		source        func(*repositoryMonitorReviewContext, *store.ReviewRecord)
@@ -275,6 +281,9 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		{name: "a hunk moved to another function", files: moved},
 		{name: "a PR-only descendant relocates an otherwise identical hunk", files: shiftedReviewedFiles(), prOnly: true},
 		{name: "the head does not merge the base", prOnly: true},
+		{name: "a merge relocates an identical hunk inside a pull request file", compareFiles: []repositoryMonitorPullRequestFileResponse{
+			carryTestFile("pkg/a.go", "modified", 2, 2, "@@ -10,3 +10,3 @@ func A() {\n \tx := 1\n-\ty := 3\n+\ty := 2\n \treturn\n@@ -20,3 +20,3 @@ func A() {\n \tx := 1\n-\ty := 2\n+\ty := 3\n \treturn"),
+		}},
 		{name: "a source publication is pending", monitor: func(monitor *corev1alpha1.RepositoryMonitor) {
 			monitor.Spec.Review.Publish.Enabled = true
 		}},
@@ -337,6 +346,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 			f.github.set(carryTestMergedHead, files, status)
 			f.github.mu.Lock()
 			f.github.prOnly = tc.prOnly
+			f.github.compareFiles = tc.compareFiles
 			f.github.mu.Unlock()
 			run := tc.run
 			if run == nil {
@@ -641,5 +651,63 @@ func TestRepositoryMonitorReviewCarryRejectsIncompleteOrSanitizedPatches(t *test
 	current := contextFor(carryTestReviewedFiles())
 	if !ok || reviewed.Files[0].Patch != current.Files[0].Patch || repositoryMonitorReviewContextsPatchEquivalent(reviewed, current) {
 		t.Fatal("sanitized source patch must not match an identical-looking raw patch")
+	}
+}
+
+func TestRepositoryMonitorCarriedValidationKeepsEnvironmentFailureMarker(t *testing.T) {
+	t.Parallel()
+	f, task := newCarryValidationFixture(t, "carry-env-failed")
+	item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
+	plan, err := f.r.repositoryMonitorReviewPlanForTask(f.ctx, f.monitor, item, task)
+	if err != nil || plan.Mode != repositoryMonitorReviewModeCarriedForward {
+		t.Fatalf("plan = %+v err=%v", plan, err)
+	}
+	validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: repositoryMonitorValidationStatusEnvFailed, Required: true}
+	if handled, err := f.r.ingestCarriedRepositoryMonitorReview(f.ctx, f.monitor, item, task, plan, nil, validation, "env-failed"); err != nil || !handled {
+		t.Fatalf("ingest = (%v, %v)", handled, err)
+	}
+	item.LastReviewID = "env-failed"
+	envFailed, err := f.r.repositoryMonitorReviewValidationEnvironmentFailed(f.ctx, f.monitor, item, carryTestMergedHead)
+	if err != nil || !envFailed {
+		t.Fatalf("environment failure detected = %v err=%v, want the validation image flagged", envFailed, err)
+	}
+}
+
+func TestRepositoryMonitorValidationCarryUsesSourceReviewStart(t *testing.T) {
+	t.Parallel()
+	f, task := newCarryValidationFixture(t, "carry-validation-start")
+	source := f.task(carryTestSourceTask)
+	start := time.Now().Add(-time.Hour).Truncate(time.Second)
+	source.CreationTimestamp = metav1.NewTime(start)
+	source.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation] = "10"
+	if err := f.r.Update(f.ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	task.CreationTimestamp = metav1.NewTime(start.Add(30 * time.Minute))
+	if err := f.r.Update(f.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	got, watermark, err := f.r.repositoryMonitorLastReviewStart(f.ctx, f.monitor, 7, &store.MonitorItem{LastReviewID: task.Name})
+	if err != nil || !got.Equal(start) || watermark != 10 {
+		t.Fatalf("last review start = (%v, %d, %v), want the source review start %v and watermark 10", got, watermark, err, start)
+	}
+}
+
+func TestRepositoryMonitorFailedReviewRetryDoesNotCarry(t *testing.T) {
+	t.Parallel()
+	f := newCarryTestFixture(t, "carry-failed-retry", func(monitor *corev1alpha1.RepositoryMonitor) {
+		monitor.Spec.Review.Trigger = "onPush"
+	})
+	now := time.Now()
+	f.seedSource(carryTestReviewedFiles(), func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+		record.CreatedAt = now.Add(-time.Hour)
+	})
+	pr := f.pr(carryTestMergedHead)
+	if err := f.store().CreateReviewRecord(f.ctx, &store.ReviewRecord{ID: "failed", MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+		Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: pr.HeadSHA, Verdict: repositoryMonitorReviewVerdictFailed, CreatedAt: now.Add(-10 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, _, err := f.r.processPullRequestInventoryRun(f.ctx, f.monitor, &store.MonitorRun{ID: "retry", TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka"); err != nil || created != 1 {
+		t.Fatalf("created %d with error %v, want a real review retry", created, err)
 	}
 }
