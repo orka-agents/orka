@@ -329,11 +329,17 @@ path), `routeAuthorized` (whether the route's SubjectAccessReviews allowed it)
 and `status` (the response status). It is written when the status is known, or
 when a stream opens, so refused attempts, such as a denied review, a Gateway
 read denial or an AHP `404`, are counted as such. It carries no token, query
-string or body. Requests that isolation refuses keep the existing denial log.
+string or body. The line goes to the `namespace-isolation-observer-audit`
+logger, which the controller's log level does not filter, so route and retain
+it in your log pipeline. Requests that isolation refuses keep the existing
+denial log.
 
 Changing the list needs a controller restart. A removed grant applies from the
 next request, but `/stream` and `/logs` with `follow=true` reads that are already
-open keep running until they end. To end access at once, remove the RoleBinding
+open keep running until they end. A `/stream` read is bound to the Task UID it
+authorized: it ends with a `TaskDeleted` completion as soon as that Task is
+deleted or replaced by a new Task with the same name, and never writes the
+replacement's events. To end access at once, remove the RoleBinding
 and any other binding that grants the observer Task reads, then restart the
 controller, which closes every open stream. Removing only the list entry and
 restarting ends the observer's reads through Orka but leaves its direct

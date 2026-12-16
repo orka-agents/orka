@@ -470,7 +470,9 @@ Security-relevant events are logged at the API layer:
 - Authentication failures (missing/invalid tokens)
 - Namespace access denials (isolation violations, watch-namespace mismatches)
 - Each request a listed namespace isolation observer makes on a relaxed route,
-  with its route authorization decision and response status
+  with its route authorization decision and response status, on the
+  `namespace-isolation-observer-audit` logger, which the controller's log level
+  does not filter
 - Cross-namespace worker access attempts
 - Every call made with an Agent identity, issued or refused, on the
   `agent-identity-audit` logger: the Agent, identity, issuer instance, mode,

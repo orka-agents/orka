@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -146,6 +147,7 @@ type Handlers struct {
 	clusterCapabilities       k8scaps.Capabilities
 
 	namespaceIsolationObservers NamespaceIsolationObservers
+	observerAuditLog            logr.Logger
 }
 
 type HandlersConfig struct {
@@ -184,7 +186,8 @@ type HandlersConfig struct {
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	ClusterCapabilities       k8scaps.Capabilities
 
-	NamespaceIsolationObservers NamespaceIsolationObservers
+	NamespaceIsolationObservers        NamespaceIsolationObservers
+	NamespaceIsolationObserverAuditLog logr.Logger
 }
 
 func NewHandlers(cfg HandlersConfig) *Handlers {
@@ -235,6 +238,7 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		clusterCapabilities:       cfg.ClusterCapabilities,
 
 		namespaceIsolationObservers: cfg.NamespaceIsolationObservers,
+		observerAuditLog:            cfg.NamespaceIsolationObserverAuditLog,
 	}
 }
 

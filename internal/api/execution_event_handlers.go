@@ -142,6 +142,33 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				terminalScanSeq = max(terminalScanSeq, terminalEvent.Seq)
 			}
 		}
+		taskDeleted := func() *store.ExecutionEvent {
+			return &store.ExecutionEvent{
+				Namespace:  namespace,
+				StreamType: events.ExecutionEventStreamTypeTask,
+				StreamID:   taskName,
+				Seq:        lastSeq,
+				Type:       "TaskDeleted",
+				Severity:   events.ExecutionEventSeverityInfo,
+				TaskName:   taskName,
+				Summary:    "task deleted",
+			}
+		}
+		completeDeleted := func() bool {
+			if !writeExecutionEventStreamCompleteSSEFrame(w, *taskDeleted(), lastSeq) || w.Flush() != nil {
+				metrics.RecordExecutionEventStreamError("task", "write")
+			}
+			return false
+		}
+		authorizedTaskCurrent := func() (bool, bool) {
+			current, err := h.taskCurrentForEventStream(ctx, namespace, taskName, taskUID)
+			if err != nil {
+				metrics.RecordExecutionEventStreamError("task", "list")
+				log.Error(err, "failed to get task for event stream", "namespace", namespace, "task", taskName)
+				return false, false
+			}
+			return current, true
+		}
 		writeAvailable := func() bool {
 			listed, err := streamStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
 				Namespace:  namespace,
@@ -156,61 +183,60 @@ func (h *Handlers) StreamTaskEvents(c fiber.Ctx) error {
 				log.Error(err, "failed to list execution events for stream", "namespace", namespace, "task", taskName)
 				return true
 			}
-			terminal := false
-			wroteComplete := false
+			nextSeq := lastSeq
+			nextTerminal := pendingTerminal
 			for _, event := range listed {
-				if event.Seq > lastSeq {
-					lastSeq = event.Seq
+				if event.Seq > nextSeq {
+					nextSeq = event.Seq
 				}
-				if !writeExecutionEventSSEFrame(w, event) {
-					metrics.RecordExecutionEventStreamError("task", "write")
-					return false
-				}
-				if pendingTerminal == nil && events.IsTerminalTaskEventType(event.Type) {
+				if nextTerminal == nil && events.IsTerminalTaskEventType(event.Type) {
 					terminalCopy := event
-					pendingTerminal = &terminalCopy
+					nextTerminal = &terminalCopy
 				}
 			}
-			if pendingTerminal == nil && len(listed) < store.MaxExecutionEventLimit {
+			nextScanSeq := terminalScanSeq
+			var discovered *store.ExecutionEvent
+			if nextTerminal == nil && len(listed) < store.MaxExecutionEventLimit {
 				terminalEvent, found, scannedThrough, err := terminalExecutionEventForCompletion(ctx, streamStore, namespace, taskName, terminalScanSeq)
 				if err != nil {
 					metrics.RecordExecutionEventStreamError("task", "list")
 					log.Error(err, "failed to find terminal execution event for stream", "namespace", namespace, "task", taskName)
 					return true
 				}
-				terminalScanSeq = max(terminalScanSeq, scannedThrough)
+				nextScanSeq = max(nextScanSeq, scannedThrough)
 				if found {
-					shouldWriteDiscoveredTerminal := len(query.eventTypes) == 0 && terminalEvent.Seq > lastSeq
-					pendingTerminal = &terminalEvent
-					if shouldWriteDiscoveredTerminal {
-						if !writeExecutionEventSSEFrame(w, terminalEvent) {
-							metrics.RecordExecutionEventStreamError("task", "write")
-							return false
-						}
-					}
-					lastSeq = max(lastSeq, terminalEvent.Seq)
+					discovered = &terminalEvent
 				}
 			}
-			if pendingTerminal == nil && len(listed) == 0 {
-				deleted, err := h.taskDeletedForEventStream(ctx, namespace, taskName)
-				if err != nil {
-					metrics.RecordExecutionEventStreamError("task", "list")
-					log.Error(err, "failed to get task for event stream", "namespace", namespace, "task", taskName)
-					return true
-				}
-				if deleted {
-					pendingTerminal = &store.ExecutionEvent{
-						Namespace:  namespace,
-						StreamType: events.ExecutionEventStreamTypeTask,
-						StreamID:   taskName,
-						Seq:        lastSeq,
-						Type:       "TaskDeleted",
-						Severity:   events.ExecutionEventSeverityInfo,
-						TaskName:   taskName,
-						Summary:    "task deleted",
-					}
+			current, ok := authorizedTaskCurrent()
+			if !ok {
+				return true
+			}
+			if !current {
+				return completeDeleted()
+			}
+			for _, event := range listed {
+				if !writeExecutionEventSSEFrame(w, event) {
+					metrics.RecordExecutionEventStreamError("task", "write")
+					return false
 				}
 			}
+			lastSeq = nextSeq
+			pendingTerminal = nextTerminal
+			terminalScanSeq = nextScanSeq
+			if discovered != nil {
+				shouldWriteDiscoveredTerminal := len(query.eventTypes) == 0 && discovered.Seq > lastSeq
+				pendingTerminal = discovered
+				if shouldWriteDiscoveredTerminal {
+					if !writeExecutionEventSSEFrame(w, *discovered) {
+						metrics.RecordExecutionEventStreamError("task", "write")
+						return false
+					}
+				}
+				lastSeq = max(lastSeq, discovered.Seq)
+			}
+			terminal := false
+			wroteComplete := false
 			if pendingTerminal != nil && len(listed) < store.MaxExecutionEventLimit {
 				terminal = true
 				if !writeExecutionEventStreamCompleteSSEFrame(w, *pendingTerminal, lastSeq) {
@@ -593,18 +619,19 @@ func (h *Handlers) ensureSessionReadable(c fiber.Ctx, namespace, sessionName str
 	return nil
 }
 
-func (h *Handlers) taskDeletedForEventStream(ctx context.Context, namespace, taskName string) (bool, error) {
-	if h.client == nil {
-		return false, nil
+func (h *Handlers) taskCurrentForEventStream(ctx context.Context, namespace, taskName, taskUID string) (bool, error) {
+	reader := h.uncachedReader()
+	if reader == nil {
+		return false, fmt.Errorf("task reader is unavailable")
 	}
 	task := &corev1alpha1.Task{}
-	if err := h.client.Get(ctx, types.NamespacedName{Name: taskName, Namespace: namespace}, task); err != nil {
+	if err := reader.Get(ctx, types.NamespacedName{Name: taskName, Namespace: namespace}, task); err != nil {
 		if apierrors.IsNotFound(err) {
-			return true, nil
+			return false, nil
 		}
 		return false, err
 	}
-	return false, nil
+	return string(task.UID) == taskUID, nil
 }
 
 func terminalExecutionEventThroughCursor(

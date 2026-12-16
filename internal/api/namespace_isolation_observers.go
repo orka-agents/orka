@@ -173,7 +173,11 @@ func (h *Handlers) auditObserverRead(c fiber.Ctx, route string, routeAuthorized 
 	}
 	_, path, _ := strings.Cut(route, " ")
 	method := strings.Clone(c.Method())
-	log.Info(namespaceIsolationObserverAuditMessage,
+	auditLog := h.observerAuditLog
+	if auditLog.GetSink() == nil {
+		auditLog = log
+	}
+	auditLog.Info(namespaceIsolationObserverAuditMessage,
 		"username", ui.Username,
 		"identityNamespace", ui.Namespace,
 		"requestedNamespace", requestedNamespace,

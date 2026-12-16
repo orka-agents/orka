@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -117,7 +118,8 @@ type ServerConfig struct {
 	TaskWebhookKeys           taskwebhook.KeySource
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 
-	NamespaceIsolationObservers NamespaceIsolationObservers
+	NamespaceIsolationObservers        NamespaceIsolationObservers
+	NamespaceIsolationObserverAuditLog logr.Logger
 
 	WorkspaceCredentialFingerprintKey []byte
 }
@@ -219,7 +221,8 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		AgentIdentityAudit:        config.AgentIdentityAudit,
 		ClusterCapabilities:       config.ClusterCapabilities,
 
-		NamespaceIsolationObservers: config.NamespaceIsolationObservers,
+		NamespaceIsolationObservers:        config.NamespaceIsolationObservers,
+		NamespaceIsolationObserverAuditLog: config.NamespaceIsolationObserverAuditLog,
 	})
 	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
 		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}

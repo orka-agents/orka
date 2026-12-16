@@ -34,4 +34,23 @@ func TestStaticChartNamespaceIsolationObservers(t *testing.T) {
 		require.Equal(t, 1, strings.Count(deployment, "--namespace-isolation-observers"))
 		require.Contains(t, deployment, `- "--namespace-isolation-observers=audit/collector,siem/exporter"`)
 	})
+
+	for name, value := range map[string]string{
+		"an entry hiding two observers": `["audit/collector,siem/exporter"]`,
+		"an empty entry":                `[""]`,
+		"an empty entry beside another": `["audit/collector",""]`,
+		"a trailing comma":              `["audit/collector,"]`,
+		"a non-string entry":            `[1]`,
+		"an object entry":               `[{"namespace":"audit"}]`,
+		"a string instead of a list":    `"audit/collector"`,
+	} {
+		t.Run(name+" fails rendering", func(t *testing.T) {
+			t.Parallel()
+			output, err := helmTemplateStaticChart(t,
+				"--set-json", "controller.namespaceIsolation.observers="+value, "--show-only", "templates/deployment.yaml")
+			require.Error(t, err, "%s", output)
+			require.Contains(t, output, "controller.namespaceIsolation.observers")
+			require.NotContains(t, output, "--namespace-isolation-observers=")
+		})
+	}
 }

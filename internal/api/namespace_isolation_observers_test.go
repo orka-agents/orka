@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,23 +11,29 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/operatoraccess"
+	"github.com/orka-agents/orka/internal/store"
 )
 
 const (
@@ -619,4 +626,130 @@ func TestNamespaceIsolationObserverStreamIsAuditedWhenItOpens(t *testing.T) {
 	require.Equal(t, []observerAuditLine{{Message: namespaceIsolationObserverAuditMessage, Username: testObserverUsername,
 		IdentityNamespace: "audit", RequestedNamespace: "default", Method: http.MethodGet, Route: "/api/v1/tasks/:id/stream",
 		RouteAuthorized: &authorized, Status: http.StatusOK}}, lines)
+}
+
+func replacingTaskEventHandlers(t *testing.T, eventStore store.ExecutionEventStore, name string, replaceAfter int32) *fiber.App {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1alpha1.AddToScheme(scheme))
+	original := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: "uid-original"}}
+	var gets atomic.Int32
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(original).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			if task, ok := obj.(*corev1alpha1.Task); ok && gets.Add(1) > replaceAfter {
+				task.UID = "uid-replacement"
+			}
+			return nil
+		},
+	}).Build()
+	h := NewHandlers(HandlersConfig{Client: kube, ExecutionEventStore: eventStore})
+	configureShortTaskEventStream(h)
+	app := fiber.New()
+	app.Get("/api/v1/tasks/:id/stream", h.StreamTaskEvents)
+	return app
+}
+
+func appendStreamTestEvent(t *testing.T, eventStore store.ExecutionEventStore, name, summary string) {
+	t.Helper()
+	_, err := eventStore.AppendExecutionEvent(context.Background(), &store.ExecutionEvent{
+		Namespace: "default", StreamType: store.ExecutionEventStreamTypeTask, StreamID: name, TaskName: name,
+		Type: events.ExecutionEventTypeToolCallCompleted, Severity: events.ExecutionEventSeverityInfo, Summary: summary,
+	})
+	require.NoError(t, err)
+}
+
+func TestStreamTaskEventsDropsEventsListedAcrossAReplacement(t *testing.T) {
+	t.Parallel()
+	eventStore := newExecutionEventClientForTest(t)
+	app := replacingTaskEventHandlers(t, eventStore, "replaced-during-read", 1)
+	appendStreamTestEvent(t, eventStore, "replaced-during-read", "replacement-only summary")
+	body := doStreamRequestAllowUnexpectedEOF(t, app, "/api/v1/tasks/replaced-during-read/stream?namespace=default")
+	require.NotContains(t, body, "replacement-only summary", "events listed while the Task was replaced must not be written")
+	require.Contains(t, body, "event: stream_complete")
+	require.Contains(t, body, "TaskDeleted")
+}
+
+func TestStreamTaskEventsEndsWhenTheAuthorizedTaskIsReplaced(t *testing.T) {
+	t.Parallel()
+	eventStore := newExecutionEventClientForTest(t)
+	app := replacingTaskEventHandlers(t, eventStore, "replaced-later", 2)
+	appendStreamTestEvent(t, eventStore, "replaced-later", "original summary")
+	body := doStreamRequestAllowUnexpectedEOF(t, app, "/api/v1/tasks/replaced-later/stream?namespace=default")
+	require.Contains(t, body, "original summary", "events read while the authorized Task was current are streamed")
+	require.Contains(t, body, "event: stream_complete")
+	require.Contains(t, body, "TaskDeleted", "the stream ends once its Task is replaced")
+}
+
+func TestStreamTaskEventsKeepsStreamingTheAuthorizedTask(t *testing.T) {
+	t.Parallel()
+	eventStore := newExecutionEventClientForTest(t)
+	app := replacingTaskEventHandlers(t, eventStore, "kept", 1<<30)
+	appendStreamTestEvent(t, eventStore, "kept", "original summary")
+	appendTestTaskEvent(t, eventStore, "kept", events.ExecutionEventTypeTaskSucceeded)
+	body := doStreamRequestAllowUnexpectedEOF(t, app, "/api/v1/tasks/kept/stream?namespace=default")
+	require.Contains(t, body, "original summary", "a Task that keeps its UID streams its events")
+	require.Contains(t, body, "event: stream_complete")
+	require.NotContains(t, body, "TaskDeleted")
+}
+
+func TestNamespaceIsolationObserverAuditLogIgnoresTheDiagnosticLevel(t *testing.T) {
+	var diagnostic, audit bytes.Buffer
+	previousLog := log
+	log = zap.New(zap.WriteTo(&diagnostic), zap.Level(zapcore.ErrorLevel))
+	t.Cleanup(func() { log = previousLog })
+
+	f := newObserverFixture(t, testObserverUsername, testObserverList)
+	f.config.NamespaceIsolationObserverAuditLog = zap.New(zap.WriteTo(&audit))
+	f.server = NewServer(f.kube, nil, f.config)
+	f.sequence = 2000
+	status, body := f.request(t, http.MethodGet, "/api/v1/tasks/protected", "")
+	require.Equal(t, http.StatusOK, status, body)
+	lines, _ := observerAuditLines(t, &audit)
+	require.Len(t, lines, 1, "the audit line goes to the always-on audit logger")
+	require.Equal(t, testObserverUsername, lines[0].Username)
+	require.NotContains(t, diagnostic.String(), namespaceIsolationObserverAuditMessage)
+}
+
+func TestNamespaceIsolationObserverMCPToolsReplayTheirRESTRoutes(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t)
+	f.user = authenticationv1.UserInfo{
+		Username: testObserverUsername, UID: testObserverUsername + "-uid",
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:audit", "system:authenticated"},
+		Extra:  map[string]authenticationv1.ExtraValue{"example.com/claims": {"a", "b"}},
+	}
+	observers, err := ParseNamespaceIsolationObservers(testObserverList, f.config.WatchNamespace)
+	require.NoError(t, err)
+	f.config.NamespaceIsolationObservers = observers
+	f.server = NewServer(f.kube, nil, f.config)
+	f.allowAll()
+
+	read := f.mcpTool(t, mcpToolGetTask, map[string]any{"name": "protected"})
+	require.False(t, read.IsError, read.Content)
+	require.Contains(t, read.Content[0].Text, "protected")
+	require.NotEmpty(t, f.reviews, "the replayed read is authorized by RBAC")
+	for _, review := range f.reviews {
+		f.requireIdentity(t, review)
+		require.Equal(t, "default", review.ResourceAttributes.Namespace)
+	}
+
+	listed := f.mcpTool(t, mcpToolListTasks, map[string]any{})
+	require.False(t, listed.IsError, listed.Content)
+	require.Contains(t, listed.Content[0].Text, "protected")
+
+	f.reviews = nil
+	f.kubeCalls = 0
+	before := f.changes(t)
+	cancelled := f.mcpTool(t, mcpToolCancelTask, map[string]any{"name": "protected"})
+	require.Equal(t, float64(http.StatusForbidden), mcpErrorStatus(t, cancelled))
+	require.Contains(t, cancelled.Content[0].Text, "restricted to", "isolation, not RBAC, refuses the replayed write")
+	require.Empty(t, f.reviews)
+	require.Equal(t, before, f.changes(t))
+
+	created := f.mcpTool(t, mcpToolCreateTask, map[string]any{"agent": "protected", "prompt": "placeholder", "taskType": "agent", "name": "created"})
+	require.Equal(t, float64(http.StatusForbidden), mcpErrorStatus(t, created))
+	require.Empty(t, f.reviews)
 }
