@@ -77,10 +77,18 @@ func TestRepositoryMonitorIssueCommandReevaluatesInventoryBlock(test *testing.T)
 			reconciler := &RepositoryMonitorReconciler{
 				Client: kubeClient, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: "https://github.example.invalid",
 				HTTPClient: &http.Client{Transport: controlReadinessHTTPTransport(func(req *http.Request) (*http.Response, error) {
-					if req.Method != http.MethodGet || req.URL.Path != "/repos/orka-agents/orka/issues/42" {
+					response := ""
+					switch {
+					case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
+						response = body
+					case req.Method == http.MethodGet && req.URL.Path == "/user":
+						response = `{"login":"orka-bot"}`
+					case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
+						response = `[]`
+					default:
 						return nil, fmt.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
 					}
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, nil
 				})},
 			}
 			command := &store.CommandEvent{
