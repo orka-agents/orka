@@ -166,3 +166,15 @@ func TestSingleNodeRejectsNonBoolean(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, output, "singleNode.enabled must be a boolean")
 }
+
+func TestSingleNodeRejectsInvalidStartupProbeTimings(t *testing.T) {
+	t.Parallel()
+	for field, fractional := range map[string]string{"periodSeconds": "10.5", "failureThreshold": "60.5"} {
+		for _, value := range []string{fractional, "0", "-1"} {
+			key := "controller.startupProbe." + field
+			output, err := helmTemplateStaticChart(t, "--set", "singleNode.enabled=true", "--set-json", key+"="+value)
+			require.Error(t, err, "%s=%s", key, value)
+			require.Contains(t, output, key+" must be a positive integer")
+		}
+	}
+}

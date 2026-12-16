@@ -3,14 +3,18 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
@@ -418,40 +422,150 @@ func TestStaticChartRejectsInvalidStorageValues(t *testing.T) {
 	}
 }
 
+const singleNodePrebindings = "store.persistence.volumeName=held-store,publisher.persistence.volumeName=held-publisher"
+
 func TestSingleNodeDurableClaims(t *testing.T) {
 	t.Parallel()
-	const dynamic = "singleNode.enabled=true,store.persistence.storageClass=local-path," +
-		"publisher.persistence.storageClass=local-path"
-	const pair = "store.persistence.volumeName=held-store,publisher.persistence.volumeName=held-publisher"
 	for _, role := range []string{"store", "publisher"} {
-		for _, prebound := range []bool{false, true} {
-			settings := dynamic
-			var target string
-			if prebound {
-				settings += "," + pair
-				target = "held-" + role
-			}
-			text := requireHelmRender(t, "--show-only", "templates/"+role+"-pvc.yaml", "--set", settings)
-			var claim corev1.PersistentVolumeClaim
-			if err := yaml.Unmarshal([]byte(text), &claim); err != nil {
-				t.Fatal(err)
-			}
-			if claim.Spec.VolumeName != target || claim.Spec.StorageClassName == nil ||
-				*claim.Spec.StorageClassName != "local-path" ||
-				!slices.Equal(claim.Spec.AccessModes, []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}) {
-				t.Errorf("unexpected %s claim binding for prebound=%v", role, prebound)
+		for _, storageClass := range []string{"", "local-path"} {
+			for _, prebound := range []bool{false, true} {
+				settings := "singleNode.enabled=true," + role + ".persistence.storageClass=" + storageClass
+				var target string
+				if prebound {
+					settings += "," + singleNodePrebindings
+					target = "held-" + role
+				}
+				text := requireHelmRender(t, "--show-only", "templates/"+role+"-pvc.yaml", "--set", settings)
+				var claim corev1.PersistentVolumeClaim
+				require.NoError(t, yaml.Unmarshal([]byte(text), &claim))
+				require.Equal(t, target, claim.Spec.VolumeName, "%s binding", role)
+				require.Equal(t, target, claim.Annotations["storage.orka.ai/prebound-volume"], "%s recorded binding", role)
+				if prebound || storageClass != "" {
+					require.NotNil(t, claim.Spec.StorageClassName, "%s storage class", role)
+					require.Equal(t, storageClass, *claim.Spec.StorageClassName, "%s storage class", role)
+				} else {
+					require.Nil(t, claim.Spec.StorageClassName, "%s storage class", role)
+				}
+				require.Equal(t, []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, claim.Spec.AccessModes)
 			}
 		}
 	}
+}
+
+func TestSingleNodeRejectsInvalidPrebindings(t *testing.T) {
+	t.Parallel()
+	const enabled = "singleNode.enabled=true,"
 	for _, invalid := range []struct{ settings, want string }{
-		{pair, "both persistence.volumeName"},
-		{dynamic + ",store.persistence.volumeName=held-store", "both persistence.volumeName"},
-		{dynamic + "," + pair + ",publisher.persistence.volumeName=held-store", "distinct volumes"},
-		{dynamic + "," + pair + ",publisher.persistence.volumeName=bad_name", "invalid single-node"},
+		{singleNodePrebindings, "both persistence.volumeName"},
+		{enabled + "store.persistence.volumeName=held-store", "both persistence.volumeName"},
+		{enabled + singleNodePrebindings + ",publisher.persistence.volumeName=held-store", "distinct volumes"},
+		{enabled + singleNodePrebindings + ",publisher.persistence.volumeName=bad_name", "invalid single-node"},
 	} {
 		output, err := helmTemplateStaticChart(t, "--set", invalid.settings)
-		if err == nil || !strings.Contains(output, invalid.want) {
-			t.Errorf("expected failure containing %q for %s", invalid.want, invalid.settings)
+		require.Error(t, err, "%s", invalid.settings)
+		require.Contains(t, output, invalid.want)
+	}
+	for _, role := range []string{"store", "publisher"} {
+		for _, value := range []string{"false", "0", "[]"} {
+			key := role + ".persistence.volumeName"
+			output, err := helmTemplateStaticChart(t, "--set", "singleNode.enabled=true", "--set-json", key+"="+value)
+			require.Error(t, err, "%s=%s", key, value)
+			require.Contains(t, output, key+" must be a string")
 		}
 	}
+}
+
+func TestSingleNodeClaimUpgrades(t *testing.T) {
+	t.Parallel()
+	for role, claim := range map[string]string{"store": "test-orka-store", "publisher": "test-orka-workspace-publisher"} {
+		target := "held-" + role
+		for _, tc := range []struct {
+			name, volume, class, want  string
+			missing, dynamic, recorded bool
+			settings                   string
+		}{
+			{name: "missing", missing: true},
+			{name: "unbound"},
+			{name: "unchanged classless binding", volume: target},
+			{
+				name: "unchanged default class", volume: target, class: "local-path",
+				settings: role + ".persistence.storageClass=local-path",
+			},
+			{
+				name: "retarget", volume: "other-volume",
+				want: "cannot retarget existing persistent volume claim " + claim,
+			},
+			{
+				name: "adopt with wrong class", volume: target, class: "local-path",
+				want: role + ".persistence.storageClass must match",
+			},
+			{name: "keep dynamic", volume: target, class: "local-path", dynamic: true},
+			{
+				name: "remove recorded binding", volume: target, dynamic: true, recorded: true,
+				want: "cannot remove the prebinding for persistent volume claim " + claim,
+			},
+		} {
+			t.Run(role+"/"+tc.name, func(t *testing.T) {
+				claims := map[string]corev1.PersistentVolumeClaim{}
+				if !tc.missing {
+					live := corev1.PersistentVolumeClaim{}
+					live.Spec.VolumeName = tc.volume
+					if tc.class != "" {
+						live.Spec.StorageClassName = &tc.class
+					}
+					if tc.recorded {
+						live.Annotations = map[string]string{"storage.orka.ai/prebound-volume": tc.volume}
+					}
+					claims[claim] = live
+				}
+				settings := "singleNode.enabled=true"
+				if !tc.dynamic {
+					settings += "," + singleNodePrebindings
+				}
+				if tc.settings != "" {
+					settings += "," + tc.settings
+				}
+				output, err := helmTemplateStaticChartWithClaims(t, claims, settings)
+				if tc.want == "" {
+					require.NoError(t, err, "%s", output)
+				} else {
+					require.Error(t, err)
+					require.Contains(t, output, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func helmTemplateStaticChartWithClaims(
+	t *testing.T,
+	claims map[string]corev1.PersistentVolumeClaim,
+	settings string,
+) (string, error) {
+	t.Helper()
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is required for static chart render tests")
+	}
+	chartDir := filepath.Join(t.TempDir(), "static")
+	require.NoError(t, os.CopyFS(chartDir, os.DirFS("static")))
+	forceStaticChartNamespaceMode(t, chartDir, "harness-v2")
+
+	helpersPath := filepath.Join(chartDir, "templates", "_helpers.tpl")
+	helpers, err := os.ReadFile(helpersPath)
+	require.NoError(t, err)
+	fixtures, err := json.Marshal(claims)
+	require.NoError(t, err)
+	const lookup = `{{- $existing := lookup "v1" "PersistentVolumeClaim" $.Release.Namespace $claim -}}`
+	forced := `{{- $existing := get (fromJson ` + strconv.Quote(string(fixtures)) + `) $claim -}}`
+	require.Contains(t, string(helpers), lookup)
+	require.NoError(t, os.WriteFile(helpersPath, []byte(strings.Replace(string(helpers), lookup, forced, 1)), 0o600))
+
+	defaults := staticChartDefaultArgs()
+	args := make([]string, 0, 8+len(defaults))
+	args = append(args, "template", "test", chartDir, "--namespace", "orka-test", "--is-upgrade")
+	args = append(args, defaults...)
+	args = append(args, "--set", settings)
+	output, err := exec.Command(helm, args...).CombinedOutput()
+	return string(output), err
 }

@@ -45,9 +45,24 @@ the corresponding consumers. Set both storage classes to `""` for classless
 volumes. Before installing, check capacity, ReadWriteOnce access, node affinity
 and each volume's reservation for its intended namespace and claim.
 
-Keep the original values for upgrades and rollback. A live Helm upgrade
-rejects a different volume name on an already bound claim. Offline rendering
-cannot inspect the cluster. Resolve a pending claim in place to preserve data.
+To adopt existing bound claims, read `spec.volumeName` and
+`spec.storageClassName` from each live claim and set the corresponding chart
+values to match. If the cluster assigned a default class, set that actual class
+explicitly. For a classless claim, keep the class `""`. A live Helm upgrade
+checks both claims and rejects retargeting, changing the class of a bound
+claim during adoption, or removing a recorded prebinding. The Helm client
+needs permission to read both claims. Offline rendering cannot check them.
+Resolve a pending claim in place rather than deleting it.
+
+Treat the first upgrade that records the bindings as a rollback boundary.
+Helm rollback uses the earlier revision's stored manifests, not your current
+values. If those manifests omit `volumeName`, rollback can try to clear the
+immutable binding and fail. This includes automatic rollback (for example,
+`helm upgrade --atomic` in Helm 3). Back up the data and do not rely on
+automatic rollback for the adoption upgrade. If adoption or a rollback across
+that boundary fails, leave both claims and volumes in place. Fix the upgrade
+issue and run a forward `helm upgrade` with a chart that supports prebinding
+and both live volume names and storage classes.
 
 ## Values
 

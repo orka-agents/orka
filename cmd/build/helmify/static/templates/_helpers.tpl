@@ -1142,8 +1142,18 @@ orka-ahp-workspaces
 {{- if and (hasKey $settings "enabled") (not (kindIs "bool" $settings.enabled)) -}}
 {{- fail "singleNode.enabled must be a boolean" -}}
 {{- end -}}
-{{- $store := .Values.store.persistence.volumeName | default "" -}}
-{{- $publisher := .Values.publisher.persistence.volumeName | default "" -}}
+{{- $claims := dict "store" .Values.store.persistence "publisher" .Values.publisher.persistence -}}
+{{- range $role, $persistence := $claims -}}
+{{- $volume := get $persistence "volumeName" -}}
+{{- if not (kindIs "string" $volume) -}}
+{{- fail (printf "%s.persistence.volumeName must be a string" $role) -}}
+{{- end -}}
+{{- if and $volume (or (gt (len $volume) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $volume))) -}}
+{{- fail (printf "invalid single-node persistent volume name for %s" $role) -}}
+{{- end -}}
+{{- end -}}
+{{- $store := get .Values.store.persistence "volumeName" -}}
+{{- $publisher := get .Values.publisher.persistence "volumeName" -}}
 {{- if or $store $publisher -}}
 {{- if not (and $settings.enabled .Values.store.persistence.enabled .Values.publisher.enabled $store $publisher) -}}
 {{- fail "singleNode.enabled and both persistence.volumeName values are required for prebinding" -}}
@@ -1151,14 +1161,25 @@ orka-ahp-workspaces
 {{- if or (eq $store $publisher) (ne .Values.store.persistence.accessMode "ReadWriteOnce") -}}
 {{- fail "single-node prebinding needs distinct volumes with ReadWriteOnce access" -}}
 {{- end -}}
-{{- range $claim, $volume := dict (include "orka.storeName" .) $store (include "orka.publisherName" .) $publisher -}}
-{{- if or (not (kindIs "string" $volume)) (gt (len $volume) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $volume)) -}}
-{{- fail "invalid single-node persistent volume name" -}}
 {{- end -}}
-{{- if $.Release.IsUpgrade -}}
+{{- if .Release.IsUpgrade -}}
+{{- range $role, $persistence := $claims -}}
+{{- $claim := include (printf "orka.%sName" $role) $ -}}
+{{- $volume := get $persistence "volumeName" -}}
 {{- $existing := lookup "v1" "PersistentVolumeClaim" $.Release.Namespace $claim -}}
-{{- if and $existing $existing.spec.volumeName (ne $existing.spec.volumeName $volume) -}}
-{{- fail "cannot retarget an existing persistent volume claim" -}}
+{{- if $existing -}}
+{{- if and (not $volume) (hasKey ($existing.metadata.annotations | default dict) "storage.orka.ai/prebound-volume") -}}
+{{- fail (printf "cannot remove the prebinding for persistent volume claim %s" $claim) -}}
+{{- end -}}
+{{- if and $volume $existing.spec.volumeName -}}
+{{- if ne $existing.spec.volumeName $volume -}}
+{{- fail (printf "cannot retarget existing persistent volume claim %s" $claim) -}}
+{{- end -}}
+{{- $class := $persistence.storageClass | default "" | toString -}}
+{{- $liveClass := $existing.spec.storageClassName | default "" -}}
+{{- if ne $liveClass $class -}}
+{{- fail (printf "%s.persistence.storageClass must match existing persistent volume claim %s (storageClassName: %q)" $role $claim $liveClass) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

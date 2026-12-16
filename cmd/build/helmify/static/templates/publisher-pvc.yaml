@@ -3,6 +3,10 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "orka.publisherName" . }}
+  {{- with .Values.publisher.persistence.volumeName }}
+  annotations:
+    storage.orka.ai/prebound-volume: {{ . | quote }}
+  {{- end }}
   labels:
     {{- include "orka.labels" . | nindent 4 }}
     app.kubernetes.io/component: workspace-publisher
@@ -12,7 +16,7 @@ spec:
   volumeName: {{ . | quote }}
   {{- end }}
   {{- if or .Values.publisher.persistence.storageClass .Values.publisher.persistence.volumeName }}
-  storageClassName: {{ .Values.publisher.persistence.storageClass | quote }}
+  storageClassName: {{ .Values.publisher.persistence.storageClass | default "" | quote }}
   {{- end }}
   resources:
     requests:

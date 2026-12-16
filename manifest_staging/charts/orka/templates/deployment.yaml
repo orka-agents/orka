@@ -15,7 +15,14 @@
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
 {{- include "orka.validateSingleNode" . }}
 {{- $single := (.Values.singleNode | default dict).enabled | default false -}}
-{{- $defaultStartup := and (eq (int ($startupProbe.periodSeconds | default 10)) 10) (eq (int ($startupProbe.failureThreshold | default 60)) 60) -}}
+{{- $startupPeriod := dig "periodSeconds" 10 $startupProbe | toString -}}
+{{- $startupFailures := dig "failureThreshold" 60 $startupProbe | toString -}}
+{{- range $name, $value := dict "periodSeconds" $startupPeriod "failureThreshold" $startupFailures -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" $value) -}}
+{{- fail (printf "controller.startupProbe.%s must be a positive integer" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- $defaultStartup := and (eq $startupPeriod "10") (eq $startupFailures "60") -}}
 {{- if not .Values.publisher.enabled }}
 {{- fail "publisher must be enabled when controller.mode=harness-v2" }}
 {{- end }}
@@ -640,8 +647,8 @@ spec:
             httpGet:
               path: /healthz
               port: health
-            failureThreshold: {{ ternary 600 ($startupProbe.failureThreshold | default 60) (and $single $defaultStartup) }}
-            periodSeconds: {{ ternary 1 ($startupProbe.periodSeconds | default 10) (and $single $defaultStartup) }}
+            failureThreshold: {{ ternary "600" $startupFailures (and $single $defaultStartup) }}
+            periodSeconds: {{ ternary "1" $startupPeriod (and $single $defaultStartup) }}
             timeoutSeconds: {{ $startupProbe.timeoutSeconds | default 1 }}
           livenessProbe:
             httpGet:
