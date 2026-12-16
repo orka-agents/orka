@@ -265,7 +265,7 @@ func repositoryMonitorIssueStageFor(item *store.MonitorItem, actionKind string) 
 		return tracked("Paused", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
 	case repositoryMonitorIssuePhaseBlocked:
 		switch strings.TrimSpace(item.SkipReason) {
-		case repositoryMonitorReviewVerdictFailed:
+		case repositoryMonitorReviewVerdictFailed, repositoryMonitorImplementationRejectedBeforePublication:
 			return tracked("This run failed", repositoryMonitorPanelFailed, stage, repositoryMonitorBadgeFailed)
 		case repositoryMonitorIssueSkipStoppedByCommand:
 			return tracked("Stopped by a maintainer", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
@@ -294,7 +294,7 @@ func repositoryMonitorIssueBlockNote(item *store.MonitorItem) string {
 		}
 		command = sanitizeRepositoryMonitorPublicCommentText(fmt.Sprintf("%smonitor issue decompose %s %d", command, item.MonitorName, item.Number))
 		return "> [!WARNING]\n> **Split this issue to continue.** Use the monitor decompose API or CLI operation: `" + command + "`."
-	case repositoryMonitorReviewVerdictFailed:
+	case repositoryMonitorReviewVerdictFailed, repositoryMonitorImplementationRejectedBeforePublication:
 		return "> [!CAUTION]\n> **This run failed.** The update below says what happened."
 	case repositoryMonitorSkipNeedsHuman:
 		return "> [!WARNING]\n> **Orka needs a person to decide.** The update below says what is needed."

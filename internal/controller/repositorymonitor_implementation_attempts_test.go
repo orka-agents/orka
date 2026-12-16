@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/store"
 )
@@ -342,4 +345,129 @@ func firstNonEmptyTaskPhase(phase, fallback corev1alpha1.TaskPhase) corev1alpha1
 		return phase
 	}
 	return fallback
+}
+
+type failingImplementationJobUpdateStore struct {
+	store.RepositoryMonitorStore
+	failures int
+}
+
+func (s *failingImplementationJobUpdateStore) UpdateImplementationJob(ctx context.Context, job *store.ImplementationJob) error {
+	if s.failures > 0 {
+		s.failures--
+		return errors.New("implementation job store unavailable")
+	}
+	return s.RepositoryMonitorStore.UpdateImplementationJob(ctx, job)
+}
+
+func TestRepositoryMonitorRejectedImplementationRetriesWhenTheJobWriteFails(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := setupControllerSQLiteStore(t)
+	flaky := &failingImplementationJobUpdateStore{RepositoryMonitorStore: base, failures: 1}
+	maxAttempts := int32(1)
+	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "flaky", Namespace: defaultNS}}
+	monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = &maxAttempts
+	reconciler := &RepositoryMonitorReconciler{Store: flaky}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "61", Number: 61, State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:test", WorkflowPhase: repositoryMonitorIssuePhaseImplementing}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "impl-flaky", Namespace: monitor.Namespace},
+		Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Delivery: &corev1alpha1.TaskDeliveryStatus{
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(corev1alpha1.ExecutionWorkspaceReasonValidationFailed),
+		}},
+	}
+	if err := base.CreateImplementationJob(ctx, &store.ImplementationJob{
+		ID: repositoryMonitorImplementationJobID(task.Name), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		IssueNumber: item.Number, Phase: repositoryMonitorIssuePhaseImplementing, TaskName: task.Name, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("CreateImplementationJob() error = %v", err)
+	}
+	record := &store.ActionRecord{
+		ID: "act-flaky", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number,
+		ActionKind: repositoryMonitorIssueActionImplementation, SnapshotDigest: item.SnapshotDigest, TaskName: task.Name,
+		Verdict: repositoryMonitorReviewVerdictFailed, CreatedAt: time.Now(),
+	}
+	if err := base.CreateActionRecord(ctx, record); err != nil {
+		t.Fatalf("CreateActionRecord() error = %v", err)
+	}
+
+	if _, err := reconciler.applyIssueActionRecord(ctx, monitor, item, record, task); err == nil {
+		t.Fatal("applyIssueActionRecord() error = nil, want the job write failure surfaced so reconciliation retries")
+	}
+	stored, err := base.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, "61")
+	if err == nil && stored.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
+		t.Fatalf("item persisted as blocked after the failed job write: %#v", stored)
+	}
+	retry := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "61", Number: 61, State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:test", WorkflowPhase: repositoryMonitorIssuePhaseImplementing}
+	if _, err := reconciler.applyIssueActionRecord(ctx, monitor, retry, record, task); err != nil {
+		t.Fatalf("retried applyIssueActionRecord() error = %v", err)
+	}
+	job, err := base.GetImplementationJob(ctx, monitor.Namespace, repositoryMonitorImplementationJobID(task.Name))
+	if err != nil || job.Error != repositoryMonitorImplementationRejectedBeforePublication {
+		t.Fatalf("job = %#v err = %v, want the exemption recorded on retry", job, err)
+	}
+	if reason, err := reconciler.issueImplementationBudgetBlockReason(ctx, monitor, &store.MonitorItem{Number: 61}, ""); err != nil || reason != "" {
+		t.Fatalf("budget after the retried rejection = %q err=%v, want admitted", reason, err)
+	}
+}
+
+func TestRepositoryMonitorImplementCommandRetriesAfterARejectionBeforePublication(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		skipReason string
+		wantBlock  bool
+	}{
+		{"rejected before publication", repositoryMonitorImplementationRejectedBeforePublication, false},
+		{"another failure", repositoryMonitorReviewVerdictFailed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			monitorStore := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("retry-rejected")
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+			monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+			monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = new(int32(0))
+			reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
+			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "62", Number: 62, SnapshotDigest: "sha256:retry", WorkflowPhase: repositoryMonitorIssuePhaseBlocked, SkipReason: tc.skipReason}
+			command := &store.CommandEvent{ID: "cmd-retry-" + tc.name, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: 62, Source: "api", Intent: repositoryMonitorCommandIntentImplement, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+			if err := monitorStore.CreateCommandEvent(ctx, command); err != nil {
+				t.Fatal(err)
+			}
+			run := &store.MonitorRun{ID: "run-retry-" + tc.name, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 62, StartedAt: time.Now()}
+			if _, err := reconciler.processIssueCommandRun(ctx, monitor, run, item, "orka-agents", "orka"); err != nil {
+				t.Fatalf("processIssueCommandRun() error = %v", err)
+			}
+			action, err := monitorStore.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentImplement))
+			if err != nil {
+				t.Fatalf("GetWorkAction() error = %v", err)
+			}
+			transitionBlocked := strings.HasPrefix(action.BlockedReason, "phase_transition_not_allowed:")
+			if transitionBlocked != tc.wantBlock {
+				t.Fatalf("work action = %#v, transition blocked = %v, want %v", action, transitionBlocked, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorRecoveredPreparationFailureIsRejectedBeforePublication(t *testing.T) {
+	t.Parallel()
+	project := func(state store.PublicationState) *corev1alpha1.Task {
+		status := publicationTaskDeliveryStatus(&corev1alpha1.WorkspaceConfig{}, harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceDeltaDescriptor{Artifact: &harnessv2.ArtifactReference{}}, &store.Publication{State: state}, "")
+		return &corev1alpha1.Task{Status: corev1alpha1.TaskStatus{
+			Phase:     corev1alpha1.TaskPhaseFailed,
+			Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1},
+			Delivery:  &status,
+		}}
+	}
+	if got := repositoryMonitorImplementationJobError("failed", project(store.PublicationPreparationFailed)); got != repositoryMonitorImplementationRejectedBeforePublication {
+		t.Fatalf("recovered preparation failure job error = %q, want the pre-publication reason", got)
+	}
+	for _, state := range []store.PublicationState{store.PublicationDeliveryConflict, store.PublicationOutcomeUnknown, store.PublicationPublishing, store.PublicationVerifiedExact} {
+		if got := repositoryMonitorImplementationJobError("failed", project(state)); got != "failed" {
+			t.Errorf("publication state %s job error = %q, want the attempt counted", state, got)
+		}
+	}
 }
