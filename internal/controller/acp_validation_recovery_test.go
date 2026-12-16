@@ -234,7 +234,7 @@ func abandonedValidationScenario(t *testing.T, scenario string) (*ACPDispatcher,
 		setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
 		task.Status.Phase = corev1alpha1.TaskPhaseRunning
 		e := task.Status.Execution
-		e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateRunning, "", 1
+		e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateSettling, "", 1
 		e.RuntimeSessionUID = taskRuntimeSessionUID(task)
 		fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
 		control.attempt.SessionUID = e.RuntimeSessionUID
@@ -352,6 +352,21 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 				t.Fatal("validation forged success or runtime retirement proof")
 			}
 		})
+	}
+}
+
+func TestRecoverAbandonedValidationRejectsChangedSettlingAttempt(t *testing.T) {
+	t.Parallel()
+	d, task, control, _, _ := abandonedValidationScenario(t, "workspace lost")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("contacted the runtime after the session generation changed")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	pool := validationRecoveryPoolForServer(t, d, task, server.URL)
+	control.attempt.SessionLeaseGeneration++
+	if _, _, err := d.runtimePoolRetainedCleanupClient(t.Context(), task, task.UID, pool, control.fence, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("changed settling attempt: got %v, want conflict", err)
 	}
 }
 

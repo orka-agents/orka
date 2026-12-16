@@ -89,7 +89,7 @@ func (d *ACPDispatcher) runtimePoolRetainedCleanupClient(
 		if digestErr != nil || currentDigest != binding.BindingDigest {
 			return fmt.Errorf("%w: retained Task binding integrity changed", store.ErrConflict)
 		}
-		if expectedTask.Spec.SessionRef == nil && (deleteOnly || e.State == corev1alpha1.TaskExecutionStateRunning) {
+		if expectedTask.Spec.SessionRef == nil && (deleteOnly || retainedReadValidationState(e.State)) {
 			if err := d.validateRetainedReadAttempt(checkCtx, latest, active.ControllerEpoch, deleteOnly); err != nil {
 				return err
 			}
@@ -214,8 +214,12 @@ func retainedReadTask(task *corev1alpha1.Task, epoch int64) bool {
 		(task.Spec.Workspace == nil || task.Spec.Workspace.Intent == corev1alpha1.WorkspaceIntentRead)
 }
 
+func retainedReadValidationState(state corev1alpha1.TaskExecutionState) bool {
+	return state == corev1alpha1.TaskExecutionStateRunning || state == corev1alpha1.TaskExecutionStateSettling
+}
+
 func retainedReadWorkspaceLost(task *corev1alpha1.Task, attempt *store.PromptAttempt, epoch int64) bool {
-	return retainedReadTask(task, epoch) && task.Status.Execution.State == corev1alpha1.TaskExecutionStateRunning &&
+	return retainedReadTask(task, epoch) && retainedReadValidationState(task.Status.Execution.State) &&
 		attempt.ExecutionState == store.PromptExecutionSucceeded && recoveredWorkspaceLostDeliveryStatus(task, attempt) != nil &&
 		attempt.SessionUID == task.Status.Execution.RuntimeSessionUID && attempt.SessionLeaseGeneration == task.Status.Execution.RuntimeSessionGeneration
 }

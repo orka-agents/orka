@@ -4108,6 +4108,7 @@ func TestACPDispatcherRecoversWorkspaceLostDeliveryConflictAndAllowsDeletion(t *
 	if err := fixture.kubeClient.Update(fixture.ctx, task); err != nil {
 		t.Fatal(err)
 	}
+	task.Status.Execution.State = corev1alpha1.TaskExecutionStateSettling
 	task.Status.Delivery = &corev1alpha1.TaskDeliveryStatus{
 		State: corev1alpha1.TaskDeliveryStateNotRequested, Outcome: corev1alpha1.TaskDeliveryOutcomeNotRequested,
 	}
