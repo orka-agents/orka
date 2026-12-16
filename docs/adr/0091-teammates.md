@@ -8,7 +8,7 @@ Proposed. This record decides part of #1662: that a Teammate is a thin resource 
 
 It leaves these parts of #1662 and #1664 open, each for a later record: Teammates that manage Teammates and #1662's hierarchy rules; memory scope and compartments; a disclosure-policy reference; a persona handle on forge comment surfaces; and shared chat rooms, which wait for the reply gate (#1658, #1659). #1662 asks that nothing be built before the reply gate and comment-command admission hardening (#1660). Section 6.6 explains why the slices can come first, and why chat in shared rooms waits for the reply gate.
 
-- **Opt-in.** A new namespaced kind behind `--teammates-enabled`, off by default. An installation that creates no Teammate behaves as before, except that a Task reaching a gateway binding's Session fails instead of requeueing forever (7.1). The rules that touch other objects (3.1, 3.3, 5.3, 5.4, 6.3, 6.5 and 7.1) apply only to objects that name a Teammate or to a Teammate's own Sessions and Tasks.
+- **Opt-in.** A new namespaced kind behind `--teammates-enabled`, off by default. An installation that creates no Teammate behaves as before, except that a Task reaching a gateway binding's Session fails instead of requeueing forever (7.1), and a monitor command whose source is none of the API, comment, label or policy sources carries no person's override (5.4). The other rules that touch other objects (3.1, 3.3, 5.3, 6.3, 6.5 and 7.1) apply only to objects that name a Teammate or to a Teammate's own Sessions and Tasks.
 - **No new readiness gate and no storage `ContractRevision` change.** Teammate state rides on records that every storage adapter already serves: gateway events and gateway-type Sessions, execution events and monitor command records, plus `ExternalEffect` objects in Kubernetes (Impact).
 - **What it adds:** the `Teammate` kind; two brokered tools, `teammate_read` and `teammate_act`; one gate that turns an action request into an executed, held or refused action; a messages route on the API, with CLI and MCP tools over it; an optional `teammateRef` on `GatewayBinding`; and one rule for monitors, that a Teammate's commands never carry a person's override (5.4).
 - **What it needs first, and from where.** Task provenance admission must be installed (14). `spec.suspend` is the Teammate-wide stop from the slice that adds the kind. The action gate also checks the per-Agent pause (#1161), the installation hold (#1671) and stop the line (#1749) as each lands. Budgets come from the proposed [ADR 0079](https://github.com/orka-agents/orka/pull/1533) when it lands; until then wake and message caps bound a Teammate (8.3).
@@ -168,7 +168,7 @@ status:
   conditions: []                        # Ready, Suspended, Stopped, Demoted, ChannelsReady
   session: {name: <session>, epoch: 3}
   effectiveAutonomy: []                 # class, level, and the cause of any demotion
-  cappedSenders: []                     # principals whose messages cap turns until the owner clears them
+  cappedSenders: []                     # principals, each with the lowest ceiling its messages carried, that cap turns until the owner clears them
   instructedBy: []                      # principals that instructed, until the owner clears them
   lastRestore: {}                       # by, at, note digest, and which lists and demotions it cleared
   delegatesChangedBy: {}                # who last changed the delegates, and when
@@ -184,7 +184,7 @@ Status carries names, counts, times and digests. It never carries message text, 
 
 #### 2.1 Owner
 
-`spec.owner` is a verified principal in the same form as `spec.requestedBy`: an OIDC or context-token issuer and subject, or a `github:` subject once ADR 0090 lands. It is required and immutable. Changing the owner means creating a new Teammate, so no level, delegation or pending decision carries over to a person who never granted it.
+`spec.owner` is a verified principal in the same form as `spec.requestedBy`: an OIDC or context-token issuer and subject, or, once ADR 0090 lands and its sign-in sessions reach the Teammate routes, issuer `https://github.com` with the numeric user ID that 0090 stamps. It is required and immutable. Changing the owner means creating a new Teammate, so no level, delegation or pending decision carries over to a person who never granted it.
 
 The owner receives digests, questions and stop notices. The owner decides held actions, acknowledges concerns, and can suspend, resume and read the Teammate's whole conversation.
 
@@ -208,7 +208,7 @@ The owner lists who else may talk to the Teammate in `spec.channels.delegates`, 
 - `principals` lists every identity that delegate reaches the Teammate through: verified API identities (issuer and subject, or a ServiceAccount username) and gateway senders in one conversation (gateway name, account ID, context ID and sender ID). A gateway principal also carries `audience: Direct`, the owner's statement that only that person reads that conversation (6.6). Authorship, ceilings and the self-approval rule (4.3, 5.3) key on the entry, not the principal, so instructing through chat and approving through the API count as the same person. The owner lists each person once; Orka can't tell that two entries are one person. Admission refuses a principal listed in two entries, and the owner's own principal in any entry.
 - `may` holds `Instruct` (send messages that start turns), `Decide` (decide held actions in classes outside 4.4), or both. The default is `Instruct`. A delegate decides only through an API principal, because deciding goes through the API (5.3).
 - `ceiling` caps the level of any action taken in a turn this delegate's messages reach (4.3). It defaults to `Propose`. A message through a gateway principal is capped at `Propose` whatever the entry's ceiling, because nothing checks a chat sender's own authority.
-- An action taken at `ActAndReport` in a turn this delegate's messages reach, or at any time after this delegate has instructed the Teammate until the owner restores (4.5), also needs the SubjectAccessReview of each of the delegate's API principals, so a delegate can't borrow the ServiceAccount's authority. An OIDC principal is reviewed as user `<issuer>#<subject>` with no groups, as Agent `use` reviews are (`api/agent_use_authorization.go:82-92`), so rights granted only through a group fail closed.
+- An action taken at `ActAndReport` in a turn this delegate's messages reach, or at any time after this delegate has instructed the Teammate until the owner restores (4.5), also needs the SubjectAccessReview of each of the delegate's API principals, so a delegate can't borrow the ServiceAccount's authority. An OIDC principal is reviewed as user `<issuer>#<subject>`, the user form Agent `use` reviews use (`api/agent_use_authorization.go:82-93`), but with no groups, because the gate reviews recorded principals outside any request. A GitHub principal is reviewed as `github:<numeric id>`, as ADR 0090 reviews sessions. Rights granted only through a group therefore fail closed.
 
 The owner is implicitly a delegate with every right and no ceiling below the Teammate's own levels. A principal that is neither the owner nor a delegate is refused before anything is stored.
 
@@ -254,7 +254,7 @@ Every turn declares read intent, with or without a workspace, which is also what
 
 It never offers tools that create Tasks or Agents (`delegate_task`, `create_container_task`, `create_agent`, `cancel_task`), sibling messaging (`send_message`, `check_messages`), forge write tools, publication, `park_until`, or `web_fetch` and `web_search`, which the broker counts as read-only but which are an outbound channel and an untrusted input (#1658).
 
-The Teammate is not Ready while its Agent's ceiling allows any of these. A runtime that sends provider-hosted tools of its own, such as a hosted web search (#1616), has the same outbound channel. Teammate turns and every template Task therefore run only on a runtime whose capability response lists its provider-hosted tools and lists none, because both carry prompts the Teammate wrote. That is a new `providerHostedTools` field in `GET /v2/capabilities`: absent means unknown, and only an explicit empty list admits. The controller checks it at dispatch, when the runtime is up, as well as for Ready where it is known. v2 responses decode strictly (`harness/v2/client.go:873`), so the field ships in controller and runtime images of the same release, controller first. A Teammate's Agent must be an ACP runtime Agent; native `type: ai` Agents can't serve one.
+The Teammate is not Ready while its Agent's ceiling allows any of these. A runtime that sends provider-hosted tools of its own, such as a hosted web search (#1616), has the same outbound channel. Teammate turns and every template Task therefore run only on a runtime whose capability response lists its provider-hosted tools and lists none, because both carry prompts the Teammate wrote. That is a new `providerHostedTools` field in `GET /v2/capabilities`: absent means unknown, and only an explicit empty list admits. The controller checks it at dispatch, when the runtime is up, as well as for Ready where it is known. v2 responses decode strictly (`harness/v2/client.go:873-874`), so a runtime sends the field only when the request asks for it with an opt-in header, as `GET /v2/capabilities` already does for native-session limits and operator access (`workers/acp/supervisor/server.go:540-551`). A controller that doesn't ask, including an older one after a rollback, never receives it, so controller and runtime images can change in either order. A Teammate's Agent must be an ACP runtime Agent; native `type: ai` Agents can't serve one.
 
 Task admission refuses a Task naming a Teammate's Agent unless the Teammate controller created it, and the controller checks the same again when it binds the Task and before each prompt. Task provenance admission protects the labels and owner reference that prove it, as it does for monitor Tasks. So the Agent's persona and memory provenance can't be borrowed.
 
@@ -311,7 +311,7 @@ For each request, the effective level is the lowest of:
 
 `spec.autonomy.default` may only be `Observe` or `Propose`, and defaults to `Propose`. A class a later Orka release adds therefore starts at `Propose` or below on every existing Teammate.
 
-A delegate's ceiling has to follow their words, not only the turn their message started, or the next scheduled turn would act on a chat colleague's request at full level. Their words outlive the window, too, in the Teammate's own replies and handovers. So when a message starts a turn from a delegate whose ceiling, or whose gateway principal's cap, is below any class's level, the controller adds the principals of that delegate's entry to `status.cappedSenders`, and they stay there until the owner clears the list with `POST /api/v1/teammates/:name/autonomy/restore` (4.5). A delegate whose ceiling caps nothing is never added. Before each prompt is sent, the controller records the turn's sender set on the turn Task: the senders in its replay window plus everyone in `status.cappedSenders`. The turn's ceiling is the lowest ceiling in that set. A turn whose set holds only the owner, or only delegates who cap nothing, has no extra ceiling.
+A delegate's ceiling has to follow their words, not only the turn their message started, or the next scheduled turn would act on a chat colleague's request at full level. Their words outlive the window, too, in the Teammate's own replies and handovers. So when a message through a principal of a delegate entry starts a turn, the controller adds the principals of that entry to `status.cappedSenders` before the prompt is sent, each with the ceiling the message carried (the entry's `ceiling`, or the lower of it and `Propose` through a gateway principal), and they stay there until the owner clears the list with `POST /api/v1/teammates/:name/autonomy/restore` (4.5). It adds them even when that ceiling caps no class yet, so raising a class later doesn't lift the cap on words already given, and a principal already listed keeps the lowest ceiling recorded for it. Before each prompt is sent, the controller records the turn's sender set on the turn Task: the senders in its replay window plus everyone in `status.cappedSenders`. The turn's ceiling is the lowest ceiling in that set. For each principal other than the owner, that is the lowest of the ceilings its messages in the window carried, the ceiling recorded for it, and its current entry's. With no current entry, it is the lower of the first two, or `Propose` when neither exists. A turn whose set holds only the owner, or only ceilings at or above every class's level, has no extra ceiling.
 
 Who asked for something must outlive the window too, for 5.3's approvals and 5.2's access checks. So when a delegate's message, through any of its principals, starts a turn, every principal of that delegate's entry is also added to `status.instructedBy`, whatever its ceiling, until the owner clears it. `cappedSenders` bounds levels; `instructedBy` records authorship. Both record principals, not entry names, so removing or renaming an entry, or moving a principal to another entry, leaves the recorded principals in place; and a principal is treated as recorded when any principal in its current entry is.
 
@@ -364,7 +364,7 @@ Each step fails closed. The gate handles one request at a time per Teammate, inc
 1. **Eligibility.** The calling Task is the Teammate's current turn, and the turn is running.
 2. **Schema.** The arguments must match the class schema.
 3. **Stops.** None of these may be in force: Teammate `suspend`, an open concern, the Agent paused (#1161), an engaged hold (#1671). For a monitor class, the monitor must not be suspended, and the item must not be stopped, carry a pause or protected label, or be held for a person.
-4. **Purview.** The SubjectAccessReview as the ServiceAccount passes, the target is in `spec.purview`, and `accountableFor` covers a monitor class. At `ActAndReport`, the SubjectAccessReviews of the API principals of every delegate entry whose messages are in the turn's replay window, or whose principals are in `status.instructedBy`, pass too (2.3).
+4. **Purview.** The SubjectAccessReview as the ServiceAccount passes, the target is in `spec.purview`, and `accountableFor` covers a monitor class. At `ActAndReport`, the SubjectAccessReviews pass too for every API principal in `status.instructedBy` or among the senders, other than the owner, of messages in the turn's replay window, whether or not a current entry still lists it, and for the API principals of every delegate entry that holds one of them (2.3).
 5. **Caps.** For a `task.*` class, `maxActiveTasks` and the Teammate's budget hold (8.3).
 6. **Level.** Compute the effective level (4.3).
 7. **Record.** Create an `ExternalEffect` of kind `teammate.<class>`, labelled with the Teammate. Its ID derives from the Teammate UID, the turn Task UID and the broker's operation ID, and it holds the request digest. A replayed call finds its record and returns the same receipt. A failed write refuses the action.
@@ -378,7 +378,7 @@ Executing re-runs steps 3 to 6 immediately before the effect, using the same int
 
 #### 5.3 Held actions
 
-A held action is an approval of kind `action`, written as the execution events that already back approvals (`events/execution_event.go:48-52`) on the turn Task that asked. The canonical request is stored with the approval request, outside the preview people see, as a brokered approval keeps its exact action; the `ExternalEffect` binds its digest, and execution uses the stored request only when the digest matches. A held action therefore appears in:
+A held action is an approval of kind `action`, written as the execution events that already back approvals (`events/execution_event.go:48-52`) on the turn Task that asked. The canonical request is stored with the approval request, outside the preview people see, as a brokered approval keeps its exact action; the `ExternalEffect` binds its digest, and execution uses the stored request only when the digest matches. The request is stored resolved, with what its names pointed to when it was held: the UIDs of the monitor and of each Agent it names, the repository's forge ID, the App installation that 3.2's check found, and the configuration digests of the template and its Agent. Execution refuses, and the approval expires with a reason, when any of them has changed, so an approval never runs against a target or configuration its approver didn't see; the Teammate can ask again with a fresh preview. A rotated installation token is not a change. A held action therefore appears in:
 
 - `GET /api/v1/approvals` and the attention view;
 - the dashboard and `orka task approve` and `decline`;
@@ -387,7 +387,7 @@ A held action is an approval of kind `action`, written as the execution events t
 
 These rules differ from today's approvals:
 
-- **Who decides.** Only the owner, or a delegate with `Decide` through one of its API principals, may approve. Each held action records its requesters, snapshotted when it is held: every principal of the delegate entries whose messages are in the requesting turn's replay window, plus every principal in `status.cappedSenders` and `status.instructedBy` (4.3). No recorded principal, and no principal that shares a current entry with one, may approve it, so nobody approves their own request, however many turns or rotations later it comes back. That is strict on purpose: once a delegate has instructed the Teammate, it decides nothing until the owner restores, because Orka can't tell which later request their instruction led to. The approver must also pass the action's SubjectAccessReview themselves, so an approval never lends the ServiceAccount's authority to someone without it. Anyone authorized to decide approvals may decline.
+- **Who decides.** Only the owner, or a delegate with `Decide` through one of its API principals, may approve. Each held action records its requesters, snapshotted when it is held: every principal of the delegate entries whose messages are in the requesting turn's replay window, plus every principal in `status.cappedSenders` and `status.instructedBy` (4.3). No recorded principal, and no principal that shares a current entry with one, may approve it, so nobody approves their own request, however many turns or rotations later it comes back. At decision time the approver is also checked against `status.cappedSenders` and `status.instructedBy` as they are then, so a delegate who instructs after an action was held can't approve it either. That is strict on purpose: once a delegate has instructed the Teammate, it decides nothing until the owner restores, because Orka can't tell which later request their instruction led to. The approver must also pass the action's SubjectAccessReview themselves, so an approval never lends the ServiceAccount's authority to someone without it. Anyone authorized to decide approvals may decline.
 - **Decidable after the turn.** An action approval stays decidable after its turn Task ends, as a parked sign-off does (`api/approval_handlers.go:248`), until its deadline: 72 hours by default, at most 14 days. The turn Task is kept while a decision is pending.
 - **Exactly once, and checked again.** Approval executes the stored request exactly once through its `ExternalEffect`. Execution waits its turn at the gate and re-runs steps 3 to 6 first, so an action whose class has since dropped to `Observe` is refused, not run. A request that no longer passes is not executed, and the Teammate is told why.
 - **Expiry.** An expired or declined action never runs. Suspension, a concern and an Agent pause expire every undecided action, rather than leaving it to be approved later. An installation hold follows #1671: nothing can be approved while it is engaged, and after release every check re-runs before anything executes.
@@ -395,7 +395,7 @@ These rules differ from today's approvals:
 
 #### 5.4 A Teammate's commands carry no person's override
 
-A monitor treats any command whose source isn't its own policy as a person's (Context). A command the gate submits is recorded as a `CommandEvent` with source `teammate` and the Teammate's namespace and name as its author, so the monitor shows who asked. `teammate` is a third source beside a person's and the monitor's own policy. It counts as a person's for nothing: the predicates that grant a person's overrides (`repositoryMonitorCommandResetsReviewFailures`, `repositoryMonitorCommandClearsRepairPark`, the `resume` path that lifts a stop, and ADR 0082's episode restart once it lands) return false for it. Paths that apply only to the monitor's own policy commands don't apply to it either. A Teammate can ask for work on a pull request; it can't undo a brake that the loop or a person applied.
+A monitor treats any command whose source isn't its own policy as a person's (Context). A command the gate submits is recorded as a `CommandEvent` with source `teammate` and the Teammate's namespace and name as its author, so the monitor shows who asked. `teammate` is a third source beside a person's and the monitor's own policy. It counts as a person's for nothing: the predicates that grant a person's overrides (`repositoryMonitorCommandResetsReviewFailures`, `repositoryMonitorCommandClearsRepairPark`, the `resume` path that lifts a stop, and ADR 0082's episode restart once it lands) return false for it. Paths that apply only to the monitor's own policy commands don't apply to it either. On every installation, these predicates grant a person's override only to the API, comment and label sources, so a source a release doesn't know, `teammate` included, counts as a person's for nothing (slice 2). A Teammate can ask for work on a pull request; it can't undo a brake that the loop or a person applied.
 
 ### 6. Channels: one inbox, one state
 
@@ -418,7 +418,7 @@ The inbox reuses the gateway's rules (ADR 0012, ADR 0020):
 - one turn runs at a time, oldest message first;
 - the final reply is delivered to the channel and conversation the message came from, with a stable delivery ID.
 
-A queued message is re-checked before its turn starts, as queued AHP messages are (ADR 0065). A sender no longer listed as a delegate, or no longer on the binding's allowlist, gets no turn, and an API sender must still pass the SubjectAccessReview for `create` on `teammates/messages` under their username.
+A queued message is re-checked before its turn starts, as queued AHP messages are (ADR 0065). A sender no longer listed as a delegate, or no longer on the binding's allowlist, gets no turn, and an API sender must still pass the SubjectAccessReview for `create` on `teammates/messages` as the same review user the route used (6.3).
 
 #### 6.2 Where the inbox lives
 
@@ -428,11 +428,13 @@ Every turn starts from an inbox entry: a message from a channel, or a wake from 
 - **An API message or a wake** has the channel as its account and the Teammate as its context.
 - **A chat message** is matched to its `teammateRef` binding when the adapter's event arrives, then admitted under the Teammate's identity like any other entry. The adapter's gateway, binding, account, context, thread, sender and reply target go into the entry's metadata. Its external event ID is prefixed with the binding's UID, so deduplication still works per binding.
 
-One dispatcher claims every entry. The gateway service already claims the next event in a namespace with no protocol or gateway filter (`gateway/service.go:801`), and expires an event whose Gateway doesn't exist (`:990-993`). It therefore checks `protocolVersion`, which every entry already stores, before it resolves a Gateway, and hands `orka.teammate.v1` entries to the Teammate handler. That handler creates the turn under the same claim and lease rules.
+One dispatcher claims every entry. The gateway service already claims the next event in a namespace with no protocol or gateway filter (`gateway/service.go:801`), and expires an event whose Gateway doesn't exist (`:990-993`). It therefore checks `protocolVersion`, which every entry already stores, before it resolves a Gateway, and hands `orka.teammate.v1` entries to the Teammate handler. That handler creates the turn under the same claim and lease rules, and records the turn Task on its entry, as gateway turns are.
 
 A terminal projection writes the reply into the Session together with a `GatewayDelivery` (`pkg/storage/v1/gateway_types.go:133-138`), which carries its own gateway fields (`:177-191`). A chat message's delivery, final or interim (`reply_in_conversation`, ADR 0032), names the adapter's gateway, binding, context and reply target from the entry's metadata, so the delivery worker delivers it to that adapter as today. For an API message or a wake there is no adapter to deliver to, so its delivery is written already in a terminal, delivered state, with the Teammate messages route as its only reader, and the delivery worker skips deliveries that name a Teammate.
 
 A Teammate's Sessions are therefore gateway-type Sessions owned by the Teammate's identity. An event an adapter sends through a binding without `teammateRef` keeps its own gateway identity and can't reach them. The paths that already skip gateway Sessions skip them too: the general Session API (`api/handlers.go:1292`, `:1363`), transcript search (`api/task_transcript_search.go:61-66`) and scheduled consolidation, which reads only `task` and `chat` Sessions (`store/sqlite/memory_consolidation_runs.go:346`).
+
+The API resolves a Task's owner from its entry the same way, by protocol. Today it treats a Task recorded on a gateway event as gateway-owned and answers 404 unless a Gateway with that event's name and UID exists (`api/task_access.go:190-282`), on REST and MCP routes alike, since MCP replays them (the decision route checks at `api/approval_handlers.go:103`). The in-process decision path AHP uses refuses gateway-owned Tasks outright (`:185-189`). So the API checks the entry's `protocolVersion` first: `orka.teammate.v1` resolves to the Teammate, checked by its UID, and gets 6.5's rules on every REST and MCP route, lists and decisions included; a protocol the API doesn't know answers 404.
 
 There is one fallback. If the slice that first admits entries finds a field it can't fill faithfully, or that the store refuses a delivery created in a terminal state, Teammate entries become an optional record family announced through `ProviderInfo.Capabilities`, as ADR 0067 allows, and a Teammate on an adapter without it is not Ready. Message text never moves into a Task.
 
@@ -455,7 +457,7 @@ Core has two entry points. Both land in the same inbox.
   - `POST /api/v1/teammates/:name/messages`, with `{text, idempotencyKey}`;
   - `GET /api/v1/teammates/:name/messages?after=<id>`.
 
-  The sender is the authenticated caller. For a Kubernetes token caller, the route's `create` and `get` on `teammates/messages` run as SubjectAccessReviews, as for any route. Route reviews today run only for such callers (`api/external_authorization.go:364-366`), so for OIDC and context-token callers the delegate check is the authorization. Either way the delegate check runs. Beside it are `GET /api/v1/teammates/:name` (status and pending decisions), `GET .../digest` (10.1), `POST .../suspend` and `.../resume`, which the owner or a caller with `update` on the Teammate may use, and `POST .../autonomy/restore`, which only the owner may use (4.5). The `orka teammate` commands (`send`, `messages`, `status`, `digest`, `suspend`, `resume`, `restore`) are thin clients of these routes. So are three new MCP tools, each replaying its routes as ADR 0043 requires: `send_teammate_message`, `list_teammate_messages` and `get_teammate`.
+  The sender is the authenticated caller. For a Kubernetes token caller, the route's `create` and `get` on `teammates/messages` run as SubjectAccessReviews, as for any route. Route reviews today run only for such callers (`api/external_authorization.go:364-366`), so for OIDC and context-token callers the route runs the same reviews through the delegate check instead, as user `<issuer>#<subject>` with no groups (2.3): the caller must be the owner, or a delegate principal that passes the admin's `get` grant (2.3) and, to post, `create` on `teammates/messages`, which is reviewed again before the queued turn starts (6.1). Either way the delegate check runs. Beside it are `GET /api/v1/teammates/:name` (status and pending decisions), `GET .../digest` (10.1), `POST .../suspend` and `.../resume`, which the owner or a caller with `update` on the Teammate may use, and `POST .../autonomy/restore`, which only the owner may use (4.5). The `orka teammate` commands (`send`, `messages`, `status`, `digest`, `suspend`, `resume`, `restore`) are thin clients of these routes. So are three new MCP tools, each replaying its routes as ADR 0043 requires: `send_teammate_message`, `list_teammate_messages` and `get_teammate`.
 
 #### 6.4 Replies and the home channel
 
@@ -551,7 +553,7 @@ Secrets and raw tokens never enter a message the Teammate writes, the journal, a
   - a decision on one of its held actions;
   - a Task it started reaching a terminal phase;
   - a monitor command it queued finishing or being blocked;
-  - an acknowledged concern.
+  - an acknowledged concern, queued once the suspension it caused lifts.
 
 At most one wake waits at a time. An event wake carries a controller-written list of the events since the last turn: kinds and IDs only.
 
@@ -617,7 +619,7 @@ All stops compose deny-wins. None can be lifted by the Teammate, by its ServiceA
   - It starts no new turns, and the gate refuses every action.
   - Undecided held actions expire, and approved ones that haven't run don't run.
   - It cancels non-terminal Tasks the Teammate started.
-  - Messages that arrive while it is suspended get a controller-written reply saying so, and are not run on resume.
+  - Messages queued when it is suspended, or arriving while it is, get a controller-written reply saying so, and are not run on resume. A wake queued when it is suspended is dropped, and none is queued while it is suspended.
   - Monitor work it queued stays under the monitor's own controls (`stop`, `orka:pause`, `suspend`) and is listed in the digest. Stopping it is a separate act by a person.
   - Resume starts nothing that was cancelled.
 - **Stop the line (#1749), once it lands.** `stop_the_line` is always offered to a Teammate's turns and to the Tasks it starts. The owner and delegates can also raise a concern through the API and CLI. A concern against a Teammate:
@@ -653,7 +655,8 @@ In this record, Teammates don't instruct each other. A Teammate's ServiceAccount
   - every purview reference resolves, and every template Agent allows only the tools 3.2 permits;
   - every purview monitor's forge and publication credential passes 3.2's check;
   - it keeps every monitor in `accountableFor` (2.4);
-  - the runtime advertises what its turns need (section 14).
+  - the runtime advertises what its turns need (section 14);
+  - the gateway service runs (`--gateway-enabled`, `cmd/main.go:1985-1990`), because its dispatcher claims every inbox entry (6.2).
 
   `ChannelsReady` reports each binding separately.
 - **Create.** The controller creates the first Session lazily, at the first turn.
@@ -711,6 +714,7 @@ spec:
         repository: {monitor: project}
         workspace: {intent: write}      # teammate/installation/* branches and their pull requests
     maxActiveTasks: 3
+    commitAuthor: {name: <bot name>, email: <bot email>}  # required by the write template (13)
   autonomy:
     default: Propose
     classes:
@@ -785,18 +789,18 @@ What it does:
   - `teammate_read`, `teammate_act`, and the class schemas and executors;
   - approvals of kind `action`, decidable after their Task;
   - the Teammate routes, their CLI commands and three MCP tools;
-  - `GatewayBinding.teammateRef`, delegate entries with `audience`, gateway Sessions under the Teammate's identity, and routing by protocol in the gateway dispatcher;
+  - `GatewayBinding.teammateRef`, delegate entries with `audience`, gateway Sessions under the Teammate's identity, and routing by protocol in the gateway dispatcher and in the API's resolution of a Task's owner;
   - channel and sender headers in the replayed transcript;
   - Task admission for Teammate Sessions and Agents, and AHP-style privacy for turn Tasks;
   - `purview.commitAuthor` for write templates;
   - the API's refusal of writes by a Teammate's ServiceAccount;
   - the credential check for App installation tokens;
-  - the runtime capability `providerHostedTools`;
+  - the runtime capability `providerHostedTools`, behind an opt-in request header;
   - monitor command records with source `teammate`, a third source that carries no person's override (5.4).
 
 ## Impact on existing installations
 
-- **Nothing else changes without a Teammate.** The kind is new and `--teammates-enabled` is off by default. Every rule below applies only to objects that name a Teammate, to a Teammate's Sessions and Tasks, or to its ServiceAccount, except the first, which fixes a retry loop on every installation.
+- **Nothing else changes without a Teammate.** The kind is new and `--teammates-enabled` is off by default. Every rule below applies only to objects that name a Teammate, to a Teammate's Sessions and Tasks, or to its ServiceAccount, except two that apply on every installation: the end of a retry loop (Tasks on another source's Session) and the command-source rule (Monitors).
 - **Task provenance admission** must be installed before `--teammates-enabled` can be turned on (14).
 - **Task admission** refuses a Task naming a Teammate's Agent or Session unless the Teammate controller created it. An Agent becomes a Teammate's only when a Teammate names it, so existing Tasks on that Agent stop being admitted. The Teammate isn't Ready while non-terminal Tasks of other creators still use its Agent, and says so.
 - **Tasks on another source's Session, on every installation.** A Task whose `sessionRef` reaches a Session a gateway binding owns now fails with a reason that names the owner, instead of requeueing until its deadline (7.1). Such a Task could never run, so only how it ends changes.
@@ -804,10 +808,10 @@ What it does:
 - **The API** refuses every route except `GET` to a Teammate's ServiceAccount. No ServiceAccount is a Teammate's until a Teammate names it.
 - **Approvals.** Kind `action` is new. Approvals of every existing kind keep today's rules, including the refusal of decisions on finished Tasks.
 - **Gateways.** `teammateRef` is an optional field, behind `--teammate-chat-enabled`, and setting it needs `use` on the Teammate. Events through such a binding are admitted under the Teammate's identity (6.2). A binding without it behaves as today. An older controller reads a binding with `teammateRef` and no `agentRef` as invalid and creates no Task, which fails closed. The adapter protocol doesn't change.
-- **Runtimes.** `providerHostedTools` is a new optional field in the capability response, shipped controller first because responses decode strictly. A runtime that doesn't send it keeps serving every other Task as today; it just isn't admitted for Teammate turns or template Tasks.
-- **Gateways' dispatcher** routes by `protocolVersion` before resolving a Gateway. Gateway events keep `orka.gateway.v1` and behave as today.
+- **Runtimes.** `providerHostedTools` is a new optional field in the capability response. Responses decode strictly, so a runtime sends it only to a controller that asks with the opt-in header (3.3), and controller and runtime images can upgrade or roll back in either order. A runtime that doesn't send it keeps serving every other Task as today; it just isn't admitted for Teammate turns or template Tasks.
+- **Gateways' dispatcher** routes by `protocolVersion` before resolving a Gateway, and the API resolves a Task's owner by the same field (6.2). Gateway events keep `orka.gateway.v1` and behave as today.
 - **MCP.** Three new tools replay new routes. No existing tool or permission changes (ADR 0043).
-- **Monitors.** A command the gate submits is recorded with source `teammate`, a third source that counts as a person's for no override and as the monitor's own policy for no policy-only path (5.4). API and comment commands keep their source, author and overrides.
+- **Monitors.** A command the gate submits is recorded with source `teammate`, a third source that counts as a person's for no override and as the monitor's own policy for no policy-only path (5.4). API, comment and label commands keep their source, author and overrides. On every installation, slice 2 makes the override predicates grant a person's override only to those three sources, so a source a release doesn't know counts as a person's for nothing; no command today carries another source.
 - **Memory consolidation** is unchanged. It already skips gateway-type Sessions (7.5).
 - **Storage.** No `ContractRevision` change.
   - Conversation and digest narratives are messages in gateway-type Sessions.
@@ -816,7 +820,13 @@ What it does:
   - Effects are `ExternalEffect` objects in Kubernetes.
   - Monitor commands carry new source and author values.
 - **Upgrade order.** Apply the CRDs before the controller.
-- **Rollback.** An older controller ignores the `Teammate` kind, but its gateway dispatcher claims queued Teammate entries and expires them as events for a missing Gateway. Nothing runs from them; queued messages and wakes are lost, and their senders see them expired. Turn Tasks already running are ordinary Tasks, and their gate calls fail because the older broker doesn't offer the tools. Held actions can't be decided once their Task has finished, so they never run. An older monitor treats a queued command with source `teammate` as a person's, so such a command may reset backoff or clear a park once. No step is required; suspending every Teammate before rolling back avoids both costs.
+- **Rollback.** First suspend every Teammate (11), wait until no non-terminal Task carries `orka.ai/teammate=<name>` and none of its inbox entries is queued, and remove `--teammates-enabled` and `--teammate-chat-enabled` from the controller's arguments, which an older controller rejects at start-up. Suspension cancels each Teammate's running turn and the Tasks it started, answers its queued messages, expires its undecided held actions and starts no new turn, so none of its turns or Tasks is left running under a controller that doesn't know it. What an older controller still does:
+  - It ignores the `Teammate` kind and has no messages route. Its gateway dispatcher would expire a Teammate entry still queued as an event for a missing Gateway, so nothing runs from one.
+  - Its API sees turn Tasks as gateway Tasks whose Gateway doesn't exist and refuses to read or decide them (`api/task_access.go:190-282`), so retained turns are hidden from everyone, the owner included, until a roll-forward. It doesn't refuse writes by a Teammate's ServiceAccount (3.1), for which nothing holds a token.
+  - Rolled back to a release with slice 2, its monitor controller grants source `teammate` no person's override. Rolled back further, it treats every command with source `teammate`, queued or already recorded, as a person's, so each may reset review-failure backoff or clear a repair park on its head once. Suspension doesn't prevent this, because monitor work a Teammate queued stays under the monitor's own controls (11).
+  - It keeps using runtimes of this release, because it never sends the `providerHostedTools` opt-in header (3.3).
+
+  Rolling back without the suspension is unsupported: running turns and template Tasks continue as ordinary Tasks.
 - **Breaking changes:** none.
 
 ## Known limitations and open questions
@@ -848,28 +858,30 @@ Open questions for the owner of this record:
 
 ## Slices
 
-Each slice maps to one issue. Slice 1 runs on a kind cluster with today's primitives, and slice 2 is a bug fix for every installation; the rest ship behind `--teammates-enabled`. The three primitives a prototype found most missing come as early as safety allows: a Session every channel shares (slice 5), monitor commands from a turn (slices 7 and 8), and a delegation check on chat senders (slice 10). Asking comes before acting, so `Propose` (slice 7) ships before `ActAndReport` (slice 8).
+Each slice maps to one issue. Slice 1 runs on a kind cluster with today's primitives, and slice 2 is a fix for every installation; the rest ship behind `--teammates-enabled`. The three primitives a prototype found most missing come as early as safety allows: a Session every channel shares (slice 5), monitor commands from a turn (slices 7 and 8), and a delegation check on chat senders (slice 10). Asking comes before acting, so `Propose` (slice 7) ships before `ActAndReport` (slice 8).
 
 1. **The recipe, on kind, with no new code.** Add an example and a guide: an Agent with a read-only ceiling; an hourly scheduled Task whose spec continues one Session (`sessionRef` with `append: true`, `concurrencyPolicy: Forbid`); read-only Tools; the owner adding Tasks to that Session; and a written report as each run's result.
    - On a kind cluster, two consecutive scheduled runs append turns to the same Session, and the second run's prompt replays the first run's result from the Session transcript (checked in the Session's messages, not in model output).
    - A message Task the owner adds to the Session appends a third turn to the same Session.
    - The guide lists what the recipe can't do (Context) and links this record.
-2. **Fail a Task that reaches another source's Session**, on every installation, with no flag (7.1).
+2. **Fail a Task that reaches another source's Session, and give an unknown command source no override**, on every installation, with no flag (7.1, 5.4). It ships before any release that writes source `teammate`, so a controller rolled back by one release never reads a Teammate's command as a person's.
    - A Task whose `sessionRef` names a gateway binding's Session fails with a reason that names the owner, instead of requeueing at session preparation until its deadline.
+   - A monitor command whose source is none of the API, comment, label or policy sources resets no review-failure backoff, clears no repair park and lifts no stop.
 3. **The `Teammate` kind and its admission.** The CRD; admin and viewer roles and the `use` verb; both admission policies of 2.2; Ready conditions for the Agent, the ServiceAccount, purview references, the credential check of 3.2 and the `accountableFor` tie-break; the API's refusal of writes by a Teammate's ServiceAccount; the start-up check for Task provenance admission. No turns yet.
    - Creating a Teammate without `impersonate` on its ServiceAccount, or without `use` on its Agent, is refused.
    - A Teammate whose monitor's forge credential is a personal token is not Ready, with a condition that says so.
    - A request authenticated as a Teammate's ServiceAccount to any non-`GET` Orka route gets 403, and its `create` of a Task through the Kubernetes API is denied. With no Teammate in the namespace, writes by every other caller are unaffected.
    - The controller refuses to start with `--teammates-enabled` and no Task provenance admission.
-4. **`providerHostedTools` in the runtime capability response** (3.3), in the built-in runtime images and the controller, controller first.
-   - Each built-in runtime reports its provider-hosted tools, and a runtime that sends a hosted web search lists it.
-   - A controller that receives no field treats it as unknown, and an older controller still decodes responses from a runtime of the same release.
+4. **`providerHostedTools` in the runtime capability response** (3.3), sent only on the opt-in request header, in the built-in runtime images and the controller.
+   - Each built-in runtime reports its provider-hosted tools when asked, and a runtime that sends a hosted web search lists it.
+   - A controller that receives no field treats it as unknown, and a request without the header gets a response without the field, so an older controller still decodes responses from a runtime of this release.
 5. **The Teammate's Session and inbox, for its owner.** Inbox entries under the Teammate's identity for the owner's API messages and for schedule wakes, routed by protocol in the gateway dispatcher, with terminal deliveries (6.2); the messages routes for the owner only; one turn per entry; replay headers (7.1); Task admission and lock checks for Teammate Sessions and Agents; turn privacy on every Task route (6.5); `teammate_read` for the journal and the conversation; the status, suspend and resume routes.
    - The owner posts a message, a turn answers it, and `GET .../messages` shows the reply. A scheduled wake then appends its turn to the same Session.
    - The replayed transcript of the third turn shows each earlier message's channel and standing.
    - A Task the Teammate controller didn't create, naming the Teammate's Session, is refused at admission.
    - With a Gateway in the namespace, the gateway dispatcher neither expires a Teammate entry nor delivers its reply to an adapter.
    - A namespace reader who isn't the owner gets 404 for a turn's result, and a caller who isn't the owner gets 403 from the messages route.
+   - With no Gateway in the namespace, the owner reads a turn's result through REST and MCP, and a Task recorded on an entry with an unknown protocol gets 404.
    - `suspend: true` cancels the running turn and stops further wakes.
 6. **The `orka teammate` commands and the three MCP tools** over slice 5's routes.
    - `orka teammate send` and `orka teammate messages` round-trip a message for the owner.
@@ -878,16 +890,17 @@ Each slice maps to one issue. Slice 1 runs on a kind cluster with today's primit
    - With the default `Propose` and a Role holding only `create` on `repositorymonitors/commands` for that monitor, a turn's `fixCI` request creates a held action that only the owner can approve.
    - Approval queues exactly one `fix_ci` command, recorded with the Teammate as its author, even across a controller restart, and the command doesn't reset the head's review-failure backoff.
    - After a decline, the same class and target in the next turn is held again, and changing the Agent's model demotes every class until the owner restores.
+   - The owner decides a held action through `decide_approval` with no Gateway in the namespace, and a held action approved after its monitor came to name another repository expires instead of running.
 8. **Acting and reporting on monitors.** The `ActAndReport` level for monitor classes; 4.2's item rule with the gate's own checks; 5.2's checks of monitor and item state; wakes on monitor command outcomes.
    - With `monitor.fixCI: ActAndReport`, a turn's request on a pull request in the repair scope queues the command at once, a controller-written notice of it reaches the home channel, and its outcome wakes the Teammate.
    - The same request is held instead on a pull request outside the repair scope, on a fork the monitor doesn't repair, on a monitor without `repair.enabled`, and on an issue whose implement label an actor without the required permission applied. On a stopped item or a suspended monitor it is refused.
 9. **API delegates.** Delegate entries with API principals and `PUT .../delegates`, with the admin-granted `get` and `status.delegatesChangedBy`; the changed-references rule of 2.2's policy; `status.cappedSenders`, sender sets and requesters (4.3, 5.3); delegate reviews and `Decide`; delegate-filtered message reads; re-checks before a queued turn.
    - The owner adds a delegate with `PUT .../delegates` without holding `impersonate` on the ServiceAccount, and the change is recorded with the owner as its editor.
-   - After a message from a delegate with ceiling `Propose`, a request in every later turn, including scheduled turns after the window has slid past that message, is held rather than acted on, until the owner restores.
-   - A delegate with `Decide` who has never instructed the Teammate approves an action the Teammate raised. A delegate with `Decide` who has instructed it can't approve any action until the owner restores, even after the window has slid past their message.
+   - After a message from a delegate with ceiling `Propose`, a request in every later turn, including scheduled turns after the window has slid past that message and turns after an admin raises the class to `ActAndReport`, is held rather than acted on, until the owner restores.
+   - A delegate with `Decide` who has never instructed the Teammate approves an action the Teammate raised. A delegate with `Decide` who has instructed it can't approve any action until the owner restores, even after the window has slid past their message, and even one held before they instructed and decided after a rotation.
    - A delegate's `GET .../messages` returns only their own messages and the replies to them.
    - A delegate holding `update` on the Teammate gets 403 from `autonomy/restore`, its edit renaming its own entry or raising its own ceiling is denied at admission, and the owner's restore is recorded in `status.lastRestore` and the Session.
-   - After an admin renames an instructing delegate's entry, that delegate still can't approve until the owner restores.
+   - After an admin renames an instructing delegate's entry, that delegate still can't approve until the owner restores. After an admin removes an instructing delegate whose ceiling is `ActAndReport`, an `ActAndReport` action still needs that delegate's API principals' SubjectAccessReviews until the owner restores.
 10. **Chat, and the owner's delegation at gateway admission.** `GatewayBinding.teammateRef` behind `--teammate-chat-enabled`, with 6.3's rules; gateway delegate entries with their conversation and `audience`; events admitted under the Teammate's identity with the adapter's details in metadata; final and interim replies delivered to the originating conversation; the delegation check on every event.
     - A message from a listed chat delegate in their listed conversation lands in the same Session as the owner's API messages, and its reply returns to that conversation.
     - An event from a sender, account or conversation no delegate entry lists creates no entry and no turn, and a binding with `senderPolicy: all` or without a pinned sender and context is refused.
@@ -899,6 +912,7 @@ Each slice maps to one issue. Slice 1 runs on a kind cluster with today's primit
     - A `task.change` Task commits as `purview.commitAuthor` with no sign-off and no signing key, and can't publish outside `teammate/<name>/`.
     - Adding a Tool to a template's Agent demotes that template's class.
     - A fourth template Task while three are active is refused.
+    - A held `task.<template>` action approved after its template's Agent changed expires instead of running.
 13. **Digest and attention.** The digest turn; the fixed part computed from records with #1750's sections; the narrative; `GET .../digest`; `notify.webhookURL` on turns; Teammate items in the attention view.
     - At the digest tick, the home channel receives one digest whose counts match the records.
     - An empty period produces an explicit "nothing to report".
