@@ -52,6 +52,7 @@ type carryTestGitHub struct {
 	compareStatus string
 	prOnly        bool
 	compareFiles  []repositoryMonitorPullRequestFileResponse
+	baseFiles     []repositoryMonitorPullRequestFileResponse
 	requesters    *repositoryMonitorRequestersGitHub
 }
 
@@ -88,6 +89,8 @@ func (g *carryTestGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(g.pullRequestJSON()))
 	case r.URL.Path == "/repos/orka-agents/orka/compare/"+carryTestNewBase+"..."+g.head:
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead", "files": g.files})
+	case g.baseFiles != nil && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/") && strings.HasSuffix(r.URL.Path, "..."+carryTestNewBase):
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "diverged", "files": g.baseFiles})
 	case strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/"):
 		parents := []map[string]string{{"sha": carryTestReviewedHead}}
 		if !g.prOnly {
@@ -268,6 +271,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		compareStatus string
 		prOnly        bool
 		compareFiles  []repositoryMonitorPullRequestFileResponse
+		baseFiles     []repositoryMonitorPullRequestFileResponse
 		run           *store.MonitorRun
 		monitor       func(*corev1alpha1.RepositoryMonitor)
 		source        func(*repositoryMonitorReviewContext, *store.ReviewRecord)
@@ -281,6 +285,9 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 		{name: "a hunk moved to another function", files: moved},
 		{name: "a PR-only descendant relocates an otherwise identical hunk", files: shiftedReviewedFiles(), prOnly: true},
 		{name: "the head does not merge the base", prOnly: true},
+		{name: "the base changed a pull request file the merge kept unchanged", baseFiles: []repositoryMonitorPullRequestFileResponse{
+			carryTestFile("from-main.go", "modified", 1, 1, "@@ -1 +1 @@\n-a\n+b"), carryTestFile("pkg/a.go", "changed", 0, 0, ""),
+		}},
 		{name: "a merge relocates an identical hunk inside a pull request file", compareFiles: []repositoryMonitorPullRequestFileResponse{
 			carryTestFile("pkg/a.go", "modified", 2, 2, "@@ -10,3 +10,3 @@ func A() {\n \tx := 1\n-\ty := 3\n+\ty := 2\n \treturn\n@@ -20,3 +20,3 @@ func A() {\n \tx := 1\n-\ty := 2\n+\ty := 3\n \treturn"),
 		}},
@@ -347,6 +354,7 @@ func TestRepositoryMonitorCarryForwardFailsClosed(t *testing.T) {
 			f.github.mu.Lock()
 			f.github.prOnly = tc.prOnly
 			f.github.compareFiles = tc.compareFiles
+			f.github.baseFiles = tc.baseFiles
 			f.github.mu.Unlock()
 			run := tc.run
 			if run == nil {

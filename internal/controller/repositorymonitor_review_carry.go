@@ -107,6 +107,10 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 	if err != nil || !repositoryMonitorReviewBaseMerge(compare, base.HeadSHA, pr, current, ledger) {
 		return repositoryMonitorReviewPlan{}, false, nil //nolint:nilerr // A head that cannot be shown to build on the reviewed head gets a review.
 	}
+	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.BaseSHA, 1)
+	if err != nil || !repositoryMonitorReviewFilesDisjoint(baseChanges.Files, repositoryMonitorReviewCarryPaths(current, ledger)) {
+		return repositoryMonitorReviewPlan{}, false, nil //nolint:nilerr // Base changes that may overlap the pull request get a review.
+	}
 	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeCarriedForward, Base: base, Source: source, Ledger: ledger}, true, nil
 }
 
@@ -119,6 +123,10 @@ func repositoryMonitorReviewBaseMerge(compare repositoryMonitorCompareResponse, 
 	}) {
 		return false
 	}
+	return repositoryMonitorReviewFilesDisjoint(compare.Files, repositoryMonitorReviewCarryPaths(current, ledger))
+}
+
+func repositoryMonitorReviewCarryPaths(current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) map[string]struct{} {
 	paths := repositoryMonitorReviewContextPaths(current)
 	for _, file := range current.Files {
 		if file.PreviousPath != "" {
@@ -130,7 +138,14 @@ func repositoryMonitorReviewBaseMerge(compare repositoryMonitorCompareResponse, 
 			paths[finding.File] = struct{}{}
 		}
 	}
-	for _, file := range compare.Files {
+	return paths
+}
+
+func repositoryMonitorReviewFilesDisjoint(files []repositoryMonitorPullRequestFileResponse, paths map[string]struct{}) bool {
+	if files == nil || len(files) >= repositoryMonitorGitHubCompareMaxFiles {
+		return false
+	}
+	for _, file := range files {
 		_, changed := paths[file.Filename]
 		_, renamed := paths[file.PreviousFilename]
 		if file.Filename == "" || changed || renamed {
