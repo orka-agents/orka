@@ -6,21 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 )
 
 func TestRepositoryMonitorEventDecisionCoversDecisionTypesOnly(t *testing.T) {
 	tests := map[string]string{
-		"repair_task_created":      RepositoryMonitorDecisionAccepted,
-		"command_rejected":         RepositoryMonitorDecisionRefused,
-		"item_skipped":             RepositoryMonitorDecisionHeld,
-		"review_failed_repeatedly": RepositoryMonitorDecisionHeld,
-		"issue_action_blocked":     RepositoryMonitorDecisionBlocked,
-		"repair_succeeded":         RepositoryMonitorDecisionActed,
-		" run_failed ":             RepositoryMonitorDecisionFailed,
-		"run_started":              "",
-		"item_selected":            "",
-		"review_result_ingested":   "",
+		"repair_task_created":                   RepositoryMonitorDecisionAccepted,
+		"command_rejected":                      RepositoryMonitorDecisionRefused,
+		"item_skipped":                          RepositoryMonitorDecisionHeld,
+		"review_failed_repeatedly":              RepositoryMonitorDecisionHeld,
+		"implementation_queued_for_active_slot": RepositoryMonitorDecisionHeld,
+		"issue_action_blocked":                  RepositoryMonitorDecisionBlocked,
+		"repair_succeeded":                      RepositoryMonitorDecisionActed,
+		" run_failed ":                          RepositoryMonitorDecisionFailed,
+		"run_started":                           "",
+		"item_selected":                         "",
+		"review_result_ingested":                "",
 	}
 	for eventType, want := range tests {
 		if got := RepositoryMonitorEventDecision(eventType); got != want {
@@ -153,5 +155,28 @@ func TestRecordRepositoryMonitorEventSurfacesFencedAndPreconditionConflicts(t *t
 				t.Fatalf("write error = %v, want %v", err, sentinel)
 			}
 		})
+	}
+}
+
+func TestNewRepositoryMonitorEventKeepsOneQueuedForActiveSlotHoldPerCommand(t *testing.T) {
+	event := func(position int) *MonitorEvent {
+		t.Helper()
+		created, err := NewRepositoryMonitorEvent(RepositoryMonitorEventInput{
+			MonitorNamespace: "demo", MonitorName: "repo", RunID: "run", ItemKind: "issue", ItemNumber: 9, ItemSHA: "sha256:issue",
+			EventType: "implementation_queued_for_active_slot", Summary: fmt.Sprintf("queued at position %d", position),
+			Metadata: map[string]any{"commandEventID": "cmd-1", RepositoryMonitorEventReasonField: "implementation_active_budget", "queuePosition": position},
+			Policy:   "spec.issueWorkflow.implementation.maxActive=1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+	first, second := event(2), event(1)
+	if first.ID != second.ID {
+		t.Fatalf("queue position changes created distinct holds %q and %q", first.ID, second.ID)
+	}
+	if !strings.Contains(first.MetadataJSON, `"decision":"held"`) {
+		t.Fatalf("metadata = %s, want a held decision", first.MetadataJSON)
 	}
 }
