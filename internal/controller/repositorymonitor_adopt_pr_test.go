@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -24,35 +27,51 @@ type adoptPullRequestFixture struct {
 }
 
 type adoptGitHubServer struct {
-	mu          sync.Mutex
-	userStatus  int
-	viewerLogin string
-	pulls       []adoptPullRequestFixture
-	comments    []string
-	posted      int
-	pullsStatus int
-	pageSize    int
+	mu              sync.Mutex
+	userStatus      int
+	viewerLogin     string
+	pulls           []adoptPullRequestFixture
+	comments        []string
+	posted          int
+	pullsStatus     int
+	pageSize        int
+	commentPageSize int
+	commentLogins   []string
+	beforePost      func()
 
-	userRateLimited bool
-	commentStatus   int
-	graphqlBody     string
-	pullsBody       string
+	userRateLimited   bool
+	userBody          string
+	commentStatus     int
+	commentRetryAfter string
+	graphqlBody       string
+	pullsBody         string
+	interruptPulls    bool
 }
 
 func (s *adoptGitHubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/issues/42/comments" && s.beforePost != nil {
+		s.beforePost()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case req.Method == http.MethodGet && req.URL.Path == "/user":
 		if s.userRateLimited {
-			http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
 			return
 		}
 		if s.userStatus != 0 && s.userStatus != http.StatusOK {
 			http.Error(w, `{"message":"denied"}`, s.userStatus)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"login":"orka-bot"}`)
+		body := s.userBody
+		if body == "" {
+			body = `{"login":"orka-bot"}`
+		}
+		_, _ = fmt.Fprint(w, body)
+	case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
+		_, _ = fmt.Fprint(w, `{"number":42,"state":"open","title":"Issue to implement","user":{"login":"author"}}`)
 	case req.Method == http.MethodPost && req.URL.Path == "/graphql":
 		if s.graphqlBody != "" {
 			_, _ = fmt.Fprint(w, s.graphqlBody)
@@ -64,6 +83,11 @@ func (s *adoptGitHubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 		}
 		_, _ = fmt.Fprintf(w, `{"data":{"viewer":{"login":%q}}}`, s.viewerLogin)
 	case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
+		if s.interruptPulls {
+			w.Header().Set("Content-Length", "100")
+			_, _ = fmt.Fprint(w, `[{"number":`)
+			return
+		}
 		if s.pullsStatus != 0 {
 			http.Error(w, `{"message":"unavailable"}`, s.pullsStatus)
 			return
@@ -97,13 +121,12 @@ func (s *adoptGitHubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	case req.URL.Path == "/repos/orka-agents/orka/issues/42/comments" && req.Method == http.MethodGet:
-		out := make([]map[string]string, 0, len(s.comments))
-		for _, body := range s.comments {
-			out = append(out, map[string]string{"body": body})
-		}
-		_ = json.NewEncoder(w).Encode(out)
+		s.writeCommentsPage(w, req)
 	case req.URL.Path == "/repos/orka-agents/orka/issues/42/comments" && req.Method == http.MethodPost:
 		if s.commentStatus != 0 {
+			if s.commentRetryAfter != "" {
+				w.Header().Set("Retry-After", s.commentRetryAfter)
+			}
 			http.Error(w, `{"message":"forbidden"}`, s.commentStatus)
 			return
 		}
@@ -118,6 +141,27 @@ func (s *adoptGitHubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 	default:
 		http.NotFound(w, req)
 	}
+}
+
+func (s *adoptGitHubServer) writeCommentsPage(w http.ResponseWriter, req *http.Request) {
+	start, end := 0, len(s.comments)
+	if s.commentPageSize > 0 {
+		page, _ := strconv.Atoi(req.URL.Query().Get("page"))
+		start = min((page-1)*s.commentPageSize, end)
+		end = min(start+s.commentPageSize, end)
+		if end < len(s.comments) {
+			w.Header().Set("Link", `<next>; rel="next"`)
+		}
+	}
+	out := make([]map[string]any, 0, end-start)
+	for index := start; index < end; index++ {
+		login := "orka-bot"
+		if index < len(s.commentLogins) {
+			login = s.commentLogins[index]
+		}
+		out = append(out, map[string]any{"body": s.comments[index], "user": map[string]string{"login": login}})
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *adoptGitHubServer) commentCount() int {
@@ -147,13 +191,27 @@ func newAdoptHarness(t *testing.T, name string) *adoptHarness {
 
 func (h *adoptHarness) run(t *testing.T, item *store.MonitorItem, id, intent string) (int, error) {
 	t.Helper()
+	run := h.commandRun(t, item, id, intent)
+	return h.reconciler.processIssueCommandRun(context.Background(), h.monitor, run, item, "orka-agents", "orka")
+}
+
+func (h *adoptHarness) commandRun(t *testing.T, item *store.MonitorItem, id, intent string) *store.MonitorRun {
+	t.Helper()
 	ctx := context.Background()
 	command := &store.CommandEvent{ID: id, MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number, Source: "label", CommentID: id, Intent: intent, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
 	if err := h.store.CreateCommandEvent(ctx, command); err != nil {
 		t.Fatal(err)
 	}
-	run := &store.MonitorRun{ID: "run-" + id, MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, StartedAt: time.Now()}
-	return h.reconciler.processIssueCommandRun(ctx, h.monitor, run, item, "orka-agents", "orka")
+	return &store.MonitorRun{ID: "run-" + id, MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Trigger: "command", CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number, StartedAt: time.Now()}
+}
+
+func (h *adoptHarness) useAppCredential(t *testing.T) {
+	t.Helper()
+	secret := repositoryMonitorControllerTestSecret("forge-app-fixture", map[string][]byte{repositoryMonitorTokenKey: []byte("ghs_test_fixture")})
+	if err := h.reconciler.Create(context.Background(), secret); err != nil {
+		t.Fatal(err)
+	}
+	h.monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: secret.Name}
 }
 
 func (h *adoptHarness) item(phase string) *store.MonitorItem {
@@ -302,6 +360,7 @@ func TestRepositoryMonitorNoOpenPullRequestRunsNormally(t *testing.T) {
 func TestRepositoryMonitorAdoptionMatchesAppInstallationLogin(t *testing.T) {
 	t.Parallel()
 	h := newAdoptHarness(t, "adopt-app")
+	h.useAppCredential(t)
 	h.server.userStatus = http.StatusForbidden
 	h.server.viewerLogin = "orka-app"
 	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-app[bot]", Ref: "orka/issue-42-deadbeef00"}}
@@ -350,13 +409,13 @@ func TestRepositoryMonitorAdoptionRequiresExactForgeLogin(t *testing.T) {
 	h := newAdoptHarness(t, "adopt-exact-login")
 	h.server.userStatus = http.StatusForbidden
 	h.server.viewerLogin = "orka-app"
-	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-app", Ref: "orka/issue-42-deadbeef00"}}
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-app[bot]", Ref: "orka/issue-42-deadbeef00"}}
 	item := h.item(repositoryMonitorIssuePhaseDiscovered)
 	if _, err := h.run(t, item, "cmd-exact", repositoryMonitorCommandIntentImplement); err != nil {
 		t.Fatal(err)
 	}
 	if item.LinkedPRNumber != 0 || h.server.commentCount() != 0 {
-		t.Fatalf("adopted a human account's pull request as the App's: linked=%d comments=%d", item.LinkedPRNumber, h.server.commentCount())
+		t.Fatalf("treated a non-App credential as the App: linked=%d comments=%d", item.LinkedPRNumber, h.server.commentCount())
 	}
 }
 
@@ -387,8 +446,9 @@ func TestRepositoryMonitorAdoptionRateLimitDoesNotStartDuplicateWork(t *testing.
 func TestRepositoryMonitorAdoptionGraphQLRateLimitDoesNotStartDuplicateWork(t *testing.T) {
 	t.Parallel()
 	h := newAdoptHarness(t, "adopt-graphql-rate-limit")
+	h.useAppCredential(t)
 	h.server.userStatus = http.StatusForbidden
-	h.server.graphqlBody = `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`
+	h.server.graphqlBody = `{"data":{"viewer":{"login":"orka-app"}},"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`
 	item := h.item(repositoryMonitorIssuePhaseDiscovered)
 	created, err := h.run(t, item, "cmd-graphql-rate-limit", repositoryMonitorCommandIntentImplement)
 	if err == nil || created != 0 {
@@ -429,8 +489,8 @@ func TestRepositoryMonitorAdoptionSkippedWhenImplementationDisabled(t *testing.T
 	monitor, reconciler, monitorStore := newRepositoryMonitorPolicyReconciler(t, "adopt-disabled", server, func(m *corev1alpha1.RepositoryMonitor) {
 		m.Spec.Repair.Enabled = false
 		m.Spec.Agents.Repairer = nil
+		m.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
 		m.Spec.IssueWorkflow.Implementation.Enabled = new(false)
-		m.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
 	})
 	h := &adoptHarness{monitor: monitor, reconciler: reconciler, store: monitorStore, server: server}
 	item := h.item(repositoryMonitorIssuePhaseDiscovered)
@@ -446,11 +506,8 @@ func TestRepositoryMonitorAdoptionFollowsPullRequestPages(t *testing.T) {
 	t.Parallel()
 	h := newAdoptHarness(t, "adopt-pages")
 	h.server.pageSize = 1
-	h.server.pulls = []adoptPullRequestFixture{
-		{Number: 10, Login: "someone-else", Ref: "feature/a"},
-		{Number: 11, Login: "someone-else", Ref: "feature/b"},
-		{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"},
-	}
+	h.server.pulls = make([]adoptPullRequestFixture, 11)
+	h.server.pulls[10] = adoptPullRequestFixture{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}
 	item := h.item(repositoryMonitorIssuePhaseDiscovered)
 	if _, err := h.run(t, item, "cmd-pages", repositoryMonitorCommandIntentImplement); err != nil {
 		t.Fatal(err)
@@ -471,6 +528,207 @@ func TestRepositoryMonitorAdoptionCommentIsAudited(t *testing.T) {
 	record, err := h.store.GetGitHubMutationRecord(context.Background(), h.monitor.Namespace, "ghmut-"+repositoryMonitorShortHash(marker))
 	if err != nil || record.Status != repositoryMonitorRunPhaseSucceeded || record.Operation != "create_comment" {
 		t.Fatalf("mutation record = %+v err=%v, want a succeeded create_comment", record, err)
+	}
+}
+
+func TestRepositoryMonitorAdoptionIgnoresQuotedClosingPhrases(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{"<!-- Fixes #42 -->", "> Fixes #42", "```md\nFixes #42\n```", "Example: `Fixes #42`", "Example: <code>Fixes #42</code>"} {
+		if repositoryMonitorPullRequestBodyClosesIssue(body, 42) {
+			t.Errorf("matched a closing phrase in %q", body)
+		}
+	}
+}
+
+func TestRepositoryMonitorAdoptionCommentMarkersRequireForgeAuthor(t *testing.T) {
+	t.Parallel()
+	for _, ownMarker := range []bool{false, true} {
+		t.Run(strconv.FormatBool(ownMarker), func(t *testing.T) {
+			h := newAdoptHarness(t, "adopt-comment-pages")
+			h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+			h.server.commentPageSize = 1
+			h.server.comments = make([]string, 11)
+			marker := repositoryMonitorExistingPullRequestMarker(h.monitor, 42, 77)
+			h.server.comments[0] = marker
+			h.server.commentLogins = []string{"someone-else"}
+			if ownMarker {
+				h.server.comments[10] = marker
+			}
+			if _, err := h.run(t, h.item(repositoryMonitorIssuePhaseDiscovered), "cmd-comment-pages", repositoryMonitorCommandIntentImplement); err != nil {
+				t.Fatal(err)
+			}
+			if posted := h.server.commentCount(); (ownMarker && posted != 0) || (!ownMarker && posted != 1) {
+				t.Fatalf("posted %d comments with own marker present = %v", posted, ownMarker)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorAdoptionCommentHasOneClaimOwner(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-overlap")
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var postOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	h.server.beforePost = func() {
+		postOnce.Do(func() {
+			close(entered)
+			<-release
+		})
+	}
+	ctx := context.Background()
+	firstItem := h.item(repositoryMonitorIssuePhaseDiscovered)
+	firstRun := h.commandRun(t, firstItem, "cmd-overlap-first", repositoryMonitorCommandIntentImplement)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.reconciler.processIssueCommandRun(ctx, h.monitor, firstRun, firstItem, "orka-agents", "orka")
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("first command did not attempt to post: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first command did not reach the GitHub server")
+	}
+	_, err := h.run(t, h.item(repositoryMonitorIssuePhaseDiscovered), "cmd-overlap-second", repositoryMonitorCommandIntentImplement)
+	if !errors.Is(err, errRepositoryMonitorMutationInFlight) {
+		t.Fatalf("second command was not held by the active claim: %v", err)
+	}
+	unblock()
+	if err := <-done; err != nil || h.server.commentCount() != 1 {
+		t.Fatalf("first command err=%v comments=%d; want exactly one comment", err, h.server.commentCount())
+	}
+}
+
+func TestRepositoryMonitorAdoptionRecoversExpiredCommentClaim(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-expired-claim")
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+	marker := repositoryMonitorExistingPullRequestMarker(h.monitor, 42, 77)
+	h.server.comments = []string{marker}
+	record := &store.GitHubMutationRecord{
+		ID: "ghmut-" + repositoryMonitorShortHash(marker), MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name,
+		Operation: "create_comment", TargetKind: repositoryMonitorIssueKind, TargetNumber: 42,
+		Status: repositoryMonitorAutomergeStateStarted, CreatedAt: time.Now().Add(-2 * repositoryMonitorAdoptCommentLease),
+	}
+	if err := h.store.CreateGitHubMutationRecord(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	if _, err := h.run(t, item, "cmd-expired-claim", repositoryMonitorCommandIntentImplement); err != nil || item.LinkedPRNumber != 77 || h.server.commentCount() != 0 {
+		t.Fatalf("linked=%d err=%v; want to adopt without repeating the previous comment", item.LinkedPRNumber, err)
+	}
+}
+
+func TestRepositoryMonitorAdoptionInterruptedLookupSchedulesCommandRetry(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-interrupted")
+	h.monitor.Spec.Targets.Issues.Enabled = true
+	h.server.interruptPulls = true
+	ctx := context.Background()
+	run := h.commandRun(t, h.item(repositoryMonitorIssuePhaseDiscovered), "cmd-interrupted", repositoryMonitorCommandIntentImplement)
+	run.Phase = repositoryMonitorRunPhaseQueued
+	if err := h.store.CreateMonitorRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	processed, _, err := h.reconciler.executeClaimedMonitorRun(ctx, h.monitor, *run, "orka-agents", "orka")
+	if err != nil || processed == nil || !strings.HasPrefix(processed.Error, "[retry_scheduled]") || !strings.Contains(processed.Error, "unexpected EOF") {
+		t.Fatalf("processed = %+v, err = %v; want interrupted response classified for retry", processed, err)
+	}
+	h.requireNoTask(t)
+}
+
+func TestRepositoryMonitorAdoptionDoesNotUseGraphQLAfterMalformedUserResponse(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-malformed-user")
+	h.useAppCredential(t)
+	h.server.userBody = "<html>invalid identity</html>"
+	h.server.viewerLogin = "orka-app"
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-app[bot]", Ref: "orka/issue-42-deadbeef00"}}
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	if created, err := h.run(t, item, "cmd-malformed-user", repositoryMonitorCommandIntentImplement); err != nil || created != 1 || item.LinkedPRNumber != 0 {
+		t.Fatalf("created=%d err=%v linked=%d; want normal planning", created, err, item.LinkedPRNumber)
+	}
+}
+
+func TestRepositoryMonitorAdoptionRetriesThrottledComment(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-comment-throttled")
+	h.server.commentStatus = http.StatusForbidden
+	h.server.commentRetryAfter = "120"
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	_, err := h.run(t, item, "cmd-comment-throttled", repositoryMonitorCommandIntentImplement)
+	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); !ok || apiErr.RetryAfter != 120*time.Second || repositoryMonitorRunFailureState(err) != repositoryMonitorRunFailureGitHubRateLimited || item.LinkedPRNumber != 0 {
+		t.Fatalf("err=%v linked=%d; want rate-limited retry before adopting", err, item.LinkedPRNumber)
+	}
+	h.requireNoTask(t)
+}
+
+func TestRepositoryMonitorAdoptionRetriesRequestTimeout(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-http-timeout")
+	h.server.pullsStatus = http.StatusRequestTimeout
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	if _, err := h.run(t, item, "cmd-http-timeout", repositoryMonitorCommandIntentImplement); repositoryMonitorRunFailureState(err) != repositoryMonitorRunRetryScheduled {
+		t.Fatalf("err=%v; want HTTP 408 classified for retry", err)
+	}
+	h.requireNoTask(t)
+}
+
+type adoptionHandoffFailingStore struct {
+	store.RepositoryMonitorStore
+	failRun   bool
+	failEvent bool
+}
+
+func (s *adoptionHandoffFailingStore) CreateMonitorRun(ctx context.Context, run *store.MonitorRun) error {
+	if s.failRun {
+		s.failRun = false
+		return store.ErrUnavailable
+	}
+	return s.RepositoryMonitorStore.CreateMonitorRun(ctx, run)
+}
+
+func (s *adoptionHandoffFailingStore) CreateMonitorEvent(ctx context.Context, event *store.MonitorEvent) error {
+	if s.failEvent && event.EventType == repositoryMonitorExistingPullRequestEvent {
+		s.failEvent = false
+		return store.ErrUnavailable
+	}
+	return s.RepositoryMonitorStore.CreateMonitorEvent(ctx, event)
+}
+
+func TestRepositoryMonitorAdoptionHandoffCanRetryBeforeItemIsTerminal(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-handoff-retry")
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+	h.reconciler.Store = &adoptionHandoffFailingStore{RepositoryMonitorStore: h.store, failRun: true, failEvent: true}
+	ctx := context.Background()
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	if err := h.store.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	run := h.commandRun(t, item, "cmd-handoff-retry", repositoryMonitorCommandIntentImplement)
+	for range 2 {
+		_, err := h.reconciler.processIssueCommandRun(ctx, h.monitor, run, item, "orka-agents", "orka")
+		if !errors.Is(err, store.ErrUnavailable) || repositoryMonitorRunFailureState(err) != repositoryMonitorRunRetryScheduled || item.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered {
+			t.Fatalf("phase=%s err=%v; want retry before terminal update", item.WorkflowPhase, err)
+		}
+		stored, err := h.store.GetMonitorItem(ctx, h.monitor.Namespace, h.monitor.Name, item.Kind, item.ItemKey)
+		if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered {
+			t.Fatalf("stored=%+v err=%v; want item left retryable", stored, err)
+		}
+		item = stored
+	}
+	if _, err := h.reconciler.processIssueCommandRun(ctx, h.monitor, run, item, "orka-agents", "orka"); err != nil || item.LinkedPRNumber != 77 || h.server.commentCount() != 1 {
+		t.Fatalf("linked=%d comments=%d err=%v; want completed handoff and one comment", item.LinkedPRNumber, h.server.commentCount(), err)
+	}
+	runs, _, err := h.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Limit: 10})
+	if err != nil || len(runs) != 1 || runs[0].TargetNumber != 77 {
+		t.Fatalf("runs=%+v err=%v; want one linked review run", runs, err)
 	}
 }
 

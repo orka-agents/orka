@@ -6,15 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/metrics"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -22,14 +29,14 @@ const (
 	repositoryMonitorExistingPullRequestEvent  = "existing_pull_request"
 	repositoryMonitorExistingPullRequestReason = "existing_pull_request"
 	repositoryMonitorAdoptPullRequestPageSize  = 100
-	repositoryMonitorAdoptPullRequestMaxPages  = 10
-	repositoryMonitorAdoptCommentMaxPages      = 10
 	repositoryMonitorAdoptQueryField           = "query"
+	repositoryMonitorAdoptCommentLease         = repositoryMonitorGitHubRequestTimeout + repositoryMonitorMutationGraceMargin
 )
 
 type repositoryMonitorExistingPullRequest struct {
 	Number  int64
 	HTMLURL string
+	Login   string
 }
 
 type repositoryMonitorAdoptPullRequestResponse struct {
@@ -54,16 +61,17 @@ type repositoryMonitorAdoptPullRequestResponse struct {
 
 var errRepositoryMonitorForgeLoginUnresolved = errors.New("forge credential did not resolve to a GitHub login")
 
-var errRepositoryMonitorAdoptResponseUnusable = errors.New("GitHub response could not be read or decoded")
+var errRepositoryMonitorAdoptResponseUnusable = errors.New("GitHub response could not be decoded")
 
-var errRepositoryMonitorAdoptRetryable = errors.New("GitHub lookup is temporarily unavailable")
+var errRepositoryMonitorAdoptRetryable = errors.New("pull request adoption must retry")
 
 func repositoryMonitorGitHubLookupTransient(err error) bool {
-	if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); ok {
-		return apiErr.StatusCode >= http.StatusInternalServerError || apiErr.StatusCode == http.StatusTooManyRequests ||
-			(apiErr.StatusCode == http.StatusForbidden && repositoryMonitorGitHubErrorLooksRateLimited(apiErr.Body))
+	switch repositoryMonitorRunFailureState(err) {
+	case repositoryMonitorRunRetryScheduled, repositoryMonitorRunFailureGitHubRateLimited:
+		return true
+	default:
+		return false
 	}
-	return !errors.Is(err, errRepositoryMonitorForgeLoginUnresolved) && !errors.Is(err, errRepositoryMonitorAdoptResponseUnusable)
 }
 
 func repositoryMonitorBotLogin(login string) string {
@@ -84,33 +92,88 @@ func repositoryMonitorIssueBranchPrefix(monitor *corev1alpha1.RepositoryMonitor,
 
 func repositoryMonitorPullRequestBodyClosesIssue(body string, issueNumber int64) bool {
 	pattern := regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#` + strconv.FormatInt(issueNumber, 10) + `\b`)
-	return pattern.MatchString(body)
+	source := []byte(body)
+	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+	matched := false
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch node.Kind() {
+		case ast.KindBlockquote, ast.KindCodeBlock, ast.KindFencedCodeBlock, ast.KindHTMLBlock:
+			return ast.WalkSkipChildren, nil
+		case ast.KindParagraph, ast.KindTextBlock, ast.KindHeading:
+			matched = repositoryMonitorClosingTextMatches(node, source, pattern)
+			if matched {
+				return ast.WalkStop, nil
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return matched
+}
+
+func repositoryMonitorClosingTextMatches(block ast.Node, source []byte, pattern *regexp.Regexp) bool {
+	var prose bytes.Buffer
+	for child := block.FirstChild(); child != nil; child = child.NextSibling() {
+		switch inline := child.(type) {
+		case *ast.RawHTML:
+			return false
+		case *ast.Text:
+			prose.Write(inline.Segment.Value(source))
+			if inline.SoftLineBreak() || inline.HardLineBreak() {
+				prose.WriteByte('\n')
+			}
+		default:
+			prose.WriteByte(0)
+		}
+	}
+	return pattern.Match(prose.Bytes())
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorAdoptRequest(req *http.Request, token, operation string) ([]byte, http.Header, error) {
+	repositoryMonitorSetGitHubHeaders(req, token)
+	if req.Method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := repositoryMonitorHTTPClient(r).Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %s: %w", errRepositoryMonitorAdoptRetryable, operation, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	body, err := io.ReadAll(io.LimitReader(resp.Body, repositoryMonitorGitHubResponseLimit+1))
+	if err != nil {
+		return nil, resp.Header, fmt.Errorf("%w: read %s: %w", errRepositoryMonitorAdoptRetryable, operation, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.Header, &repositoryMonitorGitHubAPIError{
+			Operation: operation, StatusCode: resp.StatusCode, Body: string(body),
+			RateLimited: repositoryMonitorGitHubHeadersRateLimited(resp.Header),
+			RetryAfter:  repositoryMonitorRateLimitBackoff(resp.Header, resp.StatusCode, time.Now()),
+		}
+	}
+	if int64(len(body)) > repositoryMonitorGitHubResponseLimit {
+		return nil, resp.Header, fmt.Errorf("%w: %s exceeded %d bytes", errRepositoryMonitorAdoptResponseUnusable, operation, repositoryMonitorGitHubResponseLimit)
+	}
+	return body, resp.Header, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorGitHubGet(ctx context.Context, token, endpoint string, into any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errRepositoryMonitorAdoptResponseUnusable, err)
 	}
-	repositoryMonitorSetGitHubHeaders(req, token)
-	resp, err := repositoryMonitorHTTPClient(r).Do(req)
+	body, header, err := r.repositoryMonitorAdoptRequest(req, token, "adopt existing pull request lookup")
 	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errRepositoryMonitorAdoptResponseUnusable, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.Header, &repositoryMonitorGitHubAPIError{Operation: "adopt existing pull request lookup", StatusCode: resp.StatusCode, Body: string(body)}
+		return header, err
 	}
 	if into != nil {
 		if err := json.Unmarshal(body, into); err != nil {
-			return resp.Header, fmt.Errorf("%w: %v", errRepositoryMonitorAdoptResponseUnusable, err)
+			return header, fmt.Errorf("%w: %w", errRepositoryMonitorAdoptResponseUnusable, err)
 		}
 	}
-	return resp.Header, nil
+	return header, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorForgeLogin(ctx context.Context, token string) (string, error) {
@@ -119,30 +182,31 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorForgeLogin(ctx context.Co
 		Login string `json:"login"`
 	}
 	_, userErr := r.repositoryMonitorGitHubGet(ctx, token, baseURL+"/user", &user)
-	if userErr == nil && strings.TrimSpace(user.Login) != "" {
-		return strings.ToLower(strings.TrimSpace(user.Login)), nil
+	if userErr == nil {
+		if login := strings.ToLower(strings.TrimSpace(user.Login)); login != "" {
+			return login, nil
+		}
+		return "", errRepositoryMonitorForgeLoginUnresolved
 	}
-	if userErr != nil && repositoryMonitorGitHubLookupTransient(userErr) {
+	if repositoryMonitorGitHubLookupTransient(userErr) || errors.Is(userErr, errRepositoryMonitorAdoptResponseUnusable) {
 		return "", userErr
 	}
+	apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](userErr)
+	if !ok || (apiErr.StatusCode != http.StatusForbidden && apiErr.StatusCode != http.StatusNotFound) || !strings.HasPrefix(token, "ghs_") {
+		return "", errRepositoryMonitorForgeLoginUnresolved
+	}
+	return r.repositoryMonitorForgeAppLogin(ctx, token, baseURL)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorForgeAppLogin(ctx context.Context, token, baseURL string) (string, error) {
 	payload, _ := json.Marshal(map[string]string{repositoryMonitorAdoptQueryField: "query{viewer{login}}"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/graphql", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
-	repositoryMonitorSetGitHubHeaders(req, token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := repositoryMonitorHTTPClient(r).Do(req)
+	body, _, err := r.repositoryMonitorAdoptRequest(req, token, "resolve forge login")
 	if err != nil {
 		return "", err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	body, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", errRepositoryMonitorAdoptResponseUnusable, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &repositoryMonitorGitHubAPIError{Operation: "resolve forge login", StatusCode: resp.StatusCode, Body: string(body)}
 	}
 	var parsed struct {
 		Data struct {
@@ -156,15 +220,15 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorForgeLogin(ctx context.Co
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", fmt.Errorf("%w: %v", errRepositoryMonitorAdoptResponseUnusable, err)
+		return "", fmt.Errorf("%w: %w", errRepositoryMonitorAdoptResponseUnusable, err)
+	}
+	for _, graphqlErr := range parsed.Errors {
+		message := strings.ToLower(graphqlErr.Message)
+		if strings.EqualFold(graphqlErr.Type, "RATE_LIMITED") || repositoryMonitorGitHubErrorLooksRateLimited(message) || strings.Contains(message, "timeout") || strings.Contains(message, "timed out") {
+			return "", fmt.Errorf("%w: %s", errRepositoryMonitorAdoptRetryable, graphqlErr.Message)
+		}
 	}
 	if strings.TrimSpace(parsed.Data.Viewer.Login) == "" {
-		for _, graphqlErr := range parsed.Errors {
-			message := strings.ToLower(graphqlErr.Message)
-			if strings.EqualFold(graphqlErr.Type, "RATE_LIMITED") || repositoryMonitorGitHubErrorLooksRateLimited(message) || strings.Contains(message, "timeout") || strings.Contains(message, "timed out") {
-				return "", fmt.Errorf("%w: %s", errRepositoryMonitorAdoptRetryable, graphqlErr.Message)
-			}
-		}
 		return "", errRepositoryMonitorForgeLoginUnresolved
 	}
 	return repositoryMonitorBotLogin(parsed.Data.Viewer.Login), nil
@@ -193,7 +257,7 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 	fullName := strings.ToLower(owner + "/" + repository)
 	branchPrefix := repositoryMonitorIssueBranchPrefix(monitor, issueNumber)
 	baseURL := r.repositoryMonitorGitHubBaseURL()
-	for page := 1; page <= repositoryMonitorAdoptPullRequestMaxPages; page++ {
+	for page := 1; ; page++ {
 		query := url.Values{}
 		query.Set("state", "open")
 		query.Set("per_page", strconv.Itoa(repositoryMonitorAdoptPullRequestPageSize))
@@ -212,7 +276,7 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 				continue
 			}
 			if strings.HasPrefix(pull.Head.Ref, branchPrefix) || repositoryMonitorPullRequestBodyClosesIssue(pull.Body, issueNumber) {
-				return &repositoryMonitorExistingPullRequest{Number: pull.Number, HTMLURL: pull.HTMLURL}, nil
+				return &repositoryMonitorExistingPullRequest{Number: pull.Number, HTMLURL: pull.HTMLURL, Login: forge}, nil
 			}
 		}
 		if !repositoryMonitorGitHubNextPage(header) {
@@ -226,79 +290,129 @@ func repositoryMonitorExistingPullRequestMarker(monitor *corev1alpha1.Repository
 	return fmt.Sprintf("<!-- orka:existing-pr monitor=%s issue=%d pr=%d -->", monitor.Name, issueNumber, prNumber)
 }
 
-func (r *RepositoryMonitorReconciler) postExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, token, owner, repository string, issueNumber int64, pr *repositoryMonitorExistingPullRequest) error {
-	marker := repositoryMonitorExistingPullRequestMarker(monitor, issueNumber, pr.Number)
-	baseURL := r.repositoryMonitorGitHubBaseURL()
-	commentsURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", baseURL, url.PathEscape(owner), url.PathEscape(repository), issueNumber)
-	for page := 1; page <= repositoryMonitorAdoptCommentMaxPages; page++ {
+func (r *RepositoryMonitorReconciler) existingPullRequestCommentFound(ctx context.Context, token, commentsURL, login, marker string) (bool, error) {
+	for page := 1; ; page++ {
 		var comments []struct {
 			Body string `json:"body"`
+			User struct {
+				Login string `json:"login"`
+			} `json:"user"`
 		}
 		header, err := r.repositoryMonitorGitHubGet(ctx, token, fmt.Sprintf("%s?per_page=%d&page=%d", commentsURL, repositoryMonitorAdoptPullRequestPageSize, page), &comments)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, comment := range comments {
-			if strings.Contains(comment.Body, marker) {
-				return nil
+			firstLine, _, _ := strings.Cut(comment.Body, "\n")
+			if strings.EqualFold(comment.User.Login, login) && strings.TrimSpace(firstLine) == marker {
+				return true, nil
 			}
 		}
 		if !repositoryMonitorGitHubNextPage(header) {
-			break
+			return false, nil
 		}
 	}
-	mutation, err := r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{ID: "ghmut-" + repositoryMonitorShortHash(marker), CommandEventID: command.ID, Operation: "create_comment", TargetKind: repositoryMonitorIssueKind, TargetNumber: issueNumber, Reason: repositoryMonitorExistingPullRequestReason})
-	if err != nil {
+}
+
+func (r *RepositoryMonitorReconciler) claimExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, issueNumber int64, marker string, started time.Time) (*store.GitHubMutationRecord, error) {
+	for id := "ghmut-" + repositoryMonitorShortHash(marker); ; id = "ghmut-" + repositoryMonitorShortHash(id+"|retry") {
+		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, id)
+		if err == nil {
+			switch {
+			case existing.Status == repositoryMonitorRunPhaseSucceeded:
+				return nil, nil
+			case existing.Status == repositoryMonitorAutomergeStateStarted && time.Since(existing.CreatedAt) < repositoryMonitorAdoptCommentLease:
+				return nil, errRepositoryMonitorMutationInFlight
+			default:
+				continue
+			}
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%w: read adoption comment claim: %w", errRepositoryMonitorAdoptRetryable, err)
+		}
+		mutation := &store.GitHubMutationRecord{
+			ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation,
+			CommandEventID: command.ID, Operation: "create_comment", TargetKind: repositoryMonitorIssueKind, TargetNumber: issueNumber,
+			Reason: repositoryMonitorExistingPullRequestReason, Actor: repositoryMonitorControllerActor,
+			Status: repositoryMonitorAutomergeStateStarted, PendingAt: &started, CreatedAt: started,
+		}
+		if err := r.Store.CreateGitHubMutationRecord(ctx, mutation); err != nil {
+			return nil, fmt.Errorf("%w: create adoption comment claim: %w", errRepositoryMonitorAdoptRetryable, err)
+		}
+		metrics.RecordRepositoryMonitorGitHubMutation(mutation.Operation, mutation.Status)
+		return mutation, nil
+	}
+}
+
+func (r *RepositoryMonitorReconciler) postExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, token, owner, repository string, issueNumber int64, pr *repositoryMonitorExistingPullRequest) error {
+	marker := repositoryMonitorExistingPullRequestMarker(monitor, issueNumber, pr.Number)
+	commentsURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", r.repositoryMonitorGitHubBaseURL(), url.PathEscape(owner), url.PathEscape(repository), issueNumber)
+	started := time.Now()
+	claimCtx, cancel := context.WithDeadline(ctx, started.Add(repositoryMonitorGitHubRequestTimeout))
+	defer cancel()
+	mutation, err := r.claimExistingPullRequestComment(claimCtx, monitor, command, issueNumber, marker, started)
+	if err != nil || mutation == nil {
 		return err
 	}
-	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
-		return nil
+	comment, err := r.ensureExistingPullRequestComment(claimCtx, token, commentsURL, marker, pr)
+	if err != nil && errors.Is(err, errRepositoryMonitorAdoptCommentOutcomeUnknown) {
+		return err
 	}
-	fail := func(cause error) error {
+	if err != nil {
 		mutation.Status = repositoryMonitorRunPhaseFailed
-		mutation.Error = cause.Error()
-		if auditErr := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); auditErr != nil {
-			return fmt.Errorf("%w; audit update failed: %v", cause, auditErr)
+		mutation.Error = err.Error()
+	} else {
+		mutation.Status = repositoryMonitorRunPhaseSucceeded
+		mutation.GitHubURL = comment.HTMLURL
+		if comment.ID > 0 {
+			mutation.ExternalID = strconv.FormatInt(comment.ID, 10)
 		}
-		return cause
+	}
+	if auditErr := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); auditErr != nil {
+		return fmt.Errorf("%w: update adoption comment claim: %w", errRepositoryMonitorAdoptRetryable, errors.Join(err, auditErr))
+	}
+	return err
+}
+
+var errRepositoryMonitorAdoptCommentOutcomeUnknown = errors.New("adoption comment creation outcome is unknown")
+
+type repositoryMonitorAdoptComment struct {
+	ID      int64  `json:"id"`
+	HTMLURL string `json:"html_url"`
+}
+
+func (r *RepositoryMonitorReconciler) ensureExistingPullRequestComment(ctx context.Context, token, commentsURL, marker string, pr *repositoryMonitorExistingPullRequest) (repositoryMonitorAdoptComment, error) {
+	var comment repositoryMonitorAdoptComment
+	found, err := r.existingPullRequestCommentFound(ctx, token, commentsURL, pr.Login, marker)
+	if err != nil || found {
+		return comment, err
 	}
 	body := fmt.Sprintf("%s\nAn implementation pull request already exists: #%d", marker, pr.Number)
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, commentsURL, bytes.NewReader(payload))
 	if err != nil {
-		return fail(err)
+		return comment, err
 	}
-	repositoryMonitorSetGitHubHeaders(req, token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := repositoryMonitorHTTPClient(r).Do(req)
+	respBody, _, err := r.repositoryMonitorAdoptRequest(req, token, "create existing pull request comment")
 	if err != nil {
-		return fail(err)
+		if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); !ok || apiErr.StatusCode >= 500 || apiErr.StatusCode == http.StatusRequestTimeout {
+			return comment, errors.Join(errRepositoryMonitorAdoptRetryable, errRepositoryMonitorAdoptCommentOutcomeUnknown, err)
+		}
+		return comment, err
 	}
-	defer resp.Body.Close() //nolint:errcheck
-	respBody, err := readRepositoryMonitorGitHubResponse(resp.Body, repositoryMonitorGitHubResponseLimit)
-	if err != nil {
-		return fail(err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fail(&repositoryMonitorGitHubAPIError{Operation: "create existing pull request comment", StatusCode: resp.StatusCode, Body: string(respBody)})
-	}
-	var parsed struct {
-		ID      int64  `json:"id"`
-		HTMLURL string `json:"html_url"`
-	}
-	_ = json.Unmarshal(respBody, &parsed)
-	mutation.Status = repositoryMonitorRunPhaseSucceeded
-	mutation.Error = ""
-	mutation.GitHubURL = parsed.HTMLURL
-	if parsed.ID > 0 {
-		mutation.ExternalID = strconv.FormatInt(parsed.ID, 10)
-	}
-	return r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation)
+	_ = json.Unmarshal(respBody, &comment)
+	return comment, nil
 }
 
 func (r *RepositoryMonitorReconciler) adoptExistingIssueImplementationPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, owner, repository, actionKind string) (bool, error) {
-	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
-	if err != nil || strings.TrimSpace(token) == "" {
+	token, err := r.repositoryMonitorCredentialToken(ctx, monitor, "forge credential Secret", monitor.Spec.ForgeCredentialRef)
+	if errors.Is(err, errRepositoryMonitorCredentialEmpty) || apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errRepositoryMonitorAdoptRetryable, err)
+	}
+	if token == "" {
 		return false, nil
 	}
 	pr, err := r.findExistingIssueImplementationPullRequest(ctx, monitor, token, owner, repository, item.Number)
@@ -318,21 +432,51 @@ func (r *RepositoryMonitorReconciler) adoptExistingIssueImplementationPullReques
 		}
 		log.FromContext(ctx).Info("could not post the existing pull request comment", "issue", item.Number, "pullRequest", pr.Number, "error", err.Error())
 	}
-	item.LinkedPRNumber = pr.Number
-	item.WorkflowPhase = repositoryMonitorIssuePhasePROpened
-	item.SkipReason = ""
-	item.LastVerdict = repositoryMonitorRunPhaseSucceeded
-	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusSucceeded, item.WorkflowPhase, "", repositoryMonitorExistingPullRequestReason); err != nil {
-		return false, err
+	if err := r.finishExistingPullRequestAdoption(ctx, monitor, run, command, item, actionKind, pr); err != nil {
+		return false, fmt.Errorf("%w: persist adopted pull request: %w", errRepositoryMonitorAdoptRetryable, err)
 	}
-	if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, item, repositoryMonitorWorkActionStatusSucceeded, item.WorkflowPhase, "", repositoryMonitorExistingPullRequestReason); err != nil {
-		return false, err
-	}
-	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
-		return false, err
-	}
+	return true, nil
+}
+
+func (r *RepositoryMonitorReconciler) finishExistingPullRequestAdoption(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, actionKind string, pr *repositoryMonitorExistingPullRequest) error {
 	if err := r.queueRepositoryMonitorLinkedPullRequest(ctx, monitor, pr.Number); err != nil {
-		return false, err
+		return err
 	}
-	return true, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, repositoryMonitorExistingPullRequestEvent, fmt.Sprintf("Issue #%d already has implementation pull request #%d", item.Number, pr.Number), map[string]any{repositoryMonitorEventActionKindKey: actionKind, "pullRequest": pr.Number, "pullRequestURL": pr.HTMLURL})
+	updated := *item
+	updated.LinkedPRNumber = pr.Number
+	updated.WorkflowPhase = repositoryMonitorIssuePhasePROpened
+	updated.SkipReason = ""
+	updated.LastVerdict = repositoryMonitorRunPhaseSucceeded
+	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, actionKind, repositoryMonitorWorkActionStatusSucceeded, updated.WorkflowPhase, "", repositoryMonitorExistingPullRequestReason); err != nil {
+		return err
+	}
+	if err := r.recordRepositoryMonitorPrerequisiteImplementState(ctx, monitor, run, command, &updated, repositoryMonitorWorkActionStatusSucceeded, updated.WorkflowPhase, "", repositoryMonitorExistingPullRequestReason); err != nil {
+		return err
+	}
+	if err := r.recordExistingPullRequestAdoption(ctx, monitor, run, item, actionKind, pr); err != nil {
+		return err
+	}
+	if err := r.Store.UpsertMonitorItem(ctx, &updated); err != nil {
+		return err
+	}
+	*item = updated
+	return nil
+}
+
+func (r *RepositoryMonitorReconciler) recordExistingPullRequestAdoption(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, item *store.MonitorItem, actionKind string, pr *repositoryMonitorExistingPullRequest) error {
+	metadata, err := json.Marshal(map[string]any{repositoryMonitorEventActionKindKey: actionKind, "pullRequest": pr.Number, "pullRequestURL": pr.HTMLURL})
+	if err != nil {
+		return err
+	}
+	err = r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+		ID:               "mevt-" + repositoryMonitorShortHash(run.ID+"|"+repositoryMonitorExistingPullRequestEvent+"|"+strconv.FormatInt(pr.Number, 10)),
+		MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID,
+		ItemKind: repositoryMonitorIssueKind, ItemNumber: item.Number, ItemSHA: item.SnapshotDigest,
+		EventType: repositoryMonitorExistingPullRequestEvent, Actor: controllerNameValue,
+		Summary: fmt.Sprintf("Issue #%d already has implementation pull request #%d", item.Number, pr.Number), MetadataJSON: string(metadata),
+	})
+	if repositoryMonitorDuplicateCreate(err) {
+		return nil
+	}
+	return err
 }

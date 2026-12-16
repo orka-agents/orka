@@ -206,7 +206,8 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_skipped", fmt.Sprintf("Issue #%d implement command skipped: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: repositoryMonitorIssueActionImplementation, "phase": item.WorkflowPhase})
 	}
-	if command.Intent == repositoryMonitorCommandIntentImplement && repositoryMonitorRequirePlan(monitor) && item.WorkflowPhase != repositoryMonitorIssuePhasePlanned {
+	if command.Intent == repositoryMonitorCommandIntentImplement && repositoryMonitorIssuePhaseEnabled(monitor, actionKind) &&
+		repositoryMonitorRequirePlan(monitor) && item.WorkflowPhase != repositoryMonitorIssuePhasePlanned {
 		if halted, err := r.repositoryMonitorWorkActionHalted(ctx, monitor, command.ID, command.Intent); err != nil || halted {
 			return 0, err
 		}
@@ -1465,7 +1466,7 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorLinkedPullRequest(ct
 		Trigger: repositoryMonitorRunTriggerWorkflow, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number,
 		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now(),
 	})
-	if errors.Is(err, store.ErrConflict) {
+	if repositoryMonitorDuplicateCreate(err) {
 		return nil
 	}
 	return err

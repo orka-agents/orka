@@ -1057,7 +1057,8 @@ func repositoryMonitorRunFailureState(err error) string {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
-		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) ||
+		errors.Is(err, errRepositoryMonitorAdoptRetryable) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {
@@ -1073,10 +1074,8 @@ func repositoryMonitorRunFailureState(err error) string {
 		if ghErr.StatusCode == http.StatusTooManyRequests || (ghErr.StatusCode == http.StatusForbidden && (ghErr.RateLimited || repositoryMonitorGitHubErrorLooksRateLimited(ghErr.Body))) {
 			return repositoryMonitorRunFailureGitHubRateLimited
 		}
-		if ghErr.StatusCode == http.StatusRequestTimeout {
-			return repositoryMonitorRunRetryScheduled
-		}
-		if ghErr.StatusCode == http.StatusConflict || ghErr.StatusCode == http.StatusUnprocessableEntity {
+		switch ghErr.StatusCode {
+		case http.StatusRequestTimeout, http.StatusConflict, http.StatusUnprocessableEntity:
 			return repositoryMonitorRunRetryScheduled
 		}
 		if ghErr.StatusCode >= 500 {

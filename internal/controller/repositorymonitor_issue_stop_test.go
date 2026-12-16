@@ -321,7 +321,12 @@ func TestRepositoryMonitorIssueCommandDoesNotReplaceAnActiveTaskInTheSamePhase(t
 			monitor.Spec.Targets.Issues.Enabled = true
 			monitor.Spec.Agents.Planner = &corev1alpha1.AgentReference{Name: "planner"}
 			cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore}
+			server := httptest.NewServer(withAdoptionLookups(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
+				http.Error(w, "unexpected", http.StatusInternalServerError)
+			})))
+			t.Cleanup(server.Close)
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore, GitHubAPIBaseURL: server.URL}
 			item := &store.MonitorItem{MonitorNamespace: defaultNS, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "81", Number: 81, State: repositoryMonitorItemStateOpen,
 				WorkflowPhase: repositoryMonitorIssuePhasePlanQueued, LastActionKind: repositoryMonitorIssueActionPlan, LastActionTaskName: "monissue-first-plan"}
 			if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {

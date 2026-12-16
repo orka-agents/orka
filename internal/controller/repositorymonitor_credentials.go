@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/orka-agents/orka/internal/publisher"
 	"github.com/orka-agents/orka/internal/workerenv"
 )
+
+var errRepositoryMonitorCredentialEmpty = errors.New("must contain a token, password, or " + workerenv.GitHubToken + " key")
 
 type repositoryMonitorCredentialRefs struct {
 	read            *corev1.LocalObjectReference
@@ -228,7 +231,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCredentialToken(ctx conte
 			return value, nil
 		}
 	}
-	return "", fmt.Errorf("repository monitor %s %q must contain a token, password, or %s key", field, name, workerenv.GitHubToken)
+	return "", fmt.Errorf("repository monitor %s %q %w", field, name, errRepositoryMonitorCredentialEmpty)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorForgeToken(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (string, error) {
