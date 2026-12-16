@@ -507,6 +507,17 @@ spec:
             - --container-worker-cluster-role-name={{ include "orka.containerWorkerClusterRoleName" . }}
             - --worker-role-binding-prefix={{ include "orka.fullname" . }}
             - --enforce-namespace-isolation=true
+            {{- with dig "namespaceIsolation" "observers" (list) .Values.controller }}
+            {{- if not (kindIs "slice" .) }}
+            {{- fail "controller.namespaceIsolation.observers must be a list of <namespace>/<serviceaccount> strings" }}
+            {{- end }}
+            {{- range . }}
+            {{- if or (not (kindIs "string" .)) (eq . "") (contains "," .) }}
+            {{- fail "each controller.namespaceIsolation.observers entry must be one non-empty <namespace>/<serviceaccount> string without a comma" }}
+            {{- end }}
+            {{- end }}
+            - {{ printf "--namespace-isolation-observers=%s" (join "," .) | quote }}
+            {{- end }}
             {{- if gt (int .Values.controller.maxTasksPerNamespace) 0 }}
             - --max-tasks-per-namespace={{ .Values.controller.maxTasksPerNamespace }}
             {{- end }}

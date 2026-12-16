@@ -49,6 +49,7 @@ and webhook certificate. The settings you are most likely to change later:
 | `webhooks.tls.existingSecret`, `.caBundle`, `.caInjectionAnnotations` | Empty by default; the controller issues and renews a self-signed webhook certificate. Set to bring your own certificate or use cert-manager. |
 | `providerProxy.enabled`, `.upstreamBaseURL` | Off by default. Enable and name your model gateway's in-cluster Service to connect built-in coding agents; the chart derives the egress rule from that Service. Set `.egress` yourself for anything else. See [Provider proxy](https://orka-agents.github.io/orka/docs/provider-proxy). |
 | `controller.watchNamespace` | The one namespace Orka watches. Defaults to the Helm namespace and cannot change after installation. |
+| `controller.namespaceIsolation.observers` | Empty by default. Exact `<namespace>/<serviceaccount>` observers, such as an audit collector, that may read the Task record and its evidence in the watched namespace from their own namespace, as a RoleBinding there grants them. The RoleBinding also lets them read every Task object directly through the Kubernetes API. See [Namespace isolation observers](https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers). |
 
 Use a distinct Helm release name and namespace for each installation in a cluster.
 Each installation also needs its own `controller.acpRuntime.namespace`.

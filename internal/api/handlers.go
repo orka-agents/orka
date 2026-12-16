@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gofiber/fiber/v3"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -144,6 +145,9 @@ type Handlers struct {
 	attentionBounds           attentionBounds
 	agentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	clusterCapabilities       k8scaps.Capabilities
+
+	namespaceIsolationObservers NamespaceIsolationObservers
+	observerAuditLog            logr.Logger
 }
 
 type HandlersConfig struct {
@@ -181,6 +185,9 @@ type HandlersConfig struct {
 	SubstrateMCPProxy         SubstrateMCPProxyConfig
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	ClusterCapabilities       k8scaps.Capabilities
+
+	NamespaceIsolationObservers        NamespaceIsolationObservers
+	NamespaceIsolationObserverAuditLog logr.Logger
 }
 
 func NewHandlers(cfg HandlersConfig) *Handlers {
@@ -229,6 +236,9 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		completionLocks:           newCompletionLocks(),
 		agentIdentityAudit:        cfg.AgentIdentityAudit,
 		clusterCapabilities:       cfg.ClusterCapabilities,
+
+		namespaceIsolationObservers: cfg.NamespaceIsolationObservers,
+		observerAuditLog:            cfg.NamespaceIsolationObserverAuditLog,
 	}
 }
 
@@ -278,14 +288,17 @@ func (h *Handlers) resolveNamespace(c fiber.Ctx, explicit string) (string, error
 			return "", fiber.NewError(fiber.StatusForbidden, "namespace-bound identity required")
 		}
 		if ui != nil && ns != ui.Namespace {
-			log.Info("namespace access denied: isolation violation",
-				"username", ui.Username,
-				"userNamespace", ui.Namespace,
-				"requestedNamespace", ns,
-				"ip", c.IP(),
-			)
-			return "", fiber.NewError(fiber.StatusForbidden,
-				fmt.Sprintf("namespace %q not allowed, restricted to %q", ns, ui.Namespace))
+			if !h.observerReadRelaxes(c, ui, ns) {
+				log.Info("namespace access denied: isolation violation",
+					"username", ui.Username,
+					"userNamespace", ui.Namespace,
+					"requestedNamespace", ns,
+					"ip", c.IP(),
+				)
+				return "", fiber.NewError(fiber.StatusForbidden,
+					fmt.Sprintf("namespace %q not allowed, restricted to %q", ns, ui.Namespace))
+			}
+			c.Locals(observerReadRelaxedLocalKey{}, ns)
 		}
 	}
 
@@ -795,6 +808,9 @@ func (h *Handlers) GetTask(c fiber.Ctx) error {
 			}
 		}
 	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
 
 	return c.JSON(resp)
 }
@@ -865,6 +881,9 @@ func (h *Handlers) GetTaskLogs(c fiber.Ctx) error {
 			}
 			return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get logs: %v", err))
 		}
+		if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+			return err
+		}
 		return c.JSON(fiber.Map{
 			"logs": string(data),
 		})
@@ -895,6 +914,9 @@ func (h *Handlers) GetTaskLogs(c fiber.Ctx) error {
 	}
 
 	selectedPod, _ := k8scaps.SelectJobPod(pods.Items)
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
 	podName := selectedPod.Name
 	follow := c.Query("follow") == queryTrue
 	logStreamSelector, err := parseTaskLogStream(c.Query("stream"))
@@ -1191,14 +1213,8 @@ func (h *Handlers) GetTaskResult(c fiber.Ctx) error {
 		}
 		return storageFailure(err, fmt.Sprintf("failed to get result: %v", err))
 	}
-	if c.Query(taskUIDQueryParam) != "" {
-		current, err := h.taskAccess().loadLive(c, namespace, id)
-		if err != nil {
-			return err
-		}
-		if !taskMatchesExpectedUID(c, current) {
-			return fiber.NewError(fiber.StatusNotFound, "task not found")
-		}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
 	}
 
 	return c.JSON(fiber.Map{
@@ -1228,6 +1244,9 @@ func (h *Handlers) GetTaskPlan(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "no plan found for this task")
 		}
 		return storageFailure(planErr, fmt.Sprintf("failed to get plan: %v", planErr))
+	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
 	}
 
 	return c.JSON(plan)
@@ -2285,6 +2304,9 @@ func (h *Handlers) ListTaskArtifacts(c fiber.Ctx) error {
 	if artifacts == nil {
 		artifacts = []store.ArtifactMetadata{}
 	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
 
 	return c.JSON(fiber.Map{"artifacts": artifacts})
 }
@@ -2312,6 +2334,9 @@ func (h *Handlers) DownloadTaskArtifact(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "artifact not found")
 		}
 		return storageFailure(err, fmt.Sprintf("failed to get artifact: %v", err))
+	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
 	}
 
 	safeFilename := strings.Map(func(r rune) rune {

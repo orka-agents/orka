@@ -10,7 +10,10 @@ MIT License - see LICENSE file for details.
 package e2e
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os/exec"
 	"strings"
 	"time"
@@ -582,6 +585,187 @@ var _ = Describe("Controller Feature Tests", func() {
 				_, _ = fmt.Fprintf(GinkgoWriter,
 					"Cross-namespace task phase: %s (empty or Pending expected)\n", phase)
 			}
+		})
+
+		Describe("listed observers", Ordered, Serial, func() {
+			const (
+				observerNamespace = "orka-e2e-observers"
+				observerName      = "e2e-observer"
+				unboundName       = "e2e-unbound-observer"
+				bystanderName     = "e2e-bystander"
+				observedTask      = "e2e-observed-task"
+				observerRole      = "e2e-observer-task-reader"
+			)
+			var apiBaseURL string
+
+			BeforeAll(func() {
+				By("creating the observer namespace, its ServiceAccounts, and a Task read grant in the watched namespace")
+				manifest := fmt.Sprintf(`apiVersion: v1
+kind: Namespace
+metadata:
+  name: %[1]s
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %[2]s
+  namespace: %[1]s
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %[3]s
+  namespace: %[1]s
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %[4]s
+  namespace: %[1]s
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: %[5]s
+  namespace: %[6]s
+rules:
+- apiGroups: [core.orka.ai]
+  resources: [tasks]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: %[5]s
+  namespace: %[6]s
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: %[5]s
+subjects:
+- kind: ServiceAccount
+  name: %[2]s
+  namespace: %[1]s
+- kind: ServiceAccount
+  name: %[4]s
+  namespace: %[1]s
+---
+apiVersion: core.orka.ai/v1alpha1
+kind: Task
+metadata:
+  name: %[7]s
+  namespace: %[6]s
+spec:
+  type: container
+  image: busybox:latest
+  command: ["echo"]
+  args: ["observed"]
+`, observerNamespace, observerName, unboundName, bystanderName, observerRole, namespace, observedTask)
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() {
+					for _, resource := range [][]string{
+						{"task", observedTask, "-n", namespace},
+						{"rolebinding", observerRole, "-n", namespace},
+						{"role", observerRole, "-n", namespace},
+						{"namespace", observerNamespace},
+					} {
+						args := append([]string{"delete", "--ignore-not-found", "--wait=false"}, resource...)
+						_, _ = utils.Run(exec.Command("kubectl", args...))
+					}
+				})
+
+				By("listing two observers on the controller")
+				snapshot := captureOTelControllerSnapshot()
+				DeferCleanup(func() { restoreOTelControllerSnapshot(snapshot) })
+				args := append([]string(nil), snapshot.Args...)
+				args = append(args, fmt.Sprintf("--namespace-isolation-observers=%[1]s/%[2]s,%[1]s/%[3]s",
+					observerNamespace, observerName, unboundName))
+				patchOTelControllerManager(snapshot.DeploymentName, snapshot.ContainerIndex, args,
+					append([]otelEnvVar(nil), snapshot.Env...), "failed to list namespace isolation observers")
+
+				var cancel context.CancelFunc
+				var portForward *exec.Cmd
+				apiBaseURL, cancel, portForward, err = startControllerAPIPortForward(18241)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(func() { stopPortForward(cancel, portForward) })
+			})
+
+			observerToken := func(name string) string {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				output, err := exec.CommandContext(ctx, "kubectl", "create", "token", name,
+					"-n", observerNamespace, "--duration=10m", "--request-timeout=10s").Output()
+				Expect(err).NotTo(HaveOccurred())
+				token := strings.TrimSpace(string(output))
+				Expect(token).NotTo(BeEmpty())
+				return token
+			}
+
+			call := func(token, method, path string) (int, string) {
+				request, err := http.NewRequest(method, strings.TrimRight(apiBaseURL, "/")+path, nil)
+				Expect(err).NotTo(HaveOccurred())
+				request.Header.Set("Authorization", "Bearer "+token)
+				response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+				Expect(err).NotTo(HaveOccurred())
+				defer response.Body.Close() //nolint:errcheck
+				body, err := io.ReadAll(response.Body)
+				Expect(err).NotTo(HaveOccurred())
+				return response.StatusCode, string(body)
+			}
+
+			taskPath := func(suffix string) string {
+				return "/api/v1/tasks/" + observedTask + suffix + "?namespace=" + namespace
+			}
+
+			It("rejects a cross-namespace caller that is not listed, even with a read RoleBinding", func() {
+				token := observerToken(bystanderName)
+				status, body := call(token, http.MethodGet, taskPath(""))
+				Expect(status).To(Equal(http.StatusForbidden), body)
+				Expect(body).To(ContainSubstring("restricted to"))
+			})
+
+			It("lets a listed observer with a read RoleBinding read the Task and its evidence", func() {
+				token := observerToken(observerName)
+				for _, suffix := range []string{"", "/events", "/trace", "/approvals"} {
+					status, body := call(token, http.MethodGet, taskPath(suffix))
+					Expect(status).To(Equal(http.StatusOK), "GET %s: %s", suffix, body)
+				}
+				status, body := call(token, http.MethodGet, "/api/v1/tasks?namespace="+namespace)
+				Expect(status).To(Equal(http.StatusOK), body)
+				Expect(body).To(ContainSubstring(observedTask))
+
+				By("reading the same Task object directly through the Kubernetes API with that grant")
+				output, err := utils.Run(exec.Command("kubectl", "get", "task", observedTask, "-n", namespace,
+					"--as=system:serviceaccount:"+observerNamespace+":"+observerName, "-o", "jsonpath={.metadata.name}"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(strings.TrimSpace(output)).To(Equal(observedTask))
+
+				By("keeping isolation on unmarked routes and writes")
+				for _, request := range [][2]string{
+					{http.MethodGet, taskPath("/children")},
+					{http.MethodGet, "/api/v1/sessions?namespace=" + namespace},
+					{http.MethodDelete, taskPath("")},
+					{http.MethodPost, taskPath("/cancel")},
+				} {
+					status, body := call(token, request[0], request[1])
+					Expect(status).To(Equal(http.StatusForbidden), "%s %s: %s", request[0], request[1], body)
+					Expect(body).To(ContainSubstring("restricted to"))
+				}
+
+				By("refusing a namespace the controller does not watch")
+				status, body = call(token, http.MethodGet, "/api/v1/tasks/"+observedTask+"?namespace="+observerNamespace)
+				Expect(status).To(Equal(http.StatusForbidden), body)
+			})
+
+			It("refuses a listed observer without a RoleBinding through RBAC, not isolation", func() {
+				token := observerToken(unboundName)
+				status, body := call(token, http.MethodGet, taskPath(""))
+				Expect(status).To(Equal(http.StatusForbidden), body)
+				Expect(body).NotTo(ContainSubstring("restricted to"))
+			})
 		})
 	})
 })

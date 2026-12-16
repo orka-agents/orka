@@ -73,12 +73,21 @@ func (a taskAccess) loadAuthorized(c fiber.Ctx, action, namespace, taskName stri
 	if err := a.authorizeGatewayTask(c, action, task, false); err != nil {
 		return nil, err
 	}
+	if ahpTaskHidden(GetUserInfo(c), task) {
+		return nil, fiber.NewError(fiber.StatusNotFound, "task not found")
+	}
 	return task, nil
 }
 
-func (a taskAccess) ensureReadable(c fiber.Ctx, action, namespace, taskName string) error {
-	_, err := a.loadReadable(c, action, namespace, taskName)
-	return err
+func (a taskAccess) confirmCurrent(c fiber.Ctx, task *corev1alpha1.Task) error {
+	current, err := a.loadLive(c, task.Namespace, task.Name)
+	if err != nil {
+		return err
+	}
+	if current.UID != task.UID {
+		return fiber.NewError(fiber.StatusNotFound, "task not found")
+	}
+	return nil
 }
 
 func (a taskAccess) loadReadableForContextToken(c fiber.Ctx, action, namespace, taskName string) (*corev1alpha1.Task, error) {

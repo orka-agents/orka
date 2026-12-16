@@ -355,6 +355,7 @@ func main() {
 	var agentExecutionSnapshotRetentionInterval time.Duration
 	var controllerURL string
 	var enforceNamespaceIsolation bool
+	var namespaceIsolationObserversValue string
 	var maxTasksPerNamespace int
 	var repositoryMonitorCommentAssetBaseURL string
 	var controllerModeValue string
@@ -712,6 +713,10 @@ func main() {
 		"Base URL for the controller API, used by workers. E.g. http://orka-controller.orka-system.svc:8080")
 	flag.BoolVar(&enforceNamespaceIsolation, "enforce-namespace-isolation", false,
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
+	flag.StringVar(&namespaceIsolationObserversValue, api.NamespaceIsolationObserversFlag, "",
+		"Comma-separated exact <namespace>/<serviceaccount> observers that may use the observer-readable Task read "+
+			"routes in --watch-namespace from their own namespace, as Kubernetes RBAC grants. Each must run in a "+
+			"namespace Orka does not use.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
 		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
 	flag.StringVar(&repositoryMonitorCommentAssetBaseURL, "repository-monitor-comment-asset-base-url",
@@ -1107,6 +1112,18 @@ func main() {
 		watchNamespace, currentPodNamespace(), acpRuntimeNamespace, agentHostNamespace); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	namespaceIsolationObservers, err := api.ParseNamespaceIsolationObservers(namespaceIsolationObserversValue,
+		namespaceIsolationObserverReservedNamespaces(watchNamespace, currentPodNamespace(), acpRuntimeNamespace,
+			agentHostNamespace, ahpBackendConfig.WorkspaceNamespace, acpProviderProxyNamespace,
+			taskWebhookSigningSecret, taskWebhookSigningNamespace)...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if namespaceIsolationObservers.Len() > 0 {
+		setupLog.Info("namespace isolation observers may read observer-readable Task routes in the watched namespace",
+			"observers", namespaceIsolationObservers.Usernames())
 	}
 	if taskWebhookDeliveryWorkers < 1 || taskWebhookDeliveryWorkers > controller.MaxTaskWebhookDeliveryWorkers {
 		fmt.Fprintf(os.Stderr, "invalid --task-webhook-delivery-workers %d: must be between 1 and %d\n",
@@ -2656,12 +2673,15 @@ func main() {
 		}
 	}
 	apiServer := api.NewServer(mgr.GetClient(), sessionManager, api.ServerConfig{
-		SubstrateMCPProxy:         api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
-		Port:                      apiPort,
-		NativeSessionMaxBytes:     nativeSessionMaxBytes,
-		WatchNamespace:            watchNamespace,
-		ExecutionMode:             mode,
-		EnforceNamespaceIsolation: enforceNamespaceIsolation,
+		SubstrateMCPProxy:           api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
+		Port:                        apiPort,
+		NativeSessionMaxBytes:       nativeSessionMaxBytes,
+		WatchNamespace:              watchNamespace,
+		ExecutionMode:               mode,
+		EnforceNamespaceIsolation:   enforceNamespaceIsolation,
+		NamespaceIsolationObservers: namespaceIsolationObservers,
+		NamespaceIsolationObserverAuditLog: agentIdentityAuditLogger(opts).WithName(
+			"namespace-isolation-observer-audit"),
 		OIDC:                      oidcConfig,
 		ContextTokens:             contextTokenConfig,
 		ContextTokenAuthorization: contextTokenAuthzConfig,
@@ -3152,6 +3172,19 @@ func validateAgentHostConfig(enabled bool, hostNamespace, agentImage string, res
 }
 
 const defaultTaskWebhookSigningNamespace = "orka-task-webhook-signing"
+
+func namespaceIsolationObserverReservedNamespaces(watchNamespace, controllerNamespace, acpRuntimeNamespace,
+	agentHostNamespace, ahpWorkspaceNamespace, acpProviderProxyNamespace,
+	taskWebhookSigningSecret, taskWebhookSigningNamespace string) []string {
+	reserved := []string{watchNamespace, controllerNamespace, acpRuntimeNamespace, agentHostNamespace, ahpWorkspaceNamespace}
+	if namespace := strings.TrimSpace(acpProviderProxyNamespace); namespace != "" {
+		reserved = append(reserved, namespace)
+	}
+	if strings.TrimSpace(taskWebhookSigningSecret) != "" {
+		reserved = append(reserved, taskWebhookSigningNamespace)
+	}
+	return reserved
+}
 
 func validateTaskWebhookSigningNamespace(secretName, namespace string, reserved ...string) error {
 	secretName = strings.TrimSpace(secretName)
