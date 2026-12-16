@@ -407,6 +407,10 @@ func TestTaskProvenanceValidator_ReviewSupersession(t *testing.T) {
 	validator := newTestTaskProvenanceValidator(t)
 	for _, key := range []string{
 		labels.LabelReviewSupersessionPending,
+		labels.AnnotationMonitorHeadSHA,
+		labels.AnnotationMonitorCommandID,
+		labels.AnnotationMonitorReviewLabelRequest,
+		labels.AnnotationMonitorReviewCreated,
 		labels.AnnotationReviewSupersessionHead,
 		labels.AnnotationReviewSupersessionRun,
 		labels.AnnotationReviewSupersessionRecovered,

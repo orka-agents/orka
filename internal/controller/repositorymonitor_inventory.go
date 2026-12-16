@@ -202,6 +202,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			continue
 		}
 		if run.CommandEventID == "" && item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+			if run.Trigger == repositoryMonitorSupersessionTrigger {
+				return selected, createdTasks, skipped, errRepositoryMonitorSupersessionStopped
+			}
 			if monitorItemNeedsUpsert(existing, item, now) {
 				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 					return selected, createdTasks, skipped, err
@@ -229,7 +232,11 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			snapshot := *item
 			existing = &snapshot
 		}
-		skipReason, err := r.repositoryMonitorInventoryReviewSkipReason(ctx, monitor, run, pr, existing, item, includeDrafts, selected, maxPerRun)
+		skipReason, err := r.repositoryMonitorInventoryReviewSkipReason(ctx, monitor, run, owner, repository, token, pr, existing, item, includeDrafts, selected, maxPerRun)
+		if err == errRepositoryMonitorHeadChanged {
+			skipped++
+			continue
+		}
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
@@ -594,6 +601,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 	annotations := map[string]string{
 		labels.AnnotationRepositoryMonitorName:  monitor.Name,
 		labels.AnnotationMonitorRunID:           run.ID,
+		labels.AnnotationMonitorReviewCreated:   booleanTrueValue,
 		labels.AnnotationMonitorItemKind:        repositoryMonitorPullRequestKind,
 		labels.AnnotationMonitorItemNumber:      prNumber,
 		labels.AnnotationMonitorHeadSHA:         pr.HeadSHA,
@@ -765,6 +773,8 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	expectedAnnotations := maps.Clone(expected.Annotations)
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
+	delete(existingAnnotations, labels.AnnotationMonitorReviewCreated)
+	delete(expectedAnnotations, labels.AnnotationMonitorReviewCreated)
 	if !maps.Equal(existingAnnotations, expectedAnnotations) {
 		return fmt.Errorf("existing review task %s/%s annotations do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
@@ -853,7 +863,7 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, includeDrafts bool, selected, maxPerRun int) (string, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, includeDrafts bool, selected, maxPerRun int) (string, error) {
 	if repositoryMonitorItemReferencesReviewTask(existing) {
 		var task corev1alpha1.Task
 		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task)
@@ -881,7 +891,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason
 				taskHead := task.Annotations[labels.AnnotationMonitorHeadSHA]
 				if bound && taskHead != "" && (halted || taskHead != pr.HeadSHA) && (run == nil || run.CommandEventID == "") &&
 					repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, nil, includeDrafts, selected, maxPerRun, run) == "" {
-					if err := r.deferRepositoryMonitorReviewForHead(ctx, monitor, &task, pr.HeadSHA); err != nil {
+					if err := r.confirmRepositoryMonitorReviewDeferral(ctx, monitor, &task, owner, repository, token, pr); err != nil {
 						return "", err
 					}
 				}

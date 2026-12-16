@@ -87,6 +87,9 @@ var (
 
 	controllerManagedTaskAnnotationKeys = []string{
 		labels.AnnotationCancelRequested,
+		labels.AnnotationMonitorCommandID,
+		labels.AnnotationMonitorReviewCreated,
+		labels.AnnotationMonitorReviewLabelRequest,
 		labels.AnnotationReviewSupersessionHead,
 		labels.AnnotationReviewSupersessionRun,
 		labels.AnnotationReviewSupersessionRecovered,
@@ -291,6 +294,9 @@ func presentTaskProvenanceFields(task *corev1alpha1.Task, workerTrusted bool) []
 		fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, managedTransactionLabelKeys)...)
 		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, managedTransactionAnnotationKeys)...)
 	}
+	if taskCoordinationOwner(task) == nil {
+		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
+	}
 	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedSecurityLabelKeys)...)
 	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedReviewLabelKeys)...)
 	fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, controllerManagedTaskAnnotationKeys)...)
@@ -319,7 +325,12 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	if hasSecurityProvenanceLabel(oldTask.Labels) || hasSecurityProvenanceLabel(newTask.Labels) {
 		fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, []string{labels.LabelCreatedBy})...)
 	}
-	if isPrePushSecurityValidator(oldTask) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
+	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
+	monitorReview := oldTask.Annotations[labels.AnnotationMonitorReviewCreated] != ""
+	if monitorReview {
+		fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{labels.AnnotationRepositoryValidationImage, labels.AnnotationRepositoryValidationSettings})...)
+	}
+	if (isPrePushSecurityValidator(oldTask) || monitorReview) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
 		fields = append(fields, "spec")
 	}
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels)...)

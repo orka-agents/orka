@@ -95,6 +95,8 @@ const (
 	AnnotationGitHubSender                    = "orka.ai/github-sender"
 	AnnotationPRMonitorName                   = "orka.ai/pr-monitor-name"
 	AnnotationRepositoryMonitorName           = "orka.ai/repository-monitor-name"
+	AnnotationMonitorCommandID                = "orka.ai/monitor-command-id"
+	AnnotationMonitorReviewCreated            = "orka.ai/monitor-review-created"
 	AnnotationMonitorRunID                    = "orka.ai/monitor-run-id"
 	AnnotationMonitorReviewLabelRequest       = "orka.ai/review-label-request"
 	AnnotationMonitorItemKind                 = "orka.ai/monitor-item-kind"
