@@ -207,6 +207,8 @@ func TestRepositoryMonitorPauseHoldsPlanHandoffAndResumes(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/issues/44":
 			_, _ = w.Write([]byte(`{"number":44,"title":"Add tray app","body":"Build Windows tray app.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/44","user":{"login":"alice"},"labels":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/44/comments":
+			fallthrough
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/orka-agents/orka/issues/comments/4401":
 			_, _ = w.Write([]byte(`{"id":4401,"html_url":"https://github.com/orka-agents/orka/issues/44#issuecomment-4401"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/user":
 			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))

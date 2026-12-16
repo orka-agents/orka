@@ -882,7 +882,7 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 		if githubErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
 			retryAfter = githubErr.RetryAfter
 		}
-		if (strings.TrimSpace(run.CommandEventID) == "" || (run.TargetKind == repositoryMonitorIssueKind && retryAfter > 0)) && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
+		if (strings.TrimSpace(run.CommandEventID) == "" || run.Trigger == repositoryMonitorRunTriggerImplementationHandoff || (run.TargetKind == repositoryMonitorIssueKind && retryAfter > 0)) && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
 			events, _, listErr := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID, EventType: repositoryMonitorRunFailurePermanent, Limit: repositoryMonitorCommandMaxRetries})
 			if listErr != nil {
 				return nil, 0, listErr
@@ -933,6 +933,15 @@ func (r *RepositoryMonitorReconciler) persistRepositoryMonitorRunFailure(ctx con
 		return err
 	}
 	metrics.RecordRepositoryMonitorBlock(failureState)
+	if run.Trigger == repositoryMonitorRunTriggerImplementationHandoff {
+		command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
+		if err != nil {
+			return err
+		}
+		if err := r.terminalizeRepositoryMonitorFailedCommand(ctx, monitor, *command, run, failureState); err != nil {
+			return err
+		}
+	}
 	return r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorRunFailurePermanent, repositoryScanConditionMessage(cause.Error(), "repository monitor run failed"), map[string]any{stateField: failureState})
 }
 

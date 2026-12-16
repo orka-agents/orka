@@ -75,6 +75,8 @@ func (s *adoptGitHubServer) ServeHTTP(w http.ResponseWriter, req *http.Request) 
 		_, _ = fmt.Fprint(w, body)
 	case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
 		_, _ = fmt.Fprint(w, `{"number":42,"state":"open","title":"Issue to implement","user":{"login":"author"}}`)
+	case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/43":
+		_, _ = fmt.Fprint(w, `{"number":43,"state":"open","title":"Unrelated issue","user":{"login":"author"}}`)
 	case req.Method == http.MethodPost && req.URL.Path == "/graphql":
 		if s.graphqlBody != "" {
 			_, _ = fmt.Fprint(w, s.graphqlBody)
@@ -458,21 +460,75 @@ func TestRepositoryMonitorAdoptionDoesNotDisplaceActivePlanningTask(t *testing.T
 	}
 }
 
+func TestRepositoryMonitorAdoptionDoesNotRequirePlanner(t *testing.T) {
+	t.Parallel()
+	for _, intent := range []string{repositoryMonitorCommandIntentPlan, repositoryMonitorCommandIntentImplement} {
+		t.Run(intent, func(t *testing.T) {
+			h := newAdoptHarness(t, "adopt-no-planner")
+			h.monitor.Spec.Agents.Planner = nil
+			h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+			item := h.item(repositoryMonitorIssuePhaseDiscovered)
+			if created, err := h.run(t, item, "cmd-adopt-no-planner", intent); err != nil || created != 0 || item.LinkedPRNumber != 77 {
+				t.Fatalf("created=%d linked=%d err=%v; want adoption without a planner", created, item.LinkedPRNumber, err)
+			}
+			h.requireNoTask(t)
+		})
+	}
+}
+
 func TestRepositoryMonitorAdoptsPullRequestOpenedDuringPlanning(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	h := newAdoptHarness(t, "adopt-after-plan")
-	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	h.monitor.Spec.Targets.Issues.Enabled = true
+	item := repositoryMonitorItemFromIssue(h.monitor, repositoryMonitorIssue{Number: 42, State: "open", Title: "Issue to implement", Author: "author"}, nil)
 	const commandID = "cmd-plan-handoff"
 	if created, err := h.run(t, item, commandID, repositoryMonitorCommandIntentImplement); err != nil || created != 1 || item.WorkflowPhase != repositoryMonitorIssuePhasePlanQueued {
 		t.Fatalf("created=%d phase=%s err=%v; want plan queued", created, item.WorkflowPhase, err)
 	}
 	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "renamed", Body: "Fixes #42 <!-- tracking note -->"}}
 	plan := &store.ActionRecord{ID: "plan-42", CommandEventID: commandID, ActionKind: repositoryMonitorIssueActionPlan, TaskName: item.LastActionTaskName, Verdict: repositoryMonitorIssueVerdictReady}
-	if applied, err := h.reconciler.applyIssueActionRecord(context.Background(), h.monitor, item, plan, nil); err != nil || !applied || item.WorkflowPhase != repositoryMonitorIssuePhasePROpened || item.LinkedPRNumber != 77 {
-		t.Fatalf("applied=%t phase=%s linked=%d err=%v; want adoption after planning", applied, item.WorkflowPhase, item.LinkedPRNumber, err)
+	if applied, err := h.reconciler.applyIssueActionRecord(ctx, h.monitor, item, plan, nil); err != nil || !applied || item.WorkflowPhase != repositoryMonitorIssuePhasePlanned || item.LinkedPRNumber != 0 {
+		t.Fatalf("applied=%t phase=%s linked=%d err=%v; want plan recorded before adoption", applied, item.WorkflowPhase, item.LinkedPRNumber, err)
+	}
+	h.server.commentStatus = http.StatusForbidden
+	h.server.commentRetryAfter = "120"
+	started := time.Now()
+	handoff, delay, err := h.reconciler.processNextQueuedMonitorRun(ctx, h.monitor, "orka-agents", "orka")
+	if err != nil || handoff == nil || handoff.Trigger != repositoryMonitorRunTriggerImplementationHandoff || handoff.Phase != repositoryMonitorRunPhaseQueued || delay != 120*time.Second || handoff.StartedAt.Before(started.Add(delay)) {
+		t.Fatalf("handoff=%+v delay=%s err=%v; want retry queued for at least 120s", handoff, delay, err)
+	}
+	h.requireUnrelatedRunDuringHandoffBackoff(t)
+	h.server.commentStatus = 0
+	handoff.StartedAt = time.Now()
+	if err := h.store.UpdateMonitorRun(ctx, handoff); err != nil {
+		t.Fatal(err)
+	}
+	if processed, _, err := h.reconciler.processNextQueuedMonitorRun(ctx, h.monitor, "orka-agents", "orka"); err != nil || processed == nil || processed.ID != handoff.ID || processed.Phase != repositoryMonitorRunPhaseSucceeded {
+		t.Fatalf("processed=%+v err=%v; want successful handoff retry", processed, err)
+	}
+	stored, err := h.store.GetMonitorItem(ctx, h.monitor.Namespace, h.monitor.Name, repositoryMonitorIssueKind, "42")
+	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhasePROpened || stored.LinkedPRNumber != 77 {
+		t.Fatalf("stored=%+v err=%v; want adoption after planning", stored, err)
 	}
 	if tasks := repositoryMonitorTestTaskCount(t, h.reconciler); tasks != 1 {
 		t.Fatalf("created %d tasks, want only the planner", tasks)
+	}
+}
+
+func (h *adoptHarness) requireUnrelatedRunDuringHandoffBackoff(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	other := h.commandRun(t, &store.MonitorItem{Number: 43}, "resume-other-issue", repositoryMonitorCommandIntentResume)
+	other.Phase = repositoryMonitorRunPhaseQueued
+	if err := h.store.CreateMonitorRun(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if processed, _, err := h.reconciler.processNextQueuedMonitorRun(ctx, h.monitor, "orka-agents", "orka"); err != nil || processed == nil || processed.ID != other.ID || processed.Phase != repositoryMonitorRunPhaseSucceeded {
+		t.Fatalf("processed=%+v err=%v; want unrelated run to succeed during handoff backoff", processed, err)
+	}
+	if processed, delay, err := h.reconciler.processNextQueuedMonitorRun(ctx, h.monitor, "orka-agents", "orka"); err != nil || processed != nil || delay <= repositoryMonitorCommandRetryDelay {
+		t.Fatalf("processed=%+v delay=%s err=%v; want no early handoff retry", processed, delay, err)
 	}
 }
 
@@ -597,9 +653,10 @@ func TestRepositoryMonitorAdoptionStopsAtPageLimit(t *testing.T) {
 	h.server.pulls = make([]adoptPullRequestFixture, repositoryMonitorAdoptMaxPages+1)
 	h.server.pulls[repositoryMonitorAdoptMaxPages] = adoptPullRequestFixture{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}
 	item := h.item(repositoryMonitorIssuePhaseDiscovered)
-	if created, err := h.run(t, item, "cmd-page-limit", repositoryMonitorCommandIntentImplement); err != nil || created != 1 || item.LinkedPRNumber != 0 {
-		t.Fatalf("created=%d linked=%d err=%v; want normal planning after page limit", created, item.LinkedPRNumber, err)
+	if created, err := h.run(t, item, "cmd-page-limit", repositoryMonitorCommandIntentImplement); !errors.Is(err, errRepositoryMonitorAdoptRetryable) || created != 0 || item.LinkedPRNumber != 0 {
+		t.Fatalf("created=%d linked=%d err=%v; want incomplete lookup without planning", created, item.LinkedPRNumber, err)
 	}
+	h.requireNoTask(t)
 }
 
 func TestRepositoryMonitorAdoptionDoesNotPostAfterIncompleteCommentScan(t *testing.T) {
@@ -794,6 +851,21 @@ func TestRepositoryMonitorAdoptionRetriesThrottledComment(t *testing.T) {
 		t.Fatalf("processed=%+v delay=%s err=%v; want no early retry", processed, delay, err)
 	}
 	h.requireNoTask(t)
+}
+
+func TestRepositoryMonitorAdoptionAdvancesPastFailedCommentClaim(t *testing.T) {
+	t.Parallel()
+	h := newAdoptHarness(t, "adopt-failed-claim")
+	h.server.pulls = []adoptPullRequestFixture{{Number: 77, Login: "orka-bot", Ref: "orka/issue-42-deadbeef00"}}
+	h.server.commentStatus = http.StatusForbidden
+	if _, err := h.run(t, h.item(repositoryMonitorIssuePhaseDiscovered), "cmd-forbidden", repositoryMonitorCommandIntentImplement); err != nil || h.server.commentCount() != 0 {
+		t.Fatalf("err=%v comments=%d; want adoption without posting a forbidden comment", err, h.server.commentCount())
+	}
+	h.server.commentStatus = 0
+	item := h.item(repositoryMonitorIssuePhaseDiscovered)
+	if _, err := h.run(t, item, "cmd-after-forbidden", repositoryMonitorCommandIntentImplement); err != nil || item.LinkedPRNumber != 77 || h.server.commentCount() != 1 {
+		t.Fatalf("err=%v linked=%d comments=%d; want a successful adoption after the failed claim", err, item.LinkedPRNumber, h.server.commentCount())
+	}
 }
 
 func TestRepositoryMonitorAdoptionRetriesRequestTimeout(t *testing.T) {

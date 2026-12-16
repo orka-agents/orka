@@ -32,7 +32,8 @@ const (
 	repositoryMonitorAdoptPullRequestPageSize  = 100
 	repositoryMonitorAdoptMaxPages             = 10
 	repositoryMonitorAdoptQueryField           = "query"
-	repositoryMonitorAdoptCommentLease         = repositoryMonitorGitHubRequestTimeout + repositoryMonitorMutationGraceMargin
+	repositoryMonitorAdoptScanTimeout          = repositoryMonitorGitHubRequestTimeout
+	repositoryMonitorAdoptCommentLease         = repositoryMonitorAdoptScanTimeout + repositoryMonitorGitHubRequestTimeout + repositoryMonitorMutationGraceMargin
 )
 
 type repositoryMonitorExistingPullRequest struct {
@@ -273,6 +274,8 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 	branchPrefix := repositoryMonitorIssueBranchPrefix(monitor, issueNumber)
 	baseBranch := effectiveRepositoryMonitorBranch(monitor)
 	baseURL := r.repositoryMonitorGitHubBaseURL()
+	scanCtx, cancel := context.WithTimeout(ctx, repositoryMonitorAdoptScanTimeout)
+	defer cancel()
 	for page := 1; page <= repositoryMonitorAdoptMaxPages; page++ {
 		query := url.Values{}
 		query.Set("state", "open")
@@ -281,7 +284,7 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 		query.Set("page", strconv.Itoa(page))
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), query.Encode())
 		var pulls []repositoryMonitorAdoptPullRequestResponse
-		header, err := r.repositoryMonitorGitHubGet(ctx, token, endpoint, &pulls)
+		header, err := r.repositoryMonitorGitHubGet(scanCtx, token, endpoint, &pulls)
 		if err != nil {
 			return nil, err
 		}
@@ -297,17 +300,17 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 			}
 		}
 		if !repositoryMonitorGitHubNextPage(header) {
-			break
+			return nil, nil
 		}
 	}
-	return nil, nil
+	return nil, fmt.Errorf("%w: adoption pull request lookup exceeded its page limit", errRepositoryMonitorAdoptRetryable)
 }
 
 func repositoryMonitorExistingPullRequestMarker(monitor *corev1alpha1.RepositoryMonitor, issueNumber, prNumber int64) string {
 	return fmt.Sprintf("<!-- orka:existing-pr monitor=%s issue=%d pr=%d -->", monitor.Name, issueNumber, prNumber)
 }
 
-var errRepositoryMonitorAdoptCommentScanIncomplete = errors.New("adoption comment lookup exceeded its page limit")
+var errRepositoryMonitorAdoptCommentScanIncomplete = errors.New("adoption comment lookup exceeded its scan budget")
 
 func (r *RepositoryMonitorReconciler) findExistingPullRequestComment(ctx context.Context, token, commentsURL, login, marker string) (*repositoryMonitorAdoptComment, error) {
 	for page := 1; page <= repositoryMonitorAdoptMaxPages; page++ {
@@ -380,10 +383,16 @@ func (r *RepositoryMonitorReconciler) postExistingPullRequestComment(ctx context
 	marker := repositoryMonitorExistingPullRequestMarker(monitor, issueNumber, pr.Number)
 	commentsURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", r.repositoryMonitorGitHubBaseURL(), url.PathEscape(owner), url.PathEscape(repository), issueNumber)
 	started := time.Now()
-	claimCtx, cancel := context.WithDeadline(ctx, started.Add(repositoryMonitorGitHubRequestTimeout))
+	claimCtx, cancel := context.WithDeadline(ctx, started.Add(repositoryMonitorAdoptScanTimeout+repositoryMonitorGitHubRequestTimeout))
 	defer cancel()
 	findComment := sync.OnceValues(func() (*repositoryMonitorAdoptComment, error) {
-		return r.findExistingPullRequestComment(claimCtx, token, commentsURL, pr.Login, marker)
+		scanCtx, cancel := context.WithDeadline(ctx, started.Add(repositoryMonitorAdoptScanTimeout))
+		defer cancel()
+		comment, err := r.findExistingPullRequestComment(scanCtx, token, commentsURL, pr.Login, marker)
+		if errors.Is(err, context.DeadlineExceeded) && scanCtx.Err() != nil && ctx.Err() == nil {
+			return nil, errRepositoryMonitorAdoptCommentScanIncomplete
+		}
+		return comment, err
 	})
 	mutation, err := r.claimExistingPullRequestComment(claimCtx, monitor, command, issueNumber, marker, started, findComment)
 	if err != nil || mutation == nil {
@@ -391,7 +400,9 @@ func (r *RepositoryMonitorReconciler) postExistingPullRequestComment(ctx context
 	}
 	comment, err := findComment()
 	if err == nil && comment == nil {
-		comment, err = r.createExistingPullRequestComment(claimCtx, token, commentsURL, marker, pr.Number)
+		postCtx, cancel := context.WithTimeout(claimCtx, repositoryMonitorGitHubRequestTimeout)
+		defer cancel()
+		comment, err = r.createExistingPullRequestComment(postCtx, token, commentsURL, marker, pr.Number)
 	}
 	if err == nil {
 		return r.completeExistingPullRequestComment(ctx, monitor, mutation, comment)
