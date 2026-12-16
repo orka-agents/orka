@@ -245,7 +245,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 		return skip(repositoryMonitorPublishSkipBlockedLabel, fmt.Sprintf("Pull request #%d review publishing skipped: blocked label %q is present", item.Number, blockedLabel), map[string]any{"label": blockedLabel})
 	}
 	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, *currentPR) {
-		return skip(repositoryMonitorPublishSkipNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: author is not selected", item.Number), nil)
+		return skip(repositoryMonitorSkipReasonAuthorNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: author is not selected", item.Number), nil)
 	}
 	if !repositoryMonitorPullRequestReviewed(monitor.Spec, *currentPR) {
 		return skip(repositoryMonitorPublishSkipNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: no review label is present", item.Number), nil)
@@ -518,7 +518,8 @@ func repositoryMonitorPublishSkipReasonRecoverable(reason string) bool {
 		repositoryMonitorPublishSkipBaseBranchMismatch,
 		repositoryMonitorPublishSkipDraftPR,
 		repositoryMonitorPublishSkipBlockedLabel,
-		repositoryMonitorPublishSkipNotIncluded:
+		repositoryMonitorPublishSkipNotIncluded,
+		repositoryMonitorSkipReasonAuthorNotIncluded:
 		return true
 	default:
 		return false
@@ -587,8 +588,12 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewPublish(ctx c
 	}
 	metadata["publishID"] = record.ID
 	metadata["phase"] = record.Phase
+	if record.ReviewTaskName != "" {
+		metadata[eventTaskNameField] = record.ReviewTaskName
+	}
 	if record.SkipReason != "" {
 		metadata["skipReason"] = record.SkipReason
+		metadata[eventReasonField] = record.SkipReason
 	}
 	if record.Error != "" {
 		metadata[errorField] = record.Error
