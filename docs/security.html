@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Security | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/security"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Security | Orka"><meta data-rh="true" name="description" content="Credential and network boundaries for ACP runtimes, native workers, and publication."><meta data-rh="true" property="og:description" content="Credential and network boundaries for ACP runtimes, native workers, and publication."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/security"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/security" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/security" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Security","item":"https://orka-agents.github.io/orka/docs/security"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.2fecc7c6.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.a2cd2a2b.js" defer="defer"></script>
 <script src="/orka/assets/js/main.cf31e725.js" defer="defer"></script>
 </head>
 <body>
@@ -317,6 +317,30 @@ RBAC, Leases, stores, Services, Secrets, and execution data planes</li>
 <li class="">Workers cannot submit results to namespaces other than their own</li>
 <li class="">All access denials are logged with caller identity and IP address</li>
 </ul>
+<p>An operator can list observer ServiceAccounts, such as an audit collector or a
+SIEM exporter, with <code>--namespace-isolation-observers</code> (Helm:
+<code>controller.namespaceIsolation.observers</code>) as exact
+<code>&lt;namespace&gt;/&lt;serviceaccount&gt;</code> entries. A listed observer may read the routes
+marked <code>Observer read</code>, the Task record and its evidence, in the watched
+namespace from its own namespace:</p>
+<ul>
+<li class="">Only TokenReview-authenticated ServiceAccounts whose username matches an
+entry exactly are observers. OIDC, GitHub sign-in and transaction-token
+callers, groups and wildcards never are.</li>
+<li class="">Only the namespace comparison is skipped, and only on marked <code>GET</code> routes in
+the watched namespace. The watched-namespace check, the route&#x27;s
+SubjectAccessReviews, Gateway checks and AHP privacy still apply, so a
+RoleBinding in the watched namespace is the grant. Writes, unmarked routes
+such as <code>GET /api/v1/tasks/:id/children</code>, <code>exec</code> and <code>files</code>, and internal
+routes keep isolation.</li>
+<li class="">Observers are held to AHP privacy like people: Orka shows them no agent-host
+turns. Their Kubernetes Task grant still shows those Task objects directly, so
+listing an observer trusts it with every Task object in the watched namespace.</li>
+<li class="">Startup fails on a malformed entry or one in a namespace Orka uses, and every
+relaxed request writes one audit line.</li>
+</ul>
+<p>See <a class="" href="/orka/docs/api-authorization#namespace-isolation-observers">Namespace isolation observers</a>
+for the RBAC to grant, its warnings, the audit line and revocation.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="external-oidc-callers">External OIDC callers<a href="#external-oidc-callers" class="hash-link" aria-label="Direct link to External OIDC callers" title="Direct link to External OIDC callers" translate="no">​</a></h3>
 <p>When OIDC API authentication is enabled, configure an explicit subject allowlist and namespace binding. For GitHub Actions, allow only the trusted repository, branch, environment, or workflow subjects that should call Orka; issuer and audience validation alone is not an authorization policy. Authorized OIDC callers are assigned <code>--oidc-namespace</code> (default <code>default</code>) so <code>--enforce-namespace-isolation=true</code> prevents them from selecting arbitrary tenant namespaces.</p>
 <div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#9CDCFE;--prism-background-color:#1E1E1E"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#9CDCFE;background-color:#1E1E1E"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#9CDCFE"><span class="token plain">--oidc-issuer=https://token.actions.githubusercontent.com</span><br></div><div class="token-line" style="color:#9CDCFE"><span class="token plain">--oidc-audience=orka-ci</span><br></div><div class="token-line" style="color:#9CDCFE"><span class="token plain">--oidc-allowed-subjects=repo:my-org/my-repo:ref:refs/heads/main</span><br></div><div class="token-line" style="color:#9CDCFE"><span class="token plain">--oidc-namespace=ci</span><br></div><div class="token-line" style="color:#9CDCFE"><span class="token plain">--enforce-namespace-isolation=true</span><br></div></code></pre></div></div>
@@ -340,6 +364,10 @@ controller access to the other installation&#x27;s resources.</p>
 <ul>
 <li class="">Authentication failures (missing/invalid tokens)</li>
 <li class="">Namespace access denials (isolation violations, watch-namespace mismatches)</li>
+<li class="">Each request a listed namespace isolation observer makes on a relaxed route,
+with its route authorization decision and response status, on the
+<code>namespace-isolation-observer-audit</code> logger, which the controller&#x27;s log level
+does not filter</li>
 <li class="">Cross-namespace worker access attempts</li>
 <li class="">Every call made with an Agent identity, issued or refused, on the
 <code>agent-identity-audit</code> logger: the Agent, identity, issuer instance, mode,
