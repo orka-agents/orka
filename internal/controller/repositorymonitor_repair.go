@@ -1118,6 +1118,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx
 		return repairJobCharged, nil
 	}
 	if repairbudget.HasUnknownExecutionOutcome(task.Status) {
+		if storedInfrastructureFailure {
+			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
+		}
 		return repairJobCharged, nil
 	}
 	if storedInfrastructureFailure {

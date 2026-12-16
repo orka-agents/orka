@@ -376,7 +376,11 @@ func TestRepositoryMonitorLegacyUnknownRepairOutcomeStaysCharged(t *testing.T) {
 			require.Equal(t, 1, countHead)
 			persisted, err := fixture.db.GetRepairJob(fixture.ctx, fixture.monitor.Namespace, job.ID)
 			require.NoError(t, err)
-			require.Equal(t, legacyError, persisted.LastError)
+			require.Equal(t, "task ended in phase Failed", persisted.LastError)
+			require.NoError(t, fixture.r.Delete(fixture.ctx, task))
+			_, countPR, countHead = fixture.policy()
+			require.Equal(t, 1, countPR)
+			require.Equal(t, 1, countHead)
 		})
 	}
 }
