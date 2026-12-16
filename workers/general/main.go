@@ -52,12 +52,17 @@ func (err *commandExitError) Unwrap() error {
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		if _, ok := errors.AsType[validationCommandExitError](err); !ok {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
 		os.Exit(generalWorkerExitCode(err))
 	}
 }
 
 func generalWorkerExitCode(err error) int {
+	if exitErr, ok := errors.AsType[validationCommandExitError](err); ok {
+		return exitErr.code
+	}
 	if errors.Is(err, errValidationCommandUnavailable) || errors.Is(err, errValidationDeltaUnavailable) {
 		return workerenv.RepositoryValidationUnavailableExitCode
 	}

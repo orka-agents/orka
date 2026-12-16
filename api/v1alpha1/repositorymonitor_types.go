@@ -881,6 +881,18 @@ type RepositoryMonitorValidationSpec struct {
 	// +optional
 	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
 
+	// OutputTailBytes keeps the last N bytes of the validation command's
+	// combined stdout and stderr, redacted inside the validation container and
+	// again by the controller, as untrusted review evidence. The reviewer, the
+	// review record and repair Tasks can read it. 0 (the default) discards all
+	// output. When enabled, the capturing process and its threads count
+	// against the validation process limit, leaving the command a few fewer.
+	// The capturing process reaps orphaned descendants of the command.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=4096
+	// +optional
+	OutputTailBytes *int32 `json:"outputTailBytes,omitempty"`
+
 	// Resources sets CPU and memory for the validation container. Omitted values
 	// keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
 	// +optional
