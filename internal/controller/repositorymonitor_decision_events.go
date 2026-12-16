@@ -9,6 +9,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 const (
@@ -132,7 +133,22 @@ func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(
 	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 		return err
 	}
-	return r.Store.UpsertMonitorItem(ctx, item)
+	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+		return err
+	}
+	if reason == repositoryMonitorImplementationAttemptBudget && command != nil && command.ID != "" {
+		statusRecord := &store.ActionRecord{
+			ID:             "implementation-budget-" + command.ID,
+			CommandEventID: command.ID,
+			ActionKind:     repositoryMonitorIssueActionImplementation,
+			SnapshotDigest: item.SnapshotDigest,
+			Summary:        "Orka could not schedule another implementation attempt.",
+		}
+		if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, statusRecord); err != nil {
+			log.FromContext(ctx).Info("Could not refresh implementation budget status comment", "issue", item.Number)
+		}
+	}
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, actionKind string) error {

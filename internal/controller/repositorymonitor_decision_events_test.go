@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,6 +219,45 @@ func TestRepositoryMonitorBlockedImplementationRecordsDecisionEvent(t *testing.T
 				t.Fatalf("blocked metadata = %v, want reason %s and policy %s for %s", metadata, tt.wantReason, tt.wantPolicy, command.ID)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorExhaustedBudgetUpdatesIssueStatusPerCommand(t *testing.T) {
+	t.Parallel()
+	monitor, secret := repositoryMonitorInventoryTestObjects("implementation-budget-status")
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	var updates atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPatch || req.URL.Path != "/repos/orka-agents/orka/issues/comments/4201" {
+			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var payload map[string]string
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			t.Errorf("decode status update: %v", err)
+		} else if !strings.Contains(payload["body"], "Implementation attempt budget exhausted") || !strings.Contains(payload["body"], "monitor issue reset-attempts") {
+			t.Error("status update did not include the budget block and reset command")
+		}
+		updates.Add(1)
+		_, _ = w.Write([]byte(`{"id":4201}`))
+	}))
+	t.Cleanup(server.Close)
+	reconciler := &RepositoryMonitorReconciler{
+		Store: setupControllerSQLiteStore(t), Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build(), GitHubAPIBaseURL: server.URL,
+	}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, StatusCommentID: "4201"}
+	for _, id := range []string{"implement-first", "implement-first", "implement-second"} {
+		command := &store.CommandEvent{ID: id, Intent: repositoryMonitorCommandIntentImplement}
+		if err := reconciler.blockRepositoryMonitorIssueImplementation(t.Context(), monitor, nil, command, item, repositoryMonitorImplementationAttemptBudget); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count := updates.Load(); count != 2 {
+		t.Fatalf("status updates = %d, want one for each distinct command", count)
 	}
 }
 

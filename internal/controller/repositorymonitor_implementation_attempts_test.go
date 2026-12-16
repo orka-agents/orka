@@ -193,8 +193,12 @@ func TestRepositoryMonitorSecretLikeGuidanceMatchesAttemptAccounting(t *testing.
 	}
 	for _, tc := range cases {
 		summary := repositoryMonitorIssueFailedTaskSummary(repositoryMonitorIssueActionImplementation, tc.task)
-		if !strings.Contains(summary, "request implementation again") {
-			t.Errorf("%s: summary = %q, want retry guidance", tc.name, summary)
+		if tc.counted {
+			if !strings.Contains(summary, "`resume` before `implement`") || !strings.Contains(summary, "`reset-attempts`") || strings.Contains(summary, "request implementation again") {
+				t.Errorf("%s: summary = %q, want resume and reset guidance", tc.name, summary)
+			}
+		} else if !strings.Contains(summary, "request implementation again") {
+			t.Errorf("%s: summary = %q, want direct retry guidance", tc.name, summary)
 		}
 		if got := strings.Contains(summary, "counts against the per-issue attempt limit") && !strings.Contains(summary, "does not count"); got != tc.counted {
 			t.Errorf("%s: summary = %q, counted statement = %v, want %v", tc.name, summary, got, tc.counted)

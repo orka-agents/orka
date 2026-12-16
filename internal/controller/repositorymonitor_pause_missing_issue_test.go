@@ -56,6 +56,7 @@ func TestRepositoryMonitorPauseMissingIssueSettlesAttempt(t *testing.T) {
 			issue := repositoryMonitorIssue{Number: 42, Title: "Completed issue", Body: "Original requirements", State: "open", Labels: []string{"bug"}}
 			item := repositoryMonitorItemFromIssue(monitor, issue, nil)
 			item.WorkflowPhase = repositoryMonitorIssuePhasePaused
+			item.SkipReason = repositoryMonitorSkipReasonBlockedLabel
 			item.LabelsJSON = `["bug","orka:pause"]`
 			item.LastActionKind = repositoryMonitorIssueActionImplementation
 			item.LastActionTaskName = "completed-paused-implementation"

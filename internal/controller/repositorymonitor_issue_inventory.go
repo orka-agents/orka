@@ -182,7 +182,13 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 				continue
 			}
 		}
-		resetTrackedPublisher := repositoryMonitorIssueHasResetTrackedPublisher(existing)
+		var resetTrackedPublisher bool
+		if existing != nil && existing.SnapshotDigest != item.SnapshotDigest {
+			resetTrackedPublisher, err = r.repositoryMonitorIssueHasResetTrackedPublisher(ctx, existing, "")
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+		}
 		supersededPausedResult := existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhasePaused && existing.LastActionID != "" &&
 			existing.SnapshotDigest != item.SnapshotDigest && guardReason == "" && !resetTrackedPublisher
 		if supersededPausedResult {
@@ -536,10 +542,42 @@ func repositoryMonitorIssueRetainGuardedWorkflow(spec corev1alpha1.RepositoryMon
 	return repositoryMonitorIssuePhaseAwaitingTask(existing.WorkflowPhase)
 }
 
-func repositoryMonitorIssueHasResetTrackedPublisher(item *store.MonitorItem) bool {
-	return item != nil && item.LastCommandIntent == repositoryMonitorCommandIntentResetAttempts && item.LastActionTaskName != "" &&
+func repositoryMonitorIssueHasTrackedPublisher(item *store.MonitorItem) bool {
+	return item != nil && item.LastActionTaskName != "" &&
 		repositoryMonitorIssuePhaseAwaitingTask(item.WorkflowPhase) &&
 		(item.LastActionKind == repositoryMonitorIssueActionImplementation || item.LastActionKind == repositoryMonitorIssueActionMutateToPR)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorIssueHasResetTrackedPublisher(ctx context.Context, item *store.MonitorItem, snapshot string) (bool, error) {
+	if !repositoryMonitorIssueHasTrackedPublisher(item) {
+		return false, nil
+	}
+	filter := store.WorkActionFilter{
+		Namespace: item.MonitorNamespace, MonitorName: item.MonitorName, TargetKind: item.Kind, TargetNumber: item.Number,
+		Intent: repositoryMonitorCommandIntentResetAttempts, Status: repositoryMonitorWorkActionStatusSucceeded, TaskName: item.LastActionTaskName, Limit: 200,
+	}
+	for {
+		actions, next, err := r.Store.ListWorkActions(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		for _, action := range actions {
+			if !repositoryMonitorAttemptResetRecorded(&action, item.Number) {
+				continue
+			}
+			var metadata map[string]any
+			if err := json.Unmarshal([]byte(action.MetadataJSON), &metadata); err != nil {
+				return false, err
+			}
+			if retained := stringField(metadata, repositoryMonitorResetPublisherSnapshotKey); retained != "" && (snapshot == "" || snapshot == retained) {
+				return true, nil
+			}
+		}
+		if next == "" {
+			return false, nil
+		}
+		filter.Cursor = next
+	}
 }
 
 func repositoryMonitorMatchingLabel(policyLabels, itemLabels []string) string {

@@ -1042,7 +1042,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorIssueTask(
 	var raw []byte
 	if superseded := repositoryMonitorSupersededIssueRecord(item, task, storedRecord, actionKind); superseded != nil {
 		var delivered bool
-		raw, delivered, err = r.repositoryMonitorResetTrackedDelivery(ctx, item, task, storedRecord, actionKind)
+		raw, delivered, err = r.repositoryMonitorResetTrackedDelivery(ctx, item, task, storedRecord, actionKind, superseded.SnapshotDigest)
 		if err != nil {
 			return false, err
 		}
@@ -1117,8 +1117,8 @@ func repositoryMonitorSupersededIssueRecord(item *store.MonitorItem, task *corev
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorResetTrackedDelivery(ctx context.Context, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ActionRecord, actionKind string) ([]byte, bool, error) {
-	if !repositoryMonitorIssueHasResetTrackedPublisher(item) || task.Name != item.LastActionTaskName || actionKind != item.LastActionKind ||
+func (r *RepositoryMonitorReconciler) repositoryMonitorResetTrackedDelivery(ctx context.Context, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ActionRecord, actionKind, snapshot string) ([]byte, bool, error) {
+	if task.Name != item.LastActionTaskName || actionKind != item.LastActionKind ||
 		task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
 		return nil, false, nil
 	}
@@ -1127,6 +1127,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorResetTrackedDelivery(ctx 
 		if record.ActionKind != actionKind || record.TaskName != task.Name || (digest != "" && record.SnapshotDigest != "" && digest != record.SnapshotDigest) {
 			return nil, false, nil
 		}
+	}
+	if retained, err := r.repositoryMonitorIssueHasResetTrackedPublisher(ctx, item, snapshot); err != nil || !retained {
+		return nil, false, err
 	}
 	branch := repositoryMonitorIssueTaskPushBranch(task)
 	if actionKind == repositoryMonitorIssueActionImplementation {
@@ -1387,7 +1390,14 @@ func repositoryMonitorIssueFailedTaskSummary(actionKind string, task *corev1alph
 		return fmt.Sprintf("Task `%s` timed out before producing a result.", name)
 	}
 	if guidance := repositoryMonitorWorkspaceValidationGuidance(task); guidance != "" {
-		return fmt.Sprintf("Task `%s` produced changes that were rejected before publication: %s.", name, guidance)
+		summary := fmt.Sprintf("Task `%s` produced changes that were rejected before publication: %s.", name, guidance)
+		if actionKind == repositoryMonitorIssueActionImplementation {
+			if repositoryMonitorTaskRejectedBeforePublication(task) {
+				return summary + " Fix the rejected content, then request implementation again. This attempt does not count against the per-issue attempt limit."
+			}
+			return summary + " This attempt counts against the per-issue attempt limit. Fix the rejected content, then run `resume` before `implement`. If the attempt budget is exhausted, run `reset-attempts` before retrying."
+		}
+		return summary
 	}
 	return fmt.Sprintf("Task `%s` ended in phase %s without producing a valid result.", name, phase)
 }
@@ -1399,11 +1409,7 @@ func repositoryMonitorWorkspaceValidationGuidance(task *corev1alpha1.Task) strin
 	lower := strings.ToLower(task.Status.Delivery.Message)
 	switch {
 	case strings.Contains(lower, "secret-like"):
-		guidance := "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values, then request implementation again"
-		if repositoryMonitorTaskRejectedBeforePublication(task) {
-			return guidance + ". This attempt was rejected before publication, so it does not count against the per-issue attempt limit"
-		}
-		return guidance + ". This attempt counts against the per-issue attempt limit"
+		return "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values"
 	case strings.Contains(lower, "binary"):
 		return "a changed file is binary, and implementation may only publish text changes"
 	default:
@@ -1513,6 +1519,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		return false, nil
 	}
 	wasPaused := item.WorkflowPhase == repositoryMonitorIssuePhasePaused && item.LastActionID == record.ID
+	previousReason := item.SkipReason
 	item.LastActionID = record.ID
 	item.LastActionKind = record.ActionKind
 	item.LastActionTaskName = record.TaskName
@@ -1529,7 +1536,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 		if reason := repositoryMonitorIssueCommandSkipReason(monitor.Spec, repositoryMonitorIssue{Labels: currentLabels}); reason != "" {
 			item.WorkflowPhase = repositoryMonitorIssuePhasePaused
 			item.SkipReason = reason
-			if wasPaused {
+			if wasPaused && previousReason == reason {
 				return false, nil
 			}
 			return true, r.Store.UpsertMonitorItem(ctx, item)
@@ -1829,6 +1836,8 @@ func (r *RepositoryMonitorReconciler) sanitizeSupersededImplementationResult(ctx
 	return sensitive, nil
 }
 
+const repositoryMonitorResetPublisherSnapshotKey = "retainedPublisherSnapshotDigest"
+
 func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationAttempts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem) error {
 	actionID := store.RepositoryMonitorWorkActionID(command.ID, repositoryMonitorCommandIntentResetAttempts)
 	existing, err := r.Store.GetWorkAction(ctx, monitor.Namespace, actionID)
@@ -1839,7 +1848,17 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationA
 		return nil
 	}
 	if !repositoryMonitorAttemptResetRecorded(existing, item.Number) {
-		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionPhaseAttemptsReset, "", ""); err != nil {
+		var taskName string
+		var metadata map[string]any
+		snapshot, err := r.repositoryMonitorResetPublisherSnapshot(ctx, item)
+		if err != nil {
+			return err
+		}
+		if snapshot != "" {
+			taskName = item.LastActionTaskName
+			metadata = map[string]any{repositoryMonitorResetPublisherSnapshotKey: snapshot}
+		}
+		if err := r.recordRepositoryMonitorWorkActionStateWithMetadata(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorCommandIntentResetAttempts, repositoryMonitorWorkActionStatusSucceeded, repositoryMonitorWorkActionPhaseAttemptsReset, taskName, "", metadata); err != nil {
 			return err
 		}
 	}
@@ -1847,6 +1866,30 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorIssueImplementationA
 		return err
 	}
 	return r.Store.UpsertMonitorItem(ctx, item)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorResetPublisherSnapshot(ctx context.Context, item *store.MonitorItem) (string, error) {
+	if !repositoryMonitorIssueHasTrackedPublisher(item) {
+		return "", nil
+	}
+	var task corev1alpha1.Task
+	if err := r.Get(ctx, types.NamespacedName{Namespace: item.MonitorNamespace, Name: item.LastActionTaskName}, &task); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if snapshot := task.Annotations[repositoryMonitorIssueAnnotationSnapshotDigest]; snapshot != "" {
+		return snapshot, nil
+	}
+	record, err := r.Store.GetActionRecord(ctx, item.MonitorNamespace, repositoryMonitorIssueActionRecordID(&task))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return record.SnapshotDigest, nil
 }
 
 func (r *RepositoryMonitorReconciler) clearIssueAttemptBudgetBlockAfterReset(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) error {
