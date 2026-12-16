@@ -469,6 +469,8 @@ type MonitorEventFilter struct {
 	ItemKind    string
 	ItemNumber  int64
 	EventType   string
+	Since       time.Time
+	Until       time.Time
 	Limit       int
 	Cursor      string
 }
