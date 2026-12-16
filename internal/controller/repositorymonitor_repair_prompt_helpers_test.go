@@ -15,5 +15,10 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPrompt(ctx con
 		input := r.buildRepositoryMonitorRepairCIInput(ctx, monitor, testRepositoryMonitorRepo, pr)
 		ciInput = &input
 	}
-	return r.buildRepositoryMonitorRepairPromptWithCI(ctx, monitor, intent, testRepositoryMonitorRepo, pr, item, ciInput)
+	return r.buildRepositoryMonitorRepairPromptWithCI(ctx, monitor, intent, pr, item, ciInput)
+}
+
+func (r *RepositoryMonitorReconciler) buildRepositoryMonitorRepairPromptWithCI(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, intent string, pr repositoryMonitorPullRequest, item *store.MonitorItem, ciInput *repositoryMonitorRepairCIInput) (string, error) {
+	prompt, _, err := r.buildRepositoryMonitorRepairPromptAndPolicy(ctx, monitor, intent, testRepositoryMonitorRepo, pr, item, ciInput)
+	return prompt, err
 }

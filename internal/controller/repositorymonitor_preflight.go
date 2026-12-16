@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -229,11 +230,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckPathScope(
 			return repositoryMonitorPreflightResult{Allowed: true}, nil
 		}
 		fileScoped++
-		if repositoryMonitorPathIsControlPath(path) {
+		if harnessv2.WorkspaceDeltaRepositoryControlPath(path) {
 			deniedControl++
 			continue
 		}
-		if !repositoryMonitorImplementationPathAllowed(monitor, path) {
+		if !repositoryMonitorPathEditable(monitor, path) {
 			disallowed++
 		}
 	}
@@ -252,13 +253,6 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPreflightCheckPathScope(
 		}, nil
 	}
 	return repositoryMonitorPreflightResult{Allowed: true}, nil
-}
-
-func repositoryMonitorPathIsControlPath(path string) bool {
-	lower := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(path), "\\", "/"), "./"))
-	return strings.HasPrefix(lower, ".github/workflows/") ||
-		strings.HasPrefix(lower, "config/rbac/") ||
-		(strings.HasPrefix(lower, "charts/") && strings.Contains(lower, "secret"))
 }
 
 func repositoryMonitorCommandClearsRepairPark(command *store.CommandEvent) bool {

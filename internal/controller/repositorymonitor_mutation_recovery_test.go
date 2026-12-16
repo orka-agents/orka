@@ -198,6 +198,14 @@ func (f *mutationRecoveryFixture) seedMutation(t *testing.T, mutation *store.Git
 	}
 }
 
+func (f *mutationRecoveryFixture) seedItem(t *testing.T, item *store.MonitorItem) {
+	t.Helper()
+	seeded := *item
+	if err := f.db.UpsertMonitorItem(t.Context(), &seeded); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *mutationRecoveryFixture) mutation(t *testing.T, id string) *store.GitHubMutationRecord {
 	t.Helper()
 	got, err := f.db.GetGitHubMutationRecord(t.Context(), f.monitor.Namespace, id)
@@ -264,6 +272,7 @@ func TestRepositoryMonitorStatusCommentAdoptsOwnedCommentAndPatchesCurrentBody(t
 		t.Run("seeded "+status, func(t *testing.T) {
 			f := newMutationRecoveryFixture(t, "adopt-"+status)
 			item, record, mutationID := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+			f.seedItem(t, item)
 			f.seedMutation(t, abandonedMutation(mutationID, repositoryMonitorIssueStatusCreateOperation, status, item))
 			f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker()+"\n\nold body", true)}
 
@@ -524,6 +533,7 @@ func TestRepositoryMonitorStatusCommentRecoversSucceededCreateWhoseItemWriteWasL
 func TestRepositoryMonitorStatusCommentRecoversAdoptedCommentWhenItemWriteFails(t *testing.T) {
 	f := newMutationRecoveryFixture(t, "adopt-item-write-fails")
 	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
+	f.seedItem(t, item)
 	f.seedUnsettledCreate(t, item)
 	f.github.comments = []map[string]any{ownedMarkerComment(5005, f.statusMarker(), true)}
 	f.reconciler.Store = &itemWriteFailStore{RepositoryMonitorStore: f.db, failOn: 1}
@@ -545,6 +555,7 @@ func TestRepositoryMonitorStatusCommentRecoversRecreatedCommentWhenItemWriteFail
 	f := newMutationRecoveryFixture(t, "recreate-item-write-fails")
 	item, record, _ := issueStatusRecoveryInputs(f, repositoryMonitorIssueStatusCreateOperation)
 	item.StatusCommentID = "111"
+	f.seedItem(t, item)
 	f.github.patchStatus = http.StatusNotFound
 	f.reconciler.Store = &itemWriteFailStore{RepositoryMonitorStore: f.db, failOn: 2}
 

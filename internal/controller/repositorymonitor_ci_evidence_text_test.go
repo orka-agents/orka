@@ -74,7 +74,7 @@ func repositoryMonitorEvidenceTextTestPrompt(t *testing.T, github *repositoryMon
 	monitor.Spec.Repair.CIEvidence.Text = optIn
 	pr := repositoryMonitorPullRequest{Number: 51, HeadSHA: "head51"}
 	input := reconciler.buildRepositoryMonitorRepairCIInput(context.Background(), monitor, "orka-agents/orka", pr)
-	prompt, err := reconciler.buildRepositoryMonitorRepairPromptWithCI(context.Background(), monitor, repositoryMonitorCommandIntentFixCI, "orka-agents/orka", pr, &store.MonitorItem{}, &input)
+	prompt, err := reconciler.buildRepositoryMonitorRepairPromptWithCI(context.Background(), monitor, repositoryMonitorCommandIntentFixCI, pr, &store.MonitorItem{}, &input)
 	if err != nil {
 		t.Fatal(err)
 	}
