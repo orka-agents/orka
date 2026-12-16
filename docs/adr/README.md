@@ -152,12 +152,12 @@ How monitors review and repair pull requests.
 
 ### Teammates
 
-Long-lived agents owned by a person, reachable from several channels, that act only through
-Orka's own primitives.
+Long-lived agents owned by a person, with one private conversation that survives restarts and
+rotation.
 
 | # | Decision | Status |
 | --- | --- | --- |
-| [0091](0091-teammates.md) | Teammates: an owned, long-lived agent that acts only through Orka's own primitives | Proposed |
+| [0091](0091-teammates.md) | Teammates: an owned, long-lived agent with one private conversation | Proposed |
 
 ### Repository security scans
 
