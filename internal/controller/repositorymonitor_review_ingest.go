@@ -125,9 +125,9 @@ type repositoryMonitorValidationResult struct {
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
-	needsRequeue, err := r.reconcileRepositoryMonitorSupersessions(ctx, monitor)
-	if err != nil || r.ResultStore == nil {
-		return false, needsRequeue, err
+	needsRequeue := r.reconcileRepositoryMonitorSupersessions(ctx, monitor)
+	if r.ResultStore == nil {
+		return false, needsRequeue, nil
 	}
 
 	var items []store.MonitorItem

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -27,6 +29,7 @@ const (
 	repositoryMonitorSupersessionPendingLabel = "orka.ai/review-supersession-pending"
 	repositoryMonitorSupersessionHead         = "orka.ai/review-supersession-head"
 	repositoryMonitorSupersessionRun          = "orka.ai/review-supersession-run"
+	repositoryMonitorSupersessionTracking     = "orka.ai/review-supersession-tracking"
 )
 
 type repositoryMonitorSupersessionOutcome int
@@ -38,7 +41,7 @@ const (
 )
 
 func (r *RepositoryMonitorReconciler) supersedeRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem) (repositoryMonitorSupersessionOutcome, error) {
-	if existing == nil || existing.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(existing.LastReviewID) == "" || strings.TrimSpace(pr.HeadSHA) == "" {
+	if run.CommandEventID != "" || existing == nil || strings.TrimSpace(existing.LastReviewID) == "" || strings.TrimSpace(pr.HeadSHA) == "" {
 		return repositoryMonitorSupersessionUnchanged, nil
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
@@ -65,10 +68,10 @@ func (r *RepositoryMonitorReconciler) supersedeRepositoryMonitorReview(ctx conte
 	request := &repositoryMonitorSupersessionRequest{head: pr.HeadSHA, run: run.ID, monitorUID: string(monitor.UID)}
 	requested, err := r.requestRepositoryMonitorTaskCancellation(ctx, reader, reviewTask, request)
 	if err != nil || !requested {
-		return repositoryMonitorSupersessionSkip, err
+		return repositoryMonitorSupersessionUnchanged, err
 	}
 	if _, err := r.settleSupersededRepositoryMonitorValidationTask(ctx, reader, monitor, reviewTask); err != nil {
-		return repositoryMonitorSupersessionUnchanged, err
+		log.FromContext(ctx).Error(err, "failed to cancel superseded validation", "review", reviewTask.Name)
 	}
 	return repositoryMonitorSupersessionRecorded, r.recordRepositoryMonitorSupersession(ctx, monitor, item, reviewTask, pr.Number)
 }
@@ -99,20 +102,23 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorSupersession(ctx co
 	return r.Store.UpsertMonitorItem(ctx, item)
 }
 
-func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersessions(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
+func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersessions(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) bool {
+	logger := log.FromContext(ctx)
 	var tasks corev1alpha1.TaskList
 	if err := r.List(ctx, &tasks, crclient.InNamespace(monitor.Namespace), crclient.MatchingLabels{repositoryMonitorSupersessionPendingLabel: string(monitor.UID)}); err != nil {
-		return false, err
+		logger.Error(err, "failed to list superseded review tasks")
+		return true
 	}
 	pending := false
 	for i := range tasks.Items {
-		settled, err := r.reconcileRepositoryMonitorSupersession(ctx, monitor, &tasks.Items[i])
+		task := &tasks.Items[i]
+		settled, err := r.reconcileRepositoryMonitorSupersession(ctx, monitor, task)
 		if err != nil {
-			return pending, err
+			logger.Error(err, "failed to reconcile superseded review task", "review", task.Name)
 		}
-		pending = pending || !settled
+		pending = pending || err != nil || !settled
 	}
-	return pending, nil
+	return pending
 }
 
 func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) (bool, error) {
@@ -121,12 +127,11 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx
 		validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, number) != nil {
 		return true, nil
 	}
-	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(number, 10))
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return false, err
-	}
-	if err := r.recordRepositoryMonitorSupersession(ctx, monitor, item, task, number); err != nil {
-		return false, err
+	tracking := task.Annotations[repositoryMonitorSupersessionTracking] == "true"
+	if !tracking {
+		if err := r.recoverRepositoryMonitorSupersession(ctx, monitor, task, number); err != nil {
+			return false, err
+		}
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
 	settled, err := r.settleSupersededRepositoryMonitorValidationTask(ctx, reader, monitor, task)
@@ -134,12 +139,59 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx
 		return false, err
 	}
 	cleaned, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, &store.ReviewRecord{})
-	if err != nil || !cleaned {
-		return false, err
+	if err != nil || !cleaned || tracking {
+		return cleaned, err
 	}
 	base := task.DeepCopy()
-	delete(task.Labels, repositoryMonitorSupersessionPendingLabel)
+	if strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) != "" {
+		task.Annotations[repositoryMonitorSupersessionTracking] = "true"
+	} else {
+		delete(task.Labels, repositoryMonitorSupersessionPendingLabel)
+	}
 	return true, crclient.IgnoreNotFound(r.Patch(ctx, task, crclient.MergeFromWithOptions(base, crclient.MergeFromWithOptimisticLock{})))
+}
+
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorSupersession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, number int64) error {
+	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(number, 10))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err := r.recordRepositoryMonitorSupersession(ctx, monitor, item, task, number); err != nil {
+		return err
+	}
+	head := task.Annotations[repositoryMonitorSupersessionHead]
+	if item != nil && (item.LastReviewedHeadSHA == head || (item.HeadSHA == head && item.LastReviewID != "")) {
+		return nil
+	}
+	filter := store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head, Phase: repositoryMonitorRunPhaseQueued, Limit: 50}
+	for {
+		runs, next, err := r.Store.ListMonitorRuns(ctx, filter)
+		if err != nil {
+			return err
+		}
+		for _, run := range runs {
+			if run.CommandEventID == "" {
+				return nil
+			}
+		}
+		if next == "" {
+			break
+		}
+		filter.Cursor = next
+	}
+	id := "supersession-" + repositoryMonitorShortHash(string(monitor.UID)+"/"+task.Name+"/"+string(task.UID)+"/"+head)
+	return ignoreRepositoryMonitorSupersessionRunConflict(r.Store.CreateMonitorRun(ctx, &store.MonitorRun{
+		ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "supersession",
+		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head,
+		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now(),
+	}))
+}
+
+func ignoreRepositoryMonitorSupersessionRunConflict(err error) error {
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
 }
 
 func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx context.Context, reader crclient.Reader, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, pr repositoryMonitorPullRequest) (*corev1alpha1.Task, error) {
@@ -239,10 +291,6 @@ func repositoryMonitorTaskAcceptsCancellation(task *corev1alpha1.Task) bool {
 	if strings.TrimSpace(task.Spec.Schedule) != "" {
 		return false
 	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning:
-		return true
-	default:
-		return false
-	}
+	phase := task.Status.Phase
+	return phase == "" || phase == corev1alpha1.TaskPhasePending || phase == corev1alpha1.TaskPhaseRunning
 }

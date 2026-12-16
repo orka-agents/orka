@@ -31,10 +31,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/security"
@@ -1280,10 +1282,30 @@ func (r *RepositoryMonitorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 func repositoryMonitorControllerBuilder(mgr ctrl.Manager) *builder.Builder {
+	validationCreated := handler.EnqueueRequestsFromMapFunc(repositoryMonitorValidationOwnerRequests)
+	createOnly := builder.WithPredicates(predicate.Funcs{
+		UpdateFunc:  func(event.UpdateEvent) bool { return false },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	})
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.RepositoryMonitor{}).
 		Owns(&corev1alpha1.Task{}, builder.WithPredicates(repositoryMonitorOwnedTaskPredicate())).
+		Watches(&corev1alpha1.Task{}, validationCreated, createOnly).
+		WatchesMetadata(&corev1.Secret{}, validationCreated, createOnly).
 		Named("repositorymonitor")
+}
+
+func repositoryMonitorValidationOwnerRequests(_ context.Context, object client.Object) []ctrl.Request {
+	annotations := object.GetAnnotations()
+	monitor := annotations[labels.AnnotationRepositoryMonitorName]
+	parent := metav1.GetControllerOfNoCopy(object)
+	if monitor == "" || object.GetLabels()[labels.LabelPurpose] != repositoryMonitorValidationPurpose || parent == nil ||
+		parent.Kind != "Task" || parent.APIVersion != corev1alpha1.GroupVersion.String() ||
+		string(parent.UID) != annotations[labels.AnnotationParentTaskUID] || parent.Name != annotations[labels.AnnotationParentTaskName] {
+		return nil
+	}
+	return []ctrl.Request{{NamespacedName: types.NamespacedName{Namespace: object.GetNamespace(), Name: monitor}}}
 }
 
 func repositoryMonitorOwnedTaskPredicate() predicate.Predicate {

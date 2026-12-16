@@ -4777,7 +4777,7 @@ func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
 	const requestKey = "same-label-request"
 	create := func() (string, bool, error) {
 		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 	}
 	base := fixture.reconciler.Client
 	createErr := errors.New("review Task creation failed")
@@ -4868,7 +4868,7 @@ func TestRepositoryMonitorRequestedReviewRecoveryRequiresCurrentAuthorization(t 
 			const requestKey = "recovered-label-request"
 			create := func() (string, bool, error) {
 				return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 			}
 			base := fixture.reconciler.Client
 			createErr := errors.New("review Task creation response lost")
