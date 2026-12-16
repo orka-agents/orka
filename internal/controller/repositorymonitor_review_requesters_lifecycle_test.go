@@ -101,6 +101,7 @@ func TestRepositoryMonitorReviewRequestersKeepAPendingReviewWhenTheLabellerChang
 		{name: "a finished review awaiting ingestion is kept", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}}, wantKept: true},
 		{name: "missing review task is refused"},
 		{name: "failed review task is refused", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed}}},
+		{name: "cancelled review task is refused", task: &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "pending-task", Namespace: "default"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseCancelled}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("triager", time.Now().Add(-time.Hour))

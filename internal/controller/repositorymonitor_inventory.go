@@ -854,17 +854,31 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, includeDrafts bool, selected, maxPerRun int) (string, error) {
-	if existing != nil && existing.LastReviewID != "" {
+	if repositoryMonitorItemReferencesReviewTask(existing) {
 		var task corev1alpha1.Task
-		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task)
+		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return "", err
 		}
 		queued := existing.LastVerdict == repositoryMonitorRunPhaseQueued
-		if err == nil && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage &&
-			(queued || validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil) {
-			item.LastVerdict = repositoryMonitorRunPhaseQueued
-			return repositoryMonitorSkipReasonPending, nil
+		if err == nil && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
+			bound := validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil
+			if queued || bound {
+				ready, err := r.repositoryMonitorReviewTaskReadyToRetry(ctx, monitor, &task, bound)
+				if err != nil {
+					return "", err
+				}
+				if !ready {
+					item.LastVerdict = repositoryMonitorRunPhaseQueued
+					if bound && run != nil && run.TargetNumber == pr.Number && run.TargetSHA == pr.HeadSHA && run.CommandEventID == "" &&
+						repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, nil, includeDrafts, selected, maxPerRun, run) == "" {
+						if err := r.deferRepositoryMonitorReviewForHead(ctx, monitor, &task, pr.HeadSHA); err != nil {
+							return "", err
+						}
+					}
+					return repositoryMonitorSkipReasonPending, nil
+				}
+			}
 		}
 		if queued {
 			snapshot := *existing

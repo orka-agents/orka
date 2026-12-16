@@ -259,6 +259,84 @@ func TestRepositoryMonitorReviewOfCurrentHeadIsNotCancelled(t *testing.T) {
 	require.Equal(t, supersedeTestReview, env.item(t).LastReviewID)
 }
 
+func TestRepositoryMonitorInventoryUsesLiveReviewTask(t *testing.T) {
+	t.Parallel()
+	env := newSupersedeTestEnv(t, "supersede-cache", supersedeTestOptions{listHead: supersedeTestOldHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	env.reconciler.APIReader = env.client
+	env.reconciler.Client = supersedeTaskCacheMissClient{Client: env.client, name: env.review.Name}
+
+	env.inventory(t, "run-cache-miss")
+	require.Len(t, env.reviewTasks(t), 1)
+	item := env.item(t)
+	require.Equal(t, env.review.Name, item.LastReviewID)
+	replacement, err := env.reconciler.repositoryMonitorSupersessionHasReplacement(t.Context(), env.monitor, item, supersedeTestOldHead)
+	require.NoError(t, err)
+	require.True(t, replacement)
+	stale, err := env.reconciler.supersededRepositoryMonitorReviewTask(t.Context(), env.monitor, item, repositoryMonitorPullRequest{Number: 1, HeadSHA: supersedeTestNewHead})
+	require.NoError(t, err)
+	require.NotNil(t, stale)
+}
+
+type supersedeTaskCacheMissClient struct {
+	client.Client
+	name string
+}
+
+func (c supersedeTaskCacheMissClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*corev1alpha1.Task); ok && key.Name == c.name {
+		return apierrors.NewNotFound(corev1alpha1.GroupVersion.WithResource("tasks").GroupResource(), key.Name)
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+func TestRepositoryMonitorTargetedReviewWaitsForIngestion(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name        string
+		phase       corev1alpha1.TaskPhase
+		annotations map[string]string
+	}{
+		{name: "finalizing", phase: corev1alpha1.TaskPhaseFinalizing},
+		{name: "command", phase: corev1alpha1.TaskPhaseRunning, annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "review-command"}},
+		{name: "label", phase: corev1alpha1.TaskPhaseRunning, annotations: map[string]string{labels.AnnotationMonitorReviewLabelRequest: "label-request"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			env := newSupersedeTestEnv(t, "supersede-deferred", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: test.phase, annotations: test.annotations, trigger: repositoryMonitorReviewTriggerPush})
+			require.Empty(t, env.monitor.Spec.Schedule)
+			request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)}
+			run := &store.MonitorRun{ID: "synchronize-run", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead, Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now()}
+			require.NoError(t, env.store.CreateMonitorRun(ctx, run))
+
+			_, err := env.reconciler.Reconcile(ctx, request)
+			require.NoError(t, err)
+			require.Len(t, env.reviewTasks(t), 1)
+			require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+			retained := &corev1alpha1.Task{}
+			require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
+			require.NotContains(t, retained.Annotations, labels.AnnotationCancelRequested)
+			require.Equal(t, supersedeTestNewHead, retained.Annotations[repositoryMonitorSupersessionHead])
+
+			require.NoError(t, env.client.Delete(ctx, env.validation))
+			setSupersedeTestTaskPhase(t, env, env.review, corev1alpha1.TaskPhaseSucceeded)
+			_, err = env.reconciler.Reconcile(ctx, request)
+			require.NoError(t, err)
+			require.Len(t, env.reviewTasks(t), 1, "the old review must be ingested before replacement")
+			record, err := env.store.GetReviewRecord(ctx, env.monitor.Namespace, repositoryMonitorReviewRecordID(env.review))
+			require.NoError(t, err)
+			require.Equal(t, supersedeTestOldHead, record.HeadSHA)
+
+			_, err = env.reconciler.Reconcile(ctx, request)
+			require.NoError(t, err)
+			require.Len(t, env.reviewTasks(t), 2)
+			item := env.item(t)
+			var replacement corev1alpha1.Task
+			require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: item.LastReviewID}, &replacement))
+			require.Equal(t, supersedeTestNewHead, replacement.Annotations[labels.AnnotationMonitorHeadSHA])
+		})
+	}
+}
+
 func TestRepositoryMonitorSupersedeLeavesReviewsItDoesNotOwn(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
