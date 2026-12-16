@@ -168,7 +168,7 @@ func TestRepositoryMonitorReviewContextTruncatesPatchOnLineBoundary(t *testing.T
 
 func TestRepositoryMonitorReviewContextFromFilesCapsTotalBytes(t *testing.T) {
 	t.Parallel()
-	bigPatch := "@@ -1,5 +1,5 @@\n" + strings.Repeat("+"+strings.Repeat("y", 118)+"\n", 480)
+	bigPatch := "@@ -0,0 +1,480 @@\n" + strings.Repeat("+"+strings.Repeat("y", 118)+"\n", 480)
 	files := make([]repositoryMonitorPullRequestFileResponse, 0, repositoryMonitorReviewContextMaxFiles)
 	for i := range cap(files) {
 		files = append(files, repositoryMonitorPullRequestFileResponse{Filename: fmt.Sprintf("pkg/big%03d.go", i), Status: repositoryMonitorReviewContextTestAdded, Additions: 480, Patch: bigPatch})

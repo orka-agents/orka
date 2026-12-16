@@ -112,7 +112,7 @@ export interface ApprovalDecisionVariables {
   reason?: string
 }
 
-export function useDecideApproval(taskId: string) {
+export function useDecideApproval(taskId: string, taskUid?: string) {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
@@ -120,9 +120,11 @@ export function useDecideApproval(taskId: string) {
       api.post<Approval>(
         executionEventApiPath.taskApprovalDecision(taskId, approvalId),
         { decision, reason },
-        { namespace },
+        taskUid ? { namespace, uid: taskUid } : { namespace },
       ),
-    onSuccess: () => {
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      void queryClient.invalidateQueries({ queryKey: ['attention'] })
       void queryClient.invalidateQueries({ queryKey: ['taskApprovals', taskId, namespace] })
       void queryClient.invalidateQueries({ queryKey: [TASK_EVENTS_PAGE_KEY, taskId, namespace] })
       void queryClient.invalidateQueries({ queryKey: ['taskEvents', taskId, namespace] })

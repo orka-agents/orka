@@ -55,8 +55,8 @@ export function TaskCancelDialog({ taskName, taskUID, open, onOpenChange }: Task
             The task stops. Its result, artifacts, plan and events are kept.
           </DialogDescription>
         </DialogHeader>
-        <label className="grid gap-1 text-sm">
-          <span>Reason (optional)</span>
+        <label className="grid gap-1.5 text-sm">
+          <span className="label-mono text-muted-foreground">Reason (optional)</span>
           <Input
             value={reason}
             maxLength={500}

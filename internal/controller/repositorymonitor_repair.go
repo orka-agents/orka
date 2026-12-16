@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/labels"
@@ -330,12 +331,12 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 				}
 				return true, 0, r.Store.UpsertMonitorItem(ctx, item)
 			}
-			reason, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
+			reason, actor, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
 			if err != nil {
 				return true, 0, err
 			}
 			if reason != "" {
-				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason)
+				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, actor)
 			}
 		}
 		return r.tryProcessPullRequestUpdateBranchCommand(ctx, monitor, run, command, owner, repository, pr, item)
@@ -366,12 +367,12 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 		}
 		var existingTask corev1alpha1.Task
 		if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorRepairTaskName(monitor, pr, command)}, &existingTask); apierrors.IsNotFound(err) {
-			reason, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
+			reason, actor, err := r.repositoryMonitorPolicyRepairWithdrawnReason(ctx, monitor, command, owner, repository, pr)
 			if err != nil {
 				return true, 0, err
 			}
 			if reason != "" {
-				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason)
+				return true, 0, r.blockRepositoryMonitorWithdrawnPolicyRepair(ctx, monitor, run, command, pr, item, reason, actor)
 			}
 		} else if err != nil {
 			return true, 0, err
@@ -469,6 +470,9 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestUpdateBranchCommand(
 	}
 	switch mutation.Status {
 	case repositoryMonitorRunPhaseFailed:
+		if err := r.recordRepositoryMonitorUpdateBranchFailure(ctx, monitor, run, command, mutation, mutation.Error); err != nil {
+			return true, 0, err
+		}
 		return true, 0, r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, command.HeadSHA, "", command.Intent, repositoryMonitorWorkActionStatusFailed, repositoryMonitorRepairPhaseFailed, "", mutation.Error)
 	case repositoryMonitorAutomergeStatePending:
 		return r.waitForRepositoryMonitorUpdateBranch(ctx, monitor, run, command, item, mutation, pr, repositoryMonitorAutomergeStatePending)
@@ -605,6 +609,9 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchSubmiss
 	item.SkipReason = repositoryMonitorUpdateBranchFailure
 	if updateErr := r.Store.UpsertMonitorItem(ctx, item); updateErr != nil {
 		return true, 0, updateErr
+	}
+	if eventErr := r.recordRepositoryMonitorUpdateBranchFailure(ctx, monitor, run, command, mutation, submissionErr.Error()); eventErr != nil {
+		return true, 0, eventErr
 	}
 	if actionErr := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, command.HeadSHA, "", command.Intent, repositoryMonitorWorkActionStatusFailed, repositoryMonitorRepairPhaseFailed, "", submissionErr.Error()); actionErr != nil {
 		return true, 0, actionErr
@@ -799,16 +806,20 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorUpdateBranch(ctx 
 		return pendingMutationProjectionError("event lookup", err)
 	}
 	if len(events) == 0 {
-		metadata, err := json.Marshal(map[string]string{repositoryMonitorFieldBaseSHA: pr.BaseSHA, repositoryMonitorFieldHeadSHA: pr.HeadSHA})
+		event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+			ID: eventID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID,
+			ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, ItemSHA: pr.HeadSHA,
+			EventType: "update_branch_succeeded", Actor: controllerNameValue,
+			Summary: fmt.Sprintf("Pull request #%d branch updated", pr.Number),
+			Metadata: map[string]any{
+				repositoryMonitorFieldBaseSHA: pr.BaseSHA, repositoryMonitorFieldHeadSHA: pr.HeadSHA,
+				repositoryMonitorEventMutationIDField: mutation.ID, commandEventIDField: command.ID,
+			},
+		})
 		if err != nil {
 			return pendingMutationProjectionError("event metadata", err)
 		}
-		if err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-			ID: eventID, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID,
-			ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, ItemSHA: pr.HeadSHA,
-			EventType: "update_branch_succeeded", Actor: "controller", //nolint:goconst // Audit actors are independent of workspace namespace strategies.
-			Summary: fmt.Sprintf("Pull request #%d branch updated", pr.Number), MetadataJSON: string(metadata),
-		}); err != nil {
+		if err := r.Store.CreateMonitorEvent(ctx, event); err != nil {
 			return pendingMutationProjectionError("event", err)
 		}
 	}
@@ -829,10 +840,13 @@ func (r *RepositoryMonitorReconciler) failRepositoryMonitorUpdateBranch(ctx cont
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
 	}
+	if err := r.recordRepositoryMonitorUpdateBranchFailure(ctx, monitor, run, command, mutation, reason); err != nil {
+		return err
+	}
 	return r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, item.Number, command.HeadSHA, "", command.Intent, repositoryMonitorWorkActionStatusFailed, repositoryMonitorRepairPhaseFailed, "", reason)
 }
 
-func (r *RepositoryMonitorReconciler) terminalizeRepositoryMonitorUpdateBranch(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command store.CommandEvent, reason string) (bool, error) {
+func (r *RepositoryMonitorReconciler) terminalizeRepositoryMonitorUpdateBranch(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command store.CommandEvent, reason string) (bool, error) {
 	mutation, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, repositoryMonitorUpdateBranchMutationID(command.ID))
 	if err != nil && !errorsIsStoreNotFound(err) {
 		return false, err
@@ -846,6 +860,9 @@ func (r *RepositoryMonitorReconciler) terminalizeRepositoryMonitorUpdateBranch(c
 			mutation.Status = repositoryMonitorRunPhaseFailed
 			mutation.Error = repositoryReason
 			if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+				return false, err
+			}
+			if err := r.recordRepositoryMonitorUpdateBranchFailure(ctx, monitor, run, &command, mutation, repositoryReason); err != nil {
 				return false, err
 			}
 		}
@@ -867,6 +884,9 @@ func (r *RepositoryMonitorReconciler) terminalizeRepositoryMonitorUpdateBranch(c
 		mutation.Status = repositoryMonitorRunPhaseFailed
 		mutation.Error = reason
 		if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+			return false, err
+		}
+		if err := r.recordRepositoryMonitorUpdateBranchFailure(ctx, monitor, run, &command, mutation, reason); err != nil {
 			return false, err
 		}
 	}
@@ -918,10 +938,10 @@ func (r *RepositoryMonitorReconciler) updateRepositoryMonitorPullRequestBranch(c
 //nolint:gocyclo // Keep task, branch-mutation, and exhausted-command budget accounting together.
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, monitoredRepo string, pr repositoryMonitorPullRequest, currentJobID, intent string) (string, int, int, error) {
 	if monitor == nil || !monitor.Spec.Repair.Enabled {
-		return "repair_disabled", 0, 0, nil
+		return repositoryMonitorRepairDisabledReason, 0, 0, nil
 	}
 	if intent != repositoryMonitorCommandIntentUpdateBranch && (monitor.Spec.Agents.Repairer == nil || strings.TrimSpace(monitor.Spec.Agents.Repairer.Name) == "") {
-		return "missing_repairer_agent", 0, 0, nil
+		return repositoryMonitorMissingRepairerAgentReason, 0, 0, nil
 	}
 	if _, reason := repositoryMonitorRepairRepository(monitor, monitoredRepo, pr); reason != "" {
 		return reason, 0, 0, nil
@@ -952,9 +972,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 			}
 			if charge == repairJobExempt {
 				exemptJobs[job.ID] = struct{}{}
-				if job.LastError != previousError {
-					admissionBackfills = append(admissionBackfills, job)
-				}
+			}
+			if job.LastError != previousError {
+				admissionBackfills = append(admissionBackfills, job)
 			}
 			if charge != repairJobCharged {
 				continue
@@ -1028,13 +1048,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPolicy(ctx context.
 		}
 		cursor = next
 	}
-	maxPR, maxHead := 5, 2
-	if max := monitor.Spec.Repair.MaxRepairsPerPR; max != nil {
-		maxPR = int(*max)
-	}
-	if max := monitor.Spec.Repair.MaxRepairsPerHead; max != nil {
-		maxHead = int(*max)
-	}
+	maxPR, maxHead := repositoryMonitorMaxRepairsPerPR(monitor.Spec), repositoryMonitorMaxRepairsPerHead(monitor.Spec)
 	if repairCountPR >= maxPR {
 		return repositoryMonitorRepairPRBudgetReason, repairCountPR, repairCountHead, nil
 	}
@@ -1090,27 +1104,52 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairJobBudget(ctx conte
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairAdmissionBudget(ctx context.Context, namespace string, job *store.RepairJob, task *corev1alpha1.Task) (repairJobBudget, error) {
-	if job.Phase == repositoryMonitorRepairPhaseFailed && job.LastError == repairbudget.PreStartFailureReason {
+	failed := job.Phase == repositoryMonitorRepairPhaseFailed
+	if failed && job.LastError == repairbudget.PreStartFailureReason {
+		return repairJobExempt, nil
+	}
+	storedInfrastructureFailure := failed && repairbudget.InfrastructureFailureClass(job.LastError) != ""
+	if storedInfrastructureFailure && task == nil {
 		return repairJobExempt, nil
 	}
 	mutation, err := r.Store.GetGitHubMutationRecord(ctx, namespace, repositoryMonitorRepairPushMutationID(job.ID))
 	if errors.Is(err, store.ErrNotFound) {
+		if storedInfrastructureFailure {
+			return repairJobExempt, nil
+		}
 		return repairJobUncharged, nil
 	}
 	if err != nil {
 		return repairJobUncharged, err
 	}
 	if !repositoryMonitorRepairTaskIsOriginal(mutation, task) {
+		if storedInfrastructureFailure {
+			return repairJobExempt, nil
+		}
 		if task == nil && mutation.RequestDigest == "" {
 			return repairJobUncharged, nil
 		}
 		return repairJobCharged, nil
 	}
+	if repairbudget.HasUnknownExecutionOutcome(task.Status) {
+		if storedInfrastructureFailure {
+			job.LastError = fmt.Sprintf("task ended in phase %s", task.Status.Phase)
+		}
+		return repairJobCharged, nil
+	}
+	if storedInfrastructureFailure {
+		return repairJobExempt, nil
+	}
 	reason, _ := repairbudget.ClassifyPreStartFailure(task.Status)
+	if reason == "" {
+		if class := repairbudget.ClassifyInfrastructureFailure(task.Status); class != "" {
+			reason = repairbudget.InfrastructureFailureReason(class)
+		}
+	}
 	if reason == "" {
 		return repairJobCharged, nil
 	}
-	if job.Phase == repositoryMonitorRepairPhaseFailed {
+	if failed {
 		job.LastError = reason
 	}
 	return repairJobExempt, nil
@@ -1349,7 +1388,8 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if r.DurableControlStore == nil || r.SessionDeleter == nil || r.SessionCleanupCompletions == nil {
 		return nil
 	}
-	err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
+	reader := uncachedReader(r.APIReader, r.Client)
+	err := reader.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &corev1alpha1.Task{})
 	if err == nil {
 		return nil
 	}
@@ -1367,12 +1407,27 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	if err != nil {
 		return err
 	}
-	stale, err := r.repositoryMonitorRepairSessionStale(ctx, monitor, pr, headOwner, headRepository, control)
+	stale, err := r.repositoryMonitorRepairSessionStale(ctx, monitor, taskName, pr, headOwner, headRepository, control)
 	if err != nil || !stale {
 		return err
 	}
+	for _, lister := range []client.Reader{reader, r.Client} {
+		tasks := &corev1alpha1.TaskList{}
+		if err := lister.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingFields{acpTaskSessionNameField: sessionName}); err != nil {
+			return err
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if ref := task.Spec.SessionRef; ref != nil && strings.TrimSpace(ref.Name) == sessionName && !task.Status.Phase.IsTerminal() {
+				return fmt.Errorf("%w: Session %s/%s is referenced by nonterminal Task %s", errRepositoryMonitorRepairSessionTaskPending, monitor.Namespace, sessionName, task.Name)
+			}
+		}
+	}
 	if control.Lease != nil {
 		return fmt.Errorf("%w: Session %s/%s has an active turn", errRepositoryMonitorBranchClaimHandoffPending, monitor.Namespace, sessionName)
+	}
+	if err := r.requireRepositoryMonitorRepairSessionSuccessor(ctx, monitor, sessionKey, sessionName); err != nil {
+		return err
 	}
 	if err := r.SessionDeleter.DeleteSession(ctx, monitor.Namespace, sessionName); err != nil {
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotReady) {
@@ -1383,7 +1438,18 @@ func (r *RepositoryMonitorReconciler) retireStaleRepositoryMonitorRepairSession(
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) (bool, error) {
+func (r *RepositoryMonitorReconciler) requireRepositoryMonitorRepairSessionSuccessor(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, sessionKey, current string) error {
+	names := repositoryMonitorRepairSessionNames(monitor, sessionKey)
+	for _, name := range names[slices.Index(names, current)+1:] {
+		retired, err := r.repositoryMonitorRepairSessionNameRetired(ctx, monitor.Namespace, name)
+		if err != nil || !retired {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: no successor repair Session name for %s", store.ErrConflict, sessionKey)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName string, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) (bool, error) {
 	if baseline := control.VerifiedBaseline; baseline != nil && baseline.SHA != pr.HeadSHA {
 		ref, err := canonicalWorkspaceBranchRef(pr.HeadBranch)
 		if err == nil && baseline.Ref == ref && sameWorkspaceRepositoryIdentity(baseline.RepositoryID, "github.com/"+strings.ToLower(headOwner+"/"+headRepository)) {
@@ -1396,6 +1462,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionStale(ctx co
 			}
 			return true, nil
 		}
+	}
+	if r.repositoryMonitorRepairSessionIdentityChanged(ctx, monitor, taskName, pr, headOwner, headRepository, control) {
+		return true, nil
 	}
 	tasks := &corev1alpha1.TaskList{}
 	if err := r.List(ctx, tasks, client.InNamespace(monitor.Namespace), client.MatchingLabels{
@@ -1598,7 +1667,7 @@ func repositoryMonitorRepairCIEvidenceMetadata(input *repositoryMonitorRepairCII
 	}
 }
 
-func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason string) error {
+func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepair(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, pr repositoryMonitorPullRequest, item *store.MonitorItem, reason string, actor repositoryMonitorRepairActorDecision) error {
 	item.RepairState = ""
 	item.SkipReason = reason
 	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", repositoryMonitorRepairWorkflowActionKind(command.Intent), repositoryMonitorWorkActionStatusBlocked, "repair_withdrawn", "", reason); err != nil {
@@ -1607,7 +1676,7 @@ func (r *RepositoryMonitorReconciler) blockRepositoryMonitorWithdrawnPolicyRepai
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
 	}
-	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_withdrawn", fmt.Sprintf("Pull request #%d %s repair withdrawn before it ran: %s", pr.Number, command.Intent, reason), map[string]any{intentField: command.Intent, eventReasonField: reason})
+	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "repair_withdrawn", fmt.Sprintf("Pull request #%d %s repair withdrawn before it ran: %s", pr.Number, command.Intent, reason), repositoryMonitorRepairRefusalMetadata(reason, actor, map[string]any{intentField: command.Intent}))
 }
 
 func repositoryMonitorRepairWorkflowActionKind(intent string) string {
@@ -1952,6 +2021,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorIssueSkipStoppedByCommand
 			job.CompletedAt = &completedAt
+			if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, nil, pushMutation, commandID); err != nil {
+				return ingested, err
+			}
 			if err := r.Store.UpdateRepairJob(ctx, &job); err != nil {
 				return ingested, err
 			}
@@ -1961,6 +2033,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		if lost {
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorRepairTaskLostError
+			if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, nil, pushMutation, commandID); err != nil {
+				return ingested, err
+			}
 			if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {
 				return ingested, err
 			}
@@ -2002,6 +2077,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 			job.LastError = reason
 		}
 		if err := r.recordRepositoryMonitorRepairAdmissionFailure(ctx, monitor, &job, &task, pushMutation); err != nil {
+			return ingested, err
+		}
+		if err := r.recordRepositoryMonitorRepairOutcome(ctx, monitor, &job, &task, pushMutation, commandID); err != nil {
 			return ingested, err
 		}
 		if err := r.settleRepositoryMonitorRepairJob(ctx, monitor, &job, pushMutation, commandID); err != nil {
@@ -2067,15 +2145,27 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRepairAdmissionFail
 		return nil
 	}
 	reason, diagnostic := repairbudget.ClassifyPreStartFailure(task.Status)
+	eventType, eventSuffix, metadataJSON := reason, "pre-start-failed", ""
 	if reason == "" {
-		return nil
+		class := repairbudget.ClassifyInfrastructureFailure(task.Status)
+		if class == "" {
+			return nil
+		}
+		reason = repairbudget.InfrastructureFailureReason(class)
+		eventType, eventSuffix = repositoryMonitorRepairInfrastructureFailureEvent, "infrastructure-failed"
+		diagnostic = "repair Task failed on infrastructure (" + class + ") and does not use repair budget"
+		encoded, err := json.Marshal(map[string]any{repositoryMonitorEventFieldFailureClass: class})
+		if err != nil {
+			return err
+		}
+		metadataJSON = string(encoded)
 	}
 	job.LastError = reason
 	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID: "mevt-" + job.ID + "-pre-start-failed", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		ID: "mevt-" + job.ID + "-" + eventSuffix, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
 		RunID: task.Annotations[labels.AnnotationMonitorRunID], ItemKind: repositoryMonitorPullRequestKind,
-		ItemNumber: job.PRNumber, ItemSHA: job.HeadSHA, EventType: reason, Actor: controllerNameValue,
-		Summary: fmt.Sprintf("Repair Task %s: %s", task.Name, diagnostic),
+		ItemNumber: job.PRNumber, ItemSHA: job.HeadSHA, EventType: eventType, Actor: controllerNameValue,
+		Summary: fmt.Sprintf("Repair Task %s: %s", task.Name, diagnostic), MetadataJSON: metadataJSON,
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return nil
@@ -2199,4 +2289,47 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx co
 		}
 		cursor = next
 	}
+}
+
+type repositoryMonitorSessionIdentityResolver interface {
+	ExpectedSessionLineage(ctx context.Context, probe *corev1alpha1.Task) (ACPSessionLineageExpectation, error)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairSessionIdentityChanged(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, taskName string, pr repositoryMonitorPullRequest, headOwner, headRepository string, control *store.SessionControl) bool {
+	if r.SessionIdentity == nil || control.Lineage == nil || monitor.Spec.Agents.Repairer == nil {
+		return false
+	}
+	repositoryURL := repositoryMonitorHTTPSCloneURL(headOwner, headRepository)
+	repairer := *monitor.Spec.Agents.Repairer
+	probe := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: monitor.Namespace, Name: taskName, CreationTimestamp: metav1.Now(),
+			Labels:      map[string]string{labels.LabelRepositoryMonitor: labels.SelectorValue(monitor.Name)},
+			Annotations: map[string]string{labels.AnnotationAgentRuntimeAuthOnly: scheduledRunLabelValue},
+		},
+		Spec: corev1alpha1.TaskSpec{
+			Type:     corev1alpha1.TaskTypeAgent,
+			AgentRef: &repairer,
+			Prompt:   "Repair the pull request",
+			Workspace: &corev1alpha1.WorkspaceConfig{
+				Intent: corev1alpha1.WorkspaceIntentWrite, GitRepo: repositoryURL, Branch: pr.HeadBranch, Ref: pr.HeadSHA,
+				PublicationGitRepo: repositoryURL, PushBranch: pr.HeadBranch, ExpectedRemoteSHA: pr.HeadSHA,
+			},
+			SessionRef: &corev1alpha1.SessionReference{Name: control.SessionName, Create: true},
+		},
+	}
+	repositoryMonitorApplyPatchPathLimits(monitor, probe.Spec.Workspace)
+	if err := validateACPWorkspaceAllowedPaths(probe.Spec.Workspace); err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity probe has invalid allowedPaths; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
+	}
+	if err := controllerutil.SetControllerReference(monitor, probe, r.Scheme); err != nil {
+		return false
+	}
+	expected, err := r.SessionIdentity.ExpectedSessionLineage(ctx, probe)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("repair Session identity could not be resolved up front; the Session is kept", "session", control.SessionName, "error", err.Error())
+		return false
+	}
+	return !expected.matches(control.Lineage.RuntimeIdentity, control.Lineage.ConfigDigest)
 }

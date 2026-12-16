@@ -1,5 +1,6 @@
 import { createRootRoute, Outlet, useNavigate, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
+import lightIcon from '@/assets/favicon-light.svg?inline'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { RootLayout } from '@/components/layout/root-layout'
@@ -13,7 +14,10 @@ function RootComponent() {
   const theme = useResolvedTheme()
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark')
+    const dark = theme === 'dark'
+    document.documentElement.classList.toggle('dark', dark)
+    const icon = document.querySelector<HTMLLinkElement>('#app-icon')
+    if (icon) icon.href = dark ? `${import.meta.env.BASE_URL}favicon.svg` : lightIcon
   }, [theme])
 
   if (location.pathname === '/login') {

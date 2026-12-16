@@ -263,6 +263,8 @@ type PromptUsage struct {
 	OutputTokens      *int64
 	CachedReadTokens  *int64
 	CachedWriteTokens *int64
+	ThoughtTokens     *int64
+	TotalTokens       *int64
 }
 
 const maxPromptUsageTokens = 1 << 40
@@ -276,6 +278,8 @@ func ParsePromptUsage(raw json.RawMessage) *PromptUsage {
 		OutputTokens      json.RawMessage `json:"outputTokens"`
 		CachedReadTokens  json.RawMessage `json:"cachedReadTokens"`
 		CachedWriteTokens json.RawMessage `json:"cachedWriteTokens"`
+		ThoughtTokens     json.RawMessage `json:"thoughtTokens"`
+		TotalTokens       json.RawMessage `json:"totalTokens"`
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil
@@ -291,6 +295,7 @@ func ParsePromptUsage(raw json.RawMessage) *PromptUsage {
 	usage := &PromptUsage{
 		InputTokens: count(fields.InputTokens), OutputTokens: count(fields.OutputTokens),
 		CachedReadTokens: count(fields.CachedReadTokens), CachedWriteTokens: count(fields.CachedWriteTokens),
+		ThoughtTokens: count(fields.ThoughtTokens), TotalTokens: count(fields.TotalTokens),
 	}
 	if usage.InputTokens == nil && usage.OutputTokens == nil && usage.CachedReadTokens == nil && usage.CachedWriteTokens == nil {
 		return nil

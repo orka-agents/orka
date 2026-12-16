@@ -196,7 +196,7 @@ A pull request with a `repair.includeLabels` label is reviewed even when `target
 
 A `repair.ciOnlyLabels` pull request is not reviewed unless the monitor selects it for review anyway, for example because `targets.pullRequests.includeLabels` is empty or a review include label is also present. A pull request selected only for CI repair gets no published review or readiness status, and a `review` command on it is blocked with `ci_only`. The label limits repair to CI even when the monitor would otherwise repair that pull request in full; a `repair.includeLabels` label on the same pull request takes precedence.
 
-Before each new repair that a label grants, and again before a queued repair runs, Orka reads the pull request's event history to find who added the label and checks that account's repository permission against `spec.triggers.github.labels.requireActorPermission` (default `write`) and `spec.policy.allowedRepositoryPermissions`. GitHub lets accounts with the Triage role add labels, so this check stops them from getting code pushed. A label added by an account without the permission, or one Orka cannot resolve, marks the repair `repair_label_actor_not_permitted`. A queued repair whose label was removed before it ran is skipped as `repair_scope_withdrawn`, and a queued CI repair whose head no longer has a failure the pull request introduced is skipped as `no_introduced_ci_failure`. Repair commands sent through the API are not label-gated.
+Before each new repair that a label grants, and again before a queued repair runs, Orka reads the pull request's event history to find who added the label and checks that account's repository permission against `spec.triggers.github.labels.requireActorPermission` (default `write`) and `spec.policy.allowedRepositoryPermissions`. GitHub lets accounts with the Triage role add labels, so this check stops them from getting code pushed. A label added by an account without the permission, or one Orka cannot resolve, marks the repair `repair_label_actor_not_permitted`. Its event carries the strongest labeller's `permission` (`none` for an account with no repository access) and names the clause that refused it, or no clause when no labeller could be resolved. A queued repair whose label was removed before it ran is skipped as `repair_scope_withdrawn`, and a queued CI repair whose head no longer has a failure the pull request introduced is skipped as `no_introduced_ci_failure`. Repair commands sent through the API are not label-gated.
 
 Repair labels cannot be combined with issue implementation.
 
@@ -302,6 +302,20 @@ The embedded dashboard shows the same state under **Monitors**:
 - detail page with open PR count, pending reviews, blocked items, merge-ready count, recent runs, and PR queue
 - manual **Run** action for an immediate monitor run
 
+### Decision events
+
+Monitor events that record a decision carry the same three metadata fields:
+
+| Field | Meaning |
+| --- | --- |
+| `decision` | `accepted`, `refused`, `held`, `blocked`, `acted`, or `failed` |
+| `reason` | A reason code, such as `draft`, `repair_pr_budget_exhausted`, or `patch_path_not_allowed` |
+| `policy` | The spec clause that decided, with its effective value when it is a scalar, such as `spec.repair.maxRepairsPerPR=5` or `spec.policy.protectedLabels`. Fixed rules that no setting changes are named `builtin:<name>`. Absent when GitHub state or a runtime failure decided |
+
+Command intake writes `command_accepted`, `command_rejected`, or `command_blocked` for each label or API command. A label command that reaches a monitor for its repository but falls outside its target scope (a closed issue, issue targets disabled, or an excluded or missing required label) writes `command_rejected` with no command record. A finished repair writes `repair_succeeded`, naming the push's GitHub mutation record, or `repair_failed` with its reason. A branch update that does not complete writes `update_branch_failed`. Events that describe the monitor's own lifecycle, such as `run_started` or `item_selected`, carry no decision.
+
+Event IDs are derived from the decision, so a step retried after a restart is recorded once. A `held` or `refused` decision is recorded once per item, head, reason, policy, command, and Task, not on every poll: an unchanged draft pull request has one `item_skipped` event however often the monitor polls it, and a new head is recorded anew.
+
 ## Review workspace context
 
 The review Task is pinned to the exact PR head SHA with `workspace.intent: read`. Before creating it, the controller fetches the pull request identity, lists the pull request's changed files with their patches, and refetches the pull request to ensure the base, head, and head repository did not change during context assembly. The drift check runs even when the file listing failed, so a race fails closed instead of queueing a stale review; a GitHub read failure does not fail the run and instead marks the context `contextUnavailable`.
@@ -331,7 +345,7 @@ spec:
 
 Omitted values keep their defaults. The CPU limit may be 100m to 32, the memory limit 256Mi to 128Gi, each request must not exceed its limit, and the timeout may be 1m to 90m so the review that waits for validation stays alive. Orka freezes the effective values on each review Task when it creates it, so a monitor edit applies from the next review and does not fail a review in progress. Ephemeral storage keeps Orka's fixed bounds, and the cluster's ResourceQuota and LimitRange still apply.
 
-Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
+Validation fails closed when configured. A reviewer that does not call the tool, a failed command, a non-terminal child Task, or a child Task whose image or checkout no longer matches the review cannot produce a `passed` or merge-ready result. Orka stores the image, command digest, status, and safe evidence in the durable review record. The validation binding retains the same SHA-256 command digest. By default, validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. A failure before workload execution is recorded as `unavailable`, and the same head remains eligible for a later review. No validation Task is required when `spec.validation.image` is empty; the review records validation as `not_run`.
 
 An executed validation command that exits non-zero ends in one of two states:
 
@@ -348,6 +362,24 @@ spec:
 Have the validation image's scripts exit with a reserved code between 3 and 124 for environment problems such as a missing tool or a stale cache, and list those codes. Codes 0-2 can't be listed because ordinary tool failures use them, and codes 128 and above encode signals. 125 can't be listed either: Orka reserves it for a validation wrapper that could not start the command, which is recorded as `unavailable`, so a command's own exit 125 is reported as exit 1. When the command executed and failed, the validation Task records the worker container's exit code and termination reason in `status.executionOutcome.exitCode` and `status.executionOutcome.terminationReason`.
 
 ## Review results
+
+### Validation output tail
+
+A failed validation otherwise reports only its exit status, so neither the reviewer nor a repair Task can see which test or lint step failed. Set `spec.validation.outputTailBytes` to keep the last part of the command's combined stdout and stderr as evidence:
+
+```yaml
+  validation:
+    image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    outputTailBytes: 4096
+```
+
+- The value is capped at 4096 bytes, the most the kubelet keeps of a container's termination message. `0`, the default, keeps nothing. The stored text and its label together stay within 4096 bytes, so at the maximum setting about 60 fewer bytes of output are kept.
+- The validation container redacts the buffered output before keeping a tail of at most N bytes that starts at a line boundary. If the capture buffer wraps, the worker discards the captured text because the missing prefix may contain redaction context. If no whole line fits, it does not keep a fragment. In either case it writes a truncation marker to its termination message if the marker fits, otherwise nothing. The controller redacts and bounds the text again, and may omit output when no whole line fits alongside the label.
+- The value is recorded when `run_validation` binds the command, so editing the monitor doesn't change a validation that is already running.
+- The capturing process and its threads count against the validation process limit, leaving the command a few fewer. It also reaps orphaned descendants of the command, as the shell did before.
+- The reviewer sees the tail through `wait_for_tasks`. The review record's validation evidence and the repair Task's `validationEvidence` carry it under the heading `Last N bytes of validation output (untrusted, redacted):`. A published review quotes it with the rest of the evidence after the usual sanitization.
+- The text comes from the pull request's own code, so treat it as untrusted. It never decides the validation status; the controller still derives that from the Task outcome.
+- Redaction is best-effort and pattern-based. It can miss or only partly redact even common formats, such as an unquoted credential with spaces. It also cannot reliably identify disguised credentials or values printed without their keys. The termination-message file is not a security boundary: the validation command can write to it directly, and those writes can appear in Pod status if the supervisor cannot replace them. Do not print secrets; enable the option only for repositories whose validation output you would accept in a review comment.
 
 Review tasks must return a JSON object with schema version `orka.prReview.v1`. The controller validates the repository, PR number, and exact head SHA before accepting the result. When validation is configured, the controller also verifies the child validation Task independently of the reviewer's reported test status. Accepted results are stored as immutable review records and copied onto the current monitor item.
 
@@ -391,6 +423,8 @@ A review attempt that fails (the review Task failed or was cancelled, or its res
 A `needs_human` review with no security concerns whose required validation was `unavailable` is also retried with this backoff, so a validation outage no longer starts a new review on every poll. It applies when the findings ledger is empty or contains only fixed findings and the validation image, effective resources, and timeout still match the current configuration. These reviews never count toward `spec.review.maxFailedAttempts` and never stop review of the head, and like any other result they end a run of failed reviews: the wait grows up to `spec.review.maxFailedAttemptBackoff`, and the head is reviewed again each time the wait elapses, so it recovers on its own once validation is available. They do not mark the head reviewed or merge-ready. Validation on a head pushed by a successful Orka repair keeps its separate `spec.repair.maxValidationRetries` budget.
 
 With `spec.review.trigger: open`, Orka reviews each pull request once; later heads are reviewed only on a `review` command or, with [`review.requesters`](#limit-who-can-request-reviews) set, when an admitted account adds a review label again. `staleReviewTTL` still applies to the reviewed head, so an unchanged head is reviewed again once its review is older than the TTL; leave the TTL unset for strictly one review per pull request. Pull requests that automatic repair may fix are still reviewed on every push, because each pushed fix needs a review.
+
+A head that only brings in base branch changes keeps the last review. With `spec.review.carryForward: mergeOnly`, the default, Orka compares the pull request's own diff at the new head with the diff the last review saw. When the new head's commit merges the current base tip into the last reviewed head, every file has the same status and the same complete patch, hunk line numbers included, and the base changes touch no file the pull request changes, Orka records the earlier verdict and open findings for the new head and starts no review Task. The comparison fails closed: a changed or shifted patch, a context line the merge changed, a conflict resolution, a base change to a file the pull request touches, an added or renamed file, a missing or truncated patch, a head that isn't a merge of the current base tip, or a rewritten history gets a review. Only `passed` and `needs_changes` reviews whose verdict follows from their findings are carried; a security-sensitive review, an open security-sensitive finding, a `needs_human` review, a review that did not see every change, a `review` command and an admitted review request always get a review, and a monitor with `staleReviewTTL` set doesn't carry. With `spec.validation.image` set, Orka still validates the new head: it starts a short validation-only Task that runs `run_validation` and nothing else, and the carried verdict is downgraded like any review's when validation fails or doesn't run. A carried review isn't published as a new GitHub review, isn't a round for `spec.review.maxRounds`, and is recorded with a `review_carried_forward` monitor event that names the review it came from. Readiness reads it like any other review of the head, so the readiness status still waits for the head's own CI. Set `carryForward: none` to review every head.
 
 ### Review metrics
 

@@ -533,6 +533,26 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	StaleReviewTTL *metav1.Duration `json:"staleReviewTTL,omitempty"`
 
+	// CarryForward controls whether a pull request head that only brings in
+	// base branch changes keeps the last review instead of getting a new one.
+	// mergeOnly carries the last accepted passed or needs_changes review to a
+	// head whose new commit merges the current base tip into the last
+	// reviewed head, when the pull request's own diff matches the reviewed
+	// diff file by file with the same complete patches, hunk line numbers
+	// included, and the base changes touch no file the pull request changes.
+	// A merge that shifts a hunk, resolves a conflict, or changes a file the
+	// pull request touches gets a review.
+	// Security-sensitive or needs_human reviews, reviews that did not see
+	// every change, review commands and admitted review requests, and
+	// monitors with StaleReviewTTL set are never carried. With a validation
+	// image, Orka still validates the new head with a validation-only Task.
+	// CI and readiness apply to a carried head as to any reviewed head. none
+	// reviews every head. Defaults to mergeOnly.
+	// +kubebuilder:validation:Enum=none;mergeOnly
+	// +kubebuilder:default=mergeOnly
+	// +optional
+	CarryForward string `json:"carryForward,omitempty"`
+
 	// Requesters limits who may request a pull request review by applying a
 	// spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
 	// label. When set, a labelled pull request is reviewed only while the
@@ -880,6 +900,18 @@ type RepositoryMonitorValidationSpec struct {
 	// +listType=set
 	// +optional
 	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
+
+	// OutputTailBytes keeps the last N bytes of the validation command's
+	// combined stdout and stderr, redacted inside the validation container and
+	// again by the controller, as untrusted review evidence. The reviewer, the
+	// review record and repair Tasks can read it. 0 (the default) discards all
+	// output. When enabled, the capturing process and its threads count
+	// against the validation process limit, leaving the command a few fewer.
+	// The capturing process reaps orphaned descendants of the command.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=4096
+	// +optional
+	OutputTailBytes *int32 `json:"outputTailBytes,omitempty"`
 
 	// Resources sets CPU and memory for the validation container. Omitted values
 	// keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
