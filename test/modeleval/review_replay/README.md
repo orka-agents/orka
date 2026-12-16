@@ -1,6 +1,6 @@
 # RepositoryMonitor review replay
 
-Measure review prompt changes on first reviews, follow-ups and local Git history. Run the commands below from the repository root with Python 3.11 or later and the repository Go toolchain. The two Go test overlays call the controller's prompt builder and the existing model evaluation grader without changing a production package. The harness never starts a model, contacts GitHub or creates a Task.
+Measure review prompt changes on first reviews, follow-ups and local Git history. Run the commands below from the repository root with Python 3.11 or later and the repository Go toolchain. Go test overlays exercise the controller's prompt builder, the model evaluation grader and RepositoryMonitor reconciliation. The commands run without a model, GitHub credentials or a cluster. Only the cycle overlay creates Tasks, using a fake Kubernetes client.
 
 ## Build and check fixtures
 
@@ -88,6 +88,29 @@ python3 "$replay/cycle_score.py" "$work/plan.json" "$work/attempts.jsonl"
 ```
 
 The report separates results by arm, truth and stage. Tokens per correct outcome divide all observed spend, including failures and retries, by successful cases. Missing runs, incomplete accounting or zero successes leave that ratio unset for the affected group. Compare overall ratios only when `comparable` is true, and inspect correctness and escalation counts before interpreting savings. Token totals alone do not establish billing cost.
+
+## Replay scheduling and delivery
+
+Run the offline controller smoke test with scripted agents. It creates temporary Git histories, serves PRs on loopback and reconciles a RepositoryMonitor against the test SQLite store. It exercises the production review parser, repair decision, branch and SHA checks, and incremental review of a new commit. A test helper supplies the delivery receipt. Nothing is pushed.
+
+```sh
+replay=test/modeleval/review_replay
+python3 -B "$replay/cycle.py"
+python3 -B "$replay/cycle.py" --arm P
+python3 -B "$replay/cycle.py" --arm S
+```
+
+Each synthetic change has a clean counterpart. Defects require review, repair and re-review. Conflicting requirements require a blocking decision without automatic repair. Clean revisions should pass on the first review. The original arm passes the Task prompt through unchanged. P defines when a finding is repairable. S adds review and repair guidance about evidence, reads, edits and testing. The variants project only the worker's copy. The controller keeps the original prompt and its evidence. Check which details are visible in the prompt. In particular, the PR body is available to the test forge but the review prompt can omit it. The inclusive-stay fixture puts its ordered-input guarantee in that body. Treat findings about reversed spans as a contract-visibility diagnostic.
+
+The scripted answers check controller behavior. They cannot measure model quality, usage or actual publication. To replay independently collected answers, call `cycle.replay(binary, case, clean, arm, run)`. The callback receives `role, head, prompt, files` for each scheduled Task. It returns the raw review JSON string for a review, a map of changed filenames to complete contents for a repair, or `None` for a failed attempt. Bind answers to the exact role, commit and prompt digest. The resulting sequence contains head SHAs, prompt digests and controller receipts. A live runner must independently check findings, verify the delivered workspace, record usage and account for unsuccessful runs before scoring.
+
+To check the trusted fixture sources, first make the pinned image in `cycle_checks.py` available locally. The command uses a disposable container with networking disabled and no host mounts.
+
+```sh
+python3 -B "$replay/cycle_checks.py"
+```
+
+The broken revisions should pass visible tests and fail withheld checks. The partial revision should retain one failure. Clean revisions should pass both suites. Keep withheld files out of the workspace and agent inputs. Evaluate actual repairs in isolation against the submitted tests, the frozen original tests and the withheld tests in three separate packages. A new test can legitimately share a name with a withheld test.
 
 ## Replay historical prompt sizes
 

@@ -1,0 +1,129 @@
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from cycle import History, fixtures, patch, project, verify
+from cycle_checks import archive, packages
+
+
+class ProjectionTests(unittest.TestCase):
+    def test_variants_only_add_trusted_instructions(self):
+        prompt = "Review this exact head.\nReturn one JSON object with this shape.\n{}"
+        repair = "Repair this exact head.\n\nInput:\n{}"
+        for role in ("review", "re_review"):
+            self.assertEqual(project("original", role, prompt), prompt)
+            p = project("P", role, prompt)
+            s = project("S", role, prompt)
+            self.assertIn('Set "repairable" to true', p)
+            self.assertIn("affected callers", s)
+            for variant in (p, s):
+                self.assertTrue(variant.startswith("Review this exact head.\n"))
+                self.assertTrue(variant.endswith(prompt.split("\n", 1)[1]))
+        self.assertEqual(project("P", "repair", repair), repair)
+        self.assertTrue(project("S", "repair", repair).endswith("\n\nInput:\n{}"))
+
+    def test_reject_ambiguous_marker(self):
+        for role, marker in (
+            ("repair", "\n\nInput:\n"),
+            ("review", "Return one JSON object with this shape."),
+        ):
+            for prompt in ("", marker * 2):
+                with self.assertRaises(ValueError):
+                    project("S", role, prompt)
+
+    def test_missing_delivery_rejected(self):
+        with self.assertRaises(RuntimeError):
+            verify([{"role": "review"}], "defect")
+
+    def test_same_head_and_unresolved_finding_rejected(self):
+        def review(head, passed):
+            return {
+                "role": "re_review" if passed else "review",
+                "head": head,
+                "record": {
+                    "recordHead": head,
+                    "reviewed": head,
+                    "verdict": "passed" if passed else "needs_changes",
+                    "repairable": not passed,
+                    "open": int(not passed),
+                    "blocking": int(not passed),
+                },
+            }
+
+        repair = {
+            "role": "repair",
+            "head": "a",
+            "record": {"repair": "succeeded"},
+            "deliveredHead": "b",
+        }
+        steps = [review("a", False), repair, review("b", True)]
+        verify(steps, "defect")
+        steps[-1]["record"]["open"] = 1
+        with self.assertRaises(RuntimeError):
+            verify(steps, "defect")
+        steps[-1] = review("a", True)
+        repair["deliveredHead"] = "a"
+        with self.assertRaises(RuntimeError):
+            verify(steps, "defect")
+
+    def test_unknown_variants_rejected(self):
+        for arm, role in (("P", "worker"), ("new", "review")):
+            with self.assertRaises(ValueError):
+                project(arm, role, "")
+        with self.assertRaises(ValueError):
+            verify([], "unknown")
+
+
+class FixtureTests(unittest.TestCase):
+    def test_exact_git_heads_and_different_compare_ranges(self):
+        case = fixtures()[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            git = History(tmp, case)
+            before = git.advance(case["change"], initial=True)
+            after = git.advance(case["resolution"])
+            self.assertEqual(before["head"], "936e2f8076e6014ab6813218c9ff4558e59b1f99")
+            self.assertEqual(after["head"], "688f5ff5006ed30fbc90f3daa2a4b1a708f69fb5")
+            self.assertEqual(before["base"], after["base"])
+            self.assertEqual(after["files"], patch(case["base"], git.files))
+            self.assertEqual([f["filename"] for f in after["delta"]], ["resolve.go"])
+            self.assertNotIn("hidden_test.go", git.files)
+            self.assertFalse((Path(tmp) / "hidden_test.go").exists())
+
+    def test_reject_empty_edits_and_outside_paths(self):
+        case = fixtures()[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            git = History(tmp, case)
+            for updates in (
+                {},
+                {"../test.go": ""},
+                {".git/config": ""},
+                {"go.mod": "module changed"},
+                {"hidden_test.go": ""},
+            ):
+                with self.assertRaises(ValueError):
+                    git.advance(updates)
+
+    def test_independent_hidden_checks(self):
+        cases = fixtures()
+        self.assertEqual(len(cases), len({f["id"] for f in cases}))
+        for case in cases:
+            versions = list(packages(case))
+            with tarfile.open(fileobj=io.BytesIO(archive(versions))) as tf:
+                self.assertEqual(len(tf.getmembers()), sum(len(v) for _, v, _ in versions))
+            for kind, files, failures in versions:
+                tests = {k for k in files if k.endswith("_test.go")}
+                if kind.endswith("-visible"):
+                    self.assertTrue(tests)
+                    self.assertNotIn("hidden_test.go", tests)
+                    self.assertEqual(failures, 0)
+                else:
+                    self.assertEqual(tests, {"hidden_test.go"})
+                    self.assertEqual(failures == 0, kind == "clean-hidden")
+        with self.assertRaises(ValueError):
+            archive([("bad", {"../test.go": "package bad\n"}, 0)])
+
+
+if __name__ == "__main__":
+    unittest.main()

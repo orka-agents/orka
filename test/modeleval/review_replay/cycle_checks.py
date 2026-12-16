@@ -1,0 +1,83 @@
+import io
+import re
+import subprocess
+import tarfile
+
+from cycle import fixtures
+
+
+IMAGE = "golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+
+
+def packages(case):
+    broken = case["base"] | case["change"]
+    versions = {"broken": broken, "clean": broken | case["resolution"]}
+    if "partial" in case:
+        versions["partial"] = broken | case["partial"]
+    for kind, sources in versions.items():
+        yield kind + "-visible", sources, 0
+        code = {k: v for k, v in sources.items() if not k.endswith("_test.go")}
+        failures = int(kind != "clean") + int(kind == "broken" and "partial" in versions)
+        yield kind + "-hidden", code | {"hidden_test.go": case["hidden"]}, failures
+
+
+def archive(entries):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as stream:
+        for index, (_, files, _) in enumerate(entries):
+            for name, source in files.items():
+                if not re.fullmatch(r"[a-z][a-z0-9_]*\.go|go\.mod", name):
+                    raise ValueError("invalid fixture path")
+                info = tarfile.TarInfo(f"case{index:04d}/{name}")
+                data = source.encode()
+                info.size = len(data)
+                stream.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def main():
+    entries = [
+        (case["id"] + "/" + version, sources, failures)
+        for case in fixtures()
+        for version, sources, failures in packages(case)
+    ]
+    script = """
+        mkdir /tmp/fixtures && cd /tmp/fixtures && tar xf - || exit 1
+        for d in case*; do
+            status=0
+            (cd "$d" && go test -vet=off -count=1 -timeout=6s -v ./...) || status=$?
+            echo "EXIT $status"
+        done
+    """
+    proc = subprocess.run(
+        [
+            "docker", "run", "--rm", "-i", "--pull=never", "--network=none",
+            "--read-only", "--user=1000:1000", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--memory=768m", "--cpus=2",
+            "--pids-limit=160", "--tmpfs=/tmp:rw,exec,nosuid,size=512m",
+            "--env=HOME=/tmp", "--env=GOCACHE=/tmp/go-cache", "--env=GOPROXY=off",
+            "--env=CGO_ENABLED=0", "--env=GOTOOLCHAIN=local", "--workdir=/tmp",
+            IMAGE, "sh", "-ec", script,
+        ],
+        input=archive(entries),
+        capture_output=True,
+        timeout=180,
+        check=True,
+    )
+    results = re.split(rb"^EXIT (\d+)$", proc.stdout, flags=re.MULTILINE)
+    if len(results) != 2 * len(entries) + 1:
+        raise RuntimeError("incomplete test run")
+    for (name, _, expected), output, status in zip(entries, results[::2], results[1::2]):
+        passed = re.findall(rb"^--- PASS: Test\w+ ", output, re.MULTILINE)
+        failed = re.findall(rb"^--- FAIL: Test\w+ ", output, re.MULTILINE)
+        if (
+            int(status) != int(expected > 0)
+            or len(failed) != expected
+            or not (passed or failed)
+        ):
+            raise RuntimeError(f"unexpected test result for {name}")
+        print(name, "pass", len(passed), "fail", len(failed))
+
+
+if __name__ == "__main__":
+    main()
