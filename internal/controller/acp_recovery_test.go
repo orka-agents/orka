@@ -86,6 +86,14 @@ func TestACPDispatcherRecoverySkipsTaskDeletedAfterCachedList(t *testing.T) {
 	fixture := newACPRecoveryFixture(t, store.PromptExecutionPlanned)
 	defer fixture.close(t)
 
+	for _, other := range []*corev1alpha1.Task{
+		{ObjectMeta: metav1.ObjectMeta{Name: "container", Namespace: "default"}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeContainer}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "unbound", Namespace: "default"}, Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent}},
+	} {
+		if err := fixture.kubeClient.Create(t.Context(), other); err != nil {
+			t.Fatal(err)
+		}
+	}
 	missingStore := &missingRecoveryPromptAttemptStore{DurableControlStore: fixture.controlStore}
 	fixture.dispatcher.Store = missingStore
 	getCalls := 0

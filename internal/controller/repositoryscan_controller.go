@@ -2309,6 +2309,36 @@ func compareScanTasksForIngestion(a, b corev1alpha1.Task) int {
 	return strings.Compare(a.Name, b.Name)
 }
 
+func orderedScanTasksForIngestion(tasks []corev1alpha1.Task) []corev1alpha1.Task {
+	slices.SortFunc(tasks, compareScanTasksForIngestion)
+	type occurrence struct{ run, finding string }
+	latest := make(map[occurrence]*corev1alpha1.Task)
+	superseded := make(map[string]bool)
+	for i := range tasks {
+		task := &tasks[i]
+		if taskSecurityStage(task) != security.StageValidation || task.Status.Phase != corev1alpha1.TaskPhaseSucceeded {
+			continue
+		}
+		id := occurrence{task.Labels[labels.LabelSecurityScanID], task.Labels[labels.LabelSecurityFindingID]}
+		if id.run == "" || id.finding == "" {
+			continue
+		}
+		if prior := latest[id]; prior != nil {
+			priorAttempt, _ := securityValidationAttempt(prior)
+			attempt, _ := securityValidationAttempt(task)
+			if prior.CreationTimestamp.Equal(&task.CreationTimestamp) && priorAttempt > attempt {
+				task, prior = prior, task
+			}
+			superseded[prior.Name] = true
+		}
+		latest[id] = task
+	}
+	if len(superseded) == 0 {
+		return tasks
+	}
+	return slices.DeleteFunc(tasks, func(task corev1alpha1.Task) bool { return superseded[task.Name] })
+}
+
 func failedFirstReviewAttempt(task *corev1alpha1.Task) bool {
 	attempt, ok := securityReviewAttempt(task)
 	return ok && attempt == securityReviewInitialAttempt &&
@@ -2325,7 +2355,7 @@ func (r *RepositoryScanReconciler) ingestFindingActionTasks(ctx context.Context,
 		return err
 	}
 
-	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
+	tasks.Items = orderedScanTasksForIngestion(tasks.Items)
 
 	for i := range tasks.Items {
 		task := &tasks.Items[i]
@@ -2366,7 +2396,7 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 	}
 	r.validationRejectionLog().retainScanTasks(client.ObjectKeyFromObject(scan), liveValidationTasks)
 
-	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
+	tasks.Items = orderedScanTasksForIngestion(tasks.Items)
 
 	latestScanRunID := latestOwnedScanPipelineRunID(tasks.Items)
 	refreshLatestScanRun := false
@@ -6172,6 +6202,14 @@ func hasTerminalValidationOutcome(finding *store.Finding) bool {
 }
 
 func applyValidationArtifactOutcome(finding *store.Finding, taskName string, artifact *security.ValidationArtifact) error {
+	if receipt := artifact.PoCVerification; receipt != nil {
+		if receipt.ControlPassed != nil && !*receipt.ControlPassed {
+			receipt.Status = pocVerifyStatusSkipped
+		}
+		if receipt.Status == pocVerifyStatusSkipped {
+			receipt.PoCTriggered = nil
+		}
+	}
 	artifact.VerificationClass = security.DeriveValidationVerificationClass(artifact)
 	finding.ValidationStatus = strings.TrimSpace(artifact.Status)
 	if artifact.VerificationClass == security.VerificationClassPoCFailed && finding.ValidationStatus == findingValidationStatusValidated {

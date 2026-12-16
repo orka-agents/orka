@@ -102,11 +102,13 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	}
 	var blocked []error
 	for i := range tasks.Items {
-		if terminalTaskAwaitsRecordAcknowledgement(&tasks.Items[i]) {
+		task := &tasks.Items[i]
+		if terminalTaskAwaitsRecordAcknowledgement(task) || !taskDispatchableByACP(task) ||
+			(!acpTaskHasRestoredSourceIdentityBinding(task) && !taskBehindRecoveryEpoch(task, fence)) {
 			continue
 		}
 		recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
-		err := d.recoverStaleCandidate(recoveryCtx, &tasks.Items[i], fence)
+		err := d.recoverStaleCandidate(recoveryCtx, task, fence)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1997,14 +1999,19 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			}
 			return true, nil
 		}
-		retainedCleanup := pool.Spec.ExecutionWorkspace == nil && (sessionDeletion || abandonedValidationRecoveryTask(task))
-		if active.ControllerEpoch != currentFence.Epoch && !retainedCleanup {
+		stale := active.ControllerEpoch != currentFence.Epoch
+		abandoned := abandonedValidationRecoveryTask(task)
+		standalone := stale && !sessionDeletion && !abandoned && retainedReadTask(task, active.ControllerEpoch)
+		if stale && (pool.Spec.ExecutionWorkspace != nil || (!sessionDeletion && !abandoned && !standalone)) {
 			return false, nil
 		}
-		if retainedCleanup && (active.ControllerEpoch != currentFence.Epoch || abandonedValidationRecoveryTask(task)) {
-			runtimeClient, runtimeFence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion)
+		if pool.Spec.ExecutionWorkspace == nil && (stale || abandoned) {
+			runtimeClient, runtimeFence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion || standalone)
 			if err != nil {
 				return false, err
+			}
+			if standalone {
+				runtimeCleanup = &sessionRuntimeCleanupFence{controller: currentFence, runtimeEpoch: runtimeFence.ControllerEpoch}
 			}
 		}
 		if sessionDeletion && (string(pool.UID) != execution.RuntimePoolUID ||
@@ -2145,7 +2152,7 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	}
 	switch observed.State {
 	case harnessv2.RuntimeSessionStateValidating:
-		if sessionDeletion || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
+		if runtimeCleanup != nil || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
 			return false, nil
 		}
 		if err := d.recoverAbandonedWorkspaceValidation(ctx, task, taskUID, target.pool); err != nil {

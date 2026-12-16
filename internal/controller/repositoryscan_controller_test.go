@@ -9991,3 +9991,58 @@ func TestRetryValidationTaskFreezesSubPathAndValidatesExistingRetryOwnership(t *
 		t.Fatalf("ValidationStatus with squatted retry task = %q, want error instead of stuck pending", gotSquatted.ValidationStatus)
 	}
 }
+
+func TestFailedControlIsInconclusive(t *testing.T) {
+	for _, status := range []string{pocVerifyStatusFailed, pocVerifyStatusSkipped} {
+		triggered, passed := true, false
+		artifact := &security.ValidationArtifact{
+			Status: findingValidationStatusValidated,
+			PoCVerification: &security.ValidationPoCVerification{
+				Status: status, PoCTriggered: &triggered, ControlPassed: &passed,
+			},
+		}
+		finding := &storepkg.Finding{}
+		if err := applyValidationArtifactOutcome(finding, "validation", artifact); err != nil {
+			t.Fatal(err)
+		}
+		var got security.ValidationArtifact
+		if err := json.Unmarshal([]byte(finding.ValidationJSON), &got); err != nil {
+			t.Fatal(err)
+		}
+		if finding.ValidationStatus != findingValidationStatusValidated || got.VerificationClass != security.VerificationClassPoCUnknown ||
+			got.PoCVerification.Status != pocVerifyStatusSkipped || got.PoCVerification.PoCTriggered != nil ||
+			got.PoCVerification.ControlPassed == nil || *got.PoCVerification.ControlPassed {
+			t.Fatalf("failed control produced a conclusive result: %s", finding.ValidationJSON)
+		}
+	}
+}
+
+func TestOrderedScanTasksDropsOnlySupersededValidationResults(t *testing.T) {
+	build := func(name, run, finding string, at int64) corev1alpha1.Task {
+		return corev1alpha1.Task{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, CreationTimestamp: metav1.NewTime(time.Unix(at, 0)),
+				Labels: map[string]string{labels.LabelSecurityScanID: run, labels.LabelSecurityFindingID: finding, labels.LabelSecurityStage: security.StageValidation},
+			},
+			Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded},
+		}
+	}
+	retry := build("a-retry", "one", "a", 2)
+	retry.Annotations = map[string]string{labels.AnnotationSecurityValidationAttempt: "1"}
+	failed := build("failed", "one", "a", 3)
+	failed.Status.Phase = corev1alpha1.TaskPhaseFailed
+	patch := build("patch", "one", "a", 4)
+	patch.Labels[labels.LabelSecurityStage] = security.StagePatch
+	tasks := []corev1alpha1.Task{
+		patch, retry, build("older", "one", "a", 1), build("z-first", "one", "a", 2), failed,
+		build("other-finding", "one", "b", 1), build("other-run", "two", "a", 1),
+		build("previous", "one", "c", 4), build("latest", "one", "c", 5),
+	}
+	names := make([]string, 0, len(tasks))
+	for _, task := range orderedScanTasksForIngestion(tasks) {
+		names = append(names, task.Name)
+	}
+	if !slices.Equal(names, []string{"other-finding", "other-run", "a-retry", "failed", "patch", "latest"}) {
+		t.Fatalf("unexpected ingestion order: %v", names)
+	}
+}

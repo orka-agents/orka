@@ -89,6 +89,11 @@ func (d *ACPDispatcher) runtimePoolRetainedCleanupClient(
 		if digestErr != nil || currentDigest != binding.BindingDigest {
 			return fmt.Errorf("%w: retained Task binding integrity changed", store.ErrConflict)
 		}
+		if deleteOnly && expectedTask.Spec.SessionRef == nil {
+			if err := d.validateRetainedReadAttempt(checkCtx, latest, active.ControllerEpoch); err != nil {
+				return err
+			}
+		}
 		if expectedTask.Spec.SessionRef != nil {
 			session, err := d.Store.GetSessionControl(checkCtx, expectedTask.Namespace, expectedTask.Spec.SessionRef.Name)
 			if err != nil {
@@ -200,4 +205,38 @@ func runtimePoolCleanupPodAddressMatches(address, podIP string) bool {
 	}
 	ip := net.ParseIP(endpoint.Hostname())
 	return ip != nil && ip.Equal(net.ParseIP(podIP))
+}
+
+func retainedReadTask(task *corev1alpha1.Task, epoch int64) bool {
+	e := task.Status.Execution
+	return task.Spec.SessionRef == nil && e.ControllerEpoch == epoch && e.RuntimeSessionUID == taskRuntimeSessionUID(task) &&
+		task.Status.Delivery != nil && task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested &&
+		(task.Spec.Workspace == nil || task.Spec.Workspace.Intent == corev1alpha1.WorkspaceIntentRead)
+}
+
+func (d *ACPDispatcher) validateRetainedReadAttempt(ctx context.Context, task *corev1alpha1.Task, epoch int64) error {
+	e := task.Status.Execution
+	if !retainedReadTask(task, epoch) {
+		return fmt.Errorf("%w: retained read task changed during cleanup", store.ErrConflict)
+	}
+	id, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		return err
+	}
+	attempt, err := d.Store.GetPromptAttempt(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := validateRestoredTaskSourceAttempt(task, attempt, id); err != nil {
+		return err
+	}
+	if attempt.RuntimeInstanceID != e.RuntimeInstanceID || attempt.SessionUID != e.RuntimeSessionUID ||
+		attempt.SessionLeaseGeneration != e.RuntimeSessionGeneration || attempt.RequestDigest != e.RequestDigest ||
+		attempt.DeliveryState != store.PromptDeliveryNotRequested {
+		return fmt.Errorf("%w: retained read task does not match its durable attempt", store.ErrConflict)
+	}
+	if !store.IsTerminalPromptExecutionState(attempt.ExecutionState) {
+		return fmt.Errorf("%w: retained read task is still active", store.ErrNotReady)
+	}
+	return nil
 }

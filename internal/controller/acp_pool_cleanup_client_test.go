@@ -185,3 +185,84 @@ func TestRetainedPoolCleanupPodAddressNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestStandaloneReadCleanupAfterPoolEpochChange(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"terminal", "unfinished", "different generation", "different runtime", "takeover"} {
+		t.Run(scenario, func(t *testing.T) {
+			d, task, control, fence := newValidationRecoveryFixture(t, false, false)
+			control.fence.Epoch = 2
+			setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
+			task.Status.Phase = corev1alpha1.TaskPhaseRunning
+			e := task.Status.Execution
+			e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateRunning, "", 1
+			e.RuntimeSessionUID = taskRuntimeSessionUID(task)
+			e.RuntimeSessionGeneration, e.RuntimeSessionProfileDigest = 2, ""
+			fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
+			fence.RuntimeSessionGeneration = uint64(e.RuntimeSessionGeneration)
+			control.attempt.SessionUID = e.RuntimeSessionUID
+			control.attempt.SessionLeaseGeneration = e.RuntimeSessionGeneration
+			control.attempt.ExecutionState = store.PromptExecutionSucceeded
+			switch scenario {
+			case "unfinished":
+				control.attempt.ExecutionState = store.PromptExecutionRunning
+			case "different generation":
+				control.attempt.SessionLeaseGeneration++
+			case "different runtime":
+				control.attempt.RuntimeInstanceID = "other"
+			case "takeover":
+				control.guardTakeover.Store(true)
+			}
+			var deleted atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == harnessv2.StatusPath {
+					statusFence := fence
+					statusFence.RuntimeSessionUID, statusFence.RuntimeSessionGeneration = "", 0
+					now := time.Now().UTC()
+					writeDispatcherJSON(w, harnessv2.StatusResponse{
+						Protocol: harnessv2.ProtocolVersion, Fence: statusFence, Timestamp: now,
+						Lifecycle: harnessv2.SupervisorLifecycleReady, Drain: harnessv2.DrainStatus{AcceptingNewSessions: true},
+						Pressure: harnessv2.PressureMetadata{ResidentSessions: 1},
+						Sessions: []harnessv2.RuntimeSessionStatus{{
+							RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(fence)), RuntimeSessionUID: fence.RuntimeSessionUID,
+							Generation: fence.RuntimeSessionGeneration, State: harnessv2.RuntimeSessionStatePoisoned, LastTransitionAt: now,
+						}},
+					})
+					return
+				}
+				var request harnessv2.DeleteRuntimeSessionRequest
+				if r.Method != http.MethodDelete || !control.inMutation.Load() || json.NewDecoder(r.Body).Decode(&request) != nil ||
+					harnessv2.CompareFence(fence, request.Metadata.Fence, true) != harnessv2.FenceMatch {
+					t.Error("unexpected or unfenced mutation")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				deleted.Add(1)
+				writeDispatcherJSON(w, harnessv2.DeleteRuntimeSessionResponse{Protocol: harnessv2.ProtocolVersion, State: harnessv2.RuntimeSessionStateDeleted, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationFresh}, Tombstone: testDeleteTombstone(request, time.Now().UTC())})
+			}))
+			defer server.Close()
+			validationRecoveryPoolForServer(t, d, task, server.URL)
+			if scenario == "terminal" {
+				if err := d.finalizeRecoveredTerminalSession(t.Context(), task, control.attempt, control.fence); err != nil || deleted.Load() != 0 {
+					t.Fatalf("prepare settlement: deleted=%d err=%v", deleted.Load(), err)
+				}
+			}
+			complete, err := d.cleanupRecoveredTaskScopedRuntimeSession(t.Context(), task)
+			if scenario != "terminal" {
+				if complete || deleted.Load() != 0 {
+					t.Fatalf("cleanup without terminal authority: complete=%v deleted=%d", complete, deleted.Load())
+				}
+				return
+			}
+			if err != nil || !complete || deleted.Load() != 1 {
+				t.Fatalf("terminal read cleanup: complete=%v deleted=%d err=%v", complete, deleted.Load(), err)
+			}
+			if err := d.Client.Get(t.Context(), client.ObjectKeyFromObject(task), task); err != nil {
+				t.Fatal(err)
+			}
+			if !runtimeSessionCleanupCompleteForUID(task, task.UID) {
+				t.Fatal("cleanup receipt missing")
+			}
+		})
+	}
+}
