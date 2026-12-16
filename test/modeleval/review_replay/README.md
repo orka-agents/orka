@@ -47,6 +47,48 @@ Choose `--trials 1` for a predefined one-trial run and replace `first` with `con
 
 Intervals resample fixture IDs with all their trials together, using 10,000 draws with seed 42. The family sensitivity analysis groups first reviews by Go package and omits intervals for fewer than three families. These small benchmark intervals describe resampling of the fixtures. They do not address production case mix, billing, or downstream repair costs.
 
+## Measure a review and repair cycle
+
+`cycle_score.py` scores controller decisions, delivery receipts, independent checks and fresh-thread usage. It runs offline. Keep the raw prompts, answers, patches and provider logs out of the input. Use a separate plan for each model, resolved effort and runtime configuration. Freeze the plan before starting, then run all arms of each case and trial in alternating order.
+
+```json
+{
+  "model": "example",
+  "effort": "low",
+  "arms": ["A", "B"],
+  "cases": [
+    {"id": "queue", "trial": 1, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "truth": "defect"}
+  ]
+}
+```
+
+Write one JSON line per scheduled `id`, `trial`, and `arm`, including `model`, `effort`, and an ordered `stages` array. Use a fresh thread for each stage attempt. Record retries in the same array. Use `review` on the initial head, `repair` on the reviewed head and `re_review` on each newly delivered head. A failed attempt can retry the same role and head. A failure with evidence of delivery or an accepted review is ambiguous and cannot count as a success.
+
+Each stage includes `role`, `head`, `state` (`completed` or `failed`), `elapsedMs`, `toolCalls`, `complete` and `usage`. Set `complete` only when independent end-of-turn evidence confirms coverage of every request, including failed attempts. Count individual tool calls separately from inference requests. The usage array holds ordered CLI updates like this one.
+
+```json
+{
+  "last": {"inputTokens": 100, "cachedInputTokens": 70, "outputTokens": 20, "reasoningOutputTokens": 5, "totalTokens": 120},
+  "total": {"inputTokens": 100, "cachedInputTokens": 70, "outputTokens": 20, "reasoningOutputTokens": 5, "totalTokens": 120}
+}
+```
+
+The scorer reconciles each request with the running thread total and ignores duplicate notifications. An equally sized request that advances the cumulative counters counts again. Cache reads are a subset of input, and reasoning is a subset of output. Gaps, resets and prior context invalidate the trace. For missing usage, provide only the verified prefix (possibly empty) and set `complete` to false.
+
+For completed reviews, take `recordHead`, `verdict`, `blocking` (count of open blockers) and `repairable` from Orka's accepted record. Check the finding against the fixture independently before setting `matched`. For a repair, take `deliveredHead` from the verified delivery receipt. Use the following success criteria.
+
+| Truth | Evidence required |
+| --- | --- |
+| `clean` | The unchanged head passes with zero blockers and no repair. Nonblocking suggestions are allowed. |
+| `human` | The reviewer identifies the decision needed (`matched`), and Orka records `needs_changes` with blockers or `needs_human`. Repair stays disabled for that head. |
+| `defect` | A matching, repairable blocker leads to a distinct head and an accepted passing re-review. Confirm closure of the earlier findings in the ledger (`priorResolved`). Supply `checks` on the final review with its `head` and independent booleans `visible`, `frozen`, and `hidden` for the submitted tests, the original tests preserved outside the agent workspace and the withheld regression suite. |
+
+```sh
+python3 "$replay/cycle_score.py" "$work/plan.json" "$work/attempts.jsonl"
+```
+
+The report separates results by arm, truth and stage. Tokens per correct outcome divide all observed spend, including failures and retries, by successful cases. Missing runs, incomplete accounting or zero successes leave that ratio unset for the affected group. Compare overall ratios only when `comparable` is true, and inspect correctness and escalation counts before interpreting savings. Token totals alone do not establish billing cost.
+
 ## Replay historical prompt sizes
 
 Use a full clone with the revisions from `testdata/heads.txt` already present. Each row contains a public PR number and the pinned head SHA, in descending PR order. The manifest contains 300 public Orka PR tips through PR 1837. Branches can be rewritten or removed. The replay fails on missing Git objects and never fetches them implicitly.

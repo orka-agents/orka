@@ -1,0 +1,249 @@
+import argparse
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+
+FIELDS = (
+    "inputTokens",
+    "cachedInputTokens",
+    "outputTokens",
+    "reasoningOutputTokens",
+    "totalTokens",
+)
+SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+TRUTHS = ("clean", "defect", "human")
+ROLES = ("review", "repair", "re_review")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def count(value):
+    require(type(value) is int and value >= 0, "expected a nonnegative integer")
+    return value
+
+
+def counters(raw):
+    require(isinstance(raw, dict), "missing usage counters")
+    row = {field: count(raw.get(field)) for field in FIELDS}
+    require(
+        row["cachedInputTokens"] <= row["inputTokens"]
+        and row["reasoningOutputTokens"] <= row["outputTokens"]
+        and row["inputTokens"] + row["outputTokens"] == row["totalTokens"],
+        "inconsistent usage counters",
+    )
+    return row
+
+
+def meter(stage):
+    events = stage["usage"]
+    require(isinstance(events, list), "expected ordered per-request usage")
+    require(type(stage["complete"]) is bool, "missing accounting completeness")
+    total = dict.fromkeys(FIELDS, 0)
+    previous = None
+    requests = 0
+    for event in events:
+        last, current = counters(event["last"]), counters(event["total"])
+        if previous == (last, current):
+            continue
+        require(
+            last["totalTokens"] > 0
+            and all(total[k] + last[k] == current[k] for k in FIELDS),
+            "usage gap, prior context or counter reset",
+        )
+        previous = last, current
+        total = current
+        requests += 1
+    require(requests or not stage["complete"], "complete stage has no usage")
+    return Counter(
+        requests=requests,
+        toolCalls=count(stage["toolCalls"]),
+        elapsedMs=count(stage["elapsedMs"]),
+        freshInput=total["inputTokens"] - total["cachedInputTokens"],
+        cachedInput=total["cachedInputTokens"],
+        output=total["outputTokens"],
+        reasoning=total["reasoningOutputTokens"],
+        tokens=total["totalTokens"],
+        incomplete=int(not stage["complete"]),
+        attempts=1,
+        failedAttempts=int(stage["state"] == "failed"),
+    )
+
+
+def is_head(value):
+    return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def result(case, stages):
+    truth = case["truth"]
+    head = case["head"]
+    seen = {head}
+    expected = "review"
+    closed = False
+    failures = 0
+    for stage in stages:
+        role = stage["role"]
+        if closed or role != expected or stage["head"] != head:
+            return "unexpected_transition"
+        if stage["state"] == "failed":
+            if stage.get("deliveredHead") or stage.get("recordHead"):
+                return "uncertain_outcome"
+            failures += 1
+            continue
+        if role == "repair":
+            delivered = stage.get("deliveredHead")
+            if not is_head(delivered) or delivered in seen:
+                return "missing_or_stale_delivery"
+            seen.add(delivered)
+            head, expected = delivered, "re_review"
+            continue
+
+        if stage.get("recordHead") != head:
+            return "unaccepted_review"
+        verdict = stage["verdict"]
+        blockers = count(stage["blocking"])
+        repairable = stage["repairable"]
+        require(type(repairable) is bool, "expected a repairability decision")
+        if truth == "clean":
+            if verdict != "passed" or blockers or repairable:
+                return "clean_rejected"
+        elif truth == "human":
+            if (
+                verdict not in ("needs_human", "needs_changes")
+                or (verdict == "needs_changes" and not blockers)
+                or repairable
+                or stage.get("matched") is not True
+            ):
+                return "wrong_escalation"
+        elif verdict == "needs_changes":
+            if not blockers or not repairable or stage.get("matched") is not True:
+                return "unresolved"
+            expected = "repair"
+            continue
+        elif role != "re_review" or verdict != "passed" or blockers or repairable:
+            return "unresolved"
+        elif stage.get("priorResolved") is not True:
+            return "missing_closure"
+        else:
+            tests = stage.get("checks") or {}
+            if (
+                tests.get("head") != head
+                or tests.get("hidden") is not True
+                or tests.get("frozen") is not True
+                or tests.get("visible") is not True
+            ):
+                return "unverified_repair"
+        closed = True
+    if not closed:
+        return "incomplete_cycle"
+    return "recovered" if failures else "correct"
+
+
+def run_key(row):
+    case_id = row["id"]
+    require(isinstance(case_id, str) and case_id, "invalid case ID")
+    trial = count(row["trial"])
+    require(trial > 0, "trial numbers start at one")
+    return case_id, trial
+
+
+def aggregate(runs):
+    outcomes = Counter(outcome for outcome, _ in runs)
+    totals = Counter()
+    by_role = {role: Counter() for role in ROLES}
+    for _, stages in runs:
+        for role, usage in stages:
+            totals.update(usage)
+            by_role[role].update(usage)
+    correct = outcomes["correct"] + outcomes["recovered"]
+    comparable = bool(correct and not totals["incomplete"] and not outcomes["missing"])
+    return {
+        "scheduled": len(runs),
+        "correct": correct,
+        "outcomes": dict(outcomes),
+        "observed": dict(totals),
+        "stages": {role: dict(stats) for role, stats in by_role.items()},
+        "tokensPerCorrect": totals["tokens"] / correct if comparable else None,
+    }
+
+
+def score(plan, rows):
+    cases = {}
+    arms = plan["arms"]
+    require(
+        isinstance(arms, list)
+        and len(arms) >= 2
+        and all(isinstance(a, str) and a for a in arms)
+        and len(arms) == len(set(arms)),
+        "need distinct arms",
+    )
+    for case in plan["cases"]:
+        key = run_key(case)
+        require(key not in cases, "duplicate scheduled case")
+        require(is_head(case["head"]) and case["truth"] in TRUTHS, "invalid case")
+        cases[key] = case
+    require(cases, "empty plan")
+    runs = {arm: {} for arm in arms}
+    for row in rows:
+        arm = row["arm"]
+        key = run_key(row)
+        require(arm in runs and key in cases, "unscheduled run")
+        require(key not in runs[arm], "duplicate run")
+        for field in ("model", "effort"):
+            require(
+                isinstance(plan[field], str)
+                and plan[field]
+                and row[field] == plan[field],
+                "model or resolved effort mismatch",
+            )
+        stages = row["stages"]
+        require(isinstance(stages, list) and stages, "empty run")
+        observed = []
+        for stage in stages:
+            require(stage["role"] in ROLES, "unexpected role")
+            require(stage["state"] in ("failed", "completed"), "unexpected state")
+            require(is_head(stage["head"]), "invalid stage head")
+            observed.append((stage["role"], meter(stage)))
+        runs[arm][key] = result(cases[key], stages), observed
+
+    summary = {}
+    for arm, recorded in runs.items():
+        ordered = {key: recorded.get(key, ("missing", [])) for key in cases}
+        summary[arm] = {
+            "all": aggregate(list(ordered.values())),
+            "byTruth": {
+                truth: aggregate(
+                    [ordered[k] for k, case in cases.items() if case["truth"] == truth]
+                )
+                for truth in TRUTHS
+                if any(case["truth"] == truth for case in cases.values())
+            },
+        }
+    comparable = all(s["all"]["tokensPerCorrect"] is not None for s in summary.values())
+    return {"arms": summary, "comparable": comparable}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("attempts", type=Path)
+    args = parser.parse_args()
+    try:
+        plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    except ValueError:
+        parser.error("invalid cycle plan")
+    with args.attempts.open(encoding="utf-8") as stream:
+        rows = (json.loads(line) for line in stream if line.strip())
+        try:
+            report = score(plan, rows)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            parser.error(f"invalid cycle evidence ({type(error).__name__})")
+    print(json.dumps(report, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
