@@ -172,3 +172,11 @@ The script compares each eligible tip with its first parent above the pinned ups
 With the pinned inputs, 209 tips have a comparison. Of those, 131 render an incremental prompt and 78 fall back to a full prompt. The aggregate is 36,655,171 bytes and 10,902,399 estimated input tokens. Compact JSON plus a shorter prefix saves 201,238 tokens (1.85%). Strict references alone save 8,084 tokens (0.074%) and change nine prompts. These are offline measurements of the rendered text.
 
 The separate reference experiment in `project.py` replaces only identical full and incremental patches at the same path. It refuses missing or ambiguous evidence and checks byte-exact restoration before counting a size reduction. The JSON compaction and instruction changes are measured separately. The no-HTML-escaping result is a sensitivity check only.
+
+### Compare diff layouts
+
+With `--o200k`, compare `o200k.framed` to `o200k.compact`. Both use the original review instructions. The `framedVsCompact` counts include unchanged prompts. On the pinned first-parent comparisons, 188 inputs shrink and 21 stay the same. The totals are 10,175,406 and 10,746,514 estimated input tokens respectively, a 5.31% reduction. Different tokenizers and future inputs can increase the count.
+
+`diff_view.py` tests a worker-only representation. Each block can keep compact JSON or use a header and one JSON record per file. A numeric patch length counts UTF-8 bytes immediately after the record. Only complete hunks can move out of the JSON string. Omitted, redacted, incomplete and ambiguous patches keep their JSON representation. The experiment preserves escaping for HTML-sensitive characters, checks the block size in bytes and requires exact reconstruction of the original prompt. If the prompt cannot be verified it is left untouched. Production Tasks and controller parsing are unchanged.
+
+A reversible layout can still confuse a reviewer. Test near-identical files with just one defect and require a finding at the correct path and line. A correct final edit does not excuse a false accusation against a clean file. Measure the entire review, repair and follow-up, including any extra reads, before drawing conclusions about inference cost.

@@ -89,7 +89,7 @@ def _check_patch(row):
     )
 
 
-def _index(doc, projected=False):
+def _rows(doc, *, allow_gaps=False):
     _require(isinstance(doc, dict) and doc.get("schemaVersion") == CONTEXT, "schema")
     _require("contextUnavailable" not in doc, "unavailable")
     _require(
@@ -121,19 +121,30 @@ def _index(doc, projected=False):
     _require(
         isinstance(truncated, dict)
         and truncated.keys() == {"files", "bytes"}
-        and all(x is False for x in truncated.values()),
+        and all(type(x) is bool for x in truncated.values())
+        and (allow_gaps or not any(truncated.values())),
         "truncated",
     )
     _require(
         isinstance(files, list)
         and _count(doc.get("changedFileCount"))
-        and doc["changedFileCount"] == len(files),
+        and (
+            doc["changedFileCount"] == len(files)
+            or (
+                allow_gaps
+                and truncated["files"]
+                and doc["changedFileCount"] > len(files)
+            )
+        ),
         "file_count",
     )
     _require(isinstance(doc.get("existingThreads", []), list), "schema")
-    result = {}
+    seen = set()
     for row in files:
-        _require(isinstance(row, dict) and "patchOmitted" not in row, "omission")
+        _require(
+            isinstance(row, dict) and (allow_gaps or "patchOmitted" not in row),
+            "omission",
+        )
         _require(
             row.keys()
             <= {
@@ -143,12 +154,12 @@ def _index(doc, projected=False):
                 "additions",
                 "deletions",
                 "patch",
-                "patchSource",
+                "patchOmitted" if allow_gaps else "patchSource",
             },
             "schema",
         )
         path = row.get("path")
-        _require(isinstance(path, str) and path.strip() and path not in result, "path")
+        _require(isinstance(path, str) and path.strip() and path not in seen, "path")
         _require(
             row.get("status") in STATUSES
             and all(_count(row.get(k)) for k in ("additions", "deletions")),
@@ -160,6 +171,13 @@ def _index(doc, projected=False):
                 and row["previousPath"].strip(),
                 "metadata",
             )
+        seen.add(path)
+        yield row
+
+
+def _index(doc, projected=False):
+    result = {}
+    for row in _rows(doc):
         if "patchSource" in row:
             _require(
                 projected and row["patchSource"] == "full" and "patch" not in row,
@@ -167,7 +185,7 @@ def _index(doc, projected=False):
             )
         else:
             _check_patch(row)
-        result[path] = row
+        result[row["path"]] = row
     return result
 
 
@@ -251,9 +269,13 @@ def _parse(prompt, projected):
     )
     _require(follow.startswith(opening) and follow.endswith(ending), "range")
     _require(isinstance(_loads(follow[len(opening) : -len(ending)]), list), "findings")
+    _target(prompt, info)
+    return start, stop, full, delta
+
+
+def _target(prompt, info):
     target = 'Review target: repo "{repo}", prNumber {prNumber}, headSHA "{headSHA}". The headSHA in the output must be exactly "{headSHA}".\n'
     _require(prompt.endswith(target.format(**info)), "target")
-    return start, stop, full, delta
 
 
 def _rewrite(prompt, start, stop, delta, projected):

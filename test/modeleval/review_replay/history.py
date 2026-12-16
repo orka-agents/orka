@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import candidate
+import diff_view
 from project import measure
 from renderer import ROOT, renderer
 
@@ -163,6 +164,7 @@ def estimates(prompt, projected, codec):
         "current": size(prompt),
         "references": size(projected.view),
         "compact": size(compact),
+        "framed": size(diff_view.project(prompt)),
         "short": size(candidate.shorten(compact)),
         "withoutHtmlEscaping": size(
             candidate.shorten(candidate.compact(prompt, html=False))
@@ -227,8 +229,16 @@ def summarize(rows):
     before = sum(row["before"] for row in rows)
     after = sum(row["after"] for row in rows)
     estimates = collections.Counter()
+    changes = collections.Counter()
     for row in rows:
-        estimates.update(row.get("o200k", {}))
+        if "o200k" in row:
+            counts = row["o200k"]
+            estimates.update(counts)
+            if "framed" in counts:
+                diff = counts["framed"] - counts["compact"]
+                changes[
+                    "smaller" if diff < 0 else "larger" if diff > 0 else "unchanged"
+                ] += 1
     return {
         "n": len(rows),
         "drift": sum(r["drift"] for r in rows),
@@ -240,6 +250,7 @@ def summarize(rows):
         "after": after,
         "reduction": 1 - after / before if before else None,
         **({"o200k": estimates} if estimates else {}),
+        **({"framedVsCompact": changes} if changes else {}),
     }
 
 
