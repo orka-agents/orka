@@ -10,7 +10,6 @@ from pathlib import Path
 from controls import changes
 from renderer import HERE, ROOT, compile_overlay
 
-
 REPO = "orka-agents/orka-eval-fixtures"
 REPAIRABLE = (
     'Set "repairable" to true for "needs_changes" when every blocker has a clear, '
@@ -51,6 +50,21 @@ def project(arm, role, prompt):
 def fixtures():
     path = HERE / "testdata/cycles.json"
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def scenario(case, clean):
+    changeset = case["change"]
+    if clean:
+        if "cleanBaseChanges" in case:
+            base = case["base"] | case["cleanBaseChanges"]
+            if patch(base, base | changeset) != patch(
+                case["base"], case["base"] | changeset
+            ):
+                raise ValueError("clean caller must preserve the pull request diff")
+            case = case | {"base": base}
+        else:
+            changeset = changeset | case["resolution"]
+    return case, changeset
 
 
 def patch(before, after):
@@ -139,17 +153,20 @@ def send(proc, obj):
 
 def replay(binary, case, clean, arm, run):
     transcript = []
-    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
-        [binary, "-test.run", "^TestReviewCycle$", "-test.timeout=30m"],
-        cwd=ROOT / "internal/controller",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    ) as proc:
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        subprocess.Popen(
+            [binary, "-test.run", "^TestReviewCycle$", "-test.timeout=30m"],
+            cwd=ROOT / "internal/controller",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        ) as proc,
+    ):
         try:
+            case, initial = scenario(case, clean)
             history = History(tmp, case)
-            initial = case["change"] | (case["resolution"] if clean else {})
             send(proc, history.advance(initial, initial=True))
             while True:
                 task = receive(proc)
@@ -194,13 +211,21 @@ def replay(binary, case, clean, arm, run):
     return transcript
 
 
-def scripted(case, clean):
+def scripted(case, clean, partial=False):
+    if partial and (clean or "partial" not in case or case["truth"] != "defect"):
+        raise ValueError("expected a defective revision with a partial fix")
+    initial = case["base"] | case["change"]
+
     def run(role, head, prompt, files):
         if role == "repair":
             if clean or case["truth"] == "human":
                 raise RuntimeError("unexpected automatic repair")
+            if partial and files == initial:
+                return case["partial"]
             return case["resolution"]
-        passed = clean or role == "re_review"
+        passed = clean or (
+            role == "re_review" and files == initial | case["resolution"]
+        )
         answer = {
             "schemaVersion": "orka.prReview.v1",
             "repo": REPO,
@@ -219,7 +244,9 @@ def scripted(case, clean):
             ids = sorted(set(re.findall(r"\bf-[0-9a-f]{12}\b", prompt)))
             if len(ids) != 1:
                 raise RuntimeError("missing or ambiguous carried finding")
-            answer["previousFindings"] = [{"id": ids[0], "status": "fixed"}]
+            answer["previousFindings"] = [
+                {"id": ids[0], "status": "fixed" if passed else "open"}
+            ]
         elif not passed:
             location = case["location"]
             answer["findings"].append(
@@ -238,26 +265,35 @@ def scripted(case, clean):
     return run
 
 
-def verify(steps, truth):
+def verify(steps, truth, partial=False):
     if truth not in ("defect", "clean", "human"):
         raise ValueError("unknown expectation")
+    if partial and truth != "defect":
+        raise ValueError("only defects can have partial fixes")
     roles = ["review"]
     if truth == "defect":
-        roles += ["repair", "re_review"]
+        roles += ["repair", "re_review"] * (2 if partial else 1)
     if [step["role"] for step in steps] != roles:
         raise RuntimeError("incorrect scheduling")
-    for step in steps:
+    seen = {steps[0]["head"]}
+    for index, step in enumerate(steps):
         record = step["record"]
         if step["role"] == "repair":
+            next_head = steps[index + 1]["head"]
             if (
                 record["repair"] != "succeeded"
-                or step["head"] != steps[0]["head"]
-                or step.get("deliveredHead") != steps[-1]["head"]
-                or step["head"] == steps[-1]["head"]
+                or step["head"] != steps[index - 1]["head"]
+                or step.get("deliveredHead") != next_head
+                or next_head in seen
             ):
                 raise RuntimeError("delivery mismatch")
+            seen.add(next_head)
             continue
-        passed = truth == "clean" or step["role"] == "re_review"
+        passed = truth == "clean" or (truth == "defect" and index == len(steps) - 1)
+        if partial and not passed:
+            ids = record.get("blockingIDs")
+            if not ids or len(ids) != 1 or ids != steps[0]["record"]["blockingIDs"]:
+                raise RuntimeError("lost or duplicated the original finding")
         if (
             step["head"] != record["recordHead"]
             or step["head"] != record["reviewed"]
@@ -280,7 +316,10 @@ def main():
         else:
             subprocess.run(["make", "ensure-ui-embed"], cwd=ROOT, check=True)
             binary = compile_overlay(
-                Path(tmp), "cycle", "internal/controller", "repositorymonitor_cycle_eval_test.go"
+                Path(tmp),
+                "cycle",
+                "internal/controller",
+                "repositorymonitor_cycle_eval_test.go",
             )
         for case in fixtures():
             for clean in (False, True):
@@ -288,6 +327,11 @@ def main():
                 steps = replay(binary, case, clean, args.arm, scripted(case, clean))
                 verify(steps, truth)
                 print(case["id"], truth, " ".join(s["role"] for s in steps))
+            if "partial" in case:
+                run = scripted(case, False, partial=True)
+                steps = replay(binary, case, False, args.arm, run)
+                verify(steps, "defect", partial=True)
+                print(case["id"], "partial", " ".join(s["role"] for s in steps))
 
 
 if __name__ == "__main__":

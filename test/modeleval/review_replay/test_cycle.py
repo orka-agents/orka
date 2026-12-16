@@ -1,10 +1,11 @@
 import io
+import json
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
-from cycle import History, fixtures, patch, project, verify
+from cycle import History, fixtures, patch, project, scenario, scripted, verify
 from cycle_checks import archive, packages
 
 
@@ -77,6 +78,41 @@ class ProjectionTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_clean_caller_changes_context_only(self):
+        twin = next(c for c in fixtures() if "cleanBaseChanges" in c)
+        broken, update = scenario(twin, False)
+        clean, other = scenario(twin, True)
+        self.assertNotEqual(broken["base"], clean["base"])
+        self.assertEqual(
+            patch(broken["base"], broken["base"] | update),
+            patch(clean["base"], clean["base"] | other),
+        )
+        altered = twin | {"cleanBaseChanges": twin["change"]}
+        with self.assertRaises(ValueError):
+            scenario(altered, True)
+
+    def test_keep_shared_finding_open_after_partial_fix(self):
+        case = next(c for c in fixtures() if "partial" in c)
+        agent = scripted(case, False, partial=True)
+        files = case["base"] | case["change"]
+        prompt = "Original finding f-123456789abc"
+        for revision, verdict, status in (
+            ("partial", "needs_changes", "open"),
+            ("resolution", "passed", "fixed"),
+        ):
+            edits = agent("repair", "a", prompt, files)
+            self.assertEqual(edits, case[revision])
+            files |= edits
+            reply = json.loads(agent("re_review", "b", prompt, files))
+            self.assertEqual(reply["verdict"], verdict)
+            self.assertEqual(reply["repairable"], status == "open")
+            self.assertEqual(reply["findings"], [])
+            self.assertEqual(
+                reply["previousFindings"], [{"id": "f-123456789abc", "status": status}]
+            )
+        with self.assertRaises(ValueError):
+            scripted(case, True, partial=True)
+
     def test_exact_git_heads_and_different_compare_ranges(self):
         case = fixtures()[0]
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,7 +147,9 @@ class FixtureTests(unittest.TestCase):
         for case in cases:
             versions = list(packages(case))
             with tarfile.open(fileobj=io.BytesIO(archive(versions))) as tf:
-                self.assertEqual(len(tf.getmembers()), sum(len(v) for _, v, _ in versions))
+                self.assertEqual(
+                    len(tf.getmembers()), sum(len(v) for _, v, _ in versions)
+                )
             for kind, files, failures in versions:
                 tests = {k for k in files if k.endswith("_test.go")}
                 if kind.endswith("-visible"):
@@ -120,7 +158,9 @@ class FixtureTests(unittest.TestCase):
                     self.assertEqual(failures, 0)
                 else:
                     self.assertEqual(tests, {"hidden_test.go"})
-                    self.assertEqual(failures == 0, kind == "clean-hidden")
+                    self.assertEqual(
+                        failures == 0, kind in ("clean-hidden", "repaired-hidden")
+                    )
         with self.assertRaises(ValueError):
             archive([("bad", {"../test.go": "package bad\n"}, 0)])
 

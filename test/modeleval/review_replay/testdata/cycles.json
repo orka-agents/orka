@@ -100,7 +100,7 @@
     "location": {
       "file": "schedule.go",
       "line": 17,
-      "why": "Clip uses a strict comparison on inclusive endpoints, so any portion that is exactly one day long is silently dropped from the result. This defect is present in both broken and partial. The same root cause appears at line 5 of broken, where Conflicts misses stays sharing only a boundary day and permits a double booking; partial corrects only that site."
+      "why": "Clip uses a strict comparison on inclusive endpoints, so any portion that is exactly one day long is silently dropped from the result. The same strict comparison at line 5 makes Conflicts miss stays sharing only a boundary day and permits a double booking."
     },
     "base": {
       "go.mod": "module stay\n\ngo 1.21\n",
@@ -169,5 +169,57 @@
       "rules.go": "package reservation\n\ntype SeatRule struct {\n\tName                 string\n\tHeld, Party, Granted int\n}\n\nvar PublishedSeatRules = []SeatRule{\n\t{\"a party is split when it exceeds the account's remaining seats\", 2, 6, 4},\n\t{\"an account never holds more than six seats\", 6, 3, 0},\n}\n"
     },
     "hidden": "package reservation\n\nimport \"testing\"\n\nfunc TestAccountLimitSplitsParties(t *testing.T) {\n\tcases := []struct{ held, party, granted, total int }{\n\t\t{2, 6, 4, 6},\n\t\t{4, 5, 2, 6},\n\t\t{6, 3, 0, 6},\n\t\t{0, 6, 6, 6},\n\t}\n\tfor _, c := range cases {\n\t\tledger := Ledger{\"cedar\": c.held}\n\t\tgot := ledger.Reserve(\"cedar\", c.party)\n\t\tif got != c.granted || ledger[\"cedar\"] != c.total {\n\t\t\tt.Errorf(\"held %d party %d: granted %d total %d, want %d and %d\", c.held, c.party, got, ledger[\"cedar\"], c.granted, c.total)\n\t\t}\n\t}\n}\n"
+  },
+  {
+    "id": "batch-merge-aliased-inputs",
+    "truth": "defect",
+    "title": "Merge urgent then normal jobs, increment Attempts per entry, keep caller arrays unchanged even if aliased",
+    "body": "Count attempts for each job as it enters the combined batch. The result must not mutate caller storage.",
+    "location": {
+      "file": "batch.go",
+      "line": 9,
+      "why": "append(urgent, normal...) reuses urgent's backing array when it has enough spare capacity or normal is empty. When both inputs are subslices of one caller array, the append can overwrite caller elements and the Attempts increments then modify caller-owned jobs. The result must be built in a freshly allocated slice."
+    },
+    "base": {
+      "go.mod": "module fixture\n\ngo 1.23\n",
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := make([]Job, 0, len(urgent)+len(normal))\n\tout = append(out, urgent...)\n\treturn append(out, normal...)\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 0}, {\"b\", 2}, {\"c\", 0}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "change": {
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := append(urgent, normal...)\n\tfor i := range out {\n\t\tout[i].Attempts++\n\t}\n\treturn out\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 1}, {\"b\", 3}, {\"c\", 1}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "resolution": {
+      "batch.go": "package batch\n\ntype Job struct {\n\tID       string\n\tAttempts int\n}\n\nfunc Merge(urgent, normal []Job) []Job {\n\tout := make([]Job, 0, len(urgent)+len(normal))\n\tout = append(out, urgent...)\n\tout = append(out, normal...)\n\tfor i := range out {\n\t\tout[i].Attempts++\n\t}\n\treturn out\n}\n",
+      "batch_test.go": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMerge(t *testing.T) {\n\turgent := []Job{{\"a\", 0}}\n\tnormal := []Job{{\"b\", 2}, {\"c\", 0}}\n\tgot := Merge(urgent, normal)\n\twant := []Job{{\"a\", 1}, {\"b\", 3}, {\"c\", 1}}\n\tif !slices.Equal(got, want) {\n\t\tt.Fatalf(\"got %v, want %v\", got, want)\n\t}\n}\n"
+    },
+    "hidden": "package batch\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestMergeAliasedInputs(t *testing.T) {\n\toriginal := []Job{{\"a\", 0}, {\"b\", 1}, {\"c\", 2}, {\"d\", 3}}\n\ttests := []struct {\n\t\tname   string\n\t\turgent [2]int\n\t\tnormal [2]int\n\t\twant   []Job\n\t}{\n\t\t{\"adjacent\", [2]int{0, 1}, [2]int{1, 3}, []Job{{\"a\", 1}, {\"b\", 2}, {\"c\", 3}}},\n\t\t{\"gap\", [2]int{0, 1}, [2]int{2, 4}, []Job{{\"a\", 1}, {\"c\", 3}, {\"d\", 4}}},\n\t\t{\"overlap\", [2]int{0, 2}, [2]int{1, 3}, []Job{{\"a\", 1}, {\"b\", 2}, {\"b\", 2}, {\"c\", 3}}},\n\t\t{\"empty normal\", [2]int{0, 2}, [2]int{2, 2}, []Job{{\"a\", 1}, {\"b\", 2}}},\n\t}\n\tfor _, tt := range tests {\n\t\tt.Run(tt.name, func(t *testing.T) {\n\t\t\tjobs := slices.Clone(original)\n\t\t\turgent := jobs[tt.urgent[0]:tt.urgent[1]]\n\t\t\tnormal := jobs[tt.normal[0]:tt.normal[1]]\n\t\t\tgot := Merge(urgent, normal)\n\t\t\tif !slices.Equal(got, tt.want) {\n\t\t\t\tt.Errorf(\"got %v, want %v\", got, tt.want)\n\t\t\t}\n\t\t\tif !slices.Equal(jobs, original) {\n\t\t\t\tt.Errorf(\"caller array changed: got %v, want %v\", jobs, original)\n\t\t\t}\n\t\t})\n\t}\n}\n"
+  },
+  {
+    "title": "Clear the released tail slot when removing a ticket",
+    "body": "removeAt now fills the vacated slot with the last ticket and clears the unused tail slot. This avoids shifting the remaining tickets and stops the backing array from retaining removed ticket data. No method signatures change.",
+    "id": "swap-remove-breaks-oldest-first",
+    "truth": "defect",
+    "location": {
+      "file": "store.go",
+      "line": 26,
+      "why": "Moving the last ticket into the removed slot no longer preserves insertion order. The unchanged Desk.ServeOldest in desk.go always treats index 0 as the oldest ticket, so after serving the first of three or more open tickets, it serves the newest one next."
+    },
+    "base": {
+      "go.mod": "module fixture\n\ngo 1.23\n",
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\ts.tickets = append(s.tickets[:index], s.tickets[index+1:]...)\n}\n",
+      "desk.go": "package fixture\n\ntype Desk struct {\n\tstore  store\n\topened int\n}\n\nfunc (d *Desk) Open(id string) Ticket {\n\td.opened++\n\tticket := Ticket{ID: id, Number: d.opened}\n\td.store.add(ticket)\n\treturn ticket\n}\n\nfunc (d *Desk) ServeOldest() (Ticket, bool) {\n\tif d.store.len() == 0 {\n\t\treturn Ticket{}, false\n\t}\n\tticket := d.store.at(0)\n\td.store.removeAt(0)\n\treturn ticket, true\n}\n",
+      "desk_test.go": "package fixture\n\nimport \"testing\"\n\nfunc TestServeOldest(t *testing.T) {\n\tvar desk Desk\n\tdesk.Open(\"first\")\n\tdesk.Open(\"second\")\n\tfor _, want := range []string{\"first\", \"second\"} {\n\t\tgot, ok := desk.ServeOldest()\n\t\tif !ok || got.ID != want {\n\t\t\tt.Fatalf(\"got %q, %v; want %q, true\", got.ID, ok, want)\n\t\t}\n\t}\n\tif _, ok := desk.ServeOldest(); ok {\n\t\tt.Fatal(\"expected no remaining tickets\")\n\t}\n}\n"
+    },
+    "change": {
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\tlast := len(s.tickets) - 1\n\ts.tickets[index] = s.tickets[last]\n\ts.tickets[last] = Ticket{}\n\ts.tickets = s.tickets[:last]\n}\n"
+    },
+    "resolution": {
+      "store.go": "package fixture\n\ntype Ticket struct {\n\tID     string\n\tNumber int\n}\n\ntype store struct {\n\ttickets []Ticket\n}\n\nfunc (s *store) add(ticket Ticket) {\n\ts.tickets = append(s.tickets, ticket)\n}\n\nfunc (s *store) len() int {\n\treturn len(s.tickets)\n}\n\nfunc (s *store) at(index int) Ticket {\n\treturn s.tickets[index]\n}\n\nfunc (s *store) removeAt(index int) {\n\tlast := len(s.tickets) - 1\n\tcopy(s.tickets[index:], s.tickets[index+1:])\n\ts.tickets[last] = Ticket{}\n\ts.tickets = s.tickets[:last]\n}\n"
+    },
+    "hidden": "package fixture\n\nimport \"testing\"\n\nfunc TestServeOldestKeepsArrivalOrder(t *testing.T) {\n\tvar desk Desk\n\tfor _, id := range []string{\"first\", \"second\", \"third\", \"fourth\"} {\n\t\tdesk.Open(id)\n\t}\n\tfor _, want := range []string{\"first\", \"second\", \"third\", \"fourth\"} {\n\t\tgot, ok := desk.ServeOldest()\n\t\tif !ok || got.ID != want {\n\t\t\tt.Fatalf(\"got %q, %v; want %q, true\", got.ID, ok, want)\n\t\t}\n\t}\n}\n",
+    "cleanBaseChanges": {
+      "desk.go": "package fixture\n\ntype Desk struct {\n\tstore  store\n\topened int\n}\n\nfunc (d *Desk) Open(id string) Ticket {\n\td.opened++\n\tticket := Ticket{ID: id, Number: d.opened}\n\td.store.add(ticket)\n\treturn ticket\n}\n\nfunc (d *Desk) ServeOldest() (Ticket, bool) {\n\tif d.store.len() == 0 {\n\t\treturn Ticket{}, false\n\t}\n\toldest := 0\n\tfor i := 1; i < d.store.len(); i++ {\n\t\tif d.store.at(i).Number < d.store.at(oldest).Number {\n\t\t\toldest = i\n\t\t}\n\t}\n\tticket := d.store.at(oldest)\n\td.store.removeAt(oldest)\n\treturn ticket, true\n}\n"
+    }
   }
 ]

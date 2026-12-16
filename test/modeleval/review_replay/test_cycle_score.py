@@ -3,19 +3,18 @@ import unittest
 
 from cycle_score import meter, result, score
 
-
 OLD = "a" * 40
 NEW = "b" * 40
 
 
 def counts(n):
-    return dict(
-        inputTokens=100 * n,
-        cachedInputTokens=70 * n,
-        outputTokens=20 * n,
-        reasoningOutputTokens=5 * n,
-        totalTokens=120 * n,
-    )
+    return {
+        "inputTokens": 100 * n,
+        "cachedInputTokens": 70 * n,
+        "outputTokens": 20 * n,
+        "reasoningOutputTokens": 5 * n,
+        "totalTokens": 120 * n,
+    }
 
 
 def stage(role, head, **data):
@@ -57,9 +56,7 @@ def evidence():
         "defect": [review, repair, follow],
         "human": [{**review, "repairable": False}],
     }
-    cases = [
-        {"id": truth, "head": OLD, "trial": 1, "truth": truth} for truth in runs
-    ]
+    cases = [{"id": truth, "head": OLD, "trial": 1, "truth": truth} for truth in runs]
     rows = [
         {**model, "id": name, "trial": 1, "arm": arm, "stages": copy.deepcopy(stages)}
         for arm in ("A", "B")
