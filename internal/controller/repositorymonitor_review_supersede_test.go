@@ -281,6 +281,7 @@ func TestRepositoryMonitorSupersedeLeavesReviewsItDoesNotOwn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			tt.opts.itemHead = supersedeTestNewHead
 			env := newSupersedeTestEnv(t, "supersede-keep", tt.opts)
 			env.inventory(t, "run-keep")
 			_, ok := env.cancelRequested(t, env.review)
@@ -288,6 +289,9 @@ func TestRepositoryMonitorSupersedeLeavesReviewsItDoesNotOwn(t *testing.T) {
 			_, ok = env.cancelRequested(t, env.validation)
 			require.False(t, ok)
 			require.Empty(t, env.supersededEvents(t))
+			require.Len(t, env.reviewTasks(t), 1)
+			require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+			require.Equal(t, repositoryMonitorRunPhaseQueued, env.item(t).LastVerdict)
 		})
 	}
 }
@@ -323,8 +327,8 @@ func TestRepositoryMonitorSupersedeRaceWithReviewFinalizing(t *testing.T) {
 	_, ok = env.cancelRequested(t, env.validation)
 	require.False(t, ok)
 	require.Empty(t, env.supersededEvents(t), "nothing was cancelled, so nothing is superseded")
-	require.Len(t, env.reviewTasks(t), 2)
-	require.NotEqual(t, supersedeTestReview, env.item(t).LastReviewID)
+	require.Len(t, env.reviewTasks(t), 1)
+	require.Equal(t, supersedeTestReview, env.item(t).LastReviewID)
 	require.Equal(t, repositoryMonitorRunPhaseQueued, env.item(t).LastVerdict)
 }
 
@@ -399,6 +403,7 @@ func TestRepositoryMonitorSupersessionRecoversBeforeIngestion(t *testing.T) {
 			require.Equal(t, supersedeTestReview, env.item(t).LastReviewID)
 			require.Equal(t, repositoryMonitorRunPhaseQueued, env.item(t).LastVerdict)
 			setSupersedeTestTaskPhase(t, env, env.review, corev1alpha1.TaskPhaseCancelled)
+			require.NoError(t, env.client.Delete(ctx, env.validation))
 			env.reconciler.Store = env.store
 
 			_, err := env.reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)})
@@ -417,9 +422,25 @@ func TestRepositoryMonitorSupersessionRecoversBeforeIngestion(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, runs, 1)
 			require.Equal(t, supersedeTestNewHead, runs[0].TargetSHA)
+			retained := &corev1alpha1.Task{}
+			require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
+			require.Contains(t, retained.Labels, repositoryMonitorSupersessionPendingLabel, "queuing a run is not a durable replacement")
+
+			run := runs[0]
+			run.Phase = repositoryMonitorRunPhaseRunning
+			require.NoError(t, env.store.UpdateMonitorRun(ctx, &run))
+			_, err = env.reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)})
+			require.NoError(t, err)
+			interrupted, err := env.store.GetMonitorRun(ctx, env.monitor.Namespace, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, repositoryMonitorRunPhaseFailed, interrupted.Phase)
+			require.True(t, strings.HasPrefix(interrupted.Error, repositoryMonitorInterruptedRunError))
 
 			_, err = env.reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)})
 			require.NoError(t, err)
+			recovered, err := env.store.GetMonitorRun(ctx, env.monitor.Namespace, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, repositoryMonitorRunPhaseSucceeded, recovered.Phase)
 			require.Len(t, env.reviewTasks(t), 2)
 			require.NotEmpty(t, env.item(t).LastReviewID)
 			require.Equal(t, supersedeTestNewHead, env.item(t).HeadSHA)
@@ -482,18 +503,24 @@ func TestRepositoryMonitorSupersessionCleansValidationAfterReplacement(t *testin
 			require.Len(t, env.supersededEvents(t), 1)
 			retained := &corev1alpha1.Task{}
 			require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
-			require.Contains(t, retained.Labels, repositoryMonitorSupersessionPendingLabel)
-			require.Equal(t, "true", retained.Annotations[repositoryMonitorSupersessionTracking])
+			require.NotContains(t, retained.Labels, repositoryMonitorSupersessionPendingLabel)
+			require.Equal(t, booleanTrueValue, retained.Annotations[repositoryMonitorSupersessionRecovered])
 			if child == "absent" {
 				late := command.DeepCopy()
 				late.ResourceVersion = ""
 				require.NoError(t, env.client.Create(ctx, late))
+				testSupersessionCleanupWake(t, env, late)
+				require.False(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+				require.True(t, apierrors.IsNotFound(env.client.Get(ctx, client.ObjectKeyFromObject(late), &corev1.Secret{})))
+
 				lateTask := env.validation.DeepCopy()
 				lateTask.ResourceVersion = ""
 				require.NoError(t, env.client.Create(ctx, lateTask))
-				request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(env.monitor)}
-				require.Equal(t, []ctrl.Request{request}, repositoryMonitorValidationOwnerRequests(ctx, late))
-				require.Equal(t, []ctrl.Request{request}, repositoryMonitorValidationOwnerRequests(ctx, lateTask))
+				testSupersessionCleanupWake(t, env, lateTask)
+				require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+				message, requested := env.cancelRequested(t, lateTask)
+				require.True(t, requested)
+				require.Equal(t, repositoryMonitorReviewSupersededMessage, message)
 				setSupersedeTestTaskPhase(t, env, lateTask, corev1alpha1.TaskPhaseCancelled)
 				_, pending, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 				require.NoError(t, err)
@@ -503,6 +530,25 @@ func TestRepositoryMonitorSupersessionCleansValidationAfterReplacement(t *testin
 			}
 		})
 	}
+}
+
+func testSupersessionCleanupWake(t *testing.T, env *supersedeTestEnv, child client.Object) {
+	t.Helper()
+	ctx := t.Context()
+	requests := repositoryMonitorValidationParentRequests(ctx, child)
+	require.Len(t, requests, 1)
+	request := requests[0]
+	stale := request
+	stale.uid = "stale-parent"
+	_, err := env.reconciler.reactivateRepositoryMonitorSupersessionCleanup(ctx, stale)
+	require.NoError(t, err)
+	retained := &corev1alpha1.Task{}
+	require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
+	require.NotContains(t, retained.Labels, repositoryMonitorSupersessionPendingLabel)
+	_, err = env.reconciler.reactivateRepositoryMonitorSupersessionCleanup(ctx, request)
+	require.NoError(t, err)
+	require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(env.review), retained))
+	require.Equal(t, string(env.monitor.UID), retained.Labels[repositoryMonitorSupersessionPendingLabel])
 }
 
 func TestRepositoryMonitorSupersessionCleanupFailureDoesNotBlockInventory(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
+	ctrl "sigs.k8s.io/controller-runtime"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -29,7 +30,9 @@ const (
 	repositoryMonitorSupersessionPendingLabel = "orka.ai/review-supersession-pending"
 	repositoryMonitorSupersessionHead         = "orka.ai/review-supersession-head"
 	repositoryMonitorSupersessionRun          = "orka.ai/review-supersession-run"
-	repositoryMonitorSupersessionTracking     = "orka.ai/review-supersession-tracking"
+	repositoryMonitorSupersessionRecovered    = "orka.ai/review-supersession-recovered"
+	repositoryMonitorSupersessionCleanupWake  = "orka.ai/review-supersession-cleanup-wake"
+	repositoryMonitorSupersessionTrigger      = "supersession"
 )
 
 type repositoryMonitorSupersessionOutcome int
@@ -45,7 +48,7 @@ func (r *RepositoryMonitorReconciler) supersedeRepositoryMonitorReview(ctx conte
 		return repositoryMonitorSupersessionUnchanged, nil
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
-	reviewTask, err := r.supersededRepositoryMonitorReviewTask(ctx, reader, monitor, existing, pr)
+	reviewTask, err := r.supersededRepositoryMonitorReviewTask(ctx, monitor, existing, pr)
 	if err != nil || reviewTask == nil {
 		return repositoryMonitorSupersessionUnchanged, err
 	}
@@ -127,9 +130,10 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx
 		validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, number) != nil {
 		return true, nil
 	}
-	tracking := task.Annotations[repositoryMonitorSupersessionTracking] == "true"
-	if !tracking {
-		if err := r.recoverRepositoryMonitorSupersession(ctx, monitor, task, number); err != nil {
+	recovered := task.Annotations[repositoryMonitorSupersessionRecovered] == booleanTrueValue
+	if !recovered {
+		recovered, err = r.recoverRepositoryMonitorSupersession(ctx, monitor, task, number)
+		if err != nil {
 			return false, err
 		}
 	}
@@ -139,39 +143,44 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx
 		return false, err
 	}
 	cleaned, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, &store.ReviewRecord{})
-	if err != nil || !cleaned || tracking {
-		return cleaned, err
+	if err != nil || !cleaned || !recovered {
+		return false, err
 	}
 	base := task.DeepCopy()
-	if strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) != "" {
-		task.Annotations[repositoryMonitorSupersessionTracking] = "true"
-	} else {
-		delete(task.Labels, repositoryMonitorSupersessionPendingLabel)
-	}
+	task.Annotations[repositoryMonitorSupersessionRecovered] = booleanTrueValue
+	delete(task.Labels, repositoryMonitorSupersessionPendingLabel)
 	return true, crclient.IgnoreNotFound(r.Patch(ctx, task, crclient.MergeFromWithOptions(base, crclient.MergeFromWithOptimisticLock{})))
 }
 
-func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorSupersession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, number int64) error {
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorSupersession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, number int64) (bool, error) {
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(number, 10))
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
+		return false, err
 	}
 	if err := r.recordRepositoryMonitorSupersession(ctx, monitor, item, task, number); err != nil {
-		return err
+		return false, err
 	}
 	head := task.Annotations[repositoryMonitorSupersessionHead]
-	if item != nil && (item.LastReviewedHeadSHA == head || (item.HeadSHA == head && item.LastReviewID != "")) {
-		return nil
+	if replaced, err := r.repositoryMonitorSupersessionHasReplacement(ctx, monitor, item, head); err != nil || replaced {
+		return replaced, err
+	}
+	id := "supersession-" + repositoryMonitorShortHash(string(monitor.UID)+"/"+task.Name+"/"+string(task.UID)+"/"+head)
+	existing, err := r.Store.GetMonitorRun(ctx, monitor.Namespace, id)
+	if !errors.Is(err, store.ErrNotFound) {
+		if err != nil {
+			return false, err
+		}
+		return r.resumeRepositoryMonitorSupersessionRun(ctx, existing)
 	}
 	filter := store.MonitorRunFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head, Phase: repositoryMonitorRunPhaseQueued, Limit: 50}
 	for {
 		runs, next, err := r.Store.ListMonitorRuns(ctx, filter)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, run := range runs {
 			if run.CommandEventID == "" {
-				return nil
+				return false, nil
 			}
 		}
 		if next == "" {
@@ -179,24 +188,61 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorSupersession(ctx c
 		}
 		filter.Cursor = next
 	}
-	id := "supersession-" + repositoryMonitorShortHash(string(monitor.UID)+"/"+task.Name+"/"+string(task.UID)+"/"+head)
-	return ignoreRepositoryMonitorSupersessionRunConflict(r.Store.CreateMonitorRun(ctx, &store.MonitorRun{
-		ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: "supersession",
+	err = r.Store.CreateMonitorRun(ctx, &store.MonitorRun{
+		ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Trigger: repositoryMonitorSupersessionTrigger,
 		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head,
 		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now(),
-	}))
-}
-
-func ignoreRepositoryMonitorSupersessionRunConflict(err error) error {
-	if errors.Is(err, store.ErrConflict) {
-		return nil
+	})
+	if !errors.Is(err, store.ErrConflict) {
+		return false, err
 	}
-	return err
+	existing, err = r.Store.GetMonitorRun(ctx, monitor.Namespace, id)
+	if err != nil {
+		return false, err
+	}
+	return r.resumeRepositoryMonitorSupersessionRun(ctx, existing)
 }
 
-func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx context.Context, reader crclient.Reader, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, pr repositoryMonitorPullRequest) (*corev1alpha1.Task, error) {
+func (r *RepositoryMonitorReconciler) resumeRepositoryMonitorSupersessionRun(ctx context.Context, run *store.MonitorRun) (bool, error) {
+	switch run.Phase {
+	case repositoryMonitorRunPhaseSucceeded:
+		return true, nil
+	case repositoryMonitorRunPhaseFailed:
+		if !repositoryMonitorRunErrorNeedsOutcomeVerification(run.Error) {
+			return true, nil
+		}
+		run.Phase = repositoryMonitorRunPhaseQueued
+		run.StartedAt = time.Now()
+		run.CompletedAt = nil
+		run.Error = ""
+		run.SelectedCount, run.CreatedTaskCount, run.SkippedCount = 0, 0, 0
+		return false, r.Store.UpdateMonitorRun(ctx, run)
+	default:
+		return false, nil
+	}
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorSupersessionHasReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, head string) (bool, error) {
+	if item == nil {
+		return false, nil
+	}
+	if item.LastReviewedHeadSHA == head {
+		return true, nil
+	}
+	if item.LastVerdict != repositoryMonitorRunPhaseQueued || item.LastReviewID == "" {
+		return false, nil
+	}
+	var task corev1alpha1.Task
+	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task); err != nil {
+		return false, crclient.IgnoreNotFound(err)
+	}
+	return task.Annotations[labels.AnnotationMonitorHeadSHA] == head &&
+		validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, item.Number) == nil, nil
+}
+
+func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, pr repositoryMonitorPullRequest) (*corev1alpha1.Task, error) {
 	task := &corev1alpha1.Task{}
-	if err := reader.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, task); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, task); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -219,6 +265,32 @@ func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx 
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewCarriesForward(_ context.Context, _ *corev1alpha1.RepositoryMonitor, _ repositoryMonitorPullRequest, _ *corev1alpha1.Task) (bool, error) {
 	return false, nil
+}
+
+type repositoryMonitorValidationParent struct {
+	key     types.NamespacedName
+	uid     types.UID
+	monitor string
+}
+
+func (r *RepositoryMonitorReconciler) reactivateRepositoryMonitorSupersessionCleanup(ctx context.Context, request repositoryMonitorValidationParent) (ctrl.Result, error) {
+	var task corev1alpha1.Task
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, request.key, &task); err != nil {
+		return ctrl.Result{}, crclient.IgnoreNotFound(err)
+	}
+	owner := metav1.GetControllerOfNoCopy(&task)
+	if task.UID != request.uid || owner == nil || owner.Kind != "RepositoryMonitor" || owner.APIVersion != corev1alpha1.GroupVersion.String() ||
+		owner.Name != request.monitor || task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage ||
+		task.Annotations[repositoryMonitorSupersessionHead] == "" || strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) == "" {
+		return ctrl.Result{}, nil
+	}
+	base := task.DeepCopy()
+	if task.Labels == nil {
+		task.Labels = map[string]string{}
+	}
+	task.Labels[repositoryMonitorSupersessionPendingLabel] = string(owner.UID)
+	task.Annotations[repositoryMonitorSupersessionCleanupWake] = uuid.NewString()
+	return ctrl.Result{}, crclient.IgnoreNotFound(r.Patch(ctx, &task, crclient.MergeFromWithOptions(base, crclient.MergeFromWithOptimisticLock{})))
 }
 
 func (r *RepositoryMonitorReconciler) settleSupersededRepositoryMonitorValidationTask(ctx context.Context, reader crclient.Reader, monitor *corev1alpha1.RepositoryMonitor, review *corev1alpha1.Task) (bool, error) {

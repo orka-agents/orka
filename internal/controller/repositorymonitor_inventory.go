@@ -61,7 +61,6 @@ const (
 
 	repositoryMonitorReviewTaskStateMissing   = "missing"
 	repositoryMonitorReviewTaskStatePending   = "pending"
-	repositoryMonitorReviewTaskStateSucceeded = "succeeded"
 	repositoryMonitorReviewTaskStateRetryable = "retryable"
 	repositoryMonitorWaitForTasksToolName     = "wait_for_tasks"
 )
@@ -222,27 +221,17 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
-		switch supersession {
-		case repositoryMonitorSupersessionSkip:
+		if supersession == repositoryMonitorSupersessionSkip {
 			skipped++
 			continue
-		case repositoryMonitorSupersessionRecorded:
+		}
+		if supersession == repositoryMonitorSupersessionRecorded {
 			snapshot := *item
 			existing = &snapshot
 		}
-		skipReason := repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run)
-		if skipReason == repositoryMonitorSkipReasonPending && repositoryMonitorPendingReviewCandidate(existing, pr) {
-			taskState, err := r.repositoryMonitorReviewTaskState(ctx, monitor.Namespace, existing.LastReviewID, pr.HeadSHA)
-			if err != nil {
-				return selected, createdTasks, skipped, err
-			}
-			switch taskState {
-			case repositoryMonitorReviewTaskStateMissing, repositoryMonitorReviewTaskStateRetryable:
-				existingWithoutTask := *existing
-				existingWithoutTask.LastReviewID = ""
-				item.LastReviewID = ""
-				skipReason = repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, &existingWithoutTask, includeDrafts, selected, maxPerRun, run)
-			}
+		skipReason, err := r.repositoryMonitorInventoryReviewSkipReason(ctx, monitor, run, pr, existing, item, includeDrafts, selected, maxPerRun)
+		if err != nil {
+			return selected, createdTasks, skipped, err
 		}
 
 		reviewEligible := selected < maxPerRun && (skipReason == "" || skipReason == repositoryMonitorSkipReasonReviewed)
@@ -864,36 +853,27 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx context.Context, namespace, name, head string) (string, error) {
-	if strings.TrimSpace(name) == "" {
-		return repositoryMonitorReviewTaskStateMissing, nil
-	}
-	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
-		if apierrors.IsNotFound(err) {
-			return repositoryMonitorReviewTaskStateMissing, nil
+func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, includeDrafts bool, selected, maxPerRun int) (string, error) {
+	if existing != nil && existing.LastReviewID != "" {
+		var task corev1alpha1.Task
+		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return "", err
 		}
-		return "", err
+		queued := existing.LastVerdict == repositoryMonitorRunPhaseQueued
+		if err == nil && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage &&
+			(queued || validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil) {
+			item.LastVerdict = repositoryMonitorRunPhaseQueued
+			return repositoryMonitorSkipReasonPending, nil
+		}
+		if queued {
+			snapshot := *existing
+			snapshot.LastReviewID = ""
+			existing = &snapshot
+			item.LastReviewID = ""
+		}
 	}
-	if taskHead := task.Annotations[labels.AnnotationMonitorHeadSHA]; taskHead != "" && taskHead != head {
-		return repositoryMonitorReviewTaskStateMissing, nil
-	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
-		return repositoryMonitorReviewTaskStatePending, nil
-	case corev1alpha1.TaskPhaseSucceeded:
-		return repositoryMonitorReviewTaskStateSucceeded, nil
-	default:
-		return repositoryMonitorReviewTaskStateRetryable, nil
-	}
-}
-
-func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {
-	return existing != nil &&
-		existing.LastVerdict == repositoryMonitorRunPhaseQueued &&
-		existing.HeadSHA != "" &&
-		existing.HeadSHA == pr.HeadSHA &&
-		existing.LastReviewID != ""
+	return repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run), nil
 }
 
 func repositoryMonitorReviewTaskGitSource(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest) (string, *corev1.LocalObjectReference) {
