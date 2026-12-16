@@ -6281,7 +6281,6 @@ func (d *ACPDispatcher) requeueProvenNotAcceptedPromptAdmission(
 	if locallyWithheld {
 		proof = "locally_withheld_for_provider_backoff"
 		message = "runtime prompt submission was deferred and will be retried"
-		preserveBindings = task.Spec.SessionRef != nil
 	}
 	digestFields := map[string]any{
 		attemptIDField: attempt.ID, stateField: attempt.ExecutionState, versionField: attempt.Version, epochField: fence.Epoch,
@@ -6295,18 +6294,20 @@ func (d *ACPDispatcher) requeueProvenNotAcceptedPromptAdmission(
 	if err != nil {
 		return err
 	}
+	preserveSessionBinding := locallyWithheld && task.Spec.SessionRef != nil
 	if _, err := d.Store.RecoverPromptAttemptPreSubmission(ctx, store.PromptAttemptPreSubmissionRecovery{
 		ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 		ProvenNotAccepted: true, PreserveBindings: preserveBindings,
-		OperationID:     "requeue-proven-not-accepted-" + strconv.FormatInt(attempt.Version, 10),
-		OperationDigest: digest, RecoveredAt: time.Now().UTC(),
+		PreserveSessionBinding: preserveSessionBinding,
+		OperationID:            "requeue-proven-not-accepted-" + strconv.FormatInt(attempt.Version, 10),
+		OperationDigest:        digest, RecoveredAt: time.Now().UTC(),
 	}); err != nil {
 		return err
 	}
 	return d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
 		status.State = corev1alpha1.TaskExecutionStateReserved
 		status.ControllerEpoch = fence.Epoch
-		if runtimeBinding != nil || !preserveBindings {
+		if runtimeBinding != nil || (!preserveBindings && !preserveSessionBinding) {
 			applyRuntimeSessionBindingToExecution(status, runtimeBinding)
 		}
 		status.Reason = acpAdmissionRetryReason(cause)

@@ -1168,8 +1168,8 @@ func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery 
 	} else if recovery.ProvenNotAccepted {
 		return nil, store.ValidationErrorf("provenNotAccepted is valid only for Submitting attempts")
 	}
-	if recovery.PreserveBindings && (recovery.ExpectedState != store.PromptExecutionSubmitting || !recovery.ProvenNotAccepted) {
-		return nil, store.ValidationErrorf("preserveBindings requires a proven-unaccepted Submitting attempt")
+	if (recovery.PreserveBindings || recovery.PreserveSessionBinding) && recovery.ExpectedState != store.PromptExecutionSubmitting {
+		return nil, store.ValidationErrorf("preserving bindings requires a proven-unaccepted Submitting attempt")
 	}
 	recovery.OperationID = strings.TrimSpace(recovery.OperationID)
 	if err := store.ValidateControlIdentifier("prompt attempt recovery operation ID", recovery.OperationID); err != nil {
@@ -1202,6 +1202,8 @@ func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery 
 	updated.Status.ExecutionState = corev1alpha1.PromptAttemptExecutionState(store.PromptExecutionReserved)
 	if !recovery.PreserveBindings {
 		updated.Status.RuntimeInstanceID = ""
+	}
+	if !recovery.PreserveBindings && !recovery.PreserveSessionBinding {
 		updated.Status.SessionUID = ""
 		updated.Status.SessionLeaseGeneration = 0
 	}

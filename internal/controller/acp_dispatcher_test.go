@@ -3155,8 +3155,75 @@ func TestACPDispatcherOpensSessionTurnBeforePrePromptFailureAndReleasesLease(t *
 
 func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
 	ctx := t.Context()
+	dispatcher, task, _, turn := holdSessionTaskForProviderBackoff(t)
+	if err := dispatcher.Client.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+		t.Fatal(err)
+	}
+	task.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
+	if err := dispatcher.Client.Update(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := dispatcher.settleQueuedTaskBeforeAdmission(ctx, task); err != nil || keep {
+		t.Fatalf("cancel held Task: keep=%t, err=%v", keep, err)
+	}
+	finalized, err := dispatcher.Store.GetSessionTurn(ctx, turn.Turn.ID)
+	if err != nil || finalized.State != store.SessionTurnFinalized || finalized.TerminalKind != store.SessionTurnOutcomeMarker {
+		t.Fatalf("withheld turn was not finalized: turn=%#v, err=%v", finalized, err)
+	}
+	control, err := dispatcher.Store.GetSessionControl(ctx, task.Namespace, task.Spec.SessionRef.Name)
+	if err != nil || control.Lease != nil {
+		t.Fatalf("withheld turn mutation lease was not released: control=%#v, err=%v", control, err)
+	}
+}
+
+func TestACPDispatcherResumesHeldSessionTurnOnReplacementRuntime(t *testing.T) {
+	ctx := t.Context()
+	dispatcher, task, pool, turn := holdSessionTaskForProviderBackoff(t)
+	poolKey := client.ObjectKeyFromObject(pool)
+	if err := dispatcher.Client.Get(ctx, poolKey, pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Status.ActiveInstance = &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "replacement-instance", BootID: "replacement-boot"}
+	if err := dispatcher.Client.Status().Update(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	queued := []*corev1alpha1.Task{task}
+	if !dispatcher.reconcileProviderWaits(ctx, queued)[poolKey] {
+		t.Fatal("runtime replacement cleared an active provider hold")
+	}
+	dispatcher.providerBackoff.blocked(acpProviderBackoffKey(pool), time.Now().Add(2*time.Minute))
+	if dispatcher.reconcileProviderWaits(ctx, queued)[poolKey] || task.Status.Execution.Reason != "" {
+		t.Fatal("provider hold did not clear after expiry")
+	}
+	fence, err := dispatcher.Epochs.CurrentFence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := pool.Status.ActiveInstance
+	profileDigest := acpSessionTestDigest("profile-1")
+	session, err := dispatcher.prepareTaskSession(ctx, task, fence, harnessv2.ProfileDigest(profileDigest), acpSessionTestDigest("mcp"),
+		harnessv2.RuntimeInstanceID(active.RuntimeInstanceID), harnessv2.SupervisorBootID(active.BootID),
+		acpSessionLineageIdentity{NamespaceUID: "ns-uid-1", RuntimeIdentity: "codex", ConfigDigest: profileDigest}, false)
+	if err != nil {
+		t.Fatalf("resume held Task on replacement runtime: %v", err)
+	}
+	if session.Turn.Turn.ID != turn.Turn.ID || session.Turn.Turn.State != store.SessionTurnOpen || session.Turn.Lease.Key != turn.Lease.Key ||
+		session.Reused || session.Binding.Generation <= uint64(task.Status.Execution.RuntimeSessionGeneration) {
+		t.Fatalf("resume did not retain the open turn and recreate its runtime session: %#v", session)
+	}
+	attempt, err := dispatcher.Store.GetPromptAttempt(ctx, turn.Turn.PromptAttemptID)
+	if err != nil || attempt.ExecutionState != store.PromptExecutionSessionStarting ||
+		attempt.RuntimeInstanceID != active.RuntimeInstanceID || attempt.SessionUID != turn.Lease.Key.SessionUID ||
+		attempt.SessionLeaseGeneration != turn.Lease.Key.LeaseGeneration {
+		t.Fatalf("attempt did not rebind to replacement runtime with the same session lease: attempt=%#v, err=%v", attempt, err)
+	}
+}
+
+func holdSessionTaskForProviderBackoff(t *testing.T) (*ACPDispatcher, *corev1alpha1.Task, *corev1alpha1.RuntimePool, *ACPSessionTurn) {
+	t.Helper()
+	ctx := t.Context()
 	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "withheld-prompt.db"))
-	defer closeStore()
+	t.Cleanup(closeStore)
 	continuity := newACPSessionTestContinuity(t, controlStore, ACPBootstrapLimits{})
 	control := ensureACPSessionForTest(t, continuity, fence, "withheld-prompt")
 	const taskUID, promptID, prompt = "withheld-task", "withheld-prompt", "inspect pwd"
@@ -3169,7 +3236,7 @@ func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
 		attempt, err = controlStore.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
 			ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 			NewState: next, OperationID: operation, OperationDigest: testControlDigestForDispatcher(operation),
-			UpdatedAt: attempt.UpdatedAt.Add(time.Second),
+			RuntimeInstanceID: "original-instance", UpdatedAt: attempt.UpdatedAt.Add(time.Second),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -3177,6 +3244,7 @@ func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
 	}
 	pool := providerBackoffPool("pool", "codex", "gpt-5")
 	pool.Namespace = control.Namespace
+	pool.Status.ActiveInstance = &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "original-instance", BootID: "original-boot"}
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Namespace: control.Namespace, Name: "withheld-task", UID: types.UID(taskUID)},
 		Spec: corev1alpha1.TaskSpec{
@@ -3188,14 +3256,19 @@ func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
 			ControllerEpoch: fence.Epoch, RequestDigest: attempt.RequestDigest, RuntimePoolName: pool.Name,
 		}},
 	}
-	kube := fake.NewClientBuilder().WithScheme(newTestScheme()).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task, pool).Build()
+	kube := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task, pool).Build()
 	epochs := NewControllerEpochManager(nil, fence.HolderID)
 	epochs.current = &store.ControllerEpoch{Name: fence.Name, Epoch: fence.Epoch, HolderID: fence.HolderID}
 	close(epochs.ready)
 	dispatcher := &ACPDispatcher{Client: kube, Store: controlStore, Sessions: continuity, Epochs: epochs}
 	provider := acpProviderBackoffKey(pool)
 	deadline, _ := dispatcher.providerBackoff.start(provider, time.Minute, time.Now())
-	binding := &ACPRuntimeSessionBinding{SessionUID: control.SessionUID, Generation: uint64(turn.Lease.Key.LeaseGeneration)}
+	binding := &ACPRuntimeSessionBinding{
+		SessionUID: control.SessionUID, Generation: uint64(turn.Lease.Key.LeaseGeneration),
+		RuntimeInstanceID: "original-instance", SupervisorBootID: "original-boot",
+		ProfileDigest: harnessv2.ProfileDigest(acpSessionTestDigest("profile-1")), MCPDigest: acpSessionTestDigest("mcp"),
+	}
 	if err := dispatcher.requeueProvenNotAcceptedPromptAdmission(ctx, task, attempt.ID, fence, errACPProviderBackoff, binding, false); err != nil {
 		t.Fatal(err)
 	}
@@ -3203,24 +3276,7 @@ func TestACPDispatcherCancelsSessionTurnDuringProviderBackoff(t *testing.T) {
 	if task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved || task.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForProvider {
 		t.Fatalf("Task did not wait for provider without submitting: %#v", task.Status.Execution)
 	}
-	if err := kube.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
-		t.Fatal(err)
-	}
-	task.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
-	if err := kube.Update(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	if keep, err := dispatcher.settleQueuedTaskBeforeAdmission(ctx, task); err != nil || keep {
-		t.Fatalf("cancel held Task: keep=%t, err=%v", keep, err)
-	}
-	finalized, err := controlStore.GetSessionTurn(ctx, turn.Turn.ID)
-	if err != nil || finalized.State != store.SessionTurnFinalized || finalized.TerminalKind != store.SessionTurnOutcomeMarker {
-		t.Fatalf("withheld turn was not finalized: turn=%#v, err=%v", finalized, err)
-	}
-	control, err = controlStore.GetSessionControl(ctx, control.Namespace, control.SessionName)
-	if err != nil || control.Lease != nil {
-		t.Fatalf("withheld turn mutation lease was not released: control=%#v, err=%v", control, err)
-	}
+	return dispatcher, task, pool, turn
 }
 
 func TestACPDispatcherPublishesPreparedWorkspaceDelta(t *testing.T) {

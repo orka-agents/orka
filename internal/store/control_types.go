@@ -334,15 +334,16 @@ type PromptAttemptExecutionTransition struct {
 }
 
 type PromptAttemptPreSubmissionRecovery struct {
-	ID                string               `json:"id"`
-	Fence             ControllerEpochFence `json:"fence"`
-	ExpectedVersion   int64                `json:"expectedVersion"`
-	ExpectedState     PromptExecutionState `json:"expectedState"`
-	ProvenNotAccepted bool                 `json:"provenNotAccepted,omitempty"`
-	PreserveBindings  bool                 `json:"preserveBindings,omitempty"`
-	OperationID       string               `json:"operationId"`
-	OperationDigest   string               `json:"operationDigest"`
-	RecoveredAt       time.Time            `json:"recoveredAt"`
+	ID                     string               `json:"id"`
+	Fence                  ControllerEpochFence `json:"fence"`
+	ExpectedVersion        int64                `json:"expectedVersion"`
+	ExpectedState          PromptExecutionState `json:"expectedState"`
+	ProvenNotAccepted      bool                 `json:"provenNotAccepted,omitempty"`
+	PreserveBindings       bool                 `json:"preserveBindings,omitempty"`
+	PreserveSessionBinding bool                 `json:"preserveSessionBinding,omitempty"`
+	OperationID            string               `json:"operationId"`
+	OperationDigest        string               `json:"operationDigest"`
+	RecoveredAt            time.Time            `json:"recoveredAt"`
 }
 
 type PromptAttemptDeliveryTransition struct {
