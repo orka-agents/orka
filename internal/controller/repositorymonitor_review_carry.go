@@ -103,15 +103,23 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 	if !ok || reviewed.HeadSHA != source.HeadSHA || reviewed.BaseSHA == "" || current.BaseSHA == "" || reviewed.BaseSHA == current.BaseSHA || !repositoryMonitorReviewContextsPatchEquivalent(reviewed, current) {
 		return repositoryMonitorReviewPlan{}, false, nil
 	}
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.HeadSHA, 1)
-	if err != nil || !repositoryMonitorReviewBaseMerge(compare, base.HeadSHA, pr, current, ledger) {
-		return repositoryMonitorReviewPlan{}, false, nil //nolint:nilerr // A head that cannot be shown to build on the reviewed head gets a review.
-	}
-	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.BaseSHA, 1)
-	if err != nil || !repositoryMonitorReviewFilesDisjoint(baseChanges.Files, repositoryMonitorReviewCarryPaths(current, ledger)) {
-		return repositoryMonitorReviewPlan{}, false, nil //nolint:nilerr // Base changes that may overlap the pull request get a review.
+	if !r.repositoryMonitorReviewMergeOnlyHead(ctx, owner, repository, token, base.HeadSHA, reviewed.BaseSHA, pr, current, ledger) {
+		return repositoryMonitorReviewPlan{}, false, nil
 	}
 	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeCarriedForward, Base: base, Source: source, Ledger: ledger}, true, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewMergeOnlyHead(ctx context.Context, owner, repository, token, previousHead, reviewedBase string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) bool {
+	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.HeadSHA, 1)
+	if err != nil || !repositoryMonitorReviewBaseMerge(compare, previousHead, pr, current, ledger) {
+		return false
+	}
+	baseHistory, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, reviewedBase, pr.BaseSHA, 1)
+	if err != nil || baseHistory.Status != repositoryMonitorGitHubCompareAhead {
+		return false
+	}
+	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.BaseSHA, 1)
+	return err == nil && repositoryMonitorReviewFilesDisjoint(baseChanges.Files, repositoryMonitorReviewCarryPaths(current, ledger))
 }
 
 func repositoryMonitorReviewBaseMerge(compare repositoryMonitorCompareResponse, previousHead string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) bool {
