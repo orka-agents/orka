@@ -224,33 +224,40 @@ func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.
 	}
 }
 
+func abandonedValidationScenario(t *testing.T, scenario string) (*ACPDispatcher, *corev1alpha1.Task, *validationRecoveryStore, harnessv2.Fence, harnessv2.WorkspaceBaseline) {
+	t.Helper()
+	git := scenario == "write-empty" || scenario == "write-prepared"
+	lost := scenario == "workspace lost"
+	d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy" && !lost)
+	if lost {
+		control.fence.Epoch = 2
+		setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
+		task.Status.Phase = corev1alpha1.TaskPhaseRunning
+		e := task.Status.Execution
+		e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateRunning, "", 1
+		e.RuntimeSessionUID = taskRuntimeSessionUID(task)
+		fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
+		control.attempt.SessionUID = e.RuntimeSessionUID
+		control.attempt.ExecutionState = store.PromptExecutionSucceeded
+		control.attempt.DeliveryState = store.PromptDeliveryConflict
+		control.attempt.TerminalReason = acpRecoveredWorkspaceLostMessage
+	}
+	if scenario == "task-scoped-legacy" {
+		task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
+	}
+	baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
+	if baselineErr != nil {
+		t.Fatal(baselineErr)
+	}
+	return d, task, control, fence, baseline
+}
+
 func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy", "workspace lost"} {
 		t.Run(scenario, func(t *testing.T) {
-			git := scenario == "write-empty" || scenario == "write-prepared"
+			d, task, control, fence, baseline := abandonedValidationScenario(t, scenario)
 			lost := scenario == "workspace lost"
-			d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy" && !lost)
-			if lost {
-				control.fence.Epoch = 2
-				setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
-				task.Status.Phase = corev1alpha1.TaskPhaseRunning
-				e := task.Status.Execution
-				e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateRunning, "", 1
-				e.RuntimeSessionUID = taskRuntimeSessionUID(task)
-				fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
-				control.attempt.SessionUID = e.RuntimeSessionUID
-				control.attempt.ExecutionState = store.PromptExecutionSucceeded
-				control.attempt.DeliveryState = store.PromptDeliveryConflict
-				control.attempt.TerminalReason = acpRecoveredWorkspaceLostMessage
-			}
-			if scenario == "task-scoped-legacy" {
-				task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
-			}
-			baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
-			if baselineErr != nil {
-				t.Fatal(baselineErr)
-			}
 			calls := []string{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == harnessv2.StatusPath {
