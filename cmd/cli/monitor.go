@@ -15,19 +15,20 @@ import (
 )
 
 const (
-	cliListByNameUse      = "list <name>"
-	cliIntentTriage       = "triage"
-	cliIntentResearch     = "research"
-	cliIntentPlan         = "plan"
-	cliIntentImplement    = "implement"
-	cliIntentDecompose    = "decompose"
-	cliIntentStop         = "stop"
-	cliIntentResume       = "resume"
-	cliIntentPatch        = "patch"
-	cliIntentReview       = "review"
-	cliIntentFix          = "fix"
-	cliIntentFixCI        = "fix_ci"
-	cliIntentUpdateBranch = "update_branch"
+	cliListByNameUse       = "list <name>"
+	cliIntentTriage        = "triage"
+	cliIntentResearch      = "research"
+	cliIntentPlan          = "plan"
+	cliIntentImplement     = "implement"
+	cliIntentDecompose     = "decompose"
+	cliIntentStop          = "stop"
+	cliIntentResume        = "resume"
+	cliIntentResetAttempts = "reset_attempts"
+	cliIntentPatch         = "patch"
+	cliIntentReview        = "review"
+	cliIntentFix           = "fix"
+	cliIntentFixCI         = "fix_ci"
+	cliIntentUpdateBranch  = "update_branch"
 )
 
 func newMonitorCmd() *cobra.Command {
@@ -611,6 +612,7 @@ func newMonitorIssueWorkflowCmd() *cobra.Command {
 		{"decompose <name> <number>", "Queue issue decomposition", cliIntentDecompose},
 		{"stop <name> <number>", "Stop issue automation", cliIntentStop},
 		{"resume <name> <number>", "Resume issue automation", cliIntentResume},
+		{"reset-attempts <name> <number>", "Reset the implementation attempt count for an issue", cliIntentResetAttempts},
 	} {
 		cmd.AddCommand(newMonitorCommandIntentCmd(spec.use, spec.short, "issue", spec.intent))
 	}

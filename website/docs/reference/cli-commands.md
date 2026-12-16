@@ -2410,6 +2410,7 @@ Available Commands:
   patch          Inspect issue patch artifacts
   plan           Queue issue planning
   research       Queue issue research
+  reset-attempts Reset the implementation attempt count for an issue
   resume         Resume issue automation
   status         Show issue workflow status
   stop           Stop issue automation
@@ -2602,6 +2603,28 @@ Usage:
 
 Flags:
   -h, --help            help for research
+  -o, --output string   Output format: table, json, yaml (default "yaml")
+
+Global Flags:
+      --kubeconfig string       Path to kubeconfig file
+  -n, --namespace string        Kubernetes namespace, or set ORKA_NAMESPACE (default: from config, else the namespace the Orka server watches)
+  -s, --server string           Orka server URL, or set ORKA_SERVER (default: the Orka Service reached through kubeconfig, else "http://localhost:8080")
+  -t, --token string            Bearer token for authentication (prefer --token-file or ORKA_TOKEN, which keep it out of process arguments)
+      --token-file string       Path to file containing the bearer token (use - for stdin)
+      --txn-token string        Transaction token to send via Txn-Token header
+      --txn-token-file string   Path to file containing a Transaction token (use - for stdin)
+```
+
+## `orka monitor issue reset-attempts`
+
+```text
+Reset the implementation attempt count for an issue
+
+Usage:
+  orka monitor issue reset-attempts <name> <number> [flags]
+
+Flags:
+  -h, --help            help for reset-attempts
   -o, --output string   Output format: table, json, yaml (default "yaml")
 
 Global Flags:

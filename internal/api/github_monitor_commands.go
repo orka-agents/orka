@@ -41,6 +41,7 @@ const (
 	githubAuthorizationBearer     = "Bearer"
 	commandIntentStop             = finishReasonStop
 	commandIntentResume           = "resume"
+	commandIntentResetAttempts    = "reset_attempts"
 	commandIntentDecompose        = "decompose"
 	commandIntentPlan             = "plan"
 	commandIntentFixCI            = "fix_ci"

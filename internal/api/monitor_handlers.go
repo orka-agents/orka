@@ -1321,7 +1321,7 @@ func repositoryMonitorLabelsFromItem(item *store.MonitorItem) []string {
 
 func repositoryMonitorCommandRequiresWrite(req CreateRepositoryMonitorCommandRequest) bool {
 	switch req.Intent {
-	case commandIntentStop, commandIntentResume, githubActionImplement, commandIntentDecompose, githubActionFix, commandIntentFixCI, commandIntentUpdateBranch:
+	case commandIntentStop, commandIntentResume, commandIntentResetAttempts, githubActionImplement, commandIntentDecompose, githubActionFix, commandIntentFixCI, commandIntentUpdateBranch:
 		return true
 	default:
 		return false
@@ -1357,7 +1357,7 @@ func validateRepositoryMonitorCommandRequest(req CreateRepositoryMonitorCommandR
 	switch req.Kind {
 	case repositoryMonitorTargetKindIssue:
 		switch intent {
-		case "triage", "research", "plan", githubActionImplement, commandIntentDecompose, finishReasonStop, "resume":
+		case "triage", "research", "plan", githubActionImplement, commandIntentDecompose, finishReasonStop, "resume", commandIntentResetAttempts:
 			return nil
 		}
 	case repositoryMonitorTargetKindPullRequest:

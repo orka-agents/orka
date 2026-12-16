@@ -25,6 +25,7 @@ var structuredDefaultAllowlist = map[string]string{
 	"orka monitor issue patch preview":      "monitor workflow document (YAML)",
 	"orka monitor issue plan":               "monitor workflow document (YAML)",
 	"orka monitor issue research":           "monitor workflow document (YAML)",
+	"orka monitor issue reset-attempts":     "monitor workflow document (YAML)",
 	"orka monitor issue resume":             "monitor workflow document (YAML)",
 	"orka monitor issue status":             "monitor workflow document (YAML)",
 	"orka monitor issue stop":               "monitor workflow document (YAML)",

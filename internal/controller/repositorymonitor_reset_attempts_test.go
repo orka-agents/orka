@@ -1,0 +1,417 @@
+package controller
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/storageclient"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+type resetAttemptsFixture struct {
+	t          *testing.T
+	store      *storageclient.Client
+	reconciler *RepositoryMonitorReconciler
+	monitor    *corev1alpha1.RepositoryMonitor
+}
+
+func newResetAttemptsFixture(t *testing.T) *resetAttemptsFixture {
+	t.Helper()
+	monitorStore := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() error = %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("corev1 AddToScheme() error = %v", err)
+	}
+	monitor, secret := repositoryMonitorInventoryTestObjects("reset-attempts")
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	maxAttempts := int32(1)
+	monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = &maxAttempts
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
+	return &resetAttemptsFixture{
+		t: t, store: monitorStore, monitor: monitor,
+		reconciler: &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: monitorStore},
+	}
+}
+
+func (f *resetAttemptsFixture) addIssue(number int64, phase, skipReason string) *store.MonitorItem {
+	f.t.Helper()
+	item := &store.MonitorItem{
+		MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: fmt.Sprint(number), Number: number,
+		State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:test", WorkflowPhase: phase, SkipReason: skipReason,
+	}
+	if err := f.store.UpsertMonitorItem(f.t.Context(), item); err != nil {
+		f.t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	return item
+}
+
+func (f *resetAttemptsFixture) addJob(id string, issue int64, createdAt time.Time) {
+	f.t.Helper()
+	done := createdAt
+	job := &store.ImplementationJob{
+		ID: id, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, IssueNumber: issue,
+		Phase: repositoryMonitorIssuePhaseBlocked, Error: repositoryMonitorReviewVerdictFailed, CompletedAt: &done, CreatedAt: createdAt,
+	}
+	if err := f.store.CreateImplementationJob(f.t.Context(), job); err != nil {
+		f.t.Fatalf("CreateImplementationJob(%s) error = %v", id, err)
+	}
+}
+
+func (f *resetAttemptsFixture) reset(item *store.MonitorItem, id string) {
+	f.t.Helper()
+	command := &store.CommandEvent{
+		ID: id, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number,
+		Intent: repositoryMonitorCommandIntentResetAttempts, Status: "accepted", CreatedAt: time.Now(),
+	}
+	if err := f.store.CreateCommandEvent(f.t.Context(), command); err != nil {
+		f.t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	run := &store.MonitorRun{ID: "run-" + id, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, CommandEventID: id, TargetKind: repositoryMonitorIssueKind, TargetNumber: item.Number}
+	if _, err := f.reconciler.processIssueCommandRun(f.t.Context(), f.monitor, run, item, "orka-agents", "orka"); err != nil {
+		f.t.Fatalf("processIssueCommandRun() error = %v", err)
+	}
+}
+
+func (f *resetAttemptsFixture) budget(issue int64) string {
+	f.t.Helper()
+	reason, err := f.reconciler.issueImplementationBudgetBlockReason(f.t.Context(), f.monitor, &store.MonitorItem{Number: issue}, "")
+	if err != nil {
+		f.t.Fatalf("issueImplementationBudgetBlockReason() error = %v", err)
+	}
+	return reason
+}
+
+func TestRepositoryMonitorResetAttemptsClearsOnlyThatIssueAndKeepsHistory(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	past := time.Now().Add(-time.Hour)
+	target := f.addIssue(90, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addIssue(91, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-90-old", 90, past)
+	f.addJob("impl-91-old", 91, past)
+	for _, issue := range []int64{90, 91} {
+		if reason := f.budget(issue); reason != repositoryMonitorImplementationAttemptBudget {
+			t.Fatalf("issue %d budget before reset = %q, want exhausted", issue, reason)
+		}
+	}
+
+	f.reset(target, "cmd-reset-90")
+
+	if reason := f.budget(90); reason != "" {
+		t.Fatalf("issue 90 budget after reset = %q, want admitted", reason)
+	}
+	if reason := f.budget(91); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("issue 91 budget after resetting 90 = %q, want still exhausted", reason)
+	}
+	jobs, _, err := f.store.ListImplementationJobs(t.Context(), store.ImplementationJobFilter{Namespace: defaultNS, MonitorName: f.monitor.Name, IssueNumber: 90, Limit: 10})
+	if err != nil || len(jobs) != 1 || jobs[0].Phase != repositoryMonitorIssuePhaseBlocked || jobs[0].Error != repositoryMonitorReviewVerdictFailed {
+		t.Fatalf("issue 90 jobs = %#v err = %v, want the earlier attempt kept untouched", jobs, err)
+	}
+	stored, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "90")
+	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || stored.SkipReason != "" {
+		t.Fatalf("issue 90 item = %#v err = %v, want the budget block cleared", stored, err)
+	}
+	action, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-90", repositoryMonitorCommandIntentResetAttempts))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusSucceeded || action.CompletedAt == nil {
+		t.Fatalf("reset action = %#v err = %v, want a succeeded audit record", action, err)
+	}
+
+	f.addJob("impl-90-new", 90, time.Now().Add(time.Minute))
+	if reason := f.budget(90); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("issue 90 budget after a post-reset attempt = %q, want exhausted again", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsIgnoresCommandsThatDidNotSucceed(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	past := time.Now().Add(-time.Hour)
+	f.addJob("impl-92-old", 92, past)
+
+	for _, status := range []string{
+		repositoryMonitorWorkActionStatusQueued,
+		repositoryMonitorWorkActionStatusRunning,
+		repositoryMonitorWorkActionStatusFailed,
+		repositoryMonitorWorkActionStatusBlocked,
+		repositoryMonitorWorkActionStatusCancelled,
+	} {
+		now := time.Now()
+		if err := f.store.CreateWorkAction(t.Context(), &store.WorkAction{
+			ID: "wa-reset-" + status, MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, TargetKind: repositoryMonitorIssueKind, TargetNumber: 92,
+			Intent: repositoryMonitorCommandIntentResetAttempts, DesiredAction: repositoryMonitorCommandIntentResetAttempts, Status: status, CreatedAt: now, CompletedAt: &now,
+		}); err != nil {
+			t.Fatalf("CreateWorkAction(%s) error = %v", status, err)
+		}
+	}
+	if reason := f.budget(92); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget with only unsuccessful reset commands = %q, want exhausted", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsBlockedByStoppedIssueChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(93, repositoryMonitorIssuePhaseBlocked, repositoryMonitorIssueSkipStoppedByCommand)
+	f.addJob("impl-93-old", 93, time.Now().Add(-time.Hour))
+
+	f.reset(item, "cmd-reset-93")
+
+	if reason := f.budget(93); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget after a refused reset = %q, want exhausted", reason)
+	}
+	action, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-93", repositoryMonitorCommandIntentResetAttempts))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusBlocked {
+		t.Fatalf("reset action = %#v err = %v, want blocked", action, err)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsReplayKeepsTheOriginalResetTime(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(94, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-94-old", 94, time.Now().Add(-time.Hour))
+	f.reset(item, "cmd-reset-94")
+	first, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-94", repositoryMonitorCommandIntentResetAttempts))
+	if err != nil || first.CompletedAt == nil {
+		t.Fatalf("reset action = %#v err = %v", first, err)
+	}
+
+	f.addJob("impl-94-new", 94, first.CompletedAt.Add(time.Second))
+	command, err := f.store.GetCommandEvent(t.Context(), defaultNS, "cmd-reset-94")
+	if err != nil {
+		t.Fatalf("GetCommandEvent() error = %v", err)
+	}
+	if err := f.reconciler.resetRepositoryMonitorIssueImplementationAttempts(t.Context(), f.monitor, nil, command, item); err != nil {
+		t.Fatalf("replayed reset error = %v", err)
+	}
+
+	replayed, err := f.store.GetWorkAction(t.Context(), defaultNS, first.ID)
+	if err != nil || replayed.CompletedAt == nil || !replayed.CompletedAt.Equal(*first.CompletedAt) {
+		t.Fatalf("replayed reset action = %#v err = %v, want the original completion time %v", replayed, err, first.CompletedAt)
+	}
+	if reason := f.budget(94); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget after replay = %q, want the post-reset attempt counted", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsKeepsCountingAttemptsInFlightAtTheReset(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(95, repositoryMonitorIssuePhaseImplementing, "")
+	f.addJob("impl-95-old", 95, time.Now().Add(-2*time.Hour))
+	inFlight := &store.ImplementationJob{
+		ID: "impl-95-running", MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, IssueNumber: 95,
+		Phase: repositoryMonitorIssuePhaseImplementing, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := f.store.CreateImplementationJob(t.Context(), inFlight); err != nil {
+		t.Fatalf("CreateImplementationJob() error = %v", err)
+	}
+
+	f.reset(item, "cmd-reset-95")
+
+	if reason := f.budget(95); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget with an attempt in flight at the reset = %q, want it still counted", reason)
+	}
+	done := time.Now().Add(time.Minute)
+	inFlight.Phase = repositoryMonitorIssuePhaseBlocked
+	inFlight.CompletedAt = &done
+	inFlight.Error = repositoryMonitorReviewVerdictFailed
+	if err := f.store.UpdateImplementationJob(t.Context(), inFlight); err != nil {
+		t.Fatalf("UpdateImplementationJob() error = %v", err)
+	}
+	if reason := f.budget(95); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget once the in-flight attempt finished after the reset = %q, want it counted", reason)
+	}
+	before := time.Now().Add(-time.Minute)
+	inFlight.CompletedAt = &before
+	if err := f.store.UpdateImplementationJob(t.Context(), inFlight); err != nil {
+		t.Fatalf("UpdateImplementationJob() error = %v", err)
+	}
+	if reason := f.budget(95); reason != "" {
+		t.Fatalf("budget for an attempt that finished before the reset = %q, want admitted", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsPreservesInFlightImplementationTracking(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	stored := f.addIssue(97, repositoryMonitorIssuePhaseImplementing, "")
+	stored.LastActionID, stored.LastActionKind, stored.LastActionTaskName = "act-97", repositoryMonitorIssueActionImplementation, "monissue-97-impl"
+	stored.SnapshotDigest = "sha256:stored"
+	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	stored.Title, stored.Body, stored.LabelsJSON = "stored title", "stored body", `["stored"]`
+	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	rebuilt := &store.MonitorItem{
+		MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "97", Number: 97,
+		State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:changed", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered,
+		Title: "new title", Body: "new body", LabelsJSON: `["new"]`,
+	}
+
+	f.reset(rebuilt, "cmd-reset-97")
+
+	after, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "97")
+	if err != nil || after.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || after.LastActionTaskName != "monissue-97-impl" || after.SnapshotDigest != "sha256:stored" {
+		t.Fatalf("stored item = %#v err = %v, want the in-flight implementation tracking untouched", after, err)
+	}
+	if rebuilt.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || rebuilt.LastActionTaskName != "monissue-97-impl" || rebuilt.LastActionID != "act-97" || rebuilt.SnapshotDigest != "sha256:stored" || rebuilt.Title != "stored title" || rebuilt.Body != "stored body" || rebuilt.LabelsJSON != `["stored"]` {
+		t.Fatalf("in-memory item = %#v, want the stored tracking so the inventory write keeps it", rebuilt)
+	}
+	action, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-97", repositoryMonitorCommandIntentResetAttempts))
+	if err != nil || action.Status != repositoryMonitorWorkActionStatusSucceeded {
+		t.Fatalf("reset action = %#v err = %v, want succeeded", action, err)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsRecoversWhenTheActionWasNotRecorded(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(98, repositoryMonitorIssuePhaseDiscovered, "")
+	f.addJob("impl-98-old", 98, time.Now().Add(-time.Hour))
+	if reason := f.budget(98); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget before reset = %q, want exhausted", reason)
+	}
+
+	f.reset(item, "cmd-reset-98")
+
+	if reason := f.budget(98); reason != "" {
+		t.Fatalf("budget after the retried reset = %q, want admitted", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsLeavesTheItemAloneWhenTheActionIsTerminal(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(99, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-99-old", 99, time.Now().Add(-time.Hour))
+	now := time.Now()
+	if err := f.store.CreateWorkAction(t.Context(), &store.WorkAction{
+		ID: store.RepositoryMonitorWorkActionID("cmd-reset-99", repositoryMonitorCommandIntentResetAttempts), MonitorNamespace: defaultNS, MonitorName: f.monitor.Name,
+		CommandEventID: "cmd-reset-99", TargetKind: repositoryMonitorIssueKind, TargetNumber: 99, Intent: repositoryMonitorCommandIntentResetAttempts,
+		DesiredAction: repositoryMonitorCommandIntentResetAttempts, Status: repositoryMonitorWorkActionStatusCancelled, CreatedAt: now, CompletedAt: &now,
+	}); err != nil {
+		t.Fatalf("CreateWorkAction() error = %v", err)
+	}
+
+	f.reset(item, "cmd-reset-99")
+
+	stored, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "99")
+	if err != nil || stored.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || stored.SkipReason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("item = %#v err = %v, want the budget block kept", stored, err)
+	}
+	if reason := f.budget(99); reason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("budget after a cancelled reset = %q, want exhausted", reason)
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsRecordedRequiresAnExactSucceededAction(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	valid := func() *store.WorkAction {
+		return &store.WorkAction{
+			Intent: repositoryMonitorCommandIntentResetAttempts, DesiredAction: repositoryMonitorCommandIntentResetAttempts,
+			Status: repositoryMonitorWorkActionStatusSucceeded, TargetKind: repositoryMonitorIssueKind, TargetNumber: 7, CompletedAt: &now,
+		}
+	}
+	if !repositoryMonitorAttemptResetRecorded(valid(), 7) {
+		t.Fatal("a succeeded reset action for the issue must be recognised")
+	}
+	for name, mutate := range map[string]func(*store.WorkAction){
+		"other intent":  func(a *store.WorkAction) { a.Intent = repositoryMonitorCommandIntentImplement },
+		"other desired": func(a *store.WorkAction) { a.DesiredAction = repositoryMonitorCommandIntentImplement },
+		"queued":        func(a *store.WorkAction) { a.Status = repositoryMonitorWorkActionStatusQueued },
+		"failed":        func(a *store.WorkAction) { a.Status = repositoryMonitorWorkActionStatusFailed },
+		"pull request":  func(a *store.WorkAction) { a.TargetKind = repositoryMonitorPullRequestKind },
+		"other issue":   func(a *store.WorkAction) { a.TargetNumber = 8 },
+		"not completed": func(a *store.WorkAction) { a.CompletedAt = nil },
+	} {
+		action := valid()
+		mutate(action)
+		if repositoryMonitorAttemptResetRecorded(action, 7) {
+			t.Errorf("%s action must not act as a reset", name)
+		}
+	}
+	if repositoryMonitorAttemptResetRecorded(nil, 7) {
+		t.Error("nil action must not act as a reset")
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsSucceedsForAStaleCommandSnapshotWithoutQueueingWork(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(96, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-96-old", 96, time.Now().Add(-time.Hour))
+	command := &store.CommandEvent{
+		ID: "cmd-reset-96", MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, Number: 96,
+		Intent: repositoryMonitorCommandIntentResetAttempts, IssueSnapshotDigest: "sha256:older", Status: "accepted", CreatedAt: time.Now(),
+	}
+	if err := f.store.CreateCommandEvent(t.Context(), command); err != nil {
+		t.Fatalf("CreateCommandEvent() error = %v", err)
+	}
+	run := &store.MonitorRun{ID: "run-reset-96", MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, CommandEventID: command.ID, TargetKind: repositoryMonitorIssueKind, TargetNumber: 96}
+	if created, err := f.reconciler.processIssueCommandRun(t.Context(), f.monitor, run, item, "orka-agents", "orka"); err != nil || created != 0 {
+		t.Fatalf("processIssueCommandRun() created=%d err=%v, want no task", created, err)
+	}
+	if reason := f.budget(96); reason != "" {
+		t.Fatalf("budget after a stale-snapshot reset = %q, want admitted", reason)
+	}
+	var tasks corev1alpha1.TaskList
+	if err := f.reconciler.List(t.Context(), &tasks); err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("tasks = %d err = %v, want none queued by a reset", len(tasks.Items), err)
+	}
+}
+
+func TestValidateRepositoryMonitorCommentTriggersRejectsResetAttempts(t *testing.T) {
+	t.Parallel()
+	spec := corev1alpha1.RepositoryMonitorSpec{ForgeCredentialRef: &corev1.LocalObjectReference{Name: "forge"}}
+	spec.Triggers.GitHub.Comments = corev1alpha1.RepositoryMonitorGitHubCommentTriggers{
+		Enabled: true, Prefix: "/orka",
+		Commands: []corev1alpha1.RepositoryMonitorGitHubCommentCommand{{Name: "reset", Intent: repositoryMonitorCommandIntentResetAttempts}},
+	}
+	if err := ValidateRepositoryMonitorCommentTriggers(spec); err == nil {
+		t.Fatal("reset_attempts must not be configurable as a GitHub comment command")
+	}
+}
+
+func TestRepositoryMonitorResetAttemptsReplayDoesNotClearANewBudgetBlock(t *testing.T) {
+	t.Parallel()
+	f := newResetAttemptsFixture(t)
+	item := f.addIssue(100, repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget)
+	f.addJob("impl-100-old", 100, time.Now().Add(-time.Hour))
+	f.reset(item, "cmd-reset-100")
+	f.addJob("impl-100-new", 100, time.Now().Add(time.Minute))
+	blocked, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "100")
+	if err != nil {
+		t.Fatalf("GetMonitorItem() error = %v", err)
+	}
+	blocked.WorkflowPhase, blocked.SkipReason = repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget
+	if err := f.store.UpsertMonitorItem(t.Context(), blocked); err != nil {
+		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	}
+	command, err := f.store.GetCommandEvent(t.Context(), defaultNS, "cmd-reset-100")
+	if err != nil {
+		t.Fatalf("GetCommandEvent() error = %v", err)
+	}
+
+	if err := f.reconciler.resetRepositoryMonitorIssueImplementationAttempts(t.Context(), f.monitor, nil, command, blocked); err != nil {
+		t.Fatalf("replayed reset error = %v", err)
+	}
+
+	after, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "100")
+	if err != nil || after.WorkflowPhase != repositoryMonitorIssuePhaseBlocked || after.SkipReason != repositoryMonitorImplementationAttemptBudget {
+		t.Fatalf("item after replay = %#v err = %v, want the new budget block kept", after, err)
+	}
+}
