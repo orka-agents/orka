@@ -30,6 +30,7 @@ const (
 	BranchRebasePath             = "/v1/branches/rebase"
 	OperationCapabilityHeader    = "X-Orka-Publisher-Operation-Capability"
 	OperationRequestDigestHeader = "X-Orka-Publisher-Request-Digest"
+	DeltaRejectionStageHeader    = "X-Orka-Publisher-Delta-Rejection-Stage"
 )
 
 type Operation string
@@ -262,7 +263,7 @@ type ErrorResponse struct {
 	Code          string `json:"code"`
 	Message       string `json:"message"`
 	Retryable     bool   `json:"retryable"`
-	Stage         string `json:"stage,omitempty"`
+	Stage         string `json:"-"`
 	OperationID   string `json:"operationId,omitempty"`
 	RequestDigest string `json:"requestDigest,omitempty"`
 }

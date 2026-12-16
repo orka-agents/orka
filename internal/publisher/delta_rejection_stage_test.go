@@ -172,3 +172,44 @@ func TestPrepareReportsBaselineTreeStage(t *testing.T) {
 		t.Fatalf("Prepare submodule baseline error = %v (stage %q), want %q", err, DeltaRejectionStageOf(err), DeltaRejectionBaselineTree)
 	}
 }
+
+func TestPrepareReportsRelativeRootStageForRootedPaths(t *testing.T) {
+	fixture := newRepositoryFixture(t, false)
+	publisher := newTestPublisher(t)
+
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	copyTreeWithoutGit(t, fixture.seed, workspace)
+	baseline, err := workspacedelta.Capture(workspace, workspacedelta.Options{})
+	if err != nil {
+		t.Fatalf("Capture baseline: %v", err)
+	}
+	components := make([]string, 0, 16)
+	for range 16 {
+		components = append(components, strings.Repeat("d", 200))
+	}
+	deep := filepath.Join(append([]string{workspace}, components...)...)
+	mustMkdir(t, deep)
+	mustWriteFile(t, filepath.Join(deep, "secret.txt"), "added\n", 0o644)
+	delta, err := workspacedelta.BuildWithLimits(baseline, workspace, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatalf("Build deep delta: %v", err)
+	}
+
+	request := fixture.prepareRequest("publication-stage-root", "prepare-stage-root", RemoteRef{Absent: true})
+	request.DeltaArtifact, request.DeltaArtifactDigest = delta.Artifact, delta.ArtifactDigest
+	request.RelativeRoot = strings.Repeat("r", 900)
+	_, err = publisher.Prepare(context.Background(), request)
+	if !errors.Is(err, ErrUnsafeDelta) || DeltaRejectionStageOf(err) != DeltaRejectionRelativeRoot {
+		t.Fatalf("Prepare rooted path error = %v (stage %q), want %q", err, DeltaRejectionStageOf(err), DeltaRejectionRelativeRoot)
+	}
+
+	for name, root := range map[string]string{"oversized": strings.Repeat("r", maxRelativeRootBytes+1), "noncanonical": "secret/../dir"} {
+		request := fixture.prepareRequest("publication-stage-root-"+name, "prepare-stage-root-"+name, RemoteRef{Absent: true})
+		request.DeltaArtifact, request.DeltaArtifactDigest = delta.Artifact, delta.ArtifactDigest
+		request.RelativeRoot = root
+		_, err := publisher.Prepare(context.Background(), request)
+		if !errors.Is(err, ErrInvalidRequest) || DeltaRejectionStageOf(err) != "" {
+			t.Fatalf("Prepare %s root error = %v (stage %q), want an unstaged invalid request", name, err, DeltaRejectionStageOf(err))
+		}
+	}
+}

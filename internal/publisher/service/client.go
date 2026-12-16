@@ -269,6 +269,7 @@ func (c *Client) do(request *http.Request, target any) error {
 		if decodeErr := decodeStrict(data, &envelope); decodeErr != nil || envelope.Code == "" || envelope.Message == "" {
 			return &ClientError{StatusCode: response.StatusCode, Response: ErrorResponse{Code: "invalid_error_response", Message: "publisher returned an invalid error", Retryable: response.StatusCode >= 500}}
 		}
+		envelope.Stage = response.Header.Get(DeltaRejectionStageHeader)
 		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
 			envelope.Stage = ""
 		}

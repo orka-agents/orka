@@ -157,7 +157,7 @@ func (d parsedDelta) withRelativeRoot(relativeRoot string) (parsedDelta, error) 
 	prefix := func(value string) (string, error) {
 		rooted := path.Join(relativeRoot, value)
 		if err := validateWorkspacePath(rooted); err != nil {
-			return "", err
+			return "", rejectDelta(ErrUnsafeDelta, DeltaRejectionRelativeRoot, "validate workspace relative root", "rooted path is not canonical", err)
 		}
 		return rooted, nil
 	}

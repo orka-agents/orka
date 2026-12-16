@@ -304,13 +304,21 @@ func (s *Server) writeAndJournalError(writer http.ResponseWriter, operation Oper
 	if terminal && metadata.OperationID != "" && requestDigest != "" {
 		_ = s.journal.fail(context.Background(), metadata.OperationID, requestDigest, status, data)
 	}
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writeBytes(writer, status, data)
 }
 
 func (s *Server) writeOperationError(writer http.ResponseWriter, operation Operation, metadata OperationMetadata, requestDigest string, err error) {
 	status, response, _ := errorResponse(classifyPublisherError(err), metadata, requestDigest)
 	s.logOperationFailure(operation, metadata, status, response)
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writePublicJSON(writer, status, response)
+}
+
+func setDeltaRejectionStageHeader(writer http.ResponseWriter, stage string) {
+	if _, known := publisher.ParseDeltaRejectionStage(stage); known {
+		writer.Header().Set(DeltaRejectionStageHeader, stage)
+	}
 }
 
 func (s *Server) logOperationFailure(operation Operation, metadata OperationMetadata, status int, response ErrorResponse) {
