@@ -1755,63 +1755,123 @@ func renderRepositoryMonitorRepairReviewEvidence(spec corev1alpha1.RepositoryMon
 	envelope, _ := json.Marshal(evidence)
 	budget := repositoryMonitorValidationEvidenceLimit - len(envelope)
 	budget = evidence.packFindings(ranked[:important], budget, true)
-	budget = evidence.packFindings(ranked[important:], budget, false)
 
 	summary := []rune(sanitizeRepositoryMonitorReviewText(review.Summary, repositoryMonitorValidationEvidenceLimit))
-	n, _ := repositoryMonitorRepairEvidencePrefix(len(summary), budget, func(n int) []byte {
-		encoded, _ := json.Marshal(string(summary[:n]))
+	encodeSummary := func(length int) []byte {
+		encoded, _ := json.Marshal(string(summary[:length]))
 		return encoded[1 : len(encoded)-1]
-	})
-	evidence.Summary, evidence.SummaryTruncated = string(summary[:n]), n < len(summary)
+	}
+	const summaryReserve = 512
+	_, excerpt := repositoryMonitorRepairEvidencePrefix(len(summary), min(budget, summaryReserve), encodeSummary)
+	reserved := utf8.RuneCount(excerpt)
+	budget = evidence.packFindings(ranked[important:], budget-reserved, false) + reserved
+	length, _ := repositoryMonitorRepairEvidencePrefix(len(summary), budget, encodeSummary)
+	evidence.Summary, evidence.SummaryTruncated = string(summary[:length]), length < len(summary)
 	encoded, _ := json.Marshal(evidence)
 	return string(encoded)
 }
 
 func (e *repositoryMonitorRepairReviewEvidence) packFindings(ranked []repositoryMonitorRankedRepairFinding, budget int, shareDetails bool) int {
-	type selectedFinding struct {
-		source, position, cost int
-		core                   repositoryMonitorRepairFinding
+	if remaining, fits := e.packCompleteFindings(ranked, budget); fits {
+		return remaining
 	}
-	coreLimit := repositoryMonitorValidationEvidenceLimit
+
+	const detailReserve = 64
+	coreLimit := budget
 	if shareDetails && slices.ContainsFunc(ranked, repositoryMonitorRankedRepairFinding.hasDetails) {
 		share := budget / len(ranked)
-		coreLimit = share - min(64, share/3)
+		coreLimit = max(128, share-min(detailReserve, share/3))
 	}
-	var selected []selectedFinding
-	for i, entry := range ranked {
-		if budget < len(`{"id":""}`)+1 {
-			break
-		}
+	selected := make([]repositoryMonitorRepairDetailAllocation, 0, len(ranked))
+	for _, entry := range ranked {
 		core := entry.compactFinding()
 		core.DetailsOmitted = entry.hasDetails()
-		core, encoded, cost := core.fitCore(coreLimit)
-		if cost > budget {
-			continue
+		reserve := 0
+		if core.DetailsOmitted {
+			reserve = detailReserve
+		}
+		core, encoded, cost := core.fitCore(min(coreLimit, budget-reserve))
+		if cost+reserve > budget {
+			break
 		}
 		if core.DetailsOmitted {
-			selected = append(selected, selectedFinding{i, len(e.Findings), cost, core})
+			body, recommendation := entry.detailText()
+			allocation := repositoryMonitorRepairDetailAllocation{
+				core: core, body: body, recommendation: recommendation, position: len(e.Findings),
+			}
+			encoded = allocation.encode(cost + reserve)
+			cost = utf8.RuneCount(encoded) + 1
+			allocation.cost = cost
+			selected = append(selected, allocation)
 		}
-		e.Findings = append(e.Findings, encoded)
+		e.appendFinding(entry, encoded)
 		budget -= cost
-		e.OmittedFindings--
-		if entry.blocking {
-			e.OmittedBlockingFindings--
-		}
-		if entry.SecuritySensitive {
-			e.OmittedSecuritySensitiveFindings--
+	}
+	if shareDetails {
+		for i := range selected {
+			budget -= selected[i].expand(e.Findings, budget/(len(selected)-i))
 		}
 	}
-	for i, finding := range selected {
-		detailsBudget := budget
-		if shareDetails {
-			detailsBudget /= len(selected) - i
-		}
-		entry := ranked[finding.source]
-		encoded := finding.core.withDetails(entry.Body, entry.Recommendation, finding.cost+detailsBudget-1)
-		e.Findings[finding.position] = encoded
-		budget += finding.cost - utf8.RuneCount(encoded) - 1
+	for i := range selected {
+		budget -= selected[i].expand(e.Findings, budget)
 	}
 	return budget
+}
+
+func (e *repositoryMonitorRepairReviewEvidence) packCompleteFindings(ranked []repositoryMonitorRankedRepairFinding, budget int) (int, bool) {
+	encoded := make([]json.RawMessage, 0, len(ranked))
+	for _, entry := range ranked {
+		finding := entry.compactFinding()
+		body, recommendation := entry.detailText()
+		finding.Body, finding.Recommendation = string(body), string(recommendation)
+		value, _ := json.Marshal(finding)
+		budget -= utf8.RuneCount(value) + 1
+		if budget < 0 {
+			return budget, false
+		}
+		encoded = append(encoded, value)
+	}
+	for i, entry := range ranked {
+		e.appendFinding(entry, encoded[i])
+	}
+	return budget, true
+}
+
+func (e *repositoryMonitorRepairReviewEvidence) appendFinding(entry repositoryMonitorRankedRepairFinding, encoded json.RawMessage) {
+	e.Findings = append(e.Findings, encoded)
+	e.OmittedFindings--
+	if entry.blocking {
+		e.OmittedBlockingFindings--
+	}
+	if entry.SecuritySensitive {
+		e.OmittedSecuritySensitiveFindings--
+	}
+}
+
+type repositoryMonitorRepairDetailAllocation struct {
+	core                 repositoryMonitorRepairFinding
+	body, recommendation []rune
+	position, cost       int
+}
+
+func (a *repositoryMonitorRepairDetailAllocation) expand(findings []json.RawMessage, budget int) int {
+	if budget == 0 {
+		return 0
+	}
+	encoded := a.encode(a.cost + budget)
+	cost := utf8.RuneCount(encoded) + 1
+	used := cost - a.cost
+	findings[a.position], a.cost = encoded, cost
+	return used
+}
+
+func (a *repositoryMonitorRepairDetailAllocation) encode(budget int) []byte {
+	return a.core.withDetails(a.body, a.recommendation, budget-1)
+}
+
+func (f repositoryMonitorRankedRepairFinding) detailText() ([]rune, []rune) {
+	return []rune(sanitizeRepositoryMonitorReviewText(f.Body, repositoryMonitorValidationEvidenceLimit)),
+		[]rune(sanitizeRepositoryMonitorReviewText(f.Recommendation, repositoryMonitorValidationEvidenceLimit))
 }
 
 func (f repositoryMonitorRankedRepairFinding) compactFinding() repositoryMonitorRepairFinding {
@@ -1825,7 +1885,7 @@ func (f repositoryMonitorRankedRepairFinding) compactFinding() repositoryMonitor
 		return value
 	}
 	finding := repositoryMonitorRepairFinding{
-		ID: field(f.ID, 128), Priority: field(f.Priority, 16), Title: field(f.Title, 320), File: f.File,
+		ID: field(f.ID, 128), Priority: field(f.Priority, 16), Title: field(f.Title, repositoryMonitorValidationEvidenceLimit), File: f.File,
 		Line: f.Line, AlreadyRaised: field(f.AlreadyRaised, 128), Blocking: f.blocking,
 		OutsideChanges: f.OutsideChanges, SecuritySensitive: f.SecuritySensitive,
 	}
@@ -1840,33 +1900,52 @@ func (f repositoryMonitorRankedRepairFinding) compactFinding() repositoryMonitor
 func (f repositoryMonitorRepairFinding) fitCore(limit int) (repositoryMonitorRepairFinding, []byte, int) {
 	encoded, _ := json.Marshal(f)
 	cost := utf8.RuneCount(encoded) + 1
-	if cost > limit && (f.File != "" || f.Line != 0 || f.AlreadyRaised != "") {
-		f.File, f.Line, f.AlreadyRaised, f.Truncated = "", 0, "", true
+	if cost > limit && (f.File != "" || f.Line != 0) {
+		f.File, f.Line, f.Truncated = "", 0, true
+		encoded, _ = json.Marshal(f)
+		cost = utf8.RuneCount(encoded) + 1
+	}
+	if cost > limit && f.AlreadyRaised != "" {
+		f.AlreadyRaised, f.Truncated = "", true
 		encoded, _ = json.Marshal(f)
 		cost = utf8.RuneCount(encoded) + 1
 	}
 	if cost > limit && f.Title != "" {
-		f.Title, f.Truncated = "", true
-		encoded, _ = json.Marshal(f)
-		cost = utf8.RuneCount(encoded) + 1
+		title := []rune(f.Title)
+		f.Truncated = true
+		length, value := repositoryMonitorRepairEvidencePrefix(len(title), limit-1, func(length int) []byte {
+			candidate := f
+			candidate.Title = string(title[:length])
+			encoded, _ := json.Marshal(candidate)
+			return encoded
+		})
+		f.Title, encoded, cost = string(title[:length]), value, utf8.RuneCount(value)+1
 	}
 	return f, encoded, cost
 }
 
-func (f repositoryMonitorRepairFinding) withDetails(body, recommendation string, budget int) []byte {
-	b := []rune(sanitizeRepositoryMonitorReviewText(body, repositoryMonitorValidationEvidenceLimit))
-	r := []rune(sanitizeRepositoryMonitorReviewText(recommendation, repositoryMonitorValidationEvidenceLimit))
-	longest := max(len(b), len(r))
-	encode := func(n int) []byte {
+func (f repositoryMonitorRepairFinding) withDetails(body, recommendation []rune, budget int) []byte {
+	encode := func(bodyLength, recommendationLength int) []byte {
 		value := f
-		value.Body, value.Recommendation = string(b[:min(n, len(b))]), string(r[:min(n, len(r))])
-		value.Truncated = f.Truncated || n > 0 && n < longest
-		value.DetailsOmitted = n == 0 && longest > 0
+		value.Body, value.Recommendation = string(body[:bodyLength]), string(recommendation[:recommendationLength])
+		value.DetailsOmitted = bodyLength == 0 && recommendationLength == 0
+		value.Truncated = f.Truncated || !value.DetailsOmitted && (bodyLength < len(body) || recommendationLength < len(recommendation))
 		encoded, _ := json.Marshal(value)
 		return encoded
 	}
-	_, encoded := repositoryMonitorRepairEvidencePrefix(longest, budget, encode)
-	return encoded
+	if full := encode(len(body), len(recommendation)); utf8.RuneCount(full) <= budget {
+		return full
+	}
+	recommendationLength, recommendationOnly := repositoryMonitorRepairEvidencePrefix(len(recommendation), budget, func(length int) []byte {
+		return encode(0, length)
+	})
+	_, withBody := repositoryMonitorRepairEvidencePrefix(len(body), budget, func(length int) []byte {
+		if length == 0 {
+			return recommendationOnly
+		}
+		return encode(length, recommendationLength)
+	})
+	return withBody
 }
 
 func repositoryMonitorRepairEvidencePrefix(length, budget int, encode func(int) []byte) (int, []byte) {

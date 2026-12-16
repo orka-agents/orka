@@ -121,6 +121,9 @@ func TestRepositoryMonitorRepairReviewEvidenceSharesDetailAcrossBlockers(t *test
 	if first.ID != "f-first" || !first.Truncated || !strings.Contains(first.Body, "does not stop on cancellation") {
 		t.Fatal("first blocker did not retain useful truncated detail")
 	}
+	if len(first.Body) < 7000 {
+		t.Fatal("unused detail space was not returned to the first blocker")
+	}
 	if second.ID != "f-second" || second.Truncated || second.Body != findings[1].Body || second.Recommendation != findings[1].Recommendation {
 		t.Fatal("first blocker's long body crowded out the second blocker's diagnostic or recommendation")
 	}
@@ -181,24 +184,88 @@ func TestRepositoryMonitorRepairReviewEvidenceReservesDetailsUnderPressure(t *te
 			}
 			record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
 			evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
-			omitted := 0
-			for _, finding := range evidence.Findings {
-				if finding.Body == "" && finding.Recommendation == "" {
-					if !finding.DetailsOmitted {
-						t.Fatalf("finding %q lost all detail without saying so", finding.ID)
-					}
-					omitted++
-				} else if tt.mustAllFit && finding.Recommendation != recommendation {
-					t.Fatalf("finding %q lost its short recommendation", finding.ID)
+			for i, finding := range evidence.Findings {
+				if finding.ID != findings[i].ID || finding.DetailsOmitted || finding.Recommendation != recommendation {
+					t.Fatalf("finding %q was out of order or lost its actionable recommendation", finding.ID)
 				}
 			}
-			if tt.mustAllFit && (len(evidence.Findings) != tt.total || omitted != 0) {
+			if tt.mustAllFit && len(evidence.Findings) != tt.total {
 				t.Fatal("repair evidence spent its budget on locations instead of preserving blocker identities and details")
 			}
-			if !tt.mustAllFit && (omitted == 0 || evidence.OmittedBlockingFindings != tt.total-len(evidence.Findings)) {
-				t.Fatal("repair evidence did not account for missing blocker identities and details")
+			missing := tt.total - len(evidence.Findings)
+			if len(evidence.Findings) == 0 || !tt.mustAllFit && missing == 0 || evidence.OmittedBlockingFindings != missing || evidence.OmittedFindings != missing {
+				t.Fatal("repair evidence did not retain actionable blockers and account for omissions")
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidencePreservesCompleteFindingsWhenTheyFit(t *testing.T) {
+	t.Parallel()
+	findings := make([]repositoryMonitorReviewFinding, 0, 10)
+	findings = append(findings, repositoryMonitorReviewFinding{
+		ID: "f-long", Priority: "P1", Title: strings.Repeat("界", 320) + "!",
+		File: strings.Repeat("subdir/", 85) + "worker.go", Line: 42, AlreadyRaised: "PRRT_long",
+		Body: strings.Repeat("diagnostic", 500), Recommendation: "Propagate the failure.",
+	})
+	for i := range 9 {
+		findings = append(findings, repositoryMonitorReviewFinding{ID: fmt.Sprintf("f-%d", i), Priority: "P1", Title: "Check the error", Body: "Missing error check."})
+	}
+	record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+	evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+	if len(evidence.Findings) != len(findings) || evidence.OmittedFindings != 0 {
+		t.Fatal("repair evidence omitted findings that fit")
+	}
+	got, want := evidence.Findings[0], findings[0]
+	if got.Truncated || got.Title != want.Title || got.File != want.File || got.Line != want.Line || got.AlreadyRaised != want.AlreadyRaised || got.Body != want.Body || got.Recommendation != want.Recommendation {
+		t.Fatal("repair evidence compacted a finding even though the full set fit")
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceCompactsHigherRankedFindingAgainstRemainingSpace(t *testing.T) {
+	t.Parallel()
+	ranked := []repositoryMonitorRankedRepairFinding{
+		{repositoryMonitorReviewFinding: repositoryMonitorReviewFinding{ID: "f-first", Priority: "P0", Title: "First finding"}, blocking: true},
+		{repositoryMonitorReviewFinding: repositoryMonitorReviewFinding{ID: "f-higher", Priority: "P0", File: strings.Repeat("dir/", 30) + "worker.go", Line: 42}, blocking: true},
+		{repositoryMonitorReviewFinding: repositoryMonitorReviewFinding{ID: "f-lower", Priority: "P1"}, blocking: true},
+	}
+	first, _ := json.Marshal(ranked[0].compactFinding())
+	compact, _ := json.Marshal(repositoryMonitorRepairFinding{ID: "f-higher", Priority: "P0", Blocking: true, Truncated: true})
+	budget := len(first) + len(compact) + 2
+	for _, shareDetails := range []bool{true, false} {
+		evidence := repositoryMonitorRepairReviewEvidence{OmittedFindings: len(ranked), OmittedBlockingFindings: len(ranked)}
+		evidence.packFindings(ranked, budget, shareDetails)
+		encoded, _ := json.Marshal(evidence)
+		got := parseRepositoryMonitorRepairTestEvidence(t, string(encoded))
+		if len(got.Findings) != 2 || got.Findings[0].ID != "f-first" || got.Findings[1].ID != "f-higher" || got.Findings[1].File != "" || !got.Findings[1].Truncated || got.OmittedFindings != 1 {
+			t.Fatal("a lower-ranked finding displaced a higher-ranked finding that could fit after compaction")
+		}
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceKeepsRecommendationAlongsideLongBody(t *testing.T) {
+	t.Parallel()
+	findings := []repositoryMonitorReviewFinding{
+		{ID: "f-first", Priority: "P1", Body: strings.Repeat("diagnostic ", 700), Recommendation: strings.Repeat("related file ", 200) + "and final.go"},
+		{ID: "f-second", Priority: "P1", Body: strings.Repeat("another diagnostic ", 350)},
+	}
+	record := &store.ReviewRecord{FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+	evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+	if len(evidence.Findings) != 2 || !evidence.Findings[0].Truncated || evidence.Findings[0].Recommendation != findings[0].Recommendation || !strings.HasPrefix(evidence.Findings[0].Body, "diagnostic ") {
+		t.Fatal("repair evidence lost recommendation content or failed to retain a body excerpt")
+	}
+}
+
+func TestRepositoryMonitorRepairReviewEvidenceReservesSummaryBeforeNonBlockers(t *testing.T) {
+	t.Parallel()
+	findings := []repositoryMonitorReviewFinding{
+		{ID: "f-blocking", Priority: "P1", Body: "The write error is ignored."},
+		{ID: "f-optional", Priority: "P3", Body: strings.Repeat("Optional detail. ", 800)},
+	}
+	record := &store.ReviewRecord{Summary: "The review covers only the retry path.", FindingsJSON: encodeRepositoryMonitorRepairTestFindings(t, findings)}
+	evidence := parseRepositoryMonitorRepairTestEvidence(t, renderRepositoryMonitorRepairReviewEvidence(corev1alpha1.RepositoryMonitorSpec{}, record))
+	if len(evidence.Findings) != 2 || evidence.Findings[0].Body != findings[0].Body || !evidence.Findings[1].Truncated || evidence.Summary != record.Summary || evidence.SummaryTruncated {
+		t.Fatal("optional details crowded out the review summary or blocker detail")
 	}
 }
 
