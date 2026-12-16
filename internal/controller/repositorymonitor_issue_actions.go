@@ -44,7 +44,11 @@ const (
 	targetField                       = "target"
 )
 
-const repositoryMonitorImplementationRejectedBeforePublication = "implementation_rejected_before_publication"
+const (
+	acpPublicationPreflightFailedReason                      = "PublicationPreflightFailed"
+	acpPublicationPrepareFailedReason                        = "PublicationPrepareFailed"
+	repositoryMonitorImplementationRejectedBeforePublication = "implementation_rejected_before_publication"
+)
 
 const (
 	repositoryMonitorIssueActionTriage              = "issue_triage"
@@ -1616,6 +1620,10 @@ func repositoryMonitorImplementationJobError(verdict string, task *corev1alpha1.
 	if repositoryMonitorTaskRejectedBeforePublication(task) {
 		return repositoryMonitorImplementationRejectedBeforePublication
 	}
+	verdict = strings.TrimSpace(verdict)
+	if strings.EqualFold(verdict, repositoryMonitorImplementationRejectedBeforePublication) {
+		return repositoryMonitorReviewVerdictFailed
+	}
 	return firstNonEmptyString(verdict, "implementation_not_ready")
 }
 
@@ -1637,7 +1645,7 @@ func repositoryMonitorTaskRejectedBeforePublication(task *corev1alpha1.Task) boo
 		return true
 	}
 	switch string(delivery.Reason) {
-	case string(corev1alpha1.ExecutionWorkspaceReasonValidationFailed), "PublicationPreflightFailed", "PublicationPrepareFailed":
+	case string(corev1alpha1.ExecutionWorkspaceReasonValidationFailed), acpPublicationPreflightFailedReason, acpPublicationPrepareFailedReason:
 		return true
 	}
 	return false

@@ -111,10 +111,10 @@ func TestRepositoryMonitorImplementationJobErrorClassifiesTaskOutcome(t *testing
 			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(corev1alpha1.ExecutionWorkspaceReasonValidationFailed),
 		}), repositoryMonitorImplementationRejectedBeforePublication},
 		{"preflight", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
-			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: "PublicationPreflightFailed",
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationPreflightFailedReason,
 		}), repositoryMonitorImplementationRejectedBeforePublication},
 		{"prepare", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
-			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: "PublicationPrepareFailed",
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationPrepareFailedReason,
 		}), repositoryMonitorImplementationRejectedBeforePublication},
 		{"credential blocked delivery", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
 			State: corev1alpha1.TaskDeliveryStateCredentialBlocked, Outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
@@ -191,6 +191,8 @@ func TestRepositoryMonitorBlockedImplementationRecordsRejectionBeforePublication
 	t.Parallel()
 	cases := []struct {
 		name      string
+		phase     corev1alpha1.TaskPhase
+		verdict   string
 		delivery  *corev1alpha1.TaskDeliveryStatus
 		wantError string
 		wantAdmit bool
@@ -213,9 +215,39 @@ func TestRepositoryMonitorBlockedImplementationRecordsRejectionBeforePublication
 		{
 			name: "verified remote branch",
 			delivery: &corev1alpha1.TaskDeliveryStatus{
-				State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: "PublicationPreflightFailed", VerifiedRemoteSHA: "abc",
+				State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationPreflightFailedReason, VerifiedRemoteSHA: "abc",
 			},
 			wantError: repositoryMonitorReviewVerdictFailed,
+		},
+		{
+			name:    "agent claims the reason but the task published",
+			verdict: repositoryMonitorImplementationRejectedBeforePublication,
+			delivery: &corev1alpha1.TaskDeliveryStatus{
+				State: corev1alpha1.TaskDeliveryStateVerifiedExact, Outcome: corev1alpha1.TaskDeliveryOutcomeVerifiedExact, VerifiedRemoteSHA: "abc",
+				PRReceipt: &corev1alpha1.TaskPullRequestReceipt{},
+			},
+			wantError: repositoryMonitorReviewVerdictFailed,
+		},
+		{
+			name:      "agent claims the reason on a succeeded task",
+			phase:     corev1alpha1.TaskPhaseSucceeded,
+			verdict:   repositoryMonitorImplementationRejectedBeforePublication,
+			delivery:  &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStateVerifiedExact, Outcome: corev1alpha1.TaskDeliveryOutcomeVerifiedExact},
+			wantError: repositoryMonitorReviewVerdictFailed,
+		},
+		{
+			name:      "agent claims the reason with no delivery",
+			verdict:   " Implementation_Rejected_Before_Publication ",
+			wantError: repositoryMonitorReviewVerdictFailed,
+		},
+		{
+			name:    "agent claims the reason and the task was rejected before publication",
+			verdict: repositoryMonitorImplementationRejectedBeforePublication,
+			delivery: &corev1alpha1.TaskDeliveryStatus{
+				State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: corev1alpha1.TaskDeliveryReason(corev1alpha1.ExecutionWorkspaceReasonValidationFailed),
+			},
+			wantError: repositoryMonitorImplementationRejectedBeforePublication,
+			wantAdmit: true,
 		},
 	}
 	for _, tc := range cases {
@@ -230,7 +262,7 @@ func TestRepositoryMonitorBlockedImplementationRecordsRejectionBeforePublication
 			item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "60", Number: 60, State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:test", WorkflowPhase: repositoryMonitorIssuePhaseImplementing}
 			task := &corev1alpha1.Task{
 				ObjectMeta: metav1.ObjectMeta{Name: "impl-wiring", Namespace: monitor.Namespace},
-				Status:     corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Delivery: tc.delivery},
+				Status:     corev1alpha1.TaskStatus{Phase: firstNonEmptyTaskPhase(tc.phase, corev1alpha1.TaskPhaseFailed), Delivery: tc.delivery},
 			}
 			if err := monitorStore.CreateImplementationJob(ctx, &store.ImplementationJob{
 				ID: repositoryMonitorImplementationJobID(task.Name), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
@@ -241,7 +273,7 @@ func TestRepositoryMonitorBlockedImplementationRecordsRejectionBeforePublication
 			record := &store.ActionRecord{
 				ID: "act-wiring", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: item.Number,
 				ActionKind: repositoryMonitorIssueActionImplementation, SnapshotDigest: item.SnapshotDigest, TaskName: task.Name,
-				Verdict: repositoryMonitorReviewVerdictFailed, CreatedAt: time.Now(),
+				Verdict: firstNonEmptyString(tc.verdict, repositoryMonitorReviewVerdictFailed), CreatedAt: time.Now(),
 			}
 			if err := monitorStore.CreateActionRecord(ctx, record); err != nil {
 				t.Fatalf("CreateActionRecord() error = %v", err)
@@ -291,4 +323,11 @@ func TestRepositoryMonitorImplementationAttemptCountPaginates(t *testing.T) {
 	if err != nil || count != 2 {
 		t.Fatalf("countIssueImplementationAttempts() = %d, %v, want 2 counted attempts across pages", count, err)
 	}
+}
+
+func firstNonEmptyTaskPhase(phase, fallback corev1alpha1.TaskPhase) corev1alpha1.TaskPhase {
+	if phase != "" {
+		return phase
+	}
+	return fallback
 }

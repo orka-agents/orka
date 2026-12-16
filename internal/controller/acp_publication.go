@@ -189,7 +189,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			)
 		}
 		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError("PublicationPreflightFailed", err),
+			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError(acpPublicationPreflightFailedReason, err),
 		)
 	}
 	if !preflight.Result.Matches || !preflight.Result.Observed.Equal(publisherRemoteRef(claim.LastVerified)) {
@@ -271,7 +271,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				reason:  "PublicationPrepareOutcomeUnknown", message: reason,
 			}
 		}
-		classified := classifyPublisherDeliveryError("PublicationPrepareFailed", err)
+		classified := classifyPublisherDeliveryError(acpPublicationPrepareFailedReason, err)
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
