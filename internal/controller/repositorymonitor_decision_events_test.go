@@ -456,3 +456,17 @@ func TestRepositoryMonitorEventPolicyNamesSpecClauses(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryMonitorRepairLabelActorPolicyChecksStrongestRoleFirst(t *testing.T) {
+	spec := corev1alpha1.RepositoryMonitorSpec{}
+	spec.Policy.AllowedRepositoryPermissions = []string{"write"}
+	if got := repositoryMonitorRepairLabelActorPolicy(spec, map[string]any{repositoryMonitorEventPermissionField: "admin", "requesterRefused": true}); got != "spec.policy.allowedRepositoryPermissions" {
+		t.Fatalf("policy = %q, want the permission allowlist that refused the strongest role", got)
+	}
+	if got := repositoryMonitorRepairLabelActorPolicy(spec, map[string]any{repositoryMonitorEventPermissionField: "write", "requesterRefused": true}); got != "spec.review.requesters" {
+		t.Fatalf("policy = %q, want spec.review.requesters", got)
+	}
+	if got := repositoryMonitorRepairLabelActorPolicy(spec, map[string]any{"requesterRefused": true}); got != "spec.review.requesters" {
+		t.Fatalf("policy = %q, want spec.review.requesters without a resolved role", got)
+	}
+}

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -19,6 +20,9 @@ const (
 	repositoryMonitorCommandReasonIssueTargetsDisabled = "issue_targets_disabled"
 	repositoryMonitorCommandReasonExcludedLabel        = "target_excluded_label"
 	repositoryMonitorCommandReasonMissingLabel         = "target_missing_required_label"
+	repositoryMonitorCommandReasonPRTargetsDisabled    = "pull_request_targets_disabled"
+	repositoryMonitorCommandReasonDraftPR              = "target_draft"
+	repositoryMonitorCommandReasonOtherBaseBranch      = "target_base_branch_not_monitored"
 
 	repositoryMonitorWebhookEventActor = "github-webhook"
 
@@ -156,8 +160,11 @@ func repositoryMonitorLabelCommandScopeRejection(monitor *corev1alpha1.Repositor
 	if err != nil || !strings.EqualFold(strings.TrimSpace(repo.FullName), owner+"/"+repository) {
 		return "", ""
 	}
-	if repositoryMonitorAcceptsLabelCommand(monitor, repo, target, intent) || target.IsPR || target.Kind != repositoryMonitorTargetKindIssue {
+	if repositoryMonitorAcceptsLabelCommand(monitor, repo, target, intent) || (!target.IsPR && target.Kind != repositoryMonitorTargetKindIssue) {
 		return "", ""
+	}
+	if target.IsPR {
+		return repositoryMonitorPullRequestLabelCommandScopeRejection(monitor, target, intent)
 	}
 	if !repositoryMonitorControlCommandIntent(intent) && strings.TrimSpace(target.State) != "" && !strings.EqualFold(strings.TrimSpace(target.State), "open") {
 		return repositoryMonitorCommandReasonTargetNotOpen, ""
@@ -173,4 +180,36 @@ func repositoryMonitorLabelCommandScopeRejection(monitor *corev1alpha1.Repositor
 		return repositoryMonitorCommandReasonMissingLabel, "spec.targets.issues.includeLabels"
 	}
 	return "", ""
+}
+
+func repositoryMonitorPullRequestLabelCommandScopeRejection(monitor *corev1alpha1.RepositoryMonitor, target githubLabelTarget, intent string) (string, string) {
+	if !repositoryMonitorPullRequestsEnabled(monitor.Spec) {
+		return repositoryMonitorCommandReasonPRTargetsDisabled, "spec.targets.pullRequests.enabled=false"
+	}
+	if intent == commandIntentStop {
+		return "", ""
+	}
+	if strings.TrimSpace(target.State) != "" && !strings.EqualFold(strings.TrimSpace(target.State), "open") {
+		return repositoryMonitorCommandReasonTargetNotOpen, ""
+	}
+	if target.Draft && !monitor.Spec.Targets.PullRequests.IncludeDrafts {
+		return repositoryMonitorCommandReasonDraftPR, "spec.targets.pullRequests.includeDrafts=false"
+	}
+	if include := monitor.Spec.Targets.PullRequests.IncludeLabels; len(include) > 0 &&
+		repositoryMonitorWebhookMatchingLabel(slices.Concat(include, monitor.Spec.Repair.IncludeLabels, monitor.Spec.Repair.CIOnlyLabels), target.Labels) == "" {
+		return repositoryMonitorCommandReasonMissingLabel, "spec.targets.pullRequests.includeLabels"
+	}
+	if target.BaseBranch != "" && strings.TrimSpace(target.BaseBranch) != effectiveRepositoryMonitorBranch(monitor) {
+		return repositoryMonitorCommandReasonOtherBaseBranch, "spec.branch"
+	}
+	return "", ""
+}
+
+func (h *Handlers) repositoryMonitorLabelCommandScopeRejected(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, target githubLabelTarget, label, delivery string) (bool, error) {
+	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, target.Kind, int64(target.Number), "", store.RepositoryMonitorEventCommandRejected, delivery, strings.ToLower(strings.TrimSpace(label)))
+	events, _, err := h.repositoryMonitorStore.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: id, Limit: 1})
+	if err != nil {
+		return false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command rejection: %v", err))
+	}
+	return len(events) > 0, nil
 }

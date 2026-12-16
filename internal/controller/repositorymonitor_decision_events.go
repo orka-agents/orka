@@ -380,19 +380,17 @@ func repositoryMonitorRepairRefusalMetadata(reason string, actor repositoryMonit
 }
 
 func repositoryMonitorRepairLabelActorPolicy(spec corev1alpha1.RepositoryMonitorSpec, metadata map[string]any) string {
+	permission, _ := metadata[repositoryMonitorEventPermissionField].(string)
+	if permission = strings.ToLower(strings.TrimSpace(permission)); permission != "" {
+		if !repositoryMonitorRepairActorPermissionMeetsMinimum(spec, permission) {
+			return "spec.triggers.github.labels.requireActorPermission=" + repositoryMonitorRequiredActorPermission(spec)
+		}
+		if !repositoryMonitorRepairActorPermissionAllowed(spec, permission) {
+			return "spec.policy.allowedRepositoryPermissions"
+		}
+	}
 	if metadata["requesterRefused"] == true {
 		return "spec.review.requesters"
-	}
-	permission, _ := metadata[repositoryMonitorEventPermissionField].(string)
-	permission = strings.ToLower(strings.TrimSpace(permission))
-	if permission == "" {
-		return ""
-	}
-	if !repositoryMonitorRepairActorPermissionMeetsMinimum(spec, permission) {
-		return "spec.triggers.github.labels.requireActorPermission=" + repositoryMonitorRequiredActorPermission(spec)
-	}
-	if !repositoryMonitorRepairActorPermissionAllowed(spec, permission) {
-		return "spec.policy.allowedRepositoryPermissions"
 	}
 	return ""
 }

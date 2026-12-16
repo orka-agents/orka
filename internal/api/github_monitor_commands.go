@@ -72,11 +72,28 @@ func (h *Handlers) handleRepositoryMonitorLabelCommand(c fiber.Ctx, body []byte,
 		if !ok {
 			continue
 		}
+		commandID := repositoryMonitorCommandID(repositoryMonitorCommandDedupeKey(monitor, target, payload.Label.Name, delivery))
+		_, lookupErr := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, commandID)
+		if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
+			return result, true, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command: %v", lookupErr))
+		}
+		recorded := lookupErr == nil
 		if !repositoryMonitorAcceptsLabelCommand(monitor, payload.Repository, target, intent) {
-			if err := h.recordRepositoryMonitorOutOfScopeLabelCommand(c, monitor, payload, target, intent, delivery); err != nil {
-				return result, true, err
+			if !recorded {
+				if err := h.recordRepositoryMonitorOutOfScopeLabelCommand(c, monitor, payload, target, intent, delivery); err != nil {
+					return result, true, err
+				}
 			}
 			continue
+		}
+		if !recorded {
+			rejected, err := h.repositoryMonitorLabelCommandScopeRejected(c.Context(), monitor, target, payload.Label.Name, delivery)
+			if err != nil {
+				return result, true, err
+			}
+			if rejected {
+				continue
+			}
 		}
 		result.Matched++
 		command, duplicate, err := h.recordRepositoryMonitorCommandEvent(c, monitor, payload, target, intent, delivery)

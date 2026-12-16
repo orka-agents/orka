@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -290,5 +291,103 @@ func TestRepositoryMonitorCommandDecisionRecordsReceiptForSettledCommand(t *test
 	events, _, err := handlers.repositoryMonitorStore.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: "demo", MonitorName: monitor.Name, EventType: store.RepositoryMonitorEventCommandAccepted, Limit: 10})
 	if err != nil || len(events) != 2 {
 		t.Fatalf("command_accepted receipts = %d err=%v, want one per settled command on redelivery", len(events), err)
+	}
+}
+
+func TestRepositoryMonitorPullRequestLabelCommandScopeRejection(t *testing.T) {
+	disabled := false
+	tests := []struct {
+		name       string
+		target     githubLabelTarget
+		configure  func(*corev1alpha1.RepositoryMonitor)
+		wantReason string
+		wantPolicy string
+	}{
+		{name: "pull requests disabled", target: githubLabelTarget{IsPR: true, State: "open"}, configure: func(m *corev1alpha1.RepositoryMonitor) { m.Spec.Targets.PullRequests.Enabled = &disabled }, wantReason: repositoryMonitorCommandReasonPRTargetsDisabled, wantPolicy: "spec.targets.pullRequests.enabled=false"},
+		{name: "closed", target: githubLabelTarget{IsPR: true, State: "closed"}, wantReason: repositoryMonitorCommandReasonTargetNotOpen},
+		{name: "draft", target: githubLabelTarget{IsPR: true, State: "open", Draft: true}, wantReason: repositoryMonitorCommandReasonDraftPR, wantPolicy: "spec.targets.pullRequests.includeDrafts=false"},
+		{name: "missing label", target: githubLabelTarget{IsPR: true, State: "open"}, configure: func(m *corev1alpha1.RepositoryMonitor) {
+			m.Spec.Targets.PullRequests.IncludeLabels = []string{"orka-ok"}
+		}, wantReason: repositoryMonitorCommandReasonMissingLabel, wantPolicy: "spec.targets.pullRequests.includeLabels"},
+		{name: "other base", target: githubLabelTarget{IsPR: true, State: "open", BaseBranch: "release"}, wantReason: repositoryMonitorCommandReasonOtherBaseBranch, wantPolicy: "spec.branch"},
+		{name: "in scope", target: githubLabelTarget{IsPR: true, State: "open", BaseBranch: "main"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			monitor := githubWebhookRepositoryMonitor("pr-scope", false)
+			monitor.Spec.Triggers.GitHub.Labels.Enabled = true
+			if tt.configure != nil {
+				tt.configure(monitor)
+			}
+			tt.target.Kind = repositoryMonitorTargetKindPullRequest
+			repo := githubWebhookRepository{FullName: "sozercan/vekil"}
+			reason, policy := repositoryMonitorLabelCommandScopeRejection(monitor, repo, tt.target, githubActionReview)
+			if reason != tt.wantReason || policy != tt.wantPolicy {
+				t.Fatalf("rejection = (%q, %q), want (%q, %q)", reason, policy, tt.wantReason, tt.wantPolicy)
+			}
+		})
+	}
+}
+
+func TestGitHubWebhook_LabelCommandRedeliveryKeepsOriginalScopeDecision(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		initialScope []string
+		laterScope   []string
+		wantCommands int
+		wantRejected int
+	}{
+		{name: "accepted then tightened", laterScope: []string{"wontfix"}, wantCommands: 1},
+		{name: "rejected then widened", initialScope: []string{"wontfix"}, wantRejected: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			permissionServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"permission":"maintain"}`))
+			}))
+			t.Cleanup(permissionServer.Close)
+			secret := configureGitHubWebhookTest(t, map[string]string{githubAPIBaseURLEnv: permissionServer.URL})
+			pullRequestsEnabled := false
+			monitor := githubWebhookRepositoryMonitor("scope-redelivery", false)
+			monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: githubWebhookTestGitSecret}
+			monitor.Spec.Targets.PullRequests.Enabled = &pullRequestsEnabled
+			monitor.Spec.Targets.Issues.Enabled = true
+			monitor.Spec.Triggers.GitHub.Labels.Enabled = true
+			monitor.Spec.Targets.Issues.ExcludeLabels = tt.initialScope
+			fc := newGitHubWebhookFakeClient(t, monitor, githubWebhookGitSecret())
+			monitorStore := setupGitHubWebhookMonitorStore(t)
+			server := NewServer(fc, nil, ServerConfig{RepositoryMonitorStore: monitorStore})
+			body := []byte(`{
+				"action":"labeled",
+				"label":{"name":"orka:implement"},
+				"repository":{"full_name":"sozercan/vekil","html_url":"https://github.com/sozercan/vekil","clone_url":"https://github.com/sozercan/vekil.git","default_branch":"main"},
+				"issue":{"number":46,"state":"open","title":"Scope change","body":"x","html_url":"https://github.com/sozercan/vekil/issues/46","updated_at":"2026-06-01T00:00:00Z","labels":[{"name":"wontfix"},{"name":"orka:implement"}]},
+				"sender":{"login":"octocat"}
+			}`)
+			deliver := func() {
+				resp := performSignedGitHubWebhook(t, server, githubEventIssues, "delivery-scope-change", secret, body)
+				if resp.StatusCode >= http.StatusBadRequest {
+					t.Fatalf("status = %d; body: %s", resp.StatusCode, readRespBody(t, resp))
+				}
+			}
+			deliver()
+			current := &corev1alpha1.RepositoryMonitor{}
+			if err := fc.Get(t.Context(), types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}, current); err != nil {
+				t.Fatal(err)
+			}
+			current.Spec.Targets.Issues.ExcludeLabels = tt.laterScope
+			if err := fc.Update(t.Context(), current); err != nil {
+				t.Fatal(err)
+			}
+			deliver()
+			commands, _, err := monitorStore.ListCommandEvents(t.Context(), store.CommandEventFilter{Namespace: "default", MonitorName: monitor.Name, Limit: 10})
+			if err != nil || len(commands) != tt.wantCommands {
+				t.Fatalf("commands = %d err=%v, want %d", len(commands), err, tt.wantCommands)
+			}
+			rejected, _, err := monitorStore.ListMonitorEvents(t.Context(), store.MonitorEventFilter{Namespace: "default", MonitorName: monitor.Name, EventType: store.RepositoryMonitorEventCommandRejected, Limit: 10})
+			if err != nil || len(rejected) != tt.wantRejected {
+				t.Fatalf("rejections = %d err=%v, want %d", len(rejected), err, tt.wantRejected)
+			}
+		})
 	}
 }
