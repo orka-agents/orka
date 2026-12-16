@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { toast } from 'sonner'
@@ -10,13 +10,14 @@ import type { AttentionTaskRef } from '@/schemas/attention'
 import type { Task } from '@/schemas/task'
 import { useCreateTask } from './use-tasks'
 
+const inFlightSources = new Set<string>()
+
 export function useRunAgain() {
   const createTask = useCreateTask()
   const queryClient = useQueryClient()
   const navigate = useAppNavigate()
   const namespace = useUIStore((s) => s.namespace)
   const [loadingSource, setLoadingSource] = useState(false)
-  const inFlight = useRef(false)
 
   const createCopy = useCallback(
     async (source: Task) => {
@@ -85,12 +86,13 @@ export function useRunAgain() {
 
   const runAgainFromRef = useCallback(
     async (ref: AttentionTaskRef) => {
-      if (inFlight.current) return undefined
-      inFlight.current = true
+      const key = `${ref.namespace}/${ref.uid || ref.name}`
+      if (inFlightSources.has(key)) return undefined
+      inFlightSources.add(key)
       try {
         return await revalidateAndCopy(ref)
       } finally {
-        inFlight.current = false
+        inFlightSources.delete(key)
       }
     },
     [revalidateAndCopy],

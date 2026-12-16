@@ -190,6 +190,24 @@ describe('useRunAgain', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  it('creates one copy when two mounted buttons trigger the same task', async () => {
+    const post = vi.fn()
+    server.use(
+      http.get('/api/v1/tasks/broken', () => HttpResponse.json(source)),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        post()
+        const body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: body.name } }, { status: 201 })
+      }),
+    )
+    const first = setup()
+    const second = setup()
+    await act(async () => {
+      await Promise.all([first.result.current.runAgainFromRef(ref), second.result.current.runAgainFromRef(ref)])
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
   it('allows a new run after the previous one finished', async () => {
     const post = vi.fn()
     server.use(
