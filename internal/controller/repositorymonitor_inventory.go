@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,16 +45,17 @@ const (
 	repositoryMonitorGitHubCompareMaxFiles   = 300
 	repositoryMonitorGitHubResponseLimit     = 10 << 20
 
-	repositoryMonitorItemStateOpen         = "open"
-	repositoryMonitorItemStateOutOfScope   = "out_of_scope"
-	repositoryMonitorVerdictSkipped        = "skipped"
-	repositoryMonitorSkipReasonMissing     = "not_open_or_base_branch_changed"
-	repositoryMonitorSkipReasonNotIncluded = "not_included"
-	repositoryMonitorSkipReasonReviewed    = "already_reviewed"
-	repositoryMonitorSkipReasonPending     = "review_pending"
-	repositoryMonitorSkipReasonOverLimit   = "over_limit"
-	repositoryMonitorSkipReasonCIOnly      = "ci_only"
-	repositoryMonitorReviewTaskTimeout     = 2 * time.Hour
+	repositoryMonitorItemStateOpen               = "open"
+	repositoryMonitorItemStateOutOfScope         = "out_of_scope"
+	repositoryMonitorVerdictSkipped              = "skipped"
+	repositoryMonitorSkipReasonMissing           = "not_open_or_base_branch_changed"
+	repositoryMonitorSkipReasonNotIncluded       = "not_included"
+	repositoryMonitorSkipReasonAuthorNotIncluded = "author_not_included"
+	repositoryMonitorSkipReasonReviewed          = "already_reviewed"
+	repositoryMonitorSkipReasonPending           = "review_pending"
+	repositoryMonitorSkipReasonOverLimit         = "over_limit"
+	repositoryMonitorSkipReasonCIOnly            = "ci_only"
+	repositoryMonitorReviewTaskTimeout           = 2 * time.Hour
 
 	repositoryMonitorTargetReasonAuthorNotIncluded = "target_author_not_included"
 
@@ -330,9 +330,10 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 				if !announced {
 					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failed), map[string]any{
-						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
-						"failedAttempts":    failureState.Failed,
-						"maxFailedAttempts": failureState.MaxAttempts,
+						eventReasonField:                      repositoryMonitorSkipReasonReviewFailedRepeatedly,
+						"failedAttempts":                      failureState.Failed,
+						"maxFailedAttempts":                   failureState.MaxAttempts,
+						repositoryMonitorEventOccurredAtField: failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
 					}); err != nil {
 						return selected, createdTasks, skipped, err
 					}
@@ -1234,11 +1235,13 @@ func (r *RepositoryMonitorReconciler) retireExcludedRepositoryMonitorPullRequest
 		return peers, err
 	}
 	summary := fmt.Sprintf("Pull request #%d no longer has an include label", item.Number)
+	reason := repositoryMonitorSkipReasonNotIncluded
 	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, pr) {
 		summary = fmt.Sprintf("Pull request #%d is not opened by a selected author", item.Number)
+		reason = repositoryMonitorSkipReasonAuthorNotIncluded
 	}
 	return peers, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, item.Number, item.HeadSHA, "item_retired", summary, map[string]any{
-		eventReasonField: repositoryMonitorSkipReasonNotIncluded,
+		eventReasonField: reason,
 		stateField:       item.State,
 	})
 }
@@ -1844,15 +1847,7 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 }
 
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	metadataJSON, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID:               "mevt-" + uuid.NewString(),
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,
@@ -1862,6 +1857,11 @@ func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, mo
 		EventType:        eventType,
 		Actor:            controllerNameValue,
 		Summary:          summary,
-		MetadataJSON:     string(metadataJSON),
+		Metadata:         metadata,
+		Policy:           repositoryMonitorEventPolicy(monitor, itemKind, metadata),
 	})
+	if err != nil {
+		return err
+	}
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }

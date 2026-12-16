@@ -557,7 +557,7 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorClaimHandoff(ctx con
 		delay = repositoryMonitorClaimHandoffRetryDelay
 	}
 	wakeup := time.Now().Add(delay).UTC().Truncate(time.Millisecond)
-	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), map[string]any{store.MonitorRepairClaimHandoffWakeupField: wakeup}); err != nil {
+	if err := r.createMonitorEvent(ctx, monitor, run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, repositoryScanConditionMessage(cause.Error(), "repair is waiting for the implementation branch claim"), map[string]any{store.MonitorRepairClaimHandoffWakeupField: wakeup, repositoryMonitorEventOccurredAtField: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		return 0, false, err
 	}
 	run.Phase = repositoryMonitorRunPhaseQueued
