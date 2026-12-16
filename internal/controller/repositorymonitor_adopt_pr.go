@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yuin/goldmark"
@@ -29,6 +30,7 @@ const (
 	repositoryMonitorExistingPullRequestEvent  = "existing_pull_request"
 	repositoryMonitorExistingPullRequestReason = "existing_pull_request"
 	repositoryMonitorAdoptPullRequestPageSize  = 100
+	repositoryMonitorAdoptMaxPages             = 10
 	repositoryMonitorAdoptQueryField           = "query"
 	repositoryMonitorAdoptCommentLease         = repositoryMonitorGitHubRequestTimeout + repositoryMonitorMutationGraceMargin
 )
@@ -53,6 +55,7 @@ type repositoryMonitorAdoptPullRequestResponse struct {
 		} `json:"repo"`
 	} `json:"head"`
 	Base struct {
+		Ref  string `json:"ref"`
 		Repo *struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
@@ -116,11 +119,21 @@ func repositoryMonitorPullRequestBodyClosesIssue(body string, issueNumber int64)
 
 func repositoryMonitorClosingTextMatches(block ast.Node, source []byte, pattern *regexp.Regexp) bool {
 	var prose bytes.Buffer
+	inHTMLCode := false
 	for child := block.FirstChild(); child != nil; child = child.NextSibling() {
 		switch inline := child.(type) {
 		case *ast.RawHTML:
-			return false
+			if inline.Segments.Len() > 0 {
+				segment := inline.Segments.At(0)
+				if tag := repositoryMonitorInlineCodeTag.FindStringSubmatch(string(segment.Value(source))); tag != nil {
+					inHTMLCode = tag[1] == ""
+				}
+			}
+			prose.WriteByte(0)
 		case *ast.Text:
+			if inHTMLCode {
+				continue
+			}
 			prose.Write(inline.Segment.Value(source))
 			if inline.SoftLineBreak() || inline.HardLineBreak() {
 				prose.WriteByte('\n')
@@ -131,6 +144,8 @@ func repositoryMonitorClosingTextMatches(block ast.Node, source []byte, pattern 
 	}
 	return pattern.Match(prose.Bytes())
 }
+
+var repositoryMonitorInlineCodeTag = regexp.MustCompile(`(?i)^<(/?)(?:code|pre)(?:\s|>)`)
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAdoptRequest(req *http.Request, token, operation string) ([]byte, http.Header, error) {
 	repositoryMonitorSetGitHubHeaders(req, token)
@@ -256,10 +271,12 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 	}
 	fullName := strings.ToLower(owner + "/" + repository)
 	branchPrefix := repositoryMonitorIssueBranchPrefix(monitor, issueNumber)
+	baseBranch := effectiveRepositoryMonitorBranch(monitor)
 	baseURL := r.repositoryMonitorGitHubBaseURL()
-	for page := 1; ; page++ {
+	for page := 1; page <= repositoryMonitorAdoptMaxPages; page++ {
 		query := url.Values{}
 		query.Set("state", "open")
+		query.Set("base", baseBranch)
 		query.Set("per_page", strconv.Itoa(repositoryMonitorAdoptPullRequestPageSize))
 		query.Set("page", strconv.Itoa(page))
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), query.Encode())
@@ -269,7 +286,7 @@ func (r *RepositoryMonitorReconciler) findExistingIssueImplementationPullRequest
 			return nil, err
 		}
 		for _, pull := range pulls {
-			if pull.Number <= 0 || pull.Head.Repo == nil || strings.ToLower(pull.Head.Repo.FullName) != fullName {
+			if pull.Number <= 0 || pull.Base.Ref != baseBranch || pull.Head.Repo == nil || strings.ToLower(pull.Head.Repo.FullName) != fullName {
 				continue
 			}
 			if strings.ToLower(strings.TrimSpace(pull.User.Login)) != forge {
@@ -290,9 +307,12 @@ func repositoryMonitorExistingPullRequestMarker(monitor *corev1alpha1.Repository
 	return fmt.Sprintf("<!-- orka:existing-pr monitor=%s issue=%d pr=%d -->", monitor.Name, issueNumber, prNumber)
 }
 
-func (r *RepositoryMonitorReconciler) existingPullRequestCommentFound(ctx context.Context, token, commentsURL, login, marker string) (bool, error) {
-	for page := 1; ; page++ {
+var errRepositoryMonitorAdoptCommentScanIncomplete = errors.New("adoption comment lookup exceeded its page limit")
+
+func (r *RepositoryMonitorReconciler) findExistingPullRequestComment(ctx context.Context, token, commentsURL, login, marker string) (*repositoryMonitorAdoptComment, error) {
+	for page := 1; page <= repositoryMonitorAdoptMaxPages; page++ {
 		var comments []struct {
+			repositoryMonitorAdoptComment
 			Body string `json:"body"`
 			User struct {
 				Login string `json:"login"`
@@ -300,21 +320,23 @@ func (r *RepositoryMonitorReconciler) existingPullRequestCommentFound(ctx contex
 		}
 		header, err := r.repositoryMonitorGitHubGet(ctx, token, fmt.Sprintf("%s?per_page=%d&page=%d", commentsURL, repositoryMonitorAdoptPullRequestPageSize, page), &comments)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, comment := range comments {
 			firstLine, _, _ := strings.Cut(comment.Body, "\n")
 			if strings.EqualFold(comment.User.Login, login) && strings.TrimSpace(firstLine) == marker {
-				return true, nil
+				return &comment.repositoryMonitorAdoptComment, nil
 			}
 		}
 		if !repositoryMonitorGitHubNextPage(header) {
-			return false, nil
+			return nil, nil
 		}
 	}
+	return nil, errRepositoryMonitorAdoptCommentScanIncomplete
 }
 
-func (r *RepositoryMonitorReconciler) claimExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, issueNumber int64, marker string, started time.Time) (*store.GitHubMutationRecord, error) {
+func (r *RepositoryMonitorReconciler) claimExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, issueNumber int64, marker string, started time.Time, findComment func() (*repositoryMonitorAdoptComment, error)) (*store.GitHubMutationRecord, error) {
+	var expired *store.GitHubMutationRecord
 	for id := "ghmut-" + repositoryMonitorShortHash(marker); ; id = "ghmut-" + repositoryMonitorShortHash(id+"|retry") {
 		existing, err := r.Store.GetGitHubMutationRecord(ctx, monitor.Namespace, id)
 		if err == nil {
@@ -323,12 +345,22 @@ func (r *RepositoryMonitorReconciler) claimExistingPullRequestComment(ctx contex
 				return nil, nil
 			case existing.Status == repositoryMonitorAutomergeStateStarted && time.Since(existing.CreatedAt) < repositoryMonitorAdoptCommentLease:
 				return nil, errRepositoryMonitorMutationInFlight
-			default:
-				continue
+			case existing.Status == repositoryMonitorAutomergeStateStarted:
+				expired = existing
 			}
+			continue
 		}
 		if !errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("%w: read adoption comment claim: %w", errRepositoryMonitorAdoptRetryable, err)
+		}
+		if expired != nil {
+			comment, err := findComment()
+			if err != nil {
+				return nil, err
+			}
+			if comment != nil {
+				return nil, r.completeExistingPullRequestComment(ctx, monitor, expired, comment)
+			}
 		}
 		mutation := &store.GitHubMutationRecord{
 			ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation,
@@ -350,28 +382,41 @@ func (r *RepositoryMonitorReconciler) postExistingPullRequestComment(ctx context
 	started := time.Now()
 	claimCtx, cancel := context.WithDeadline(ctx, started.Add(repositoryMonitorGitHubRequestTimeout))
 	defer cancel()
-	mutation, err := r.claimExistingPullRequestComment(claimCtx, monitor, command, issueNumber, marker, started)
+	findComment := sync.OnceValues(func() (*repositoryMonitorAdoptComment, error) {
+		return r.findExistingPullRequestComment(claimCtx, token, commentsURL, pr.Login, marker)
+	})
+	mutation, err := r.claimExistingPullRequestComment(claimCtx, monitor, command, issueNumber, marker, started, findComment)
 	if err != nil || mutation == nil {
 		return err
 	}
-	comment, err := r.ensureExistingPullRequestComment(claimCtx, token, commentsURL, marker, pr)
-	if err != nil && errors.Is(err, errRepositoryMonitorAdoptCommentOutcomeUnknown) {
+	comment, err := findComment()
+	if err == nil && comment == nil {
+		comment, err = r.createExistingPullRequestComment(claimCtx, token, commentsURL, marker, pr.Number)
+	}
+	if err == nil {
+		return r.completeExistingPullRequestComment(ctx, monitor, mutation, comment)
+	}
+	if errors.Is(err, errRepositoryMonitorAdoptCommentOutcomeUnknown) {
 		return err
 	}
-	if err != nil {
-		mutation.Status = repositoryMonitorRunPhaseFailed
-		mutation.Error = err.Error()
-	} else {
-		mutation.Status = repositoryMonitorRunPhaseSucceeded
-		mutation.GitHubURL = comment.HTMLURL
-		if comment.ID > 0 {
-			mutation.ExternalID = strconv.FormatInt(comment.ID, 10)
-		}
-	}
+	mutation.Status = repositoryMonitorRunPhaseFailed
+	mutation.Error = err.Error()
 	if auditErr := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); auditErr != nil {
 		return fmt.Errorf("%w: update adoption comment claim: %w", errRepositoryMonitorAdoptRetryable, errors.Join(err, auditErr))
 	}
 	return err
+}
+
+func (r *RepositoryMonitorReconciler) completeExistingPullRequestComment(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord, comment *repositoryMonitorAdoptComment) error {
+	mutation.Status = repositoryMonitorRunPhaseSucceeded
+	mutation.GitHubURL = comment.HTMLURL
+	if comment.ID > 0 {
+		mutation.ExternalID = strconv.FormatInt(comment.ID, 10)
+	}
+	if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+		return fmt.Errorf("%w: complete adoption comment audit: %w", errRepositoryMonitorAdoptRetryable, err)
+	}
+	return nil
 }
 
 var errRepositoryMonitorAdoptCommentOutcomeUnknown = errors.New("adoption comment creation outcome is unknown")
@@ -381,27 +426,60 @@ type repositoryMonitorAdoptComment struct {
 	HTMLURL string `json:"html_url"`
 }
 
-func (r *RepositoryMonitorReconciler) ensureExistingPullRequestComment(ctx context.Context, token, commentsURL, marker string, pr *repositoryMonitorExistingPullRequest) (repositoryMonitorAdoptComment, error) {
+func (r *RepositoryMonitorReconciler) createExistingPullRequestComment(ctx context.Context, token, commentsURL, marker string, prNumber int64) (*repositoryMonitorAdoptComment, error) {
 	var comment repositoryMonitorAdoptComment
-	found, err := r.existingPullRequestCommentFound(ctx, token, commentsURL, pr.Login, marker)
-	if err != nil || found {
-		return comment, err
-	}
-	body := fmt.Sprintf("%s\nAn implementation pull request already exists: #%d", marker, pr.Number)
+	body := fmt.Sprintf("%s\nAn implementation pull request already exists: #%d", marker, prNumber)
 	payload, _ := json.Marshal(map[string]string{repositoryScanPullRequestBodyField: body})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, commentsURL, bytes.NewReader(payload))
 	if err != nil {
-		return comment, err
+		return nil, err
 	}
 	respBody, _, err := r.repositoryMonitorAdoptRequest(req, token, "create existing pull request comment")
 	if err != nil {
 		if apiErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](err); !ok || apiErr.StatusCode >= 500 || apiErr.StatusCode == http.StatusRequestTimeout {
-			return comment, errors.Join(errRepositoryMonitorAdoptRetryable, errRepositoryMonitorAdoptCommentOutcomeUnknown, err)
+			return nil, errors.Join(errRepositoryMonitorAdoptRetryable, errRepositoryMonitorAdoptCommentOutcomeUnknown, err)
 		}
-		return comment, err
+		return nil, err
 	}
 	_ = json.Unmarshal(respBody, &comment)
-	return comment, nil
+	return &comment, nil
+}
+
+func (r *RepositoryMonitorReconciler) reopenIssueAfterClosedPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, owner, repository string) error {
+	if item.WorkflowPhase != repositoryMonitorIssuePhasePROpened || item.LinkedPRNumber <= 0 {
+		return nil
+	}
+	token, err := r.repositoryMonitorCredentialToken(ctx, monitor, "forge credential Secret", monitor.Spec.ForgeCredentialRef)
+	if errors.Is(err, errRepositoryMonitorCredentialEmpty) || apierrors.IsNotFound(err) || (err == nil && token == "") {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRepositoryMonitorAdoptRetryable, err)
+	}
+	var pull struct {
+		State  string `json:"state"`
+		Merged *bool  `json:"merged"`
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", r.repositoryMonitorGitHubBaseURL(), url.PathEscape(owner), url.PathEscape(repository), item.LinkedPRNumber)
+	if _, err := r.repositoryMonitorGitHubGet(ctx, token, endpoint, &pull); err != nil {
+		if repositoryMonitorGitHubLookupTransient(err) {
+			return err
+		}
+		return nil
+	}
+	if pull.State != "closed" || pull.Merged == nil || *pull.Merged {
+		return nil
+	}
+	updated := *item
+	updated.WorkflowPhase = repositoryMonitorIssuePhaseDiscovered
+	updated.LinkedPRNumber = 0
+	updated.SkipReason = ""
+	updated.LastVerdict = ""
+	if err := r.Store.UpsertMonitorItem(ctx, &updated); err != nil {
+		return fmt.Errorf("%w: clear closed pull request: %w", errRepositoryMonitorAdoptRetryable, err)
+	}
+	*item = updated
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) adoptExistingIssueImplementationPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, owner, repository, actionKind string) (bool, error) {

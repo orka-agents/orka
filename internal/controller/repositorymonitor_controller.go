@@ -878,16 +878,17 @@ func (r *RepositoryMonitorReconciler) executeClaimedMonitorRun(ctx context.Conte
 	}
 	if processErr != nil {
 		failureState := repositoryMonitorRunFailureState(processErr)
-		if strings.TrimSpace(run.CommandEventID) == "" && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
+		var retryAfter time.Duration
+		if githubErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok {
+			retryAfter = githubErr.RetryAfter
+		}
+		if (strings.TrimSpace(run.CommandEventID) == "" || (run.TargetKind == repositoryMonitorIssueKind && retryAfter > 0)) && repositoryMonitorFailedCommandRunRetryable("["+failureState+"]") {
 			events, _, listErr := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID, EventType: repositoryMonitorRunFailurePermanent, Limit: repositoryMonitorCommandMaxRetries})
 			if listErr != nil {
 				return nil, 0, listErr
 			}
 			if len(events) < repositoryMonitorCommandMaxRetries {
-				retryDelay := repositoryMonitorCommandRetryDelay
-				if ghErr, ok := errors.AsType[*repositoryMonitorGitHubAPIError](processErr); ok && ghErr.RetryAfter > retryDelay {
-					retryDelay = ghErr.RetryAfter
-				}
+				retryDelay := max(repositoryMonitorCommandRetryDelay, retryAfter)
 				run.Phase = repositoryMonitorRunPhaseQueued
 				run.StartedAt = time.Now().Add(retryDelay)
 				run.CompletedAt = nil

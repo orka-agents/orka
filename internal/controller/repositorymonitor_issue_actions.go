@@ -199,6 +199,11 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 	if actionKind == "" {
 		return 0, nil
 	}
+	if command.Intent == repositoryMonitorCommandIntentPlan || command.Intent == repositoryMonitorCommandIntentImplement {
+		if err := r.reopenIssueAfterClosedPullRequest(ctx, monitor, item, owner, repository); err != nil {
+			return 0, err
+		}
+	}
 	if command.Intent == repositoryMonitorCommandIntentImplement && repositoryMonitorIssueImplementationInProgress(item.WorkflowPhase) {
 		reason := "implementation_already_active:" + item.WorkflowPhase
 		if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusSucceeded, item.WorkflowPhase, "", reason); err != nil {
@@ -264,11 +269,6 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d blocked: %s is disabled", item.Number, actionKind), map[string]any{repositoryMonitorEventActionKindKey: actionKind})
 	}
-	if actionKind == repositoryMonitorIssueActionPlan || actionKind == repositoryMonitorIssueActionImplementation {
-		if adopted, err := r.adoptExistingIssueImplementationPullRequest(ctx, monitor, run, command, item, owner, repository, actionKind); err != nil || adopted {
-			return 0, err
-		}
-	}
 	if actionKind == repositoryMonitorIssueActionImplementation {
 		planID := ""
 		if plan, planErr := r.latestCurrentIssuePlan(ctx, monitor, item); planErr != nil {
@@ -302,6 +302,11 @@ func (r *RepositoryMonitorReconciler) processIssueCommandRun(ctx context.Context
 			return 0, err
 		}
 		return 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, item.Number, item.SnapshotDigest, "issue_action_blocked", fmt.Sprintf("Issue #%d command blocked: %s", item.Number, reason), map[string]any{repositoryMonitorEventActionKindKey: actionKind, eventTaskNameField: item.LastActionTaskName})
+	}
+	if actionKind == repositoryMonitorIssueActionPlan && (item.WorkflowPhase != phase || strings.TrimSpace(item.LastActionTaskName) == "") {
+		if adopted, err := r.adoptExistingIssueImplementationPullRequest(ctx, monitor, run, command, item, owner, repository, actionKind); err != nil || adopted {
+			return 0, err
+		}
 	}
 	taskName, created, err := r.createRepositoryMonitorIssueActionTask(ctx, monitor, run, command, item, owner, repository, actionKind, phase, agent)
 	if err != nil {
@@ -402,6 +407,9 @@ func (r *RepositoryMonitorReconciler) queueRepositoryMonitorIssueImplementation(
 			return 0, err
 		}
 		return 0, r.Store.UpsertMonitorItem(ctx, item)
+	}
+	if adopted, err := r.adoptExistingIssueImplementationPullRequest(ctx, monitor, run, command, item, owner, repository, repositoryMonitorIssueActionImplementation); err != nil || adopted {
+		return 0, err
 	}
 	if monitor.Spec.Agents.Implementer == nil || strings.TrimSpace(monitor.Spec.Agents.Implementer.Name) == "" {
 		item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
