@@ -750,7 +750,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 	if err != nil {
 		return time.Time{}, 0, err
 	}
+	carriedTask := ""
 	if len(records) > 0 {
+		carriedTask = records[0].TaskName
 		link, carried, err := r.repositoryMonitorCarriedReviewRecordLink(ctx, monitor, &records[0])
 		if err != nil {
 			return time.Time{}, 0, err
@@ -775,6 +777,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 		var task corev1alpha1.Task
 		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
 		if err == nil && !task.CreationTimestamp.IsZero() {
+			if !carriedStart.IsZero() && name == carriedTask && repositoryMonitorReviewTaskCarriesForward(&task) {
+				return carriedStart, carriedWatermark, nil
+			}
 			if start, watermark, ok, carryErr := r.repositoryMonitorCarriedTaskReviewStart(ctx, monitor, number, &task); carryErr != nil {
 				return time.Time{}, 0, carryErr
 			} else if ok {

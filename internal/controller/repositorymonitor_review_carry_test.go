@@ -711,3 +711,83 @@ func TestRepositoryMonitorFailedReviewRetryDoesNotCarry(t *testing.T) {
 		t.Fatalf("created %d with error %v, want a real review retry", created, err)
 	}
 }
+
+func TestRepositoryMonitorCarryRequiresSourcePublication(t *testing.T) {
+	t.Parallel()
+	ledger := `[{"id":"f-new","priority":"P1","file":"pkg/a.go","line":12,"title":"Bug","status":"open","firstHead":"` + carryTestReviewedHead + `","firstReview":"` + carryTestSourceID + `"}]`
+	for _, phase := range []string{repositoryMonitorPublishPhaseSkipped, repositoryMonitorPublishPhaseSucceeded} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			f := newCarryTestFixture(t, "carry-publish", func(monitor *corev1alpha1.RepositoryMonitor) {
+				monitor.Spec.Review.Publish.Enabled = true
+			})
+			f.seedSource(carryTestReviewedFiles(), func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+				record.Verdict = repositoryMonitorReviewVerdictNeedsChanges
+				record.Repairable = true
+				record.FindingsJSON = ledger
+			})
+			publish := &store.ReviewPublishRecord{ID: "publish-" + phase, MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name,
+				ItemKind: repositoryMonitorPullRequestKind, ItemNumber: 7, HeadSHA: carryTestReviewedHead, ReviewTaskName: carryTestSourceTask,
+				ReviewRecordID: carryTestSourceID, Phase: phase}
+			if phase == repositoryMonitorPublishPhaseSkipped {
+				publish.SkipReason = repositoryMonitorPublishSkipHeadSHAChanged
+			}
+			if err := f.store().CreateReviewPublishRecord(f.ctx, publish); err != nil {
+				t.Fatal(err)
+			}
+			_, carried, err := f.r.planRepositoryMonitorCarryForward(f.ctx, f.monitor, "orka-agents", "orka", "token", f.pr(carryTestMergedHead), repositoryMonitorReviewContextFromFiles("orka-agents", "orka", f.pr(carryTestMergedHead), carryTestReviewedFiles()))
+			if err != nil || carried != (phase == repositoryMonitorPublishPhaseSucceeded) {
+				t.Fatalf("carry with source publication %s = %v err=%v", phase, carried, err)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorCarriedNeedsChangesKeepsRepairability(t *testing.T) {
+	t.Parallel()
+	f, task := newCarryValidationFixture(t, "carry-keeps-repairable")
+	for _, base := range []*store.ReviewRecord{
+		{Verdict: repositoryMonitorReviewVerdictNeedsChanges, Repairable: false},
+		{Verdict: repositoryMonitorReviewVerdictPassed},
+	} {
+		plan := repositoryMonitorReviewPlan{Base: base, Source: base}
+		validation := repositoryMonitorValidationResult{Status: repositoryMonitorValidationStatusFailed, Required: true, CommandFailed: true}
+		verdict, repairable, _, err := f.r.repositoryMonitorCarriedValidationVerdict(f.ctx, f.monitor, 7, task, carryTestMergedHead, validation, plan)
+		want := base.Verdict == repositoryMonitorReviewVerdictPassed
+		if err != nil || verdict != repositoryMonitorReviewVerdictNeedsChanges || repairable != want {
+			t.Fatalf("base %s = verdict %q repairable %v err %v, want needs_changes repairable %v", base.Verdict, verdict, repairable, err, want)
+		}
+	}
+}
+
+func TestRepositoryMonitorCompletedValidationCarryKeepsSavedReviewStart(t *testing.T) {
+	t.Parallel()
+	f, task := newCarryValidationFixture(t, "carry-saved-start")
+	source := f.task(carryTestSourceTask)
+	start := time.Now().Add(-time.Hour).Truncate(time.Second)
+	source.CreationTimestamp = metav1.NewTime(start)
+	source.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation] = "10"
+	if err := f.r.Update(f.ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	task.CreationTimestamp = metav1.NewTime(start.Add(30 * time.Minute))
+	if err := f.r.Update(f.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
+	plan, err := f.r.repositoryMonitorReviewPlanForTask(f.ctx, f.monitor, item, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: repositoryMonitorValidationStatusPassed, Required: true}
+	if handled, err := f.r.ingestCarriedRepositoryMonitorReview(f.ctx, f.monitor, item, task, plan, nil, validation, "validated"); err != nil || !handled {
+		t.Fatalf("ingest = (%v, %v)", handled, err)
+	}
+	if err := f.r.Delete(f.ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	got, watermark, err := f.r.repositoryMonitorLastReviewStart(f.ctx, f.monitor, 7, &store.MonitorItem{LastReviewID: task.Name})
+	if err != nil || !got.Equal(start) || watermark != 10 {
+		t.Fatalf("last review start = (%v, %d, %v), want the saved source start %v and watermark 10", got, watermark, err, start)
+	}
+}

@@ -85,6 +85,12 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 		if err != nil || pending || reserved {
 			return repositoryMonitorReviewPlan{}, false, err
 		}
+		if post, _ := repositoryMonitorPublishShouldPostVerdict(monitor.Spec.Review.Publish, source); post {
+			published, err := r.repositoryMonitorReviewRecordPublished(ctx, monitor, source)
+			if err != nil || !published {
+				return repositoryMonitorReviewPlan{}, false, err
+			}
+		}
 	}
 	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, source)
 	if err != nil || task == nil {
@@ -332,6 +338,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedTaskReviewStart(ct
 	return start, watermark, err == nil, err
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordPublished(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
+	publishRecords, _, err := r.Store.ListReviewPublishRecords(ctx, store.ReviewPublishRecordFilter{
+		Namespace:      monitor.Namespace,
+		MonitorName:    monitor.Name,
+		ReviewRecordID: record.ID,
+		Limit:          20,
+	})
+	if err != nil {
+		return false, err
+	}
+	for i := range publishRecords {
+		if publishRecords[i].Phase == repositoryMonitorPublishPhaseSucceeded {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func repositoryMonitorCarriedReviewSummary(plan repositoryMonitorReviewPlan) string {
 	return strings.TrimSpace(fmt.Sprintf("Orka carried this review forward from commit %s: the pull request's own changes are the same there, file by file, and this head only brings in base branch changes. %s", plan.Source.HeadSHA, plan.Source.Summary))
 }
@@ -487,6 +511,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedValidationVerdict(
 	verdict, repairable := repositoryMonitorReviewVerdictNeedsHuman, false
 	if validation.Status == repositoryMonitorValidationStatusFailed && validation.CommandFailed {
 		verdict, repairable = repositoryMonitorReviewVerdictNeedsChanges, true
+		if plan.Base.Verdict == repositoryMonitorReviewVerdictNeedsChanges {
+			repairable = plan.Base.Repairable
+		}
 	}
 	if validation.Status == repositoryMonitorValidationStatusEnvFailed {
 		summary = fmt.Sprintf("Required validation was %s on this head. %s %s", validation.Status, repositoryMonitorValidationEnvFailedSummary, summary)
