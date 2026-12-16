@@ -1267,8 +1267,11 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.SupersedingRemoteSHA = status.VerifiedRemoteSHA
 	case store.PublicationCancelledBeforePublish:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCancelledBeforePublish, corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish
-	case store.PublicationDeliveryConflict, store.PublicationPreparationFailed:
+	case store.PublicationDeliveryConflict:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+	case store.PublicationPreparationFailed:
+		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+		status.Reason = acpPublicationPrepareFailedReason
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
