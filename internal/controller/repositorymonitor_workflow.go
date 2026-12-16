@@ -68,7 +68,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 	}
 	blockedReason, actionError := repositoryMonitorWorkActionReasonFields(status, reason)
 	if existing, err := r.Store.GetWorkAction(ctx, monitor.Namespace, id); err == nil {
-		if existing.Status == repositoryMonitorWorkActionStatusCompleted {
+		if existing.Status == repositoryMonitorWorkActionStatusCompleted || repositoryMonitorAttemptResetRecorded(existing, existing.TargetNumber) {
 			return nil
 		}
 		if status == repositoryMonitorWorkActionStatusQueued {
@@ -101,7 +101,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if desiredAction != repositoryMonitorCommandIntentStop && desiredAction != repositoryMonitorCommandIntentResume {
+	if repositoryMonitorWorkActionDedupes(desiredAction) {
 		active, _, err := r.Store.ListWorkActions(ctx, store.WorkActionFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, DedupeKey: store.RepositoryMonitorWorkActionDedupeKey(monitor.Namespace, monitor.Name, monitor.Generation, targetKind, targetNumber, targetSHA, snapshotDigest, desiredAction), Limit: 5})
 		if err != nil {
 			return err
@@ -150,6 +150,15 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorWorkActionStateWith
 		return err
 	}
 	return nil
+}
+
+func repositoryMonitorWorkActionDedupes(desiredAction string) bool {
+	switch desiredAction {
+	case repositoryMonitorCommandIntentStop, repositoryMonitorCommandIntentResume, repositoryMonitorCommandIntentResetAttempts:
+		return false
+	default:
+		return true
+	}
 }
 
 func mergeRepositoryMonitorWorkActionMetadata(action *store.WorkAction, metadata map[string]any) error {

@@ -312,6 +312,8 @@ revoke them.
 
 ## Watch and debug
 
+If the attempt budget is exhausted, run `orka monitor issue reset-attempts <name> <number>`. This preserves history, keeps counting any attempt still running at the reset, and does not queue work. When the remaining count is below the limit, the attempt-budget block clears and you can send `implement` again. For other retryable failure blocks, send `resume` before `implement`; a reset does not clear those blocks.
+
 ```bash
 orka monitor issue plan orka-main 123
 orka monitor issue implement orka-main 123

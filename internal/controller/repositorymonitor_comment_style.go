@@ -300,12 +300,22 @@ func repositoryMonitorIssueBlockNote(item *store.MonitorItem) string {
 		return "> [!WARNING]\n> **Orka needs a person to decide.** The update below says what is needed."
 	case repositoryMonitorIssueSkipStoppedByCommand:
 		return "> [!NOTE]\n> **A maintainer stopped Orka on this issue.**"
+	case repositoryMonitorImplementationAttemptBudget:
+		return "> [!WARNING]\n> **Implementation attempt budget exhausted** (\x60" + reason + "\x60). To reset it, run \x60" + repositoryMonitorIssueResetAttemptsCommand(item) + "\x60."
 	}
 	note := "> [!WARNING]\n> **Blocked:** " + strings.ToLower(repositoryMonitorHumanize(sanitizeRepositoryMonitorPublicCommentText(repositoryMonitorOneLine(reason))))
 	if repositoryMonitorReasonCode.MatchString(reason) && sanitizeRepositoryMonitorPublicCommentText(reason) == reason {
 		note += " (`" + reason + "`)"
 	}
 	return note + "."
+}
+
+func repositoryMonitorIssueResetAttemptsCommand(item *store.MonitorItem) string {
+	command := "orka "
+	if item.MonitorNamespace != "" {
+		command += "-n " + item.MonitorNamespace + " "
+	}
+	return sanitizeRepositoryMonitorPublicCommentText(fmt.Sprintf("%smonitor issue reset-attempts %s %d", command, item.MonitorName, item.Number))
 }
 
 func repositoryMonitorIssuePlanDetails(payload map[string]any) []string {

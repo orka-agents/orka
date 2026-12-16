@@ -97,9 +97,14 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	if !monitor.Spec.Targets.Issues.Enabled {
 		return 0, 0, 0, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorIssueKind, 0, "", "inventory_skipped", "Issue monitoring is disabled", nil)
 	}
-	if stopped, err := r.stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx, monitor, run); err != nil || stopped {
+	command, err := r.issueInventoryCommand(ctx, monitor, run)
+	if err != nil {
 		return 0, 0, 0, err
 	}
+	if stopped, err := r.stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx, monitor, run, command); err != nil || stopped {
+		return 0, 0, 0, err
+	}
+	resetAttempts := command != nil && command.Intent == repositoryMonitorCommandIntentResetAttempts
 	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
 		return 0, 0, 0, err
@@ -160,7 +165,7 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 		repositoryMonitorNormalizeLegacyIssuePhase(existing)
 		item := repositoryMonitorItemFromIssue(monitor, issue, existing)
 		supersededPausedResult := existing != nil && existing.WorkflowPhase == repositoryMonitorIssuePhasePaused && existing.LastActionID != "" &&
-			existing.SnapshotDigest != item.SnapshotDigest && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) == ""
+			existing.SnapshotDigest != item.SnapshotDigest && (resetAttempts || repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) == "")
 		if supersededPausedResult {
 			if err := r.settleRepositoryMonitorPausedIssue(ctx, monitor, existing, repositoryMonitorIssueSnapshotSuperseded); err != nil {
 				return selected, createdTasks, skipped, err
@@ -209,13 +214,15 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 				item.SkipReason = existing.SkipReason
 			}
 			item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
-			if existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
+			if !supersededPausedResult && existing != nil && repositoryMonitorMatchingLabel(repositoryMonitorPauseLabels(monitor.Spec), issue.Labels) != "" &&
 				(repositoryMonitorIssueWorkflowRetainedUnderRunLimit(existing) ||
 					(existing.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(existing.SkipReason))) {
-				item.SnapshotDigest = existing.SnapshotDigest
-				item.Title = existing.Title
-				item.Body = existing.Body
-				item.GitHubUpdatedAt = existing.GitHubUpdatedAt
+				if !resetAttempts {
+					item.SnapshotDigest = existing.SnapshotDigest
+					item.Title = existing.Title
+					item.Body = existing.Body
+					item.GitHubUpdatedAt = existing.GitHubUpdatedAt
+				}
 				item.WorkflowPhase = existing.WorkflowPhase
 				item.LastActionID = existing.LastActionID
 				item.LastActionKind = existing.LastActionKind
@@ -247,8 +254,27 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			}
 			continue
 		}
-		if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
-			return selected, createdTasks, skipped, err
+		if resetAttempts {
+			if !supersededPausedResult && existing != nil && repositoryMonitorIssuePhaseAwaitingTask(existing.WorkflowPhase) {
+				item.WorkflowPhase = existing.WorkflowPhase
+				item.LastActionID = existing.LastActionID
+				item.LastActionKind = existing.LastActionKind
+				item.LastActionTaskName = existing.LastActionTaskName
+				item.LastVerdict = existing.LastVerdict
+				item.SkipReason = existing.SkipReason
+			}
+			if existing != nil && existing.SnapshotDigest != item.SnapshotDigest {
+				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
+					return selected, createdTasks, skipped, err
+				}
+			}
+		} else {
+			if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			if err := r.clearIssueAttemptBudgetBlockAfterReset(ctx, monitor, item); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		if strings.TrimSpace(run.CommandEventID) != "" && item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked &&
 			repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason) {
@@ -256,11 +282,19 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			item.SkipReason = ""
 			item.LastVerdict = ""
 		}
-		created, err := r.processIssueCommandRun(ctx, monitor, run, item, owner, repository)
+		created, err := r.processIssueCommand(ctx, monitor, run, command, item, owner, repository)
 		if err != nil {
 			return selected, createdTasks, skipped, err
 		}
 		createdTasks += created
+		if resetAttempts {
+			if item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
+				skipped++
+			} else {
+				selected++
+			}
+			continue
+		}
 		if item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && !repositoryMonitorIssueInventoryBlockCanClear(item.SkipReason) {
 			skipped++
 			if monitorItemNeedsUpsert(persistedExisting, item, now) {
@@ -296,18 +330,8 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 	return selected, createdTasks, skipped, nil
 }
 
-func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun) (bool, error) {
-	if run == nil || strings.TrimSpace(run.CommandEventID) == "" || run.TargetKind != repositoryMonitorIssueKind || run.TargetNumber == 0 {
-		return false, nil
-	}
-	command, err := r.Store.GetCommandEvent(ctx, monitor.Namespace, run.CommandEventID)
-	if errorsIsStoreNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if command.Intent != repositoryMonitorCommandIntentStop {
+func (r *RepositoryMonitorReconciler) stopRepositoryMonitorIssueCommandTargetBeforeInventory(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent) (bool, error) {
+	if command == nil || command.Intent != repositoryMonitorCommandIntentStop || run.TargetKind != repositoryMonitorIssueKind || run.TargetNumber == 0 {
 		return false, nil
 	}
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprintf("%d", run.TargetNumber))
@@ -526,6 +550,9 @@ func repositoryMonitorItemFromIssue(monitor *corev1alpha1.RepositoryMonitor, iss
 			item.WorkflowPhase = existing.WorkflowPhase
 			item.SkipReason = existing.SkipReason
 			item.LastVerdict = existing.LastVerdict
+			if existing.SkipReason == repositoryMonitorImplementationRejectedBeforePublication {
+				item.LastActionKind = existing.LastActionKind
+			}
 		}
 		item.LastCommandID = existing.LastCommandID
 		item.LastCommandIntent = existing.LastCommandIntent

@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -242,37 +246,187 @@ func TestRepositoryMonitorResetAttemptsKeepsCountingAttemptsInFlightAtTheReset(t
 	}
 }
 
-func TestRepositoryMonitorResetAttemptsPreservesInFlightImplementationTracking(t *testing.T) {
+func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) {
 	t.Parallel()
-	f := newResetAttemptsFixture(t)
-	stored := f.addIssue(97, repositoryMonitorIssuePhaseImplementing, "")
-	stored.LastActionID, stored.LastActionKind, stored.LastActionTaskName = "act-97", repositoryMonitorIssueActionImplementation, "monissue-97-impl"
-	stored.SnapshotDigest = "sha256:stored"
-	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
-		t.Fatalf("UpsertMonitorItem() error = %v", err)
+	for _, tc := range []struct {
+		kind    string
+		edited  bool
+		running bool
+	}{
+		{kind: repositoryMonitorIssueActionPlan},
+		{kind: repositoryMonitorIssueActionImplementation},
+		{kind: repositoryMonitorIssueActionImplementation, edited: true},
+		{kind: repositoryMonitorIssueActionImplementation, edited: true, running: true},
+	} {
+		t.Run(fmt.Sprintf("%s/edited=%t/running=%t", tc.kind, tc.edited, tc.running), func(t *testing.T) {
+			t.Parallel()
+			reconciler, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
+			oldIssue := issue
+			oldIssue.Labels = []string{"bug", "orka:pause"}
+			if tc.edited {
+				oldIssue.Title, oldIssue.Body = "Old title", "Old requirements"
+			}
+			item := repositoryMonitorItemFromIssue(monitor, oldIssue, nil)
+			item.WorkflowPhase = repositoryMonitorIssuePhasePaused
+			if tc.running {
+				item.WorkflowPhase = repositoryMonitorIssuePhaseImplementing
+			}
+			task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "existing-task", Namespace: monitor.Namespace, Annotations: map[string]string{repositoryMonitorIssueAnnotationSnapshotDigest: item.SnapshotDigest}}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded}}
+			item.LastActionKind, item.LastActionTaskName = tc.kind, task.Name
+			if !tc.running {
+				record := &store.ActionRecord{ID: repositoryMonitorIssueActionRecordID(task), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: item.Kind, Number: issue.Number, ActionKind: tc.kind, TaskName: task.Name, SnapshotDigest: item.SnapshotDigest, Verdict: repositoryMonitorIssueVerdictReady, PayloadJSON: "{}"}
+				item.LastActionID = record.ID
+				if err := reconciler.Store.CreateActionRecord(t.Context(), record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := reconciler.Create(t.Context(), task); err != nil {
+				t.Fatal(err)
+			}
+			if err := reconciler.Store.UpsertMonitorItem(t.Context(), item); err != nil {
+				t.Fatal(err)
+			}
+			run := createResetAttemptsInventoryCommand(t, reconciler.Store, monitor, issue, repositoryMonitorCommandIntentResetAttempts)
+			if _, created, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, run, "orka-agents", "orka"); err != nil || created != 0 {
+				t.Fatalf("reset inventory: created=%d, err=%v", created, err)
+			}
+			fresh := repositoryMonitorItemFromIssue(monitor, issue, nil)
+			after := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+			if after.SnapshotDigest != fresh.SnapshotDigest || after.Title != fresh.Title || after.Body != fresh.Body || after.LabelsJSON != fresh.LabelsJSON {
+				t.Fatalf("reset item = %#v, want the fresh snapshot", after)
+			}
+			if !tc.edited || tc.running {
+				if after.WorkflowPhase != item.WorkflowPhase || after.LastActionTaskName != task.Name {
+					t.Fatalf("reset replayed or lost tracked work: %#v", after)
+				}
+			}
+			if tc.running {
+				if handled, err := reconciler.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), monitor); err != nil || !handled {
+					t.Fatalf("ingesting superseded result: handled=%v, err=%v", handled, err)
+				}
+				after = getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+			}
+			if tc.edited && (after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionID != "" || after.LastActionTaskName != "" || after.LinkedPRNumber != 0) {
+				t.Fatalf("superseded work remained tracked or advanced: %#v", after)
+			}
+			var tasks corev1alpha1.TaskList
+			if err := reconciler.List(t.Context(), &tasks); err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("reset should leave only the existing task: count=%d, err=%v", len(tasks.Items), err)
+			}
+		})
 	}
-	stored.Title, stored.Body, stored.LabelsJSON = "stored title", "stored body", `["stored"]`
-	if err := f.store.UpsertMonitorItem(t.Context(), stored); err != nil {
-		t.Fatalf("UpsertMonitorItem() error = %v", err)
-	}
-	rebuilt := &store.MonitorItem{
-		MonitorNamespace: defaultNS, MonitorName: f.monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "97", Number: 97,
-		State: repositoryMonitorItemStateOpen, SnapshotDigest: "sha256:changed", WorkflowPhase: repositoryMonitorIssuePhaseDiscovered,
-		Title: "new title", Body: "new body", LabelsJSON: `["new"]`,
-	}
+}
 
-	f.reset(rebuilt, "cmd-reset-97")
+func createResetAttemptsInventoryCommand(t *testing.T, state store.RepositoryMonitorStore, monitor *corev1alpha1.RepositoryMonitor, issue repositoryMonitorIssue, intent string) *store.MonitorRun {
+	t.Helper()
+	command := &store.CommandEvent{ID: "command-" + intent, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, Number: issue.Number, Intent: intent, Status: repositoryMonitorCommandAccepted, CreatedAt: time.Now()}
+	if err := state.CreateCommandEvent(t.Context(), command); err != nil {
+		t.Fatal(err)
+	}
+	return &store.MonitorRun{ID: repositoryMonitorCommandRunIDFromCommand(command.ID), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, CommandEventID: command.ID, TargetKind: command.Kind, TargetNumber: issue.Number}
+}
 
-	after, err := f.store.GetMonitorItem(t.Context(), defaultNS, f.monitor.Name, repositoryMonitorIssueKind, "97")
-	if err != nil || after.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || after.LastActionTaskName != "monissue-97-impl" || after.SnapshotDigest != "sha256:stored" {
-		t.Fatalf("stored item = %#v err = %v, want the in-flight implementation tracking untouched", after, err)
+func getResetAttemptsInventoryItem(t *testing.T, state store.RepositoryMonitorStore, monitor *corev1alpha1.RepositoryMonitor, issue repositoryMonitorIssue) *store.MonitorItem {
+	t.Helper()
+	item, err := state.GetMonitorItem(t.Context(), monitor.Namespace, monitor.Name, repositoryMonitorIssueKind, fmt.Sprint(issue.Number))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if rebuilt.WorkflowPhase != repositoryMonitorIssuePhaseImplementing || rebuilt.LastActionTaskName != "monissue-97-impl" || rebuilt.LastActionID != "act-97" || rebuilt.SnapshotDigest != "sha256:stored" || rebuilt.Title != "stored title" || rebuilt.Body != "stored body" || rebuilt.LabelsJSON != `["stored"]` {
-		t.Fatalf("in-memory item = %#v, want the stored tracking so the inventory write keeps it", rebuilt)
+	return item
+}
+
+func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T) {
+	t.Parallel()
+	for _, failMarker := range []bool{true, false} {
+		t.Run(fmt.Sprintf("fail_marker=%t", failMarker), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			reconciler, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
+			state := reconciler.Store
+			monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = new(int32(1))
+			item := repositoryMonitorItemFromIssue(monitor, issue, nil)
+			item.WorkflowPhase, item.SkipReason = repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget
+			if err := state.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			past := time.Now().Add(-time.Hour)
+			job := &store.ImplementationJob{ID: "old-attempt", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, IssueNumber: issue.Number, Phase: repositoryMonitorIssuePhaseBlocked, CreatedAt: past, CompletedAt: &past}
+			if err := state.CreateImplementationJob(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			run := createResetAttemptsInventoryCommand(t, state, monitor, issue, repositoryMonitorCommandIntentResetAttempts)
+			if err := state.CreateMonitorRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			reconciler.Store = resetAttemptsWriteFailureStore{RepositoryMonitorStore: state, failMarker: failMarker}
+			completed, _, err := reconciler.executeClaimedMonitorRun(ctx, monitor, *run, "orka-agents", "orka")
+			if err != nil || completed == nil || completed.Phase != repositoryMonitorRunPhaseFailed || !strings.Contains(completed.Error, "injected reset write error") {
+				t.Fatalf("reset run = %#v, err=%v, want a failed run", completed, err)
+			}
+			if stored := getResetAttemptsInventoryItem(t, state, monitor, issue); stored.SkipReason != repositoryMonitorImplementationAttemptBudget {
+				t.Fatalf("failed write cleared the block: %#v", stored)
+			}
+			if _, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(ctx, monitor); err != nil {
+				t.Fatal(err)
+			}
+			reconciler.Store = state
+			inventory := &store.MonitorRun{ID: "next-inventory", TargetKind: run.TargetKind, TargetNumber: run.TargetNumber}
+			if _, _, _, err := reconciler.processIssueInventoryRun(ctx, monitor, inventory, "orka-agents", "orka"); err != nil {
+				t.Fatal(err)
+			}
+			stored := getResetAttemptsInventoryItem(t, state, monitor, issue)
+			count, err := reconciler.countIssueImplementationAttempts(ctx, monitor, issue.Number)
+			if err != nil || (failMarker && (count != 1 || stored.SkipReason != repositoryMonitorImplementationAttemptBudget)) || (!failMarker && (count != 0 || stored.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || stored.SkipReason != "")) {
+				t.Fatalf("inventory recovery: issue=%#v, attempts=%d, err=%v", stored, count, err)
+			}
+		})
 	}
-	action, err := f.store.GetWorkAction(t.Context(), defaultNS, store.RepositoryMonitorWorkActionID("cmd-reset-97", repositoryMonitorCommandIntentResetAttempts))
-	if err != nil || action.Status != repositoryMonitorWorkActionStatusSucceeded {
-		t.Fatalf("reset action = %#v err = %v, want succeeded", action, err)
+}
+
+type resetAttemptsWriteFailureStore struct {
+	store.RepositoryMonitorStore
+	failMarker bool
+}
+
+func (state resetAttemptsWriteFailureStore) CreateWorkAction(ctx context.Context, action *store.WorkAction) error {
+	if state.failMarker && repositoryMonitorAttemptResetRecorded(action, action.TargetNumber) {
+		return errors.New("injected reset write error")
+	}
+	return state.RepositoryMonitorStore.CreateWorkAction(ctx, action)
+}
+
+func (state resetAttemptsWriteFailureStore) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
+	if !state.failMarker && item.WorkflowPhase == repositoryMonitorIssuePhaseDiscovered {
+		return errors.New("injected reset write error")
+	}
+	return state.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)
+}
+
+func TestRepositoryMonitorRetriesEditedIssueAfterPrepublicationRejection(t *testing.T) {
+	t.Parallel()
+	reconciler, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
+	configureRepositoryMonitorTestWriteCredentials(monitor)
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = new(false)
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	item := repositoryMonitorItemFromIssue(monitor, issue, nil)
+	item.SnapshotDigest = "sha256:old"
+	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
+	item.SkipReason = repositoryMonitorImplementationRejectedBeforePublication
+	item.LastActionKind, item.LastActionTaskName = repositoryMonitorIssueActionImplementation, "old-implementation"
+	if err := reconciler.Store.UpsertMonitorItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	inventory := &store.MonitorRun{ID: "observe-edit", TargetKind: item.Kind, TargetNumber: item.Number}
+	if _, _, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, inventory, "orka-agents", "orka"); err != nil {
+		t.Fatal(err)
+	}
+	updated := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+	if updated.SnapshotDigest == item.SnapshotDigest || updated.LastActionTaskName != "" {
+		t.Fatalf("inventory did not replace the snapshot and discard old task tracking: %#v", updated)
+	}
+	run := createResetAttemptsInventoryCommand(t, reconciler.Store, monitor, issue, repositoryMonitorCommandIntentImplement)
+	if _, created, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, run, "orka-agents", "orka"); err != nil || created != 1 {
+		t.Fatalf("implement after edit: created=%d, err=%v", created, err)
 	}
 }
 

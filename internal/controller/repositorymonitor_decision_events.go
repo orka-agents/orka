@@ -122,7 +122,11 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorUpdateBranchFailure
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, reason string) error {
 	item.WorkflowPhase = repositoryMonitorIssuePhaseBlocked
 	item.SkipReason = reason
-	if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, repositoryMonitorIssueActionImplementation, reason, fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, reason), nil); err != nil {
+	summary := fmt.Sprintf("Issue #%d implementation blocked: %s", item.Number, reason)
+	if reason == repositoryMonitorImplementationAttemptBudget {
+		summary += ". To reset the attempt budget, run " + repositoryMonitorIssueResetAttemptsCommand(item)
+	}
+	if err := r.recordRepositoryMonitorIssueActionBlocked(ctx, monitor, run, command, item, repositoryMonitorIssueActionImplementation, reason, summary, nil); err != nil {
 		return err
 	}
 	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
@@ -258,7 +262,7 @@ func repositoryMonitorEventPolicy(monitor *corev1alpha1.RepositoryMonitor, itemK
 	case repositoryMonitorIssuePhaseDisabledReason:
 		actionKind, _ := metadata[repositoryMonitorEventActionKindKey].(string)
 		return repositoryMonitorIssuePhasePolicy(actionKind)
-	case "implementation_attempt_budget_exhausted":
+	case repositoryMonitorImplementationAttemptBudget:
 		return fmt.Sprintf("spec.issueWorkflow.implementation.maxAttemptsPerIssue=%d", repositoryMonitorImplementationMaxAttemptsPerIssue(monitor))
 	case repositoryMonitorImplementationActiveBudget:
 		return fmt.Sprintf("spec.issueWorkflow.implementation.maxActive=%d", repositoryMonitorImplementationMaxActive(monitor))
