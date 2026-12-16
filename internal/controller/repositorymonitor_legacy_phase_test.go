@@ -95,6 +95,14 @@ func repositoryMonitorLegacyPhaseTestReconciler(t *testing.T) (*RepositoryMonito
 	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
 	configureRepositoryMonitorTestWriteCredentials(monitor)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodGet && req.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"login":"orka-bot"}`))
+			return
+		}
+		if req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		if req.Method != http.MethodGet || req.URL.Path != "/repos/orka-agents/orka/issues/42" {
 			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

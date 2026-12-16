@@ -56,7 +56,7 @@ func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPause
 	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = &requirePlan
 	configureRepositoryMonitorTestWriteCredentials(monitor)
 	f := &repositoryMonitorPausedAuthFixture{monitor: monitor}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	server := httptest.NewServer(withAdoptionLookups(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
@@ -86,7 +86,7 @@ func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPause
 			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
+	})))
 	t.Cleanup(server.Close)
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
