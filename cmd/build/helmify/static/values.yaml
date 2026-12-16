@@ -41,6 +41,15 @@ controller:
   # labeled for another mode fails startup, and the label never changes.
   watchNamespace: ""
 
+  # Namespace isolation always applies. List exact <namespace>/<serviceaccount>
+  # observers, such as an audit collector in its own namespace, to let them use
+  # the observer-readable Task read routes in watchNamespace as Kubernetes RBAC
+  # grants them (ADR 0084). An observer must not run in a namespace Orka uses.
+  # Empty by default, which renders no flag. See
+  # https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers
+  namespaceIsolation:
+    observers: []
+
   # API server port
   apiPort: 8080
 

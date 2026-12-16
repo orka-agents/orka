@@ -144,6 +144,8 @@ type Handlers struct {
 	attentionBounds           attentionBounds
 	agentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	clusterCapabilities       k8scaps.Capabilities
+
+	namespaceIsolationObservers NamespaceIsolationObservers
 }
 
 type HandlersConfig struct {
@@ -181,6 +183,8 @@ type HandlersConfig struct {
 	SubstrateMCPProxy         SubstrateMCPProxyConfig
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	ClusterCapabilities       k8scaps.Capabilities
+
+	NamespaceIsolationObservers NamespaceIsolationObservers
 }
 
 func NewHandlers(cfg HandlersConfig) *Handlers {
@@ -229,6 +233,8 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		completionLocks:           newCompletionLocks(),
 		agentIdentityAudit:        cfg.AgentIdentityAudit,
 		clusterCapabilities:       cfg.ClusterCapabilities,
+
+		namespaceIsolationObservers: cfg.NamespaceIsolationObservers,
 	}
 }
 
@@ -278,14 +284,17 @@ func (h *Handlers) resolveNamespace(c fiber.Ctx, explicit string) (string, error
 			return "", fiber.NewError(fiber.StatusForbidden, "namespace-bound identity required")
 		}
 		if ui != nil && ns != ui.Namespace {
-			log.Info("namespace access denied: isolation violation",
-				"username", ui.Username,
-				"userNamespace", ui.Namespace,
-				"requestedNamespace", ns,
-				"ip", c.IP(),
-			)
-			return "", fiber.NewError(fiber.StatusForbidden,
-				fmt.Sprintf("namespace %q not allowed, restricted to %q", ns, ui.Namespace))
+			if !h.observerReadRelaxes(c, ui, ns) {
+				log.Info("namespace access denied: isolation violation",
+					"username", ui.Username,
+					"userNamespace", ui.Namespace,
+					"requestedNamespace", ns,
+					"ip", c.IP(),
+				)
+				return "", fiber.NewError(fiber.StatusForbidden,
+					fmt.Sprintf("namespace %q not allowed, restricted to %q", ns, ui.Namespace))
+			}
+			c.Locals(observerReadRelaxedLocalKey{}, ns)
 		}
 	}
 
