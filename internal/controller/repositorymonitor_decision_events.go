@@ -133,22 +133,45 @@ func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueImplementation(
 	if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorIssueKind, item.Number, "", item.SnapshotDigest, repositoryMonitorIssueActionImplementation, repositoryMonitorWorkActionStatusBlocked, item.WorkflowPhase, "", reason); err != nil {
 		return err
 	}
+	if reason == repositoryMonitorImplementationAttemptBudget && command != nil {
+		item.LastCommandID = command.ID
+		item.LastCommandIntent = command.Intent
+	}
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return err
 	}
-	if reason == repositoryMonitorImplementationAttemptBudget && command != nil && command.ID != "" {
-		statusRecord := &store.ActionRecord{
-			ID:             "implementation-budget-" + command.ID,
-			CommandEventID: command.ID,
-			ActionKind:     repositoryMonitorIssueActionImplementation,
-			SnapshotDigest: item.SnapshotDigest,
-			Summary:        "Orka could not schedule another implementation attempt.",
-		}
-		if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, statusRecord); err != nil {
-			log.FromContext(ctx).Info("Could not refresh implementation budget status comment", "issue", item.Number)
-		}
+	if reason == repositoryMonitorImplementationAttemptBudget && command != nil {
+		r.refreshRepositoryMonitorIssueBudgetStatus(ctx, monitor, item)
 	}
 	return nil
+}
+
+func repositoryMonitorIssueBudgetStatusRecord(item *store.MonitorItem) *store.ActionRecord {
+	if item.LastCommandID == "" {
+		return nil
+	}
+	record := &store.ActionRecord{
+		CommandEventID: item.LastCommandID,
+		ActionKind:     repositoryMonitorIssueActionImplementation,
+		SnapshotDigest: item.SnapshotDigest,
+	}
+	switch {
+	case item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked && item.SkipReason == repositoryMonitorImplementationAttemptBudget:
+		record.ID = "implementation-budget-" + item.LastCommandID
+		record.Summary = "Orka could not schedule another implementation attempt."
+	case item.WorkflowPhase == repositoryMonitorIssuePhaseDiscovered && item.SkipReason == "" && item.LastCommandIntent == repositoryMonitorCommandIntentResetAttempts:
+		record.ID = "implementation-budget-reset-" + item.LastCommandID
+		record.Summary = "The implementation attempt budget was reset. You can request implementation again."
+	default:
+		return nil
+	}
+	return record
+}
+
+func (r *RepositoryMonitorReconciler) refreshRepositoryMonitorIssueBudgetStatus(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) {
+	if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, repositoryMonitorIssueBudgetStatusRecord(item)); err != nil {
+		log.FromContext(ctx).Info("Could not refresh implementation budget status comment", "issue", item.Number)
+	}
 }
 
 func (r *RepositoryMonitorReconciler) blockRepositoryMonitorIssueAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, command *store.CommandEvent, item *store.MonitorItem, actionKind string) error {

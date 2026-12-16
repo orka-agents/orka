@@ -242,7 +242,10 @@ func TestRepositoryMonitorExhaustedBudgetUpdatesIssueStatusPerCommand(t *testing
 		} else if !strings.Contains(payload["body"], "Implementation attempt budget exhausted") || !strings.Contains(payload["body"], "monitor issue reset-attempts") {
 			t.Error("status update did not include the budget block and reset command")
 		}
-		updates.Add(1)
+		if updates.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		_, _ = w.Write([]byte(`{"id":4201}`))
 	}))
 	t.Cleanup(server.Close)
@@ -250,14 +253,30 @@ func TestRepositoryMonitorExhaustedBudgetUpdatesIssueStatusPerCommand(t *testing
 		Store: setupControllerSQLiteStore(t), Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build(), GitHubAPIBaseURL: server.URL,
 	}
 	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorIssueKind, ItemKey: "42", Number: 42, StatusCommentID: "4201"}
+	firstMutationID := "ghmut-" + repositoryMonitorShortHash("implementation-budget-implement-first|"+repositoryMonitorIssueStatusUpdateOperation)
 	for _, id := range []string{"implement-first", "implement-first", "implement-second"} {
 		command := &store.CommandEvent{ID: id, Intent: repositoryMonitorCommandIntentImplement}
 		if err := reconciler.blockRepositoryMonitorIssueImplementation(t.Context(), monitor, nil, command, item, repositoryMonitorImplementationAttemptBudget); err != nil {
 			t.Fatal(err)
 		}
+		if updates.Load() == 1 {
+			mutation, err := reconciler.Store.GetGitHubMutationRecord(t.Context(), monitor.Namespace, firstMutationID)
+			if err != nil || mutation.Status != repositoryMonitorRunPhaseFailed {
+				t.Fatalf("failed status update was not recorded: mutation=%#v, err=%v", mutation, err)
+			}
+			attempted := time.Now().Add(-time.Hour)
+			mutation.PendingAt = &attempted
+			if err := reconciler.Store.UpdateGitHubMutationRecord(t.Context(), mutation); err != nil {
+				t.Fatal(err)
+			}
+			reconciler.retryRepositoryMonitorAbandonedMutations(t.Context(), monitor)
+			if updates.Load() != 2 {
+				t.Fatal("reconciliation did not retry the budget status update without an action record")
+			}
+		}
 	}
-	if count := updates.Load(); count != 2 {
-		t.Fatalf("status updates = %d, want one for each distinct command", count)
+	if count := updates.Load(); count != 3 {
+		t.Fatalf("status updates = %d, want one for each distinct command plus one retry", count)
 	}
 }
 

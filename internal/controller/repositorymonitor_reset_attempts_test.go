@@ -299,11 +299,29 @@ func TestRepositoryMonitorResetAttemptsDoesNotReplayPausedResults(t *testing.T) 
 			if tc.edited && !tc.running && (after.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || after.LastActionID != "" || after.LastActionTaskName != "" || after.LinkedPRNumber != 0) {
 				t.Fatalf("superseded work remained tracked or advanced: %#v", after)
 			}
+			if !tc.edited {
+				assertResetAttemptsKeepsResultPaused(t, reconciler, monitor, issue, after.LastActionID)
+			}
 			var tasks corev1alpha1.TaskList
 			if err := reconciler.List(t.Context(), &tasks); err != nil || len(tasks.Items) != 1 {
 				t.Fatalf("reset should leave only the existing task: count=%d, err=%v", len(tasks.Items), err)
 			}
 		})
+	}
+}
+
+func assertResetAttemptsKeepsResultPaused(t *testing.T, reconciler *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, issue repositoryMonitorIssue, actionID string) {
+	t.Helper()
+	if ingested, err := reconciler.ingestCompletedRepositoryMonitorIssueTasks(t.Context(), monitor); err != nil || ingested {
+		t.Fatalf("next completion pass: ingested=%v, err=%v", ingested, err)
+	}
+	inventory := &store.MonitorRun{ID: "next-inventory", TargetKind: repositoryMonitorIssueKind, TargetNumber: issue.Number}
+	if _, created, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, inventory, "orka-agents", "orka"); err != nil || created != 0 {
+		t.Fatalf("next inventory: created=%d, err=%v", created, err)
+	}
+	retained := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
+	if retained.WorkflowPhase != repositoryMonitorIssuePhasePaused || retained.LastActionID != actionID || retained.LinkedPRNumber != 0 {
+		t.Fatalf("next reconciliation replayed the paused result: %#v", retained)
 	}
 }
 
@@ -328,8 +346,21 @@ func TestRepositoryMonitorResetSupersedesEditedImplementationPlan(t *testing.T) 
 		t.Fatal(err)
 	}
 	reset := createResetAttemptsInventoryCommand(t, reconciler.Store, monitor, issue, repositoryMonitorCommandIntentResetAttempts)
+	state := reconciler.Store
+	reconciler.Store = resetAttemptsWriteFailureStore{RepositoryMonitorStore: state, failItemPhase: repositoryMonitorIssuePhasePlanning}
+	if _, _, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, reset, "orka-agents", "orka"); err == nil || !strings.Contains(err.Error(), "injected reset write error") {
+		t.Fatalf("reset with failed snapshot write: %v", err)
+	}
+	if resetAt, err := reconciler.implementationAttemptsResetAt(t.Context(), monitor, issue.Number); err != nil || !resetAt.IsZero() {
+		t.Fatalf("reset became effective before the refreshed snapshot was saved: resetAt=%v, err=%v", resetAt, err)
+	}
+	reconciler.Store = state
 	if _, created, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, reset, "orka-agents", "orka"); err != nil || created != 0 {
 		t.Fatalf("reset inventory: created=%d, err=%v", created, err)
+	}
+	inventory := &store.MonitorRun{ID: "next-inventory", TargetKind: reset.TargetKind, TargetNumber: reset.TargetNumber}
+	if _, _, _, err := reconciler.processIssueInventoryRun(t.Context(), monitor, inventory, "orka-agents", "orka"); err != nil {
+		t.Fatal(err)
 	}
 	after := getResetAttemptsInventoryItem(t, reconciler.Store, monitor, issue)
 	if after.SnapshotDigest != repositoryMonitorItemFromIssue(monitor, issue, nil).SnapshotDigest || after.Body != issue.Body || after.WorkflowPhase != item.WorkflowPhase || after.LastActionTaskName != task.Name {
@@ -374,8 +405,8 @@ func getResetAttemptsInventoryItem(t *testing.T, state store.RepositoryMonitorSt
 
 func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T) {
 	t.Parallel()
-	for _, failMarker := range []bool{true, false} {
-		t.Run(fmt.Sprintf("fail_marker=%t", failMarker), func(t *testing.T) {
+	for _, failure := range []string{"marker", "item", "none"} {
+		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			reconciler, monitor, issue := repositoryMonitorPauseTestReconciler(t, false)
@@ -383,6 +414,7 @@ func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T)
 			monitor.Spec.IssueWorkflow.Implementation.MaxAttemptsPerIssue = new(int32(1))
 			item := repositoryMonitorItemFromIssue(monitor, issue, nil)
 			item.WorkflowPhase, item.SkipReason = repositoryMonitorIssuePhaseBlocked, repositoryMonitorImplementationAttemptBudget
+			item.StatusCommentID = "4201"
 			if err := state.UpsertMonitorItem(ctx, item); err != nil {
 				t.Fatal(err)
 			}
@@ -395,13 +427,30 @@ func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T)
 			if err := state.CreateMonitorRun(ctx, run); err != nil {
 				t.Fatal(err)
 			}
-			reconciler.Store = resetAttemptsWriteFailureStore{RepositoryMonitorStore: state, failMarker: failMarker}
-			completed, _, err := reconciler.executeClaimedMonitorRun(ctx, monitor, *run, "orka-agents", "orka")
-			if err != nil || completed == nil || completed.Phase != repositoryMonitorRunPhaseFailed || !strings.Contains(completed.Error, "injected reset write error") {
-				t.Fatalf("reset run = %#v, err=%v, want a failed run", completed, err)
+			failureStore := resetAttemptsWriteFailureStore{RepositoryMonitorStore: state, failMarker: failure == "marker"}
+			if failure == "item" {
+				failureStore.failItemPhase = repositoryMonitorIssuePhaseDiscovered
 			}
-			if stored := getResetAttemptsInventoryItem(t, state, monitor, issue); stored.SkipReason != repositoryMonitorImplementationAttemptBudget {
-				t.Fatalf("failed write cleared the block: %#v", stored)
+			reconciler.Store = failureStore
+			completed, _, err := reconciler.executeClaimedMonitorRun(ctx, monitor, *run, "orka-agents", "orka")
+			if err != nil || completed == nil {
+				t.Fatalf("reset run = %#v, err=%v", completed, err)
+			}
+			if failure != "none" {
+				if completed.Phase != repositoryMonitorRunPhaseFailed || !strings.Contains(completed.Error, "injected reset write error") {
+					t.Fatalf("reset run = %#v, want a failed run", completed)
+				}
+				if stored := getResetAttemptsInventoryItem(t, state, monitor, issue); stored.SkipReason != repositoryMonitorImplementationAttemptBudget {
+					t.Fatalf("failed write cleared the block: %#v", stored)
+				}
+			} else if completed.Phase != repositoryMonitorRunPhaseSucceeded {
+				t.Fatalf("reset run = %#v, want a successful run", completed)
+			}
+			mutationID := "ghmut-" + repositoryMonitorShortHash("implementation-budget-reset-"+run.CommandEventID+"|"+repositoryMonitorIssueStatusUpdateOperation)
+			if failure != "none" {
+				if _, err := state.GetGitHubMutationRecord(ctx, monitor.Namespace, mutationID); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("status updated before block clearance was saved: %v", err)
+				}
 			}
 			if _, err := reconciler.enqueueAcceptedRepositoryMonitorCommands(ctx, monitor); err != nil {
 				t.Fatal(err)
@@ -413,8 +462,16 @@ func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T)
 			}
 			stored := getResetAttemptsInventoryItem(t, state, monitor, issue)
 			count, err := reconciler.countIssueImplementationAttempts(ctx, monitor, issue.Number)
-			if err != nil || (failMarker && (count != 1 || stored.SkipReason != repositoryMonitorImplementationAttemptBudget)) || (!failMarker && (count != 0 || stored.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || stored.SkipReason != "")) {
+			if err != nil || (failure == "marker" && (count != 1 || stored.SkipReason != repositoryMonitorImplementationAttemptBudget)) || (failure != "marker" && (count != 0 || stored.WorkflowPhase != repositoryMonitorIssuePhaseDiscovered || stored.SkipReason != "")) {
 				t.Fatalf("inventory recovery: issue=%#v, attempts=%d, err=%v", stored, count, err)
+			}
+			mutation, err := state.GetGitHubMutationRecord(ctx, monitor.Namespace, mutationID)
+			if failure == "marker" {
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("failed reset unexpectedly updated the status: mutation=%#v, err=%v", mutation, err)
+				}
+			} else if err != nil || mutation.Status != repositoryMonitorRunPhaseSucceeded {
+				t.Fatalf("reset did not refresh the existing status: mutation=%#v, err=%v", mutation, err)
 			}
 		})
 	}
@@ -422,7 +479,8 @@ func TestRepositoryMonitorResetAttemptsRecoversAcrossStorageWrites(t *testing.T)
 
 type resetAttemptsWriteFailureStore struct {
 	store.RepositoryMonitorStore
-	failMarker bool
+	failMarker    bool
+	failItemPhase string
 }
 
 func (state resetAttemptsWriteFailureStore) CreateWorkAction(ctx context.Context, action *store.WorkAction) error {
@@ -433,7 +491,7 @@ func (state resetAttemptsWriteFailureStore) CreateWorkAction(ctx context.Context
 }
 
 func (state resetAttemptsWriteFailureStore) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
-	if !state.failMarker && item.WorkflowPhase == repositoryMonitorIssuePhaseDiscovered {
+	if item.WorkflowPhase == state.failItemPhase {
 		return errors.New("injected reset write error")
 	}
 	return state.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)

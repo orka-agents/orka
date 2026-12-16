@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +40,14 @@ func repositoryMonitorPauseTestReconciler(t *testing.T, paused bool) (*Repositor
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
 			_, _ = fmt.Fprintf(w, `{"number":42,"title":"Fix issue","body":"Keep scope small","state":"open","labels":%s}`, responseLabels)
 		case req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/issues/42/comments":
+			_, _ = w.Write([]byte(`{"id":4201,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4201"}`))
+		case req.Method == http.MethodPatch && req.URL.Path == "/repos/orka-agents/orka/issues/comments/4201":
+			var payload map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+				t.Errorf("decode status update: %v", err)
+			} else if !strings.Contains(payload["body"], "You can request implementation again") || strings.Contains(payload["body"], "Implementation attempt budget exhausted") {
+				t.Error("status update did not reflect budget clearance")
+			}
 			_, _ = w.Write([]byte(`{"id":4201,"html_url":"https://github.com/orka-agents/orka/issues/42#issuecomment-4201"}`))
 		default:
 			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)

@@ -285,6 +285,17 @@ func (r *RepositoryMonitorReconciler) retryRepositoryMonitorIssueStatusComment(c
 	if err != nil {
 		return err
 	}
+	if budgetRecord := repositoryMonitorIssueBudgetStatusRecord(item); budgetRecord != nil {
+		for _, row := range rows {
+			if row.CommandEventID != budgetRecord.CommandEventID {
+				continue
+			}
+			if err := r.upsertRepositoryMonitorIssueStatusComment(ctx, monitor, item, budgetRecord); err != nil {
+				return err
+			}
+			return r.supersedeRepositoryMonitorMutations(ctx, monitor, rows)
+		}
+	}
 	record, err := r.repositoryMonitorIssueStatusActionRecord(ctx, monitor, item)
 	if err != nil {
 		return err

@@ -284,10 +284,12 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			if resetTrackedPublisher {
 				retainRepositoryMonitorIssueAction(item, existing)
 			}
-			if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
-				return selected, createdTasks, skipped, err
+			if !repositoryMonitorIssuePausedAfterReset(item) || (command != nil && command.Intent == repositoryMonitorCommandIntentImplement) {
+				if err := r.resumeRepositoryMonitorPausedIssue(ctx, monitor, item); err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
-			if err := r.clearIssueAttemptBudgetBlockAfterReset(ctx, monitor, item); err != nil {
+			if _, err := r.clearIssueAttemptBudgetBlockAfterReset(ctx, monitor, item); err != nil {
 				return selected, createdTasks, skipped, err
 			}
 		}
@@ -320,8 +322,10 @@ func (r *RepositoryMonitorReconciler) processIssueInventoryRun(ctx context.Conte
 			continue
 		}
 		selected++
-		item.LastVerdict = ""
-		item.SkipReason = ""
+		if !repositoryMonitorIssuePausedAfterReset(item) {
+			item.LastVerdict = ""
+			item.SkipReason = ""
+		}
 		if item.WorkflowPhase == "" || item.WorkflowPhase == repositoryMonitorIssuePhaseBlocked {
 			item.WorkflowPhase = repositoryMonitorIssuePhaseDiscovered
 		}
