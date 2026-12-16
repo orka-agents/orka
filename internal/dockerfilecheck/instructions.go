@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	escapeDirective = regexp.MustCompile("(?i)^#\\s*escape\\s*=\\s*([`\\\\])$")
+	parserDirective = regexp.MustCompile(`(?i)^#\s*(syntax|escape|check)\s*=\s*(.+)$`)
 	wordPattern     = regexp.MustCompile(`(?:[^\s"'\\]+|"(?:[^"\\]|\\.)*"|'[^']*'|\\.)+`)
 	heredocPattern  = regexp.MustCompile(`^\d*<<(-?)([^<]+)$`)
 	delimiterParts  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'[^']*'|\\.`)
@@ -31,6 +31,7 @@ func Parse(lines []string) ([]Instruction, error) {
 	var pending []heredoc
 	start := 0
 	escape := byte('\\')
+	inHeader := true
 	for index, raw := range lines {
 		line := strings.TrimSuffix(raw, "\r")
 		if len(pending) > 0 {
@@ -44,10 +45,17 @@ func Parse(lines []string) ([]Instruction, error) {
 		}
 
 		trimmed := strings.TrimSpace(line)
-		if len(instructions) == 0 && start == 0 {
-			if directive := escapeDirective.FindStringSubmatch(trimmed); directive != nil {
-				escape = directive[1][0]
+		if inHeader {
+			if directive := parserDirective.FindStringSubmatch(trimmed); directive != nil {
+				if strings.EqualFold(directive[1], "escape") {
+					if directive[2] != "`" && directive[2] != `\` {
+						return nil, fmt.Errorf("line %d: invalid escape directive %q", index+1, directive[2])
+					}
+					escape = directive[2][0]
+				}
+				continue
 			}
+			inHeader = false
 		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

@@ -1,6 +1,7 @@
 package gopins
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -16,7 +17,7 @@ import (
 
 var (
 	toolchainLine = regexp.MustCompile(`^toolchain go(\S+)\s*$`)
-	golangImage   = regexp.MustCompile(`^(?:[\w.-]+(?::\d+)?/)*golang(?::([^@]+))?(@.*)?$`)
+	golangImage   = regexp.MustCompile(`^(?:[\w.-]+(?::\d+)?/)*golang(?::([^@]*))?(@.*)?$`)
 	sha256Digest  = regexp.MustCompile(`^@sha256:[0-9a-f]{64}$`)
 	goVersionKey  = regexp.MustCompile(`^\s*go-version:\s*["']?([^"'\s#]+)`)
 	tagVersion    = regexp.MustCompile(`^(\d+\.\d+(?:\.\d+)?)(?:-[\w.]+)?$`)
@@ -182,8 +183,7 @@ func (c *checker) scanDockerImages(rel string) int {
 		c.problems = append(c.problems, fmt.Sprintf("%s:%v", rel, err))
 		return 0
 	}
-	defaults := make(map[string]string)
-	env := func(key string) string { return defaults[key] }
+	defaults := make(map[string]dockerArg)
 	stages := make(map[string]bool)
 	seenFrom := false
 	count := 0
@@ -192,17 +192,20 @@ func (c *checker) scanDockerImages(rel string) int {
 		case instruction.Name == "ARG" && !seenFrom:
 			key, value, hasDefault := strings.Cut(instruction.Args, "=")
 			if !hasDefault {
+				if _, declared := defaults[key]; !declared {
+					defaults[key] = dockerArg{unresolved: key, callerSupplied: true}
+				}
 				continue
 			}
-			fields, err := shell.Fields(value, env)
-			if err != nil || len(fields) > 1 {
+			arg, err := expandDockerWord(value, defaults)
+			if err != nil {
 				c.problems = append(c.problems, fmt.Sprintf("%s:%d: cannot resolve global ARG %s", rel, instruction.Line, key))
-			} else {
-				defaults[key] = strings.Join(fields, "")
+				arg = dockerArg{unresolved: key}
 			}
+			defaults[key] = arg
 		case instruction.Name == "FROM":
 			seenFrom = true
-			ref, err := dockerBase(instruction.Args, stages, env)
+			ref, err := dockerBase(rel, instruction.Args, stages, defaults)
 			if err != nil {
 				c.problems = append(c.problems, fmt.Sprintf("%s:%d: cannot resolve FROM: %v", rel, instruction.Line, err))
 			} else if c.recordImage(rel, instruction.Line, "golang image", ref, true) {
@@ -213,30 +216,69 @@ func (c *checker) scanDockerImages(rel string) int {
 	return count
 }
 
-func dockerBase(args string, stages map[string]bool, env func(string) string) (string, error) {
+type dockerArg struct {
+	value          string
+	unresolved     string
+	callerSupplied bool
+}
+
+func expandDockerWord(word string, defaults map[string]dockerArg) (dockerArg, error) {
+	var result dockerArg
+	fields, err := shell.Fields(word, func(key string) string {
+		arg, ok := defaults[key]
+		if !ok {
+			arg.unresolved = key
+		}
+		if result.unresolved == "" {
+			result.unresolved = arg.unresolved
+		}
+		return arg.value
+	})
+	if err != nil {
+		return result, err
+	}
+	if len(fields) > 1 {
+		return result, fmt.Errorf("%q expanded to multiple words", word)
+	}
+	result.value = strings.Join(fields, "")
+	return result, nil
+}
+
+var callerSuppliedRuntimeArgs = map[string]string{
+	"examples/fibey-custom-agent-demo/Dockerfile.foundry": "AGENTKIT_IMAGE",
+	"workers/acp/images/agentkit/Dockerfile":              "AGENTKIT_RUNTIME_IMAGE",
+	"workers/acp/images/foundry/Dockerfile":               "FOUNDRY_RUNTIME_IMAGE",
+}
+
+func dockerBase(rel, args string, stages map[string]bool, defaults map[string]dockerArg) (string, error) {
 	operands := strings.Fields(args)
 	for len(operands) > 0 && strings.HasPrefix(operands[0], "--") {
 		operands = operands[1:]
 	}
 	if len(operands) == 0 {
+		return "", errors.New("missing base image")
+	}
+	if len(operands) == 3 && strings.EqualFold(operands[1], "AS") {
+		defer func() { stages[strings.ToLower(operands[2])] = true }()
+	}
+	runtimeArg := callerSuppliedRuntimeArgs[rel]
+	if defaults[runtimeArg].callerSupplied && operands[0] == "${"+runtimeArg+"}" {
 		return "", nil
 	}
-	fields, err := shell.Fields(operands[0], env)
+	arg, err := expandDockerWord(operands[0], defaults)
 	if err != nil {
 		return "", err
 	}
-	if len(fields) > 1 {
-		return "", fmt.Errorf("base image expanded to multiple words")
+	if arg.unresolved != "" {
+		return "", fmt.Errorf("base image %q depends on unresolved build argument %s", operands[0], arg.unresolved)
 	}
-	ref := strings.Join(fields, "")
-	isStage := stages[strings.ToLower(ref)]
-	if len(operands) == 3 && strings.EqualFold(operands[1], "AS") {
-		stages[strings.ToLower(operands[2])] = true
+	if arg.value == "" {
+		return "", fmt.Errorf("base image %q expanded to an empty reference", operands[0])
 	}
-	if isStage {
+	if stages[strings.ToLower(arg.value)] {
 		return "", nil
 	}
-	return ref, nil
+	return arg.value, nil
 }
 
 func documentedImage(line string) string {
@@ -354,6 +396,58 @@ func TestScanDockerImagesResolvesGlobalArgDefault(t *testing.T) {
 	if len(check.problems) != 2 || !strings.Contains(check.problems[0], "not pinned by @sha256 digest") ||
 		!strings.Contains(check.problems[1], "at or above") {
 		t.Errorf("got problems %v, want missing digest and outdated version", check.problems)
+	}
+}
+
+func TestScanDockerImagesRejectsUnresolvedArgs(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		contents string
+		line     int
+	}{
+		{"tag", "ARG GO_VERSION\nFROM golang:${GO_VERSION}\n", 2},
+		{"indirect", "ARG GO_VERSION\nARG GO_TAG=$GO_VERSION\nARG GO_IMAGE=golang:$GO_TAG\nFROM $GO_IMAGE\n", 4},
+		{"whole image", "FROM $GO_VERSION\n", 1},
+		{"inline fallback", "ARG GO_VERSION\nFROM golang:${GO_VERSION:-1.27.4}\n", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte(test.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := &checker{root: root}
+			if got := check.scanDockerImages("Dockerfile"); got != 0 {
+				t.Fatalf("found %d Go images, want no resolved Go images", got)
+			}
+			want := fmt.Sprintf("Dockerfile:%d: cannot resolve FROM:", test.line)
+			if len(check.problems) != 1 || !strings.HasPrefix(check.problems[0], want) ||
+				!strings.Contains(check.problems[0], "unresolved build argument GO_VERSION") {
+				t.Errorf("got problems %v, want one unresolved GO_VERSION diagnostic at FROM", check.problems)
+			}
+		})
+	}
+}
+
+func TestCallerSuppliedRuntimeExemptionIsExact(t *testing.T) {
+	const rel = "workers/acp/images/foundry/Dockerfile"
+	const refArg = "${FOUNDRY_RUNTIME_IMAGE}"
+	defaults := map[string]dockerArg{
+		"FOUNDRY_RUNTIME_IMAGE": {unresolved: "FOUNDRY_RUNTIME_IMAGE", callerSupplied: true},
+	}
+	stages := make(map[string]bool)
+	ref, err := dockerBase(rel, "--platform=$TARGETPLATFORM "+refArg+" AS foundry", stages, defaults)
+	if ref != "" || err != nil || !stages["foundry"] {
+		t.Fatalf("runtime stage: got reference %q, stages %v, error %v", ref, stages, err)
+	}
+	if _, err := dockerBase("Dockerfile", refArg, stages, defaults); err == nil {
+		t.Error("exempted a reference in a different Dockerfile")
+	}
+	if _, err := dockerBase(rel, "golang:"+refArg, stages, defaults); err == nil {
+		t.Error("exempted a partial reference")
+	}
+	defaults["FOUNDRY_RUNTIME_IMAGE"] = dockerArg{value: "golang:1.27.3"}
+	if ref, err := dockerBase(rel, refArg, stages, defaults); ref != "golang:1.27.3" || err != nil {
+		t.Errorf("runtime with default: got reference %q, error %v", ref, err)
 	}
 }
 
