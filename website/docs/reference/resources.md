@@ -1039,7 +1039,7 @@ spec:
 | `issueWorkflow.implementation.requirePlan` | bool | No | Require a current ready plan before implementation. Defaults to `true`. |
 | `issueWorkflow.implementation.branchPrefix` | string | No | Prefix for implementation push branches. Defaults to `orka/issue`. |
 | `issueWorkflow.implementation.maxActive` | int32 | No | Concurrently active implementation jobs per monitor. Defaults to `2`. |
-| `issueWorkflow.implementation.maxAttemptsPerIssue` | int32 | No | Implementation attempts per issue. Defaults to `2`. |
+| `issueWorkflow.implementation.maxAttemptsPerIssue` | int32 | No | Implementation attempts per issue. Attempts rejected before publication by workspace validation or a blocked publication credential don't count. Any other outcome, including an unrecognised one, does. Defaults to `2`. |
 | `issueWorkflow.implementation.maxChangedFiles` | int32 | No | Files allowed in one implementation patch. Defaults to `12`. |
 | `issueWorkflow.implementation.allowedPaths` | list | No | Path globs or prefixes, such as `api/**`, that implementation and pull request repair patches may touch. Repository control paths are always denied. |
 | `repair.enabled` | bool | No | Enables automatic, bounded pull request repair. Requires `agents.repairer` and the publication credentials. |

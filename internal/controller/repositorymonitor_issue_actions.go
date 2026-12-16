@@ -44,6 +44,8 @@ const (
 	targetField                       = "target"
 )
 
+const repositoryMonitorImplementationRejectedBeforePublication = "implementation_rejected_before_publication"
+
 const (
 	repositoryMonitorIssueActionTriage              = "issue_triage"
 	repositoryMonitorIssueActionResearch            = "issue_research"
@@ -1213,7 +1215,11 @@ func repositoryMonitorWorkspaceValidationGuidance(task *corev1alpha1.Task) strin
 	lower := strings.ToLower(task.Status.Delivery.Message)
 	switch {
 	case strings.Contains(lower, "secret-like"):
-		return "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values, then request implementation again"
+		guidance := "a changed file contains secret-like content such as an API key or token literal. Use placeholders like `${env:VAR}` or `<your-api-key>` in examples and tests instead of realistic values, then request implementation again"
+		if repositoryMonitorTaskRejectedBeforePublication(task) {
+			return guidance + ". This attempt was rejected before publication, so it does not count against the per-issue attempt limit"
+		}
+		return guidance + ". This attempt counts against the per-issue attempt limit"
 	case strings.Contains(lower, "binary"):
 		return "a changed file is binary, and implementation may only publish text changes"
 	default:
@@ -1352,7 +1358,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 			_ = r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
 				job.Phase = repositoryMonitorIssuePhaseBlocked
 				job.ValidationState = repositoryMonitorReviewVerdictFailed
-				job.Error = firstNonEmptyString(record.Verdict, "implementation_not_ready")
+				job.Error = repositoryMonitorImplementationJobError(record.Verdict, task)
 				now := time.Now()
 				job.CompletedAt = &now
 			})
@@ -1379,7 +1385,7 @@ func (r *RepositoryMonitorReconciler) applyIssueActionRecord(ctx context.Context
 				_ = r.updateImplementationJobForTask(ctx, monitor, record.TaskName, func(job *store.ImplementationJob) {
 					job.Phase = repositoryMonitorIssuePhaseBlocked
 					job.ValidationState = repositoryMonitorReviewVerdictFailed
-					job.Error = firstNonEmptyString(record.Verdict, "implementation_not_ready")
+					job.Error = repositoryMonitorImplementationJobError(record.Verdict, task)
 					now := time.Now()
 					job.CompletedAt = &now
 				})
@@ -1539,9 +1545,7 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 		}
 	}
 	if maxAttempts := repositoryMonitorImplementationMaxAttemptsPerIssue(monitor); maxAttempts >= 0 {
-		count, err := r.Store.CountImplementationJobs(ctx, store.ImplementationJobFilter{
-			Namespace: monitor.Namespace, MonitorName: monitor.Name, IssueNumber: item.Number,
-		})
+		count, err := r.countIssueImplementationAttempts(ctx, monitor, item.Number)
 		if err != nil {
 			return "", err
 		}
@@ -1574,6 +1578,69 @@ func (r *RepositoryMonitorReconciler) issueImplementationBudgetBlockReason(ctx c
 		}
 	}
 	return "", nil
+}
+
+func (r *RepositoryMonitorReconciler) countIssueImplementationAttempts(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, issueNumber int64) (int, error) {
+	count := 0
+	cursor := ""
+	for {
+		jobs, next, err := r.Store.ListImplementationJobs(ctx, store.ImplementationJobFilter{
+			Namespace: monitor.Namespace, MonitorName: monitor.Name, IssueNumber: issueNumber, Limit: 200, Cursor: cursor,
+		})
+		if err != nil {
+			return 0, err
+		}
+		for i := range jobs {
+			if !repositoryMonitorImplementationJobRejectedBeforePublication(&jobs[i]) {
+				count++
+			}
+		}
+		if next == "" {
+			return count, nil
+		}
+		cursor = next
+	}
+}
+
+func repositoryMonitorImplementationJobRejectedBeforePublication(job *store.ImplementationJob) bool {
+	return job != nil &&
+		job.Phase == repositoryMonitorIssuePhaseBlocked &&
+		job.CompletedAt != nil &&
+		job.Error == repositoryMonitorImplementationRejectedBeforePublication &&
+		job.PRNumber == 0 &&
+		job.PatchArtifactID == "" &&
+		job.MutationTaskName == ""
+}
+
+func repositoryMonitorImplementationJobError(verdict string, task *corev1alpha1.Task) string {
+	if repositoryMonitorTaskRejectedBeforePublication(task) {
+		return repositoryMonitorImplementationRejectedBeforePublication
+	}
+	return firstNonEmptyString(verdict, "implementation_not_ready")
+}
+
+func repositoryMonitorTaskRejectedBeforePublication(task *corev1alpha1.Task) bool {
+	if task == nil || task.Status.Phase != corev1alpha1.TaskPhaseFailed {
+		return false
+	}
+	if execution := task.Status.Execution; execution != nil && execution.Reason == acpCredentialBlockedExecutionReason {
+		return true
+	}
+	delivery := task.Status.Delivery
+	if delivery == nil || delivery.VerifiedRemoteSHA != "" || delivery.PRReceipt != nil {
+		return false
+	}
+	if execution := task.Status.Execution; execution != nil && execution.Attempt > 1 {
+		return false
+	}
+	if delivery.State == corev1alpha1.TaskDeliveryStateCredentialBlocked || delivery.Outcome == corev1alpha1.TaskDeliveryOutcomeCredentialBlocked {
+		return true
+	}
+	switch string(delivery.Reason) {
+	case string(corev1alpha1.ExecutionWorkspaceReasonValidationFailed), "PublicationPreflightFailed", "PublicationPrepareFailed":
+		return true
+	}
+	return false
 }
 
 func repositoryMonitorImplementationJobActive(phase string) bool {
