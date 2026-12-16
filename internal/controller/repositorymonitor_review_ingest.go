@@ -42,14 +42,15 @@ const (
 	repositoryMonitorReviewVerdictStale             = "stale"
 	repositoryMonitorReviewVerdictFailed            = "failed"
 
-	repositoryMonitorReviewSkipReasonFailed          = "review_failed"
-	repositoryMonitorReviewSkipReasonMalformed       = "review_result_malformed"
-	repositoryMonitorReviewSkipReasonMissingResult   = "review_result_missing"
-	repositoryMonitorReviewSkipReasonStaleHead       = "stale_head_sha"
-	repositoryMonitorReviewSkipReasonTaskMismatch    = "review_task_mismatch"
-	repositoryMonitorReviewSkipReasonTaskFailed      = "review_task_failed"
-	repositoryMonitorReviewSkipReasonTaskCancelled   = "review_task_cancelled"
-	repositoryMonitorReviewSkipReasonTaskResultError = "review_result_error"
+	repositoryMonitorReviewSkipReasonFailed             = "review_failed"
+	repositoryMonitorReviewSkipReasonMalformed          = "review_result_malformed"
+	repositoryMonitorReviewSkipReasonMissingResult      = "review_result_missing"
+	repositoryMonitorReviewSkipReasonStaleHead          = "stale_head_sha"
+	repositoryMonitorReviewSkipReasonTaskMismatch       = "review_task_mismatch"
+	repositoryMonitorReviewSkipReasonTaskFailed         = "review_task_failed"
+	repositoryMonitorReviewSkipReasonTaskCancelled      = "review_task_cancelled"
+	repositoryMonitorReviewSkipReasonTaskResultError    = "review_result_error"
+	repositoryMonitorReviewSkipReasonCarrySourceMissing = "carried_review_missing"
 
 	repositoryMonitorValidationStatusNotRun      = "not_run"
 	repositoryMonitorValidationStatusPassed      = "passed"
@@ -122,6 +123,7 @@ type repositoryMonitorValidationResult struct {
 	Status        string
 	Evidence      string
 	Required      bool
+	CommandFailed bool
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
@@ -252,6 +254,12 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if err != nil {
 		return false, err
 	}
+	if plan.Mode == repositoryMonitorReviewModeCarriedForward {
+		return r.ingestCarriedRepositoryMonitorReview(ctx, monitor, item, task, plan, review, validation, recordID)
+	}
+	if repositoryMonitorReviewTaskCarriesForward(task) {
+		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonCarrySourceMissing, "the review this head carried forward is no longer available")
+	}
 	repositoryMonitorValidateAlreadyRaisedFindings(review, repositoryMonitorReviewPromptExistingThreadURLs(task.Spec.Prompt))
 	reviewedHead := strings.TrimSpace(review.HeadSHA)
 	ledger := repositoryMonitorMergeFindingLedger(plan, review, reviewedHead, recordID, repositoryMonitorReviewChangedLines(plan, task.Spec.Prompt))
@@ -271,31 +279,8 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		repairable = repairable || verdict == repositoryMonitorReviewVerdictNeedsChanges
 		summary = strings.TrimSpace(repositoryMonitorDerivedVerdictNote(monitor.Spec, verdict) + " " + summary)
 	}
-	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
-		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
-		previous := verdict
-		verdict = repositoryMonitorReviewVerdictNeedsHuman
-		repairable = false
-		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from %s to %s. %s %s", previous, verdict, repositoryMonitorValidationEnvFailedSummary, summary))
-		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, strings.TrimSpace(review.HeadSHA), "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because the validation environment failed", item.Number, verdict), map[string]any{
-			eventTaskNameField: task.Name,
-			eventReasonField:   "validation_" + validation.Status,
-		}); err != nil {
-			return false, err
-		}
-	}
-	if verdict == repositoryMonitorReviewVerdictPassed && validation.Required && validation.Status != repositoryMonitorValidationStatusPassed {
-		verdict = repositoryMonitorReviewVerdictNeedsHuman
-		if validation.Status == repositoryMonitorValidationStatusFailed {
-			verdict = repositoryMonitorReviewVerdictNeedsChanges
-		}
-		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from passed to %s because required validation was %s. %s", verdict, validation.Status, summary))
-		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, strings.TrimSpace(review.HeadSHA), "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because required validation was %s", item.Number, verdict, validation.Status), map[string]any{
-			eventTaskNameField: task.Name,
-			eventReasonField:   "validation_" + validation.Status,
-		}); err != nil {
-			return false, err
-		}
+	if verdict, repairable, summary, err = r.repositoryMonitorApplyValidationToVerdict(ctx, monitor, item.Number, task, strings.TrimSpace(review.HeadSHA), validation, verdict, repairable, summary); err != nil {
+		return false, err
 	}
 	if gateReason := repositoryMonitorReviewVerdictGateReason(task.Spec.Prompt, verdict); gateReason != "" {
 		verdict = repositoryMonitorReviewVerdictNeedsHuman
@@ -385,6 +370,36 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	r.markRepositoryMonitorFixedFindingThreadsBestEffort(ctx, monitor, item, record)
 	return true, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorApplyValidationToVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, verdict string, repairable bool, summary string) (string, bool, string, error) {
+	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
+		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
+		previous := verdict
+		verdict = repositoryMonitorReviewVerdictNeedsHuman
+		repairable = false
+		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from %s to %s. %s %s", previous, verdict, repositoryMonitorValidationEnvFailedSummary, summary))
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because the validation environment failed", number, verdict), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return "", false, "", err
+		}
+	}
+	if verdict == repositoryMonitorReviewVerdictPassed && validation.Required && validation.Status != repositoryMonitorValidationStatusPassed {
+		verdict = repositoryMonitorReviewVerdictNeedsHuman
+		if validation.Status == repositoryMonitorValidationStatusFailed {
+			verdict = repositoryMonitorReviewVerdictNeedsChanges
+		}
+		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from passed to %s because required validation was %s. %s", verdict, validation.Status, summary))
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because required validation was %s", number, verdict, validation.Status), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return "", false, "", err
+		}
+	}
+	return verdict, repairable, summary, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) (repositoryMonitorValidationResult, bool, error) {
@@ -532,6 +547,8 @@ func repositoryMonitorCompletedValidationResult(monitor *corev1alpha1.Repository
 		if cause := repositoryMonitorValidationEnvironmentFailure(monitor, validationTask.Status.ExecutionOutcome); cause != "" {
 			result.Status = repositoryMonitorValidationStatusEnvFailed
 			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
+		} else {
+			result.CommandFailed = true
 		}
 		return result
 	}

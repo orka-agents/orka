@@ -533,6 +533,26 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	StaleReviewTTL *metav1.Duration `json:"staleReviewTTL,omitempty"`
 
+	// CarryForward controls whether a pull request head that only brings in
+	// base branch changes keeps the last review instead of getting a new one.
+	// mergeOnly carries the last accepted passed or needs_changes review to a
+	// head whose new commit merges the current base tip into the last
+	// reviewed head, when the pull request's own diff matches the reviewed
+	// diff file by file with the same complete patches, hunk line numbers
+	// included, and the base changes touch no file the pull request changes.
+	// A merge that shifts a hunk, resolves a conflict, or changes a file the
+	// pull request touches gets a review.
+	// Security-sensitive or needs_human reviews, reviews that did not see
+	// every change, review commands and admitted review requests, and
+	// monitors with StaleReviewTTL set are never carried. With a validation
+	// image, Orka still validates the new head with a validation-only Task.
+	// CI and readiness apply to a carried head as to any reviewed head. none
+	// reviews every head. Defaults to mergeOnly.
+	// +kubebuilder:validation:Enum=none;mergeOnly
+	// +kubebuilder:default=mergeOnly
+	// +optional
+	CarryForward string `json:"carryForward,omitempty"`
+
 	// Requesters limits who may request a pull request review by applying a
 	// spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
 	// label. When set, a labelled pull request is reviewed only while the

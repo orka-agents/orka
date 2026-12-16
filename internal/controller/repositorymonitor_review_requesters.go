@@ -741,6 +741,8 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx co
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, int64, error) {
 	var taskNames []string
+	var carriedStart time.Time
+	var carriedWatermark int64
 	if existing != nil {
 		taskNames = append(taskNames, existing.LastReviewID)
 	}
@@ -748,7 +750,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 	if err != nil {
 		return time.Time{}, 0, err
 	}
+	carriedTask := ""
 	if len(records) > 0 {
+		carriedTask = records[0].TaskName
+		link, carried, err := r.repositoryMonitorCarriedReviewRecordLink(ctx, monitor, &records[0])
+		if err != nil {
+			return time.Time{}, 0, err
+		}
+		if !link.ReviewStart.IsZero() {
+			carriedStart, carriedWatermark = link.ReviewStart, link.RequestWatermark
+		} else if carried {
+			source, err := r.repositoryMonitorCarrySourceRecord(ctx, monitor, &records[0], link.SourceReviewID)
+			if err != nil {
+				return time.Time{}, 0, err
+			}
+			if source != nil {
+				records[0] = *source
+			}
+		}
 		taskNames = append(taskNames, records[0].TaskName)
 	}
 	for _, name := range taskNames {
@@ -758,12 +777,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 		var task corev1alpha1.Task
 		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
 		if err == nil && !task.CreationTimestamp.IsZero() {
+			if !carriedStart.IsZero() && name == carriedTask && repositoryMonitorReviewTaskCarriesForward(&task) {
+				return carriedStart, carriedWatermark, nil
+			}
+			if start, watermark, ok, carryErr := r.repositoryMonitorCarriedTaskReviewStart(ctx, monitor, number, &task); carryErr != nil {
+				return time.Time{}, 0, carryErr
+			} else if ok {
+				return start, watermark, nil
+			}
+			if repositoryMonitorReviewTaskCarriesForward(&task) && !carriedStart.IsZero() {
+				continue
+			}
 			watermark, _ := strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
 			return task.CreationTimestamp.Time, watermark, nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
 			return time.Time{}, 0, err
 		}
+	}
+	if !carriedStart.IsZero() {
+		return carriedStart, carriedWatermark, nil
 	}
 	if len(records) > 0 {
 		return records[0].CreatedAt, 0, nil
