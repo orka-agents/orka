@@ -173,9 +173,19 @@ func (r *TaskReconciler) stageDeferredTaskFinalization(ctx context.Context, task
 		return errors.New("cannot defer Task finalization without a Task UID")
 	}
 	validationTask := r.repositoryMonitorValidationSafetyTask(ctx, task)
-	if !validationTask && !taskJobIdentityRejected(task) && r.ResultStore != nil &&
+	if !taskJobIdentityRejected(task) && r.ResultStore != nil &&
 		(task.Status.ResultRef == nil || !task.Status.ResultRef.Available) {
-		result, available, err := r.taskPodResult(ctx, task, true)
+		var result []byte
+		var available bool
+		var err error
+		if validationTask {
+			result, available, err = r.repositoryMonitorValidationOutputTailResult(ctx, task)
+			if err != nil {
+				result, available, err = nil, false, nil
+			}
+		} else {
+			result, available, err = r.taskPodResult(ctx, task, true)
+		}
 		switch {
 		case errors.Is(err, store.ErrTooLarge):
 			intent.ResultTooLarge = true

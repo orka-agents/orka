@@ -17,8 +17,8 @@ export function GatewayLedgerPagination({
   onNext: (cursor: string) => void
 }) {
   return (
-    <div className="flex items-center justify-end gap-2" aria-label={`${label} pagination`}>
-      <span className="mr-2 text-xs text-muted-foreground">Page {page} · up to 100 records</span>
+    <div className="flex flex-wrap items-center justify-end gap-2" aria-label={`${label} pagination`}>
+      <span className="mr-2 font-mono text-xs text-muted-foreground">Page {page} · up to 100 records</span>
       <Button
         type="button"
         size="sm"

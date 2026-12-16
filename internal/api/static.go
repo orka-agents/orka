@@ -159,7 +159,7 @@ func (s *Server) registerStaticFiles(distFS fs.FS, index spaIndexPage) {
 	})
 
 	for _, route := range []string{
-		"/", "/login", "/chat", "/kanban", "/approvals", "/live", "/usage", "/runtime-simulator",
+		"/", "/operations", "/login", "/chat", "/kanban", "/approvals", "/live", "/usage", "/runtime-simulator",
 		"/tasks", "/tasks/*",
 		"/sessions", "/sessions/*",
 		"/agents", "/agents/*",

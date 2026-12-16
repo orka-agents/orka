@@ -1,11 +1,13 @@
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { SecretNameField } from '@/components/ui/secret-name-field'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useCreateRepositoryScan } from '@/hooks/use-security'
 import { useAgentList } from '@/hooks/use-agents'
@@ -18,6 +20,15 @@ const noPatchAgent = '__none__'
 function hasRuntime(agent: Agent) {
   const runtime = agent.spec.runtime
   return Boolean(runtime && ('type' in runtime ? runtime.type : runtime.runtimeRef))
+}
+
+function FormGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="label-mono text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  )
 }
 
 export function RepositoryCreateForm() {
@@ -87,37 +98,60 @@ export function RepositoryCreateForm() {
   }
 
   return (
-    <div className="space-y-4">
+    <Page>
+      <div className="mx-auto flex w-full max-w-[720px] min-w-0 flex-col gap-8">
       <PageHeader
-        title="New Security Repository"
-        description="Register a GitHub repository for threat modeling and code scanning"
+        breadcrumb={
+          <>
+            <Link to="/security" className="font-medium hover:text-foreground">Security</Link>
+            <span aria-hidden="true">/</span>
+            <span>New</span>
+          </>
+        }
+        title="New security repository"
+        description="Register a GitHub repository for threat modeling and code scanning."
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Repository Setup</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-4" onSubmit={handleSubmit}>
+      <Card className="gap-0 p-5 min-[700px]:p-7">
+          <form className="flex flex-col gap-7" onSubmit={handleSubmit}>
+            <FormGroup label="Repository">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-repo-name" className="text-sm font-medium">Name</label>
-                <Input id="security-repo-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="payments-api" required />
+                <label htmlFor="security-repo-name" className="text-[13px] font-semibold">Name</label>
+                <Input id="security-repo-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. checkout-service" required />
               </div>
               <div className="space-y-2">
-                <label htmlFor="security-repo-branch" className="text-sm font-medium">Branch</label>
+                <label htmlFor="security-repo-branch" className="text-[13px] font-semibold">Branch</label>
                 <Input id="security-repo-branch" value={branch} onChange={(event) => setBranch(event.target.value)} placeholder="main" />
               </div>
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="security-repo-url" className="text-sm font-medium">GitHub Repository URL</label>
-              <Input id="security-repo-url" value={repoURL} onChange={(event) => setRepoURL(event.target.value)} placeholder="https://github.com/org/repo" required />
+              <label htmlFor="security-repo-url" className="text-[13px] font-semibold">GitHub repository URL</label>
+              <Input id="security-repo-url" value={repoURL} onChange={(event) => setRepoURL(event.target.value)} placeholder="https://github.com/owner/repo" required />
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-analysis-agent" className="text-sm font-medium">Analysis Agent</label>
+                <label htmlFor="security-git-secret" className="text-[13px] font-semibold">Git Secret</label>
+                <SecretNameField
+                  id="security-git-secret"
+                  value={gitSecretRef}
+                  onChange={setGitSecretRef}
+                  placeholder="Optional Git credential secret"
+                />
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="security-sub-path" className="text-[13px] font-semibold">Sub-path</label>
+                <Input id="security-sub-path" value={subPath} onChange={(event) => setSubPath(event.target.value)} placeholder="services/api" />
+              </div>
+            </div>
+            </FormGroup>
+
+            <FormGroup label="Agents">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <label htmlFor="security-analysis-agent" className="text-[13px] font-semibold">Analysis agent</label>
                 <Select disabled={agentsLoading || noAgentsInNamespace} value={analysisAgentRef} onValueChange={setAnalysisAgentRef}>
                   <SelectTrigger id="security-analysis-agent" className="w-full max-w-full">
                     <span className="min-w-0 truncate"><SelectValue placeholder={agentsLoading ? 'Loading agents...' : 'Select analysis agent'} /></span>
@@ -130,7 +164,7 @@ export function RepositoryCreateForm() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <label htmlFor="security-patch-agent" className="text-sm font-medium">Patch Agent</label>
+                <label htmlFor="security-patch-agent" className="text-[13px] font-semibold">Patch agent</label>
                 <Select disabled={agentsLoading || noAgentsInNamespace} value={patchAgentRef} onValueChange={(value) => setPatchAgentRef(value === noPatchAgent ? '' : value)}>
                   <SelectTrigger id="security-patch-agent" className="w-full max-w-full">
                     <span className="min-w-0 truncate"><SelectValue placeholder="Optional patch agent" /></span>
@@ -145,12 +179,12 @@ export function RepositoryCreateForm() {
               </div>
             </div>
 
-            <div className="space-y-2 rounded-md border border-dashed border-border p-3">
-              <p className="text-sm text-muted-foreground">
+            <div className="space-y-2 rounded-md bg-well p-3">
+              <p className="text-[13px] text-muted-foreground">
                 Showing agents with a runtime from the <span className="font-medium text-foreground">{namespace}</span> namespace; scans run as agent Tasks.
               </p>
               {noAgentsInNamespace ? (
-                <div className="space-y-2 text-sm text-muted-foreground">
+                <div className="space-y-2 text-[13px] text-muted-foreground">
                   {namespaceAgentCount > 0 ? (
                     <p>
                       None of the {namespaceAgentCount} agent(s) in this namespace has a runtime. Give one a built-in runtime
@@ -172,19 +206,12 @@ export function RepositoryCreateForm() {
                 </div>
               ) : null}
             </div>
+            </FormGroup>
 
+            <FormGroup label="Scanning">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-git-secret" className="text-sm font-medium">Git Secret</label>
-                <SecretNameField
-                  id="security-git-secret"
-                  value={gitSecretRef}
-                  onChange={setGitSecretRef}
-                  placeholder="Optional Git credential secret"
-                />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="security-validation-mode" className="text-sm font-medium">Validation Mode</label>
+                <label htmlFor="security-validation-mode" className="text-[13px] font-semibold">Validation mode</label>
                 <Select value={validationMode} onValueChange={setValidationMode}>
                   <SelectTrigger id="security-validation-mode"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -198,27 +225,24 @@ export function RepositoryCreateForm() {
 
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="security-schedule" className="text-sm font-medium">Schedule</label>
+                <label htmlFor="security-schedule" className="text-[13px] font-semibold">Schedule</label>
                 <Input id="security-schedule" value={schedule} onChange={(event) => setSchedule(event.target.value)} placeholder="0 */6 * * *" />
               </div>
               <div className="space-y-2">
-                <label htmlFor="security-history-days" className="text-sm font-medium">History Window (days)</label>
+                <label htmlFor="security-history-days" className="text-[13px] font-semibold">History Window (days)</label>
                 <Input id="security-history-days" value={historyDays} onChange={(event) => setHistoryDays(event.target.value)} type="number" min={1} />
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label htmlFor="security-sub-path" className="text-sm font-medium">Sub-path</label>
-              <Input id="security-sub-path" value={subPath} onChange={(event) => setSubPath(event.target.value)} placeholder="services/api" />
-            </div>
+            </FormGroup>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => navigate({ to: '/security' })}>Cancel</Button>
-              <Button type="submit" disabled={createRepository.isPending || noAgentsInNamespace}>Register Repository</Button>
+              <Button type="submit" disabled={createRepository.isPending || noAgentsInNamespace}>Register repository</Button>
             </div>
           </form>
-        </CardContent>
       </Card>
-    </div>
+      </div>
+    </Page>
   )
 }

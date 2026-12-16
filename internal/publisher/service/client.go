@@ -13,6 +13,7 @@ import (
 	"time"
 
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/publisher"
 )
 
 type ClientConfig struct {
@@ -273,6 +274,10 @@ func (c *Client) do(request *http.Request, target any) error {
 		var envelope ErrorResponse
 		if decodeErr := decodeStrict(data, &envelope); decodeErr != nil || envelope.Code == "" || envelope.Message == "" {
 			return &ClientError{StatusCode: response.StatusCode, Response: ErrorResponse{Code: "invalid_error_response", Message: "publisher returned an invalid error", Retryable: response.StatusCode >= 500}}
+		}
+		envelope.Stage = response.Header.Get(DeltaRejectionStageHeader)
+		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
+			envelope.Stage = ""
 		}
 		return &ClientError{StatusCode: response.StatusCode, Response: envelope}
 	}

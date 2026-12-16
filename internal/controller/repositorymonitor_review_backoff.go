@@ -324,18 +324,32 @@ func repositoryMonitorReviewFailureReadiness(state repositoryMonitorReviewFailur
 }
 
 type repositoryMonitorRepairFailureState struct {
-	ConsecutiveFailures int
-	MaxAttempts         int
-	LastFailureAt       time.Time
-	NextAttemptAt       time.Time
+	ConsecutiveFailures       int
+	InfrastructureFailures    int
+	MaxAttempts               int
+	MaxInfrastructureFailures int
+	LastFailureAt             time.Time
+	NextAttemptAt             time.Time
+}
+
+func (s repositoryMonitorRepairFailureState) totalFailures() int {
+	return s.ConsecutiveFailures + s.InfrastructureFailures
 }
 
 func (s repositoryMonitorRepairFailureState) parked() bool {
-	return s.ConsecutiveFailures > 0 && s.ConsecutiveFailures >= s.MaxAttempts
+	return (s.ConsecutiveFailures > 0 && s.ConsecutiveFailures >= s.MaxAttempts) ||
+		(s.InfrastructureFailures > 0 && s.InfrastructureFailures >= s.MaxInfrastructureFailures)
+}
+
+func (s repositoryMonitorRepairFailureState) parkedDetail(headSHA string) string {
+	if s.ConsecutiveFailures > 0 && s.ConsecutiveFailures >= s.MaxAttempts {
+		return fmt.Sprintf("repairs parked after %d non-infrastructure failures on head %s; push a new commit or send an explicit repair command to retry", s.ConsecutiveFailures, headSHA)
+	}
+	return fmt.Sprintf("repairs parked after %d infrastructure failures on head %s; push a new commit or send an explicit repair command to retry", s.InfrastructureFailures, headSHA)
 }
 
 func (s repositoryMonitorRepairFailureState) backingOff(now time.Time) bool {
-	return s.ConsecutiveFailures > 0 && !s.parked() && now.Before(s.NextAttemptAt)
+	return s.totalFailures() > 0 && !s.parked() && now.Before(s.NextAttemptAt)
 }
 
 func repositoryMonitorRepairMaxFailedAttempts(spec corev1alpha1.RepositoryMonitorSpec) int {
@@ -379,7 +393,8 @@ func repositoryMonitorRepairFailureStateFromJobs(
 	resetAt time.Time,
 ) repositoryMonitorRepairFailureState {
 	state := repositoryMonitorRepairFailureState{
-		MaxAttempts: repositoryMonitorRepairMaxFailedAttempts(spec),
+		MaxAttempts:               repositoryMonitorRepairMaxFailedAttempts(spec),
+		MaxInfrastructureFailures: repositoryMonitorRepairDefaultMaxInfrastructureFailures,
 	}
 	currentHeadSHA = strings.TrimSpace(currentHeadSHA)
 	jobs = slices.Clone(jobs)
@@ -406,15 +421,20 @@ func repositoryMonitorRepairFailureStateFromJobs(
 		default:
 			continue
 		}
-		if job.LastError == repositoryMonitorIssueSkipStoppedByCommand || job.LastError == repairbudget.PreStartFailureReason {
+		switch job.LastError {
+		case repositoryMonitorIssueSkipStoppedByCommand, repairbudget.PreStartFailureReason:
 			continue
 		}
-		if state.ConsecutiveFailures == 0 {
+		if state.totalFailures() == 0 {
 			state.LastFailureAt = ts
 			seed = job.ID
 		}
-		state.ConsecutiveFailures++
-		if state.ConsecutiveFailures >= state.MaxAttempts {
+		if repairbudget.InfrastructureFailureClass(job.LastError) != "" {
+			state.InfrastructureFailures++
+		} else {
+			state.ConsecutiveFailures++
+		}
+		if state.parked() {
 			break
 		}
 	}
@@ -432,8 +452,8 @@ func repositoryMonitorRepairJobSettledAt(job *store.RepairJob) time.Time {
 }
 
 func finalizeRepositoryMonitorRepairFailureState(spec corev1alpha1.RepositoryMonitorSpec, state repositoryMonitorRepairFailureState, seed string) repositoryMonitorRepairFailureState {
-	if state.ConsecutiveFailures > 0 && !state.LastFailureAt.IsZero() {
-		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorRepairFailedAttemptDelay(spec, state.ConsecutiveFailures, seed))
+	if failures := state.totalFailures(); failures > 0 && !state.LastFailureAt.IsZero() {
+		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorRepairFailedAttemptDelay(spec, failures, seed))
 	}
 	return state
 }

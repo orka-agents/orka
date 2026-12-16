@@ -121,7 +121,7 @@ describe('ToolDetail', () => {
 
     expect(screen.getByText('Custom')).toBeInTheDocument()
 
-    expect(screen.getByText('HTTP Configuration')).toBeInTheDocument()
+    expect(screen.getByText('HTTP configuration')).toBeInTheDocument()
     expect(screen.getByText('http://example.com/api')).toBeInTheDocument()
     expect(screen.getByText('POST')).toBeInTheDocument()
     expect(screen.getByText('30s')).toBeInTheDocument()
@@ -129,7 +129,7 @@ describe('ToolDetail', () => {
     expect(screen.getByText(/X-Custom/)).toBeInTheDocument()
 
     expect(screen.getByText('Parameters (JSON Schema)')).toBeInTheDocument()
-    expect(screen.getByText(/query/)).toBeInTheDocument()
+    expect(screen.getAllByText(/query/).length).toBeGreaterThan(0)
 
     expect(screen.getByText('Status')).toBeInTheDocument()
     expect(screen.getByText('Yes')).toBeInTheDocument()
@@ -197,7 +197,7 @@ describe('ToolDetail', () => {
     expect(screen.getAllByText('default/mcp-pool').length).toBeGreaterThan(0)
     expect(screen.getByText('orka-p-pool-00001')).toBeInTheDocument()
     expect(screen.getByText('orka-p-pool-00001.actors.example.com')).toBeInTheDocument()
-    expect(screen.queryByText('HTTP Configuration')).not.toBeInTheDocument()
+    expect(screen.queryByText('HTTP configuration')).not.toBeInTheDocument()
   })
 
   it('MCP custom tool with transport auth omits empty HTTP URL row', async () => {
@@ -228,9 +228,9 @@ describe('ToolDetail', () => {
       expect(screen.getByText('mcp-auth-tool')).toBeInTheDocument()
     })
 
-    expect(screen.getByText('HTTP Configuration')).toBeInTheDocument()
+    expect(screen.getByText('HTTP configuration')).toBeInTheDocument()
     expect(screen.queryByText('URL:')).not.toBeInTheDocument()
-    expect(screen.getByText('Auth Inject:')).toBeInTheDocument()
+    expect(screen.getByText('Auth inject:')).toBeInTheDocument()
     expect(screen.getByText('header')).toBeInTheDocument()
     expect(screen.getByText('MCP Actor Configuration')).toBeInTheDocument()
   })
@@ -287,6 +287,6 @@ describe('ToolDetail', () => {
     expect(screen.getByText('Built-in')).toBeInTheDocument()
     expect(screen.getByText('Create a new task')).toBeInTheDocument()
 
-    expect(screen.queryByText('HTTP Configuration')).not.toBeInTheDocument()
+    expect(screen.queryByText('HTTP configuration')).not.toBeInTheDocument()
   })
 })

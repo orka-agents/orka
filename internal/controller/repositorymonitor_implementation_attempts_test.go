@@ -116,6 +116,9 @@ func TestRepositoryMonitorImplementationJobErrorClassifiesTaskOutcome(t *testing
 		{"prepare", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
 			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationPrepareFailedReason,
 		}), repositoryMonitorImplementationRejectedBeforePublication},
+		{"unsafe delta rejection", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
+			State: corev1alpha1.TaskDeliveryStateDeliveryConflict, Reason: acpPublicationUnsafeDeltaReasonPrefix + "Content",
+		}), repositoryMonitorImplementationRejectedBeforePublication},
 		{"credential blocked delivery", failedWithDelivery(&corev1alpha1.TaskDeliveryStatus{
 			State: corev1alpha1.TaskDeliveryStateCredentialBlocked, Outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
 		}), repositoryMonitorImplementationRejectedBeforePublication},

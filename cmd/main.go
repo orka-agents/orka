@@ -2571,6 +2571,7 @@ func main() {
 		DurableControlStore:       kubeControlStore,
 		SessionDeleter:            sessionManager,
 		SessionCleanupCompletions: appStorage,
+		SessionIdentity:           taskReconciler,
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,

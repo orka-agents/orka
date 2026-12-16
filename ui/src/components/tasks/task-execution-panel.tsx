@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { SectionHeader } from '@/components/ui/section-header'
+import { DefinitionList } from '@/components/ui/definition-list'
+import { cn } from '@/lib/utils'
 import { TaskStatusBadge } from './task-status-badge'
 import type { Task, ExecutionEvent } from '@/schemas/task'
 import { latestModelContextEvent, latestModelUsageEvents } from '@/lib/execution-events'
@@ -58,6 +60,24 @@ function StateBadge({ value }: { value?: string }) {
   return <Badge variant="secondary" className={statusClass(value)}>{value ?? 'Not reported'}</Badge>
 }
 
+function Panel({ title, caption, wide = false, label, children }: {
+  title: string
+  caption?: React.ReactNode
+  wide?: boolean
+  label?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section
+      aria-label={label}
+      className={cn('flex flex-col gap-3.5', wide ? 'min-w-0 basis-full' : 'min-w-[min(100%,260px)] flex-1')}
+    >
+      <SectionHeader title={title} caption={caption} />
+      {children}
+    </section>
+  )
+}
+
 function compact(value?: string) {
   if (!value) return '—'
   if (value.length <= 28) return value
@@ -94,34 +114,35 @@ function DurableExecution({ task }: { task: Task }) {
   const unknown = execution.state === 'OutcomeUnknown' || execution.outcome === 'OutcomeUnknown'
 
   return (
-    <section className="space-y-3 rounded-md border p-4" aria-label="Durable execution status">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="font-medium">Durable execution</p>
-          <p className="text-xs text-muted-foreground">Prompt acceptance, settlement, and exact runtime fencing</p>
-        </div>
-        <div className="flex gap-2">
-          <StateBadge value={execution.state} />
-          {execution.outcome && <StateBadge value={execution.outcome} />}
-        </div>
+    <Panel
+      wide
+      label="Durable execution status"
+      title="Durable execution"
+      caption="Prompt acceptance, settlement, and exact runtime fencing"
+    >
+      <div className="flex flex-wrap gap-2">
+        <StateBadge value={execution.state} />
+        {execution.outcome && <StateBadge value={execution.outcome} />}
       </div>
       {unknown && (
-        <div className="rounded-md border border-status-failed/30 bg-status-failed-bg p-3 text-sm text-status-failed">
+        <div className="rounded-md border border-status-failed bg-status-failed-bg p-3 text-sm text-status-failed">
           The runtime may have accepted this prompt, but Orka could not prove the outcome. It will not replay the prompt automatically.
         </div>
       )}
-      <div className="grid gap-3 text-sm md:grid-cols-2 lg:grid-cols-3">
-        <div><span className="text-muted-foreground">Attempt</span><div>{execution.attempt ?? task.status?.attempts ?? 0}</div></div>
-        <div><span className="text-muted-foreground">Runtime pool</span><div>{execution.runtimePoolName ?? '—'}</div></div>
-        <div><span className="text-muted-foreground">Session generation</span><div>{execution.runtimeSessionGeneration ?? '—'}</div></div>
-        <div><span className="text-muted-foreground">Prompt ID</span><div className="font-mono text-xs" title={execution.promptID}>{compact(execution.promptID)}</div></div>
-        <div><span className="text-muted-foreground">Runtime instance</span><div className="font-mono text-xs" title={execution.runtimeInstanceID}>{compact(execution.runtimeInstanceID)}</div></div>
-        <div><span className="text-muted-foreground">Controller epoch</span><div>{execution.controllerEpoch ?? '—'}</div></div>
-      </div>
+      <DefinitionList
+        items={[
+          { term: 'Attempt', value: execution.attempt ?? task.status?.attempts ?? 0 },
+          { term: 'Runtime pool', value: execution.runtimePoolName ?? '—' },
+          { term: 'Session generation', value: execution.runtimeSessionGeneration ?? '—' },
+          { term: 'Prompt ID', mono: true, value: <span title={execution.promptID}>{compact(execution.promptID)}</span> },
+          { term: 'Runtime instance', mono: true, value: <span title={execution.runtimeInstanceID}>{compact(execution.runtimeInstanceID)}</span> },
+          { term: 'Controller epoch', value: execution.controllerEpoch ?? '—' },
+        ]}
+      />
       {(execution.reason || execution.message) && (
         <p className="text-sm text-muted-foreground">{[execution.reason, execution.message].filter(Boolean).join(' · ')}</p>
       )}
-    </section>
+    </Panel>
   )
 }
 
@@ -131,28 +152,29 @@ function WorkspaceDelivery({ task }: { task: Task }) {
   if (!delivery && !workspace) return null
 
   return (
-    <section className="space-y-3 rounded-md border p-4" aria-label="Workspace delivery status">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="font-medium">Workspace delivery</p>
-          <p className="text-xs text-muted-foreground">Clean-room validation, publication, and independent remote verification</p>
-        </div>
-        <div className="flex gap-2">
-          <Badge variant="outline" className="capitalize">{workspace?.intent ?? 'read'}</Badge>
-          {delivery?.state && <StateBadge value={delivery.state} />}
-          {delivery?.outcome && delivery.outcome !== delivery.state && <StateBadge value={delivery.outcome} />}
-        </div>
+    <Panel
+      wide
+      label="Workspace delivery status"
+      title="Workspace delivery"
+      caption="Clean-room validation, publication, and independent remote verification"
+    >
+      <div className="flex flex-wrap gap-2">
+        <Badge variant="outline" className="capitalize">{workspace?.intent ?? 'read'}</Badge>
+        {delivery?.state && <StateBadge value={delivery.state} />}
+        {delivery?.outcome && delivery.outcome !== delivery.state && <StateBadge value={delivery.outcome} />}
       </div>
-      <div className="grid gap-3 text-sm md:grid-cols-2 lg:grid-cols-3">
-        <div><span className="text-muted-foreground">Source</span><div>{workspace?.gitRepo ?? delivery?.sourceRepository?.id ?? '—'}</div></div>
-        <div><span className="text-muted-foreground">Publication branch</span><div>{delivery?.branch ?? workspace?.pushBranch ?? '—'}</div></div>
-        <div><span className="text-muted-foreground">Publication ID</span><div className="font-mono text-xs" title={delivery?.publicationID}>{compact(delivery?.publicationID)}</div></div>
-        <div><span className="text-muted-foreground">Expected commit</span><div className="font-mono text-xs" title={delivery?.expectedCommitSHA}>{compact(delivery?.expectedCommitSHA)}</div></div>
-        <div><span className="text-muted-foreground">Verified remote</span><div className="font-mono text-xs" title={delivery?.verifiedRemoteSHA}>{compact(delivery?.verifiedRemoteSHA)}</div></div>
-        <div><span className="text-muted-foreground">Artifact</span><div className="font-mono text-xs" title={delivery?.artifactDigest}>{compact(delivery?.artifactDigest)}</div></div>
-      </div>
+      <DefinitionList
+        items={[
+          { term: 'Source', value: workspace?.gitRepo ?? delivery?.sourceRepository?.id ?? '—' },
+          { term: 'Publication branch', value: delivery?.branch ?? workspace?.pushBranch ?? '—' },
+          { term: 'Publication ID', mono: true, value: <span title={delivery?.publicationID}>{compact(delivery?.publicationID)}</span> },
+          { term: 'Expected commit', mono: true, value: <span title={delivery?.expectedCommitSHA}>{compact(delivery?.expectedCommitSHA)}</span> },
+          { term: 'Verified remote', mono: true, value: <span title={delivery?.verifiedRemoteSHA}>{compact(delivery?.verifiedRemoteSHA)}</span> },
+          { term: 'Artifact', mono: true, value: <span title={delivery?.artifactDigest}>{compact(delivery?.artifactDigest)}</span> },
+        ]}
+      />
       {delivery?.prReceipt && (
-        <div className="rounded-md bg-muted/50 p-3 text-sm">
+        <div className="rounded-md bg-well p-3 text-sm">
           Pull request {delivery.prReceipt.number ? `#${delivery.prReceipt.number}` : delivery.prReceipt.id}
           {delivery.prReceipt.state ? ` · ${delivery.prReceipt.state}` : ''}
           {delivery.prReceipt.baseBranch && delivery.prReceipt.headBranch ? ` · ${delivery.prReceipt.headBranch} → ${delivery.prReceipt.baseBranch}` : ''}
@@ -161,7 +183,7 @@ function WorkspaceDelivery({ task }: { task: Task }) {
       {(delivery?.reason || delivery?.message) && (
         <p className="text-sm text-muted-foreground">{[delivery.reason, delivery.message].filter(Boolean).join(' · ')}</p>
       )}
-    </section>
+    </Panel>
   )
 }
 
@@ -176,12 +198,16 @@ export function TaskExecutionPanel({ task, events = [] }: { task: Task; events?:
     event.inputTokens !== undefined || event.outputTokens !== undefined || event.cachedInputTokens !== undefined)
   const current = stepIndex(phase)
 
+  const facts = [
+    { term: 'Phase:', value: <TaskStatusBadge phase={phase} /> },
+    { term: 'Elapsed:', value: <ElapsedTime startTime={task.status?.startTime} completionTime={task.status?.completionTime} />, mono: true },
+    { term: 'Attempts:', value: task.status?.attempts ?? 0, mono: true },
+    ...(task.status?.message ? [{ term: 'Message:', value: task.status.message }] : []),
+  ]
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Execution</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <>
+      <Panel title="Execution">
         <div className="flex flex-wrap items-center gap-2" data-testid="progress-steps">
           {steps.map((step, index) => {
             const marker = stepMarker(index, current, phase)
@@ -196,59 +222,50 @@ export function TaskExecutionPanel({ task, events = [] }: { task: Task; events?:
             )
           })}
         </div>
+        <DefinitionList items={facts} />
+      </Panel>
 
-        <div className="grid gap-3 text-sm md:grid-cols-2">
-          <div className="flex items-center gap-2"><span className="text-muted-foreground">Phase:</span><TaskStatusBadge phase={phase} /></div>
-          <div className="flex items-center gap-2"><span className="text-muted-foreground">Elapsed:</span><ElapsedTime startTime={task.status?.startTime} completionTime={task.status?.completionTime} /></div>
-          <div><span className="text-muted-foreground">Attempts:</span> {task.status?.attempts ?? 0}</div>
-          {task.status?.message && <div className="md:col-span-2"><span className="text-muted-foreground">Message:</span> {task.status.message}</div>}
-        </div>
-
-        <DurableExecution task={task} />
-        <WorkspaceDelivery task={task} />
-
-        {modelEvents.length > 0 && (
-          <div className="rounded-md border p-3 text-sm" aria-label="GenAI token rollup">
-            <div className="font-medium">GenAI tokens</div>
-            <div className="text-muted-foreground">
-              {usageRecorded ? (
-                <>
-                  {totalIn + totalOut} total · {totalIn} input · {totalOut} output
-                  {totalCachedIn > 0 ? ` · ${totalCachedIn} cached input` : ''}
-                </>
-              ) : (
-                'Usage unavailable: the runtime did not report token counts.'
-              )}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-2 text-xs">
-              {modelEvents.map((event) => (
-                <span key={event.id || event.seq} className="rounded-full bg-muted px-2 py-0.5">
-                  {event.model ?? 'unknown model'}{event.provider ? ` · ${event.provider}` : ''}{event.stopReason ? ` · ${event.stopReason}` : ''}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {contextEvent?.contextWindowSize !== undefined && (
-          <div className="rounded-md border p-3 text-sm" aria-label="GenAI context window">
-            <div className="font-medium">Context window</div>
-            <div className="text-muted-foreground">
-              {contextEvent.contextWindowUsed ?? 0} / {contextEvent.contextWindowSize} tokens used
-              {contextEvent.contextWindowSize > 0
-                ? ` · ${Math.round(((contextEvent.contextWindowUsed ?? 0) / contextEvent.contextWindowSize) * 100)}%`
-                : ''}
-            </div>
-            {(contextEvent.model || contextEvent.provider) && (
-              <div className="mt-2 text-xs text-muted-foreground">
-                {contextEvent.model ?? 'unknown model'}
-                {contextEvent.provider ? ` · ${contextEvent.provider}` : ''}
-              </div>
+      {modelEvents.length > 0 && (
+        <Panel title="GenAI tokens" label="GenAI token rollup">
+          <p className="font-mono text-[13px] font-medium">
+            {usageRecorded ? (
+              <>
+                {totalIn + totalOut} total · {totalIn} input · {totalOut} output
+                {totalCachedIn > 0 ? ` · ${totalCachedIn} cached input` : ''}
+              </>
+            ) : (
+              'Usage unavailable: the runtime did not report token counts.'
             )}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {modelEvents.map((event) => (
+              <span key={event.id || event.seq} className="rounded-sm border border-border px-2 py-0.5 font-mono text-xs">
+                {event.model ?? 'unknown model'}{event.provider ? ` · ${event.provider}` : ''}{event.stopReason ? ` · ${event.stopReason}` : ''}
+              </span>
+            ))}
           </div>
-        )}
+        </Panel>
+      )}
 
-      </CardContent>
-    </Card>
+      {contextEvent?.contextWindowSize !== undefined && (
+        <Panel title="Context window" label="GenAI context window">
+          <p className="font-mono text-[13px] font-medium">
+            {contextEvent.contextWindowUsed ?? 0} / {contextEvent.contextWindowSize} tokens used
+            {contextEvent.contextWindowSize > 0
+              ? ` · ${Math.round(((contextEvent.contextWindowUsed ?? 0) / contextEvent.contextWindowSize) * 100)}%`
+              : ''}
+          </p>
+          {(contextEvent.model || contextEvent.provider) && (
+            <p className="font-mono text-xs text-muted-foreground">
+              {contextEvent.model ?? 'unknown model'}
+              {contextEvent.provider ? ` · ${contextEvent.provider}` : ''}
+            </p>
+          )}
+        </Panel>
+      )}
+
+      <DurableExecution task={task} />
+      <WorkspaceDelivery task={task} />
+    </>
   )
 }
