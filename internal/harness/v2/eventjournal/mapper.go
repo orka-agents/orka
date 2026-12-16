@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -646,6 +647,7 @@ var logicalFieldSensitiveMarkers = []string{
 	"xoxb-",
 	"xoxa-",
 	"xoxp-",
+	"xoxo-",
 	"xoxr-",
 	"xoxs-",
 	"eyj",
@@ -659,6 +661,14 @@ var logicalFieldSensitiveMarkers = []string{
 	"&x-amz-signature=",
 	"&x-goog-signature=",
 }
+
+var simplePathFieldRe = regexp.MustCompile(`^[a-zA-Z0-9_./ -]+$`)
+
+var simplePathMarkers = slices.Concat(logicalFieldSensitiveMarkers, []string{
+	"xapp-", "ya29.", "aiza", "sk_", "rk_", "glpat-", "glptt-", "gldt-", "glrt-",
+	"npm_", "hvs.", "hvb.", "hvr.", "dckr_pat_",
+	"/services/", "/workflows/", "/triggers/", "/api/webhooks/", "/webhookb2/",
+})
 
 var logicalFieldPWDAssignmentRe = regexp.MustCompile(`(?i)pwd[a-z0-9_.-]*["']?\s*(?:[:=]|\z)`)
 var logicalFieldTokenAssignmentRe = regexp.MustCompile(`(?i)token[a-z0-9_.-]*["']?\s*(?:[:=]|\z)`)
@@ -731,14 +741,27 @@ func logicalFieldTruncatesAssignment(value, suffix string) bool {
 }
 
 func logicalFieldsMayReconstructSensitiveMarker(fields []logicalFieldBoundaries) bool {
-	return logicalFieldsHaveSensitiveMarker(fields, false) && logicalFieldsHaveSensitiveMarker(fields, true)
+	boundaries := slices.Concat(fields...)
+	return logicalFieldsHaveSensitiveMarker(boundaries, markerReachability) && logicalFieldsHaveSensitiveMarker(boundaries, markerCopySearch)
 }
 
-func logicalFieldsHaveSensitiveMarker(fields []logicalFieldBoundaries, countCopies bool) bool {
-	var boundaries []logicalFieldBoundary
-	for _, field := range fields {
-		boundaries = append(boundaries, field...)
+type logicalFieldMarkerSearch uint8
+
+const (
+	markerReachability logicalFieldMarkerSearch = iota
+	markerCopySearch
+	markerSimplePaths
+)
+
+func (search logicalFieldMarkerSearch) markers() []string {
+	if search == markerSimplePaths {
+		return simplePathMarkers
 	}
+	return logicalFieldSensitiveMarkers
+}
+
+func logicalFieldsHaveSensitiveMarker(boundaries logicalFieldBoundaries, search logicalFieldMarkerSearch) bool {
+	countCopies := search == markerCopySearch
 	prefixes := make([]string, len(boundaries))
 	suffixes := make([]string, len(boundaries))
 	delimiters := make([]int, 0)
@@ -753,13 +776,13 @@ func logicalFieldsHaveSensitiveMarker(fields []logicalFieldBoundaries, countCopi
 		}
 	}
 	seen := make(map[logicalFieldSensitiveMarkerState]struct{})
-	states, sensitive := initialLogicalFieldMarkerStates(suffixes, delimiters, countCopies, seen)
+	states, sensitive := initialLogicalFieldMarkerStates(suffixes, delimiters, search, seen)
 	if sensitive {
 		return true
 	}
 	for cursor := 0; cursor < len(states); cursor++ {
 		state := states[cursor]
-		marker := logicalFieldSensitiveMarkers[state.marker]
+		marker := search.markers()[state.marker]
 		remaining := marker[state.matched:]
 		for index, boundary := range boundaries {
 			next := state
@@ -823,19 +846,20 @@ func logicalFieldAssignmentPossible(state logicalFieldSensitiveMarkerState, deli
 func initialLogicalFieldMarkerStates(
 	suffixes []string,
 	delimiters []int,
-	countCopies bool,
+	search logicalFieldMarkerSearch,
 	seen map[logicalFieldSensitiveMarkerState]struct{},
 ) ([]logicalFieldSensitiveMarkerState, bool) {
 	states := make([]logicalFieldSensitiveMarkerState, 0)
-	for markerIndex, marker := range logicalFieldSensitiveMarkers {
+	countCopies := search == markerCopySearch
+	for markerIndex, marker := range search.markers() {
 		if len(marker) > len(logicalFieldSensitiveMarkerState{}.used) {
 			return nil, true
 		}
 		var assignmentMarker *regexp.Regexp
-		switch marker {
-		case sensitivePasswordWord:
+		switch {
+		case search != markerSimplePaths && marker == sensitivePasswordWord:
 			assignmentMarker = logicalFieldPWDAssignmentRe
-		case sensitiveTokenWord:
+		case search != markerSimplePaths && marker == sensitiveTokenWord:
 			assignmentMarker = logicalFieldTokenAssignmentRe
 		}
 		for index := range suffixes {
@@ -893,22 +917,31 @@ func foldLogicalFieldMarkerText(value string) string {
 	return logicalFieldWhitespaceRunRe.ReplaceAllString(value, " ")
 }
 
+func logicalFieldsNeedExactSearch(boundaries logicalFieldBoundaries) bool {
+	hasPath := false
+	for _, boundary := range boundaries {
+		if !boundary.whole {
+			return true
+		}
+		hasPath = hasPath || strings.Contains(boundary.prefix, "/")
+	}
+	if !hasPath {
+		return logicalFieldsHaveSensitiveMarker(boundaries, markerReachability)
+	}
+	for _, boundary := range boundaries {
+		if !simplePathFieldRe.MatchString(boundary.prefix) {
+			return true
+		}
+	}
+	return logicalFieldsHaveSensitiveMarker(boundaries, markerSimplePaths)
+}
+
 func permutedLogicalFieldSubsetsSensitive(fields []logicalFieldBoundaries) bool {
 	if len(fields) > maxLogicalFieldPermutationFields {
 		return logicalFieldsMayReconstructSensitiveMarker(fields)
 	}
-	boundaries := make([]logicalFieldBoundary, 0, 4*len(fields))
-	needsExactSearch := false
-	for _, field := range fields {
-		boundaries = append(boundaries, field...)
-		for _, boundary := range field {
-			needsExactSearch = needsExactSearch || !boundary.whole || strings.Contains(boundary.prefix, "/")
-		}
-	}
-	if len(boundaries) < 2 {
-		return false
-	}
-	if !needsExactSearch && !logicalFieldsHaveSensitiveMarker(fields, false) {
+	boundaries := slices.Concat(fields...)
+	if len(boundaries) < 2 || !logicalFieldsNeedExactSearch(boundaries) {
 		return false
 	}
 	previousEqualWhole := make([]int, len(boundaries))

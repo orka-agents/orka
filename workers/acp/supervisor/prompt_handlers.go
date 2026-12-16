@@ -2380,9 +2380,10 @@ const (
 )
 
 type providerUpstreamFailureError struct {
-	Status    int
-	Detail    string
-	RateLimit providerRateLimit
+	InferenceSeq uint64
+	Status       int
+	Detail       string
+	RateLimit    providerRateLimit
 }
 
 func (e providerUpstreamFailureError) code() string {
@@ -2439,7 +2440,7 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 		return result
 	}
 	if failure.RateLimit.limited {
-		attributes := []any{"promptID", promptID, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream}
+		attributes := []any{"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream, "failureCategory", "provider_inference_failed"}
 		if failure.RateLimit.hinted {
 			attributes = append(attributes, "retryAfter", failure.RateLimit.retryAfter.String())
 		}
@@ -2447,7 +2448,8 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 	} else {
 		slog.Error(
 			"ACP prompt settled as failed: the final provider inference request failed upstream",
-			"promptID", promptID, "upstreamStatus", failure.Status,
+			"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.Status,
+			"failureCategory", "provider_inference_failed",
 		)
 	}
 	result.Outcome = acp.PromptOutcomeFailed
