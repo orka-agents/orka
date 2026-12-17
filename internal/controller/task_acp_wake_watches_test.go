@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -274,6 +275,105 @@ func TestACPRuntimePoolTaskWakePredicate(t *testing.T) {
 				t.Fatalf("Update = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestACPRuntimePoolCapacityFlipWakesOnlyTheDispatcher(t *testing.T) {
+	t.Parallel()
+	accepting := &corev1alpha1.RuntimePool{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "pool", UID: "pool-uid", Generation: 2},
+		Status: corev1alpha1.RuntimePoolStatus{
+			ObservedGeneration: 2, Lifecycle: corev1alpha1.RuntimePoolLifecycleServing,
+			AdmissionState: corev1alpha1.RuntimePoolAdmissionAccepting,
+			ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "instance-1", ControllerEpoch: 1},
+			Capacity:       corev1alpha1.RuntimePoolCapacityStatus{MaxResidentSessions: 10, MaxRunningPrompts: 4, RunningPrompts: 3},
+		},
+	}
+	closeFor := func(pool *corev1alpha1.RuntimePool, reason string) {
+		pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+		pool.Status.Conditions = []metav1.Condition{{
+			Type: corev1alpha1.RuntimePoolConditionAdmissionReady, Status: metav1.ConditionFalse, Reason: reason,
+		}}
+	}
+	full := accepting.DeepCopy()
+	full.Status.Capacity.RunningPrompts = 4
+	closeFor(full, corev1alpha1.RuntimePoolReasonAtCapacity)
+
+	queued := make([]client.Object, 0, 25)
+	for i := range 25 {
+		queued = append(queued, wakeTestTask("team", fmt.Sprintf("queued-%02d", i), wakeTestLabel(acpRuntimeTaskPoolLabel, "pool")))
+	}
+	reconciles := func(oldPool, newPool *corev1alpha1.RuntimePool) int {
+		if !acpRuntimePoolTaskWakePredicate().Update(event.UpdateEvent{ObjectOld: oldPool, ObjectNew: newPool}) {
+			return 0
+		}
+		return len(acpRuntimePoolTaskWakeRequests(wakeTestReader(t, queued...))(context.Background(), newPool))
+	}
+
+	if got := reconciles(full, accepting); got != 0 {
+		t.Errorf("a freed slot enqueued %d queued Tasks, want none", got)
+	}
+	if !acpRuntimePoolOpenedForDispatch(full, accepting) {
+		t.Error("a freed slot must still wake the dispatcher")
+	}
+	if got := reconciles(accepting, full); got != 0 {
+		t.Errorf("a filled pool enqueued %d queued Tasks, want none", got)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(oldPool, newPool *corev1alpha1.RuntimePool)
+	}{
+		{name: "draining", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionDraining
+		}},
+		{name: "ambiguous", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAmbiguous
+		}},
+		{name: "closed with free capacity", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Capacity.RunningPrompts = 3
+		}},
+		{name: "full but closed for another reason", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			closeFor(pool, corev1alpha1.RuntimePoolReasonAdmissionClosed)
+		}},
+		{name: "full and closed without a recorded reason", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Conditions = nil
+		}},
+		{name: "full while starting", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting
+		}},
+		{name: "full on a replacement instance", mutate: func(_, pool *corev1alpha1.RuntimePool) {
+			pool.Status.ActiveInstance.RuntimeInstanceID = "instance-2"
+		}},
+		{name: "workspace pool", mutate: func(oldPool, newPool *corev1alpha1.RuntimePool) {
+			oldPool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{}
+			newPool.Spec.ExecutionWorkspace = &corev1alpha1.RuntimePoolExecutionWorkspaceSpec{}
+		}},
+		{name: "workspace-linked pool", mutate: func(oldPool, newPool *corev1alpha1.RuntimePool) {
+			oldPool.Labels = map[string]string{acpExecutionWorkspaceLinkLabel: "workspace"}
+			newPool.Labels = map[string]string{acpExecutionWorkspaceLinkLabel: "workspace"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldPool, newPool := accepting.DeepCopy(), full.DeepCopy()
+			tc.mutate(oldPool, newPool)
+			if got := reconciles(oldPool, newPool); got != len(queued) {
+				t.Errorf("closing admission enqueued %d Tasks, want all %d", got, len(queued))
+			}
+			if got := reconciles(newPool, oldPool); got != len(queued) {
+				t.Errorf("reopening admission enqueued %d Tasks, want all %d", got, len(queued))
+			}
+		})
+	}
+
+	refreshed := accepting.DeepCopy()
+	refreshed.Annotations = map[string]string{acpRuntimeLastDemandAnnotation: "2026-01-01T00:00:00Z"}
+	if got := reconciles(accepting, refreshed); got != 0 {
+		t.Errorf("a demand refresh enqueued %d queued Tasks, want none", got)
+	}
+	refreshed.Annotations["orka.ai/unrelated"] = "changed"
+	if got := reconciles(accepting, refreshed); got != len(queued) {
+		t.Errorf("another annotation enqueued %d Tasks, want all %d", got, len(queued))
 	}
 }
 
