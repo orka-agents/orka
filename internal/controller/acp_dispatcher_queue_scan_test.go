@@ -53,7 +53,7 @@ func TestACPDispatcherQueuedTaskSettlementPredicate(t *testing.T) {
 		{name: "runtime served by provider proxy", entraIdentity: "client-id", mutate: func(task *corev1alpha1.Task) {
 			task.Status.AgentExecutionBinding.RuntimeType = corev1alpha1.AgentRuntimeCodex
 		}},
-		{name: "bound external identity", want: true, mutate: func(task *corev1alpha1.Task) {
+		{name: "bound external identity this controller no longer authorizes", want: true, mutate: func(task *corev1alpha1.Task) {
 			task.Status.AgentExecutionBinding.Agent = &corev1alpha1.AgentExecutionAgentRef{
 				Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: "identity", Instance: "tenant"},
 			}
@@ -66,7 +66,7 @@ func TestACPDispatcherQueuedTaskSettlementPredicate(t *testing.T) {
 			task.Status.AgentExecutionBinding = testACPExecuteBindingForDispatcher()
 			test.mutate(task)
 			dispatcher := &ACPDispatcher{ACPProviderProxyEntraIdentity: test.entraIdentity}
-			if got := dispatcher.queuedTaskMayNeedSettlementBeforeAdmission(task, now); got != test.want {
+			if got := dispatcher.queuedTaskMayNeedSettlementBeforeAdmission(context.Background(), task, now); got != test.want {
 				t.Fatalf("queuedTaskMayNeedSettlementBeforeAdmission() = %t, want %t", got, test.want)
 			}
 		})
@@ -450,4 +450,53 @@ func TestACPDispatcherRechecksQueuedAttempts(t *testing.T) {
 			t.Fatalf("remembered checks = %v, want only the remaining Task", fixture.dispatcher.queuedAttemptChecks)
 		}
 	})
+}
+
+func TestACPDispatcherScanChecksWaitingIdentitiesInTheCache(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const queued = 6
+	fixture := newPickupLoadFixture(t, ctx, queued, 0, 0)
+	fixture.dispatcher.Identity = testIdentityConfig()
+	var agent *corev1alpha1.Agent
+	for i := range queued {
+		task := &corev1alpha1.Task{}
+		key := types.NamespacedName{Namespace: "default", Name: fmt.Sprintf("queued-%05d", i)}
+		if err := fixture.kube.Get(ctx, key, task); err != nil {
+			t.Fatal(err)
+		}
+		if agent == nil {
+			agent = grantedIdentityAgentForTest(task)
+			if err := fixture.kube.Create(ctx, agent); err != nil {
+				t.Fatal(err)
+			}
+		}
+		task.Status.AgentExecutionBinding.Agent = &corev1alpha1.AgentExecutionAgentRef{
+			Namespace: agent.Namespace, Name: agent.Name, UID: agent.UID, Generation: agent.Generation,
+			Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
+		}
+		if err := fixture.kube.Status().Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.scan(t, ctx)
+	if steady, _ := fixture.scan(t, ctx); steady.liveReads() != 0 {
+		t.Fatalf("scan cost %s, want no live read while every identity is granted", steady)
+	}
+	agent.Status.IdentityClaim.Releasing = true
+	if err := fixture.kube.Update(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	fixture.scan(t, ctx)
+	for i := range queued {
+		task := &corev1alpha1.Task{}
+		key := types.NamespacedName{Namespace: "default", Name: fmt.Sprintf("queued-%05d", i)}
+		if err := fixture.kube.Get(ctx, key, task); err != nil {
+			t.Fatal(err)
+		}
+		if task.Status.Execution.State != corev1alpha1.TaskExecutionStateFailed ||
+			task.Status.Execution.Reason != taskExecutionReasonIdentityUnavailable {
+			t.Fatalf("%s = %s/%s, want it failed with no worker slot free", key.Name, task.Status.Execution.State, task.Status.Execution.Reason)
+		}
+	}
 }
