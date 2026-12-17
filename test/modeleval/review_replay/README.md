@@ -87,7 +87,11 @@ For completed reviews, take `recordHead`, `verdict`, `blocking` (count of open b
 python3 "$replay/cycle_score.py" "$work/plan.json" "$work/attempts.jsonl"
 ```
 
-The report separates results by arm, truth and stage. Tokens per correct outcome divide all observed spend, including failures and retries, by successful cases. Missing runs, incomplete accounting or zero successes leave that ratio unset for the affected group. Compare overall ratios only when `comparable` is true, and inspect correctness and escalation counts before interpreting savings. Token totals alone do not establish billing cost.
+The report separates results by arm, truth and stage. Each arm's `perCorrect` divides all observed usage, including failures and retries, by successful cases. It reports requests, attempts, failed attempts, tool calls, fresh input, cached input, output and total tokens. `tokensPerCorrect` is the same token ratio. Missing runs, incomplete accounting or zero successes leave these ratios unset for the affected group.
+
+The first planned arm is the `baseline`. Each other arm is paired with it by case ID and trial. In `paired`, `delta` is the candidate total minus the baseline total over all scheduled cases. A negative request count means fewer model requests. Check `outcomes` even when overall accuracy is unchanged. `bothCorrect` includes successful retries, `gained` means only the candidate succeeded, `lost` means only the baseline succeeded and `neitherCorrect` means both failed. `deltaByOutcome` shows which groups contributed to the total. These groups depend on the results and cannot substitute for the full comparison.
+
+A missing run prevents pairing. A pair with incomplete usage still contributes to outcomes. Either condition withholds both deltas for the affected group. Compare overall ratios only when `comparable` is true, and inspect correctness and escalation counts before interpreting savings. Counts alone do not establish billing cost.
 
 ## Replay scheduling and delivery
 

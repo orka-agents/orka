@@ -14,6 +14,17 @@ FIELDS = (
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 TRUTHS = ("clean", "defect", "human")
 ROLES = ("review", "repair", "re_review")
+SUCCESS = ("correct", "recovered")
+COSTS = (
+    "requests",
+    "attempts",
+    "failedAttempts",
+    "toolCalls",
+    "freshInput",
+    "cachedInput",
+    "output",
+    "tokens",
+)
 
 
 def require(condition, message):
@@ -158,7 +169,7 @@ def aggregate(runs):
         for role, usage in stages:
             totals.update(usage)
             by_role[role].update(usage)
-    correct = outcomes["correct"] + outcomes["recovered"]
+    correct = sum(outcomes[outcome] for outcome in SUCCESS)
     comparable = bool(correct and not totals["incomplete"] and not outcomes["missing"])
     return {
         "scheduled": len(runs),
@@ -167,6 +178,55 @@ def aggregate(runs):
         "observed": dict(totals),
         "stages": {role: dict(stats) for role, stats in by_role.items()},
         "tokensPerCorrect": totals["tokens"] / correct if comparable else None,
+        "perCorrect": {k: totals[k] / correct for k in COSTS} if comparable else None,
+    }
+
+
+def cost_delta(pairs):
+    totals = dict.fromkeys(COSTS, 0)
+    stages = {role: dict.fromkeys(COSTS, 0) for role in ROLES}
+    for before, after in pairs:
+        for sign, (_, attempts) in ((-1, before), (1, after)):
+            for role, usage in attempts:
+                for key in COSTS:
+                    change = sign * usage[key]
+                    totals[key] += change
+                    stages[role][key] += change
+    return {"total": totals, "stages": stages}
+
+
+def paired(reference, candidate, keys):
+    groups = {
+        (True, True): "bothCorrect",
+        (False, True): "gained",
+        (True, False): "lost",
+        (False, False): "neitherCorrect",
+    }
+    buckets = {name: [] for name in groups.values()}
+    missing = incomplete = 0
+    pairs = []
+    for key in keys:
+        if key not in reference or key not in candidate:
+            missing += 1
+            continue
+        pair = reference[key], candidate[key]
+        if any(usage["incomplete"] for _, stages in pair for _, usage in stages):
+            incomplete += 1
+        outcome = tuple(run[0] in SUCCESS for run in pair)
+        buckets[groups[outcome]].append(pair)
+        pairs.append(pair)
+    measured = not (missing or incomplete)
+    return {
+        "scheduled": len(keys),
+        "missingPairs": missing,
+        "incompletePairs": incomplete,
+        "outcomes": {name: len(group) for name, group in buckets.items()},
+        "delta": cost_delta(pairs) if measured else None,
+        "deltaByOutcome": {
+            name: cost_delta(group) for name, group in buckets.items() if group
+        }
+        if measured
+        else None,
     }
 
 
@@ -209,21 +269,40 @@ def score(plan, rows):
             observed.append((stage["role"], meter(stage)))
         runs[arm][key] = result(cases[key], stages), observed
 
+    by_truth = {
+        truth: [key for key, case in cases.items() if case["truth"] == truth]
+        for truth in TRUTHS
+    }
     summary = {}
     for arm, recorded in runs.items():
         ordered = {key: recorded.get(key, ("missing", [])) for key in cases}
         summary[arm] = {
             "all": aggregate(list(ordered.values())),
             "byTruth": {
-                truth: aggregate(
-                    [ordered[k] for k, case in cases.items() if case["truth"] == truth]
-                )
-                for truth in TRUTHS
-                if any(case["truth"] == truth for case in cases.values())
+                truth: aggregate([ordered[key] for key in keys])
+                for truth, keys in by_truth.items()
+                if keys
             },
         }
     comparable = all(s["all"]["tokensPerCorrect"] is not None for s in summary.values())
-    return {"arms": summary, "comparable": comparable}
+    baseline = arms[0]
+    comparisons = {
+        arm: {
+            "all": paired(runs[baseline], runs[arm], cases),
+            "byTruth": {
+                truth: paired(runs[baseline], runs[arm], keys)
+                for truth, keys in by_truth.items()
+                if keys
+            },
+        }
+        for arm in arms[1:]
+    }
+    return {
+        "arms": summary,
+        "comparable": comparable,
+        "baseline": baseline,
+        "paired": comparisons,
+    }
 
 
 def main():

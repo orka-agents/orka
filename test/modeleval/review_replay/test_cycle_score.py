@@ -223,5 +223,115 @@ class OutcomeTests(unittest.TestCase):
             score(self.plan, self.rows)
 
 
+class PairedTests(unittest.TestCase):
+    def test_requests_can_change_without_changing_tokens(self):
+        plan, rows = evidence()
+        rows[1]["stages"][1]["usage"].append({"last": counts(1), "total": counts(2)})
+        rows[4]["stages"][1]["usage"] = [{"last": counts(2), "total": counts(2)}]
+        report = score(plan, reversed(rows))
+        self.assertEqual(report["baseline"], "A")
+        pair = report["paired"]["B"]
+        delta = pair["all"]["delta"]
+        self.assertEqual(delta["total"]["requests"], -1)
+        self.assertEqual(delta["total"]["tokens"], 0)
+        self.assertEqual(delta["stages"]["repair"]["requests"], -1)
+        self.assertEqual(
+            pair["byTruth"]["clean"]["delta"]["stages"]["repair"]["requests"], 0
+        )
+        self.assertEqual(pair["all"]["deltaByOutcome"], {"bothCorrect": delta})
+        plan["arms"].reverse()
+        reverse = score(plan, rows)["paired"]["A"]["all"]["delta"]
+        self.assertEqual(reverse["total"]["requests"], 1)
+
+    def test_recovered_pair_charges_failed_attempt(self):
+        plan, rows = evidence()
+        rows[1]["stages"].insert(1, stage("repair", OLD, state="failed"))
+        report = score(plan, rows)
+        costs = report["arms"]["A"]["byTruth"]["defect"]["perCorrect"]
+        self.assertEqual(costs["tokens"], 480)
+        self.assertEqual(costs["requests"], 4)
+        self.assertEqual(costs["failedAttempts"], 1)
+        pair = report["paired"]["B"]["all"]
+        self.assertEqual(pair["outcomes"]["bothCorrect"], 3)
+        self.assertEqual(
+            pair["deltaByOutcome"]["bothCorrect"]["total"],
+            {
+                "requests": -1,
+                "attempts": -1,
+                "failedAttempts": -1,
+                "toolCalls": -2,
+                "freshInput": -30,
+                "cachedInput": -70,
+                "output": -20,
+                "tokens": -120,
+            },
+        )
+
+    def test_equal_accuracy_can_hide_gains_and_losses(self):
+        plan, rows = evidence()
+        rows[0]["stages"].extend(rows[1]["stages"][1:])
+        rows[4]["stages"].pop()
+        for index in (2, 5):
+            rows[index]["stages"][0]["matched"] = False
+        rows[5]["stages"][0]["toolCalls"] = 3
+        report = score(plan, rows)
+        pair = report["paired"]["B"]["all"]
+        self.assertEqual(
+            pair["outcomes"],
+            {
+                "bothCorrect": 0,
+                "gained": 1,
+                "lost": 1,
+                "neitherCorrect": 1,
+            },
+        )
+        groups = pair["deltaByOutcome"]
+        self.assertEqual(groups["gained"]["total"]["requests"], -2)
+        self.assertEqual(groups["lost"]["total"]["requests"], -1)
+        self.assertEqual(groups["neitherCorrect"]["total"]["toolCalls"], 1)
+        self.assertEqual(pair["delta"]["total"]["requests"], -3)
+        self.assertEqual(pair["delta"]["total"]["toolCalls"], -5)
+        self.assertEqual(report["arms"]["A"]["all"]["perCorrect"]["requests"], 7)
+        self.assertIsNone(report["arms"]["A"]["byTruth"]["human"]["perCorrect"])
+
+    def test_pairs_use_scheduled_trial_and_compare_each_arm_to_first(self):
+        plan, rows = evidence()
+        plan["arms"].append("C")
+        rows.extend([{**row, "arm": "C"} for row in rows[:3]])
+        plan["cases"].append({**plan["cases"][0], "trial": 2})
+        rows.extend([{**row, "trial": 2} for row in rows[::3]])
+        rows[3]["stages"] = [stage("review", OLD, state="failed")]
+        rows[-3]["stages"] = [stage("review", OLD, state="failed")]
+        paired = score(plan, rows[3:] + rows[:3])["paired"]
+        self.assertEqual(paired["B"]["all"]["scheduled"], 4)
+        clean = paired["B"]["byTruth"]["clean"]["outcomes"]
+        self.assertEqual(clean["lost"], 1)
+        self.assertEqual(clean["gained"], 1)
+        self.assertEqual(paired["C"]["all"]["outcomes"]["bothCorrect"], 3)
+        self.assertEqual(paired["C"]["all"]["outcomes"]["gained"], 1)
+
+    def test_missing_and_partial_pairs_withhold_deltas_for_affected_groups(self):
+        plan, rows = evidence()
+        rows.pop()
+        for index in (1, 4):
+            rows[index]["stages"][1]["complete"] = False
+        report = score(plan, rows)
+        paired = report["paired"]["B"]
+        self.assertFalse(report["comparable"])
+        self.assertEqual(paired["all"]["missingPairs"], 1)
+        self.assertEqual(paired["all"]["incompletePairs"], 1)
+        self.assertEqual(paired["all"]["outcomes"]["bothCorrect"], 2)
+        for group in (
+            paired["all"],
+            paired["byTruth"]["defect"],
+            paired["byTruth"]["human"],
+        ):
+            self.assertIsNone(group["delta"])
+            self.assertIsNone(group["deltaByOutcome"])
+        self.assertEqual(paired["byTruth"]["clean"]["delta"]["total"]["tokens"], 0)
+        self.assertIsNone(report["arms"]["A"]["all"]["perCorrect"])
+        self.assertIsNone(report["arms"]["B"]["all"]["perCorrect"])
+
+
 if __name__ == "__main__":
     unittest.main()
