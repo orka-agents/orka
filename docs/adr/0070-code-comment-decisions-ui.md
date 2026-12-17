@@ -222,7 +222,7 @@ grouped by package and ordered by source position as of round 2.
 
 ### `ui/src/components/usage`
 
-- **Usage page keeps the pinned report while paging** (`UsagePage placeholderData`): The usage report query reuses the previous result as placeholder data only when it has the same asOf and page offset, so expanded record details stay mounted while the page pins the report they already display.
+- **Usage page keeps the pinned report while paging** (`UsagePageContent initialData`): A usage report query pinned to an asOf starts from the live report already in the query cache when that has the same asOf and page offset, and never goes stale, so expanded record details stay mounted and the pinned report is not fetched again.
 - **Usage records link to a Task only when its UID matches** (`TaskRecordLink`): Task names are reused, so TaskRecordLink links a usage record to the live Task only when the Task fetched by name has the same UID as the record, checked once when the record is expanded.
 
 ### `ui/src/demo/data`
