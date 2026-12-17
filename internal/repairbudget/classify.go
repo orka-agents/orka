@@ -68,7 +68,8 @@ func unadmittedExecution(execution *corev1alpha1.TaskExecutionStatus) bool {
 	if execution == nil {
 		return false
 	}
-	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" {
+	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" &&
+		execution.Reason != corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable {
 		return false
 	}
 	return *execution == (corev1alpha1.TaskExecutionStatus{

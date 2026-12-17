@@ -18,6 +18,9 @@ func TestClassifyPreStartFailure(t *testing.T) {
 		{name: "Codex refusal", want: codexNativeToolRefusal},
 		{name: "unknown message", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.Message = "private details" }, want: genericDiagnostic},
 		{name: "invalid workspace", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.Reason = "InvalidWorkspace" }, want: genericDiagnostic},
+		{name: "publication capability unavailable", edit: func(status *corev1alpha1.TaskStatus) {
+			status.Execution.Reason = corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+		}, want: genericDiagnostic},
 		{name: "ambiguous failure", edit: func(status *corev1alpha1.TaskStatus) { status.Execution = nil }},
 		{name: "started", edit: func(status *corev1alpha1.TaskStatus) { now := metav1.Now(); status.StartTime = &now }},
 		{name: "pending", edit: func(status *corev1alpha1.TaskStatus) { status.Phase = corev1alpha1.TaskPhasePending }},

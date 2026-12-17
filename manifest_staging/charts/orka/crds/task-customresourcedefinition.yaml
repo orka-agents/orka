@@ -1860,7 +1860,7 @@ spec:
                   forgeCredentialRef:
                     description: |-
                       ForgeCredentialRef references the forge API credential used only for pull
-                      request reconciliation when createPR=true.
+                      request reconciliation when createPR=true and for the publication comment.
                     properties:
                       key:
                         default: token
@@ -1907,9 +1907,26 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  mergeSHA:
+                    description: |-
+                      MergeSHA opts the publication into a base merge: the base commit the
+                      publisher merges into the head in its clean room and records as the second
+                      parent of the published commit, after the head baseline. It must be
+                      reachable from PRBaseBranch when the publisher checks it before pushing, and
+                      the head update stays a fast-forward under ExpectedRemoteSHA; nothing is
+                      rebased or force-pushed. Requires write workspace intent, ExpectedRemoteSHA
+                      and PRBaseBranch, and must differ from ExpectedRemoteSHA in the same
+                      object format. Omitted keeps single-parent publication. It is supported
+                      only for agent Tasks using the trusted ACP publisher boundary, and a Task
+                      fails before its prompt with PublicationCapabilityUnavailable while the
+                      publisher does not support base-merge publication.
+                    maxLength: 64
+                    pattern: ^([a-f0-9]{40}|[a-f0-9]{64})$
+                    type: string
                   prBaseBranch:
-                    description: PRBaseBranch is the upstream branch targeted when
-                      CreatePR is true.
+                    description: |-
+                      PRBaseBranch is the upstream branch targeted when CreatePR is true, and the
+                      branch MergeSHA must be reachable from.
                     maxLength: 255
                     type: string
                   prBody:
@@ -1937,6 +1954,44 @@ spec:
                     x-kubernetes-validations:
                     - message: prTitle must not be whitespace-only
                       rule: self == '' || self.trim() != ''
+                  publication:
+                    description: |-
+                      Publication configures optional effects the publisher performs after
+                      branch delivery. Omitted keeps branch and pull request delivery unchanged.
+                      It is supported only for agent Tasks using the trusted ACP publisher boundary.
+                    properties:
+                      comment:
+                        description: |-
+                          Comment opts the publication into one pull request comment whose body comes
+                          from a declared Task result field.
+                        properties:
+                          maxBytes:
+                            description: |-
+                              MaxBytes caps the comment body in bytes after redaction; a longer body is
+                              truncated. Omitted uses 65536, the forge's comment size limit.
+                            format: int32
+                            maximum: 65536
+                            minimum: 1
+                            type: integer
+                          pullRequestNumber:
+                            description: |-
+                              PullRequestNumber targets an existing pull request in the source
+                              repository whose head is the publication branch. Exactly one of
+                              PullRequestNumber and CreatePR selects the target pull request.
+                            format: int64
+                            minimum: 1
+                            type: integer
+                          source:
+                            description: |-
+                              Source is the declared Task result field that supplies the comment body.
+                              TaskResult is the Task's stored result.
+                            enum:
+                            - TaskResult
+                            type: string
+                        required:
+                        - source
+                        type: object
+                    type: object
                   publicationCredentialRef:
                     description: |-
                       PublicationCredentialRef references the target-repository write credential
@@ -2106,6 +2161,30 @@ spec:
                     query parameters, or fragments
                   rule: '!has(self.publicationGitRepo) || (!self.publicationGitRepo.matches(''(?i)^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@'')
                     && !self.publicationGitRepo.contains(''?'') && !self.publicationGitRepo.contains(''#''))'
+                - message: mergeSHA requires write workspace intent
+                  rule: '!has(self.mergeSHA) || (has(self.intent) && self.intent ==
+                    ''write'')'
+                - message: mergeSHA requires expectedRemoteSHA and must differ from
+                    it
+                  rule: '!has(self.mergeSHA) || (has(self.expectedRemoteSHA) && self.mergeSHA
+                    != self.expectedRemoteSHA)'
+                - message: mergeSHA and expectedRemoteSHA must use the same object
+                    format
+                  rule: '!has(self.mergeSHA) || !has(self.expectedRemoteSHA) || size(self.mergeSHA)
+                    == size(self.expectedRemoteSHA)'
+                - message: mergeSHA requires prBaseBranch
+                  rule: '!has(self.mergeSHA) || (has(self.prBaseBranch) && self.prBaseBranch.size()
+                    > 0)'
+                - message: publication.comment requires write workspace intent
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || (has(self.intent) && self.intent == ''write'')'
+                - message: 'publication.comment requires exactly one pull request
+                    target: createPR or pullRequestNumber'
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || (has(self.createPR) && self.createPR) != has(self.publication.comment.pullRequestNumber)'
+                - message: publication.comment requires forgeCredentialRef
+                  rule: '!has(self.publication) || !has(self.publication.comment)
+                    || has(self.forgeCredentialRef)'
             required:
             - type
             type: object
@@ -2164,6 +2243,10 @@ spec:
             - message: execution.workspace is only supported for agent Tasks
               rule: '!has(self.execution) || !has(self.execution.workspace) || self.type
                 == ''agent'''
+            - message: workspace.mergeSHA and workspace.publication are only supported
+                for agent Tasks
+              rule: self.type == 'agent' || !has(self.workspace) || (!has(self.workspace.mergeSHA)
+                && !has(self.workspace.publication))
             - message: agentRuntime.permissionDecisions Requester is only supported
                 for agent Tasks
               rule: self.type == 'agent' || !has(self.agentRuntime) || !has(self.agentRuntime.permissionDecisions)
@@ -2724,6 +2807,81 @@ spec:
                       prefix.
                     maxLength: 255
                     type: string
+                  comment:
+                    description: Comment is present only when workspace.publication.comment
+                      was requested.
+                    properties:
+                      bodyDigest:
+                        description: BodyDigest is the digest of the redacted, bounded
+                          body last posted.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      commentID:
+                        description: CommentID is the provider's durable comment identifier.
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      identity:
+                        description: |-
+                          Identity is the comment's idempotency identity: a digest of the target
+                          repository, the pull request number and the Session UID, or the Task UID
+                          when the Task has no sessionRef. A continuation Task in the same Session
+                          derives the same identity and updates the same comment. The comment's
+                          hidden marker carries this identity.
+                        pattern: ^sha256:[a-f0-9]{64}$
+                        type: string
+                      lastTransitionTime:
+                        description: LastTransitionTime is the last comment delivery
+                          state transition time.
+                        format: date-time
+                        type: string
+                      message:
+                        description: Message contains bounded, sanitized comment delivery
+                          context.
+                        maxLength: 1024
+                        type: string
+                      pullRequestNumber:
+                        description: PullRequestNumber is the pull request the comment
+                          targets.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      reason:
+                        description: Reason is a stable machine-readable explanation
+                          for State.
+                        maxLength: 128
+                        pattern: ^[A-Za-z][A-Za-z0-9._-]{0,127}$
+                        type: string
+                      state:
+                        description: State is the comment delivery state.
+                        enum:
+                        - Posted
+                        - Updated
+                        - Unchanged
+                        - Skipped
+                        - Refused
+                        - OutcomeUnknown
+                        type: string
+                      truncated:
+                        description: Truncated reports that the posted body was cut
+                          to the configured size cap.
+                        type: boolean
+                      url:
+                        description: URL is the canonical user-facing comment URL.
+                          It must not contain credentials.
+                        maxLength: 2048
+                        type: string
+                    required:
+                    - state
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a delivered comment records its commentID, identity
+                        and pullRequestNumber
+                      rule: '!(self.state in [''Posted'', ''Updated'', ''Unchanged''])
+                        || (has(self.commentID) && has(self.identity) && has(self.pullRequestNumber))'
+                    - message: an undelivered comment records a reason
+                      rule: '!(self.state in [''Skipped'', ''Refused'', ''OutcomeUnknown''])
+                        || has(self.reason)'
                   expectedCommitSHA:
                     description: ExpectedCommitSHA is the exact Orka-owned commit
                       prepared for publication.

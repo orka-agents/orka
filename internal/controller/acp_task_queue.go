@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -122,6 +123,9 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	}
 	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
+	}
+	if message := cmp.Or(unavailableACPPublicationCapability(frozenTask), unavailableACPPublicationCapability(task)); message != "" {
+		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message)
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
 	var pool *corev1alpha1.RuntimePool
@@ -1368,6 +1372,20 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		return fmt.Errorf("createPR requires forgeCredentialRef before prompt execution")
 	}
 	return nil
+}
+
+func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
+	if task == nil || task.Spec.Workspace == nil {
+		return ""
+	}
+	workspace := task.Spec.Workspace
+	if strings.TrimSpace(workspace.MergeSHA) != "" {
+		return "workspace.mergeSHA requires base-merge publication, which the publisher does not support yet"
+	}
+	if workspace.Publication != nil && workspace.Publication.Comment != nil {
+		return "workspace.publication.comment requires publication comments, which the publisher does not support yet"
+	}
+	return ""
 }
 
 func validateACPWorkspaceAllowedPaths(workspace *corev1alpha1.WorkspaceConfig) error {
