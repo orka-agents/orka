@@ -200,3 +200,45 @@ func TestACPDispatcherReserveTaskLeavesRecordedCapacityWaitUnwritten(t *testing.
 		t.Fatalf("repeated refusal: %s, want one live Task read and no write", repeated)
 	}
 }
+
+func TestACPDispatcherScanDropsTasksAwaitingEpochRecovery(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*corev1alpha1.Task)
+	}{
+		{name: "newer controller epoch", mutate: func(task *corev1alpha1.Task) {
+			task.Status.Execution.ControllerEpoch = 2
+		}},
+		{name: "unvalidated source identity", mutate: func(task *corev1alpha1.Task) {
+			task.Status.AgentExecutionBinding.Task.UID = "original-task-uid"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			fixture := newPickupLoadFixture(t, ctx, 0, 0, 1)
+			fixture.setNewPoolLoad(t, ctx, 0, 0)
+			held := &corev1alpha1.Task{}
+			if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), held); err != nil {
+				t.Fatal(err)
+			}
+			test.mutate(held)
+			if err := fixture.kube.Status().Update(ctx, held); err != nil {
+				t.Fatal(err)
+			}
+			fixture.dispatcher.staleRecoveryMu.Lock()
+			defer fixture.dispatcher.staleRecoveryMu.Unlock()
+			cost, _ := fixture.scan(t, ctx)
+			if cost.liveReads() != 0 {
+				t.Fatalf("scan cost %s, want no live read for a Task held for recovery", cost)
+			}
+			after := &corev1alpha1.Task{}
+			if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(held), after); err != nil {
+				t.Fatal(err)
+			}
+			if after.ResourceVersion != held.ResourceVersion {
+				t.Fatalf("held Task changed from %#v to %#v", held.Status.Execution, after.Status.Execution)
+			}
+		})
+	}
+}

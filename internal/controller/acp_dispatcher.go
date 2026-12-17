@@ -305,12 +305,19 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 		}
 		queued = append(queued, task)
 	}
+	fence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return err
+	}
 	scanStarted := time.Now().UTC()
 	sortACPTasksByQueuePriority(queued, scanStarted)
 	timer.queued = len(queued)
 	admissible := queued[:0]
 	for _, queuedTask := range queued {
 		acpPreDispatch.mark(queuedTask, acpPreDispatchScanned)
+		if queuedTask.Status.Execution.ControllerEpoch != fence.Epoch || acpTaskHasUnvalidatedSourceIdentity(queuedTask) {
+			continue
+		}
 		if !d.queuedTaskMayNeedSettlementBeforeAdmission(queuedTask, scanStarted) {
 			if !d.isActive(queuedTask.UID) {
 				admissible = append(admissible, queuedTask)
@@ -367,7 +374,7 @@ dispatchLoop:
 		}
 	}
 	timer.mark("reservation")
-	err := d.reapIdlePoolsWithRetirement(ctx, tasks.Items, retirePools)
+	err = d.reapIdlePoolsWithRetirement(ctx, tasks.Items, retirePools)
 	timer.mark("poolAccounting")
 	return err
 }
