@@ -31,6 +31,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
@@ -396,7 +397,7 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 			DesiredReplicas: 1, Capacity: &corev1alpha1.RuntimePoolCapacitySpec{MaxResidentSessions: 1, MaxRunningPrompts: 1},
 		},
 		Status: corev1alpha1.RuntimePoolStatus{
-			Lifecycle: corev1alpha1.RuntimePoolLifecycleServing,
+			Lifecycle:      corev1alpha1.RuntimePoolLifecycleServing,
 			ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "busy-pod.boot-id", ControllerEpoch: 1},
 		},
 	}
@@ -749,7 +750,7 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(task)}
-	steadyPass := func(label string) pickupLoadSnapshot {
+	steadyPass := func(label string, recheck time.Duration) pickupLoadSnapshot {
 		if _, err := reconciler.Reconcile(ctx, request); err != nil {
 			t.Fatal(err)
 		}
@@ -760,9 +761,12 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 		}
 		pass := counts.snapshot().since(before)
 		t.Logf("PICKUP %s requeueAfter=%s: %s", label, result.RequeueAfter, pass)
+		if !pickupLoadReportOnly() && (result.RequeueAfter != recheck || result.Priority == nil || *result.Priority != handler.LowPriority) {
+			t.Fatalf("%s result = %#v, want a low priority recheck after %s", label, result, recheck)
+		}
 		return pass
 	}
-	queuedPass := steadyPass("queuedTaskReconcilePass")
+	queuedPass := steadyPass("queuedTaskReconcilePass", 30*time.Second)
 	if state := current().Status.Execution.State; state != corev1alpha1.TaskExecutionStateQueued {
 		t.Fatalf("task execution state after queued passes = %s, want Queued", state)
 	}
@@ -777,7 +781,7 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 	if err := kube.Status().Update(ctx, running); err != nil {
 		t.Fatal(err)
 	}
-	if runningPass := steadyPass("runningTaskReconcilePass"); runningPass.writes != 0 {
+	if runningPass := steadyPass("runningTaskReconcilePass", time.Second); runningPass.writes != 0 {
 		t.Fatalf("steady running pass wrote to the API: %s", runningPass)
 	}
 }

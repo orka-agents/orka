@@ -19,11 +19,13 @@ import (
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 	workspaceprovider "github.com/orka-agents/orka-workspace/sdk"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/workspace/statusrules"
 )
@@ -55,6 +57,8 @@ const (
 	DefaultACPQueueAgingInterval = 30 * time.Second
 	DefaultACPQueueMaximumWait   = 5 * time.Minute
 	acpQueuedTaskRecheckInterval = 5 * time.Second
+
+	acpWatchedQueuedTaskRecheckInterval = 30 * time.Second
 )
 
 var errACPWorkspaceRecoveryPending = fmt.Errorf("execution workspace recovery is pending: %w", store.ErrNotReady)
@@ -191,11 +195,7 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 				r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPRuntimePoolRebound", "Rebound pre-submission attempt %d to replacement RuntimePool %s", task.Status.Execution.Attempt, pool.Name)
 			}
 		}
-		if !externalDispatch && (task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
-			task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved) {
-			return ctrl.Result{RequeueAfter: acpQueuedTaskRecheckInterval}, nil
-		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		return acpBackgroundRecheck(acpWaitingTaskRecheckInterval(task, plan, externalDispatch)), nil
 	}
 	if task.UID == "" {
 		return r.failTask(ctx, task, "Task UID is required for ACP prompt identity")
@@ -486,6 +486,24 @@ func taskExecutionHasRuntimeOrSessionBinding(status *corev1alpha1.TaskExecutionS
 		strings.TrimSpace(status.RuntimeSessionSupervisorBootID) != "" ||
 		strings.TrimSpace(status.RuntimeSessionProfileDigest) != "" || strings.TrimSpace(status.RuntimeSessionMCPDigest) != "" ||
 		strings.TrimSpace(status.RuntimeSessionWorkspaceDigest) != "" || status.RuntimeSessionRecreationPending)
+}
+
+func acpBackgroundRecheck(after time.Duration) ctrl.Result {
+	return ctrl.Result{RequeueAfter: after, Priority: new(handler.LowPriority)}
+}
+
+func acpWaitingTaskRecheckInterval(task *corev1alpha1.Task, plan ACPRuntimePlan, external bool) time.Duration {
+	switch task.Status.Execution.State {
+	case corev1alpha1.TaskExecutionStateQueued:
+		if !external && plan.Workspace == nil && labels.ParentTaskName(task.Labels, task.Annotations) == "" {
+			return acpWatchedQueuedTaskRecheckInterval
+		}
+		return acpQueuedTaskRecheckInterval
+	case corev1alpha1.TaskExecutionStateReserved:
+		return acpQueuedTaskRecheckInterval
+	default:
+		return time.Second
+	}
 }
 
 func (r *TaskReconciler) queuedACPPromptAttempt(

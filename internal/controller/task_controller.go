@@ -2055,7 +2055,7 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		if err := r.syncACPWaitingForApproval(ctx, task); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		return acpBackgroundRecheck(time.Second), nil
 	}
 
 	if task.Spec.Timeout != nil && task.Status.StartTime != nil {

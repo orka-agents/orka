@@ -17,12 +17,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 )
 
 func wakeTestTask(namespace, name string, mutate ...func(*corev1alpha1.Task)) *corev1alpha1.Task {
@@ -445,5 +447,74 @@ func TestExecutionBindingRefusesToAdoptAnAdvancedTask(t *testing.T) {
 	}
 	if lagging.Status.AgentExecutionBinding != nil || lagging.Status.Phase != corev1alpha1.TaskPhasePending {
 		t.Fatalf("the pending pass adopted the advanced Task: phase %q binding %v", lagging.Status.Phase, lagging.Status.AgentExecutionBinding)
+	}
+}
+
+func TestACPWaitingTaskRecheckInterval(t *testing.T) {
+	t.Parallel()
+	queued, reserved := corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved
+	for _, tc := range []struct {
+		name     string
+		state    corev1alpha1.TaskExecutionState
+		plan     ACPRuntimePlan
+		external bool
+		labels   map[string]string
+		want     time.Duration
+	}{
+		{name: "queued on a shared pool", state: queued, want: 30 * time.Second},
+		{name: "queued with a workspace", state: queued, plan: ACPRuntimePlan{Workspace: &ACPRuntimeWorkspaceBinding{}}, want: 5 * time.Second},
+		{name: "queued for an external runtime", state: queued, external: true, want: 5 * time.Second},
+		{name: "queued by a parent Task", state: queued, labels: map[string]string{labels.LabelParentTask: "parent"}, want: 5 * time.Second},
+		{name: "reserved", state: reserved, want: 5 * time.Second},
+		{name: "submitting", state: corev1alpha1.TaskExecutionStateSubmitting, want: time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Labels: tc.labels},
+				Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{State: tc.state}},
+			}
+			if got := acpWaitingTaskRecheckInterval(task, tc.plan, tc.external); got != tc.want {
+				t.Fatalf("recheck interval = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPRuntimePoolReplacementWakesQueuedTasks(t *testing.T) {
+	t.Parallel()
+	wakes := acpRuntimePoolTaskWakePredicate()
+	pool := &corev1alpha1.RuntimePool{ObjectMeta: metav1.ObjectMeta{Name: "pool", UID: "old", Generation: 1}}
+	deleting, scaled := pool.DeepCopy(), pool.DeepCopy()
+	deletedAt := metav1.Now()
+	deleting.DeletionTimestamp = &deletedAt
+	scaled.Generation = 2
+	if !wakes.Delete(event.DeleteEvent{Object: pool}) || !wakes.Create(event.CreateEvent{Object: pool}) ||
+		!wakes.Update(event.UpdateEvent{ObjectOld: pool, ObjectNew: deleting}) ||
+		!wakes.Update(event.UpdateEvent{ObjectOld: pool, ObjectNew: scaled}) {
+		t.Fatal("queued Tasks rely on RuntimePool events to rebind before their next recheck")
+	}
+}
+
+func TestACPBackgroundRechecksYieldToNewTasks(t *testing.T) {
+	t.Parallel()
+	queue := priorityqueue.New[reconcile.Request]("acp-background-rechecks")
+	defer queue.ShutDown()
+	recheck := acpBackgroundRecheck(time.Millisecond)
+	for i := range 200 {
+		queue.AddWithOpts(
+			priorityqueue.AddOpts{After: recheck.RequeueAfter, Priority: recheck.Priority},
+			reconcile.Request{NamespacedName: types.NamespacedName{Name: fmt.Sprintf("queued-%03d", i)}},
+		)
+	}
+	first, _, _ := queue.GetWithPriority()
+	created := reconcile.Request{NamespacedName: types.NamespacedName{Name: "new"}}
+	queue.Add(created)
+	for queue.Len() < 200 {
+		time.Sleep(time.Millisecond)
+	}
+	next, _, _ := queue.GetWithPriority()
+	if first == created || next != created {
+		t.Fatalf("reconciled %s then %s, want the new Task ahead of every overdue recheck", first.Name, next.Name)
 	}
 }
