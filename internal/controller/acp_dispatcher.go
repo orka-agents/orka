@@ -142,6 +142,7 @@ type ACPDispatcher struct {
 	wakeOnce      sync.Once
 	wokenAt       atomic.Int64
 	admissionWake atomic.Bool
+	slotsWanted   atomic.Bool
 
 	mu                        sync.Mutex
 	active                    map[types.UID]struct{}
@@ -343,6 +344,7 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
+	d.slotsWanted.Store(false)
 	refusals := newACPRuntimePoolRefusalScan(d, fence.Epoch, time.Now().UTC())
 	capacityWaitRecords := 0
 dispatchLoop:
@@ -376,15 +378,17 @@ dispatchLoop:
 			timer.reserved++
 			refusals.observe(target.pool.DeepCopy())
 			go func(task *corev1alpha1.Task, target acpDispatchTarget) {
+				started := time.Now()
 				defer func() {
-					<-d.sem
 					d.unmarkActive(task.UID)
+					d.releaseDispatchSlot(time.Since(started))
 				}()
 				if err := d.executeReservedTask(ctx, task, target); err != nil && !errors.Is(err, context.Canceled) {
 					logf.FromContext(ctx).Error(err, "ACP task execution failed", "namespace", task.Namespace, "task", task.Name)
 				}
 			}(task, target)
 		default:
+			d.wakeWhenSlotFrees()
 			break dispatchLoop
 		}
 	}
