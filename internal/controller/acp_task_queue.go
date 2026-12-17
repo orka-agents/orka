@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -1323,6 +1324,9 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	if err := validateTaskPullRequestText(task); err != nil {
 		return err
 	}
+	if err := validateCommentSpec(task); err != nil {
+		return err
+	}
 	if strings.TrimSpace(workspace.GitRepo) == "" {
 		switch {
 		case strings.TrimSpace(workspace.Branch) != "":
@@ -1408,18 +1412,23 @@ func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context
 	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
 		return "workspace.mergeSHA differs from the frozen Task"
 	}
-	supported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
-	if reason := missingPublicationCapability(frozen, supported); reason != "" {
+	spec := publicationComment(frozen)
+	if !reflect.DeepEqual(spec, publicationComment(live)) {
+		return "workspace.publication.comment differs from the frozen Task"
+	}
+	mergeSupported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
+	commentSupported := spec != nil && publisherSupportsComment(ctx, r.Publisher)
+	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
 		return reason
 	}
-	return missingPublicationCapability(live, supported)
+	return missingPublicationCapability(live, mergeSupported, commentSupported)
 }
 
 func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
-	return missingPublicationCapability(task, false)
+	return missingPublicationCapability(task, false, false)
 }
 
-func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported bool) string {
+func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported, commentSupported bool) string {
 	if task == nil || task.Spec.Workspace == nil {
 		return ""
 	}
@@ -1427,8 +1436,8 @@ func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported bool) 
 	if !mergeSupported && workspace.MergeSHA != "" {
 		return "workspace.mergeSHA requires publisher support for base merges"
 	}
-	if workspace.Publication != nil && workspace.Publication.Comment != nil {
-		return "workspace.publication.comment requires publication comments, which the publisher does not support yet"
+	if !commentSupported && publicationComment(task) != nil {
+		return "workspace.publication.comment requires publisher support for pull request comments"
 	}
 	return ""
 }

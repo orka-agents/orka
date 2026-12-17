@@ -122,6 +122,78 @@ func TestPublisherCredentialBrokerBindsPublicationAndForgePurpose(t *testing.T) 
 	}
 }
 
+func TestPublisherCredentialBrokerPermitsForgeOnlyForDeliveredComment(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	bearer := strings.Repeat("p", 32)
+	writeAPISecretFile(t, envWorkspacePublisherControllerTokenFile, "publisher-token", []byte(bearer))
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "comment", UID: "comment-task"},
+		Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: &corev1alpha1.WorkspaceConfig{
+			Intent:             corev1alpha1.WorkspaceIntentWrite,
+			ForgeCredentialRef: &corev1alpha1.WorkspaceCredentialReference{Name: "forge"},
+			Publication: &corev1alpha1.TaskPublicationSpec{Comment: &corev1alpha1.TaskPublicationCommentSpec{
+				Source: corev1alpha1.TaskPublicationCommentSourceTaskResult, PullRequestNumber: 42,
+			}},
+		}},
+		Status: corev1alpha1.TaskStatus{
+			Execution: &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateSucceeded, Outcome: corev1alpha1.TaskExecutionOutcomeSucceeded, Attempt: 1, PromptID: "prompt", ForgeCredentialResourceVersion: "11"},
+			Delivery:  &corev1alpha1.TaskDeliveryStatus{State: corev1alpha1.TaskDeliveryStateNoChange, Outcome: corev1alpha1.TaskDeliveryOutcomeNoChange},
+		},
+	}
+	forge := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "forge", UID: "forge-uid", ResourceVersion: "11"}, Data: map[string][]byte{"token": []byte("fixture-material")}}
+	attempt := &corev1alpha1.PromptAttempt{ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "attempt"}, Spec: corev1alpha1.PromptAttemptSpec{
+		TaskUID: string(task.UID), Attempt: 1, PromptID: "prompt",
+		CredentialBindings: []corev1alpha1.PromptCredentialBinding{{Role: "Forge", Namespace: task.Namespace, SecretName: "forge", SecretKey: "token", SecretUID: "forge-uid", ResourceVersion: "11"}},
+	}}
+	attempt.Status = corev1alpha1.PromptAttemptStatus{ExecutionState: "Succeeded", DeliveryState: "NoChange"}
+	op := controller.ACPPublicationOperationID(controller.ACPCommentOperation, task)
+	effect := publisherEffectForTest("comment-effect", controller.ACPCommentEffectKind, string(task.UID), op)
+	q := publisherservice.CredentialMaterialRequest{
+		ParentOperation: publisherservice.OperationPullRequestComment,
+		Metadata:        publisherservice.OperationMetadata{Namespace: task.Namespace, TaskID: string(task.UID), OperationID: op},
+		Reference:       publisherservice.CredentialReference{Name: "forge", Kind: publisherservice.CredentialForgeToken, Role: publisherservice.CredentialRoleForge},
+	}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(task, forge, attempt, effect).Build()
+	server := &Server{client: kube}
+	mismatch := task.DeepCopy()
+	mismatch.Status.Delivery.State = corev1alpha1.TaskDeliveryStateVerifiedExact
+	if _, err := server.frozenPromptCredentialBinding(t.Context(), mismatch, "Forge", q.ParentOperation); err == nil {
+		t.Fatal("comment credential released without corresponding attempt receipt")
+	}
+	if got := callPublisherCredentialBroker(t, kube, bearer, q, effect); got.Material != "fixture-material" || got.ResourceVersion != "11" {
+		t.Fatal("wrong Forge credential")
+	}
+	for _, role := range []publisherservice.CredentialRole{"", publisherservice.CredentialRoleSourceRead, publisherservice.CredentialRoleTargetRead, publisherservice.CredentialRoleTargetWrite, publisherservice.CredentialRoleCommitSign} {
+		bad := q
+		bad.Reference.Role = role
+		if bad.Validate() == nil || commentCredentialAllowed(task, role) {
+			t.Fatalf("broker accepted role %q", role)
+		}
+	}
+	for _, mutate := range []func(*corev1alpha1.Task){
+		func(v *corev1alpha1.Task) { v.Status.Delivery.State = corev1alpha1.TaskDeliveryStateVerifying },
+		func(v *corev1alpha1.Task) {
+			v.Status.Delivery.Outcome = corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+		},
+		func(v *corev1alpha1.Task) { v.Status.Delivery.Comment = &corev1alpha1.TaskPublicationCommentStatus{} },
+		func(v *corev1alpha1.Task) { v.Spec.Workspace.Publication = nil },
+		func(v *corev1alpha1.Task) { v.Spec.Workspace.Intent = corev1alpha1.WorkspaceIntentRead },
+		func(v *corev1alpha1.Task) { v.Spec.Type = corev1alpha1.TaskTypeContainer },
+	} {
+		copyTask := task.DeepCopy()
+		mutate(copyTask)
+		if commentCredentialAllowed(copyTask, q.Reference.Role) {
+			t.Fatal("unexpected comment credential grant")
+		}
+	}
+}
+
 func TestPublisherCredentialBrokerAuthorizesCommitSigningOnlyOnPrepare(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {

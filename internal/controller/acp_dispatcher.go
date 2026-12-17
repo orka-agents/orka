@@ -1088,6 +1088,14 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 		return deadlineErr
 	}
+	if publicationComment(task) != nil && !publisherSupportsComment(runtimeCtx, d.Publisher) {
+		reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+		const message = "workspace.publication.comment requires publisher support for pull request comments"
+		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "comment-unavailable", reason, message); err != nil {
+			return err
+		}
+		return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+	}
 	if _, err := d.pullRequestPresentationCapability(runtimeCtx, task); err != nil {
 		return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
 	}
@@ -2463,6 +2471,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	}
 
 	if err := d.patchDeliveryStatus(ctx, task, deliveryStatus); err != nil {
+		return err
+	}
+	if err := d.deliverPublicationComment(ctx, task, fence, &deliveryStatus); err != nil {
 		return err
 	}
 	if workspace.Intent == harnessv2.WorkspaceIntentWrite && publicationID != "" {

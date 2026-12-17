@@ -255,7 +255,13 @@ func (c *Client) post(ctx context.Context, operation Operation, metadata Operati
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.ContentLength = int64(len(body))
-	return c.do(request, target)
+	if err := c.do(request, target); err != nil {
+		return err
+	}
+	if comment, ok := target.(*PullRequestCommentResponse); ok && (comment.OperationID != metadata.OperationID || comment.RequestDigest != requestDigest) {
+		return fmt.Errorf("publisher comment receipt is not bound to this operation")
+	}
+	return nil
 }
 
 func (c *Client) do(request *http.Request, target any) error {

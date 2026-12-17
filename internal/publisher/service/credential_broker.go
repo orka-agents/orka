@@ -35,7 +35,7 @@ func (r CredentialMaterialRequest) Validate() error {
 	}
 	expected := CredentialHTTPExtraHeader
 	switch r.ParentOperation {
-	case OperationPullRequestReconcile:
+	case OperationPullRequestReconcile, OperationPullRequestComment:
 		expected = CredentialForgeToken
 	case OperationPublicationPrepare, OperationBranchRebase:
 		if r.Reference.Kind == CredentialSSHSigningKey || r.Reference.Role == CredentialRoleCommitSign {
@@ -47,7 +47,7 @@ func (r CredentialMaterialRequest) Validate() error {
 	if err := validateCredentialReference(&r.Reference, expected); err != nil {
 		return err
 	}
-	if r.Reference.Role == "" {
+	if r.Reference.Role == "" && r.ParentOperation != OperationPullRequestComment {
 		return nil
 	}
 	allowed := false
@@ -70,7 +70,7 @@ func (r CredentialMaterialRequest) Validate() error {
 		} else {
 			allowed = r.Reference.Role == CredentialRoleTargetWrite
 		}
-	case OperationPullRequestReconcile:
+	case OperationPullRequestReconcile, OperationPullRequestComment:
 		allowed = r.Reference.Role == CredentialRoleForge
 	case OperationPublicationReclaim:
 	}

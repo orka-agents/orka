@@ -27,6 +27,7 @@ const (
 	PublicationPublishPath       = "/v1/publications/publish"
 	PublicationVerifyPath        = "/v1/publications/verify"
 	PublicationReclaimPath       = "/v1/publications/reclaim"
+	PullRequestCommentPath       = "/v1/pull-requests/comment"
 	PullRequestReconcilePath     = "/v1/pull-requests/reconcile"
 	BranchRebasePath             = "/v1/branches/rebase"
 	OperationCapabilityHeader    = "X-Orka-Publisher-Operation-Capability"
@@ -44,6 +45,7 @@ const (
 	OperationPublicationPublish   Operation = "publication.publish"
 	OperationPublicationVerify    Operation = "publication.verify"
 	OperationPublicationReclaim   Operation = "publication.reclaim"
+	OperationPullRequestComment   Operation = "pull-request.comment"
 	OperationPullRequestReconcile Operation = "pull-request.reconcile"
 	OperationBranchRebase         Operation = "branch.rebase"
 )
@@ -64,6 +66,8 @@ func (o Operation) Path() string {
 		return PublicationVerifyPath
 	case OperationPublicationReclaim:
 		return PublicationReclaimPath
+	case OperationPullRequestComment:
+		return PullRequestCommentPath
 	case OperationPullRequestReconcile:
 		return PullRequestReconcilePath
 	case OperationBranchRebase:

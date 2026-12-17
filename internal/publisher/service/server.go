@@ -123,6 +123,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST "+PublicationVerifyPath, s.handlePublicationVerify)
 	mux.HandleFunc("POST "+PublicationReclaimPath, s.handlePublicationReclaim)
 	mux.HandleFunc("POST "+PullRequestReconcilePath, s.handlePullRequestReconcile)
+	mux.HandleFunc("POST "+PullRequestCommentPath, s.handlePullRequestComment)
 	mux.HandleFunc("POST "+BranchRebasePath, s.handleBranchRebase)
 	return securityHeaders(mux)
 }
@@ -148,6 +149,9 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 	credentialKinds := []CredentialKind{CredentialHTTPExtraHeader, CredentialSSHSigningKey}
 	if s.config.PRFactory != nil {
 		operations = append(operations, OperationPullRequestReconcile)
+		if _, ok := s.config.PRFactory.(*GitHubPRReconcilerFactory); ok {
+			operations = append(operations, OperationPullRequestComment)
+		}
 		credentialKinds = append(credentialKinds, CredentialForgeToken)
 	}
 	response := CapabilitiesResponse{

@@ -1,0 +1,246 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
+	"github.com/orka-agents/orka/internal/security"
+	"github.com/orka-agents/orka/internal/store"
+)
+
+const (
+	ACPCommentEffectKind = "publisher.pull-request-comment"
+	ACPCommentOperation  = "pr-comment"
+)
+
+func publicationComment(task *corev1alpha1.Task) *corev1alpha1.TaskPublicationCommentSpec {
+	if task == nil || task.Spec.Workspace == nil || task.Spec.Workspace.Publication == nil {
+		return nil
+	}
+	return task.Spec.Workspace.Publication.Comment
+}
+
+func validateCommentSpec(task *corev1alpha1.Task) error {
+	spec := publicationComment(task)
+	if spec == nil {
+		return nil
+	}
+	workspace := task.Spec.Workspace
+	if workspace.Intent != corev1alpha1.WorkspaceIntentWrite || publisherForgeCredentialReference(workspace.ForgeCredentialRef) == nil {
+		return fmt.Errorf("publication.comment requires write intent and a forgeCredentialRef")
+	}
+	if spec.Source != corev1alpha1.TaskPublicationCommentSourceTaskResult || spec.PullRequestNumber < 0 || workspace.CreatePR == (spec.PullRequestNumber > 0) {
+		return fmt.Errorf("publication.comment requires TaskResult and exactly one pull request target")
+	}
+	if spec.MaxBytes != nil && (*spec.MaxBytes < 1 || *spec.MaxBytes > publisherservice.MaxCommentBytes) {
+		return fmt.Errorf("publication.comment.maxBytes is outside the permitted range")
+	}
+	return nil
+}
+
+func publisherSupportsComment(ctx context.Context, client *publisherservice.Client) bool {
+	if client == nil {
+		return false
+	}
+	caps, err := client.Capabilities(ctx)
+	return err == nil && caps.Protocol == publisherservice.ProtocolVersion && slices.Contains(caps.Operations, publisherservice.OperationPullRequestComment)
+}
+
+func commentDeliveryEligible(state corev1alpha1.TaskDeliveryState) bool {
+	return state == corev1alpha1.TaskDeliveryStateNoChange || state == corev1alpha1.TaskDeliveryStateVerifiedExact || state == corev1alpha1.TaskDeliveryStateDeliveredSuperseded
+}
+
+func (d *ACPDispatcher) recoverPublicationComment(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, fence store.ControllerEpochFence) error {
+	if publicationComment(task) == nil || task.Status.Phase.IsTerminal() || attempt.ExecutionState != store.PromptExecutionSucceeded ||
+		!commentDeliveryEligible(corev1alpha1.TaskDeliveryState(attempt.DeliveryState)) || (task.Status.Delivery != nil && task.Status.Delivery.Comment != nil) {
+		return nil
+	}
+	status, err := d.recoveredTerminalDeliveryStatus(ctx, task, attempt)
+	if err != nil {
+		return err
+	}
+	if status.State == corev1alpha1.TaskDeliveryStateNoChange && status.StartingSHA == "" {
+		effect, lookupErr := d.Store.GetExternalEffectByIdentity(ctx, store.ExternalEffectIdentity{
+			Kind: "workspace.resolve", Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: "workspace-resolve-" + attempt.Key.PromptID,
+		})
+		var resolved publisherservice.WorkspaceResolveResponse
+		if lookupErr == nil && effect.State == store.ExternalEffectSucceeded && json.Unmarshal(effect.Response, &resolved) == nil {
+			status.StartingSHA = resolved.BaselineOID
+		}
+	}
+	if err := d.patchDeliveryStatus(ctx, task, *status); err != nil {
+		return err
+	}
+	return d.deliverPublicationComment(ctx, task, fence, status)
+}
+
+func (d *ACPDispatcher) deliverPublicationComment(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence, status *corev1alpha1.TaskDeliveryStatus) error {
+	if publicationComment(task) == nil || !commentDeliveryEligible(status.State) || status.Comment != nil {
+		return nil
+	}
+	status.Comment = d.publishComment(ctx, task, fence, status)
+	if err := d.patchDeliveryStatus(ctx, task, *status); err != nil {
+		return err
+	}
+	task.Status.Delivery = status.DeepCopy()
+	return nil
+}
+
+func (d *ACPDispatcher) commentSource(ctx context.Context, task *corev1alpha1.Task) string {
+	receipts, ok := d.ResultStore.(store.PromptResultReceiptStore)
+	if !ok {
+		return ""
+	}
+	id, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		return ""
+	}
+	receipt, err := receipts.GetPromptResultReceipt(ctx, id)
+	if err != nil || receipt == nil || receipt.AttemptID != id || receipt.TaskName != task.Name || receipt.Namespace != task.Namespace {
+		return ""
+	}
+	version, ok := acpSettlingOperationVersion(receipt.OperationID)
+	if !ok {
+		return ""
+	}
+	digest, err := acpSettlingTransitionDigest(id, version, receipt.Data)
+	if err != nil || digest != receipt.OperationDigest {
+		return ""
+	}
+	result, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
+	if err != nil || !bytes.Equal(result, receipt.Data) {
+		return ""
+	}
+	return string(result)
+}
+
+func commentText(result string, limit int) string {
+	text := sanitizeStatusValue(result, len(result)*3)
+	if security.LooksLikeSecret(strings.NewReplacer("\r", "", "\n", "").Replace(text)) {
+		text = "[REDACTED]"
+	}
+	text = security.NeutralizeMarkdownEmbeds(neutralizeRepositoryMonitorActiveText(text))
+	text = strings.ReplaceAll(text, "@", "@\u200b")
+	return strings.TrimSpace(truncateUTF8(text, limit))
+}
+
+func commentRequest(task *corev1alpha1.Task, status *corev1alpha1.TaskDeliveryStatus) (publisherservice.PullRequestCommentRequest, error) {
+	workspace, spec := task.Spec.Workspace, publicationComment(task)
+	var q publisherservice.PullRequestCommentRequest
+	if err := validateCommentSpec(task); err != nil {
+		return q, err
+	}
+	base, err := workspaceRepository(workspace)
+	if err != nil {
+		return q, err
+	}
+	head, err := workspacePublicationRepository(workspace)
+	if err != nil {
+		return q, err
+	}
+	q = publisherservice.PullRequestCommentRequest{
+		Metadata:       publisherservice.OperationMetadata{Namespace: task.Namespace, TaskID: string(task.UID), OperationID: publicationOperationID(ACPCommentOperation, task)},
+		CredentialRef:  publisherForgeCredentialReference(workspace.ForgeCredentialRef),
+		BaseRepository: base, HeadRepository: head, ExpectedHeadOID: status.VerifiedRemoteSHA, PullRequestNumber: spec.PullRequestNumber, MaxBytes: publisherservice.MaxCommentBytes,
+	}
+	if spec.MaxBytes != nil {
+		q.MaxBytes = int(*spec.MaxBytes)
+	}
+	if task.Spec.SessionRef != nil {
+		q.SessionUID = task.Status.Execution.RuntimeSessionUID
+		if q.SessionUID == "" {
+			return q, fmt.Errorf("publication comment has no Session identity")
+		}
+	}
+	branch := status.Branch
+	if status.State == corev1alpha1.TaskDeliveryStateNoChange {
+		q.ExpectedHeadOID = status.StartingSHA
+		var session *acpTaskSession
+		if q.SessionUID != "" {
+			session = &acpTaskSession{Binding: ACPRuntimeSessionBinding{SessionUID: q.SessionUID}}
+		}
+		branch = publicationBranch(task, session, workspace)
+	}
+	q.HeadRef, err = canonicalWorkspaceBranchRef(branch)
+	if err != nil || store.ValidateGitObjectID("comment head", q.ExpectedHeadOID) != nil {
+		return q, fmt.Errorf("publication comment has no verified head")
+	}
+	if workspace.CreatePR {
+		q.BaseRef, err = canonicalWorkspaceBranchRef(workspace.PRBaseBranch)
+		if err != nil {
+			return q, err
+		}
+		if status.PRReceipt != nil {
+			q.PullRequestNumber = status.PRReceipt.Number
+		}
+		if q.PullRequestNumber <= 0 && status.State != corev1alpha1.TaskDeliveryStateNoChange {
+			return q, fmt.Errorf("publication comment has no pull request receipt")
+		}
+	}
+	return q, nil
+}
+
+func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence, status *corev1alpha1.TaskDeliveryStatus) *corev1alpha1.TaskPublicationCommentStatus {
+	q, err := commentRequest(task, status)
+	if err != nil {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: corev1alpha1.TaskDeliveryReasonCommentTargetMismatch}
+	}
+	if q.TextLimit() < 1 {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentLimitTooSmall"}
+	}
+	q.Body = commentText(d.commentSource(ctx, task), q.TextLimit())
+	if q.Body == "" {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}
+	}
+	if d.Publisher == nil || !task.DeletionTimestamp.IsZero() || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}
+	}
+	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
+	response, err := runACPExternalEffect(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
+		return d.Publisher.CommentPullRequest(callCtx, q)
+	})
+	if err != nil {
+		_ = settleACPExternalEffectError(ctx, d, fence, identity, err)
+		if e, ok := errors.AsType[*publisherservice.ClientError](err); ok && !e.Response.Retryable && e.StatusCode < 500 {
+			return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}
+		}
+		return commentUnknown()
+	}
+	return commentReceipt(q, response)
+}
+
+func commentUnknown() *corev1alpha1.TaskPublicationCommentStatus {
+	return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateOutcomeUnknown, Reason: "CommentOutcomeUnknown"}
+}
+
+func commentReceipt(q publisherservice.PullRequestCommentRequest, response publisherservice.PullRequestCommentResponse) *corev1alpha1.TaskPublicationCommentStatus {
+	if response.OperationID != q.Metadata.OperationID {
+		return commentUnknown()
+	}
+	switch response.State {
+	case "TargetMismatch":
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: corev1alpha1.TaskDeliveryReasonCommentTargetMismatch}
+	case "Refused":
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentForgeRefused"}
+	case "Posted", "Updated", "Unchanged":
+		number := response.PullRequestNumber
+		if number < 1 || (q.PullRequestNumber != 0 && q.PullRequestNumber != number) || response.CommentID < 1 {
+			return commentUnknown()
+		}
+		id := strconv.FormatInt(response.CommentID, 10)
+		url := strings.TrimSuffix(q.BaseRepository.URL, ".git") + "/pull/" + strconv.FormatInt(number, 10) + "#issuecomment-" + id
+		return &corev1alpha1.TaskPublicationCommentStatus{
+			State: corev1alpha1.TaskPublicationCommentState(response.State), Identity: q.Identity(number), PullRequestNumber: number, CommentID: id, URL: url,
+		}
+	default:
+		return commentUnknown()
+	}
+}

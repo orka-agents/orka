@@ -524,7 +524,7 @@ func journalOperationRank(operation Operation) int {
 		return 3
 	case OperationPublicationVerify:
 		return 4
-	case OperationPullRequestReconcile:
+	case OperationPullRequestReconcile, OperationPullRequestComment:
 		return 5
 	case OperationPublicationReclaim:
 		return 6
