@@ -1021,7 +1021,7 @@ func TestRepositoryMonitorReviewContextStripsFormatRunesBeforeRedacting(t *testi
 func TestRepositoryMonitorReviewContextDeletedLineStartingWithDashesIsNotAHeader(t *testing.T) {
 	t.Parallel()
 	patch := "@@ -1 +1 @@\n---api_key=0123456789abcdef0123\n+clean\n"
-	if !repositoryMonitorReviewContextDeletedLinesAltered(patch) {
+	if !repositoryMonitorReviewContextDeletedLinesAltered(patch, repositoryMonitorReviewContextSanitize(patch)) {
 		t.Fatalf("deleted line beginning with dashes was skipped as a file header")
 	}
 }
@@ -1078,5 +1078,80 @@ func TestRepositoryMonitorReviewContextWithholdsCredentialSpanningPatchLines(t *
 	clean := "+description: >-\n+  folded prose line one\n+  and line two\n"
 	if got := repositoryMonitorReviewContextSanitize(clean); got != clean {
 		t.Fatalf("sanitize(%q) = %q, want unchanged", clean, got)
+	}
+}
+
+func TestRepositoryMonitorReviewContextSanitizesCappedPatches(t *testing.T) {
+	t.Parallel()
+	files := make([]repositoryMonitorPullRequestFileResponse, repositoryMonitorReviewContextMaxFiles+1)
+	for i := range files {
+		files[i] = repositoryMonitorPullRequestFileResponse{
+			Filename: fmt.Sprintf("file-%03d.txt", i), Status: repositoryMonitorReviewContextStatusAdded,
+			Additions: 1, Patch: "@@ -0,0 +1 @@\n+new",
+		}
+	}
+	last := len(files) - 1
+	files[last].Patch += "\x01"
+	got := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, repositoryMonitorReviewContextTestPR(), files)
+	if len(got.Files) != len(files) || got.Files[last].PatchOmitted != repositoryMonitorReviewContextPatchCapped || got.Files[last].Patch != "" {
+		t.Fatal("expected the last file identity only")
+	}
+	if got.RawPatches || got.Truncated.Files || got.Truncated.Bytes {
+		t.Fatal("sanitization beyond the patch cap must disable raw patch reuse without losing the added file")
+	}
+}
+
+func TestRepositoryMonitorReviewContextStopsAtFirstPatchOverflow(t *testing.T) {
+	t.Parallel()
+	files := []repositoryMonitorPullRequestFileResponse{
+		repositoryMonitorReviewContextTestFile("a", "x"),
+		repositoryMonitorReviewContextTestFile("b", strings.Repeat("<&>", 100)),
+		repositoryMonitorReviewContextTestFile("c", "z"),
+	}
+	pr := repositoryMonitorReviewContextTestPR()
+	got := repositoryMonitorReviewContextFromFilesWithin(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files, 1024)
+	if len(got.Files) != len(files) || !got.Truncated.Bytes || got.Files[0].Patch != files[0].Patch {
+		t.Fatal("expected all file identities and the first short patch")
+	}
+	for _, entry := range got.Files[1:] {
+		if entry.Patch != "" || entry.PatchOmitted != repositoryMonitorReviewContextPatchTruncated {
+			t.Fatal("a later patch bypassed the byte budget")
+		}
+	}
+}
+
+func BenchmarkRepositoryMonitorReviewContext(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"Prose", "-old documentation line %03d for entry %03d\n+revised documentation line %03d for entry %03d\n"},
+		{"Code", "-items[%03d] = read(%03d)\n+items[%03d] = load(%03d)\n"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			pr := repositoryMonitorReviewContextTestPR()
+			files := make([]repositoryMonitorPullRequestFileResponse, repositoryMonitorReviewContextMaxFiles+25)
+			var bytes int64
+			for i := range files {
+				var patch strings.Builder
+				patch.WriteString("@@ -1,24 +1,24 @@\n")
+				for j := range 24 {
+					fmt.Fprintf(&patch, tc.body, j, i, j, i)
+				}
+				bytes += int64(patch.Len())
+				files[i] = repositoryMonitorPullRequestFileResponse{
+					Filename: fmt.Sprintf("pkg/%03d/file.go", i), Status: repositoryMonitorReviewContextStatusModified,
+					Additions: 24, Deletions: 24, Patch: patch.String(),
+				}
+			}
+			b.SetBytes(bytes)
+			b.ReportAllocs()
+			for b.Loop() {
+				got := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files)
+				if len(got.Files) != len(files) || !got.RawPatches || got.Files[0].Patch == "" || got.Files[len(files)-1].PatchOmitted != repositoryMonitorReviewContextPatchCapped {
+					b.Fatal("lost the review context or its patch limit")
+				}
+			}
+		})
 	}
 }
