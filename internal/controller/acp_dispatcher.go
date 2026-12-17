@@ -280,6 +280,26 @@ func (d *ACPDispatcher) dispatchOnce(ctx context.Context) error {
 	return d.dispatchScan(ctx, true)
 }
 
+func selectACPDispatchCandidates(tasks []corev1alpha1.Task) []*corev1alpha1.Task {
+	queued := make([]*corev1alpha1.Task, 0)
+	for i := range tasks {
+		task := &tasks[i]
+		execution := task.Status.Execution
+		if !taskDispatchableByACP(task) || execution == nil {
+			continue
+		}
+		if execution.State != corev1alpha1.TaskExecutionStateQueued && execution.State != corev1alpha1.TaskExecutionStateReserved {
+			continue
+		}
+		hasPool := strings.TrimSpace(execution.RuntimePoolName) != ""
+		hasExternal := strings.TrimSpace(execution.AgentRuntimeName) != ""
+		if hasPool != hasExternal {
+			queued = append(queued, task)
+		}
+	}
+	return queued
+}
+
 func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) error {
 	timer := newACPDispatchScanTimer(time.Now, retirePools)
 	if woken := d.wokenAt.Swap(0); woken > 0 {
@@ -300,18 +320,7 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 		return err
 	}
 	timer.mark("deliveryRecoveries")
-	queued := make([]*corev1alpha1.Task, 0)
-	for i := range tasks.Items {
-		task := &tasks.Items[i]
-		hasPool := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.RuntimePoolName) != ""
-		hasExternal := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.AgentRuntimeName) != ""
-		if !taskDispatchableByACP(task) || task.Status.Execution == nil ||
-			(task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued && task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved) ||
-			hasPool == hasExternal {
-			continue
-		}
-		queued = append(queued, task)
-	}
+	queued := selectACPDispatchCandidates(tasks.Items)
 	fence, err := d.Epochs.CurrentFence(ctx)
 	if err != nil {
 		return err
