@@ -306,6 +306,7 @@ func (s *Server) writeAndJournalError(writer http.ResponseWriter, operation Oper
 	if terminal && metadata.OperationID != "" && requestDigest != "" {
 		_ = s.journal.fail(context.Background(), metadata.OperationID, requestDigest, status, data)
 	}
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writeBytes(writer, status, data)
 }
 
@@ -314,14 +315,21 @@ func (s *Server) writeOperationError(writer http.ResponseWriter, operation Opera
 	setRetryAfterHeader(writer, classified)
 	status, response, _ := errorResponse(classified, metadata, requestDigest)
 	s.logOperationFailure(operation, metadata, status, response)
+	setDeltaRejectionStageHeader(writer, response.Stage)
 	s.writePublicJSON(writer, status, response)
+}
+
+func setDeltaRejectionStageHeader(writer http.ResponseWriter, stage string) {
+	if _, known := publisher.ParseDeltaRejectionStage(stage); known {
+		writer.Header().Set(DeltaRejectionStageHeader, stage)
+	}
 }
 
 func (s *Server) logOperationFailure(operation Operation, metadata OperationMetadata, status int, response ErrorResponse) {
 	s.config.Logger.Warn("workspace publisher operation failed",
 		"operation", operation, "namespace", metadata.Namespace, "operationId", metadata.OperationID,
 		"taskId", metadata.TaskID, "publicationId", metadata.PublicationID,
-		"status", status, "code", response.Code, "message", response.Message, "retryable", response.Retryable)
+		"status", status, "code", response.Code, "stage", response.Stage, "message", response.Message, "retryable", response.Retryable)
 }
 
 func (s *Server) writePublicJSON(writer http.ResponseWriter, status int, value any) {
@@ -382,7 +390,9 @@ func classifyPublisherError(err error) error {
 		errors.Is(err, publisher.ErrInvalidRef), errors.Is(err, publisher.ErrInvalidObjectID):
 		return apiError(ErrInvalidRequest, "invalid_request", "publisher request is invalid", 400, false, err)
 	case errors.Is(err, publisher.ErrUnsafeDelta), errors.Is(err, publisher.ErrUnsupportedDelta):
-		return apiError(ErrInvalidRequest, "unsafe_delta", "workspace delta is unsafe or unsupported", 422, false, err)
+		rejected := &operationError{kind: ErrInvalidRequest, code: "unsafe_delta", message: "workspace delta is unsafe or unsupported", status: 422, cause: err}
+		rejected.stage = publisher.DeltaRejectionStageOf(err)
+		return rejected
 	case errors.Is(err, publisher.ErrRebaseRefused):
 		return apiError(nil, "rebase_refused", "automated rebase was refused due to conflicts or non-linear history", 422, false, err)
 	case errors.Is(err, publisher.ErrSourceMoved):

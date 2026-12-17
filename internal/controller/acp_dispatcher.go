@@ -995,14 +995,14 @@ func validateFrozenACPDispatchTarget(
 	return nil
 }
 
-func agentExecutionRuntimeIdentity(bound *verifiedAgentExecution) string {
-	if bound == nil || bound.binding == nil {
+func agentExecutionRuntimeIdentity(binding *corev1alpha1.AgentExecutionBinding) string {
+	if binding == nil {
 		return ""
 	}
-	if bound.binding.RuntimeRef != nil {
-		return "runtimeRef:" + string(bound.binding.RuntimeRef.UID)
+	if binding.RuntimeRef != nil {
+		return "runtimeRef:" + string(binding.RuntimeRef.UID)
 	}
-	return bound.body.RuntimeType
+	return string(binding.RuntimeType)
 }
 
 func validateFrozenACPDispatchPlan(
@@ -1158,7 +1158,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil {
 		return d.requeueReservedTask(ctx, task, acpReservedRetryMCPConfiguration, err)
 	}
-	lineage := acpSessionLineageIdentity{RuntimeIdentity: agentExecutionRuntimeIdentity(bound)}
+	lineage := acpSessionLineageIdentity{RuntimeIdentity: agentExecutionRuntimeIdentity(bound.binding)}
 	if task.Spec.SessionRef != nil {
 		lineageConfigDigest, lineageErr := acpSessionLineageConfigDigest(bound.plan)
 		if lineageErr != nil {
@@ -2009,21 +2009,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 						}
 					}
 				}
-				var planState *store.PlanState
-				if event.Update != nil && event.Update.Plan != nil {
-					projection := journalState.ProjectPlanUpdate(*event.Update.Plan)
-					planState = &store.PlanState{
-						TaskName: task.Name, Namespace: task.Namespace, Iteration: int(task.Status.Iteration),
-						Summary: projection.Summary, ProgressPct: projection.ProgressPct,
-						GoalComplete: projection.GoalComplete, PlanDocument: projection.Document,
-					}
-				}
-				var journalErr error
-				if planState == nil {
-					_, _, journalErr = journalState.AppendUpdateIfNew(ctx, event)
-				} else {
-					_, _, journalErr = journalState.AppendPlanUpdateIfNew(ctx, event, planState)
-				}
+				_, _, journalErr := journalState.AppendUpdateWithPlanIfNew(ctx, event, int(task.Status.Iteration))
 				if persistenceErr := acpUpdatePersistenceError(journalErr); persistenceErr != nil {
 					return persistenceErr
 				}

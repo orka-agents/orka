@@ -1,7 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
-import ThemedImage from '@theme/ThemedImage';
 import {ArrowRight, Pause, Play} from 'lucide-react';
 import InstallCommand from './InstallCommand';
 
@@ -9,7 +8,6 @@ import InstallCommand from './InstallCommand';
 const ORBITS = [
   {inset: '0%', dur: '120s', dir: 'normal', pods: [{a: 200}, {a: 320, variant: 'hollow'}]},
   {inset: '11%', dur: '80s', dir: 'reverse', pods: [{a: 30, variant: 'run'}, {a: 150}, {a: 255, variant: 'hollow'}]},
-  {inset: '22%', dur: '55s', dir: 'normal', pods: [{a: 95}, {a: 290, variant: 'run'}]},
 ];
 
 function podPosition(angle) {
@@ -77,7 +75,6 @@ export default function HeroSection() {
           <div className="orka-sonar" aria-hidden="true">
             <span className="orka-sonar__ring orka-sonar__ring--dashed" style={{'--s': '100%'}} />
             <span className="orka-sonar__ring" style={{'--s': '78%'}} />
-            <span className="orka-sonar__ring" style={{'--s': '56%'}} />
             <span className="orka-sonar__ping" />
             <span className="orka-sonar__ping orka-sonar__ping--late" />
             {ORBITS.map((orbit) => (
@@ -95,15 +92,12 @@ export default function HeroSection() {
               </div>
             ))}
           </div>
-          <ThemedImage
+          <img
             className="orka-hero__mascot"
-            alt="Orka mascot: an orca in a captain's cap with a headset and a terminal pendant"
-            width={667}
-            height={721}
-            sources={{
-              light: useBaseUrl('/img/orka-mascot.webp'),
-              dark: useBaseUrl('/img/orka-mascot-dark.webp'),
-            }}
+            src={useBaseUrl('/img/orka-banner.webp')}
+            alt="An orca breaching above the waves"
+            width={2172}
+            height={724}
           />
         </div>
       </div>

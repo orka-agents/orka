@@ -13,25 +13,11 @@ COPY . .
 
 # Build the worker
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux go build -o worker ./workers/ai
+    CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath -mod=readonly -ldflags="-s -w" -o worker ./workers/ai
 
-# Runtime stage - using python slim for code_exec tool support
-FROM python:3.15-slim@sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381
-
-# Install Node.js for JavaScript execution
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
-# Create non-root user
-RUN useradd -u 65532 -m nonroot
-
-WORKDIR /
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 COPY --from=builder /workspace/worker /worker
-
-# Create work directory for code execution
-RUN mkdir -p /tmp/orka-exec && chown nonroot:nonroot /tmp/orka-exec
 
 USER 65532:65532
 

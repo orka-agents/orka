@@ -13,6 +13,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
+	"github.com/orka-agents/orka/internal/store/storetest"
 	"github.com/orka-agents/orka/internal/usage"
 )
 
@@ -207,6 +208,150 @@ func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 			require.Equal(t, mapCtx.Model, got.Measurements[0].Model)
 			require.Equal(t, test.expectedTotal, got.Totals.TotalTokens)
 			require.Equal(t, test.completeness, got.Totals.Completeness)
+		})
+	}
+}
+
+func TestJournalTerminalUsageAccumulatesPerWorkAcrossTasksWithoutDoubleCounting(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sqlite.NewDB(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	eventStore := orkaEventStore(t, db)
+	baseCtx := testMapContext()
+	now := time.Now().UTC()
+	work := store.UsageWorkRequest{
+		Namespace: baseCtx.Namespace, MonitorName: "monitor-1", MonitorUID: "monitor-uid-1",
+		Repository: "org/repo", Kind: "issue", Number: 7, StartedAt: now,
+	}
+	require.NoError(t, eventStore.RegisterUsageWork(ctx, work))
+	work.ID = store.UsageWorkID(work.Namespace, work.MonitorUID, work.Repository, work.Kind, work.Number)
+
+	type turn struct {
+		taskName, taskUID string
+		usage             harnessv2.UsageUpdate
+	}
+	turns := []turn{
+		{"review-task", "task-uid-review", harnessv2.UsageUpdate{
+			InputTokens: 1000, OutputTokens: 50, CachedInputTokens: new(uint64(600)), Scope: "attempt", Reported: true,
+		}},
+		{"repair-task", "task-uid-repair", harnessv2.UsageUpdate{
+			InputTokens: 2000, OutputTokens: 70, CachedInputTokens: new(uint64(1500)), Scope: "attempt", Reported: true,
+		}},
+	}
+	terminals := make([]harnessv2.Event, 0, len(turns))
+	contexts := make([]MapContext, 0, len(turns))
+	for i, tr := range turns {
+		mapCtx := baseCtx
+		mapCtx.TaskName, mapCtx.StreamID = tr.taskName, tr.taskName
+		require.NoError(t, eventStore.RegisterUsageTask(ctx, store.UsageTask{
+			Namespace: mapCtx.Namespace, TaskUID: tr.taskUID, TaskName: tr.taskName,
+			WorkID: work.ID, Runtime: "agent", Phase: "Succeeded", StartedAt: now,
+		}))
+		terminal := testTerminalEvent(uint64(i+2), now.Add(time.Duration(i+1)*time.Second))
+		terminal.Identity.TaskUID = harnessv2.TaskUID(tr.taskUID)
+		terminal.Identity.PromptID = harnessv2.PromptID("prompt-" + tr.taskName)
+		terminal.Completed = &harnessv2.CompletedEvent{StopReason: harnessv2.ACPStopReasonEndTurn,
+			Result: harnessv2.PromptResult{Usage: tr.usage,
+				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: testJournalDone}}}}
+		state, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+		require.NoError(t, err)
+		_, added, err := state.AppendTerminalUsageIfNew(ctx, terminal)
+		require.NoError(t, err)
+		require.True(t, added)
+		_, added, err = state.AppendTerminalUsageIfNew(ctx, terminal)
+		require.NoError(t, err)
+		require.False(t, added, "same-pass replay must not append usage again")
+		terminals = append(terminals, terminal)
+		contexts = append(contexts, mapCtx)
+	}
+
+	filter := store.UsageFilter{Namespaces: []string{baseCtx.Namespace}, From: now.Add(-time.Minute), Until: now.Add(time.Minute), AsOf: now.Add(time.Minute)}
+	requireTotals := func() {
+		t.Helper()
+		data, err := eventStore.LoadUsage(ctx, filter)
+		require.NoError(t, err)
+		report, err := usage.Build(data, filter)
+		require.NoError(t, err)
+		require.Len(t, report.Works, 1)
+		for _, summary := range []usage.Summary{report.Summary, report.Works[0].Summary} {
+			require.Equal(t, int64(3000), summary.InputTokens)
+			require.Equal(t, int64(120), summary.OutputTokens)
+			require.Equal(t, int64(2100), summary.CachedInputTokens)
+			require.Equal(t, int64(3120), summary.TotalTokens)
+		}
+		require.Len(t, report.Works[0].Tasks, 2)
+	}
+	requireTotals()
+
+	require.NoError(t, db.Close())
+	db, err = sqlite.NewDB(path)
+	require.NoError(t, err)
+	eventStore = orkaEventStore(t, db)
+	for i, terminal := range terminals {
+		recovered, err := (Journal{EventStore: eventStore, MapContext: contexts[i]}).Open(ctx)
+		require.NoError(t, err)
+		_, added, err := recovered.AppendTerminalUsageIfNew(ctx, terminal)
+		require.NoError(t, err)
+		require.False(t, added, "recovered journal must not append usage again")
+	}
+	requireTotals()
+}
+
+func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name                                 string
+		input, output, cacheRead, cacheWrite *int64
+	}{
+		{name: "missing input", output: new(int64(7))},
+		{name: "missing output", input: new(int64(7))},
+		{name: "only cache counts", cacheRead: new(int64(100)), cacheWrite: new(int64(5))},
+		{name: "reported zero", input: new(int64(0)), output: new(int64(0))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			eventStore := storetest.NewFakeExecutionEventStore()
+			state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
+			require.NoError(t, err)
+			terminal := testTerminalEvent(3, time.Now().UTC())
+			counts := harnessv2.UsageUpdate{
+				MissingInputTokens: test.input == nil, MissingOutputTokens: test.output == nil,
+				Reported: true, Scope: "attempt",
+			}
+			if test.input != nil {
+				counts.InputTokens = uint64(*test.input)
+			}
+			if test.output != nil {
+				counts.OutputTokens = uint64(*test.output)
+			}
+			if test.cacheRead != nil {
+				counts.CachedInputTokens = new(uint64(*test.cacheRead))
+			}
+			if test.cacheWrite != nil {
+				counts.CacheWriteInputTokens = new(uint64(*test.cacheWrite))
+			}
+			terminal.Completed = &harnessv2.CompletedEvent{
+				StopReason: harnessv2.ACPStopReasonEndTurn,
+				Result: harnessv2.PromptResult{
+					Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: testJournalDone}},
+					Usage:   counts,
+				},
+			}
+			_, added, err := state.AppendTerminalUsageIfNew(ctx, terminal)
+			require.NoError(t, err)
+			require.True(t, added)
+			listed := listJournalEvents(t, ctx, eventStore)
+			require.Len(t, listed, 1)
+			persisted, err := usage.ExecutionEventObservation(listed[0], store.UsageAttribution{})
+			require.NoError(t, err)
+			require.NotNil(t, persisted)
+			require.Equal(t, test.input, persisted.Observation.InputTokens)
+			require.Equal(t, test.output, persisted.Observation.OutputTokens)
+			require.Equal(t, test.cacheRead, persisted.Observation.CachedInputTokens)
+			require.Equal(t, test.cacheWrite, persisted.Observation.CacheWriteInputTokens)
 		})
 	}
 }

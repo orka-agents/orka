@@ -1,7 +1,10 @@
 import { Activity, Boxes, ExternalLink, ShieldCheck } from 'lucide-react'
 import { PageHeader } from '@/components/layout/page-header'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Page } from '@/components/layout/page'
+import { Stat, StatStrip } from '@/components/ui/stat-strip'
+import { cn } from '@/lib/utils'
+import type * as React from 'react'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -41,16 +44,29 @@ function capacityText(current?: number, maximum?: number) {
 function CapacityMeter({ label, current = 0, maximum = 0 }: { label: string; current?: number; maximum?: number }) {
   const pct = maximum > 0 ? Math.min(100, Math.round((current / maximum) * 100)) : 0
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-mono">{capacityText(current, maximum)}</span>
+    <div className="min-w-[min(100%,200px)] flex-1 space-y-1.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="label-mono text-muted-foreground">{label}</span>
+        <span className="font-mono text-[13px] font-medium whitespace-nowrap">{capacityText(current, maximum)}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${label} capacity: ${capacityText(current, maximum)}`}>
-        <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-well" role="img" aria-label={`${label} capacity: ${capacityText(current, maximum)}`}>
+        <div className="h-full rounded-full bg-foreground transition-[width]" style={{ width: `${pct}%` }} />
       </div>
     </div>
   )
+}
+
+function Fact({ label, mono = true, title, children }: { label: string; mono?: boolean; title?: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <span className="label-mono text-muted-foreground">{label}</span>
+      <div className={cn('mt-0.5 text-[13px] font-medium [overflow-wrap:anywhere]', mono && 'font-mono')} title={title}>{children}</div>
+    </div>
+  )
+}
+
+function PoolPanel({ className, ...props }: React.ComponentProps<'div'>) {
+  return <div className={cn('space-y-5 rounded-[10px] border border-border bg-background p-5', className)} {...props} />
 }
 
 function RuntimePoolCard({ pool }: { pool: RuntimePool }) {
@@ -58,53 +74,51 @@ function RuntimePoolCard({ pool }: { pool: RuntimePool }) {
   const capacity = status?.capacity
   const profile = pool.spec.runtime.profile
   return (
-    <Card>
-      <CardHeader className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Boxes className="h-4 w-4 text-primary" />
-              {pool.metadata.name}
-            </CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {pool.spec.trustDomain.namespace} · {pool.spec.trustDomain.identity}
-            </p>
+    <PoolPanel>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 font-mono text-base font-bold [overflow-wrap:anywhere]">
+            <Boxes className="size-4 shrink-0" aria-hidden="true" />
+            {pool.metadata.name}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {pool.spec.trustDomain.namespace} · {pool.spec.trustDomain.identity}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge variant="secondary" className={stateClass(status?.lifecycle)}>{status?.lifecycle ?? 'Unknown'}</Badge>
+          <Badge variant="secondary" className={stateClass(status?.admissionState)}>{status?.admissionState ?? 'Closed'}</Badge>
+        </div>
+      </div>
+      {status?.message && (
+        <p className="rounded-md bg-well px-3 py-2 text-sm text-muted-foreground">{status.message}</p>
+      )}
+      <div className="flex flex-wrap gap-x-8 gap-y-4">
+        <CapacityMeter label="Resident sessions" current={capacity?.residentSessions} maximum={capacity?.maxResidentSessions} />
+        <CapacityMeter label="Running prompts" current={capacity?.runningPrompts} maximum={capacity?.maxRunningPrompts} />
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-4">
+        <Fact label="Pods">{status?.currentReplicas ?? 0} / {status?.desiredReplicas ?? pool.spec.desiredReplicas ?? 0}</Fact>
+        <Fact label="Queued">{capacity?.queuedTasks ?? 0}</Fact>
+        <Fact label="Reserved">{capacity?.reservedSessions ?? 0}</Fact>
+        <Fact label="Finalizing">{capacity?.finalizingSessions ?? 0}</Fact>
+      </div>
+      <div className="grid gap-4 rounded-md bg-well p-3.5 sm:grid-cols-2">
+        <Fact label="ACP profile">{profile.acpProfile}</Fact>
+        <Fact label="Workspace intent" mono={false}><span className="capitalize">{profile.workspaceIntent}</span></Fact>
+        <Fact label="Provider / model" mono={false}>{profile.providerKind} · {profile.model}</Fact>
+        <Fact label="Profile digest" title={profile.digest}>{compactDigest(profile.digest)}</Fact>
+      </div>
+      {status?.activeInstance && (
+        <div className="space-y-1 border-t border-border pt-3">
+          <div className="flex items-center gap-2 text-[13px] font-medium"><Activity className="size-3.5" aria-hidden="true" /> Active runtime instance</div>
+          <div className="grid gap-1 font-mono text-[11px] text-muted-foreground md:grid-cols-2 [overflow-wrap:anywhere]">
+            <span>{status.activeInstance.podNamespace}/{status.activeInstance.podName}</span>
+            <span title={status.activeInstance.runtimeInstanceID}>{compactDigest(status.activeInstance.runtimeInstanceID)}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="secondary" className={stateClass(status?.lifecycle)}>{status?.lifecycle ?? 'Unknown'}</Badge>
-            <Badge variant="secondary" className={stateClass(status?.admissionState)}>{status?.admissionState ?? 'Closed'}</Badge>
-          </div>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <CapacityMeter label="Resident sessions" current={capacity?.residentSessions} maximum={capacity?.maxResidentSessions} />
-          <CapacityMeter label="Running prompts" current={capacity?.runningPrompts} maximum={capacity?.maxRunningPrompts} />
-        </div>
-        <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div><span className="text-muted-foreground">Pods</span><div className="font-mono">{status?.currentReplicas ?? 0} / {status?.desiredReplicas ?? pool.spec.desiredReplicas ?? 0}</div></div>
-          <div><span className="text-muted-foreground">Queued</span><div className="font-mono">{capacity?.queuedTasks ?? 0}</div></div>
-          <div><span className="text-muted-foreground">Reserved</span><div className="font-mono">{capacity?.reservedSessions ?? 0}</div></div>
-          <div><span className="text-muted-foreground">Finalizing</span><div className="font-mono">{capacity?.finalizingSessions ?? 0}</div></div>
-        </div>
-        <div className="grid gap-3 rounded-md border bg-muted/25 p-3 text-xs md:grid-cols-2">
-          <div><span className="text-muted-foreground">ACP profile</span><div className="mt-0.5 font-mono">{profile.acpProfile}</div></div>
-          <div><span className="text-muted-foreground">Workspace intent</span><div className="mt-0.5 font-medium capitalize">{profile.workspaceIntent}</div></div>
-          <div><span className="text-muted-foreground">Provider / model</span><div className="mt-0.5">{profile.providerKind} · {profile.model}</div></div>
-          <div><span className="text-muted-foreground">Profile digest</span><div className="mt-0.5 font-mono" title={profile.digest}>{compactDigest(profile.digest)}</div></div>
-        </div>
-        {status?.activeInstance && (
-          <div className="space-y-1 border-t pt-3 text-xs">
-            <div className="flex items-center gap-2 font-medium"><Activity className="h-3.5 w-3.5 text-primary" /> Active runtime instance</div>
-            <div className="grid gap-1 text-muted-foreground md:grid-cols-2">
-              <span>{status.activeInstance.podNamespace}/{status.activeInstance.podName}</span>
-              <span className="font-mono" title={status.activeInstance.runtimeInstanceID}>{compactDigest(status.activeInstance.runtimeInstanceID)}</span>
-            </div>
-          </div>
-        )}
-        {status?.message && <p className="text-sm text-muted-foreground">{status.message}</p>}
-      </CardContent>
-    </Card>
+      )}
+    </PoolPanel>
   )
 }
 
@@ -125,52 +139,50 @@ function AgentRuntimeCard({ runtime }: { runtime: AgentRuntime }) {
   }
   const governance = observed?.workspaceGovernance ?? configured.workspaceGovernance
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <ExternalLink className="h-4 w-4 text-primary" />
-              {runtime.metadata.name}
-            </CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">{runtime.spec.deployment.endpoint}</p>
-          </div>
-          <Badge
-            variant="secondary"
-            className={runtime.status?.ready ? stateClass('Ready') : stateClass('Degraded')}
-          >
-            {runtime.status?.ready ? 'Ready' : 'Not ready'}
-          </Badge>
+    <PoolPanel className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 font-mono text-base font-bold [overflow-wrap:anywhere]">
+            <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
+            {runtime.metadata.name}
+          </h3>
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{runtime.spec.deployment.endpoint}</p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-          <div><span className="text-muted-foreground">Contract</span><div className="font-mono">{runtime.spec.contractVersion}</div></div>
-          <div><span className="text-muted-foreground">ACP profile</span><div className="font-mono">{configured.profile.acpProfile}</div></div>
-          <div><span className="text-muted-foreground">Adapter</span><div>{profile.adapter ?? '—'}</div></div>
-          <div><span className="text-muted-foreground">Provider / model</span><div>{profile.provider ?? '—'} · {profile.model ?? '—'}</div></div>
-        </div>
-        <div className="grid gap-3 rounded-md border bg-muted/25 p-3 text-xs md:grid-cols-2">
-          <div><span className="text-muted-foreground">Runtime instance</span><div className="mt-0.5 font-mono" title={observed?.runtimeInstanceID ?? configured.runtimeInstanceID}>{compactDigest(observed?.runtimeInstanceID ?? configured.runtimeInstanceID)}</div></div>
-          <div><span className="text-muted-foreground">Profile digest</span><div className="mt-0.5 font-mono" title={profile.digest}>{compactDigest(profile.digest)}</div></div>
-          <div><span className="text-muted-foreground">Capacity</span><div className="mt-0.5">{configured.limits.maxResidentSessions} sessions · {configured.limits.maxConcurrentPrompts} prompts</div></div>
-          <div><span className="text-muted-foreground">Workspace intent</span><div className="mt-0.5 font-medium capitalize">{configured.profile.workspaceIntent}</div></div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <ShieldCheck className="h-4 w-4 text-primary" />
-          <Badge variant="outline">{governance.mode ?? configured.workspaceGovernance.mode}</Badge>
-          {configured.supportsDrain && <Badge variant="outline">Drain</Badge>}
-          {configured.supportsPublicationFinalization && <Badge variant="outline">Publication finalization</Badge>}
-          {governance.exactInstanceFencing && <Badge variant="outline">Exact-instance fencing</Badge>}
-          {governance.cancellationSettlement && <Badge variant="outline">Cancellation settlement</Badge>}
-          {governance.noDirectSCMPublication && <Badge variant="outline">No direct SCM publication</Badge>}
-        </div>
-        {runtime.status?.lastValidated && (
-          <p className="text-xs text-muted-foreground">Validated {new Date(runtime.status.lastValidated).toLocaleString()}</p>
-        )}
-        {runtime.status?.message && <p className="text-sm text-muted-foreground">{runtime.status.message}</p>}
-      </CardContent>
-    </Card>
+        <Badge
+          variant="secondary"
+          className={runtime.status?.ready ? stateClass('Ready') : stateClass('Degraded')}
+        >
+          {runtime.status?.ready ? 'Ready' : 'Not ready'}
+        </Badge>
+      </div>
+      {runtime.status?.message && (
+        <p className="rounded-md bg-well px-3 py-2 text-sm text-muted-foreground">{runtime.status.message}</p>
+      )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-4">
+        <Fact label="Contract">{runtime.spec.contractVersion}</Fact>
+        <Fact label="ACP profile">{configured.profile.acpProfile}</Fact>
+        <Fact label="Adapter" mono={false}>{profile.adapter ?? '—'}</Fact>
+        <Fact label="Provider / model" mono={false}>{profile.provider ?? '—'} · {profile.model ?? '—'}</Fact>
+      </div>
+      <div className="grid gap-4 rounded-md bg-well p-3.5 sm:grid-cols-2">
+        <Fact label="Runtime instance" title={observed?.runtimeInstanceID ?? configured.runtimeInstanceID}>{compactDigest(observed?.runtimeInstanceID ?? configured.runtimeInstanceID)}</Fact>
+        <Fact label="Profile digest" title={profile.digest}>{compactDigest(profile.digest)}</Fact>
+        <Fact label="Capacity" mono={false}>{configured.limits.maxResidentSessions} sessions · {configured.limits.maxConcurrentPrompts} prompts</Fact>
+        <Fact label="Workspace intent" mono={false}><span className="capitalize">{configured.profile.workspaceIntent}</span></Fact>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <ShieldCheck className="size-4" aria-hidden="true" />
+        <Badge variant="outline">{governance.mode ?? configured.workspaceGovernance.mode}</Badge>
+        {configured.supportsDrain && <Badge variant="outline">Drain</Badge>}
+        {configured.supportsPublicationFinalization && <Badge variant="outline">Publication finalization</Badge>}
+        {governance.exactInstanceFencing && <Badge variant="outline">Exact-instance fencing</Badge>}
+        {governance.cancellationSettlement && <Badge variant="outline">Cancellation settlement</Badge>}
+        {governance.noDirectSCMPublication && <Badge variant="outline">No direct SCM publication</Badge>}
+      </div>
+      {runtime.status?.lastValidated && (
+        <p className="text-xs text-muted-foreground">Validated {new Date(runtime.status.lastValidated).toLocaleString()}</p>
+      )}
+    </PoolPanel>
   )
 }
 
@@ -178,9 +190,8 @@ function RuntimeAPIError({ error, resource }: { error: unknown; resource: string
   const unavailable = error instanceof ApiError && (error.status === 404 || error.status === 501)
   const forbidden = isForbiddenError(error)
   return (
-    <Card>
-      <CardContent>
-        <EmptyState
+    <div className="rounded-[10px] border border-border bg-background">
+      <EmptyState
           icon={forbidden ? ShieldCheck : Activity}
           headline={forbidden
             ? `Not authorized to view ${resource} resources`
@@ -190,44 +201,60 @@ function RuntimeAPIError({ error, resource }: { error: unknown; resource: string
             : unavailable
               ? 'This controller build does not expose the ACP runtime registry REST endpoints yet.'
               : error instanceof Error ? error.message : 'The runtime registry request failed.'}
-        />
-      </CardContent>
-    </Card>
+      />
+    </div>
   )
 }
 
 export function RuntimeRegistry() {
   const pools = useRuntimePools()
   const runtimes = useAgentRuntimes()
+  const poolItems = pools.data?.items ?? []
+  const runtimeItems = runtimes.data?.items ?? []
+  const sum = (pick: (pool: RuntimePool) => number | undefined) => poolItems.reduce((total, pool) => total + (pick(pool) ?? 0), 0)
 
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader
-        title="Runtime fabric"
-        description="ACP runtime capacity, admission, exact-instance fencing, and external runtime registrations"
+        title="Runtimes"
+        description="The pools that host agent sessions: how full each one is, whether it is taking new work, and which exact instance is serving."
       />
-      <Tabs defaultValue="pools">
+      <Tabs defaultValue="pools" className="gap-6">
         <TabsList>
           <TabsTrigger value="pools">Runtime pools</TabsTrigger>
           <TabsTrigger value="external">External runtimes</TabsTrigger>
         </TabsList>
         <TabsContent value="pools" className="space-y-4">
+          {!pools.isLoading && !pools.error && poolItems.length > 0 && (
+            <StatStrip>
+              <Stat value={poolItems.length} label="Runtime pools" />
+              <Stat value={sum((pool) => pool.status?.capacity?.residentSessions)} label="Resident sessions" />
+              <Stat value={sum((pool) => pool.status?.capacity?.runningPrompts)} label="Running prompts" />
+              <Stat value={sum((pool) => pool.status?.capacity?.queuedTasks)} label="Queued" />
+            </StatStrip>
+          )}
           {pools.isLoading && <><Skeleton className="h-56 w-full" /><Skeleton className="h-56 w-full" /></>}
           {pools.error && <RuntimeAPIError error={pools.error} resource="RuntimePool" />}
-          {!pools.isLoading && !pools.error && (pools.data?.items.length ?? 0) === 0 && (
+          {!pools.isLoading && !pools.error && poolItems.length === 0 && (
             <EmptyState icon={Boxes} headline="No runtime pools" hint="No ACP RuntimePool is registered in this namespace." />
           )}
-          {pools.data?.items.map((pool) => <RuntimePoolCard key={pool.metadata.uid ?? pool.metadata.name} pool={pool} />)}
+          {poolItems.map((pool) => <RuntimePoolCard key={pool.metadata.uid ?? pool.metadata.name} pool={pool} />)}
         </TabsContent>
         <TabsContent value="external" className="space-y-4">
+          {!runtimes.isLoading && !runtimes.error && runtimeItems.length > 0 && (
+            <StatStrip>
+              <Stat value={runtimeItems.length} label="External runtimes" />
+              <Stat value={runtimeItems.filter((runtime) => runtime.status?.ready).length} label="Ready" tone="succeeded" />
+            </StatStrip>
+          )}
           {runtimes.isLoading && <><Skeleton className="h-56 w-full" /><Skeleton className="h-56 w-full" /></>}
           {runtimes.error && <RuntimeAPIError error={runtimes.error} resource="AgentRuntime" />}
-          {!runtimes.isLoading && !runtimes.error && (runtimes.data?.items.length ?? 0) === 0 && (
+          {!runtimes.isLoading && !runtimes.error && runtimeItems.length === 0 && (
             <EmptyState icon={ExternalLink} headline="No external runtimes" hint="No AgentRuntime is registered in this namespace." />
           )}
-          {runtimes.data?.items.map((runtime) => <AgentRuntimeCard key={runtime.metadata.uid ?? runtime.metadata.name} runtime={runtime} />)}
+          {runtimeItems.map((runtime) => <AgentRuntimeCard key={runtime.metadata.uid ?? runtime.metadata.name} runtime={runtime} />)}
         </TabsContent>
       </Tabs>
-    </div>
+    </Page>
   )
 }

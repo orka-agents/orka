@@ -26,7 +26,7 @@ const (
 	repositoryMonitorCommandRecording              = "recording"
 	repositoryMonitorCommandRejected               = "rejected"
 	repositoryMonitorCommandRecordingGrace         = 2 * time.Minute
-	RepositoryMonitorCommandRecordingInterrupted   = "command intake was interrupted before its context was stored"
+	RepositoryMonitorCommandRecordingInterrupted   = store.RepositoryMonitorCommandRecordingInterrupted
 	repositoryMonitorRetiredAutomergeIntent        = "automerge"
 	repositoryMonitorRetiredApprovePlanIntent      = "approve_plan"
 	repositoryMonitorAutomergeCommandRetiredReason = "automerge_command_retired"
@@ -46,6 +46,11 @@ func (r *RepositoryMonitorReconciler) enqueueAcceptedRepositoryMonitorCommands(c
 		command := commands[i]
 		if strings.TrimSpace(command.Kind) == "" || command.Number == 0 || command.Intent == repositoryMonitorCommandIntentAsk {
 			continue
+		}
+		if command.Source == "api" || command.Source == "github_label" {
+			if err := r.recordRepositoryMonitorRecoveredCommandDecision(ctx, &command); err != nil {
+				return queued, err
+			}
 		}
 		if reason := repositoryMonitorRetiredCommandReason(command.Intent); reason != "" {
 			if err := r.retireRepositoryMonitorCommand(ctx, monitor, &command, nil, reason); err != nil {
@@ -335,7 +340,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCommandWorkActionTerminal
 func (r *RepositoryMonitorReconciler) terminalizeRepositoryMonitorFailedCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command store.CommandEvent, run *store.MonitorRun, reason string) error {
 	actionKind := repositoryMonitorCommandActionKind(command.Intent)
 	if command.Intent == repositoryMonitorCommandIntentUpdateBranch {
-		preserveSuccess, err := r.terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, command, reason)
+		preserveSuccess, err := r.terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, run, command, reason)
 		if err != nil {
 			return err
 		}
@@ -431,7 +436,7 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 		}
 		command.Status = repositoryMonitorCommandRejected
 		command.Error = RepositoryMonitorCommandRecordingInterrupted
-		return true, r.Store.UpdateCommandEvent(ctx, command)
+		return r.finishRecoveredRepositoryMonitorCommand(ctx, command)
 	}
 	if err != nil {
 		return false, err
@@ -465,7 +470,26 @@ func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorCommandRecording(c
 			command.Error = ""
 		}
 	}
+	return r.finishRecoveredRepositoryMonitorCommand(ctx, command)
+}
+
+func (r *RepositoryMonitorReconciler) finishRecoveredRepositoryMonitorCommand(ctx context.Context, command *store.CommandEvent) (bool, error) {
+	if err := r.recordRepositoryMonitorRecoveredCommandDecision(ctx, command); err != nil {
+		return false, err
+	}
 	return true, r.Store.UpdateCommandEvent(ctx, command)
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRecoveredCommandDecision(ctx context.Context, command *store.CommandEvent) error {
+	eventType, outcome, reason := store.RepositoryMonitorEventCommandAccepted, "accepted", ""
+	if command.Status == repositoryMonitorCommandRejected {
+		eventType, outcome, reason = store.RepositoryMonitorEventCommandRejected, "rejected", store.RepositoryMonitorCommandRecordingInterruptedReason
+	}
+	event, err := store.NewRepositoryMonitorCommandDecision(command, eventType, outcome, reason, "")
+	if err != nil {
+		return err
+	}
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
 func (r *RepositoryMonitorReconciler) claimInterruptedRepositoryMonitorCommandAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, desiredAction string) (bool, error) {

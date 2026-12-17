@@ -973,7 +973,7 @@ func (s *Server) authorizePublisherParentEffect(
 	case publisherservice.OperationWorkspacePrepare:
 		kind, aggregateID = "workspace.prepare", metadata.TaskID
 	case publisherservice.OperationPublicationPreflight:
-		kind = "publisher.preflight"
+		_, kind = preflightOperationKinds(metadata.OperationID)
 	case publisherservice.OperationPublicationPrepare:
 		kind = "publisher.prepare"
 	case publisherservice.OperationPublicationPublish:

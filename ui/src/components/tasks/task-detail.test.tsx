@@ -11,7 +11,7 @@ vi.mock('zustand/middleware', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const mockNavigate = vi.fn()
-const mockSearch: { current: { tab?: string } } = { current: { tab: 'spec' } }
+const mockSearch: { current: { tab?: string; approvalId?: string; taskUid?: string } } = { current: { tab: 'spec' } }
 vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
@@ -267,7 +267,7 @@ describe('TaskDetail', () => {
       ),
     )
     render(<TaskDetail taskId="ai-agent-task" />)
-    await waitFor(() => expect(screen.getByText('AI Config')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('AI config')).toBeInTheDocument())
     const link = screen.getByRole('link', { name: 'native-agent' })
     expect(link).toHaveAttribute('href', expect.stringContaining('/agents/'))
     expect(screen.getAllByText('Agent default')).toHaveLength(2)
@@ -285,7 +285,7 @@ describe('TaskDetail', () => {
       ),
     )
     render(<TaskDetail taskId="ai-xns-task" />)
-    await waitFor(() => expect(screen.getByText('AI Config')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('AI config')).toBeInTheDocument())
     expect(screen.queryByRole('link', { name: 'shared-agent' })).not.toBeInTheDocument()
     expect(screen.getByText('platform/shared-agent')).toBeInTheDocument()
   })
@@ -324,7 +324,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="ct" />)
     await waitFor(() => {
-      expect(screen.getByText('Container Config')).toBeInTheDocument()
+      expect(screen.getByText('Container config')).toBeInTheDocument()
     })
     expect(screen.getByText('nginx:latest')).toBeInTheDocument()
     expect(screen.getByText('echo hello')).toBeInTheDocument()
@@ -345,6 +345,66 @@ describe('TaskDetail', () => {
     expect(screen.getByText(`--name 'it'\\''s here'`)).toBeInTheDocument()
   })
 
+  it('offers Run again for a failed task and creates a copy', async () => {
+    const user = userEvent.setup()
+    let created: Record<string, unknown> | undefined
+    server.use(
+      http.get('/api/v1/tasks/:id', () =>
+        HttpResponse.json({
+          metadata: { name: 'retry', namespace: 'default', uid: 'uid-retry' },
+          spec: { type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' },
+          status: { phase: 'Failed' },
+        }),
+      ),
+      http.post('/api/v1/tasks', async ({ request }) => {
+        created = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ metadata: { name: created.name } }, { status: 201 })
+      }),
+    )
+    render(<TaskDetail taskId="retry" />)
+    await user.click(await screen.findByRole('button', { name: 'Run again' }))
+    await waitFor(() => expect(created).toBeDefined())
+    expect(created).toMatchObject({ type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(created?.annotations).toEqual({ 'ai.orka.dashboard/run-again-of': 'retry', 'ai.orka.dashboard/run-again-of-uid': 'uid-retry' })
+  })
+
+  it('refuses Run again when the live task has changed since the page loaded', async () => {
+    const user = userEvent.setup()
+    const post = vi.fn()
+    let calls = 0
+    server.use(
+      http.get('/api/v1/tasks/:id', () => {
+        calls += 1
+        return HttpResponse.json({
+          metadata: { name: 'retry', namespace: 'default', uid: calls === 1 ? 'uid-retry' : 'uid-replaced' },
+          spec: { type: 'agent', agentRef: { name: 'coder' }, prompt: 'fix it' },
+          status: { phase: 'Failed' },
+        })
+      }),
+      http.post('/api/v1/tasks', () => { post(); return HttpResponse.json({}, { status: 201 }) }),
+    )
+    render(<TaskDetail taskId="retry" />)
+    await user.click(await screen.findByRole('button', { name: 'Run again' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('failed task has changed')))
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('hides Run again unless the task failed', async () => {
+    server.use(
+      http.get('/api/v1/tasks/:id', () =>
+        HttpResponse.json({
+          metadata: { name: 'fine', namespace: 'default', uid: 'uid-fine' },
+          spec: { type: 'container', image: 'alpine' },
+          status: { phase: 'Succeeded' },
+        }),
+      ),
+    )
+    render(<TaskDetail taskId="fine" />)
+    await screen.findByRole('button', { name: /Delete/ })
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument()
+  })
+
   it('shows AI config for ai type', async () => {
     server.use(
       http.get('/api/v1/tasks/:id', () =>
@@ -357,7 +417,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="ai-task" />)
     await waitFor(() => {
-      expect(screen.getByText('AI Config')).toBeInTheDocument()
+      expect(screen.getByText('AI config')).toBeInTheDocument()
     })
     expect(screen.getByText('anthropic')).toBeInTheDocument()
     expect(screen.getByText('claude-sonnet-4-20250514')).toBeInTheDocument()
@@ -376,7 +436,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="agent-task" />)
     await waitFor(() => {
-      expect(screen.getByText('Agent Config')).toBeInTheDocument()
+      expect(screen.getByText('Agent config')).toBeInTheDocument()
     })
     expect(screen.getByText('my-agent')).toBeInTheDocument()
     expect(screen.getByText('Do something')).toBeInTheDocument()
@@ -641,6 +701,37 @@ describe('TaskDetail', () => {
     expect(screen.getByRole('button', { name: /^delete/i })).toHaveFocus()
   })
 
+  it('reviews only the linked request and submits its decision for the same task UID', async () => {
+    mockSearch.current = { tab: 'approvals', taskUid: 'uid-gated', approvalId: 'second' }
+    let decision: URL | undefined
+    server.use(
+      http.get('/api/v1/tasks/gated', () => HttpResponse.json({
+        metadata: { name: 'gated', namespace: 'default', uid: 'uid-gated' },
+        spec: { type: 'agent', agentRef: { name: 'a' } },
+        status: { phase: 'Running' },
+      })),
+      http.get('/api/v1/tasks/gated/approvals', () => HttpResponse.json({
+        namespace: 'default', taskName: 'gated', taskUID: 'uid-gated',
+        approvals: [
+          { id: 'first', action: 'Different request', status: 'pending' },
+          { id: 'second', action: 'Selected request', status: 'pending' },
+        ],
+      })),
+      http.post('/api/v1/tasks/gated/approvals/:id/decision', ({ request }) => {
+        decision = new URL(request.url)
+        return HttpResponse.json({ id: 'second', status: 'approved' })
+      }),
+    )
+    render(<TaskDetail taskId="gated" />)
+    expect(await screen.findByRole('heading', { name: 'Selected request' })).toBeVisible()
+    expect(screen.queryByText('Different request')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(decision?.pathname).toBe('/api/v1/tasks/gated/approvals/second/decision'))
+    expect(decision?.searchParams.get('uid')).toBe('uid-gated')
+    await userEvent.click(screen.getByRole('button', { name: 'Show all task approvals' }))
+    expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ search: { tab: 'approvals' } }))
+  })
+
   it('counts pending approvals on the Approvals tab while the task waits', async () => {
     server.use(
       http.get('/api/v1/tasks/:id', () =>
@@ -851,7 +942,7 @@ describe('TaskDetail', () => {
     render(<TaskDetail taskId="child-task" />)
     const link = await screen.findByRole('link', { name: 'the-parent' })
     expect(link).toHaveAttribute('href', '/tasks/$taskId')
-    expect(link.closest('p')).toHaveTextContent('Child of the-parent')
+    expect(link.parentElement).toHaveTextContent('Child of the-parent')
   })
 
   it('says a fork was forked from its source instead of calling it a child', async () => {
@@ -872,7 +963,7 @@ describe('TaskDetail', () => {
     )
     render(<TaskDetail taskId="fork-task" />)
     await screen.findByTestId('fork-provenance')
-    const header = screen.getAllByRole('link', { name: 'source-task' }).map((link) => link.closest('p')).find(Boolean)
+    const header = screen.getAllByRole('link', { name: 'source-task' }).map((link) => link.parentElement).find(Boolean)
     expect(header).toHaveTextContent('Forked from source-task')
     expect(screen.queryByText(/Child of/)).not.toBeInTheDocument()
   })
@@ -1070,7 +1161,7 @@ describe('TaskDetail', () => {
     await waitFor(() => expect(screen.getByText('completed-agent')).toBeInTheDocument())
     const planTab = await screen.findByRole('tab', { name: /plan/i })
     await userEvent.click(planTab)
-    expect(await screen.findByText('Agent Plan')).toBeInTheDocument()
+    expect(await screen.findByText('Agent plan')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: /goal progress/i })).toHaveAttribute('aria-valuenow', '50')
     expect(screen.getByText('Plan document')).toBeInTheDocument()
     const document = screen.getByText((_, element) => element?.tagName.toLowerCase() === 'pre')

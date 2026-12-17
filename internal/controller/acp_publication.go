@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	ACPClaimRefreshOperationKind  = "claim-refresh"
+	ACPClaimRefreshEffectKind     = "publisher.claim-refresh"
 	publisherPrepareOperation     = "publisher.prepare"
 	publisherPublishOperation     = "publisher.publish"
 	publisherVerifyOperation      = "publisher.verify"
@@ -187,7 +189,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 			)
 		}
 		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError("PublicationPreflightFailed", err),
+			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError(acpPublicationPreflightFailedReason, err),
 		)
 	}
 	if !preflight.Result.Matches || !preflight.Result.Observed.Equal(publisherRemoteRef(claim.LastVerified)) {
@@ -269,7 +271,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				reason:  "PublicationPrepareOutcomeUnknown", message: reason,
 			}
 		}
-		classified := classifyPublisherDeliveryError("PublicationPrepareFailed", err)
+		classified := classifyPublisherDeliveryError(publicationPrepareFailureReason(err), err)
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
@@ -673,6 +675,18 @@ func classifyPublisherDeliveryError(reason string, err error) error {
 	return &acpDeliveryError{state: state, outcome: outcome, reason: corev1alpha1.TaskDeliveryReason(reason), message: err.Error()}
 }
 
+func publicationPrepareFailureReason(err error) string {
+	clientErr, ok := errors.AsType[*publisherservice.ClientError](err)
+	if !ok || clientErr.Response.Code != "unsafe_delta" {
+		return acpPublicationPrepareFailedReason
+	}
+	stage, known := publisher.ParseDeltaRejectionStage(clientErr.Response.Stage)
+	if !known {
+		return acpPublicationPrepareFailedReason
+	}
+	return acpPublicationUnsafeDeltaReasonPrefix + string(stage)
+}
+
 func (d *ACPDispatcher) refreshBranchClaimBaseline(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -687,13 +701,13 @@ func (d *ACPDispatcher) refreshBranchClaimBaseline(
 	}
 	probe := *claim
 	probe.LastVerified = expected
-	operationID := publicationOperationID("claim-refresh", task)
+	operationID := publicationOperationID(ACPClaimRefreshOperationKind, task)
 	request := publisherservice.PublicationPreflightRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publicationID(task), OperationID: operationID},
 		CredentialRef: credential,
 		Request:       publisher.PreflightRequest{Target: target, Claim: publisherBranchClaim(probe)},
 	}
-	identity := store.ExternalEffectIdentity{Kind: "publisher.claim-refresh", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
+	identity := store.ExternalEffectIdentity{Kind: ACPClaimRefreshEffectKind, Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
 	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, request)
 	})
@@ -1172,7 +1186,7 @@ func (d *ACPDispatcher) ensurePublicationExternalEffectsSettled(
 		kind      string
 		operation string
 	}{
-		{kind: "publisher.claim-refresh", operation: "claim-refresh"},
+		{kind: ACPClaimRefreshEffectKind, operation: ACPClaimRefreshOperationKind},
 		{kind: "publisher.preflight", operation: "preflight"},
 		{kind: publisherPrepareOperation, operation: "prepare"},
 		{kind: publisherPublishOperation, operation: "publish"},
@@ -1253,8 +1267,11 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.SupersedingRemoteSHA = status.VerifiedRemoteSHA
 	case store.PublicationCancelledBeforePublish:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCancelledBeforePublish, corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish
-	case store.PublicationDeliveryConflict, store.PublicationPreparationFailed:
+	case store.PublicationDeliveryConflict:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+	case store.PublicationPreparationFailed:
+		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+		status.Reason = acpPublicationPrepareFailedReason
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,

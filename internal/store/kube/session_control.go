@@ -1003,7 +1003,8 @@ func resolveSessionLineage(existing *store.SessionLineage, claim store.ClaimSess
 	case existing.ContractVersion != claim.ContractVersion:
 		return nil, store.ConflictErrorf("session %s/%s lineage contract is %s, not %s", claim.Namespace, claim.SessionName, existing.ContractVersion, claim.ContractVersion)
 	case existing.RuntimeIdentity != claim.RuntimeIdentity:
-		return nil, store.ConflictErrorf("session %s/%s lineage runtime identity is %q, not %q", claim.Namespace, claim.SessionName, existing.RuntimeIdentity, claim.RuntimeIdentity)
+		return nil, fmt.Errorf("%w: %w: session %s/%s lineage runtime identity is %q, not %q", store.ErrConflict, store.ErrSessionConfigurationMismatch,
+			claim.Namespace, claim.SessionName, existing.RuntimeIdentity, claim.RuntimeIdentity)
 	case existing.ConfigDigest != claim.ConfigDigest:
 		return nil, fmt.Errorf("%w: %w", store.ErrConflict, store.ErrSessionConfigurationMismatch)
 	case existing.LineageGeneration != claim.LineageGeneration:

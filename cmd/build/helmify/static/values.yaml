@@ -1,5 +1,8 @@
 # Orka Helm Chart Values
 
+singleNode:
+  enabled: false
+
 # Cluster DNS domain. The controller API and provider proxy URLs handed to
 # runtimes use fully qualified Service names under it, because native workspace
 # runtimes (Agent Substrate Actors) cannot resolve "<service>.<namespace>.svc".
@@ -37,6 +40,15 @@ controller:
   # labels it orka.ai/controller-mode=<controller.mode>; a namespace already
   # labeled for another mode fails startup, and the label never changes.
   watchNamespace: ""
+
+  # Namespace isolation always applies. List exact <namespace>/<serviceaccount>
+  # observers, such as an audit collector in its own namespace, to let them use
+  # the observer-readable Task read routes in watchNamespace as Kubernetes RBAC
+  # grants them (ADR 0084). An observer must not run in a namespace Orka uses.
+  # Empty by default, which renders no flag. See
+  # https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers
+  namespaceIsolation:
+    observers: []
 
   # API server port
   apiPort: 8080
@@ -146,6 +158,15 @@ controller:
     # above the number of coordinators that can wait at once.
     dispatch:
       maxConcurrentTasks: 4
+    # Scheduling for built-in runtime Pods, for example to run them on a
+    # dedicated, tainted node pool. nodeSelector is merged with
+    # kubernetes.io/os=linux, which cannot be overridden; tolerations are
+    # Kubernetes toleration objects; runtimeClassName must name an existing
+    # RuntimeClass. Workspace-backed pools are placed by their provider.
+    # Changing any of these replaces running pools after an authenticated drain.
+    nodeSelector: {}
+    tolerations: []
+    runtimeClassName: ""
     # Planned controller upgrades use a same-binary preStop child to call a
     # loopback-only coordinator. Keep terminationGracePeriodSeconds greater
     # than timeout and triggerTimeout so SIGTERM shutdown still has headroom.

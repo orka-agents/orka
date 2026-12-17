@@ -11,11 +11,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/storageclient"
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/tools"
 )
 
 func TestRepositoryMonitorReviewFailedAttemptScheduleOnFakeClock(t *testing.T) {
@@ -27,7 +29,7 @@ func TestRepositoryMonitorReviewFailedAttemptScheduleOnFakeClock(t *testing.T) {
 	for i, base := range wantBase {
 		failures := i + 1
 		records = append([]store.ReviewRecord{{ID: fmt.Sprintf("failed-%d", failures), Verdict: repositoryMonitorReviewVerdictFailed, CreatedAt: clock}}, records...)
-		state := repositoryMonitorReviewFailureStateFromRecords(spec, records, time.Time{})
+		state := repositoryMonitorReviewFailureStateFromStreak(spec, records)
 		if state.Failures != failures || state.exhausted() {
 			t.Fatalf("failure %d: state = %+v", failures, state)
 		}
@@ -39,7 +41,7 @@ func TestRepositoryMonitorReviewFailedAttemptScheduleOnFakeClock(t *testing.T) {
 		if delay < floor || delay > ceiling {
 			t.Fatalf("failure %d: delay = %s, want within [%s, %s]", failures, delay, floor, ceiling)
 		}
-		if again := repositoryMonitorReviewFailureStateFromRecords(spec, records, time.Time{}); !again.NextAttemptAt.Equal(state.NextAttemptAt) {
+		if again := repositoryMonitorReviewFailureStateFromStreak(spec, records); !again.NextAttemptAt.Equal(state.NextAttemptAt) {
 			t.Fatalf("failure %d: jitter not deterministic: %s then %s", failures, state.NextAttemptAt, again.NextAttemptAt)
 		}
 		if got := repositoryMonitorReviewFailureSkipReason(state, clock.Add(delay-time.Second)); got != repositoryMonitorSkipReasonReviewBackoff {
@@ -256,9 +258,9 @@ func seedRepositoryMonitorFailedReviews(t *testing.T, db *storageclient.Client, 
 	}
 }
 
-func repositoryMonitorBackoffEvents(t *testing.T, db *storageclient.Client, monitor *corev1alpha1.RepositoryMonitor, eventType string) int {
+func repositoryMonitorBackoffEvents(t *testing.T, db *storageclient.Client, monitor *corev1alpha1.RepositoryMonitor) int {
 	t.Helper()
-	events, _, err := db.ListMonitorEvents(context.Background(), store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: eventType, Limit: 50})
+	events, _, err := db.ListMonitorEvents(context.Background(), store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorReviewFailedRepeatedlyEvent, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +284,212 @@ func TestRepositoryMonitorInventoryBacksOffAfterFailedReview(t *testing.T) {
 	status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", State: repositoryMonitorItemStateOpen}, item)
 	if err != nil || status != repositoryMonitorStatusPending || !strings.Contains(description, "retrying after") {
 		t.Fatalf("readiness = %q %q err=%v, want pending backoff description", status, description, err)
+	}
+}
+
+func TestRepositoryMonitorInventoryWithUnavailableValidation(t *testing.T) {
+	t.Parallel()
+	for _, postRepair := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postRepair=%v", postRepair), func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarnessWith(t, "backoff-validation", repositoryMonitorBackoffPullRequests, func(monitor *corev1alpha1.RepositoryMonitor) {
+				monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+				monitor.Spec.Repair.MaxValidationRetries = new(int32(1))
+				if postRepair {
+					monitor.Spec.Review.MaxFailedAttempts = new(int32(1))
+				}
+			})
+			r.Client = withRepositoryMonitorTaskUIDs(r.Client.(crclient.WithWatch))
+			if postRepair {
+				completedAt := time.Now().Add(-time.Minute)
+				if err := db.CreateRepairJob(ctx, &store.RepairJob{
+					ID: "repair", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, PRNumber: 7,
+					Phase: repositoryMonitorRepairPhaseSucceeded, PushedSHA: "head7", CompletedAt: &completedAt,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			task := repositoryMonitorReviewIngestTestTask("review-unavailable", monitor.Name, 7, "head7")
+			repositoryMonitorBindValidationForTest(task)
+			expectedChild := repositoryMonitorValidationTaskForTest(monitor, task, corev1alpha1.TaskPhasePending, "head7")
+			applyRepositoryMonitorValidationSettings(t, task, expectedChild, monitor.Spec.Validation)
+			seedRepositoryMonitorValidationBindingForTest(t, ctx, db, monitor, task, expectedChild, repositoryMonitorValidationTestCommand)
+			if err := r.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+				ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: "head7", BaseBranch: "main",
+				LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued,
+			}
+			if err := db.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			result := repositoryMonitorReviewResultEnvelopeWith(t, 7, "head7", repositoryMonitorReviewVerdictPassed, func(result map[string]any) {
+				result["findings"] = []any{}
+				result["repairable"] = false
+				result["summary"] = "No findings."
+			})
+			if err := db.SaveResult(ctx, task.Namespace, task.Name, result); err != nil {
+				t.Fatal(err)
+			}
+			if handled, err := r.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !handled {
+				t.Fatalf("ingest = %v err=%v, want the completed review recorded", handled, err)
+			}
+			record, err := db.GetReviewRecord(ctx, monitor.Namespace, item.LastReviewID)
+			if err != nil || record.ValidationStatus != repositoryMonitorValidationStatusUnavailable ||
+				record.Verdict != repositoryMonitorReviewVerdictNeedsHuman || item.LastReviewedHeadSHA != "" || item.AutomergeState != "" {
+				t.Fatalf("record=%+v item=%+v err=%v, want unavailable validation without freshness or merge readiness", record, item, err)
+			}
+
+			poll := func(runID string, wantCreated int) {
+				t.Helper()
+				selected, created, skipped, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: runID, TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka")
+				if err != nil || selected != wantCreated || created != wantCreated || skipped != 1-wantCreated {
+					t.Fatalf("%s: selected=%d created=%d skipped=%d err=%v, want %d new reviews", runID, selected, created, skipped, err, wantCreated)
+				}
+			}
+			if postRepair {
+				job, err := db.GetRepairJob(ctx, monitor.Namespace, "repair")
+				if err != nil || job.ValidationAttempts != 1 || job.LastError != "" {
+					t.Fatalf("repair job=%+v err=%v, want one attempt with a retry available", job, err)
+				}
+				poll("poll-1", 1)
+				return
+			}
+
+			poll("poll-1", 0)
+			item, err = db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+			if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewBackoff || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
+				t.Fatalf("item=%+v err=%v, want review_backoff with needs_human verdict", item, err)
+			}
+			status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", State: repositoryMonitorItemStateOpen}, item)
+			if err != nil || status != repositoryMonitorStatusPending || !strings.Contains(description, "retrying after") {
+				t.Fatalf("readiness = %q %q err=%v, want pending backoff", status, description, err)
+			}
+
+			if err := db.CreateCommandEvent(ctx, &store.CommandEvent{
+				ID: "manual-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+				Number: 7, Intent: repositoryMonitorCommandIntentReview, Source: "issue_comment", Status: repositoryMonitorCommandCompleted,
+				CreatedAt: record.CreatedAt.Add(time.Second),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			poll("poll-after-manual-reset", 1)
+		})
+	}
+}
+
+func TestRepositoryMonitorUnavailableValidationReviewFailureStreak(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("unavailable-streak")
+	monitor.Spec.Validation = repositoryMonitorValidationSettingsSpec("2", "4Gi", tools.RepositoryValidationTimeout)
+	r := &RepositoryMonitorReconciler{Store: db}
+	clock := time.Now()
+	const head = "head7"
+	const fixedLedger = `[{"id":"f-fixed","title":"Previously fixed bug","status":"fixed","resolvedHead":"older"}]`
+	record := func(id, verdict, status, findings, securityStatus string) {
+		t.Helper()
+		task := repositoryMonitorReviewIngestTestTask(id, monitor.Name, 7, head)
+		if status == repositoryMonitorValidationStatusUnavailable {
+			repositoryMonitorBindValidationForTest(task)
+			freezeRepositoryMonitorValidationReviewForTest(t, ctx, db, monitor, task)
+		}
+		clock = clock.Add(time.Second)
+		if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{
+			ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+			Number: 7, HeadSHA: head, TaskName: task.Name, Verdict: verdict, FindingsJSON: findings, CreatedAt: clock,
+			ValidationImage: monitor.Spec.Validation.Image, ValidationStatus: status, SecurityStatus: securityStatus,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertFailures := func(monitor *corev1alpha1.RepositoryMonitor, head string, want int) repositoryMonitorReviewFailureState {
+		t.Helper()
+		state, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, 7, head)
+		if err != nil || state.Failures != want {
+			t.Fatalf("failures=%+v err=%v, want %d", state, err, want)
+		}
+		return state
+	}
+
+	record("unavailable-first", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, "[]", "")
+	record("task-failed", repositoryMonitorReviewVerdictFailed, "", "[]", "")
+	record("unavailable-last", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
+	state := assertFailures(monitor, head, 3)
+	if state.exhausted() {
+		t.Fatal("one failed review and two unavailable validations must not park the head")
+	}
+	if got := repositoryMonitorReviewFailureSkipReason(state, state.LastFailureAt.Add(time.Second)); got != repositoryMonitorSkipReasonReviewBackoff {
+		t.Fatalf("mixed failure streak skip reason=%q, want review_backoff", got)
+	}
+	if got := repositoryMonitorReviewFailureSkipReason(state, state.NextAttemptAt.Add(time.Second)); got != "" {
+		t.Fatalf("mixed failure streak skip reason after backoff=%q, want a retry", got)
+	}
+	assertFailures(monitor, "new-head", 0)
+
+	changed := monitor.DeepCopy()
+	changed.Spec.Validation = repositoryMonitorValidationSettingsSpec("2000m", "4096Mi", tools.RepositoryValidationTimeout)
+	assertFailures(changed, head, 3)
+	changed.Spec.Validation.Timeout.Duration += time.Minute
+	assertFailures(changed, head, 0)
+	changed.Spec.Validation = monitor.Spec.Validation
+	changed.Spec.Validation.Image = "ghcr.io/example/new-validation@sha256:" + strings.Repeat("b", 64)
+	assertFailures(changed, head, 0)
+
+	for _, evidence := range []struct {
+		id, verdict, status, findings, securityStatus string
+	}{
+		{"genuine-finding", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, `[{"title":"Potential bug"}]`, ""},
+		{"open-and-fixed", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, `[{"status":"fixed"},{"status":"open"}]`, ""},
+		{"unknown-finding-status", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, `[{"status":"unknown"}]`, ""},
+		{"malformed-ledger", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, `[{"status":"fixed"}`, ""},
+		{"sensitive-review", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, repositoryMonitorReviewVerdictSecuritySensitive},
+		{"stale", repositoryMonitorReviewVerdictStale, repositoryMonitorValidationStatusUnavailable, "[]", ""},
+		{"environment-failed", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusEnvFailed, "[]", ""},
+		{"validation-refused", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusRefused, "[]", ""},
+		{"validation-failed", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusFailed, "[]", ""},
+	} {
+		record(evidence.id, evidence.verdict, evidence.status, evidence.findings, evidence.securityStatus)
+		assertFailures(monitor, head, 0)
+	}
+	record("unavailable-after-other", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
+	assertFailures(monitor, head, 1)
+	monitor.Spec.Review.FailedAttemptBackoff = &metav1.Duration{Duration: time.Millisecond}
+	const attemptsToReachHour = 23
+	for i := range 29 {
+		record(fmt.Sprintf("unavailable-repeat-%d", i), repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
+	}
+	long := assertFailures(monitor, head, attemptsToReachHour)
+	if long.exhausted() {
+		t.Fatal("repeated unavailable validation must never park the head")
+	}
+	if wait := long.NextAttemptAt.Sub(long.LastFailureAt); wait < 45*time.Minute || wait > time.Hour {
+		t.Fatalf("backoff after a long outage = %s, want it near the hour ceiling", wait)
+	}
+	if got := repositoryMonitorReviewFailureSkipReason(long, long.NextAttemptAt.Add(time.Second)); got != "" {
+		t.Fatalf("skip reason after the backoff = %q, want a retry", got)
+	}
+	record("task-failed-1", repositoryMonitorReviewVerdictFailed, "", "[]", "")
+	record("task-failed-2", repositoryMonitorReviewVerdictFailed, "", "[]", "")
+	record("task-failed-3", repositoryMonitorReviewVerdictFailed, "", "[]", "")
+	if state := assertFailures(monitor, head, 3); !state.exhausted() || state.Failed != 3 {
+		t.Fatalf("three failed reviews must still park the head: %+v", state)
+	}
+	record("unavailable-between", repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorValidationStatusUnavailable, fixedLedger, "")
+	record("task-failed-after", repositoryMonitorReviewVerdictFailed, "", "[]", "")
+	between := assertFailures(monitor, head, attemptsToReachHour)
+	if between.exhausted() || between.Failed != 1 {
+		t.Fatalf("an unavailable validation must end the run of failed reviews: %+v", between)
+	}
+	if status, description, ok := repositoryMonitorReviewFailureReadiness(between, between.LastFailureAt.Add(time.Second)); !ok || status != repositoryMonitorStatusPending || !strings.HasPrefix(description, "Review failed 1 time(s); retrying after ") {
+		t.Fatalf("readiness for mixed streak = %q %q, want pending with one failed review", status, description)
+	}
+	if status, description, ok := repositoryMonitorReviewFailureReadiness(long, long.LastFailureAt.Add(time.Second)); !ok || status != repositoryMonitorStatusPending || strings.Contains(description, "failed") {
+		t.Fatalf("readiness for unavailable validation = %q %q", status, description)
 	}
 }
 
@@ -313,7 +521,7 @@ func TestRepositoryMonitorInventoryNeedsHumanAfterMaxFailedAttempts(t *testing.T
 	if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewFailedRepeatedly || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
 		t.Fatalf("item = %+v err=%v, want needs_human review_failed_repeatedly", item, err)
 	}
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want exactly 1 across two polls", got)
 	}
 	status, description, err := r.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", State: repositoryMonitorItemStateOpen}, item)
@@ -350,7 +558,7 @@ func TestRepositoryMonitorInventoryExhaustedHeadIsNotHiddenByOverLimit(t *testin
 	if err != nil || item.SkipReason != repositoryMonitorSkipReasonReviewFailedRepeatedly || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
 		t.Fatalf("item = %+v err=%v, want needs_human even when the run is over its limit", item, err)
 	}
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want 1", got)
 	}
 }
@@ -377,8 +585,38 @@ func TestRepositoryMonitorReviewFailedRepeatedlyEventIsOncePerExhaustingFailure(
 		t.Fatal(err)
 	}
 	poll("poll-2")
-	if got := repositoryMonitorBackoffEvents(t, db, monitor, repositoryMonitorReviewFailedRepeatedlyEvent); got != 1 {
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
 		t.Fatalf("review_failed_repeatedly events = %d, want 1 after the item's skip reason changed", got)
+	}
+}
+
+func TestRepositoryMonitorReviewFailedRepeatedlyEventRecordsEachExhaustionOfOneHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "backoff-event-twice")
+	seedRepositoryMonitorFailedReviews(t, db, monitor, 3, time.Now().Add(-48*time.Hour))
+	poll := func(runID string) {
+		t.Helper()
+		if _, _, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: runID, TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll("poll-1")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 1 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 1 after the first exhaustion", got)
+	}
+	for i := range 3 {
+		if err := db.CreateReviewRecord(ctx, &store.ReviewRecord{ID: fmt.Sprintf("later-failed-review-%d", i), MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: "head7", Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: time.Now().Add(time.Minute + time.Duration(i)*time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll("poll-2")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 2 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 2 after the same head exhausted its attempts again", got)
+	}
+	poll("poll-3")
+	if got := repositoryMonitorBackoffEvents(t, db, monitor); got != 2 {
+		t.Fatalf("review_failed_repeatedly events = %d, want 2 after an unchanged poll", got)
 	}
 }
 

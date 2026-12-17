@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -117,6 +118,9 @@ type ServerConfig struct {
 	ProviderUseAuthorization  bool
 	TaskWebhookKeys           taskwebhook.KeySource
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
+
+	NamespaceIsolationObservers        NamespaceIsolationObservers
+	NamespaceIsolationObserverAuditLog logr.Logger
 
 	WorkspaceCredentialFingerprintKey []byte
 }
@@ -221,6 +225,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		SubstrateMCPProxy:         config.SubstrateMCPProxy,
 		AgentIdentityAudit:        config.AgentIdentityAudit,
 		ClusterCapabilities:       config.ClusterCapabilities,
+
+		NamespaceIsolationObservers:        config.NamespaceIsolationObservers,
+		NamespaceIsolationObserverAuditLog: config.NamespaceIsolationObserverAuditLog,
 	})
 	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
 		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}
@@ -460,7 +467,10 @@ func (s *Server) setupRoutes() {
 	s.app.Get("/api/v1/auth/config", s.handlers.GetAuthConfig)
 	s.app.Post("/api/v1/auth/github", s.handlers.SignInWithGitHub)
 
-	authConfig := AuthConfig{OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens}
+	authConfig := AuthConfig{
+		OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens,
+		NamespaceIsolationObservers: s.config.NamespaceIsolationObservers,
+	}
 	if s.config.GitHubSignIn.Enabled {
 		authConfig.Sessions = s.config.GitHubSignIn.authenticateSession
 	}
@@ -777,17 +787,18 @@ func spaFallbackEligible(path string) bool {
 	return folded != "/healthz" && folded != "/readyz"
 }
 
-func customErrorHandler(c fiber.Ctx, err error) error {
-	code := fiber.StatusInternalServerError
-	message := "Internal Server Error"
-
+func apiErrorStatus(err error) (int, string) {
 	if e, ok := err.(*fiber.Error); ok {
-		code = e.Code
-		message = e.Message
-	} else if mapped := storageHTTPError(err); mapped != nil {
-		code = mapped.Code
-		message = mapped.Message
+		return e.Code, e.Message
 	}
+	if mapped := storageHTTPError(err); mapped != nil {
+		return mapped.Code, mapped.Message
+	}
+	return fiber.StatusInternalServerError, "Internal Server Error"
+}
+
+func customErrorHandler(c fiber.Ctx, err error) error {
+	code, message := apiErrorStatus(err)
 	if code == fiber.StatusServiceUnavailable && len(c.Response().Header.Peek(fiber.HeaderRetryAfter)) == 0 {
 		c.Set(fiber.HeaderRetryAfter, serviceUnavailableRetryAfterSeconds)
 	}

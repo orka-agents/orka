@@ -40,26 +40,26 @@ GET /api/v1/usage | list core.orka.ai:tasks; list core.orka.ai:repositorymonitor
 GET /api/v1/usage/work/:id | list core.orka.ai:tasks; list core.orka.ai:repositorymonitors; list core.orka.ai:sessions
 GET /api/v1/usage/other/:category | list core.orka.ai:tasks; list core.orka.ai:repositorymonitors; list core.orka.ai:sessions
 POST /api/v1/tasks | create core.orka.ai:tasks
-GET /api/v1/tasks | list core.orka.ai:tasks
-GET /api/v1/tasks/:id | get core.orka.ai:tasks protected
+GET /api/v1/tasks | list core.orka.ai:tasks | observer
+GET /api/v1/tasks/:id | get core.orka.ai:tasks protected | observer
 DELETE /api/v1/tasks/:id | delete core.orka.ai:tasks protected
 POST /api/v1/tasks/:id/cancel | update core.orka.ai:tasks/cancel protected
-GET /api/v1/tasks/:id/logs | get core.orka.ai:tasks protected
-GET /api/v1/tasks/:id/events | get core.orka.ai:tasks protected
-GET /api/v1/tasks/:id/stream | get core.orka.ai:tasks protected
-GET /api/v1/tasks/:id/trace | get core.orka.ai:tasks protected
-GET /api/v1/tasks/:id/approvals | get core.orka.ai:tasks protected
+GET /api/v1/tasks/:id/logs | get core.orka.ai:tasks protected | observer
+GET /api/v1/tasks/:id/events | get core.orka.ai:tasks protected | observer
+GET /api/v1/tasks/:id/stream | get core.orka.ai:tasks protected | observer
+GET /api/v1/tasks/:id/trace | get core.orka.ai:tasks protected | observer
+GET /api/v1/tasks/:id/approvals | get core.orka.ai:tasks protected | observer
 GET /api/v1/attention | list core.orka.ai:tasks
 GET /api/v1/approvals | list core.orka.ai:tasks
 GET /api/v1/audit/identity | list core.orka.ai:tasks
 POST /api/v1/tasks/:id/approvals/:approvalID/decision | update core.orka.ai:tasks/approvals protected; patch core.orka.ai:tasks protected
 POST /api/v1/tasks/:id/fork | get core.orka.ai:tasks protected; create core.orka.ai:tasks
-GET /api/v1/tasks/:id/result | get core.orka.ai:tasks protected
+GET /api/v1/tasks/:id/result | get core.orka.ai:tasks protected | observer
 GET /api/v1/tasks/:id/memory-consolidation-report | get core.orka.ai:tasks protected; list core.orka.ai:sessions; get core.orka.ai:sessions; list core.orka.ai:memories; list core.orka.ai:memoryproposals
-GET /api/v1/tasks/:id/plan | get core.orka.ai:tasks protected
+GET /api/v1/tasks/:id/plan | get core.orka.ai:tasks protected | observer
 GET /api/v1/tasks/:id/children | get core.orka.ai:tasks protected; list core.orka.ai:tasks
-GET /api/v1/tasks/:id/artifacts | get core.orka.ai:tasks protected
-GET /api/v1/tasks/:id/artifacts/:filename | get core.orka.ai:tasks protected
+GET /api/v1/tasks/:id/artifacts | get core.orka.ai:tasks protected | observer
+GET /api/v1/tasks/:id/artifacts/:filename | get core.orka.ai:tasks protected | observer
 GET /api/v1/tasks/:id/exec | create core.orka.ai:tasks/exec protected; get core.orka.ai:tasks protected
 GET /api/v1/tasks/:id/files | get core.orka.ai:tasks/files protected; get core.orka.ai:tasks protected
 PUT /api/v1/tasks/:id/files | update core.orka.ai:tasks/files protected; get core.orka.ai:tasks protected
@@ -207,8 +207,9 @@ POST /mcp | identity
 `
 
 type externalAuthorizationCase struct {
-	route       string
-	permissions []authorizationv1.ResourceAttributes
+	route        string
+	permissions  []authorizationv1.ResourceAttributes
+	observerRead bool
 }
 
 func externalAuthorizationCases(t *testing.T) []externalAuthorizationCase {
@@ -217,7 +218,11 @@ func externalAuthorizationCases(t *testing.T) []externalAuthorizationCase {
 	for line := range strings.SplitSeq(strings.TrimSpace(externalAuthorizationInventory), "\n") {
 		route, expected, ok := strings.Cut(line, " | ")
 		require.True(t, ok)
-		c := externalAuthorizationCase{route: route}
+		expected, mark, marked := strings.Cut(expected, " | ")
+		if marked {
+			require.Equal(t, "observer", mark, "unknown inventory mark on %s", route)
+		}
+		c := externalAuthorizationCase{route: route, observerRead: marked}
 		if expected != "identity" {
 			for permission := range strings.SplitSeq(expected, "; ") {
 				fields := strings.Fields(permission)

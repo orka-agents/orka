@@ -147,6 +147,9 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 	if !publish.Enabled {
 		return skip(repositoryMonitorPublishSkipDisabled, fmt.Sprintf("Pull request #%d review publishing skipped: publishing is disabled", item.Number), nil)
 	}
+	if repositoryMonitorReviewTaskCarriesForward(task) {
+		return skip(repositoryMonitorPublishSkipCarriedForward, fmt.Sprintf("Pull request #%d review publishing skipped: the review was carried forward from an earlier head", item.Number), nil)
+	}
 	if event := effectiveRepositoryMonitorPublishEvent(publish); event != repositoryMonitorPublishEventComment {
 		return skip(repositoryMonitorPublishSkipInvalidReviewResult, fmt.Sprintf("Pull request #%d review publishing skipped: unsupported publish event", item.Number), map[string]any{eventField: event})
 	}
@@ -245,7 +248,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 		return skip(repositoryMonitorPublishSkipBlockedLabel, fmt.Sprintf("Pull request #%d review publishing skipped: blocked label %q is present", item.Number, blockedLabel), map[string]any{"label": blockedLabel})
 	}
 	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, *currentPR) {
-		return skip(repositoryMonitorPublishSkipNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: author is not selected", item.Number), nil)
+		return skip(repositoryMonitorSkipReasonAuthorNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: author is not selected", item.Number), nil)
 	}
 	if !repositoryMonitorPullRequestReviewed(monitor.Spec, *currentPR) {
 		return skip(repositoryMonitorPublishSkipNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: no review label is present", item.Number), nil)
@@ -434,7 +437,7 @@ func (r *RepositoryMonitorReconciler) publishPendingRepositoryMonitorReviewRecor
 			if activeReservation {
 				published = true
 			}
-			if !shouldPublish {
+			if !shouldPublish || strings.TrimSpace(record.TaskName) == "" {
 				continue
 			}
 			var task corev1alpha1.Task
@@ -518,7 +521,8 @@ func repositoryMonitorPublishSkipReasonRecoverable(reason string) bool {
 		repositoryMonitorPublishSkipBaseBranchMismatch,
 		repositoryMonitorPublishSkipDraftPR,
 		repositoryMonitorPublishSkipBlockedLabel,
-		repositoryMonitorPublishSkipNotIncluded:
+		repositoryMonitorPublishSkipNotIncluded,
+		repositoryMonitorSkipReasonAuthorNotIncluded:
 		return true
 	default:
 		return false
@@ -587,8 +591,12 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewPublish(ctx c
 	}
 	metadata["publishID"] = record.ID
 	metadata["phase"] = record.Phase
+	if record.ReviewTaskName != "" {
+		metadata[eventTaskNameField] = record.ReviewTaskName
+	}
 	if record.SkipReason != "" {
 		metadata["skipReason"] = record.SkipReason
+		metadata[eventReasonField] = record.SkipReason
 	}
 	if record.Error != "" {
 		metadata[errorField] = record.Error
@@ -1414,9 +1422,17 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompareFilesPage(ctx
 	return compare.Files, err
 }
 
+type repositoryMonitorCompareCommit struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+}
+
 type repositoryMonitorCompareResponse struct {
-	Status string                                     `json:"status"`
-	Files  []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Status  string                                     `json:"status"`
+	Files   []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Commits []repositoryMonitorCompareCommit           `json:"commits"`
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) (repositoryMonitorCompareResponse, error) {

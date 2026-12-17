@@ -164,6 +164,7 @@ func (s *Server) handleStartPrompt(w http.ResponseWriter, r *http.Request) {
 		startedAt:            now,
 		permissionRequestIDs: make(map[harnessv2.PermissionRequestID]struct{}),
 		live:                 r.Header.Get(harnessv2.LiveUpdatesHeader) == "1",
+		partialUsage:         r.Header.Get(harnessv2.PartialUsageHeader) == "1",
 		redactor:             redactor,
 		assistantRedaction:   redactor.stream(),
 		thoughtRedaction:     redactor.stream(),
@@ -2217,6 +2218,7 @@ func (s *Server) terminalEvent(
 	if prompt.settlement != nil {
 		effective = promptResultFromSettlement(*prompt.settlement)
 		effective.Err = prompt.cancelInferenceFailure
+		effective.Usage = result.Usage
 	} else {
 		effective = providerTurnLimitResult(state, prompt, effective)
 		effective = providerDrainFailureResult(prompt, effective)
@@ -2234,8 +2236,16 @@ func (s *Server) terminalEvent(
 	event := s.buildTerminalEventLocked(state, prompt, effective, now)
 	limit := s.cfg.Capabilities.Limits.MaxTerminalResultBytes
 	_, overflow := prompt.terminalResultText()
-	if (!overflow || effective.Outcome != acp.PromptOutcomeCompleted) && serializedEventWithinLimit(event, limit) {
-		return event, effective, nil
+	if !overflow || effective.Outcome != acp.PromptOutcomeCompleted {
+		if serializedEventWithinLimit(event, limit) {
+			return event, effective, nil
+		}
+		if event.Completed != nil && event.Completed.Result.Usage != (harnessv2.UsageUpdate{}) {
+			event.Completed.Result.Usage = harnessv2.UsageUpdate{}
+			if serializedEventWithinLimit(event, limit) {
+				return event, effective, nil
+			}
+		}
 	}
 
 	effective = acp.PromptResult{
@@ -2282,6 +2292,7 @@ func (s *Server) buildTerminalEventLocked(
 			Result: harnessv2.PromptResult{
 				Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: text}},
 				Model:   s.cfg.Provider.Model,
+				Usage:   terminalUsageUpdate(result.Usage, prompt.partialUsage),
 			},
 		}
 	case acp.PromptOutcomeCancelled:
@@ -2315,6 +2326,78 @@ func (s *Server) buildTerminalEventLocked(
 		}
 	}
 	return event
+}
+
+func terminalUsageUpdate(usage *acp.PromptUsage, partialUsage bool) harnessv2.UsageUpdate {
+	if usage == nil {
+		return harnessv2.UsageUpdate{}
+	}
+	count := func(value *int64) *uint64 {
+		if value == nil || *value < 0 {
+			return nil
+		}
+		converted := uint64(*value)
+		return &converted
+	}
+	input, output := count(usage.InputTokens), count(usage.OutputTokens)
+	update := harnessv2.UsageUpdate{
+		InputTokens:           valueOrZero(input),
+		OutputTokens:          valueOrZero(output),
+		MissingInputTokens:    input == nil,
+		MissingOutputTokens:   output == nil,
+		CachedInputTokens:     count(usage.CachedReadTokens),
+		CacheWriteInputTokens: count(usage.CachedWriteTokens),
+		Scope:                 "attempt",
+		Reported:              true,
+	}
+	if total := count(usage.TotalTokens); input != nil && output != nil && total != nil &&
+		!reconcileTerminalUsage(&update, *total, valueOrZero(count(usage.ThoughtTokens))) {
+		slog.Warn("ACP agent reported inconsistent or ambiguous token totals; usage omitted from the completed result")
+		return harnessv2.UsageUpdate{}
+	}
+	if update.MissingOutputTokens && terminalCacheTokens(&update) > update.InputTokens {
+		update.InputTokens = 0
+		update.MissingInputTokens = true
+	}
+	if !partialUsage && (update.MissingInputTokens || update.MissingOutputTokens) {
+		return harnessv2.UsageUpdate{}
+	}
+	if update.Validate() != nil {
+		slog.Warn("ACP agent reported inconsistent token usage; usage omitted from the completed result")
+		return harnessv2.UsageUpdate{}
+	}
+	update.Complete = !update.MissingInputTokens && !update.MissingOutputTokens
+	return update
+}
+
+func reconcileTerminalUsage(usage *harnessv2.UsageUpdate, total, thought uint64) bool {
+	if total < usage.InputTokens || total-usage.InputTokens < usage.OutputTokens {
+		return false
+	}
+	extra := total - usage.InputTokens - usage.OutputTokens
+	cache := terminalCacheTokens(usage)
+	cacheIncluded := cache <= usage.InputTokens && (extra == 0 || extra == thought)
+	cacheExcluded := cache > 0 && extra >= cache && (extra == cache || extra-cache == thought)
+	if cacheIncluded == cacheExcluded {
+		return false
+	}
+	if cacheExcluded {
+		usage.InputTokens += cache
+		extra -= cache
+	}
+	usage.OutputTokens += extra
+	return true
+}
+
+func terminalCacheTokens(usage *harnessv2.UsageUpdate) uint64 {
+	return valueOrZero(usage.CachedInputTokens) + valueOrZero(usage.CacheWriteInputTokens)
+}
+
+func valueOrZero(value *uint64) uint64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func (p *promptState) appendAssistantText(text, phase, messageID string, limit int) {
@@ -2380,9 +2463,10 @@ const (
 )
 
 type providerUpstreamFailureError struct {
-	Status    int
-	Detail    string
-	RateLimit providerRateLimit
+	InferenceSeq uint64
+	Status       int
+	Detail       string
+	RateLimit    providerRateLimit
 }
 
 func (e providerUpstreamFailureError) code() string {
@@ -2439,7 +2523,7 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 		return result
 	}
 	if failure.RateLimit.limited {
-		attributes := []any{"promptID", promptID, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream}
+		attributes := []any{"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.RateLimit.status, "inStream", failure.RateLimit.inStream, "failureCategory", "provider_inference_failed"}
 		if failure.RateLimit.hinted {
 			attributes = append(attributes, "retryAfter", failure.RateLimit.retryAfter.String())
 		}
@@ -2447,7 +2531,8 @@ func providerUpstreamFailureResult(state *sessionState, prompt *promptState, res
 	} else {
 		slog.Error(
 			"ACP prompt settled as failed: the final provider inference request failed upstream",
-			"promptID", promptID, "upstreamStatus", failure.Status,
+			"promptID", promptID, "inferenceSeq", failure.InferenceSeq, "upstreamStatus", failure.Status,
+			"failureCategory", "provider_inference_failed",
 		)
 	}
 	result.Outcome = acp.PromptOutcomeFailed

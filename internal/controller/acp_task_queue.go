@@ -1315,14 +1315,8 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	if workspace.MaxChangedFiles != nil && *workspace.MaxChangedFiles <= 0 {
 		return fmt.Errorf("maxChangedFiles must be positive when configured")
 	}
-	for _, pattern := range workspace.AllowedPaths {
-		cleaned := strings.TrimPrefix(strings.TrimSpace(pattern), "./")
-		if cleaned == "" || len(cleaned) > 1024 || strings.ContainsAny(cleaned, "\\\x00") || strings.HasPrefix(cleaned, "/") || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
-			return fmt.Errorf("allowedPaths contains an invalid pattern")
-		}
-		if _, err := path.Match(cleaned, ""); err != nil {
-			return fmt.Errorf("allowedPaths contains an invalid pattern: %w", err)
-		}
+	if err := validateACPWorkspaceAllowedPaths(workspace); err != nil {
+		return err
 	}
 	if intent != corev1alpha1.WorkspaceIntentWrite {
 		switch {
@@ -1372,6 +1366,19 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	}
 	if workspace.CreatePR && (workspace.ForgeCredentialRef == nil || strings.TrimSpace(workspace.ForgeCredentialRef.Name) == "") {
 		return fmt.Errorf("createPR requires forgeCredentialRef before prompt execution")
+	}
+	return nil
+}
+
+func validateACPWorkspaceAllowedPaths(workspace *corev1alpha1.WorkspaceConfig) error {
+	for _, pattern := range workspace.AllowedPaths {
+		cleaned := strings.TrimPrefix(strings.TrimSpace(pattern), "./")
+		if cleaned == "" || len(cleaned) > 1024 || strings.ContainsAny(cleaned, "\\\x00") || strings.HasPrefix(cleaned, "/") || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+			return fmt.Errorf("allowedPaths contains an invalid pattern")
+		}
+		if _, err := path.Match(cleaned, ""); err != nil {
+			return fmt.Errorf("allowedPaths contains an invalid pattern: %w", err)
+		}
 	}
 	return nil
 }

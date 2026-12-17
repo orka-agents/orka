@@ -102,3 +102,21 @@ func TestTransportCauseIgnoresPublisherResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestTransportCauseCoversCapabilitiesBodyDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(writer).Flush(); err != nil {
+			t.Error(err)
+		}
+		<-request.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := newTransportTestClient(t, server.URL).Capabilities(ctx)
+	if cause := TransportCause(err); !errors.Is(cause, context.DeadlineExceeded) {
+		t.Fatalf("TransportCause = %v, want the request deadline", cause)
+	}
+}

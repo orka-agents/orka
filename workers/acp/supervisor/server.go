@@ -328,6 +328,7 @@ type promptState struct {
 	permissionRequestIDs     map[harnessv2.PermissionRequestID]struct{}
 	toolCallNames            map[string]string
 	live                     bool
+	partialUsage             bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream
@@ -950,6 +951,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	state.workspaceRelativeRoot = strings.TrimSpace(request.Workspace.RelativeRoot)
 	state.providerProxy = providerProxy
 	state.mcpProxy = mcpProxy
+	providerProxy.redactUpstreamDetailWith(s.sessionCredentialRedactor(state))
 	state.profile = request.Profile
 	if request.AgentConfiguration == nil {
 		state.agentConfiguration.MaxTurns = defaultProviderProxyMaxTurns

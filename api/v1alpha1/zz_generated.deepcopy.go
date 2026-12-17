@@ -4481,6 +4481,11 @@ func (in *RepositoryMonitorValidationSpec) DeepCopyInto(out *RepositoryMonitorVa
 		*out = make([]int32, len(*in))
 		copy(*out, *in)
 	}
+	if in.OutputTailBytes != nil {
+		in, out := &in.OutputTailBytes, &out.OutputTailBytes
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Resources != nil {
 		in, out := &in.Resources, &out.Resources
 		*out = new(RepositoryMonitorValidationResources)

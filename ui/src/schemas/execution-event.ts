@@ -184,6 +184,7 @@ const approvalSchema = z.object({
 export const listTaskApprovalsResponseSchema = z.object({
   namespace: z.string(),
   taskName: z.string(),
+  taskUID: z.string().optional(),
   approvals: z.array(approvalSchema),
 })
 

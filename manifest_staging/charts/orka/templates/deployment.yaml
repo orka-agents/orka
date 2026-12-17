@@ -13,6 +13,9 @@
 {{- include "orka.validateTaskWebhooks" . }}
 {{- $substrateCredentials := .Values.controller.substrate.apiCredentials | default dict -}}
 {{- $startupProbe := .Values.controller.startupProbe | default dict -}}
+{{- include "orka.validateSingleNode" . }}
+{{- $single := (.Values.singleNode | default dict).enabled | default false -}}
+{{- $defaultStartup := and (eq (int ($startupProbe.periodSeconds | default 10)) 10) (eq (int ($startupProbe.failureThreshold | default 60)) 60) -}}
 {{- if not .Values.publisher.enabled }}
 {{- fail "publisher must be enabled when controller.mode=harness-v2" }}
 {{- end }}
@@ -125,6 +128,31 @@ spec:
             - --acp-runtime-pool-cluster-dns=true
             {{- end }}
             - --acp-dispatch-max-concurrent-tasks={{ dig "dispatch" "maxConcurrentTasks" 4 .Values.controller.acpRuntime }}
+            {{- with .Values.controller.acpRuntime.nodeSelector }}
+            {{- $selector := list }}
+            {{- $name := `[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?` }}
+            {{- $dnsLabel := `[a-z0-9]([-a-z0-9]*[a-z0-9])?` }}
+            {{- $keyPattern := printf `^(%s(\.%s)*/)?%s$` $dnsLabel $dnsLabel $name }}
+            {{- range $key, $value := . }}
+            {{- if or (not (regexMatch $keyPattern $key)) (gt (len (first (splitList "/" $key))) 253) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must use a valid Kubernetes label key" $key) }}
+            {{- end }}
+            {{- if or (not (kindIs "string" $value)) (not (regexMatch (printf `^(%s)?$` $name) $value)) }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q] must be a valid Kubernetes label value string" $key) }}
+            {{- end }}
+            {{- if and (eq $key "kubernetes.io/os") (ne $value "linux") }}
+            {{- fail (printf "controller.acpRuntime.nodeSelector[%q]=%q conflicts with the Linux-only runtime Pods" $key $value) }}
+            {{- end }}
+            {{- $selector = append $selector (printf "%s=%s" $key $value) }}
+            {{- end }}
+            - {{ printf "--acp-runtime-node-selector=%s" (join "," $selector) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.tolerations }}
+            - {{ printf "--acp-runtime-tolerations=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.controller.acpRuntime.runtimeClassName }}
+            - {{ printf "--acp-runtime-class-name=%s" . | quote }}
+            {{- end }}
 
             {{- if .Values.controller.acpRuntime.upgradeDrain.enabled }}
             - --acp-upgrade-drain-bind-address=127.0.0.1:{{ .Values.controller.acpRuntime.upgradeDrain.port }}
@@ -479,6 +507,17 @@ spec:
             - --container-worker-cluster-role-name={{ include "orka.containerWorkerClusterRoleName" . }}
             - --worker-role-binding-prefix={{ include "orka.fullname" . }}
             - --enforce-namespace-isolation=true
+            {{- with dig "namespaceIsolation" "observers" (list) .Values.controller }}
+            {{- if not (kindIs "slice" .) }}
+            {{- fail "controller.namespaceIsolation.observers must be a list of <namespace>/<serviceaccount> strings" }}
+            {{- end }}
+            {{- range . }}
+            {{- if or (not (kindIs "string" .)) (eq . "") (contains "," .) }}
+            {{- fail "each controller.namespaceIsolation.observers entry must be one non-empty <namespace>/<serviceaccount> string without a comma" }}
+            {{- end }}
+            {{- end }}
+            - {{ printf "--namespace-isolation-observers=%s" (join "," .) | quote }}
+            {{- end }}
             {{- if gt (int .Values.controller.maxTasksPerNamespace) 0 }}
             - --max-tasks-per-namespace={{ .Values.controller.maxTasksPerNamespace }}
             {{- end }}
@@ -612,8 +651,8 @@ spec:
             httpGet:
               path: /healthz
               port: health
-            failureThreshold: {{ $startupProbe.failureThreshold | default 60 }}
-            periodSeconds: {{ $startupProbe.periodSeconds | default 10 }}
+            failureThreshold: {{ ternary 600 ($startupProbe.failureThreshold | default 60) (and $single $defaultStartup) }}
+            periodSeconds: {{ ternary 1 ($startupProbe.periodSeconds | default 10) (and $single $defaultStartup) }}
             timeoutSeconds: {{ $startupProbe.timeoutSeconds | default 1 }}
           livenessProbe:
             httpGet:
@@ -625,8 +664,8 @@ spec:
             httpGet:
               path: /readyz
               port: health
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            initialDelaySeconds: {{ ternary 0 5 $single }}
+            periodSeconds: {{ ternary 1 10 $single }}
           {{- with .Values.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}

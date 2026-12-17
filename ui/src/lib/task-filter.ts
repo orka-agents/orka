@@ -8,7 +8,8 @@ export function matchesTaskFilter(task: Task, filter: string): boolean {
   const tokens = [task.spec.type, task.status?.phase ?? '', taskTypeLabel(task.spec.type)]
     .filter(Boolean)
     .map((token) => token.toLowerCase())
-  return needle.split(/\s+/).every((term) => name.includes(term) || tokens.some((token) => token.startsWith(term)))
+  const agent = (task.spec.agentRef?.name ?? '').toLowerCase()
+  return needle.split(/\s+/).every((term) => name.includes(term) || agent.includes(term) || tokens.some((token) => token.startsWith(term)))
 }
 
 export function compareTasksNewestFirst(a: Task, b: Task): number {
