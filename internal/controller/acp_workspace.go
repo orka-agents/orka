@@ -32,6 +32,8 @@ const defaultACPSourceBranch = "main"
 
 const workspaceRepositoryProviderGitHub = "github"
 
+var errWorkspaceMergeConflictDenied = errors.New("workspace merge conflicts outside allowedPaths")
+
 var errWorkspaceRepositoryHTTPSPort = errors.New("repository HTTPS URL must use port 443")
 
 type preparedACPRuntimeWorkspace struct {
@@ -261,6 +263,13 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	}
 	if (merge == nil) != (prepared.Merge == nil) || merge != nil && (prepared.Merge.Revision != merge.OID || prepared.BaselineOID != resolved.BaselineOID) {
 		return preparedACPRuntimeWorkspace{}, fmt.Errorf("publisher did not prepare the requested merge workspace")
+	}
+	if prepared.Merge != nil {
+		for _, conflict := range prepared.Merge.Conflicts {
+			if !harnessv2.WorkspaceDeltaPathAllowed(conflict, workspace.AllowedPaths) {
+				return preparedACPRuntimeWorkspace{}, errWorkspaceMergeConflictDenied
+			}
+		}
 	}
 	baseline := harnessv2.WorkspaceBaseline{
 		MergeRevision:      workspace.MergeSHA,

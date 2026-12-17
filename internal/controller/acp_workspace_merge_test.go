@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/artifactcap"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -125,5 +129,39 @@ func TestBaseMergeDeliberateEditsBoundToAttempt(t *testing.T) {
 	receipt.Data = []byte(`{"deliberateEdits":["other"]}`)
 	if _, err := d.mergeDeliberateEdits(context.Background(), task, receipt.AttemptID); err == nil {
 		t.Fatal("tampered edit list accepted")
+	}
+}
+
+func TestBaseMergeRefusesDisallowedConflictsBeforeSession(t *testing.T) {
+	w := publicationCapabilityTestWorkspace()
+	w.MergeSHA = strings.Repeat("2", 40)
+	w.AllowedPaths = []string{"src/**/*.go"}
+	merge := &harnessv2.WorkspaceMerge{
+		Revision: w.MergeSHA, Conflicts: []string{"src/sub/valid.go", "docs/denied.md"},
+		Artifact: harnessv2.ArtifactReference{Digest: testControlDigestForDispatcher("merge"), SizeBytes: 64, MediaType: artifactcap.MediaTypeWorkspaceTar},
+	}
+	server := newDispatcherPublisherServer(t, "", "", testControlDigestForDispatcher("bundle"), dispatcherPublisherServerOptions{workspaceMerge: merge})
+	defer server.Close()
+	pub, err := publisherservice.NewClient(publisherservice.ClientConfig{BaseURL: server.URL, BearerToken: bytes.Repeat([]byte("a"), 32), CapabilitySecret: bytes.Repeat([]byte("b"), publisherservice.MinSecretBytes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "merge.db"))
+	defer closeStore()
+	d := &ACPDispatcher{Store: control, Publisher: pub, ArtifactCapabilitySecret: bytes.Repeat([]byte("a"), artifactcap.MinSecretBytes)}
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: "merge", Namespace: "default", UID: "merge-task"},
+		Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: w},
+		Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{PromptID: "merge-prompt"}},
+	}
+	now := time.Now().UTC()
+	for _, reused := range []bool{false, true} {
+		if _, err := d.prepareRuntimeWorkspace(context.Background(), task, fence, nil, now, reused); !errors.Is(err, errWorkspaceMergeConflictDenied) {
+			t.Fatalf("reused=%v: expected rejection before artifact authorization, got %v", reused, err)
+		}
+	}
+	w.AllowedPaths = append(w.AllowedPaths, "docs/*.md")
+	if _, err := d.prepareRuntimeWorkspace(context.Background(), task, fence, nil, now, true); err != nil {
+		t.Fatal(err)
 	}
 }

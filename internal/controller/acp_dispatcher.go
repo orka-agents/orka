@@ -1372,6 +1372,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
 			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
+		if errors.Is(err, errWorkspaceMergeConflictDenied) {
+			return d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, err.Error())
+		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
 		}
@@ -6566,11 +6569,7 @@ func (d *ACPDispatcher) handlePrePromptClientError(ctx context.Context, task *co
 		"serverMessage", boundedRuntimeSessionServerMessage(err),
 	)
 	if code == harnessv2.ErrorCodeInvalidRequest && diagnostic == acp.WorkspaceValidationFailedMessage && workspaceBaseMerge(task.Spec.Workspace) != nil {
-		reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonWorkspaceMergeRejected)
-		if transitionErr := d.transitionAttemptToFailed(ctx, attemptID, fence, "workspace-merge-rejected", reason, diagnostic); transitionErr != nil {
-			return false, transitionErr
-		}
-		return false, d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, diagnostic)
+		return false, d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, diagnostic)
 	}
 	if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "runtime-session-start-failed"); transitionErr != nil {
 		return false, transitionErr
@@ -7389,6 +7388,14 @@ func acpAdmissionRetryMessage(cause error) string {
 func nowMeta() *metav1.Time {
 	now := metav1.Now()
 	return &now
+}
+
+func (d *ACPDispatcher) failWorkspaceMergeRejected(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, message string) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonWorkspaceMergeRejected)
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "workspace-merge-rejected", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
 }
 
 func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {
