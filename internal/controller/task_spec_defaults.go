@@ -43,10 +43,15 @@ func taskSpecWithServerDefaults(spec corev1alpha1.TaskSpec) corev1alpha1.TaskSpe
 		out.AI.MemoryConsolidation.Mode = corev1alpha1.MemoryConsolidationDryRun
 	}
 	if out.Workspace != nil {
+		var gated *corev1alpha1.WorkspaceCredentialReference
+		if publication := out.Workspace.Publication; publication != nil && publication.Validation != nil {
+			gated = &publication.Validation.PublicationCredentialRef
+		}
 		for _, ref := range []*corev1alpha1.WorkspaceCredentialReference{
 			out.Workspace.ReadCredentialRef,
 			out.Workspace.PublicationReadCredentialRef,
-			out.Workspace.PublicationWriteCredential(),
+			out.Workspace.PublicationCredentialRef,
+			gated,
 			out.Workspace.ForgeCredentialRef,
 			out.Workspace.CommitSigningCredentialRef,
 		} {
