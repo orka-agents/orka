@@ -496,17 +496,15 @@ func acpWaitingTaskRecheckInterval(task *corev1alpha1.Task, plan ACPRuntimePlan,
 	if external {
 		return time.Second
 	}
-	switch task.Status.Execution.State {
-	case corev1alpha1.TaskExecutionStateQueued:
-		if plan.Workspace == nil && labels.ParentTaskName(task.Labels, task.Annotations) == "" {
-			return acpWatchedQueuedTaskRecheckInterval
-		}
-		return acpQueuedTaskRecheckInterval
-	case corev1alpha1.TaskExecutionStateReserved:
-		return acpQueuedTaskRecheckInterval
-	default:
+	state := task.Status.Execution.State
+	if state != corev1alpha1.TaskExecutionStateQueued && state != corev1alpha1.TaskExecutionStateReserved {
 		return time.Second
 	}
+	if state == corev1alpha1.TaskExecutionStateQueued && plan.Workspace == nil &&
+		labels.ParentTaskName(task.Labels, task.Annotations) == "" {
+		return acpWatchedQueuedTaskRecheckInterval
+	}
+	return acpQueuedTaskRecheckInterval
 }
 
 func (r *TaskReconciler) queuedACPPromptAttempt(
