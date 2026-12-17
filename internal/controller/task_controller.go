@@ -136,6 +136,7 @@ type TaskReconciler struct {
 	AgentExecutionSnapshots               store.AgentExecutionSnapshotStore
 	RepositoryValidationBindings          tools.RepositoryValidationBindingStore
 	WorkspaceCredentialFingerprintKey     []byte
+	ArtifactCapabilitySecret              []byte
 	MCPRegistry                           *tools.Registry
 	ACPArtifactRetirer                    artifactcap.IdentityRetirer
 	ACPPublicationReclaimer               ACPPublicationReclaimer
@@ -1821,6 +1822,12 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	jobTask := task
+	if isPublicationCheck(latest) || isPublicationCheck(task) {
+		if err := verifyPublicationCheckOwner(ctx, reader, latest, r.ArtifactCapabilitySecret); err != nil {
+			return r.failTask(ctx, task, "publication check owner or validation inputs changed")
+		}
+		jobTask = latest
+	}
 	if validationTask || latest.Spec.Type == corev1alpha1.TaskTypeAI {
 		jobTask = latest
 	}
@@ -3611,7 +3618,7 @@ func (r *TaskReconciler) calculateRetryDelay(task *corev1alpha1.Task) time.Durat
 }
 
 func (r *TaskReconciler) collectResult(ctx context.Context, task *corev1alpha1.Task) error {
-	if r.ResultStore == nil {
+	if r.ResultStore == nil || isPublicationCheck(task) {
 		return nil
 	}
 	validationTask, err := r.repositoryMonitorValidationResultTask(ctx, task)

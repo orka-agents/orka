@@ -48,6 +48,7 @@ import (
 )
 
 const (
+	workerHomeEnvName             = "HOME"
 	workerBinaryPath              = "/worker"
 	workerHomePath                = "/home/worker"
 	workerTempPath                = "/tmp"
@@ -485,6 +486,14 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 }
 
 func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
+	if isPublicationCheck(task) {
+		image := task.Annotations[labels.AnnotationRepositoryValidationImage]
+		if task.Spec.Image != "" || !tools.ValidRepositoryValidationImage(image) {
+			return nil, fmt.Errorf("publication check requires the pinned validation image")
+		}
+		task = task.DeepCopy()
+		task.Spec.Image = image
+	}
 	if err := validateContainerPublicationWorkspace(task); err != nil {
 		return nil, err
 	}
@@ -509,7 +518,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
-	patchVerifyTask := isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+	patchVerifyTask := isConfinedVerificationTask(task, false)
 	confinedTask := validationTask || patchVerifyTask
 	readOnlyWorkspace := confinedTask
 	jobName := buildTaskJobName(task)
@@ -636,6 +645,16 @@ func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, tas
 			return err
 		}
 	}
+	if isPublicationCheck(task) {
+		if task.Annotations[labels.AnnotationValidationDeltaDigest] == "" || !taskUsesWorkspaceInitContainer(task) {
+			return fmt.Errorf("publication check requires an isolated checkout and delta")
+		}
+		pod := &job.Spec.Template.Spec
+		pod.AutomountServiceAccountToken = new(false)
+		pod.EnableServiceLinks = new(false)
+		pod.Containers[0].Env = []corev1.EnvVar{{Name: workerHomeEnvName, Value: workerHomePath}}
+		pod.Containers[0].TerminationMessagePolicy = corev1.TerminationMessageReadFile
+	}
 	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
 		return err
 	}
@@ -739,8 +758,8 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			container.Image = task.Spec.Image
 			if effectiveWorkspace(task) != nil {
 				container.WorkingDir = workspaceWorkingDir(task)
-				if !envVarExists(container.Env, "HOME") {
-					container.Env = append(container.Env, corev1.EnvVar{Name: "HOME", Value: workerHomePath})
+				if !envVarExists(container.Env, workerHomeEnvName) {
+					container.Env = append(container.Env, corev1.EnvVar{Name: workerHomeEnvName, Value: workerHomePath})
 				}
 			}
 			if len(task.Spec.Command) > 0 {

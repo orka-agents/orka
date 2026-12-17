@@ -303,7 +303,7 @@ func publicationCredentialBinding(
 		}
 		return workspace.ReadCredentialRef, execution.ReadCredentialResourceVersion
 	case publisherservice.OperationPublicationPublish:
-		return workspace.PublicationCredentialRef, execution.PublicationCredentialResourceVersion
+		return workspace.PublicationWriteCredential(), execution.PublicationCredentialResourceVersion
 	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,

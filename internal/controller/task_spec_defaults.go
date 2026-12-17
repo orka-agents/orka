@@ -46,7 +46,7 @@ func taskSpecWithServerDefaults(spec corev1alpha1.TaskSpec) corev1alpha1.TaskSpe
 		for _, ref := range []*corev1alpha1.WorkspaceCredentialReference{
 			out.Workspace.ReadCredentialRef,
 			out.Workspace.PublicationReadCredentialRef,
-			out.Workspace.PublicationCredentialRef,
+			out.Workspace.PublicationWriteCredential(),
 			out.Workspace.ForgeCredentialRef,
 			out.Workspace.CommitSigningCredentialRef,
 		} {
