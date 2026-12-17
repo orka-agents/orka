@@ -20,6 +20,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -224,13 +225,111 @@ func cycleCompactRepairEvidence(t *testing.T, prompt string, record *store.Revie
 
 var cycleWriteFailure = errors.New("injected cycle write failure")
 
+type cycleLaunch struct {
+	Agent string `json:"agent"`
+	Task  string `json:"task"`
+	Head  string `json:"head"`
+	uid   string
+}
+
 type cycleAudit struct {
 	store.RepositoryMonitorStore
-	mode        string
-	initialHead string
-	fired       bool
-	launches    []map[string]string
-	deliveries  []string
+	store.UsageStore
+	repairWrites int
+	mode         string
+	initialHead  string
+	fired        bool
+	launches     []cycleLaunch
+	deliveries   []string
+}
+
+func (a *cycleAudit) interrupt(stage, write string) bool {
+	if a.fired || a.mode != stage+"_"+write {
+		return false
+	}
+	a.fired = true
+	return true
+}
+
+func (a *cycleAudit) UpdateGitHubMutationRecord(ctx context.Context, record *store.GitHubMutationRecord) error {
+	if record.Operation == pushBranchAction && record.RequestDigest != "" && a.interrupt("repair", "identity") {
+		return cycleWriteFailure
+	}
+	return a.RepositoryMonitorStore.UpdateGitHubMutationRecord(ctx, record)
+}
+
+func (a *cycleAudit) CreateMonitorEvent(ctx context.Context, event *store.MonitorEvent) error {
+	if event.EventType == "repair_task_created" && a.interrupt("repair", "receipt") {
+		return cycleWriteFailure
+	}
+	if event.EventType == repositoryMonitorReviewCreatedEvent {
+		stage := "review"
+		if event.ItemSHA != a.initialHead {
+			stage = "re_review"
+		}
+		if a.interrupt(stage, "receipt") {
+			return cycleWriteFailure
+		}
+	}
+	return a.RepositoryMonitorStore.CreateMonitorEvent(ctx, event)
+}
+
+func (a *cycleAudit) RegisterUsageTask(ctx context.Context, task store.UsageTask) error {
+	stage := task.Role
+	if stage == "review" && len(a.deliveries) != 0 {
+		stage = "re_review"
+	}
+	if a.interrupt(stage, "usage") {
+		return cycleWriteFailure
+	}
+	if err := a.UsageStore.RegisterUsageTask(ctx, task); err != nil {
+		return err
+	}
+	if stage == "repair" {
+		a.repairWrites++
+	}
+	if a.interrupt(stage, "usage_ack") {
+		return cycleWriteFailure
+	}
+	return nil
+}
+
+func (a *cycleAudit) checkUsage(t *testing.T, monitor *corev1alpha1.RepositoryMonitor) int {
+	t.Helper()
+	end := time.Now().UTC().Add(time.Minute)
+	data, err := a.LoadUsage(t.Context(), store.UsageFilter{
+		Namespaces: []string{monitor.Namespace}, From: end.Add(-time.Hour), Until: end, AsOf: end,
+	})
+	id := store.UsageWorkID(monitor.Namespace, string(monitor.UID), cycleRepo, repositoryMonitorPullRequestKind, 31)
+	if err != nil || len(data.Works) != 1 || data.Works[0].ID != id || len(data.Tasks) != len(a.launches) {
+		t.Fatalf("usage records differ from accepted Tasks (work items %d, rows %d, launches %d, error %T)", len(data.Works), len(data.Tasks), len(a.launches), err)
+	}
+	work := data.Works[0]
+	if work.MonitorUID != string(monitor.UID) || work.MonitorName != monitor.Name || work.Number != 31 ||
+		work.Repository != cycleRepo || work.Kind != repositoryMonitorPullRequestKind || work.NamespaceUID == "" {
+		t.Fatal("usage work does not identify the expected monitor and PR")
+	}
+	byUID := make(map[string]store.UsageTask)
+	for _, task := range data.Tasks {
+		byUID[task.TaskUID] = task
+	}
+	for i, launch := range a.launches {
+		uid := launch.uid
+		task, ok := byUID[uid]
+		role := "review"
+		if launch.Agent == "repairer" {
+			role = "repair"
+		}
+		if !ok || uid == "" || task.TaskName != launch.Task || task.Namespace != monitor.Namespace ||
+			task.NamespaceUID != work.NamespaceUID || task.PRNumber != 31 || task.WorkID != id || task.Role != role || task.Repository != cycleRepo {
+			t.Fatalf("launch %d does not match its usage attribution (present %t missingWork %t missingRole %t)", i+1, ok, task.WorkID == "", task.Role == "")
+		}
+		delete(byUID, uid)
+	}
+	if (a.mode == "steady" || a.mode == "overlap") && a.repairWrites != len(a.deliveries) {
+		t.Fatalf("got %d repair usage writes for %d launches", a.repairWrites, len(a.deliveries))
+	}
+	return len(data.Tasks)
 }
 
 func (a *cycleAudit) UpsertMonitorItem(ctx context.Context, item *store.MonitorItem) error {
@@ -239,7 +338,7 @@ func (a *cycleAudit) UpsertMonitorItem(ctx context.Context, item *store.MonitorI
 			return a.RepositoryMonitorStore.UpsertMonitorItem(ctx, item)
 		}
 		last := a.launches[len(a.launches)-1]
-		queued := item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID == last["task"] && last["agent"] == "reviewer"
+		queued := item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID == last.Task && last.Agent == "reviewer"
 		switch {
 		case a.mode == "ack" && queued && item.HeadSHA == a.initialHead:
 			if err := a.RepositoryMonitorStore.UpsertMonitorItem(ctx, item); err != nil {
@@ -249,7 +348,7 @@ func (a *cycleAudit) UpsertMonitorItem(ctx context.Context, item *store.MonitorI
 			return cycleWriteFailure
 		case a.mode == "review" && queued && item.HeadSHA == a.initialHead,
 			a.mode == "re_review" && queued && item.HeadSHA != a.initialHead,
-			a.mode == "repair" && item.RepairState == repositoryMonitorRepairPhaseQueued && last["agent"] == "repairer",
+			a.mode == "repair" && item.RepairState == repositoryMonitorRepairPhaseQueued && last.Agent == "repairer",
 			a.mode == "result" && item.LastReviewedHeadSHA == a.initialHead && item.LastReviewID != "",
 			a.mode == "delivered" && item.RepairState == repositoryMonitorRepairPhaseSucceeded && len(a.deliveries) > 0:
 			a.fired = true
@@ -276,11 +375,12 @@ func (a *cycleAudit) create(ctx context.Context, cl client.WithWatch, obj client
 		return errors.New("unbound cycle task")
 	}
 	task.UID = types.UID(fmt.Sprintf("cycle-task-%d", len(a.launches)+1))
+	task.CreationTimestamp = metav1.Now()
 	if err := cl.Create(ctx, task, opts...); err != nil {
 		return err
 	}
-	a.launches = append(a.launches, map[string]string{
-		"agent": task.Spec.AgentRef.Name, "task": task.Name, "head": task.Spec.Workspace.Ref,
+	a.launches = append(a.launches, cycleLaunch{
+		Agent: task.Spec.AgentRef.Name, Task: task.Name, Head: task.Spec.Workspace.Ref, uid: string(task.UID),
 	})
 	return nil
 }
@@ -316,7 +416,7 @@ func TestReviewCycle(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
 		WithObjects(repositoryMonitorControllerObjects(monitor, secret)...).Build()
-	audit := &cycleAudit{RepositoryMonitorStore: db, mode: rev.Audit, initialHead: rev.Head, deliveries: []string{}}
+	audit := &cycleAudit{RepositoryMonitorStore: db, UsageStore: db, mode: rev.Audit, initialHead: rev.Head, deliveries: []string{}}
 	var state store.RepositoryMonitorStore = db
 	if audit.mode != "" {
 		state = audit
@@ -349,8 +449,7 @@ func TestReviewCycle(t *testing.T) {
 				check(err)
 			}
 			rec = newController()
-			switch audit.mode {
-			case "review", "ack", "repair", "re_review", "delivered":
+			if audit.mode != "result" && audit.mode != "push" {
 				inventory()
 			}
 			_, err = rec.Reconcile(ctx, ctrl.Request{NamespacedName: key})
@@ -444,7 +543,8 @@ func TestReviewCycle(t *testing.T) {
 		check(output.Encode(map[string]any{
 			"stage": "audit", "mode": audit.mode, "fired": fired, "launches": audit.launches, "deliveries": audit.deliveries,
 			"polls": polls, "late": len(audit.launches) - before, "head": last.LastReviewedHeadSHA, "repairs": repairs,
-			"stable": last.LastReviewID != "" && last.LastReviewID == original.LastReviewID,
+			"attributed": audit.checkUsage(t, monitor),
+			"stable":     last.LastReviewID != "" && last.LastReviewID == original.LastReviewID,
 		}))
 	}
 	seen := map[string]bool{}
@@ -482,6 +582,10 @@ func TestReviewCycle(t *testing.T) {
 			return
 		}
 		seen[task.Name] = true
+		if audit.mode != "" {
+			tr := &TaskReconciler{Client: cl, APIReader: cl, ExecutionEventStore: db}
+			check(tr.retainUsageTask(ctx, task))
+		}
 		if task.Spec.AgentRef == nil || task.Spec.Workspace == nil {
 			t.Fatal("missing agent or workspace")
 		}

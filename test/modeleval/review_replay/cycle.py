@@ -357,6 +357,8 @@ def verify_launches(steps, mode):
         or len({(entry["head"], entry["agent"]) for entry in launches}) != len(steps)
     ):
         raise RuntimeError("accepted Tasks differ from the scripted cycle")
+    if receipt.get("attributed") != len(launches):
+        raise RuntimeError("usage attribution differs from accepted Tasks")
     if receipt["repairs"] != repairs or receipt["deliveries"] != list(repairs.values()):
         raise RuntimeError("unexpected repair or delivery")
 

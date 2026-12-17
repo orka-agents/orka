@@ -10,8 +10,23 @@ from evidence import comparisons
 from evidence_limits import limits
 from renderer import ROOT
 
-COMMON = ("steady", "review", "ack", "result", "overlap")
-REPAIR = ("repair", "push", "delivered", "re_review", "lag", "delivery_poll")
+
+def launch_faults(stage):
+    return (f"{stage}_usage", f"{stage}_usage_ack", f"{stage}_receipt")
+
+
+COMMON = ("steady", "review", "ack", "result", "overlap", *launch_faults("review"))
+REPAIR = (
+    "repair",
+    "push",
+    "delivered",
+    "re_review",
+    "lag",
+    "delivery_poll",
+    "repair_identity",
+    *launch_faults("repair"),
+    *launch_faults("re_review"),
+)
 CHAIN = ("earlier_push", "earlier_pass")
 DELAYED = ("lag", "delivery_poll", *CHAIN)
 
@@ -42,6 +57,7 @@ def controller_tests(binary):
         "TemporarySkipDoesNotSuppressReplacement",
         "FailedReviewTaskBacksOffNextInventory",
         "RepairRestartReusesTaskAndPushRecord",
+        "RepairUsageRecovery",
         "ChecksTheRepairBranchBeforeDeferring",
         "ConfirmsOnlyContinuousRepairPushes",
         "ExhaustiveReviewPasses",
@@ -85,6 +101,7 @@ def evaluate(binary):
         totals["delayed_heads"] += int(mode in DELAYED)
         totals["overlaps"] += int(mode == "overlap")
         totals["tasks"] += len(steps[-1]["audit"]["launches"])
+        totals["attributed"] += steps[-1]["audit"]["attributed"]
         totals["post_completion_polls"] += steps[-1]["audit"]["polls"]
     return totals
 

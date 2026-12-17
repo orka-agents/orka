@@ -8,7 +8,7 @@ from scheduling import scenarios, verify_launches
 class SchedulingTests(unittest.TestCase):
     def test_control_and_interrupted_cycles(self):
         cases = list(scenarios())
-        self.assertEqual(len(cases), 145)
+        self.assertEqual(len(cases), 258)
         self.assertEqual(
             Counter(mode for _, _, _, mode in cases),
             {
@@ -16,6 +16,16 @@ class SchedulingTests(unittest.TestCase):
                 "review": 19,
                 "ack": 19,
                 "result": 19,
+                "review_usage": 19,
+                "review_usage_ack": 19,
+                "review_receipt": 19,
+                "repair_identity": 8,
+                "repair_usage": 8,
+                "repair_usage_ack": 8,
+                "repair_receipt": 8,
+                "re_review_usage": 8,
+                "re_review_usage_ack": 8,
+                "re_review_receipt": 8,
                 "repair": 8,
                 "push": 8,
                 "delivered": 8,
@@ -52,6 +62,7 @@ class SchedulingTests(unittest.TestCase):
             "mode": "review",
             "fired": True,
             "launches": launches,
+            "attributed": 3,
             "deliveries": ["b"],
             "repairs": {"fix": "b"},
             "polls": 3,
@@ -64,6 +75,8 @@ class SchedulingTests(unittest.TestCase):
             {"mode": "ack"},
             {"fired": False},
             {"late": 1},
+            {"attributed": 2},
+            {"attributed": 4},
             {"stable": False},
             {"polls": 0},
             {"head": "a"},
