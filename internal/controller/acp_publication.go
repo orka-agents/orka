@@ -78,9 +78,6 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
 		return acpPublicationResult{}, fmt.Errorf("non-empty workspace publication requires intent=write")
 	}
-	if err := d.refuseUnavailablePublicationCapability(ctx, task); err != nil {
-		return acpPublicationResult{}, err
-	}
 	capabilityCtx, cancelCapability := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
 	prPresentation, err := d.pullRequestPresentationCapability(capabilityCtx, task)
 	cancelCapability()
@@ -619,32 +616,6 @@ type acpDeliveryError struct {
 }
 
 func (e *acpDeliveryError) Error() string { return e.message }
-
-func (d *ACPDispatcher) refuseUnavailablePublicationCapability(ctx context.Context, task *corev1alpha1.Task) error {
-	message := unavailableACPPublicationCapability(task)
-	if message == "" && task != nil {
-		var reader client.Reader = d.Client
-		if d.Client == nil {
-			reader = d.APIReader
-		}
-		if reader != nil {
-			live := &corev1alpha1.Task{}
-			if err := reader.Get(ctx, client.ObjectKeyFromObject(task), live); err != nil {
-				return fmt.Errorf("read Task before publication: %w", err)
-			}
-			if live.UID == task.UID {
-				message = unavailableACPPublicationCapability(live)
-			}
-		}
-	}
-	if message == "" {
-		return nil
-	}
-	return &acpDeliveryError{
-		state: corev1alpha1.TaskDeliveryStateDeliveryConflict, outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
-		reason: corev1alpha1.TaskDeliveryReasonPublicationCapabilityUnavailable, message: message,
-	}
-}
 
 func (d *ACPDispatcher) terminalizeDeliveryError(ctx context.Context, attemptID string, fence store.ControllerEpochFence, status corev1alpha1.TaskDeliveryStatus) error {
 	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
-	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/repairbudget"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
@@ -245,67 +243,5 @@ func testQueueACPRuntimeTaskRefusesPublicationCapability(
 	cancelEpoch()
 	if err := <-epochDone; err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestPublishWorkspaceDeltaRefusesUnavailablePublicationCapability(t *testing.T) {
-	t.Parallel()
-	mergeSHA := func(workspace *corev1alpha1.WorkspaceConfig) { workspace.MergeSHA = strings.Repeat("2", 40) }
-	comment := func(workspace *corev1alpha1.WorkspaceConfig) {
-		workspace.Publication = &corev1alpha1.TaskPublicationSpec{Comment: &corev1alpha1.TaskPublicationCommentSpec{
-			Source: corev1alpha1.TaskPublicationCommentSourceTaskResult, PullRequestNumber: 42,
-		}}
-	}
-	for _, test := range []struct {
-		name         string
-		frozen, live func(*corev1alpha1.WorkspaceConfig)
-		want         string
-	}{
-		{name: "frozen base merge", frozen: mergeSHA, live: mergeSHA, want: "workspace.mergeSHA"},
-		{name: "frozen comment", frozen: comment, live: comment, want: "workspace.publication.comment"},
-		{name: "live base merge missing from snapshot", live: mergeSHA, want: "workspace.mergeSHA"},
-		{name: "live comment missing from snapshot", live: comment, want: "workspace.publication.comment"},
-		{name: "without publication fields"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			scheme := runtime.NewScheme()
-			if err := corev1alpha1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
-			frozen := &corev1alpha1.Task{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "publish-capability", UID: types.UID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")},
-				Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Prompt: "repair", Workspace: publicationCapabilityTestWorkspace()},
-			}
-			frozen.Status.Execution = &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "publish-capability"}
-			live := frozen.DeepCopy()
-			if test.frozen != nil {
-				test.frozen(frozen.Spec.Workspace)
-			}
-			if test.live != nil {
-				test.live(live.Spec.Workspace)
-			}
-			kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(live).Build()
-			var calls atomic.Int32
-			dispatcher := &ACPDispatcher{Client: kubeClient, Publisher: presentationTestPublisher(t, true, &calls)}
-			result, err := dispatcher.publishWorkspaceDelta(
-				t.Context(), frozen, "", store.ControllerEpochFence{}, harnessv2.WorkspaceBaseline{}, harnessv2.WorkspaceDeltaDescriptor{}, nil,
-			)
-			var deliveryErr *acpDeliveryError
-			refused := errors.As(err, &deliveryErr) && deliveryErr.reason == corev1alpha1.TaskDeliveryReasonPublicationCapabilityUnavailable
-			if test.want == "" {
-				if refused || err == nil || !strings.Contains(err.Error(), "workspace delta is not publication-safe") {
-					t.Fatalf("Task without publication fields did not reach delta validation: err=%v", err)
-				}
-				return
-			}
-			if !refused || deliveryErr.state != corev1alpha1.TaskDeliveryStateDeliveryConflict ||
-				deliveryErr.outcome != corev1alpha1.TaskDeliveryOutcomeDeliveryConflict || !strings.Contains(deliveryErr.message, test.want) {
-				t.Fatalf("publishWorkspaceDelta() error = %v, want PublicationCapabilityUnavailable for %s", err, test.want)
-			}
-			if calls.Load() != 0 || result.PublicationID != "" || result.Status.State != "" {
-				t.Fatalf("refused publication contacted the publisher or recorded a publication: calls=%d result=%#v", calls.Load(), result)
-			}
-		})
 	}
 }

@@ -307,7 +307,6 @@ type TaskDeliveryReason string
 const (
 	TaskDeliveryReasonCancellationRequestedAfterPublish TaskDeliveryReason = "CancellationRequestedAfterPublish"
 	TaskDeliveryReasonOperatorTainted                   TaskDeliveryReason = "OperatorTainted"
-	TaskDeliveryReasonPublicationCapabilityUnavailable  TaskDeliveryReason = "PublicationCapabilityUnavailable"
 	TaskDeliveryReasonCommentSourceUnavailable          TaskDeliveryReason = "CommentSourceUnavailable"
 	TaskDeliveryReasonCommentTargetMismatch             TaskDeliveryReason = "CommentTargetMismatch"
 )
