@@ -437,24 +437,25 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 	gatewayAuthorizations := map[gatewayTaskAuthorizationKey]bool{}
 	approvalCandidates := 0
 	scanned := 0
-	continueToken := ""
-	for {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tasks, err := h.listAttentionTasks(ctx, req.namespace, limits.TaskScan)
+	if err != nil {
+		return nil, err
+	}
+	for page := range slices.Chunk(tasks, attentionTaskPageSize) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		taskList := &corev1alpha1.TaskList{}
-		opts := &client.ListOptions{Namespace: req.namespace, Limit: attentionTaskPageSize, Continue: continueToken}
-		if err := h.listPage(ctx, taskList, opts, "tasks"); err != nil {
-			return nil, err
-		}
-		permitted, err := h.permitAttentionTasks(c, action, taskList.Items, min(len(taskList.Items), max(limits.TaskScan-scanned, 0)))
+		permitted, err := h.permitAttentionTasks(c, action, page, min(len(page), max(limits.TaskScan-scanned, 0)))
 		if err != nil {
 			return nil, err
 		}
 		var pending []attentionPending
 		var fetches []*attentionApprovalFetch
 		var pageErr error
-		for i := range taskList.Items {
+		for i, task := range page {
 			if scanned >= limits.TaskScan {
 				scan.markIncomplete(attentionIncompleteTaskScanLimit)
 				break
@@ -463,7 +464,6 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 			if pageErr = ctx.Err(); pageErr != nil {
 				break
 			}
-			task := &taskList.Items[i]
 			if !permitted[i] {
 				continue
 			}
@@ -521,20 +521,12 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 				scan.markIncomplete(attentionIncompleteApprovalEventLimit)
 				continue
 			}
-			if len(fetch.entries) > 0 {
-				kept := fetch.task.DeepCopy()
-				kept.ManagedFields = nil
-				for i := range fetch.entries {
-					fetch.entries[i].task = kept
-				}
-			}
 			scan.entries = append(scan.entries, fetch.entries...)
 		}
 		if pageErr != nil {
 			return nil, pageErr
 		}
-		continueToken = taskList.Continue
-		if continueToken == "" || scan.incomplete[attentionIncompleteTaskScanLimit] {
+		if scan.incomplete[attentionIncompleteTaskScanLimit] {
 			break
 		}
 	}
@@ -549,20 +541,45 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 	return scan, nil
 }
 
-func (h *Handlers) permitAttentionTasks(c fiber.Ctx, action string, tasks []corev1alpha1.Task, budget int) ([]bool, error) {
+func (h *Handlers) listAttentionTasks(ctx context.Context, namespace string, scanLimit int) ([]*corev1alpha1.Task, error) {
+	shared := &corev1alpha1.TaskList{}
+	opts := &client.ListOptions{Namespace: namespace, UnsafeDisableDeepCopy: new(true)}
+	if err := h.listPage(ctx, shared, opts, "tasks"); err != nil {
+		return nil, err
+	}
+	order := make([]*corev1alpha1.Task, len(shared.Items))
+	for i := range shared.Items {
+		order[i] = &shared.Items[i]
+	}
+	slices.SortFunc(order, func(a, b *corev1alpha1.Task) int {
+		return cmp.Or(strings.Compare(a.Namespace, b.Namespace), strings.Compare(a.Name, b.Name))
+	})
+	if len(order) > scanLimit {
+		order = order[:scanLimit+1]
+	}
+	copies := make([]corev1alpha1.Task, len(order))
+	tasks := make([]*corev1alpha1.Task, len(order))
+	for i, task := range order {
+		task.DeepCopyInto(&copies[i])
+		tasks[i] = &copies[i]
+	}
+	return tasks, nil
+}
+
+func (h *Handlers) permitAttentionTasks(c fiber.Ctx, action string, tasks []*corev1alpha1.Task, budget int) ([]bool, error) {
 	permitted := make([]bool, budget)
 	var candidates []*corev1alpha1.Task
 	for i := range budget {
 		if err := c.Context().Err(); err != nil {
 			return nil, err
 		}
-		allowed, err := h.attentionTaskPermitted(c, action, &tasks[i])
+		allowed, err := h.attentionTaskPermitted(c, action, tasks[i])
 		if err != nil {
 			return nil, err
 		}
 		permitted[i] = allowed
 		if allowed {
-			candidates = append(candidates, &tasks[i])
+			candidates = append(candidates, tasks[i])
 		}
 	}
 	h.prefetchGatewayTaskEvents(c, candidates)
