@@ -231,6 +231,9 @@ func testQueueACPRuntimeTaskRefusesPublicationCapability(
 	if reason, _ := repairbudget.ClassifyPreStartFailure(failed.Status); reason != repairbudget.PreStartFailureReason {
 		t.Fatalf("refused Task pre-start failure reason = %q, want uncharged %q", reason, repairbudget.PreStartFailureReason)
 	}
+	if !acpTaskTerminalBeforeDurableAttempt(failed) {
+		t.Fatal("refused Task is not recognized as terminal before a durable attempt, so its finalizer cannot reclaim it")
+	}
 	attemptID, err := (store.PromptAttemptKey{
 		Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: "prompt-" + string(task.UID) + "-1",
 	}).CanonicalID()
