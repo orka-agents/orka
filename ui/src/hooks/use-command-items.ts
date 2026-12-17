@@ -2,10 +2,12 @@ import { useMemo } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useAgentList } from '@/hooks/use-agents'
 import { useChatConfig } from '@/hooks/use-chat'
-import { useTaskListAll } from '@/hooks/use-tasks'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
+import { useTaskPage } from '@/hooks/use-tasks'
 import { useToolList } from '@/hooks/use-tools'
 import { useTourStore } from '@/demo/tour/store'
 import { rankMatches } from '@/lib/command-search'
+import { normalizeTaskSearch } from '@/lib/task-list'
 import { useUIStore, type ThemePreference } from '@/stores/ui'
 
 export type CommandGroupLabel = 'Tasks' | 'Agents' | 'Tools' | 'Commands'
@@ -47,6 +49,9 @@ const THEME_LABELS: { value: ThemePreference; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ]
 
+const taskMatchLimit = 50
+const searchDebounceMs = 150
+
 const truncatedNote = (noun: string) => `Showing matches from the loaded ${noun} only.`
 
 export function useCommandItems(query: string, onDone: () => void): CommandGroup[] {
@@ -54,14 +59,15 @@ export function useCommandItems(query: string, onDone: () => void): CommandGroup
   const setTheme = useUIStore((s) => s.setTheme)
   const startTour = useTourStore((s) => s.start)
   const chatConfig = useChatConfig()
-  const tasks = useTaskListAll('100', 10000)
+  const taskSearch = normalizeTaskSearch(useDebouncedValue(query, searchDebounceMs))
+  const tasks = useTaskPage({ filters: { search: taskSearch }, limit: taskMatchLimit, enabled: taskSearch !== '' })
   const agents = useAgentList()
   const tools = useToolList()
   const demo = import.meta.env.MODE === 'demo'
   const connectorsOff = chatConfig.data?.connectorsEnabled === false
 
   const taskItems = tasks.error ? undefined : tasks.data?.items
-  const taskTruncated = Boolean(tasks.data?.truncated)
+  const taskTruncated = Boolean(tasks.data?.metadata?.continue)
   const agentItems = agents.isError ? undefined : agents.data?.items
   const agentTruncated = Boolean(agents.data?.truncated || agents.data?.metadata?.continue)
   const toolItems = tools.isError ? undefined : tools.data?.items

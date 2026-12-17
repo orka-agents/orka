@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
+import { serveTasks, type TaskListRequestLog } from '@/test/mocks/task-list'
+import type { Task } from '@/schemas/task'
 
 vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
@@ -31,13 +33,10 @@ describe('useNavCounts', () => {
   })
 
   it('counts loaded lists and live tasks', async () => {
-    server.use(http.get('/api/v1/tasks', () => HttpResponse.json({
-      items: [
+    server.use(serveTasks([
         { metadata: { name: 'a', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Running' } },
         { metadata: { name: 'b', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Failed' } },
-      ],
-      metadata: {},
-    })))
+      ] as Task[]))
     const { result } = renderHook(() => useNavCounts(), { wrapper: wrapper() })
     await waitFor(() => expect(result.current.tasks).toEqual({ count: 2, truncated: false }))
     expect(result.current.liveTasks).toBe(1)
@@ -54,23 +53,13 @@ describe('useNavCounts', () => {
     expect(result.current.agents).toBeNull()
   })
 
-  it('reads only the first page of tasks and flags a truncated count', async () => {
-    const requests: string[] = []
-    server.use(http.get('/api/v1/tasks', ({ request }) => {
-      requests.push(new URL(request.url).search)
-      return HttpResponse.json({
-        items: [
-          { metadata: { name: 'a', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Running' } },
-          { metadata: { name: 'b', namespace: 'default' }, spec: { type: 'agent' }, status: { phase: 'Succeeded' } },
-        ],
-        metadata: { continue: 'page-2' },
-      })
-    }))
+  it('counts every task from one small request', async () => {
+    const requests: TaskListRequestLog = []
+    const tasks = Array.from({ length: 1200 }, (_, i) => ({ metadata: { name: `t-${i}`, namespace: 'default' }, spec: { type: 'agent' }, status: { phase: i < 340 ? 'Running' : 'Succeeded' } }))
+    server.use(serveTasks(tasks as Task[], requests))
     const { result } = renderHook(() => useNavCounts(), { wrapper: wrapper() })
-    await waitFor(() => expect(result.current.tasks).toEqual({ count: 2, truncated: true }))
-    expect(result.current.liveTasks).toBe(1)
-    expect(requests).toHaveLength(1)
-    expect(requests[0]).toContain('limit=100')
-    expect(requests[0]).not.toContain('continue')
+    await waitFor(() => expect(result.current.tasks).toEqual({ count: 1200, truncated: false }))
+    expect(result.current.liveTasks).toBe(340)
+    expect(requests.map((params) => Object.fromEntries(params))).toEqual([{ namespace: 'default', view: 'counts' }])
   })
 })
