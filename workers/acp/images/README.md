@@ -62,7 +62,10 @@ targets; Foundry is excluded from the aggregate built-in image targets.
 
 ## Frozen inputs
 
-Base images are immutable multi-platform manifest-list references:
+Base images are immutable multi-platform manifest-list references. The
+Dockerfiles in this directory are authoritative: Dependabot refreshes their
+patch tags and digests, and this table records the baseline of the last manual
+review, so it can lag a Dockerfile refresh.
 
 | Input | Immutable reference |
 | --- | --- |
