@@ -188,6 +188,8 @@ func TestRemediationStartSingleSubmission(t *testing.T) {
 			case contract.Verify:
 				patchPath := remediationTestFile(t, directory, "verify.patch", remediationSyntheticPatch)
 				args = append(args, "--patch", patchPath)
+			case contract.Generate:
+				args = append(args, "--mode", string(mode))
 			default:
 				args = append(args, "--mode", string(mode))
 			}

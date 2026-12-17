@@ -125,8 +125,13 @@ type JobBuilder struct {
 	TransactionCredentialReadScopes            []string
 	OutboundAccessTrustedGatewayServices       string
 	OutboundAccessTrustedTokenEndpointServices string
+	AllowPrivateToolEndpoints                  bool
 	EnableTelemetry                            bool
 	ClusterCapabilities                        k8scaps.Capabilities
+	AIWorkerCodeExecEnv                        map[string]string
+	AIWorkerCodeExecAllowedRuntimeClasses      []string
+	AIWorkerCodeExecAllowedAppArmorProfiles    []string
+	ReportCodeExecSettings                     CodeExecSettingsReporter
 	ContainerTaskSecretUse                     ContainerTaskSecretUsePolicy
 	directSecrets                              directRuntimeSecretPolicy
 }
@@ -173,9 +178,9 @@ func (b *JobBuilder) workerServiceAccountForTask(task *corev1alpha1.Task) string
 		return workerServiceAccountName(b.AIWorkerServiceAccountName, AIWorkerServiceAccount)
 	case corev1alpha1.TaskTypeContainer:
 		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
-	default:
-		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
 }
 
 func workerAutomountServiceAccountToken(task *corev1alpha1.Task) *bool {
@@ -203,9 +208,9 @@ func taskUsesManagedOrkaWorker(task *corev1alpha1.Task) bool {
 		return true
 	case corev1alpha1.TaskTypeContainer:
 		return task.Spec.Image == ""
-	default:
-		return false
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isUntrustedComputeTask(task *corev1alpha1.Task) bool {
@@ -280,6 +285,25 @@ var repositoryMonitorValidationShellWrapper = fmt.Sprintf(
 	`exec >/dev/null 2>&1; /bin/sh "$0"; status=$?; if [ "$status" -eq %d ]; then exit 1; fi; exit "$status"`,
 	workerenv.RepositoryValidationUnavailableExitCode,
 )
+
+var repositoryMonitorValidationOutputTailShellWrapper = fmt.Sprintf(
+	`/bin/sh "$0" 2>&1; status=$?; if [ "$status" -eq %d ]; then exit 1; fi; exit "$status"`,
+	workerenv.RepositoryValidationUnavailableExitCode,
+)
+
+const repositoryMonitorValidationShell = "/bin/sh"
+
+func repositoryMonitorValidationContainerArgs(outputTailBytes int32) []string {
+	commandPath := path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile)
+	if outputTailBytes <= 0 {
+		return []string{repositoryMonitorValidationSandboxWorkerMode, repositoryMonitorValidationShell, "-c", repositoryMonitorValidationShellWrapper, commandPath}
+	}
+	return []string{
+		repositoryMonitorValidationSandboxWorkerMode,
+		fmt.Sprintf("%s=%d", workerenv.RepositoryValidationOutputTailFlag, outputTailBytes),
+		repositoryMonitorValidationShell, "-c", repositoryMonitorValidationOutputTailShellWrapper, commandPath,
+	}
+}
 
 func repositoryMonitorValidationRunAsUser(task *corev1alpha1.Task) (int64, error) {
 	if task == nil || strings.TrimSpace(string(task.UID)) == "" {
@@ -444,6 +468,7 @@ type JobBuildOptions struct {
 	GatewayReplyEligible        bool
 	ResolvedApprovalsJSON       string
 	RepositoryMonitorValidation bool
+	ValidationOutputTailBytes   int32
 	ConnectionBindings          []corev1alpha1.ConnectionBinding
 	Reader                      client.Reader
 	ConnectionBindingsFrozen    bool
@@ -613,8 +638,8 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		return nil, fmt.Errorf("failed to add skill volumes: %w", err)
 	}
 
-	if b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
-		b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+	if err := b.addSecretVolumesIfNeeded(ctx, job, task, agent, provider, secretUseGranted); err != nil {
+		return nil, err
 	}
 
 	if task.Spec.SessionRef != nil {
@@ -637,6 +662,7 @@ func stripConfinedTaskOutboundEnv(job *batchv1.Job, confinedTask bool) {
 		container := &job.Spec.Template.Spec.Containers[i]
 		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices)
 		container.Env = removeControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices)
+		container.Env = removeControllerEnv(container.Env, workerenv.AllowPrivateToolEndpoints)
 	}
 }
 
@@ -765,13 +791,10 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			}
 			if opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task) {
 				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
-				container.Args = []string{
-					repositoryMonitorValidationSandboxWorkerMode,
-					"/bin/sh",
-					"-c",
-					repositoryMonitorValidationShellWrapper,
-					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
+				if opts.ValidationOutputTailBytes < 0 || opts.ValidationOutputTailBytes > workerenv.RepositoryValidationMaxOutputTailBytes {
+					return corev1.Container{}, fmt.Errorf("repository validation output tail must be between 0 and %d bytes", workerenv.RepositoryValidationMaxOutputTailBytes)
 				}
+				container.Args = repositoryMonitorValidationContainerArgs(opts.ValidationOutputTailBytes)
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
@@ -793,6 +816,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			workerArgs = append(workerArgs, task.Spec.Args...)
 			container.Args = workerArgs
 		}
+	case corev1alpha1.TaskTypeAgent:
 	}
 
 	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
@@ -887,7 +911,7 @@ func copyTolerations(in []corev1.Toleration) []corev1.Toleration {
 
 func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1.Agent) corev1.ResourceRequirements {
 	if task.Spec.Resources.Limits != nil || task.Spec.Resources.Requests != nil {
-		return task.Spec.Resources
+		return *task.Spec.Resources.DeepCopy()
 	}
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {
@@ -968,6 +992,17 @@ func (b *JobBuilder) buildEnvVarsWithOptions(ctx context.Context, task *corev1al
 		if opts.AISoul != nil {
 			envVars = setControllerEnvValue(envVars, workerenv.AISystemPrompt, literalKubernetesPrompt(opts.AISoul.Prompt))
 			envVars = setControllerEnvValue(envVars, workerenv.AIPrompt, literalKubernetesPrompt(opts.AISoul.UserPrompt))
+		}
+		if agent != nil && (agent.Spec.SecretRef == nil || !b.directSecretMountsAllowed(task) || taskRequestsRuntimeAuthOnly(task)) {
+			b.reportCodeExecSettings(ctx, agent, nil)
+		}
+		for _, name := range reservedAIWorkerCodeExecEnvNames() {
+			if name == workerenv.CodeExecBackend {
+				continue
+			}
+			if value := strings.TrimSpace(b.AIWorkerCodeExecEnv[name]); value != "" {
+				envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(value))
+			}
 		}
 		if b.ClusterCapabilities.SupplementalGroupsStrict {
 			envVars = setControllerEnv(envVars, workerenv.CodeExecKubernetesSuppStrict, scheduledRunLabelValue)
@@ -1113,10 +1148,11 @@ func isReservedTaskEnv(task *corev1alpha1.Task, name string) bool {
 	case corev1alpha1.TaskTypeAI:
 		return isReservedAIWorkerTelemetryEnv(name) ||
 			isReservedAIWorkerCodeExecEnv(name) ||
-			isReservedAIWorkerProviderConnectionEnv(name)
-	default:
-		return false
+			isReservedAIWorkerProviderConnectionEnv(name) ||
+			slices.Contains(controllerOwnedWorkerEnvNames(), name)
+	case corev1alpha1.TaskTypeContainer, corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isReservedAIWorkerCodeExecEnv(name string) bool {
@@ -1161,6 +1197,9 @@ func addTransactionEnvVars(
 	credentialReadScopes []string,
 ) []corev1.EnvVar {
 	if tx == nil {
+		for _, name := range transactionEnvNames() {
+			envVars = removeControllerEnv(envVars, name)
+		}
 		return envVars
 	}
 	envVars = setControllerEnv(envVars, workerenv.TransactionID, tx.ID)
@@ -1472,6 +1511,11 @@ func (b *JobBuilder) addTransactionTokenSecret(job *batchv1.Job, task *corev1alp
 		container := &job.Spec.Template.Spec.Containers[i]
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedGatewayServices, b.OutboundAccessTrustedGatewayServices)
 		container.Env = setControllerEnv(container.Env, workerenv.OutboundAccessTrustedTokenEndpointServices, b.OutboundAccessTrustedTokenEndpointServices)
+		allowPrivateToolEndpoints := ""
+		if b.AllowPrivateToolEndpoints {
+			allowPrivateToolEndpoints = strconv.FormatBool(true)
+		}
+		container.Env = setControllerEnv(container.Env, workerenv.AllowPrivateToolEndpoints, allowPrivateToolEndpoints)
 		if injectTTS {
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSEndpoint, b.ContextTokenTTSEndpoint)
 			container.Env = setControllerEnv(container.Env, workerenv.ContextTokenTTSAudience, b.ContextTokenTTSAudience)
@@ -1556,7 +1600,14 @@ func contextTokenTTSEnvNames() []string {
 	}
 }
 
-func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) {
+func (b *JobBuilder) addSecretVolumesIfNeeded(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
+	if !b.needsSecretVolumes(task, agent, provider, secretUseGranted) {
+		return nil
+	}
+	return b.addSecretVolumes(ctx, job, task, agent, provider, secretUseGranted)
+}
+
+func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, secretUseGranted bool) error {
 	allowDirectProviderSecrets := b.directProviderSecretsAllowed(task)
 	allowDirectSecretMounts := b.directSecretMountsAllowed(task)
 	allowTaskSecretMount := b.taskSecretMountsAllowed(task, secretUseGranted)
@@ -1666,8 +1717,14 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 				},
 			},
 		)
+		job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, controllerOwnedWorkerEnvNames())
 		if task.Spec.Type == corev1alpha1.TaskTypeAI {
-			job.Spec.Template.Spec.Containers[0].Env = reserveAIWorkerTelemetryEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env)
+			job.Spec.Template.Spec.Containers[0].Env = reserveEnvFromKeys(job.Spec.Template.Spec.Containers[0].Env, reservedAIWorkerTelemetryEnvNames())
+			env, err := b.applyAgentCodeExecSettings(ctx, job.Spec.Template.Spec.Containers[0].Env, task.Namespace, agent)
+			if err != nil {
+				return err
+			}
+			job.Spec.Template.Spec.Containers[0].Env = env
 		}
 		job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
 			Name: "agent-secrets",
@@ -1686,15 +1743,105 @@ func (b *JobBuilder) addSecretVolumes(ctx context.Context, job *batchv1.Job, tas
 			},
 		)
 	}
+	return nil
 }
 
-func reserveAIWorkerTelemetryEnvFromKeys(envVars []corev1.EnvVar) []corev1.EnvVar {
-	for _, name := range reservedAIWorkerTelemetryEnvNames() {
-		if !envVarExists(envVars, name) {
-			envVars = append(envVars, corev1.EnvVar{Name: name})
+func reserveEnvFromKeys(envVars []corev1.EnvVar, names []string) []corev1.EnvVar {
+	present := make(map[string]struct{}, len(envVars)+len(names))
+	for _, envVar := range envVars {
+		present[envVar.Name] = struct{}{}
+	}
+	for _, name := range names {
+		if _, ok := present[name]; ok {
+			continue
 		}
+		present[name] = struct{}{}
+		envVars = append(envVars, corev1.EnvVar{Name: name})
 	}
 	return envVars
+}
+
+func controllerOwnedWorkerEnvNames() []string {
+	names := []string{
+		workerenv.OutboundAccessTrustedGatewayServices,
+		workerenv.OutboundAccessTrustedTokenEndpointServices,
+		workerenv.TransactionTokenFile,
+		workerenv.ContextTokenSubjectTokenFile,
+		workerenv.ServiceAccountToken,
+		workerenv.ServiceAccountTokenPath,
+		workerenv.TransactionCredentialAuthorizationEnforced,
+		workerenv.AllowPrivateToolEndpoints,
+	}
+	names = append(names, contextTokenTTSEnvNames()...)
+	return append(names, transactionEnvNames()...)
+}
+
+func (b *JobBuilder) applyAgentCodeExecSettings(ctx context.Context, envVars []corev1.EnvVar, namespace string, agent *corev1alpha1.Agent) ([]corev1.EnvVar, error) {
+	settings, err := b.agentCodeExecSettings(ctx, namespace, agent)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(settings.accepted))
+	for name := range settings.accepted {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		envVars = setControllerEnv(envVars, name, literalKubernetesPrompt(settings.accepted[name]))
+	}
+	envVars = reserveEnvFromKeys(envVars, reservedAIWorkerCodeExecEnvNames())
+	return reserveEnvFromKeys(envVars, settings.keys), nil
+}
+
+func AIWorkerCodeExecEnvFromProcess(getenv func(string) string) map[string]string {
+	values := map[string]string{}
+	for _, name := range reservedAIWorkerCodeExecEnvNames() {
+		if name == workerenv.CodeExecBackend {
+			continue
+		}
+		if value := strings.TrimSpace(getenv(name)); value != "" {
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func reservedAIWorkerCodeExecEnvNames() []string {
+	return []string{
+		workerenv.CodeExecBackend,
+		workerenv.CodeExecLocalCPUSeconds,
+		workerenv.CodeExecLocalMemoryKB,
+		workerenv.CodeExecLocalMaxProcesses,
+		workerenv.CodeExecKubernetesImage,
+		workerenv.CodeExecKubernetesPythonImage,
+		workerenv.CodeExecKubernetesNodeImage,
+		workerenv.CodeExecKubernetesBashImage,
+		workerenv.CodeExecKubernetesCPURequest,
+		workerenv.CodeExecKubernetesCPULimit,
+		workerenv.CodeExecKubernetesMemoryRequest,
+		workerenv.CodeExecKubernetesMemoryLimit,
+		workerenv.CodeExecKubernetesNetworkPolicy,
+		workerenv.CodeExecKubernetesRuntimeClass,
+		workerenv.CodeExecKubernetesAppArmor,
+		workerenv.CodeExecKubernetesHostUsers,
+		workerenv.CodeExecKubernetesSuppStrict,
+	}
+}
+
+func transactionEnvNames() []string {
+	return []string{
+		workerenv.TransactionID,
+		workerenv.TransactionProfile,
+		workerenv.TransactionIssuer,
+		workerenv.TransactionSubject,
+		workerenv.TransactionRequestingWorkload,
+		workerenv.TransactionScope,
+		workerenv.TransactionScopes,
+		workerenv.TransactionContextDigest,
+		workerenv.TransactionRequesterContextDigest,
+		workerenv.TransactionCredentialSecret,
+		workerenv.TransactionCredentialReadScopes,
+	}
 }
 
 func reservedAIWorkerTelemetryEnvNames() []string {
@@ -1807,9 +1954,9 @@ func scopedAgentRuntimeSecretKeys(agent *corev1alpha1.Agent) (keys, credentialKe
 		return []string{workerenv.AnthropicAPIKey, workerenv.AnthropicBaseURL}, []string{workerenv.AnthropicAPIKey}, nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support copilot because %s can mutate GitHub", workerenv.GitHubToken)
-	default:
-		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
 }
 
 func readOnlyAgentRuntimeType(agent *corev1alpha1.Agent) corev1alpha1.AgentRuntimeType {

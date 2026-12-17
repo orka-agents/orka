@@ -28,6 +28,23 @@ export function useTaskListAll(pageLimit = '100', refetchInterval: number | fals
   return { ...query, error, isLoading: query.isLoading && !error }
 }
 
+export function useTaskListFirstPage(pageLimit = '100', refetchInterval: number | false = 60000) {
+  const namespace = useUIStore((s) => s.namespace)
+  const token = useAuthStore((s) => s.token)
+  const query = useQuery({
+    queryKey: ['tasks', 'first-page', namespace, pageLimit],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      const page = await fetchTaskListPage(namespace, pageLimit)
+      return { items: page.items, truncated: Boolean(page.metadata?.continue) }
+    },
+    retry: retryUnlessForbidden,
+    refetchInterval: pollUnlessForbidden(refetchInterval),
+  })
+  const error = useStickyQueryError(query)
+  return { ...query, error, isLoading: query.isLoading && !error }
+}
+
 export function useTask(id: string, refetchInterval: number | false = 5000) {
   const namespace = useUIStore((s) => s.namespace)
   return useQuery({
@@ -70,7 +87,7 @@ export function useCreateTask() {
     mutationFn: (body: Record<string, unknown>) =>
       api.post<Task>('/tasks', body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
 }
@@ -79,9 +96,9 @@ export function useDeleteTask() {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/tasks/${id}`, { namespace }),
+    mutationFn: (id: string) => api.delete(`/tasks/${id}`, { namespace }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
   })
 }
@@ -101,8 +118,8 @@ export function useCancelTask() {
     mutationFn: ({ id, uid, reason }: { id: string; uid?: string; reason?: string }) =>
       api.post<TaskCancellation>(`/tasks/${id}/cancel`, { ...(uid && { uid }), ...(reason && { reason }) }, { namespace }),
     onSuccess: (_result, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
     },
   })
 }

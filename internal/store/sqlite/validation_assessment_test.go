@@ -129,6 +129,9 @@ func previousRequirementReport(test *testing.T, state pv.RunState) (*Store, *pv.
 			test.Fatalf("fixture did not produce a conflicting delivery: %v", err)
 		}
 		err = nil
+	case pv.RunFinalized:
+	case pv.RunRunning:
+		test.Fatalf("unsupported fixture state %q", state)
 	}
 	if err != nil {
 		test.Fatal(err)

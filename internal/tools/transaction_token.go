@@ -135,6 +135,7 @@ func childTransactionTokenExchangeConfig() (contexttoken.TTSConfig, bool, error)
 	if err != nil {
 		return contexttoken.TTSConfig{}, false, fmt.Errorf("configuring child transaction token exchange: %w", err)
 	}
+	ttsConfig.DisableProxy = true
 	return ttsConfig, ttsConfig.Enabled(), nil
 }
 

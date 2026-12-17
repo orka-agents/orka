@@ -313,6 +313,8 @@ func (storage *Store) bindKubernetesValidationTasksWrite(ctx context.Context, na
 				switch submission.State {
 				case verification.SubmissionRunning, verification.SubmissionCancelling, verification.SubmissionTerminal:
 					return nil
+				case verification.SubmissionPreparing:
+					return verification.ErrIntegrity
 				default:
 					return verification.ErrIntegrity
 				}
@@ -639,6 +641,8 @@ func (storage *Store) markKubernetesValidationDispatchCreatedWrite(ctx context.C
 			switch dispatch.State {
 			case verification.DispatchCreated, verification.DispatchObserved, verification.DispatchRecorded, verification.DispatchFailed:
 				return nil
+			case verification.DispatchPlanned:
+				return verification.ErrIntegrity
 			default:
 				return verification.ErrIntegrity
 			}
@@ -682,6 +686,8 @@ func (storage *Store) markKubernetesValidationDispatchObservedWrite(ctx context.
 			switch dispatch.State {
 			case verification.DispatchObserved, verification.DispatchRecorded, verification.DispatchFailed:
 				return nil
+			case verification.DispatchPlanned, verification.DispatchCreated:
+				return verification.ErrIntegrity
 			default:
 				return verification.ErrIntegrity
 			}

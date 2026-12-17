@@ -6,7 +6,7 @@ vi.mock('zustand/middleware', async () => {
   return { ...actual, persist: (fn: any) => fn }
 })
 
-const mockNavigate = vi.fn()
+const mockNavigate = vi.fn().mockResolvedValue(undefined)
 let mockPathname = '/login'
 
 vi.mock('@tanstack/react-router', async () => {
@@ -76,6 +76,23 @@ describe('login route', () => {
     })
   })
 
+  it('retries the same destination without storing the callback fragment', async () => {
+    const path = '/settings/connectors?status=pending'
+    sessionStorage.setItem('orka-login-return', path)
+    window.history.replaceState(null, '', '/login#completion=one-time')
+    mockNavigate.mockRejectedValueOnce(new Error('navigation failed'))
+    useAuthStore.setState({ token: 'existing-token' })
+    const LoginPage = Route.component!
+    render(<LoginPage />)
+    const retry = await screen.findByRole('button', { name: /try again/i })
+    expect(sessionStorage.getItem('orka-login-return')).toBe(path)
+    fireEvent.click(retry)
+    expect(mockNavigate).toHaveBeenCalledTimes(2)
+    expect(mockNavigate).toHaveBeenLastCalledWith({ href: path + '#completion=one-time' })
+    await waitFor(() => expect(sessionStorage.getItem('orka-login-return')).toBeNull())
+    window.history.replaceState(null, '', '/')
+  })
+
   it('navigates to / when already authenticated', () => {
     useAuthStore.setState({ token: 'existing-token' })
     const LoginPage = Route.component!
@@ -83,14 +100,14 @@ describe('login route', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ href: '/' })
   })
 
-  it('returns to the page that sent the visitor here, fragment included', () => {
+  it('returns to the page that sent the visitor here, fragment included', async () => {
     sessionStorage.setItem('orka-login-return', '/settings/connectors?status=pending&connection=github-1')
     window.history.replaceState(null, '', '/login#completion=one-time')
     useAuthStore.setState({ token: 'existing-token' })
     const LoginPage = Route.component!
     render(<LoginPage />)
     expect(mockNavigate).toHaveBeenCalledWith({ href: '/settings/connectors?status=pending&connection=github-1#completion=one-time' })
-    expect(sessionStorage.getItem('orka-login-return')).toBeNull()
+    await waitFor(() => expect(sessionStorage.getItem('orka-login-return')).toBeNull())
     window.history.replaceState(null, '', '/')
   })
 

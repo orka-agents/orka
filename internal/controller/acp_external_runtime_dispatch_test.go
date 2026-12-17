@@ -56,6 +56,7 @@ type externalACPDispatchFixture struct {
 	deleteCalls    *atomic.Int32
 	deleteRequests chan harnessv2.DeleteRuntimeSessionRequest
 	mcpPolicy      corev1alpha1.AgentRuntimeMCPPolicySpec
+	stopEpochs     func()
 }
 
 type externalACPDispatchFixtureOptions struct {
@@ -66,6 +67,7 @@ type externalACPDispatchFixtureOptions struct {
 	profileTransform                func(*harnessv2.RuntimeProfile)
 	terminalEvents                  map[harnessv2.PromptID]harnessv2.EventType
 	promptObserver                  func(harnessv2.StartPromptRequest)
+	deleteObserver                  func(harnessv2.DeleteRuntimeSessionRequest)
 	workspaceDeltaObserver          func(harnessv2.CreateWorkspaceDeltaRequest)
 	rejectPrompt                    func() bool
 	failDelete                      func() bool
@@ -256,6 +258,9 @@ func newExternalACPDispatchFixtureWithOptions(
 			disablePermissions:               true,
 			terminalEvents:                   options.terminalEvents,
 			onDelete: func(request harnessv2.DeleteRuntimeSessionRequest) {
+				if options.deleteObserver != nil {
+					options.deleteObserver(request)
+				}
 				deleteCalls.Add(1)
 				deleteRequests <- request
 			},
@@ -404,12 +409,13 @@ func newExternalACPDispatchFixtureWithOptions(
 	epochCtx, cancelEpoch := context.WithCancel(ctx)
 	epochDone := make(chan error, 1)
 	go func() { epochDone <- epochs.Start(epochCtx) }()
-	t.Cleanup(func() {
+	stopEpochs := sync.OnceFunc(func() {
 		cancelEpoch()
 		if err := <-epochDone; err != nil {
 			t.Errorf("stop external dispatch epoch manager: %v", err)
 		}
 	})
+	t.Cleanup(stopEpochs)
 	fence, err := epochs.CurrentFence(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -444,7 +450,7 @@ func newExternalACPDispatchFixtureWithOptions(
 		ctx: ctx, client: kubeClient, controlStore: controlStore, persistence: persistence, epochs: epochs,
 		reconciler: reconciler, dispatcher: dispatcher,
 		agent: agent, runtime: externalRuntime, createCalls: createCalls, createRequests: createRequests, mcpPolicy: policy,
-		deleteCalls: deleteCalls, deleteRequests: deleteRequests,
+		deleteCalls: deleteCalls, deleteRequests: deleteRequests, stopEpochs: stopEpochs,
 	}
 }
 
@@ -758,6 +764,7 @@ func testExternalACPCustomTool(name string) *corev1alpha1.Tool {
 			Description: "look up a value", BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassRead,
 			HTTP: &corev1alpha1.HTTPExecution{URL: "https://tool.example.invalid", Method: http.MethodPost},
 		},
+		Status: validatedToolStatus(1),
 	}
 }
 

@@ -1,5 +1,8 @@
 # Orka Helm Chart Values
 
+singleNode:
+  enabled: false
+
 # Cluster DNS domain. The controller API and provider proxy URLs handed to
 # runtimes use fully qualified Service names under it, because native workspace
 # runtimes (Agent Substrate Actors) cannot resolve "<service>.<namespace>.svc".
@@ -38,6 +41,15 @@ controller:
   # labeled for another mode fails startup, and the label never changes.
   watchNamespace: ""
 
+  # Namespace isolation always applies. List exact <namespace>/<serviceaccount>
+  # observers, such as an audit collector in its own namespace, to let them use
+  # the observer-readable Task read routes in watchNamespace as Kubernetes RBAC
+  # grants them (ADR 0084). An observer must not run in a namespace Orka uses.
+  # Empty by default, which renders no flag. See
+  # https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers
+  namespaceIsolation:
+    observers: []
+
   # API server port
   apiPort: 8080
 
@@ -62,6 +74,12 @@ controller:
 
   # Max active tasks per namespace (0 = unlimited)
   maxTasksPerNamespace: 0
+
+  # Public https base URL of the badge and status-panel images in repository
+  # monitor comments. GitHub fetches comment images anonymously through its
+  # image proxy, so the host must be reachable from the internet. Set to ""
+  # to show text labels instead of images.
+  repositoryMonitorCommentAssetBaseURL: https://orka-agents.github.io/orka/bot/v1
 
   # Ed25519 keys that sign Task webhook deliveries (spec.webhookURL). The
   # controller reads Secret <fullname>-task-webhook-signing (or
@@ -126,6 +144,13 @@ controller:
     pool:
       maxRunningPrompts: 4
       maxResidentSessions: 10
+      # Off by default: runtime Pods have no DNS resolver and reach only the
+      # controller API and provider proxy, through host aliases. true gives
+      # them cluster DNS again, which re-opens recursive DNS lookups to
+      # outside nameservers from every process in a runtime Pod. Needed only
+      # for a short --controller-url or a host-name egress route you added.
+      # Changing it rolls every RuntimePool through drain and replacement.
+      clusterDNS: false
     # Agent Tasks the controller runs through ACP runtimes at once, across
     # all RuntimePools. Each running prompt holds one place, so raise this
     # with pool.maxRunningPrompts to run more prompts concurrently (1-1000).
@@ -133,6 +158,15 @@ controller:
     # above the number of coordinators that can wait at once.
     dispatch:
       maxConcurrentTasks: 4
+    # Scheduling for built-in runtime Pods, for example to run them on a
+    # dedicated, tainted node pool. nodeSelector is merged with
+    # kubernetes.io/os=linux, which cannot be overridden; tolerations are
+    # Kubernetes toleration objects; runtimeClassName must name an existing
+    # RuntimeClass. Workspace-backed pools are placed by their provider.
+    # Changing any of these replaces running pools after an authenticated drain.
+    nodeSelector: {}
+    tolerations: []
+    runtimeClassName: ""
     # Planned controller upgrades use a same-binary preStop child to call a
     # loopback-only coordinator. Keep terminationGracePeriodSeconds greater
     # than timeout and triggerTimeout so SIGTERM shutdown still has headroom.
@@ -671,14 +705,16 @@ providerProxy:
     identity: ""
     tokenAudience: ""
     identities: []
-  # Retry an upstream HTTP 429, or a request the proxy could not send, before
+  # Retry an upstream HTTP 429, a rate-limit refusal that a 2xx event stream
+  # reports before any output, or a request the proxy could not send, before
   # any response byte reaches the runtime. At most three sends, honouring
   # Retry-After within 60 seconds. Off by default: enable it only when
   # upstreamBaseURL relays the provider's own status unchanged, without
   # retrying or rewriting streams. A gateway can turn a stream that already
   # failed into a 429, and clients that keep their own retries would multiply
   # sends. Requests larger than 4 MiB, or that do not fit in bufferBytes
-  # across all in-flight requests, stream through without a retry.
+  # across all in-flight requests, stream through without a retry. Each held
+  # stream start also counts against bufferBytes.
   upstreamRetry:
     enabled: false
     bufferBytes: 33554432
@@ -725,6 +761,23 @@ workers:
     # make other writes; that reopens the path to the controller's identity
     # (and the Task webhook signing key) under the default rbacProfile.
     identityProtection: true
+    # code_exec settings as string values keyed by ORKA_CODE_EXEC_* name (for
+    # example ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME: "gvisor"). They are set on
+    # the controller container. The controller writes the plain names into
+    # every AI worker Job. Task env cannot override them, and an Agent Secret
+    # may only make them stricter. ORKA_CODE_EXEC_BACKEND and per-tenant or per-provider variants
+    # apply only to the controller's own code_exec calls; AI workers always use
+    # the kubernetes backend.
+    codeExecEnv: {}
+    # RuntimeClass names an Agent Secret may choose for its code_exec Jobs
+    # through ORKA_CODE_EXEC_K8S_RUNTIME_CLASS_NAME, only when no RuntimeClass
+    # is set in codeExecEnv. List only classes that isolate at least as well as
+    # the default runtime. Empty means none.
+    codeExecAllowedRuntimeClasses: []
+    # localhost AppArmor profile names an Agent Secret may choose through
+    # ORKA_CODE_EXEC_K8S_APPARMOR_PROFILE=localhost/<name>. List only profiles
+    # at least as strict as runtime/default. Empty means none.
+    codeExecAllowedAppArmorProfiles: []
     image:
       repository: ghcr.io/orka-agents/orka/ai-worker
       tag: "0.0.0-dev"

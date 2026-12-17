@@ -133,6 +133,7 @@ type TaskReconciler struct {
 	DurableControlStore                   store.DurableControlStore
 	AgentExecutionSnapshots               store.AgentExecutionSnapshotStore
 	RepositoryValidationBindings          tools.RepositoryValidationBindingStore
+	WorkspaceCredentialFingerprintKey     []byte
 	MCPRegistry                           *tools.Registry
 	ACPArtifactRetirer                    artifactcap.IdentityRetirer
 	ACPPublicationReclaimer               ACPPublicationReclaimer
@@ -328,18 +329,14 @@ func canStartTaskJob(phase corev1alpha1.TaskPhase) bool {
 	switch phase {
 	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseScheduled:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
+	return false
 }
 
 func taskPhaseCountsTowardConcurrency(phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
-		return true
-	default:
-		return false
-	}
+	return phase != "" && phase.IsActiveOrUnset()
 }
 
 type ValidationTaskReconciler interface {
@@ -696,9 +693,10 @@ func executionEventSeverityForTaskPhase(phase corev1alpha1.TaskPhase) string {
 		return execevents.ExecutionEventSeverityError
 	case corev1alpha1.TaskPhaseCancelled:
 		return execevents.ExecutionEventSeverityWarning
-	default:
-		return execevents.ExecutionEventSeverityInfo
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
+	return execevents.ExecutionEventSeverityInfo
 }
 
 type terminalLifecycleEventKey struct {
@@ -768,9 +766,10 @@ func executionEventTypeForTaskPhase(phase corev1alpha1.TaskPhase) string {
 		return execevents.ExecutionEventTypeTaskFailed
 	case corev1alpha1.TaskPhaseCancelled:
 		return execevents.ExecutionEventTypeTaskCancelled
-	default:
-		return ""
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseScheduled:
 	}
+	return ""
 }
 
 //nolint:gocyclo,unparam // Cleanup ordering is intentionally kept in one auditable flow; Result is retained for consistency.
@@ -1940,10 +1939,18 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 
 	connectionBindings := taskConnectionBindings(frozenConnections)
 
+	var validationOutputTailBytes int32
+	if validationTask {
+		if validationOutputTailBytes, err = r.repositoryMonitorValidationOutputTailBytes(ctx, task); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	job, err := r.JobBuilder.BuildWithOptions(ctx, jobTask, agent, provider, JobBuildOptions{
 		ResolvedApprovalsJSON:       resolvedApprovalsJSON,
 		AISoul:                      aiSoul,
 		RepositoryMonitorValidation: validationTask,
+		ValidationOutputTailBytes:   validationOutputTailBytes,
 		ConnectionBindings:          connectionBindings,
 		ConnectionBindingsFrozen:    true,
 		ConnectorToolDigests:        nativeConnectorToolDigests(frozenClassification),
@@ -1960,6 +1967,10 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		}
 		if errors.Is(err, ErrContainerTaskSecretUseUnavailable) {
 			log.Error(err, "failed to confirm the container Task Secret use policy; retrying dispatch")
+			return ctrl.Result{}, err
+		}
+		if errors.Is(err, ErrAgentCodeExecSettingsUnavailable) {
+			log.Error(err, "failed to read the Agent code_exec settings; retrying dispatch")
 			return ctrl.Result{}, err
 		}
 		log.Error(err, "failed to build Job")
@@ -3433,6 +3444,8 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 	case corev1alpha1.TaskPhaseCancelled:
 		conditionStatus = metav1.ConditionFalse
 		reason = eventReasonTaskCancelled
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
 
 	resultRef := task.Status.ResultRef
@@ -3470,7 +3483,7 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		log.Error(err, "failed to update completion status")
 		return ctrl.Result{}, err
 	}
-	terminalEventErr := r.recordTaskLifecycleEvent(
+	_ = r.recordTaskLifecycleEvent(
 		ctx,
 		task,
 		executionEventTypeForTaskPhase(phase),
@@ -3482,9 +3495,6 @@ func (r *TaskReconciler) completeTaskWithOutcome(
 		if err := r.updateAgentLastUsed(ctx, task.Namespace, task.Spec.AgentRef.Name, now); err != nil && !apierrors.IsNotFound(err) {
 			log.Error(err, "failed to update agent LastUsed")
 		}
-	}
-	if terminalEventErr != nil {
-		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	return ctrl.Result{RequeueAfter: time.Second}, nil
@@ -3633,7 +3643,7 @@ func (r *TaskReconciler) collectResult(ctx context.Context, task *corev1alpha1.T
 		return err
 	}
 	if validationTask {
-		return nil
+		return r.collectRepositoryMonitorValidationOutputTail(ctx, task)
 	}
 
 	_, err = r.ResultStore.GetResult(ctx, task.Namespace, task.Name)
@@ -4057,9 +4067,10 @@ func validateReadOnlyBuiltInAgentRuntime(task *corev1alpha1.Task, runtimeType co
 	switch runtimeType {
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fmt.Errorf("read-only agent tasks do not support copilot runtime credentials because GITHUB_TOKEN can mutate GitHub")
-	default:
-		return nil
+	case corev1alpha1.AgentRuntimeClaude, corev1alpha1.AgentRuntimeCodex,
+		corev1alpha1.AgentRuntimeOpencode:
 	}
+	return nil
 }
 
 func validateAITaskAgentCompatibility(task *corev1alpha1.Task, agent *corev1alpha1.Agent) error {
@@ -4315,6 +4326,8 @@ func (r *TaskReconciler) enforceHistoryLimits(ctx context.Context, task *corev1a
 			succeeded = append(succeeded, child)
 		case corev1alpha1.TaskPhaseFailed:
 			failed = append(failed, child)
+		case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+			corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
 		}
 	}
 
@@ -4385,6 +4398,9 @@ func (r *TaskReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 	r.Recorder = mgr.GetEventRecorderFor("task-controller") //nolint:staticcheck
+	if r.JobBuilder != nil && r.JobBuilder.ReportCodeExecSettings == nil {
+		r.JobBuilder.ReportCodeExecSettings = r.reportAgentCodeExecSettings
+	}
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}

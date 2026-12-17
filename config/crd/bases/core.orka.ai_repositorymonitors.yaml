@@ -587,6 +587,28 @@ spec:
                     - P2
                     - P3
                     type: string
+                  carryForward:
+                    default: mergeOnly
+                    description: |-
+                      CarryForward controls whether a pull request head that only brings in
+                      base branch changes keeps the last review instead of getting a new one.
+                      mergeOnly carries the last accepted passed or needs_changes review to a
+                      head whose new commit merges the current base tip into the last
+                      reviewed head, when the pull request's own diff matches the reviewed
+                      diff file by file with the same complete patches, hunk line numbers
+                      included, and the base changes touch no file the pull request changes.
+                      A merge that shifts a hunk, resolves a conflict, or changes a file the
+                      pull request touches gets a review.
+                      Security-sensitive or needs_human reviews, reviews that did not see
+                      every change, review commands and admitted review requests, and
+                      monitors with StaleReviewTTL set are never carried. With a validation
+                      image, Orka still validates the new head with a validation-only Task.
+                      CI and readiness apply to a carried head as to any reviewed head. none
+                      reviews every head. Defaults to mergeOnly.
+                    enum:
+                    - none
+                    - mergeOnly
+                    type: string
                   event:
                     default: COMMENT
                     description: |-
@@ -862,6 +884,24 @@ spec:
                   pullRequests:
                     description: PullRequests configures pull request monitoring.
                     properties:
+                      authors:
+                        description: |-
+                          Authors optionally restricts pull request inventory to pull requests
+                          opened by one of these GitHub logins, matched case-insensitively. A
+                          "[bot]" suffix names a GitHub App account, and an underscore allows an
+                          enterprise managed user login. Other pull requests get no
+                          review, repair, or readiness status, and a targeted command or event for
+                          one is refused. When includeLabels or repair labels are also set, a pull
+                          request must satisfy both. MaxPerRun counts only pull requests that
+                          pass this filter. It cannot be combined with issue implementation,
+                          whose pull requests are opened by the implementer.
+                        items:
+                          maxLength: 44
+                          pattern: ^[A-Za-z0-9]([A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(\[bot\])?$
+                          type: string
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-type: set
                       enabled:
                         default: true
                         description: Enabled enables pull request monitoring.
@@ -1034,6 +1074,71 @@ spec:
                     - changed
                     - full
                     type: string
+                  outputTailBytes:
+                    description: |-
+                      OutputTailBytes keeps the last N bytes of the validation command's
+                      combined stdout and stderr, redacted inside the validation container and
+                      again by the controller, as untrusted review evidence. The reviewer, the
+                      review record and repair Tasks can read it. 0 (the default) discards all
+                      output. When enabled, the capturing process and its threads count
+                      against the validation process limit, leaving the command a few fewer.
+                      The capturing process reaps orphaned descendants of the command.
+                    format: int32
+                    maximum: 4096
+                    minimum: 0
+                    type: integer
+                  resources:
+                    description: |-
+                      Resources sets CPU and memory for the validation container. Omitted values
+                      keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
+                    properties:
+                      limits:
+                        description: Limits are the CPU and memory the validation
+                          container may use.
+                        properties:
+                          cpu:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: CPU is the CPU quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Memory is the memory quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                      requests:
+                        description: Requests are the CPU and memory the validation
+                          container reserves.
+                        properties:
+                          cpu:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: CPU is the CPU quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            description: Memory is the memory quantity.
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                    type: object
+                  timeout:
+                    description: Timeout bounds one validation Task, including its
+                      checkout. Default 45m.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: timeout must be between 1m and 90m
+                      rule: duration(self) >= duration('1m') && duration(self) <=
+                        duration('90m')
                   unavailableExitCodes:
                     description: |-
                       UnavailableExitCodes lists exit codes that the validation image uses for

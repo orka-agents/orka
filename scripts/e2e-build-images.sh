@@ -4,21 +4,56 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo=ghcr.io/orka-agents/orka
 
-builds=(
-  "controller|${repo}:latest|make docker-build IMG=${repo}:latest"
-  "ai-worker|${repo}/ai-worker:latest|make docker-build-ai-worker AI_WORKER_IMG=${repo}/ai-worker:latest"
-  "ai-worker|${repo}/harness-v2-e2e-fixture:e2e|docker build -t ${repo}/harness-v2-e2e-fixture:e2e -f cmd/orka-harness-v2-e2e-fixture/Dockerfile ."
-  "general-worker|${repo}/general-worker:latest|make docker-build-general-worker GENERAL_WORKER_IMG=${repo}/general-worker:latest"
-  "general-worker|${repo}/e2e-fakeforge:e2e|docker build -t ${repo}/e2e-fakeforge:e2e -f test/fixtures/fakeforge/Dockerfile ."
-  "general-worker|${repo}/e2e-aimock-capture:e2e|docker build -t ${repo}/e2e-aimock-capture:e2e -f test/fixtures/aimockcapture/Dockerfile ."
-  "general-worker|${repo}/e2e-aimock-authority:e2e|docker build -t ${repo}/e2e-aimock-authority:e2e -f test/fixtures/aimockauthority/Dockerfile ."
-  "general-worker|${repo}/e2e-fake-entra:e2e|docker build -t ${repo}/e2e-fake-entra:e2e -f test/fixtures/fakeentra/Dockerfile ."
-  "publisher|${repo}/workspace-publisher:e2e|make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG=${repo}/workspace-publisher:e2e"
-  "acp-a|${repo}/acp-codex-runtime:e2e|make docker-build-acp-codex-runtime ACP_CODEX_RUNTIME_IMG=${repo}/acp-codex-runtime:e2e"
-  "acp-a|${repo}/acp-claude-runtime:e2e|make docker-build-acp-claude-runtime ACP_CLAUDE_RUNTIME_IMG=${repo}/acp-claude-runtime:e2e"
-  "acp-b|${repo}/acp-copilot-runtime:e2e|make docker-build-acp-copilot-runtime ACP_COPILOT_RUNTIME_IMG=${repo}/acp-copilot-runtime:e2e"
-  "acp-b|${repo}/acp-opencode-runtime:e2e|make docker-build-acp-opencode-runtime ACP_OPENCODE_RUNTIME_IMG=${repo}/acp-opencode-runtime:e2e"
-)
+controller="${repo}:latest|make docker-build IMG=${repo}:latest"
+publisher="${repo}/workspace-publisher:e2e|make docker-build-workspace-publisher WORKSPACE_PUBLISHER_IMG=${repo}/workspace-publisher:e2e"
+ai_worker="${repo}/ai-worker:latest|make docker-build-ai-worker AI_WORKER_IMG=${repo}/ai-worker:latest"
+harness="${repo}/harness-v2-e2e-fixture:e2e|docker build -t ${repo}/harness-v2-e2e-fixture:e2e -f cmd/orka-harness-v2-e2e-fixture/Dockerfile ."
+general_worker="${repo}/general-worker:latest|make docker-build-general-worker GENERAL_WORKER_IMG=${repo}/general-worker:latest"
+
+case "${E2E_IMAGE_SUITE:-standard}" in
+  approval)
+    builds=("approval-controller|${controller}" "approval-publisher|${publisher}")
+    ;;
+  substrate)
+    builds=(
+      "substrate-controller|${controller}"
+      "substrate-tools|${repo}/mcp-e2e-server:e2e|docker build -t ${repo}/mcp-e2e-server:e2e -f cmd/orka-mcp-e2e-server/Dockerfile ."
+      "substrate-tools|${repo}/tool-e2e-client:e2e|docker build -t ${repo}/tool-e2e-client:e2e -f cmd/orka-tool-e2e-client/Dockerfile ."
+    )
+    ;;
+  gateway)
+    builds=(
+      "gateway-controller|${controller}"
+      "gateway-publisher|${publisher}"
+      "gateway-ai|${ai_worker}"
+      "gateway-ai|${harness}"
+      "gateway-workers|${general_worker}"
+      "gateway-workers|${repo}/gateway-reference-adapter:e2e|docker build -t ${repo}/gateway-reference-adapter:e2e -f cmd/orka-gateway-reference-adapter/Dockerfile ."
+      "gateway-workers|${repo}/gateway-e2e-worker:e2e|docker build -t ${repo}/gateway-e2e-worker:e2e -f cmd/orka-gateway-e2e-worker/Dockerfile ."
+    )
+    ;;
+  standard)
+    builds=(
+      "controller|${controller}"
+      "ai-worker|${ai_worker}"
+      "ai-worker|${harness}"
+      "general-worker|${general_worker}"
+      "general-worker|${repo}/e2e-fakeforge:e2e|docker build -t ${repo}/e2e-fakeforge:e2e -f test/fixtures/fakeforge/Dockerfile ."
+      "general-worker|${repo}/e2e-aimock-capture:e2e|docker build -t ${repo}/e2e-aimock-capture:e2e -f test/fixtures/aimockcapture/Dockerfile ."
+      "general-worker|${repo}/e2e-aimock-authority:e2e|docker build -t ${repo}/e2e-aimock-authority:e2e -f test/fixtures/aimockauthority/Dockerfile ."
+      "general-worker|${repo}/e2e-fake-entra:e2e|docker build -t ${repo}/e2e-fake-entra:e2e -f test/fixtures/fakeentra/Dockerfile ."
+      "publisher|${publisher}"
+      "acp-a|${repo}/acp-codex-runtime:e2e|make docker-build-acp-codex-runtime ACP_CODEX_RUNTIME_IMG=${repo}/acp-codex-runtime:e2e"
+      "acp-a|${repo}/acp-claude-runtime:e2e|make docker-build-acp-claude-runtime ACP_CLAUDE_RUNTIME_IMG=${repo}/acp-claude-runtime:e2e"
+      "acp-b|${repo}/acp-copilot-runtime:e2e|make docker-build-acp-copilot-runtime ACP_COPILOT_RUNTIME_IMG=${repo}/acp-copilot-runtime:e2e"
+      "acp-b|${repo}/acp-opencode-runtime:e2e|make docker-build-acp-opencode-runtime ACP_OPENCODE_RUNTIME_IMG=${repo}/acp-opencode-runtime:e2e"
+    )
+    ;;
+  *)
+    echo "unknown E2E image suite: ${E2E_IMAGE_SUITE}" >&2
+    exit 2
+    ;;
+esac
 
 usage() {
   echo "usage: $0 plan | groups | build GROUP ARCHIVE" >&2

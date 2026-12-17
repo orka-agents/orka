@@ -394,7 +394,9 @@ func (s *Store) searchTranscriptUnfenced(ctx context.Context, filter store.Trans
 
 func (s *Store) CreateMemoryProposal(ctx context.Context, proposal *store.MemoryProposal) error {
 	_, err := writeOperationInto(ctx, s, "CreateMemoryProposal", nil, proposal, func(ctx context.Context) (noResult, error) {
-		return noResult{}, s.createMemoryProposalWrite(ctx, proposal)
+		return noResult{}, s.withTaskDataFence(ctx, func(ctx context.Context) error {
+			return s.createMemoryProposalWrite(ctx, proposal)
+		})
 	})
 	return err
 }

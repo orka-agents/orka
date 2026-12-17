@@ -8,13 +8,24 @@ FROM --platform=$TARGETPLATFORM ${FOUNDRY_RUNTIME_IMAGE} AS foundry
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS supervisor-builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG FOUNDRY_RUNTIME_IMAGE
-ARG FOUNDRY_ADAPTER_DIGEST
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY pkg/storage/go.mod pkg/storage/go.sum ./pkg/storage/
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked go mod download
 COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
+    test "$TARGETOS" = linux; \
+    case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac; \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+      go build -buildvcs=false -trimpath -ldflags='-s -w' \
+      -o /out/orka-acp-runtime ./cmd/orka-acp-runtime; \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+      go build -buildvcs=false -trimpath -ldflags='-s -w' \
+      -o /out/orka-acp-exec-helper ./cmd/orka-acp-exec-helper
+
+ARG FOUNDRY_RUNTIME_IMAGE
+ARG FOUNDRY_ADAPTER_DIGEST
 COPY --from=foundry /agent-runtime-foundry /out/agent-runtime-foundry
 COPY --from=foundry /agent/foundry.json /out/agent/foundry.json
 RUN set -eu; \
@@ -25,14 +36,6 @@ RUN set -eu; \
     test "$FOUNDRY_ADAPTER_DIGEST" = "sha256:$digest" || { echo "FOUNDRY_ADAPTER_DIGEST must equal the Foundry source image digest" >&2; exit 1; }; \
     test -x /out/agent-runtime-foundry; \
     test -s /out/agent/foundry.json; \
-    test "$TARGETOS" = linux; \
-    case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac; \
-    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-      go build -buildvcs=false -trimpath -ldflags='-s -w' \
-      -o /out/orka-acp-runtime ./cmd/orka-acp-runtime; \
-    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-      go build -buildvcs=false -trimpath -ldflags='-s -w' \
-      -o /out/orka-acp-exec-helper ./cmd/orka-acp-exec-helper; \
     mkdir -p /out/sessions; \
     chmod 0711 /out/sessions; \
     chmod 0555 /out/agent /out/agent-runtime-foundry; \

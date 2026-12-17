@@ -23,6 +23,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	executionevents "github.com/orka-agents/orka/internal/events"
 	"github.com/orka-agents/orka/internal/providerproxy"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/security"
@@ -127,6 +128,7 @@ type providerProxySession struct {
 	basePath   string
 
 	mu                              sync.Mutex
+	upstreamDetailRedactor          *credentialRedactor
 	activePromptID                  string
 	leaseExpiresAt                  time.Time
 	leaseVersion                    uint64
@@ -150,6 +152,7 @@ type providerProxySession struct {
 	lastCodexRejectionSeq           uint64
 	lastUpstreamStatus              int
 	lastUpstreamDetail              string
+	lastUpstreamRateLimit           providerRateLimit
 	admissionDone                   chan struct{}
 	pendingCodexRetries             map[*codexRetryDispatch]struct{}
 	inflight                        int
@@ -382,6 +385,7 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.lastCodexRejectionSeq = 0
 	s.lastUpstreamStatus = 0
 	s.lastUpstreamDetail = ""
+	s.lastUpstreamRateLimit = providerRateLimit{}
 	s.chats = nil
 	s.leaseVersion++
 	version := s.leaseVersion
@@ -659,6 +663,10 @@ func (s *providerProxySession) maxTurnsExceeded(promptID string) bool {
 }
 
 func (s *providerProxySession) recordInferenceOutcome(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string) {
+	s.recordInferenceOutcomeWithRateLimit(promptID, class, seq, statusCode, detail, providerRateLimit{})
+}
+
+func (s *providerProxySession) recordInferenceOutcomeWithRateLimit(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string, limit providerRateLimit) {
 	if s == nil || class != providerRequestInference || seq == 0 {
 		return
 	}
@@ -668,7 +676,7 @@ func (s *providerProxySession) recordInferenceOutcome(promptID string, class pro
 	if promptID == "" || s.turnPromptID != promptID {
 		return
 	}
-	s.recordInferenceOutcomeLocked(seq, statusCode, detail)
+	s.recordInferenceOutcomeLocked(seq, statusCode, detail, limit)
 }
 
 func (s *providerProxySession) recordRejectedInferenceRequest(promptID string, class providerRequestClass, seq uint64, statusCode int, detail string) {
@@ -685,10 +693,10 @@ func (s *providerProxySession) recordRejectedInferenceRequest(promptID string, c
 		s.issuedInference++
 		seq = s.issuedInference
 	}
-	s.recordInferenceOutcomeLocked(seq, statusCode, detail)
+	s.recordInferenceOutcomeLocked(seq, statusCode, detail, providerRateLimit{})
 }
 
-func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCode int, detail string) {
+func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCode int, detail string, limit providerRateLimit) {
 	if chat := s.chats[seq]; chat != nil {
 		chat.status = statusCode
 	}
@@ -703,7 +711,27 @@ func (s *providerProxySession) recordInferenceOutcomeLocked(seq uint64, statusCo
 	}
 	s.lastFailureSeq = seq
 	s.lastUpstreamStatus = statusCode
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
+	s.lastUpstreamRateLimit = limit
+}
+
+func (s *providerProxySession) upstreamDetailWithoutCredentials(detail string) string {
+	credential := string(s.credential)
+	values := []string{credential, openCodeServerPassword(credential)}
+	if s.proxy != nil {
+		values = append(values, string(s.proxy.upstreamToken))
+	}
+	redactor := s.upstreamDetailRedactor.withValues(values...)
+	return sanitizeProviderUpstreamDetail(redactor.replaceOverlapping(printableProviderUpstreamText(detail)))
+}
+
+func (s *providerProxySession) redactUpstreamDetailWith(redactor *credentialRedactor) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.upstreamDetailRedactor = redactor
 }
 
 func (s *providerProxySession) attachInferenceFailureDetail(promptID string, class providerRequestClass, seq uint64, detail string) {
@@ -715,7 +743,7 @@ func (s *providerProxySession) attachInferenceFailureDetail(promptID string, cla
 	if s.turnPromptID != strings.TrimSpace(promptID) || s.lastFailureSeq != seq || s.lastUpstreamDetail != "" {
 		return
 	}
-	s.lastUpstreamDetail = sanitizeProviderUpstreamDetail(detail)
+	s.lastUpstreamDetail = s.upstreamDetailWithoutCredentials(detail)
 }
 
 func (s *providerProxySession) markInferenceResponseStarted(promptID string, class providerRequestClass, now time.Time) {
@@ -759,27 +787,61 @@ func (s *providerProxySession) recordModelMismatchRejection(promptID string, cla
 	}
 }
 
-func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (bool, int, string) {
+func (s *providerProxySession) upstreamFailureUnrecovered(promptID string) (providerUpstreamFailureError, bool) {
 	if s == nil {
-		return false, 0, ""
+		return providerUpstreamFailureError{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.turnPromptID != strings.TrimSpace(promptID) {
-		return false, 0, ""
+		return providerUpstreamFailureError{}, false
 	}
 	if s.lastFailureSeq != 0 && s.lastFailureSeq >= s.lastSuccessSeq {
-		return true, s.lastUpstreamStatus, s.lastUpstreamDetail
+		return s.lastUpstreamFailureLocked(), true
 	}
 	if s.inferenceSuccesses == 0 && s.lastModelMismatchSeq != 0 {
-		return true, http.StatusForbidden, "provider request is outside the immutable profile"
+		return providerUpstreamFailureError{InferenceSeq: s.lastModelMismatchSeq, Status: http.StatusForbidden, Detail: "provider request is outside the immutable profile"}, true
 	}
-	return false, 0, ""
+	return providerUpstreamFailureError{}, false
+}
+
+func (s *providerProxySession) lastUpstreamFailureLocked() providerUpstreamFailureError {
+	return providerUpstreamFailureError{InferenceSeq: s.lastFailureSeq, Status: s.lastUpstreamStatus, Detail: s.lastUpstreamDetail, RateLimit: s.lastUpstreamRateLimit}
+}
+
+const providerRateLimitMaxRetryAfter = time.Hour
+
+type providerRateLimit struct {
+	limited    bool
+	inStream   bool
+	status     int
+	hinted     bool
+	retryAfter time.Duration
+}
+
+func httpRateLimit(response *http.Response) providerRateLimit {
+	if response.StatusCode != http.StatusTooManyRequests {
+		return providerRateLimit{}
+	}
+	return rateLimitWithHint(response, false)
+}
+
+func streamRateLimit(response *http.Response) providerRateLimit {
+	return rateLimitWithHint(response, true)
+}
+
+func rateLimitWithHint(response *http.Response, inStream bool) providerRateLimit {
+	limit := providerRateLimit{limited: true, inStream: inStream, status: response.StatusCode}
+	if hint, ok := providerproxy.RetryAfter(response.Header, time.Now()); ok {
+		limit.hinted = true
+		limit.retryAfter = min(max(hint, 0), providerRateLimitMaxRetryAfter)
+	}
+	return limit
 }
 
 const providerUpstreamDetailWithheld = "upstream error detail withheld: credential-shaped content"
 
-func sanitizeProviderUpstreamDetail(detail string) string {
+func printableProviderUpstreamText(detail string) string {
 	var printable strings.Builder
 	for _, r := range detail {
 		switch {
@@ -789,7 +851,11 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 			printable.WriteRune(r)
 		}
 	}
-	fields := strings.Fields(printable.String())
+	return printable.String()
+}
+
+func sanitizeProviderUpstreamDetail(detail string) string {
+	fields := strings.Fields(printableProviderUpstreamText(detail))
 	kept := fields[:0]
 	for _, field := range fields {
 		if strings.Contains(field, providerProxyPathPrefix) {
@@ -812,22 +878,105 @@ func sanitizeProviderUpstreamDetail(detail string) string {
 }
 
 func providerUpstreamErrorDetail(prefix []byte) string {
+	trimmed := bytes.TrimSpace(prefix)
+	if !json.Valid(trimmed) {
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"') {
+			return ""
+		}
+		return string(trimmed)
+	}
 	var payload struct {
-		Error json.RawMessage `json:"error"`
+		Error    json.RawMessage `json:"error"`
+		Response struct {
+			Error json.RawMessage `json:"error"`
+		} `json:"response"`
 	}
-	if err := json.Unmarshal(prefix, &payload); err == nil && len(payload.Error) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(payload.Error, &nested); err == nil && strings.TrimSpace(nested.Message) != "" {
-			return nested.Message
-		}
-		var message string
-		if err := json.Unmarshal(payload.Error, &message); err == nil && strings.TrimSpace(message) != "" {
-			return message
+	if err := json.Unmarshal(trimmed, &payload); err == nil {
+		for _, candidate := range []json.RawMessage{payload.Error, payload.Response.Error} {
+			if message := providerErrorMessage(candidate); message != "" {
+				return message
+			}
 		}
 	}
-	return strings.TrimSpace(string(prefix))
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	fields, err := appendProviderErrorFields(decoder, "", nil)
+	if err != nil {
+		return ""
+	}
+	return strings.Join(fields, " ")
+}
+
+func providerErrorMessage(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var nested struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &nested); err == nil && strings.TrimSpace(nested.Message) != "" {
+		return nested.Message
+	}
+	var message string
+	if err := json.Unmarshal(raw, &message); err == nil && strings.TrimSpace(message) != "" {
+		return message
+	}
+	return ""
+}
+
+func appendProviderErrorFields(decoder *json.Decoder, key string, fields []string) ([]string, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return fields, err
+	}
+	switch typed := token.(type) {
+	case json.Delim:
+		for decoder.More() {
+			name := key
+			if typed == '{' {
+				if name, err = providerErrorFieldName(decoder); err != nil {
+					return fields, err
+				}
+				if executionevents.IsSensitiveExecutionEventKey(name) {
+					var withheld json.RawMessage
+					if err := decoder.Decode(&withheld); err != nil {
+						return fields, err
+					}
+					fields = append(fields, providerErrorField(name, executionevents.ExecutionEventRedactedValue))
+					continue
+				}
+			}
+			if fields, err = appendProviderErrorFields(decoder, name, fields); err != nil {
+				return fields, err
+			}
+		}
+		_, err = decoder.Token()
+		return fields, err
+	case string:
+		if strings.TrimSpace(typed) != "" {
+			fields = append(fields, providerErrorField(key, typed))
+		}
+	}
+	return fields, nil
+}
+
+func providerErrorField(key, value string) string {
+	if key == "" {
+		return value
+	}
+	return key + ": " + value
+}
+
+func providerErrorFieldName(decoder *json.Decoder) (string, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return "", err
+	}
+	name, ok := token.(string)
+	if !ok {
+		return "", errors.New("provider error object key is not a string")
+	}
+	return name, nil
 }
 
 type countingWriter struct {
@@ -855,15 +1004,31 @@ func (w *deliveredSSEWriter) Write(p []byte) (int, error) {
 }
 
 type prefixCapture struct {
-	limit  int
-	buffer []byte
+	limit     int
+	buffer    []byte
+	truncated bool
 }
 
 func (c *prefixCapture) Write(p []byte) (int, error) {
-	if room := c.limit - len(c.buffer); room > 0 {
-		c.buffer = append(c.buffer, p[:min(room, len(p))]...)
-	}
+	stored := min(c.limit-len(c.buffer), len(p))
+	c.buffer = append(c.buffer, p[:stored]...)
+	c.truncated = c.truncated || stored < len(p)
 	return len(p), nil
+}
+
+func (c *prefixCapture) holdsWholeBody() bool {
+	return !c.truncated
+}
+
+func capturedWholeErrorBody(capture *prefixCapture, body io.Reader, relayErr error) bool {
+	retryBody, _ := body.(*codexRetryErrorBody)
+	if !capture.holdsWholeBody() || errors.Is(relayErr, providerproxy.ErrResponseTooLarge) || (retryBody != nil && retryBody.clipped) {
+		return false
+	}
+	if relayErr == nil && retryBody == nil {
+		return true
+	}
+	return json.Valid(capture.buffer)
 }
 
 func requestHasCredential(r *http.Request, expected []byte) bool {
@@ -1070,7 +1235,7 @@ func (s *providerProxySession) forwardProviderRequest(
 					timer := time.AfterFunc(time.Until(deadline), result.cancel)
 					defer timer.Stop()
 					result.Header.Del("Content-Length")
-					result.Body = codexRetryErrorBody{result.Body, result.ctx}
+					result.Body = &codexRetryErrorBody{ReadCloser: result.Body, ctx: result.ctx, clipped: result.clippedSnapshot}
 					writer := http.NewResponseController(w)
 					writeBudget := max(0, time.Until(deadline)) + codexErrorWriteGrace
 					_ = writer.SetWriteDeadline(time.Now().Add(writeBudget))
@@ -1199,7 +1364,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	upstreamFailed := response.StatusCode >= http.StatusBadRequest
 	var capture *prefixCapture
 	if upstreamFailed {
-		session.recordInferenceOutcome(promptID, requestClass, seq, response.StatusCode, "")
+		session.recordInferenceOutcomeWithRateLimit(promptID, requestClass, seq, response.StatusCode, "", httpRateLimit(response))
 		capture = &prefixCapture{limit: providerUpstreamDetailProbeBytes}
 		body = io.TeeReader(response.Body, capture)
 	}
@@ -1227,12 +1392,16 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		return streamScanner.failed
 	}
 	recordStreamFailure := func() {
+		if streamScanner.rateLimited() {
+			session.recordInferenceOutcomeWithRateLimit(promptID, requestClass, seq, http.StatusBadGateway, streamScanner.detail, streamRateLimit(response))
+			return
+		}
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream reported a terminal error: "+streamScanner.detail)
 	}
 	recordIncompleteStream := func() {
 		session.recordInferenceOutcome(promptID, requestClass, seq, http.StatusBadGateway, "provider stream ended before a terminal success event")
 	}
-	if upstreamFailed {
+	if upstreamFailed && capturedWholeErrorBody(capture, response.Body, err) {
 		session.attachInferenceFailureDetail(promptID, requestClass, seq, providerUpstreamErrorDetail(capture.buffer))
 	}
 	if err != nil {
@@ -1290,6 +1459,7 @@ type sseTerminalErrorScanner struct {
 	eventMarker       []byte
 	completed         bool
 	detail            string
+	prelude           providerproxy.StreamPrelude
 }
 
 const (
@@ -1325,6 +1495,7 @@ var sseDoneMarker = []byte("data:[DONE]")
 var sseDataFieldPrefix = []byte("data:")
 
 func (c *sseTerminalErrorScanner) Write(p []byte) (int, error) {
+	_, _ = c.prelude.Write(p)
 	if c.failed {
 		return len(p), nil
 	}
@@ -1359,6 +1530,7 @@ func (c *sseTerminalErrorScanner) Write(p []byte) (int, error) {
 }
 
 func (c *sseTerminalErrorScanner) flush() {
+	c.prelude.End()
 	if c.failed {
 		return
 	}
@@ -1366,6 +1538,11 @@ func (c *sseTerminalErrorScanner) flush() {
 		c.finishLine()
 		c.resetLine()
 	}
+}
+
+func (c *sseTerminalErrorScanner) rateLimited() bool {
+	c.prelude.End()
+	return c.failed && c.prelude.Verdict() == providerproxy.PreludeRateLimited
 }
 
 func (c *sseTerminalErrorScanner) scanWindow() {
@@ -1426,7 +1603,9 @@ func (c *sseTerminalErrorScanner) markFailure(marker []byte) {
 		if rest, ok := bytes.CutPrefix(payload, sseDataFieldPrefix); ok {
 			payload = bytes.TrimSpace(rest)
 		}
-		c.detail = providerUpstreamErrorDetail(payload)
+		if bytes.HasPrefix(payload, []byte("{")) && json.Valid(payload) {
+			c.detail = providerUpstreamErrorDetail(payload)
+		}
 	}
 	if c.detail == "" {
 		c.detail = string(marker)

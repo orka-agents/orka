@@ -1023,6 +1023,7 @@ func setupAuthorizationExternal(a *aimockAuthorityEval) *authorizationExternalEv
 				"parameters": map[string]any{"type": "object", "properties": map[string]any{}},
 				"http":       map[string]any{"url": a.issuerURL + path, "method": "GET"}},
 		})).To(Succeed())
+		waitForToolValidated(name)
 	}
 	epoch, err := currentControllerEpoch()
 	authorizationExpectNoError(err, "read fixture controller epoch failed")

@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     test "$TARGETOS" = linux; \
     case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac; \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-      go build -buildvcs=false -trimpath -ldflags='-s -w' \
+      go build -buildvcs=false -trimpath -mod=readonly -ldflags='-s -w' \
       -o /artifacts/orka-validation-worker ./workers/validation; \
     cc -std=c11 -O2 -Wall -Wextra -Werror -static \
       -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now \

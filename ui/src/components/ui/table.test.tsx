@@ -26,4 +26,14 @@ describe('Table', () => {
     expect(region).toHaveAttribute('tabindex', '0')
     expect(region).toContainElement(screen.getByRole('table'))
   })
+
+  it('opts in to stacked rows and exposes cell labels as data-l', () => {
+    render(
+      <Table>
+        <TableBody><TableRow><TableCell label="Status">ok</TableCell></TableRow></TableBody>
+      </Table>,
+    )
+    expect(screen.getByRole('table')).toHaveClass('stack-rows')
+    expect(screen.getByRole('cell')).toHaveAttribute('data-l', 'Status')
+  })
 })

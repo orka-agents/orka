@@ -98,6 +98,26 @@ own, through the API or CLI.
    commit status `orka/<namespace>/<monitor-name>/ready`. Require it in branch protection,
    alongside your CI and approving-review rules.
 
+## Rotate the GitHub webhook secret
+
+Helm mounts the Secret selected by `github.webhook.secretName` and `github.webhook.secretKey`.
+Migrating from environment-variable injection takes one rollout. After that, each running
+replica reloads the mounted key within 10 seconds of the file updating. Kubernetes Secret
+projection adds its own delay before that interval starts.
+
+Update the Kubernetes Secret first. Confirm each controller replica logged
+`GitHub webhook secret rotated` for this update, then switch the sender to the new key
+before the earliest replica's two-minute overlap expires. During that overlap the replica
+accepts both the current and immediately previous key. Another rotation replaces the previous
+key immediately; avoid rotating again until the sender has switched.
+
+If the file is missing, unreadable, or blank, the controller keeps the last valid key without
+extending the overlap. The `orka_github_webhook_secret_reload_failed` metric is `1` until a
+valid read succeeds, and the controller logs transitions into and out of this degraded state.
+If no key has been loaded, the endpoint returns `503`. Non-Helm installations can set
+`ORKA_GITHUB_WEBHOOK_SECRET_FILE` to use the same reload behavior. A configured file never
+falls back to `ORKA_GITHUB_WEBHOOK_SECRET`; existing env-only installations continue to work.
+
 ## Start from a GitHub label
 
 When a labeled issue arrives at `/webhooks/github`, the controller verifies
@@ -236,8 +256,14 @@ checked when the label is added and when it is removed.
 Pull request events on each new head trigger an exact-head review when
 `spec.review.exactEventEnabled` is set. Automatic repair needs `spec.repair.enabled`, a
 repairer Agent, and the publication credentials, and is bounded by
-`maxRepairsPerPR` and `maxRepairsPerHead`. Workflow polling observes CI and completed Tasks
-without requiring another label.
+`maxRepairsPerPR` and `maxRepairsPerHead`. A confirmed infrastructure failure before publication,
+such as losing the runtime before it accepts the prompt, does not use that budget. Retry backoff
+grows with ordinary and infrastructure failures. After six infrastructure failures since the last
+success or reset, Orka parks repairs for that head, even if other failures intervene. A new head or
+an explicit repair command resets the count.
+
+An unknown execution outcome and unclassified failures use the repair budget. Workflow polling
+observes CI and completed Tasks without requiring another label.
 
 GitHub's per-pull-request auto-merge setting owns the merge decision. Orka never enables
 auto-merge or calls the merge endpoint. When auto-merge is off, the pull request stays open
@@ -280,7 +306,7 @@ revoke them.
 | Field | Default | What it limits |
 | --- | --- | --- |
 | `maxActive` | `2` | Active implementation jobs per monitor |
-| `maxAttemptsPerIssue` | `2` | Implementation attempts for one issue |
+| `maxAttemptsPerIssue` | `2` | Implementation attempts for one issue. Attempts rejected before publication don't count (workspace validation, publication preflight or prepare, a blocked publication credential); every other outcome does |
 | `maxChangedFiles` | `12` | Files in one `orka.patch.v1` patch |
 | `allowedPaths` | none | Path globs or prefixes, such as `api/**` or `docs/**`, that a patch may touch. Pull request repairs use the same list |
 
@@ -312,7 +338,10 @@ orka monitor doctor orka-main
 ```
 
 Blocked records carry a short reason such as `stale_command_snapshot`, `security_sensitive`,
-`patch_path_denied`, `validation_failed`, or `stopped_by_command`. The dashboard's
+`patch_path_denied`, `validation_failed`, or `stopped_by_command`. An implementation whose
+ready plan does not fit the 110 KiB implementation prompt is blocked with
+`selected_plan_too_large` instead of starting with a partial plan; produce a shorter plan
+and request the implementation again. The dashboard's
 **Monitors** page shows the same reason next to implementation jobs and GitHub mutation
 records. Patch previews return safe `orka.patch.v1` metadata, also available from
 `GET /api/v1/monitors/implementation-jobs/{id}/patch-preview`.

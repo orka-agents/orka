@@ -39,6 +39,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRoundsFor(ctx conte
 			if !repositoryMonitorReviewVerdictMarksHeadFresh(verdict) {
 				continue
 			}
+			if _, carried, err := r.repositoryMonitorCarriedReviewSourceID(ctx, monitor, &records[i]); err != nil {
+				return repositoryMonitorReviewRounds{}, err
+			} else if carried {
+				continue
+			}
 			head := strings.TrimSpace(records[i].HeadSHA)
 			_, superseded := heads[head]
 			if verdict == repositoryMonitorReviewVerdictPassed && !superseded {
@@ -125,7 +130,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorRoundsToPassBestEff
 
 func repositoryMonitorReviewMetricMode(mode string) string {
 	switch mode = strings.TrimSpace(mode); mode {
-	case repositoryMonitorReviewModeFull, repositoryMonitorReviewModeIncremental, repositoryMonitorReviewModeSameHead:
+	case repositoryMonitorReviewModeFull, repositoryMonitorReviewModeIncremental, repositoryMonitorReviewModeSameHead, repositoryMonitorReviewModeCarriedForward:
 		return mode
 	case "":
 		return repositoryMonitorReviewModeFull

@@ -456,6 +456,7 @@ func (s *Coordinator) runChecks(ctx context.Context, r *run, report intake.Repor
 			reason = reasonCandidateNotFixed
 		case pv.Regression:
 			reason = reasonCandidateRegression
+		case pv.Reproduced, pv.NotReproduced, pv.UnableToValidate, pv.Verified, pv.UnableToVerify:
 		}
 		return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnverified, reason)
 	}
@@ -657,6 +658,7 @@ func (s *Coordinator) assessCandidate(ctx context.Context, r *run, report intake
 		reason = reasonCandidateRegression
 	case pv.Verified:
 		reason = "validation-rejected"
+	case pv.Reproduced, pv.NotReproduced, pv.UnableToValidate, pv.UnableToVerify:
 	}
 	return s.finish(ctx, r, contract.PhaseFailed, contract.OutcomeUnverified, reason)
 }

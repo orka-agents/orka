@@ -384,9 +384,10 @@ func substrateSnapshotScope(fidelity ateapipb.SnapshotFidelity) SubstrateSnapsho
 		return SubstrateSnapshotContentScopeData
 	case ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY:
 		return SubstrateSnapshotContentScopeFull
-	default:
-		return ""
+	case ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_UNSPECIFIED,
+		ateapipb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS:
 	}
+	return ""
 }
 
 func substrateActorFromProto(actor *ateapipb.Actor) *substrateActor {

@@ -169,13 +169,15 @@ func TestUploadArtifactsContext_CancellationAfterAcceptedArtifact(t *testing.T) 
 			defer cancel()
 			body := &cancelingDeliveryBody{cancel: cancel}
 			attempts := 0
-			originalTransport := http.DefaultTransport
-			http.DefaultTransport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
-				attempts++
-				_ = request.Body.Close()
-				return &http.Response{StatusCode: http.StatusCreated, Body: body, Header: make(http.Header)}, nil
-			})
-			t.Cleanup(func() { http.DefaultTransport = originalTransport })
+			originalTransport := controllerHTTPTransport
+			controllerHTTPTransport = func() http.RoundTripper {
+				return roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					attempts++
+					_ = request.Body.Close()
+					return &http.Response{StatusCode: http.StatusCreated, Body: body, Header: make(http.Header)}, nil
+				})
+			}
+			t.Cleanup(func() { controllerHTTPTransport = originalTransport })
 
 			err := UploadArtifactsContext(ctx)
 			if artifactCount == 1 && err != nil {

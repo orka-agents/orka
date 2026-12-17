@@ -1,4 +1,4 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Button } from '@/components/ui/button'
 import { ShieldAlert } from 'lucide-react'
 import { ActivitySpotlight } from '@/components/runtime/activity-spotlight'
@@ -44,13 +44,15 @@ export function TaskOverview({
   const pinnedSeq = latestSeq ?? latestEvent?.seq
   const hasChildren = (task.status?.childTasks?.length ?? 0) > 0
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-8">
       <RuntimeControlBar task={task} following={following} onToggleFollow={onToggleFollow} latestSeq={pinnedSeq} forkSupported={forkSupported} />
       {pendingApprovals > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-status-running/40 bg-status-running-bg px-4 py-3 text-sm">
-          <span className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-status-running" aria-hidden="true" />
-            {pendingApprovals === 1 ? '1 approval is' : `${pendingApprovals} approvals are`} waiting for a decision.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-status-pending bg-background px-4 py-3 text-sm">
+          <span className="flex items-center gap-2 text-status-pending">
+            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="text-foreground">
+              {pendingApprovals === 1 ? '1 approval is' : `${pendingApprovals} approvals are`} waiting for a decision.
+            </span>
           </span>
           {onReviewApprovals && <Button size="sm" variant="outline" onClick={onReviewApprovals}>Review</Button>}
         </div>
@@ -61,7 +63,7 @@ export function TaskOverview({
       {eventsStatus === 'unsupported' && (
         <p className="text-sm text-muted-foreground">Execution events are not enabled on this server, so activity and token counts are unavailable.</p>
       )}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+      <div className="grid min-w-0 gap-x-12 gap-y-8 lg:grid-cols-3">
         <div className="min-w-0 lg:col-span-2">
           <ActivitySpotlight task={task} latestEvent={latestEvent} following={isLiveTask(task) && following} />
         </div>
@@ -69,17 +71,15 @@ export function TaskOverview({
           <ValidationSummary task={task} trace={trace} approvals={approvals} artifacts={artifacts} />
         </div>
       </div>
-      <TaskExecutionPanel task={task} events={events} />
-      {hasChildren && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Child tasks</CardTitle>
-          </CardHeader>
-          <CardContent>
+      <div className="flex flex-wrap items-start gap-x-12 gap-y-9">
+        <TaskExecutionPanel task={task} events={events} />
+        {hasChildren && (
+          <section className="flex min-w-0 basis-full flex-col gap-3.5">
+            <SectionHeader title="Child tasks" />
             <ExecutionGraph task={task} events={events} />
-          </CardContent>
-        </Card>
-      )}
+          </section>
+        )}
+      </div>
     </div>
   )
 }

@@ -904,6 +904,7 @@ func TestKubernetesValidationAttachCancelledRunCoreStates(t *testing.T) {
 			recordKubernetesValidationTaskUIDs(t, storage, submission, binding)
 			require.NoError(t, storage.CreatePatchVerificationRun(t.Context(), submission.Manifest, binding, submission.Provenance))
 			switch state {
+			case verification.RunRunning:
 			case verification.RunFinalized:
 				for _, entry := range evidence {
 					require.NoError(t, storage.RecordPatchVerificationEvidence(t.Context(), binding, entry))

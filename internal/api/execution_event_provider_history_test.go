@@ -18,10 +18,10 @@ func TestExecutionEventProviderModelPublicCopies(t *testing.T) {
 		benign                bool
 	}{
 		{name: "split assignment", provider: "pw", model: "d=fixture-value"},
-		{name: "normalized provider", provider: "pw ?x=1", model: "d=fixture-value"},
+		{name: "normalized provider", provider: "pw\t ", model: "d=fixture-value"},
 		{name: "provider without model", provider: "ken=fixture-valueto"},
 		{name: "benign pair", provider: "pw", model: modelHistoryBenign, benign: true},
-		{name: "benign normalized provider", provider: "pw ?x=1", model: modelHistoryBenign, benign: true},
+		{name: "benign normalized provider", provider: "pw\t ", model: modelHistoryBenign, benign: true},
 	} {
 		for _, kind := range []string{
 			"accepted", "usage", "context", "completed", "completed-explicit", "failed", "cancelled", "outcome-unknown",

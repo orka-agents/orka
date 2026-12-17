@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"slices"
 	"syscall"
 )
 
@@ -131,16 +132,15 @@ func classifyPreparationError(err error) preparationDiagnostic {
 	return result
 }
 
+var allowedPreparationErrnos = [...]syscall.Errno{
+	syscall.EACCES, syscall.EAGAIN, syscall.EDQUOT, syscall.EEXIST, syscall.EFBIG,
+	syscall.EINVAL, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOENT,
+	syscall.ENOMEM, syscall.ENOSPC, syscall.ENOTDIR, syscall.EPERM, syscall.EPIPE,
+	syscall.EROFS, syscall.ETIMEDOUT,
+}
+
 func allowedPreparationErrno(value syscall.Errno) bool {
-	switch value {
-	case syscall.EACCES, syscall.EAGAIN, syscall.EDQUOT, syscall.EEXIST, syscall.EFBIG,
-		syscall.EINVAL, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOENT,
-		syscall.ENOMEM, syscall.ENOSPC, syscall.ENOTDIR, syscall.EPERM, syscall.EPIPE,
-		syscall.EROFS, syscall.ETIMEDOUT:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(allowedPreparationErrnos[:], value)
 }
 
 func sanitizePreparationDiagnostic(value preparationDiagnostic) preparationDiagnostic {

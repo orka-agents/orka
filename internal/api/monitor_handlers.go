@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +66,6 @@ const (
 	repositoryMonitorTargetKindPullRequest = "pull_request"
 	repositoryMonitorTargetKindIssue       = "issue"
 	repositoryMonitorRunPhaseQueued        = "queued"
-	repositoryMonitorRunTriggerSettle      = "settle"
 	repositoryMonitorRunPhaseRunning       = "running"
 	repositoryMonitorRunPhaseFailed        = "failed"
 	repositoryMonitorIntentAutomerge       = "automerge"
@@ -150,6 +148,9 @@ func validateRepositoryMonitorSpec(spec corev1alpha1.RepositoryMonitorSpec) erro
 	}
 	if image := spec.Validation.Image; image != "" && !tools.ValidRepositoryValidationImage(image) {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.validation.image must be digest-pinned with sha256")
+	}
+	if err := tools.ValidateRepositoryValidationSettings(spec.Validation); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	if repositoryMonitorPullRequestsEnabled(spec) && (spec.Agents.Reviewer == nil || strings.TrimSpace(spec.Agents.Reviewer.Name) == "") {
 		return fiber.NewError(fiber.StatusBadRequest, "spec.agents.reviewer.name is required when pull request monitoring is enabled")
@@ -292,9 +293,9 @@ func (h *Handlers) validateRepositoryMonitorImplementerAgent(c fiber.Ctx, namesp
 		return nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q cannot use copilot because its runtime credential can mutate GitHub; use codex or claude", ref.Name))
-	default:
-		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("spec.agents.implementer %q runtime %q is not supported; use built-in codex or claude", ref.Name, agent.Spec.Runtime.Type))
 }
 
 func (h *Handlers) validateRepositoryMonitorReadOnlyAgents(c fiber.Ctx, namespace string, spec corev1alpha1.RepositoryMonitorSpec) error {
@@ -374,6 +375,8 @@ func (h *Handlers) validateRepositoryMonitorReadOnlyAgent(c fiber.Ctx, namespace
 		if role != monitorRoleReviewer {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 		}
+	case corev1alpha1.AgentRuntimeCopilot:
+		fallthrough
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s %q runtime %q is not supported for read-only repository monitor tasks; use %s", field, ref.Name, agent.Spec.Runtime.Type, allowedRuntimes))
 	}
@@ -507,6 +510,9 @@ func validateRepositoryMonitorSupportedTargets(spec corev1alpha1.RepositoryMonit
 		if len(scope.labels) > 0 {
 			return fiber.NewError(fiber.StatusBadRequest, scope.field+" cannot be combined with issue implementation, whose pull requests would not carry the label")
 		}
+	}
+	if len(spec.Targets.PullRequests.Authors) > 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "spec.targets.pullRequests.authors cannot be combined with issue implementation, whose pull requests are not opened by a selected author")
 	}
 	return nil
 }
@@ -971,10 +977,6 @@ func (h *Handlers) annotateRepositoryMonitorRunRequest(c fiber.Ctx, monitor *cor
 	return nil
 }
 
-func repositoryMonitorRunIsDormantWakeup(run *store.MonitorRun, now time.Time) bool {
-	return run.Trigger == repositoryMonitorRunTriggerSettle && run.StartedAt.After(now)
-}
-
 func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, monitorName string) error {
 	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
 		cursor := ""
@@ -990,8 +992,14 @@ func (h *Handlers) ensureNoActiveRepositoryMonitorRun(c fiber.Ctx, namespace, mo
 			if err != nil {
 				return storageFailure(err, fmt.Sprintf("failed to list active monitor runs: %v", err))
 			}
-			if slices.ContainsFunc(runs, func(run store.MonitorRun) bool { return !repositoryMonitorRunIsDormantWakeup(&run, time.Now()) }) {
-				return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+			for _, run := range runs {
+				dormant, err := store.MonitorRunIsDormantWakeup(c.Context(), h.repositoryMonitorStore, run, time.Now())
+				if err != nil {
+					return storageFailure(err, fmt.Sprintf("failed to check monitor run wakeup: %v", err))
+				}
+				if !dormant {
+					return fiber.NewError(fiber.StatusConflict, "repository monitor already has an active run")
+				}
 			}
 			if next == "" {
 				break
@@ -1125,6 +1133,9 @@ func (h *Handlers) ListRepositoryMonitorEvents(c fiber.Ctx) error {
 	if err != nil {
 		return storageFailure(err, fmt.Sprintf("failed to list monitor events: %v", err))
 	}
+	for i := range events {
+		events[i].MetadataJSON = tools.PublicRepositoryMonitorEventMetadata(events[i])
+	}
 	return c.JSON(fiber.Map{apiFieldItems: events, apiFieldMetadata: fiber.Map{commandIntentContinue: next}})
 }
 
@@ -1251,6 +1262,19 @@ func (h *Handlers) CreateRepositoryMonitorCommandEvent(c fiber.Ctx) error {
 		return storageFailure(err, fmt.Sprintf("failed to create monitor command: %v", err))
 	}
 	metrics.RecordRepositoryMonitorCommand(event.Intent, event.Status)
+	var targetLabels []string
+	if item != nil {
+		targetLabels = repositoryMonitorLabelsFromItem(item)
+	}
+	if err := h.recordRepositoryMonitorCommandDecision(c.Context(), monitor, event, targetLabels); err != nil {
+		if event.Status == githubCommandStatusAccepted {
+			if signalErr := h.annotateRepositoryMonitorRunRequest(c, monitor, &store.MonitorRun{ID: repositoryMonitorCommandRunID(event)}); signalErr != nil {
+				log.Error(signalErr, "failed to signal repository monitor after a command receipt write failed", "command", event.ID)
+			}
+			return c.Status(fiber.StatusAccepted).JSON(event)
+		}
+		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record monitor command decision: %v", err))
+	}
 	if event.Status != githubCommandStatusAccepted {
 		if err := h.upsertRepositoryMonitorCommandWorkAction(c.Context(), monitor, event); err != nil {
 			return storageFailureAfterCommit(err, fmt.Sprintf("failed to create monitor workflow action: %v", err))

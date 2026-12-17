@@ -1136,3 +1136,10 @@ orka-ahp-workspaces
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{- define "orka.validateSingleNode" -}}
+{{- $settings := .Values.singleNode | default dict -}}
+{{- if and (hasKey $settings "enabled") (not (kindIs "bool" $settings.enabled)) -}}
+{{- fail "singleNode.enabled must be a boolean" -}}
+{{- end -}}
+{{- end }}

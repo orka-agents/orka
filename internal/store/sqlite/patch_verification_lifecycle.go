@@ -311,6 +311,7 @@ func patchVerificationUnavailableAssessment(record *verification.Record, state v
 		reason = "verification run was cancelled"
 	case verification.RunInterrupted:
 		reason = "local execution was interrupted; a new run is required"
+	case verification.RunFinalized, verification.RunInvalid:
 	}
 	assessment := verification.Assessment{Conclusion: verification.UnavailableAction(record.Manifest.Action), Reason: reason}
 	if record.Manifest.Action != "" {

@@ -142,11 +142,10 @@ func (api *remediationClient) parentTaskResult(ctx context.Context, name, uid st
 		return nil, errors.New("the remediation run has no exact parent Task result reference")
 	}
 	tasks := api.taskClient()
-	options := client.GetOptions{Namespace: api.namespace}
-	if err := checkRemediationTaskIdentity(ctx, tasks, options, name, uid); err != nil {
+	if err := checkRemediationTaskIdentity(ctx, tasks, api.namespace, name, uid); err != nil {
 		return nil, err
 	}
-	result, err := tasks.GetTaskResult(ctx, name, options)
+	result, err := tasks.GetTaskResult(ctx, name)
 	if err != nil {
 		return nil, safeRemediationTaskError(err)
 	}
@@ -156,14 +155,14 @@ func (api *remediationClient) parentTaskResult(ctx context.Context, name, uid st
 	if len(result.Result) > remediationMaxTaskResultBytes || !utf8.ValidString(result.Result) {
 		return nil, errors.New("parent Task result is invalid or exceeds its 1 MiB limit")
 	}
-	if err := checkRemediationTaskIdentity(ctx, tasks, options, name, uid); err != nil {
+	if err := checkRemediationTaskIdentity(ctx, tasks, api.namespace, name, uid); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
-func checkRemediationTaskIdentity(ctx context.Context, tasks *client.Client, options client.GetOptions, name, uid string) error {
-	task, err := tasks.GetTask(ctx, name, options)
+func checkRemediationTaskIdentity(ctx context.Context, tasks *client.Client, namespace, name, uid string) error {
+	task, err := tasks.GetTask(ctx, name)
 	if err != nil {
 		return safeRemediationTaskError(err)
 	}
@@ -174,7 +173,7 @@ func checkRemediationTaskIdentity(ctx context.Context, tasks *client.Client, opt
 	taskName, _ := metadata["name"].(string)
 	taskNamespace, _ := metadata["namespace"].(string)
 	taskUID, _ := metadata["uid"].(string)
-	if taskName != name || taskNamespace != options.Namespace || taskUID != uid {
+	if taskName != name || taskNamespace != namespace || taskUID != uid {
 		return errors.New("parent Task identity does not match the remediation run")
 	}
 	if deleted, exists := metadata["deletionTimestamp"]; exists && deleted != nil {

@@ -273,7 +273,7 @@ func (s *Coordinator) agentOutput(ctx context.Context, r *run, role, prompt stri
 		return "", false, s.save(ctx, r)
 	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 		return "", false, fail("agent-task-failed")
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
+	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
 		_, err := s.observeNativeJob(ctx, r, role, task)
 		return "", false, err
 	default:
@@ -478,6 +478,7 @@ func (s *Coordinator) cancelAgent(ctx context.Context, r *run, op *taskOperation
 	switch task.Status.Phase {
 	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 		return s.nativeWorkSettled(ctx, task.Name, string(task.UID))
+	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
 	}
 	if task.Annotations[labels.AnnotationCancelRequested] == "" {
 		if err := s.requireCurrentRun(ctx, r); err != nil {

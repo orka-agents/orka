@@ -102,6 +102,8 @@ func NormalizeCompletionOutcome(resp *CompletionResponse) CompletionOutcome {
 		if len(resp.ToolCalls) == 0 {
 			return CompletionOutcomeUnknown
 		}
+	case CompletionOutcomeIncomplete, CompletionOutcomeRefused, CompletionOutcomeFailed,
+		CompletionOutcomeUnknown:
 	}
 	return outcome
 }
