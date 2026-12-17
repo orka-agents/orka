@@ -106,12 +106,42 @@ func TestQueueACPRuntimeTaskRefusesUnavailablePublicationCapabilityBeforePrompt(
 			t.Parallel()
 			workspace := publicationCapabilityTestWorkspace()
 			test.mutate(workspace)
-			testQueueACPRuntimeTaskRefusesPublicationCapability(t, index, workspace, test.want)
+			testQueueACPRuntimeTaskRefusesPublicationCapability(t, index, workspace, nil, test.want)
 		})
 	}
 }
 
-func testQueueACPRuntimeTaskRefusesPublicationCapability(t *testing.T, index int, workspace *corev1alpha1.WorkspaceConfig, wantMessage string) {
+func TestQueueACPRuntimeTaskRefusesPublicationCapabilityMissingFromFrozenSnapshot(t *testing.T) {
+	t.Parallel()
+	for index, test := range []struct {
+		name   string
+		mutate func(*corev1alpha1.WorkspaceConfig)
+		want   string
+	}{
+		{name: "base merge", mutate: func(workspace *corev1alpha1.WorkspaceConfig) {
+			workspace.MergeSHA = strings.Repeat("2", 40)
+		}, want: "workspace.mergeSHA"},
+		{name: "publication comment", mutate: func(workspace *corev1alpha1.WorkspaceConfig) {
+			workspace.Publication = &corev1alpha1.TaskPublicationSpec{Comment: &corev1alpha1.TaskPublicationCommentSpec{
+				Source: corev1alpha1.TaskPublicationCommentSourceTaskResult, PullRequestNumber: 42,
+			}}
+		}, want: "workspace.publication.comment"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			live := publicationCapabilityTestWorkspace()
+			test.mutate(live)
+			testQueueACPRuntimeTaskRefusesPublicationCapability(t, index+2, publicationCapabilityTestWorkspace(), live, test.want)
+		})
+	}
+}
+
+func testQueueACPRuntimeTaskRefusesPublicationCapability(
+	t *testing.T,
+	index int,
+	workspace, liveWorkspace *corev1alpha1.WorkspaceConfig,
+	wantMessage string,
+) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -159,6 +189,19 @@ func testQueueACPRuntimeTaskRefusesPublicationCapability(t *testing.T, index int
 		ACPRuntimeImages: ACPRuntimeImages{Codex: "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)},
 	}
 	bound := bindACPQueueTaskForTest(t, ctx, reconciler, task, agent)
+	if liveWorkspace != nil {
+		verified, err := reconciler.loadVerifiedBoundExecution(ctx, bound, bound.Status.AgentExecutionBinding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unavailableACPPublicationCapability(verified.frozenTask) != "" {
+			t.Fatal("frozen snapshot unexpectedly carries publication fields")
+		}
+		bound.Spec.Workspace = liveWorkspace
+		if err := kubeClient.Update(ctx, bound); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := reconciler.queueACPRuntimeTask(ctx, bound, agent); err != nil {
 		t.Fatalf("queueACPRuntimeTask() error = %v, want terminal PublicationCapabilityUnavailable status", err)
 	}

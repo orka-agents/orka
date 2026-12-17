@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -123,7 +124,7 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
 	}
-	if message := unavailableACPPublicationCapability(frozenTask); message != "" {
+	if message := cmp.Or(unavailableACPPublicationCapability(frozenTask), unavailableACPPublicationCapability(task)); message != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message)
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
