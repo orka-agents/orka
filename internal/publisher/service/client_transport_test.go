@@ -68,6 +68,22 @@ func TestTransportCauseKeepsTimeoutsOpaque(t *testing.T) {
 	}
 }
 
+func TestClientPreservesRetryAfter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("Retry-After", "45")
+		writer.WriteHeader(http.StatusTooManyRequests)
+		_, _ = writer.Write([]byte(`{"code":"credential_broker_rejected","message":"operation credential broker rejected the request","retryable":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := newTransportTestClient(t, server.URL).Capabilities(context.Background())
+	retryError, ok := err.(interface{ RetryAfter() time.Duration })
+	if !ok || retryError.RetryAfter() != 45*time.Second {
+		t.Fatalf("client error = %v, retry-after = %v; want 45s", err, retryError)
+	}
+}
+
 func TestTransportCauseIgnoresPublisherResponses(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")

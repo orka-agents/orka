@@ -39,6 +39,7 @@ type Client struct {
 type ClientError struct {
 	StatusCode int
 	Response   ErrorResponse
+	retryAfter time.Duration
 }
 
 func (e *ClientError) Error() string {
@@ -46,6 +47,13 @@ func (e *ClientError) Error() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("workspace publisher request failed with status %d and code %q", e.StatusCode, e.Response.Code)
+}
+
+func (e *ClientError) RetryAfter() time.Duration {
+	if e == nil {
+		return 0
+	}
+	return e.retryAfter
 }
 
 type transportError struct {
@@ -271,15 +279,16 @@ func (c *Client) do(request *http.Request, target any) error {
 		return fmt.Errorf("workspace publisher response is invalid")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		retryAfter := parseRetryAfter(response.Header, time.Now())
 		var envelope ErrorResponse
 		if decodeErr := decodeStrict(data, &envelope); decodeErr != nil || envelope.Code == "" || envelope.Message == "" {
-			return &ClientError{StatusCode: response.StatusCode, Response: ErrorResponse{Code: "invalid_error_response", Message: "publisher returned an invalid error", Retryable: response.StatusCode >= 500}}
+			return &ClientError{StatusCode: response.StatusCode, Response: ErrorResponse{Code: "invalid_error_response", Message: "publisher returned an invalid error", Retryable: response.StatusCode >= 500}, retryAfter: retryAfter}
 		}
 		envelope.Stage = response.Header.Get(DeltaRejectionStageHeader)
 		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
 			envelope.Stage = ""
 		}
-		return &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		return &ClientError{StatusCode: response.StatusCode, Response: envelope, retryAfter: retryAfter}
 	}
 	if err := decodeStrict(data, target); err != nil {
 		return fmt.Errorf("workspace publisher response is invalid")

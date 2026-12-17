@@ -48,7 +48,8 @@ func classifyACPWorkspaceCredentialFreezeError(
 	role store.PromptCredentialRole,
 	label, expectedResourceVersion string,
 ) error {
-	if frozenWorkspaceCredentialUnavailable(err) {
+	var validationErr *acpWorkspaceCredentialValidationError
+	if frozenWorkspaceCredentialUnavailable(err) || expectedResourceVersion != "" && errors.As(err, &validationErr) {
 		return &acpWorkspaceCredentialBlockedError{
 			role: role, label: label, expectedResourceVersion: expectedResourceVersion,
 			code: workspacecredential.CodeSecretMissing,

@@ -129,6 +129,8 @@ workspace:
 | `publicationReadCredentialRef.name` | string | empty | Target-read Secret used only for publication preflight and independent verification. |
 | `publicationCredentialRef.name` | string | empty | Target-write Secret used only for the exact branch compare-and-swap push. |
 | `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation; required when `createPR` is true. |
+| `*CredentialRef.key` | string | `token` | Secret entry holding the credential: for authentication roles (`readCredentialRef`, `publicationReadCredentialRef`, `publicationCredentialRef`, `forgeCredentialRef`), the token or `Authorization` header (or, with `type: GitHubApp`, the App's RSA private key); for `commitSigningCredentialRef`, an unencrypted OpenSSH private key. |
+| `*CredentialRef.type` | string | `Token` | `Token` releases the stored value. `GitHubApp` mints a GitHub App installation token for each operation from an `orka.ai/github-app` Secret; see [GitHub App credentials](../concepts/agent-runtimes.md#github-app-credentials). Agent Tasks only (`readCredentialRef`, `publicationReadCredentialRef`, `publicationCredentialRef`, and `forgeCredentialRef`; not `commitSigningCredentialRef`). |
 | `subPath` | string | empty | Repository subdirectory exposed as the workspace root. |
 | `pushBranch` | string | generated for write Tasks | Publication branch. Orka-generated names use full Task or Session identity entropy. |
 | `prBaseBranch` | string | empty | Pull-request base branch. |
@@ -147,6 +149,10 @@ releases it only to the Workspace/Publisher for the exact operation. None enters
 agent's process tree or Task status.
 
 #### Rotating workspace credentials
+
+GitHub App credential references require the exact Secret version recorded when the attempt
+was queued: the App ID and private key must stay together. The rules below apply to stored tokens
+and commit-signing keys.
 
 When an attempt is queued, the controller records each credential Secret's UID and a keyed,
 non-reversible fingerprint of its value. Before the prompt starts, and again at every
@@ -189,7 +195,7 @@ message. The message names the cause:
 | `credential_secret_missing` | The Secret or its key was deleted or emptied. |
 | `credential_secret_replaced` | The Secret was deleted and re-created. |
 | `credential_authority_changed` | The `orka.ai/credential-authority` annotation changed or was removed. |
-| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority. |
+| `credential_authority_unverified` | The value changed without a valid binding to the frozen authority, or a GitHub App Secret version changed. |
 
 A failed Secret read returns the retryable `credential_broker_unavailable`. Attempts queued
 before this check keep requiring the exact `resourceVersion`.
