@@ -6,7 +6,6 @@ import {
   incompleteText,
   isAgentWorking,
   isTaskDerivedItem,
-  mergeApprovalsSource,
   needsYouEmptyText,
   parseKanbanView,
   taskApprovalWaitSummary,
@@ -142,14 +141,5 @@ describe('attention lanes', () => {
       .toBe('Nothing else needs you right now, but some approvals could not be checked')
     expect(needsYouEmptyText(attentionSourceNotes({ approvals: 'unavailable', monitors: 'included' })))
       .toBe('Nothing else needs you right now, but approvals were not checked')
-  })
-
-  it('merges approval states across pages: unavailable over partial over included', () => {
-    expect(mergeApprovalsSource('included', 'included')).toBe('included')
-    expect(mergeApprovalsSource('included', 'partial')).toBe('partial')
-    expect(mergeApprovalsSource('partial', 'included')).toBe('partial')
-    expect(mergeApprovalsSource('partial', 'unavailable')).toBe('unavailable')
-    expect(mergeApprovalsSource('unavailable', 'partial')).toBe('unavailable')
-    expect(mergeApprovalsSource('included', undefined)).toBeUndefined()
   })
 })

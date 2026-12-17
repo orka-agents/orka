@@ -330,12 +330,13 @@ describe('KanbanBoard', () => {
     expect(nav).toHaveTextContent('By phase')
   })
 
-  it('attention view walks later attention pages before placing Tasks in Done', async () => {
+  it('attention view asks for the whole board in one request before placing Tasks in Done', async () => {
     const now = new Date().toISOString()
     const failed = (name: string) => ({
       id: `failed:u-${name}`, kind: 'failed', rank: 3, since: now, summary: 'Task failed',
       task: { namespace: 'default', name, uid: `u-${name}`, phase: 'Failed' },
     })
+    const requests: string[] = []
     server.use(
       http.get('/api/v1/tasks', () =>
         HttpResponse.json({
@@ -344,11 +345,10 @@ describe('KanbanBoard', () => {
         }),
       ),
       http.get('/api/v1/attention', ({ request }) => {
-        const second = new URL(request.url).searchParams.get('continue') === 'next'
+        requests.push(new URL(request.url).search)
         return HttpResponse.json({
           namespace: 'default', generatedAt: now, total: 2, counts: { failed: 2 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' },
-          metadata: second ? {} : { continue: 'next' }, items: [failed(second ? 'failed-b' : 'failed-a')],
+          sources: { approvals: 'included', monitors: 'included' }, metadata: {}, items: [failed('failed-a'), failed('failed-b')],
         })
       }),
     )
@@ -357,52 +357,25 @@ describe('KanbanBoard', () => {
     await waitFor(() => expect(needsYou).toHaveTextContent('failed-b'))
     expect(needsYou).toHaveTextContent('failed-a')
     expect(screen.getByRole('region', { name: 'Done' })).not.toHaveTextContent('failed-b')
+    expect(requests).toEqual(['?namespace=default&board=true'])
   })
 
-  it('attention view keeps the latest copy of an item a later page repeats', async () => {
+  it('attention view flags Tasks it could not classify past the board limit', async () => {
     const now = new Date().toISOString()
-    const blocked = (summary: string) => ({
-      id: 'monitor:repo:a1', kind: 'monitorBlocked', rank: 5, since: now, summary, monitor: { name: 'repo', actionID: 'a1' },
-    })
-    server.use(
-      http.get('/api/v1/tasks', () => HttpResponse.json({ items: [], metadata: {} })),
-      http.get('/api/v1/attention', ({ request }) => {
-        const second = new URL(request.url).searchParams.get('continue') === 'next'
-        return HttpResponse.json({
-          namespace: 'default', generatedAt: now, total: 2, counts: { monitorBlocked: 2 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' }, metadata: second ? {} : { continue: 'next' },
-          items: second
-            ? [{ ...blocked('Monitor review blocked on pull_request #8'), id: 'monitor:repo:a2', monitor: { name: 'repo', actionID: 'a2' } }, blocked('Monitor review blocked again')]
-            : [blocked('Monitor review blocked first')],
-        })
-      }),
-    )
-    const errors = vi.spyOn(console, 'error')
-    render(<KanbanBoard view="attention" />)
-    const needsYou = await screen.findByRole('region', { name: 'Needs you' })
-    await waitFor(() => expect(needsYou).toHaveTextContent('Monitor review blocked again'))
-    expect(needsYou).not.toHaveTextContent('Monitor review blocked first')
-    expect(within(needsYou).getAllByRole('link')).toHaveLength(2)
-    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/)
-    errors.mockRestore()
-  })
-
-  it('attention view flags Tasks it could not classify past the walk bound', async () => {
-    const now = new Date().toISOString()
-    let page = 0
+    let requests = 0
     server.use(
       http.get('/api/v1/attention', () => {
-        page += 1
+        requests += 1
         return HttpResponse.json({
           namespace: 'default', generatedAt: now, total: 5000, counts: { failed: 5000 }, incomplete: false,
-          sources: { approvals: 'included', monitors: 'included' }, metadata: { continue: `page-${page}` },
-          items: [{ id: `failed:${page}`, kind: 'failed', rank: 3, since: now, summary: 'Task failed', task: { namespace: 'default', name: `t-${page}`, uid: `u-${page}` } }],
+          sources: { approvals: 'included', monitors: 'included' }, metadata: { continue: 'more' },
+          items: [{ id: 'failed:1', kind: 'failed', rank: 3, since: now, summary: 'Task failed', task: { namespace: 'default', name: 't-1', uid: 'u-1' } }],
         })
       }),
     )
     render(<KanbanBoard view="attention" />)
     expect(await screen.findByText(/Agents working and Done may include Tasks that need you/)).toBeInTheDocument()
-    expect(page).toBe(10)
+    expect(requests).toBe(1)
   })
 
   describe('attention view classification', () => {
