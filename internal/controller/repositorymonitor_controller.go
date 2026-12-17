@@ -1110,6 +1110,15 @@ func (r *RepositoryMonitorReconciler) monitorRunActive(key string) bool {
 	return ok
 }
 
+func repositoryMonitorRunWaitingOnDependency(err error) bool {
+	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
+		return true
+	}
+	return errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
+		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) ||
+		errors.Is(err, errRepositoryMonitorStoppedReviewPending)
+}
+
 func repositoryMonitorRunFailureState(err error) string {
 	if err == nil {
 		return ""
@@ -1117,11 +1126,7 @@ func repositoryMonitorRunFailureState(err error) string {
 	if errors.Is(err, errRepositoryMonitorClaimHandoffExpired) {
 		return repositoryMonitorRunFailurePermanent
 	}
-	if _, ok := errors.AsType[*repositoryMonitorPendingMutationProjectionError](err); ok {
-		return repositoryMonitorRunRetryScheduled
-	}
-	if errors.Is(err, errRepositoryMonitorCIIncomplete) || errors.Is(err, errRepositoryMonitorCommandContextUnavailable) ||
-		errors.Is(err, errRepositoryMonitorMutationInFlight) || errors.Is(err, errRepositoryMonitorLookupTransient) {
+	if repositoryMonitorRunWaitingOnDependency(err) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	if pubErr, ok := errors.AsType[*publisherservice.ClientError](err); ok {

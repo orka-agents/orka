@@ -77,6 +77,8 @@ def controller_tests(binary):
         "LateRepairRequiresMatchingLaunch",
         "CIBlockedReviewKeepsOnlyTheVerifiedTask",
         "GreenCommandStartsFreshReview",
+        "ReviewStopSurvivesCancellation",
+        "StoppedReviewCleansValidationWithoutApplyingResult",
         "WorkflowPollCooldownTracksPullRequestInventory",
         "ConfirmsOnlyContinuousRepairPushes",
         "PreservesCurrentReviewOnOlderPoll",

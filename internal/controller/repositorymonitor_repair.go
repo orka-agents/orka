@@ -243,6 +243,9 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 			}
 			return true, 0, nil
 		}
+		if item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand && item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID != "" {
+			return true, 0, errRepositoryMonitorStoppedReviewPending
+		}
 		item.RepairState = ""
 		item.SkipReason = ""
 		if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
