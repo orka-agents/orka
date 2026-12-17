@@ -36,7 +36,7 @@ REPAIR = (
     *launch_faults("re_review"),
 )
 CHAIN = ("earlier_push", "earlier_pass")
-DELAYED = ("lag", "delivery_poll", *CHAIN)
+DELAYED = ("lag", "delivery_poll", "contributor", *CHAIN)
 
 
 def scenarios():
@@ -45,7 +45,7 @@ def scenarios():
             if partial and "partial" not in case:
                 continue
             truth = "clean" if clean else case["truth"]
-            modes = COMMON + REPAIR if truth == "defect" else COMMON
+            modes = COMMON + REPAIR + ("contributor",) if truth == "defect" else COMMON
             if partial:
                 modes += CHAIN
             for mode in modes:
@@ -69,6 +69,8 @@ def controller_tests(binary):
         "RepairRestartReusesTaskAndPushRecord",
         "RepairUsageRecovery",
         "ChecksTheRepairBranchBeforeDeferring",
+        "BoundsWaitAfterRepairPush",
+        "WorkflowPollCooldownTracksPullRequestInventory",
         "ConfirmsOnlyContinuousRepairPushes",
         "PreservesCurrentReviewOnOlderPoll",
         "LimitsConflictingHeadChecks",
@@ -102,7 +104,9 @@ def evaluate(binary):
                 case,
                 truth == "clean",
                 "original",
-                scripted(case, truth == "clean", partial),
+                scripted(
+                    case, truth == "clean", partial, contributor=mode == "contributor"
+                ),
                 audit=mode,
             )
             verify(steps, truth, partial)

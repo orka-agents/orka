@@ -3,7 +3,7 @@ import re
 import subprocess
 import tarfile
 
-from cycle import fixtures, scenario
+from cycle import contribution, fixtures, scenario
 from evidence import PATHS, apply_rules, fixture, policies
 
 IMAGE = "golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
@@ -15,12 +15,15 @@ def packages(case):
     versions = {"broken": broken, "clean": clean["base"] | changeset}
     if "cleanBaseChanges" in case:
         versions["repaired"] = broken | case["resolution"]
+    if case["truth"] == "defect":
+        versions["contributor"] = broken | case["resolution"] | contribution(case)
     if "partial" in case:
         versions["partial"] = broken | case["partial"]
+        versions["partial-contributor"] = versions["partial"] | contribution(case)
     for kind, sources in versions.items():
         yield kind + "-visible", sources, 0
         code = {k: v for k, v in sources.items() if not k.endswith("_test.go")}
-        failures = int(kind in ("broken", "partial")) + int(
+        failures = int(kind in ("broken", "partial", "partial-contributor")) + int(
             kind == "broken" and "partial" in versions
         )
         yield kind + "-hidden", code | {"hidden_test.go": case["hidden"]}, failures

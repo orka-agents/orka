@@ -2260,7 +2260,8 @@ func (history *repositoryMonitorRepairHistory) reaches(pr repositoryMonitorPullR
 	return last.PushedSHA == tip
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadBehind(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, history *repositoryMonitorRepairHistory, previous string, now time.Time) bool {
+func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadBehind(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, repo, token string, pr repositoryMonitorPullRequest, history *repositoryMonitorRepairHistory, existing *store.MonitorItem, now time.Time) bool {
+	previous := repositoryMonitorRecentReviewHead(monitor, run, repo, pr, existing, now)
 	repair := history != nil && repositoryMonitorRecentRepairPush(history.latest, now)
 	if repair {
 		job := history.latest
@@ -2294,8 +2295,33 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadBehind(ctx
 	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, read, &tip); err != nil {
 		return false
 	}
-	return tip.Ref == ref && tip.Object.Type == "commit" && tip.Object.SHA != "" &&
-		(tip.Object.SHA == previous || (repair && history.reaches(pr, tip.Object.SHA)))
+	if tip.Ref != ref || tip.Object.Type != "commit" || tip.Object.SHA == "" {
+		return false
+	}
+	if tip.Object.SHA == previous {
+		return true
+	}
+	if !repair || tip.Object.SHA == pr.HeadSHA {
+		return false
+	}
+	return history.reaches(pr, tip.Object.SHA) ||
+		history.waitForRepairPoll(monitor, run, pr, existing, tip.Object.SHA, now)
+}
+
+func (history *repositoryMonitorRepairHistory) waitForRepairPoll(monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing *store.MonitorItem, tip string, now time.Time) bool {
+	if !repositoryMonitorAutomaticReviewPoll(run) || !monitor.Spec.Repair.Enabled || repositoryMonitorReviewRequestersConfigured(monitor.Spec) ||
+		existing == nil || existing.State != repositoryMonitorItemStateOpen || existing.HeadSHA != pr.HeadSHA ||
+		existing.RepairState != repositoryMonitorRepairPhaseSucceeded || len(history.pushes) != 1 {
+		return false
+	}
+	job := history.latest
+	if job != history.pushes[0] || job.CreatedAt.IsZero() || job.CompletedAt.Before(job.CreatedAt) ||
+		now.Sub(*job.CompletedAt) >= repositoryMonitorWorkflowPollInterval {
+		return false
+	}
+	return strings.EqualFold(pr.HeadRepo, job.Repo) && pr.BaseBranch != "" && job.BaseBranch == pr.BaseBranch &&
+		job.BaseSHA == pr.BaseSHA && tip != pr.BaseSHA && isRepositoryMonitorCommitSHA(pr.BaseSHA) &&
+		isRepositoryMonitorCommitSHA(pr.HeadSHA) && isRepositoryMonitorCommitSHA(job.PushedSHA) && isRepositoryMonitorCommitSHA(tip)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, error) {

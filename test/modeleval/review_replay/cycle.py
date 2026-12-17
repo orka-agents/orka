@@ -154,6 +154,19 @@ def send(proc, obj):
 STOP_BEFORE_REPAIR = object()
 
 
+def contribution(case):
+    files = case["base"] | case["change"]
+    source = next(
+        files[path]
+        for path in sorted(files)
+        if path.endswith(".go") and not path.endswith("_test.go")
+    )
+    package = source.splitlines()[0]
+    if "contributor.go" in files or not re.fullmatch(r"package [a-z]\w*", package):
+        raise ValueError("expected a new file in an existing Go package")
+    return {"contributor.go": package + "\n\nconst contributorRevision = 1\n"}
+
+
 def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None):
     transcript = []
     with (
@@ -205,9 +218,16 @@ def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None)
                 if answer is None:
                     send(proc, {"failed": True})
                 elif role == "repair":
+                    before = history.files
                     revision = history.advance(answer)
-                    send(proc, {"revision": revision})
                     event["deliveredHead"] = history.head
+                    reply = {"revision": revision}
+                    if audit == "contributor" and len(transcript) == 1:
+                        pushed = history.advance(contribution(case))
+                        pushed["delta"] = patch(before, history.files)
+                        reply["contribution"] = pushed
+                        event["contributorHead"] = history.head
+                    send(proc, reply)
                 else:
                     send(proc, {"answer": answer})
                 record = receive(proc)
@@ -231,10 +251,11 @@ def replay(binary, case, clean, arm, run, *, compact_evidence=False, audit=None)
     return transcript
 
 
-def scripted(case, clean, partial=False):
+def scripted(case, clean, partial=False, *, contributor=False):
     if partial and (clean or "partial" not in case or case["truth"] != "defect"):
         raise ValueError("expected a defective revision with a partial fix")
     initial = case["base"] | case["change"]
+    added = contribution(case) if contributor else {}
 
     def run(role, head, prompt, files):
         if role == "repair":
@@ -244,7 +265,7 @@ def scripted(case, clean, partial=False):
                 return case["partial"]
             return case["resolution"]
         passed = clean or (
-            role == "re_review" and files == initial | case["resolution"]
+            role == "re_review" and files == initial | case["resolution"] | added
         )
         answer = {
             "schemaVersion": "orka.prReview.v1",
@@ -295,19 +316,30 @@ def verify(steps, truth, partial=False):
         roles += ["repair", "re_review"] * (2 if partial else 1)
     if [step["role"] for step in steps] != roles:
         raise RuntimeError("incorrect scheduling")
+    contributor = steps[-1].get("audit", {}).get("mode") == "contributor"
     seen = {steps[0]["head"]}
     for index, step in enumerate(steps):
         record = step["record"]
         if step["role"] == "repair":
             next_head = steps[index + 1]["head"]
+            delivered = step.get("deliveredHead")
+            if not delivered or delivered in seen:
+                raise RuntimeError("missing or repeated delivery")
+            seen.add(delivered)
+            expected = delivered
+            if contributor and index == 1:
+                expected = step.get("contributorHead")
+                if not expected or expected in seen:
+                    raise RuntimeError("missing or repeated contributor push")
+                seen.add(expected)
+            elif "contributorHead" in step:
+                raise RuntimeError("unexpected contributor push")
             if (
                 record["repair"] != "succeeded"
                 or step["head"] != steps[index - 1]["head"]
-                or step.get("deliveredHead") != next_head
-                or next_head in seen
+                or expected != next_head
             ):
                 raise RuntimeError("delivery mismatch")
-            seen.add(next_head)
             continue
         passed = truth == "clean" or (truth == "defect" and index == len(steps) - 1)
         if partial and not passed:

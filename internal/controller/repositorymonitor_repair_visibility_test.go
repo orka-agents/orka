@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -49,7 +51,7 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			monitor, _ := repositoryMonitorInventoryTestObjects("branch")
-			pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "source", HeadBranch: branch, HeadRepo: repo}
+			pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "source", HeadBranch: branch, HeadRepo: repo, BaseBranch: "main", BaseSHA: "base"}
 			job := &store.RepairJob{Repo: repo, PRNumber: 7, Branch: branch, HeadSHA: "source", PushedSHA: "delivered", Phase: repositoryMonitorRepairPhaseSucceeded, CompletedAt: &done}
 			if tc.change != nil {
 				tc.change(job)
@@ -77,16 +79,114 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 			t.Cleanup(server.Close)
 			r := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
 			history := &repositoryMonitorRepairHistory{latest: job, pushes: []*store.RepairJob{job}}
-			got := r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, repo, "", pr, history, tc.previous, now)
+			run := &store.MonitorRun{Trigger: repositoryMonitorRunTriggerSchedule}
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number,
+				LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewID: "pending", UpdatedAt: now,
+				HeadSHA: tc.previous, HeadBranch: pr.HeadBranch, BaseSHA: pr.BaseSHA, BaseBranch: pr.BaseBranch,
+			}
+			got := r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, run, repo, "", pr, history, item, now)
 			if got != tc.deferReview || reads.Load() != tc.wantReads {
 				t.Fatalf("defer=%v reads=%d, want %v and %d", got, reads.Load(), tc.deferReview, tc.wantReads)
 			}
 			if tc.change == nil {
 				reads.Store(0)
-				got = r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, repo, "", pr, nil, "delivered", now)
+				item.HeadSHA = "delivered"
+				got = r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, run, repo, "", pr, nil, item, now)
 				if got != tc.deferReview || reads.Load() != 1 {
 					t.Fatalf("without repair history got defer=%v reads=%d, want %v and 1", got, reads.Load(), tc.deferReview)
 				}
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorBoundsWaitAfterRepairPush(t *testing.T) {
+	t.Parallel()
+	const repo = "orka-agents/orka"
+	now := time.Now().UTC()
+	base, source, delivery, tip := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
+	for _, tc := range []struct {
+		name string
+		wait bool
+	}{
+		{"scheduled", true}, {"workflow", true}, {"just before poll", true}, {"poll due", false}, {"future", false},
+		{"returned to source", false}, {"returned to base", false}, {"unknown tip", false}, {"no item", false},
+		{"out of scope", false}, {"incomplete delivery", false}, {"different head", false}, {"another push", false},
+		{"base changed", false}, {"retargeted", false}, {"requester policy", false}, {"repair disabled", false},
+		{"explicit request", false}, {"manual", false}, {"exhaustive", false}, {"event", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor, _ := repositoryMonitorInventoryTestObjects("contributor")
+			monitor.Spec.Repair.Enabled = true
+			run := &store.MonitorRun{Trigger: repositoryMonitorRunTriggerSchedule}
+			pr := repositoryMonitorPullRequest{Number: 7, HeadRepo: repo, HeadSHA: source, HeadBranch: "topic", BaseSHA: base, BaseBranch: "main"}
+			item := &store.MonitorItem{State: repositoryMonitorItemStateOpen, HeadSHA: source, RepairState: repositoryMonitorRepairPhaseSucceeded}
+			completed := now.Add(-time.Second)
+			job := &store.RepairJob{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Repo: repo, PRNumber: pr.Number, Branch: pr.HeadBranch,
+				HeadSHA: source, PushedSHA: delivery, BaseBranch: pr.BaseBranch, BaseSHA: base,
+				CreatedAt: now.Add(-time.Minute), CompletedAt: &completed, Phase: repositoryMonitorRepairPhaseSucceeded,
+			}
+			history := &repositoryMonitorRepairHistory{latest: job, pushes: []*store.RepairJob{job}}
+			live := tip
+			switch tc.name {
+			case "workflow":
+				run.Trigger, run.TargetNumber, run.TargetSHA = repositoryMonitorRunTriggerWorkflow, pr.Number, source
+			case "just before poll":
+				completed = now.Add(-repositoryMonitorWorkflowPollInterval + time.Nanosecond)
+			case "poll due":
+				completed = now.Add(-repositoryMonitorWorkflowPollInterval)
+			case "future":
+				completed = now.Add(time.Second)
+			case "returned to source":
+				live = source
+			case "returned to base":
+				live = base
+			case "unknown tip":
+				live = "unknown"
+			case "no item":
+				item = nil
+			case "out of scope":
+				item.State = repositoryMonitorItemStateOutOfScope
+			case "incomplete delivery":
+				item.RepairState = repositoryMonitorRepairPhaseQueued
+			case "different head":
+				item.HeadSHA = tip
+			case "another push":
+				other := *job
+				other.HeadSHA, other.PushedSHA = delivery, strings.Repeat("e", 40)
+				history.pushes = append(history.pushes, &other)
+			case "base changed":
+				pr.BaseSHA = strings.Repeat("f", 40)
+			case "retargeted":
+				pr.BaseBranch = "other"
+			case "requester policy":
+				monitor.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{}
+			case "repair disabled":
+				monitor.Spec.Repair.Enabled = false
+			case "explicit request":
+				run.CommandEventID = "command"
+			case "manual":
+				run.Trigger = "manual"
+			case "exhaustive":
+				run.Trigger, run.ID = repositoryMonitorRunTriggerWorkflow, repositoryMonitorExhaustiveRunPrefix+"test"
+			case "event":
+				run.Trigger = "event"
+			}
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				reads.Add(1)
+				if req.Method != http.MethodGet || req.URL.Path != "/repos/"+repo+"/git/ref/heads/topic" {
+					t.Error("unexpected request after a repair")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/topic", "object": map[string]string{"type": "commit", "sha": live}})
+			}))
+			t.Cleanup(server.Close)
+			r := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
+			got := r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, run, repo, "", pr, history, item, now)
+			if got != tc.wait || reads.Load() > 1 {
+				t.Fatalf("defer=%v reads=%d, want defer=%v with at most one ref lookup", got, reads.Load(), tc.wait)
 			}
 		})
 	}

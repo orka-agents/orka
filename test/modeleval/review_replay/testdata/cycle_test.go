@@ -39,6 +39,7 @@ type cycleRevision struct {
 	CompactEvidence         bool
 	Audit                   string
 	previous                string
+	commits                 int
 	Files, Delta            []repositoryMonitorPullRequestFileResponse
 }
 
@@ -110,7 +111,8 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case path == cycleAPI+"/compare/"+r.Base+"..."+r.Head:
 		reply = map[string]any{"status": "ahead", "files": r.Files}
 	case r.previous != "" && path == cycleAPI+"/compare/"+r.previous+"..."+r.Head:
-		reply = map[string]any{"status": "ahead", "files": r.Delta, "ahead_by": 1, "behind_by": 0, "total_commits": 1}
+		commits := max(1, r.commits)
+		reply = map[string]any{"status": "ahead", "files": r.Delta, "ahead_by": commits, "behind_by": 0, "total_commits": commits}
 	case g.behind[path] > 0:
 		reply = map[string]any{"status": "behind", "files": []any{}, "ahead_by": 0, "behind_by": g.behind[path], "total_commits": 0}
 	case strings.HasSuffix(path, "/check-runs"):
@@ -650,6 +652,17 @@ func TestReviewCycle(t *testing.T) {
 				if !ok || plan.Mode != repositoryMonitorReviewModeIncremental || !strings.Contains(task.Spec.Prompt, repositoryMonitorReviewPreviousFindingsInstruction) {
 					t.Fatal("expected incremental follow-up")
 				}
+				delta, ok := repositoryMonitorReviewPromptDelta(task.Spec.Prompt)
+				if !ok || delta.BaseSHA != rev.previous || delta.HeadSHA != rev.Head || len(delta.Files) != len(rev.Delta) {
+					t.Fatal("follow-up comparison changed")
+				}
+				for _, file := range rev.Delta {
+					if !slices.ContainsFunc(delta.Files, func(got repositoryMonitorReviewContextFile) bool {
+						return got.Path == file.Filename && got.Patch == file.Patch
+					}) {
+						t.Fatal("follow-up patch missing or changed")
+					}
+				}
 			}
 		case "repairer":
 			if !strings.Contains(task.Spec.Prompt, rev.Head) {
@@ -676,10 +689,11 @@ func TestReviewCycle(t *testing.T) {
 			"repair":  it.RepairState,
 		}))
 		var reply struct {
-			Answer   string
-			Revision *cycleRevision
-			Stop     bool
-			Failed   bool
+			Answer       string
+			Revision     *cycleRevision
+			Contribution *cycleRevision
+			Stop         bool
+			Failed       bool
 		}
 		check(input.Decode(&reply))
 		source := rev
@@ -735,6 +749,18 @@ func TestReviewCycle(t *testing.T) {
 		}
 		if stage == "repairer" && !audit.fired {
 			switch audit.mode {
+			case "contributor":
+				if reply.Contribution == nil {
+					t.Fatal("missing contributor push")
+				}
+				reply.Contribution.validate(t, &rev)
+				rev = *reply.Contribution
+				rev.previous = source.Head
+				rev.commits = 2
+				if rev.Head == source.Head {
+					t.Fatal("contributor push reused the original commit")
+				}
+				checkStaleHead(source)
 			case "lag":
 				checkStaleHead(source)
 			case "earlier_push":

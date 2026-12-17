@@ -186,8 +186,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			}
 			repo := owner + "/" + repository
-			previous := repositoryMonitorRecentReviewHead(monitor, run, repo, pr, existing, now)
-			if run.CommandEventID == "" && r.repositoryMonitorPullRequestHeadBehind(ctx, monitor, repo, token, pr, history, previous, now) {
+			if run.CommandEventID == "" && r.repositoryMonitorPullRequestHeadBehind(ctx, monitor, run, repo, token, pr, history, existing, now) {
 				skipped++
 				continue
 			}

@@ -120,33 +120,58 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             verify([{"role": "review"}], "defect")
 
-    def test_same_head_and_unresolved_finding_rejected(self):
-        def review(head, passed):
-            return {
-                "role": "re_review" if passed else "review",
-                "head": head,
-                "record": {
-                    "recordHead": head,
-                    "reviewed": head,
-                    "verdict": "passed" if passed else "needs_changes",
-                    "repairable": not passed,
-                    "open": int(not passed),
-                    "blocking": int(not passed),
-                },
-            }
+    @staticmethod
+    def review_step(head, passed):
+        return {
+            "role": "re_review" if passed else "review",
+            "head": head,
+            "record": {
+                "recordHead": head,
+                "reviewed": head,
+                "verdict": "passed" if passed else "needs_changes",
+                "repairable": not passed,
+                "open": int(not passed),
+                "blocking": int(not passed),
+            },
+        }
 
+    def test_contributor_push_requires_both_delivery_and_review_of_latest_head(self):
+        repair = {
+            "role": "repair",
+            "head": "a",
+            "record": {"repair": "succeeded"},
+            "deliveredHead": "b",
+            "contributorHead": "c",
+        }
+        first = self.review_step("a", False)
+        latest = self.review_step("c", True) | {"audit": {"mode": "contributor"}}
+        verify([first, repair, latest], "defect")
+        for change in (
+            {"deliveredHead": ""},
+            {"deliveredHead": "a"},
+            {"deliveredHead": "c"},
+            {"contributorHead": "a"},
+            {"contributorHead": "b"},
+            {"contributorHead": "d"},
+        ):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                verify([first, repair | change, latest], "defect")
+        with self.assertRaises(RuntimeError):
+            verify([first, repair, self.review_step("b", True)], "defect")
+
+    def test_same_head_and_unresolved_finding_rejected(self):
         repair = {
             "role": "repair",
             "head": "a",
             "record": {"repair": "succeeded"},
             "deliveredHead": "b",
         }
-        steps = [review("a", False), repair, review("b", True)]
+        steps = [self.review_step("a", False), repair, self.review_step("b", True)]
         verify(steps, "defect")
         steps[-1]["record"]["open"] = 1
         with self.assertRaises(RuntimeError):
             verify(steps, "defect")
-        steps[-1] = review("a", True)
+        steps[-1] = self.review_step("a", True)
         repair["deliveredHead"] = "a"
         with self.assertRaises(RuntimeError):
             verify(steps, "defect")
@@ -228,6 +253,19 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(len(cases), len({f["id"] for f in cases}))
         for case in cases:
             versions = list(packages(case))
+            contributed = {
+                kind: failures
+                for kind, files, failures in versions
+                if "contributor.go" in files
+            }
+            expected = {}
+            if case["truth"] == "defect":
+                expected.update({"contributor-visible": 0, "contributor-hidden": 0})
+            if "partial" in case:
+                expected.update(
+                    {"partial-contributor-visible": 0, "partial-contributor-hidden": 1}
+                )
+            self.assertEqual(contributed, expected)
             with tarfile.open(fileobj=io.BytesIO(archive(versions))) as tf:
                 self.assertEqual(
                     len(tf.getmembers()), sum(len(v) for _, v, _ in versions)
@@ -241,7 +279,9 @@ class FixtureTests(unittest.TestCase):
                 else:
                     self.assertEqual(tests, {"hidden_test.go"})
                     self.assertEqual(
-                        failures == 0, kind in ("clean-hidden", "repaired-hidden")
+                        failures == 0,
+                        kind
+                        in ("clean-hidden", "repaired-hidden", "contributor-hidden"),
                     )
         with self.assertRaises(ValueError):
             archive([("bad", {"../test.go": "package bad\n"}, 0)])

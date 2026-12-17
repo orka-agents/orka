@@ -103,7 +103,9 @@ One controller regression interrupts the queued item write twice with a change o
 
 The controller tests also replay a contributor push followed by an older PR response while the review is pending, running or already complete. They check both scheduled and workflow polls, including the branch lookup and the later poll on the current commit. Ten timestamp-only polls must produce no extra item writes or skip events. A title change must still be recorded. The omitted-PR cases remove a PR from the full inventory during a review. Only an eligible, open PR with the same branch and commits can keep its queued review. They cover closed, retargeted, excluded and protected PRs and failed lookups. These tests are separate from the cycle counts below.
 
-Another 19 cycles poll three times while each Task is active and queue a workflow poll at delivery. Another 19 omit the PR from the full listing during each review and follow-up, verify one detail read, then restart the controller and list the PR again. The 18 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. The last two check both the period before the final review and the stable state after it passes. Each stale poll checks the branch once. The new commit must still receive its review. The fake forge rejects unnecessary branch reads on ordinary paths.
+Another 19 cycles poll three times while each Task is active and queue a workflow poll at delivery. Another 19 omit the PR from the full listing during each review and follow-up, verify one detail read, then restart the controller and list the PR again. The 26 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. Those two cover both the period before the final review and the stable state after it passes.
+
+The other eight cases add a contributor commit after the first repair. The PR still reports the pre-repair head while the branch points at the new contributor commit. Both scheduled and workflow polls must wait. When the PR catches up, the stored push receipt must still identify the repair commit and the reviewer must see the contributor commit and the combined diff. A partial fix must still trigger the second repair. Each stale poll checks the branch once. The fake forge rejects unnecessary branch reads on ordinary paths.
 
 The fake client records every accepted Task separately from the controller's counters. The eval checks the agent, Task name and commit against each consumed answer. It matches each accepted UID to a single usage row with the expected name, namespace, monitor, repository, PR and role. On steady and overlapping paths, it checks that the monitor records each repair once. It verifies the original review record, the blocking findings, the repair job, the push receipt and the head of the next review. A partial repair must leave the original finding open through another repair. Three more inventory polls must complete without replacing the final review or launching work.
 
@@ -111,7 +113,7 @@ The final JSON line reports the scheduling counts below. It also reports six [re
 
 | Cycles | Write faults | Overlaps | Omissions | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Attributed Tasks | Post-completion polls |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 277 | 202 | 19 | 19 | 18 | 277 | 202 | 202 | 681 | 681 | 831 |
+| 285 | 202 | 19 | 19 | 26 | 285 | 211 | 211 | 707 | 707 | 855 |
 
 The target fails on a missed injection, extra or missing Task, incorrect attribution, incorrect decision, delivery mismatch or late launch. Each failure identifies the fixture, expected outcome and fault. These are scheduling checks with scripted answers. Use the separate cycle scorer for provider requests, token consumption and model quality.
 
@@ -141,7 +143,7 @@ To check the trusted fixture sources, first make the pinned image in `cycle_chec
 python3 -B "$replay/cycle_checks.py"
 ```
 
-The broken revisions should pass visible tests and fail withheld checks. The partial revision should retain one failure. Clean revisions should pass both suites. Keep withheld files out of the workspace and agent inputs. Evaluate actual repairs in isolation against the submitted tests, the frozen original tests and the withheld tests in three separate packages. A new test can legitimately share a name with a withheld test.
+The broken revisions should pass visible tests and fail withheld checks. The partial revision should retain one failure. Rerunning both suites with the contributor's extra Go file must preserve that failure on the partial repair and pass on the completed repair. Clean revisions should pass both suites. Keep withheld files out of the workspace and agent inputs. Evaluate actual repairs in isolation against the submitted tests, the frozen original tests and the withheld tests in three separate packages. A new test can legitimately share a name with a withheld test.
 
 ## Check what reaches the repairer
 
