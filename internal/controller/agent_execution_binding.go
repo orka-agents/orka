@@ -15,6 +15,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	workspacev1alpha1 "github.com/orka-agents/orka-workspace/api/v1alpha1"
@@ -1310,20 +1311,12 @@ func (r *TaskReconciler) loadVerifiedBoundExecutionWithReadyRequirement(
 			persisted.Backend != corev1alpha1.AgentExecutionBackendExternalEndpoint) {
 		return nil, fmt.Errorf("binding route %s/%s is not dispatchable by the ACP executor", persisted.ContractVersion, persisted.Backend)
 	}
-	snapshot, err := r.AgentExecutionSnapshots.GetAgentExecutionSnapshot(ctx, store.AgentExecutionSnapshotKey{
-		TaskUID: string(persisted.Task.UID), Digest: persisted.Snapshot.Digest,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("load immutable execution snapshot: %w", err)
-	}
-	body, err := decodeAgentExecutionSnapshot(snapshot.Body)
+	validated, err := r.loadValidatedAgentExecutionSnapshot(ctx, persisted)
 	if err != nil {
 		return nil, err
 	}
-	plan, configuration, mcpConfiguration, err := validateAgentExecutionSnapshot(persisted, snapshot, body)
-	if err != nil {
-		return nil, err
-	}
+	snapshot, body, plan := validated.snapshot, validated.body, validated.plan
+	configuration, mcpConfiguration := validated.configuration, validated.mcpConfiguration
 	var externalRuntime *corev1alpha1.AgentRuntime
 	if persisted.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if persisted.RuntimeRef == nil || body.ExternalRuntime == nil || body.ExternalRuntime.Namespace != current.Namespace {
@@ -1391,8 +1384,103 @@ func (r *TaskReconciler) verifyBoundExecution(
 	task *corev1alpha1.Task,
 	binding *corev1alpha1.AgentExecutionBinding,
 ) error {
-	_, err := r.loadVerifiedBoundExecution(ctx, task, binding)
+	verified, err := r.loadVerifiedBoundExecution(ctx, task, binding)
+	if err == nil {
+		handOnValidatedAgentExecutionSnapshot(ctx, verified)
+	}
 	return err
+}
+
+type validatedAgentExecutionSnapshotKey struct {
+	taskUID        types.UID
+	bindingDigest  string
+	snapshotDigest string
+}
+
+type validatedAgentExecutionSnapshot struct {
+	key              validatedAgentExecutionSnapshotKey
+	snapshot         *store.AgentExecutionSnapshot
+	body             agentExecutionSnapshotBody
+	plan             ACPRuntimePlan
+	configuration    harnessv2.AgentSessionConfiguration
+	mcpConfiguration harnessv2.MCPPolicyConfiguration
+}
+
+type validatedAgentExecutionSnapshotPass struct {
+	mu     sync.Mutex
+	handed *validatedAgentExecutionSnapshot
+}
+
+type validatedAgentExecutionSnapshotPassKey struct{}
+
+func withValidatedAgentExecutionSnapshotPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, validatedAgentExecutionSnapshotPassKey{}, &validatedAgentExecutionSnapshotPass{})
+}
+
+func validatedAgentExecutionSnapshotPassFrom(ctx context.Context) *validatedAgentExecutionSnapshotPass {
+	pass, _ := ctx.Value(validatedAgentExecutionSnapshotPassKey{}).(*validatedAgentExecutionSnapshotPass)
+	return pass
+}
+
+func validatedAgentExecutionSnapshotKeyFor(binding *corev1alpha1.AgentExecutionBinding) validatedAgentExecutionSnapshotKey {
+	return validatedAgentExecutionSnapshotKey{
+		taskUID: binding.Task.UID, bindingDigest: binding.BindingDigest, snapshotDigest: binding.Snapshot.Digest,
+	}
+}
+
+func handOnValidatedAgentExecutionSnapshot(ctx context.Context, verified *verifiedAgentExecution) {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil || verified == nil || verified.binding == nil || verified.snapshot == nil {
+		return
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	pass.handed = &validatedAgentExecutionSnapshot{
+		key: validatedAgentExecutionSnapshotKeyFor(verified.binding), snapshot: verified.snapshot, body: verified.body,
+		plan: verified.plan, configuration: verified.configuration, mcpConfiguration: verified.mcpConfiguration,
+	}
+}
+
+func takeValidatedAgentExecutionSnapshot(ctx context.Context, key validatedAgentExecutionSnapshotKey) *validatedAgentExecutionSnapshot {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil {
+		return nil
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	handed := pass.handed
+	pass.handed = nil
+	if handed == nil || handed.key != key {
+		return nil
+	}
+	return handed
+}
+
+func (r *TaskReconciler) loadValidatedAgentExecutionSnapshot(
+	ctx context.Context,
+	persisted *corev1alpha1.AgentExecutionBinding,
+) (*validatedAgentExecutionSnapshot, error) {
+	key := validatedAgentExecutionSnapshotKeyFor(persisted)
+	if handed := takeValidatedAgentExecutionSnapshot(ctx, key); handed != nil {
+		return handed, nil
+	}
+	snapshot, err := r.AgentExecutionSnapshots.GetAgentExecutionSnapshot(ctx, store.AgentExecutionSnapshotKey{
+		TaskUID: string(persisted.Task.UID), Digest: persisted.Snapshot.Digest,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load immutable execution snapshot: %w", err)
+	}
+	body, err := decodeAgentExecutionSnapshot(snapshot.Body)
+	if err != nil {
+		return nil, err
+	}
+	plan, configuration, mcpConfiguration, err := validateAgentExecutionSnapshot(persisted, snapshot, body)
+	if err != nil {
+		return nil, err
+	}
+	return &validatedAgentExecutionSnapshot{
+		key: key, snapshot: snapshot, body: body, plan: plan, configuration: configuration, mcpConfiguration: mcpConfiguration,
+	}, nil
 }
 
 func (r *TaskReconciler) handleAgentExecutionBindingVerificationFailure(

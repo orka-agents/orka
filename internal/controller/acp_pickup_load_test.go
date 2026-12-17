@@ -709,8 +709,8 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 	if state := current().Status.Execution.State; state != corev1alpha1.TaskExecutionStateQueued {
 		t.Fatalf("task execution state after queued passes = %s, want Queued", state)
 	}
-	if queuedPass.liveTaskGets < 1 || queuedPass.liveNamespaceGets < 1 || queuedPass.snapshotGets < 1 {
-		t.Fatalf("queued pass skipped bound execution verification: %s", queuedPass)
+	if queuedPass.liveTaskGets < 3 || queuedPass.liveNamespaceGets < 2 || queuedPass.snapshotGets != 1 {
+		t.Fatalf("queued pass: %s, want both bound execution verifications to read the Task and Namespace live and one snapshot load", queuedPass)
 	}
 
 	running := current()
