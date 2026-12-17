@@ -85,19 +85,12 @@ func (r *RepositoryMonitorReconciler) verifiedRepositoryMonitorRepairReview(ctx 
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewLaunchMatches(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, item *store.MonitorItem, record *store.ReviewRecord, owner, repo string) bool {
-	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
-		Namespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: item.Kind, ItemNumber: item.Number,
-		EventType: repositoryMonitorReviewSelectedEvent, Limit: 1,
-	})
-	if err != nil || len(events) != 1 || !events[0].CreatedAt.After(job.CreatedAt) || events[0].CreatedAt.After(record.CreatedAt) {
-		return false
-	}
 	pr := repositoryMonitorPullRequest{
 		Number: item.Number, HeadSHA: item.HeadSHA, HeadBranch: item.HeadBranch, HeadRepo: job.Repo,
 		BaseSHA: item.BaseSHA, BaseBranch: item.BaseBranch, Author: item.Author,
 	}
-	original, comparison, err := decodeRepositoryMonitorReviewSelection(monitor, pr, &events[0])
-	if err != nil || comparison != repositoryMonitorReviewComparison(pr) || repositoryMonitorReviewTaskName(monitor, original, pr) != record.TaskName {
+	original, selectedAt := r.latestRepositoryMonitorReviewSelection(ctx, monitor, pr, record.TaskName)
+	if original == nil || !selectedAt.After(job.CreatedAt) || selectedAt.After(record.CreatedAt) {
 		return false
 	}
 	run, err := r.Store.GetMonitorRun(ctx, monitor.Namespace, original.ID)

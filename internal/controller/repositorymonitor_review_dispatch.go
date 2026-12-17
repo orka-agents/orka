@@ -151,6 +151,53 @@ func decodeRepositoryMonitorReviewSelection(monitor *corev1alpha1.RepositoryMoni
 	return original, selected.Comparison, nil
 }
 
+func (r *RepositoryMonitorReconciler) latestRepositoryMonitorReviewSelection(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, name string) (*store.MonitorRun, time.Time) {
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number,
+		EventType: repositoryMonitorReviewSelectedEvent, Limit: 1,
+	})
+	if err != nil || len(events) != 1 {
+		return nil, time.Time{}
+	}
+	run, comparison, err := decodeRepositoryMonitorReviewSelection(monitor, pr, &events[0])
+	if err != nil || comparison != repositoryMonitorReviewComparison(pr) || repositoryMonitorReviewTaskName(monitor, run, pr) != name {
+		return nil, time.Time{}
+	}
+	return run, events[0].CreatedAt
+}
+
+func (r *RepositoryMonitorReconciler) saveRepositoryMonitorCIBlockedReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, item *store.MonitorItem) error {
+	if item.LastVerdict == repositoryMonitorRunPhaseQueued && item.LastReviewID != "" {
+		keep := r.repositoryMonitorQueuedReviewMatches(ctx, monitor, owner, repo, pr, item.LastReviewID)
+		current, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, item.ItemKey)
+		if err != nil || current == nil {
+			return err
+		}
+		if current.LastReviewID != item.LastReviewID || current.LastVerdict != item.LastVerdict ||
+			current.State != repositoryMonitorItemStateOpen || current.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+			return nil
+		}
+		if keep && repositoryMonitorPendingReviewCandidate(current, pr) && current.BaseSHA == pr.BaseSHA &&
+			current.HeadBranch == pr.HeadBranch && current.BaseBranch == pr.BaseBranch && strings.EqualFold(current.Author, pr.Author) {
+			current.CIState = item.CIState
+			return r.Store.UpsertMonitorItem(ctx, current)
+		}
+	}
+	item.LastVerdict = repositoryMonitorVerdictSkipped
+	item.SkipReason = item.CIState
+	return r.Store.UpsertMonitorItem(ctx, item)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorQueuedReviewMatches(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, owner, repo string, pr repositoryMonitorPullRequest, name string) bool {
+	run, _ := r.latestRepositoryMonitorReviewSelection(ctx, monitor, pr, name)
+	if run == nil {
+		return false
+	}
+	_, task, err := r.recordedRepositoryMonitorReview(ctx, monitor, run, owner, repo, pr)
+	return err == nil && task != nil && task.DeletionTimestamp.IsZero() &&
+		(!task.Status.Phase.IsTerminal() || task.Status.Phase == corev1alpha1.TaskPhaseSucceeded)
+}
+
 func repositoryMonitorReviewTaskDigest(task *corev1alpha1.Task) (string, error) {
 	if task == nil || task.UID == "" {
 		return "", nil

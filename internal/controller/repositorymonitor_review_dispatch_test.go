@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +87,139 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 			}
 		})
 	}
+}
+
+func TestRepositoryMonitorCIBlockedReviewKeepsOnlyTheVerifiedTask(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{
+		"queued", "running", "succeeded", "cancelled", "failed", "deleted", "different UID", "reviewer changed",
+		"prompt edited", "wrong owner", "workspace changed", "new head", "new base", "renamed branch",
+		"other repository", "other author", "concurrent stop", "concurrent result", "concurrent replacement",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "ci-blocked")
+			r.Client = withRepositoryMonitorTaskUIDs(r.Client.(client.WithWatch))
+			run := &store.MonitorRun{ID: "first", Trigger: repositoryMonitorRunTriggerSchedule}
+			_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+			require.NoError(t, err)
+			require.Equal(t, 1, created)
+			read := func() *store.MonitorItem {
+				row, readErr := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+				require.NoError(t, readErr)
+				return row
+			}
+			original := read()
+			task := &corev1alpha1.Task{}
+			require.NoError(t, r.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: original.LastReviewID}, task))
+			pr := repositoryMonitorPullRequest{
+				Number: original.Number, HeadBranch: original.HeadBranch, HeadSHA: original.HeadSHA,
+				BaseBranch: original.BaseBranch, BaseSHA: original.BaseSHA, HeadRepo: "orka-agents/orka",
+				Author: original.Author, State: original.State,
+			}
+			switch mode {
+			case "new head":
+				pr.HeadSHA = "new-tip"
+			case "new base":
+				pr.BaseSHA = "new-base"
+			case "renamed branch":
+				pr.HeadBranch = "new-branch"
+			case "other repository":
+				pr.HeadRepo = "contributor/orka"
+			case "other author":
+				pr.Author = "someone-else"
+			case "different UID", "deleted", "reviewer changed", "prompt edited", "wrong owner", "workspace changed":
+				changeRepositoryMonitorRecordedReview(t, r, monitor, task, mode)
+			case "running", "succeeded", "cancelled", "failed":
+				task.Status.Phase = map[string]corev1alpha1.TaskPhase{
+					"running": corev1alpha1.TaskPhaseRunning, "succeeded": corev1alpha1.TaskPhaseSucceeded,
+					"cancelled": corev1alpha1.TaskPhaseCancelled, "failed": corev1alpha1.TaskPhaseFailed,
+				}[mode]
+				require.NoError(t, r.Update(ctx, task))
+			}
+			item := repositoryMonitorItemFromPullRequest(monitor, pr, original)
+			item.CIState = repositoryMonitorCINotGreen
+			switch mode {
+			case "concurrent stop":
+				original.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+			case "concurrent result":
+				original.LastReviewID, original.LastVerdict = "accepted", repositoryMonitorReviewVerdictPassed
+			case "concurrent replacement":
+				original.LastReviewID = "new-task"
+			}
+			if strings.HasPrefix(mode, "concurrent") {
+				require.NoError(t, db.UpsertMonitorItem(ctx, original))
+			}
+			before := read()
+			require.NoError(t, r.saveRepositoryMonitorCIBlockedReview(ctx, monitor, "orka-agents", "orka", pr, item))
+			after := read()
+			switch mode {
+			case "queued", "running", "succeeded":
+				require.Equal(t, repositoryMonitorRunPhaseQueued, after.LastVerdict)
+				require.Equal(t, task.Name, after.LastReviewID)
+				require.Equal(t, repositoryMonitorCINotGreen, after.CIState)
+			case "concurrent stop", "concurrent replacement", "concurrent result":
+				require.Equal(t, before, after)
+			default:
+				require.Equal(t, repositoryMonitorVerdictSkipped, after.LastVerdict)
+				require.Equal(t, repositoryMonitorCINotGreen, after.SkipReason)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorGreenCommandStartsFreshReview(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "ci-green")
+	r.Client = withRepositoryMonitorTaskUIDs(r.Client.(client.WithWatch))
+	_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: "first", Trigger: repositoryMonitorRunTriggerSchedule}, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.Equal(t, 1, created)
+	original, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, original.LastVerdict)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if repositoryMonitorInventoryServerRoutesReviewContext(t, w, req, repositoryMonitorBackoffPullRequests) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case "/repos/orka-agents/orka/commits/head7/check-runs":
+			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"name":"tests","status":"completed","conclusion":"success"}]}`))
+		case "/repos/orka-agents/orka/commits/head7/status":
+			_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(server.Close)
+	r.GitHubAPIBaseURL = server.URL
+	monitor.Spec.Review.RequireGreenCI = true
+	now := time.Now()
+	command := &store.CommandEvent{
+		ID: "review-again", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation,
+		Repo: "orka-agents/orka", Kind: original.Kind, Number: original.Number, HeadSHA: original.HeadSHA,
+		Intent: "review", Command: "review", CommentID: "comment", Source: "issue_comment", Status: "accepted", CreatedAt: now, ProcessedAt: &now,
+	}
+	require.NoError(t, db.CreateCommandEvent(ctx, command))
+	run := &store.MonitorRun{
+		ID: "fresh", Trigger: repositoryMonitorTriggerLabelCommand, CommandEventID: command.ID,
+		TargetKind: original.Kind, TargetNumber: original.Number, TargetSHA: original.HeadSHA,
+	}
+	_, created, _, err = r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.Equal(t, 1, created)
+	action, err := db.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(command.ID, "review"))
+	require.NoError(t, err)
+	require.Equal(t, repositoryMonitorWorkActionStatusRunning, action.Status)
+	require.NotEmpty(t, action.TaskName)
+	require.NotEqual(t, original.LastReviewID, action.TaskName)
+	current, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, original.Kind, original.ItemKey)
+	require.NoError(t, err)
+	require.Equal(t, action.TaskName, current.LastReviewID)
+	require.Equal(t, repositoryMonitorCIStatePassed, current.CIState)
 }
 
 func TestRepositoryMonitorReviewDispatchBindsTheComparison(t *testing.T) {

@@ -59,6 +59,7 @@ type cycleForge struct {
 	branchHead   string
 	behind       map[string]int
 	refReads     int
+	check        string
 	unexpected   bool
 	omit         bool
 	omittedReads int
@@ -116,7 +117,11 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case g.behind[path] > 0:
 		reply = map[string]any{"status": "behind", "files": []any{}, "ahead_by": 0, "behind_by": g.behind[path], "total_commits": 0}
 	case strings.HasSuffix(path, "/check-runs"):
-		reply = map[string]any{"total_count": 0, "check_runs": []any{}}
+		checks := []any{}
+		if g.check != "" {
+			checks = append(checks, map[string]string{"name": "tests", "status": "completed", "conclusion": g.check})
+		}
+		reply = map[string]any{"total_count": len(checks), "check_runs": checks}
 	case strings.HasSuffix(path, "/status"):
 		reply = map[string]any{"state": "success", "total_count": 0, "statuses": []any{}}
 	case strings.HasSuffix(path, "/actions/runs"):
@@ -411,6 +416,9 @@ func TestReviewCycle(t *testing.T) {
 	initial := rev
 	compactEvidence := rev.CompactEvidence
 	forge.rev = rev
+	if rev.Audit == "ci_command" {
+		forge.check = "success"
+	}
 	server := httptest.NewServer(forge)
 	defer server.Close()
 	db := setupControllerSQLiteStore(t)
@@ -421,6 +429,9 @@ func TestReviewCycle(t *testing.T) {
 	monitor.Spec.RepoURL = "https://github.com/" + cycleRepo
 	monitor.Spec.Agents.Repairer = &corev1alpha1.AgentReference{Name: "repairer"}
 	monitor.Spec.Repair.Enabled = true
+	if rev.Audit == "ci_command" {
+		monitor.Spec.Review.RequireGreenCI = true
+	}
 	configureRepositoryMonitorTestWriteCredentials(monitor)
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).
@@ -600,6 +611,50 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("missing agent or workspace")
 		}
 		stage := task.Spec.AgentRef.Name
+		if audit.mode == "ci_command" && stage == "reviewer" {
+			before := len(audit.launches)
+			id := fmt.Sprintf("request-%d", before)
+			now := time.Now()
+			forge.mu.Lock()
+			forge.check = "failure"
+			forge.mu.Unlock()
+			check(db.CreateCommandEvent(ctx, &store.CommandEvent{
+				ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, MonitorGeneration: monitor.Generation,
+				Repo: cycleRepo, Kind: repositoryMonitorPullRequestKind, Number: 31, HeadSHA: rev.Head,
+				Intent: "review", Command: "review", CommentID: id, Source: "issue_comment",
+				Status: "accepted", CreatedAt: now, ProcessedAt: &now,
+			}))
+			check(db.CreateMonitorRun(ctx, &store.MonitorRun{
+				ID: "review-" + id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				Trigger: repositoryMonitorTriggerLabelCommand, CommandEventID: id, TargetKind: repositoryMonitorPullRequestKind,
+				TargetNumber: 31, TargetSHA: rev.Head, Phase: repositoryMonitorRunPhaseQueued, StartedAt: now.Add(-time.Minute),
+			}))
+			rec = newController()
+			reconcile()
+			work, err := db.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(id, "review"))
+			check(err)
+			if work.Status != repositoryMonitorWorkActionStatusBlocked || work.BlockedReason != repositoryMonitorCINotGreen || work.TaskName != "" {
+				t.Fatal("the explicit request did not stay blocked by CI")
+			}
+			held := item()
+			if held.CIState != repositoryMonitorCINotGreen || held.LastVerdict != repositoryMonitorRunPhaseQueued || held.LastReviewID != task.Name {
+				t.Fatal("blocking a command lost the original review")
+			}
+			forge.mu.Lock()
+			forge.check = "success"
+			forge.mu.Unlock()
+			rec = newController()
+			if rev.Head == initial.Head {
+				queue("schedule", 0, "")
+			} else {
+				inventory()
+			}
+			reconcile()
+			if len(audit.launches) != before || item().LastReviewID != task.Name {
+				t.Fatal("green CI replaced the pending review")
+			}
+			audit.fired = true
+		}
 		if audit.mode == "omitted" && stage == "reviewer" {
 			audit.fired = true
 			before := len(audit.launches)

@@ -21,6 +21,7 @@ COMMON = (
     "ack",
     "result",
     "overlap",
+    "ci_command",
     "omitted",
     *launch_faults("review"),
 )
@@ -37,7 +38,7 @@ REPAIR = (
     *launch_faults("re_review"),
 )
 CHAIN = ("earlier_push", "earlier_pass")
-OVERLAPS = ("overlap", "late_receipt")
+OVERLAPS = ("overlap", "late_receipt", "ci_command")
 DELAYED = ("lag", "delivery_poll", "contributor", *CHAIN)
 
 
@@ -74,6 +75,8 @@ def controller_tests(binary):
         "BoundsWaitAfterRepairPush",
         "LateRepairRequiresCurrentReview",
         "LateRepairRequiresMatchingLaunch",
+        "CIBlockedReviewKeepsOnlyTheVerifiedTask",
+        "GreenCommandStartsFreshReview",
         "WorkflowPollCooldownTracksPullRequestInventory",
         "ConfirmsOnlyContinuousRepairPushes",
         "PreservesCurrentReviewOnOlderPoll",

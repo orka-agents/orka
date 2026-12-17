@@ -111,7 +111,9 @@ One controller regression interrupts the queued item write twice with a change o
 
 The controller tests also replay a contributor push followed by an older PR response while the review is pending, running or already complete. They check both scheduled and workflow polls, including the branch lookup and the later poll on the current commit. Ten timestamp-only polls must produce no extra item writes or skip events. A title change must still be recorded. The omitted-PR cases remove a PR from the full inventory during a review. Only an eligible, open PR with the same branch and commits can keep its queued review. They cover closed, retargeted, excluded and protected PRs and failed lookups. These tests are separate from the cycle counts below.
 
-Of 27 overlapping cycles, 19 poll three times while each Task is active and queue a workflow poll at delivery. In the other eight, the PR shows the new commit while the repair Task is still pending. The controller accepts an incremental review, restarts and only then receives the delivery confirmation. The review ID, verdict and commit must survive. A partial fix still needs its second repair and one review of each new commit.
+Of 46 overlapping cycles, 19 poll three times while each Task is active and queue a workflow poll at delivery. In eight more, the PR shows the new commit while the repair Task is still pending. The controller accepts an incremental review, restarts and only then receives the delivery confirmation. The review ID, verdict and commit must survive. A partial fix still needs its second repair and one review of each new commit.
+
+In the remaining 19 overlaps, CI turns red while each review is pending. A person requests another review. The controller records the blocked request and its reason without attaching a Task to that request. The original review must remain queued. After a restart and a green check, the next scheduled or workflow poll must keep the original Task. This applies to the initial review and every follow-up, including both follow-ups after a partial fix.
 
 Another 19 cycles omit the PR from the full listing during each review and follow-up, verify one detail read, then restart the controller and list the PR again. The 26 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. Those two cover both the period before the final review and the stable state after it passes.
 
@@ -123,7 +125,7 @@ The final JSON line reports the scheduling counts below. It also reports six [re
 
 | Cycles | Write faults | Overlaps | Omissions | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Attributed Tasks | Post-completion polls |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 293 | 202 | 27 | 19 | 26 | 293 | 220 | 220 | 733 | 733 | 879 |
+| 312 | 202 | 46 | 19 | 26 | 312 | 229 | 229 | 770 | 770 | 936 |
 
 The target fails on a missed injection, extra or missing Task, incorrect attribution, incorrect decision, delivery mismatch or late launch. Each failure identifies the fixture, expected outcome and fault. These are scheduling checks with scripted answers. Use the separate cycle scorer for provider requests, token consumption and model quality.
 

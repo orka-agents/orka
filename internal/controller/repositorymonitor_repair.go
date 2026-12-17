@@ -280,15 +280,13 @@ func (r *RepositoryMonitorReconciler) tryProcessPullRequestCommandRun(ctx contex
 				return true, 0, err
 			}
 			if !ci.passed {
-				item.CIState = firstNonEmptyString(ci.reason, "ci_not_green")
-				item.LastVerdict = repositoryMonitorVerdictSkipped
-				item.SkipReason = item.CIState
+				item.CIState = firstNonEmptyString(ci.reason, repositoryMonitorCINotGreen)
 				if err := r.recordRepositoryMonitorWorkActionState(ctx, monitor, run, command, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "", "pr_review", repositoryMonitorWorkActionStatusBlocked, "review_blocked", "", item.CIState); err != nil {
 					return true, 0, err
 				}
-				return true, 0, r.Store.UpsertMonitorItem(ctx, item)
+				return true, 0, r.saveRepositoryMonitorCIBlockedReview(ctx, monitor, owner, repository, pr, item)
 			}
-			item.CIState = "passed"
+			item.CIState = repositoryMonitorCIStatePassed
 		}
 		token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 		if err != nil {
