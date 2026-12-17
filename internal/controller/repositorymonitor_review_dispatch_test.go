@@ -485,3 +485,105 @@ func TestRepositoryMonitorReviewDispatchRetriesWithoutCreationReceipt(t *testing
 		}
 	}
 }
+
+func TestRepositoryMonitorDispatchRecoversAcrossCarryForward(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                     string
+		image                    string
+		initialFull, lostReceipt bool
+	}{
+		{name: "carry only"},
+		{name: "validate carried findings", image: carryTestImage},
+		{name: "validate without receipt", image: carryTestImage, lostReceipt: true},
+		{name: "full review already queued", initialFull: true},
+		{name: "full review without receipt", initialFull: true, lostReceipt: true},
+		{name: "full review with validation without receipt", initialFull: true, lostReceipt: true, image: carryTestImage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCarryTestFixture(t, "retry-carry", func(monitor *corev1alpha1.RepositoryMonitor) {
+				monitor.Spec.Validation.Image = tc.image
+			})
+			f.seedSource(carryTestReviewedFiles(), func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
+				if tc.image != "" {
+					record.ValidationImage = tc.image
+					record.ValidationStatus = repositoryMonitorValidationStatusPassed
+				}
+			})
+			if tc.initialFull {
+				f.github.set(carryTestMergedHead, carryTestReviewedFiles(), "diverged")
+			}
+			poll := func(id string) (int, error) {
+				_, created, _, err := f.r.processPullRequestInventoryRun(f.ctx, f.monitor, &store.MonitorRun{ID: id, TargetKind: repositoryMonitorPullRequestKind}, "orka-agents", "orka")
+				return created, err
+			}
+			f.r.Store = failMonitorItemUpsertStore{RepositoryMonitorStore: f.db}
+			if tc.lostReceipt {
+				f.r.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: f.db, err: errors.New("lost creation event"), eventType: repositoryMonitorReviewCreatedEvent}
+			}
+			want := 0
+			if tc.image != "" || tc.initialFull {
+				want = 1
+			}
+			created, err := poll("first")
+			require.Error(t, err)
+			require.Equal(t, want, created)
+			f.github.set(carryTestMergedHead, carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead)
+			f.r.Store = f.db
+			for _, pollID := range []string{"retry", "settled"} {
+				created, err = poll(pollID)
+				require.NoError(t, err)
+				require.Zero(t, created)
+			}
+			var tasks corev1alpha1.TaskList
+			require.NoError(t, f.r.List(f.ctx, &tasks))
+			require.Len(t, tasks.Items, 1+want)
+			events, _, err := f.db.ListMonitorEvents(f.ctx, store.MonitorEventFilter{Namespace: f.monitor.Namespace, MonitorName: f.monitor.Name, EventType: repositoryMonitorReviewCreatedEvent, Limit: 5})
+			require.NoError(t, err)
+			require.Len(t, events, want)
+			item, err := f.db.GetMonitorItem(f.ctx, f.monitor.Namespace, f.monitor.Name, repositoryMonitorPullRequestKind, "7")
+			require.NoError(t, err)
+			if want == 0 {
+				require.Equal(t, repositoryMonitorReviewVerdictPassed, item.LastVerdict)
+				require.Equal(t, carryTestMergedHead, item.LastReviewedHeadSHA)
+				return
+			}
+			require.Equal(t, "first", events[0].RunID)
+			require.Equal(t, repositoryMonitorRunPhaseQueued, item.LastVerdict)
+			review := f.task(item.LastReviewID)
+			require.NotEqual(t, carryTestSourceTask, review.Name)
+			require.Equal(t, tc.image != "" && !tc.initialFull, repositoryMonitorReviewTaskCarriesForward(review))
+		})
+	}
+}
+
+func TestRepositoryMonitorDispatchRejectsUnverifiedTaskBeforeCarry(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"wrong owner", "reviewer changed", "prompt edited", "workspace changed"} {
+		t.Run(change, func(t *testing.T) {
+			f := newCarryTestFixture(t, "verify-carry", nil)
+			f.seedSource(carryTestReviewedFiles(), nil)
+			f.github.set(carryTestMergedHead, carryTestReviewedFiles(), "diverged")
+			lost := errors.New("lost creation event")
+			f.r.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: f.db, err: lost, eventType: repositoryMonitorReviewCreatedEvent}
+			first := &store.MonitorRun{ID: "first", TargetKind: repositoryMonitorPullRequestKind}
+			_, created, _, err := f.r.processPullRequestInventoryRun(f.ctx, f.monitor, first, "orka-agents", "orka")
+			require.ErrorIs(t, err, lost)
+			require.Equal(t, 1, created)
+			pr := f.pr(carryTestMergedHead)
+			task := f.task(repositoryMonitorReviewTaskName(f.monitor, first, pr))
+			changeRepositoryMonitorRecordedReview(t, f.r, f.monitor, task, change)
+			f.github.set(carryTestMergedHead, carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead)
+			f.r.Store = f.db
+			retry := &store.MonitorRun{ID: "retry", TargetKind: repositoryMonitorPullRequestKind}
+			_, created, _, err = f.r.processPullRequestInventoryRun(f.ctx, f.monitor, retry, "orka-agents", "orka")
+			require.Error(t, err)
+			require.Zero(t, created)
+			_, err = f.db.GetReviewRecord(f.ctx, f.monitor.Namespace, repositoryMonitorCarriedReviewRecordID(f.monitor, pr))
+			require.ErrorIs(t, err, store.ErrNotFound)
+			var tasks corev1alpha1.TaskList
+			require.NoError(t, f.r.List(f.ctx, &tasks))
+			require.Len(t, tasks.Items, 2)
+		})
+	}
+}

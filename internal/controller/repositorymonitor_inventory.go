@@ -634,7 +634,12 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		}
 	}
 	if !carried {
-		if plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext)); err != nil {
+		if launch != nil && launch.recoverFull {
+			plan, err = r.repositoryMonitorFullReviewPlan(ctx, monitor, pr.Number)
+		} else {
+			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
+		}
+		if err != nil {
 			return "", false, nil, err
 		}
 	} else if strings.TrimSpace(monitor.Spec.Validation.Image) == "" {

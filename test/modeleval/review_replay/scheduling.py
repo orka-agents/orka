@@ -64,6 +64,8 @@ def controller_tests(binary):
         "ReviewDispatchRecoversOnlyTheRecordedTask",
         "ReviewDispatchRequiresDurableSelection",
         "ReviewDispatchRetriesWithoutCreationReceipt",
+        "DispatchRecoversAcrossCarryForward",
+        "DispatchRejectsUnverifiedTaskBeforeCarry",
         "ReviewRequestersKeepTheRequestWhenTheItemWriteFails",
         "InventoryKeepsPendingReviewAcrossTemporarySkip",
         "InventoryConfirmsMissingReviewBeforeReplacing",

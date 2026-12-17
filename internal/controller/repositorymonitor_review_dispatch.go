@@ -23,8 +23,9 @@ const (
 )
 
 type repositoryMonitorReviewLaunch struct {
-	task      *corev1alpha1.Task
-	createdAt time.Time
+	task        *corev1alpha1.Task
+	createdAt   time.Time
+	recoverFull bool
 }
 
 func (l *repositoryMonitorReviewLaunch) record(task *corev1alpha1.Task, created bool) {
@@ -44,13 +45,24 @@ func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx contex
 	if err != nil {
 		return "", false, nil, err
 	}
+	var launch repositoryMonitorReviewLaunch
 	if retry {
 		name, _, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
 		if err != nil || name != "" {
 			return name, false, nil, err
 		}
+		if allowCarry {
+			key := types.NamespacedName{Namespace: monitor.Namespace, Name: repositoryMonitorReviewTaskName(monitor, selected, pr)}
+			var task corev1alpha1.Task
+			if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, &task); err == nil {
+				mode := task.Annotations[repositoryMonitorAnnotationReviewMode]
+				launch.recoverFull = mode == ""
+				allowCarry = mode == repositoryMonitorReviewModeCarriedForward && strings.TrimSpace(monitor.Spec.Validation.Image) != ""
+			} else if !apierrors.IsNotFound(err) {
+				return "", false, nil, err
+			}
+		}
 	}
-	var launch repositoryMonitorReviewLaunch
 	name, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, selected, owner, repository, token, pr, "", watermark, &launch, allowCarry)
 	if err != nil || carried != nil {
 		return name, created, carried, err
