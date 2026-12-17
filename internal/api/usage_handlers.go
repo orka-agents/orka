@@ -76,7 +76,8 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 	if err != nil {
 		return empty, err
 	}
-	filter, err := usageReportFilter(c, teams, detail)
+	now := h.usageReports.clock()
+	filter, err := usageReportFilter(c, teams, detail, now, now)
 	if err != nil {
 		return empty, err
 	}
@@ -93,13 +94,28 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 		}
 		filter.NamespaceUIDs[team] = uid
 	}
-	data, err := backend.LoadUsage(c.Context(), filter)
+	pinned := c.Query("asOf") != ""
+	live := usageLiveKey{teams: usageTeamsKey(filter), workID: strings.Clone(filter.WorkID), repository: strings.Clone(filter.Repository),
+		kind: strings.Clone(filter.Kind), model: strings.Clone(filter.Model), from: strings.Clone(c.Query("from")), until: strings.Clone(c.Query("until"))}
+	if !pinned {
+		if at := h.usageReports.liveSnapshot(live, now); !at.Equal(now) {
+			if shared, err := usageReportFilter(c, teams, detail, now, at); err == nil {
+				shared.NamespaceUIDs = filter.NamespaceUIDs
+				filter = shared
+			}
+		}
+	}
+	snapshot, err := h.usageReports.snapshot(c.Context(), backend, filter)
 	if err != nil {
+		if !pinned {
+			h.usageReports.forgetLive(live, filter.AsOf)
+		}
 		if errors.Is(err, store.ErrUsageSelectionTooLarge) {
 			return empty, fiber.NewError(fiber.StatusUnprocessableEntity, "usage selection exceeds 20000 retained records; narrow the date, team, repository, model, or asOf filters")
 		}
 		return empty, storageFailure(err, "failed to load usage report")
 	}
+	data := snapshot.view()
 	if err := h.filterUsageTaskAccess(c, &data, filter.AsOf); err != nil {
 		return empty, err
 	}
@@ -181,10 +197,9 @@ func (h *Handlers) usageTeams(c fiber.Ctx) ([]string, error) {
 	return teams, nil
 }
 
-func usageReportFilter(c fiber.Ctx, teams []string, detail bool) (store.UsageFilter, error) {
+func usageReportFilter(c fiber.Ctx, teams []string, detail bool, now, snapshot time.Time) (store.UsageFilter, error) {
 	var empty store.UsageFilter
-	now := time.Now().UTC()
-	asOf, err := usageDate(c.Query("asOf"), now)
+	asOf, err := usageDate(c.Query("asOf"), snapshot)
 	if err != nil {
 		return empty, err
 	}
@@ -309,7 +324,9 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 		}
 		hideAHPSessionBaselines(data)
 	}
-	data.Works = slices.DeleteFunc(data.Works, func(work store.UsageWorkRequest) bool { return hiddenWorks[work.ID] })
+	if len(hiddenWorks) > 0 {
+		data.Works = slices.DeleteFunc(slices.Clone(data.Works), func(work store.UsageWorkRequest) bool { return hiddenWorks[work.ID] })
+	}
 	return nil
 }
 
@@ -376,7 +393,7 @@ func (h *Handlers) addHiddenAHPSessionTasks(c fiber.Ctx, ui *UserInfo, data *sto
 	tooLarge := fiber.NewError(fiber.StatusUnprocessableEntity, "usage selection exceeds 20000 retained records; narrow the date, team, repository, model, or asOf filters")
 	remaining = max(remaining, 0)
 	for _, namespace := range slices.Sorted(maps.Keys(sessions)) {
-		rows, err := backend.ListUsageTasksInSessions(c.Context(), namespace, namespaceUIDs[namespace], slices.Sorted(maps.Keys(sessions[namespace])),
+		rows, err := h.usageReports.sessionTasks(c.Context(), backend, namespace, namespaceUIDs[namespace], slices.Sorted(maps.Keys(sessions[namespace])),
 			asOf, remaining+loaded[namespace])
 		if errors.Is(err, store.ErrUsageSelectionTooLarge) {
 			return tooLarge
