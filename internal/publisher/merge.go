@@ -66,6 +66,13 @@ func (r PrepareRequest) parents() []string {
 	return []string{r.BaselineOID, r.Merge.OID}
 }
 
+func (m *BaseMerge) recheckBase(run MergeGit, url string) error {
+	if m == nil {
+		return nil
+	}
+	return m.Fetch(run, url)
+}
+
 func (m BaseMerge) Fetch(run MergeGit, url string) error {
 	if _, err := run("fetch", "--no-tags", "--no-recurse-submodules", "--", url, m.Ref+":refs/orka/merge-base"); err != nil {
 		return operationError(ErrSourceMoved, "fetch merge base", "cannot establish the current base branch", err)
