@@ -316,7 +316,7 @@ def verify(steps, truth, partial=False):
         roles += ["repair", "re_review"] * (2 if partial else 1)
     if [step["role"] for step in steps] != roles:
         raise RuntimeError("incorrect scheduling")
-    contributor = steps[-1].get("audit", {}).get("mode") == "contributor"
+    mode = steps[-1].get("audit", {}).get("mode")
     seen = {steps[0]["head"]}
     for index, step in enumerate(steps):
         record = step["record"]
@@ -327,18 +327,22 @@ def verify(steps, truth, partial=False):
                 raise RuntimeError("missing or repeated delivery")
             seen.add(delivered)
             expected = delivered
-            if contributor and index == 1:
+            if mode == "contributor" and index == 1:
                 expected = step.get("contributorHead")
                 if not expected or expected in seen:
                     raise RuntimeError("missing or repeated contributor push")
                 seen.add(expected)
             elif "contributorHead" in step:
                 raise RuntimeError("unexpected contributor push")
-            if (
-                record["repair"] != "succeeded"
-                or step["head"] != steps[index - 1]["head"]
-                or expected != next_head
-            ):
+            if mode == "late_receipt":
+                if (
+                    record["repair"] != "queued"
+                    or steps[index + 1]["record"]["repair"] != "succeeded"
+                ):
+                    raise RuntimeError("expected delivery confirmation after review")
+            elif record["repair"] != "succeeded":
+                raise RuntimeError("delivery mismatch")
+            if step["head"] != steps[index - 1]["head"] or expected != next_head:
                 raise RuntimeError("delivery mismatch")
             continue
         passed = truth == "clean" or (truth == "defect" and index == len(steps) - 1)

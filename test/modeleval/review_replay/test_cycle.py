@@ -135,6 +135,31 @@ class ProjectionTests(unittest.TestCase):
             },
         }
 
+    def test_late_delivery_needs_a_pending_repair_and_a_follow_up_receipt(self):
+        first = self.review_step("a", False)
+        repair = {
+            "role": "repair",
+            "head": "a",
+            "record": {"repair": "queued"},
+            "deliveredHead": "b",
+        }
+        latest = self.review_step("b", True)
+        latest["record"]["repair"] = "succeeded"
+        latest["audit"] = {"mode": "late_receipt"}
+        verify([first, repair, latest], "defect")
+        for before, after in (
+            ("queued", "queued"),
+            ("succeeded", "succeeded"),
+            ("queued", "failed"),
+        ):
+            repair["record"]["repair"] = before
+            latest["record"]["repair"] = after
+            with (
+                self.subTest(before=before, after=after),
+                self.assertRaises(RuntimeError),
+            ):
+                verify([first, repair, latest], "defect")
+
     def test_contributor_push_requires_both_delivery_and_review_of_latest_head(self):
         repair = {
             "role": "repair",

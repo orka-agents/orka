@@ -335,7 +335,7 @@ func (a *cycleAudit) checkUsage(t *testing.T, monitor *corev1alpha1.RepositoryMo
 		}
 		delete(byUID, uid)
 	}
-	if (a.mode == "steady" || a.mode == "overlap") && a.repairWrites != len(a.deliveries) {
+	if (a.mode == "steady" || a.mode == "overlap" || a.mode == "late_receipt") && a.repairWrites != len(a.deliveries) {
 		t.Fatalf("got %d repair usage writes for %d launches", a.repairWrites, len(a.deliveries))
 	}
 	return len(data.Tasks)
@@ -556,6 +556,7 @@ func TestReviewCycle(t *testing.T) {
 			"stable":     last.LastReviewID != "" && last.LastReviewID == original.LastReviewID,
 		}))
 	}
+	var pendingDelivery string
 	seen := map[string]bool{}
 	inventory()
 	for step := 0; step < 6; step++ {
@@ -717,9 +718,15 @@ func TestReviewCycle(t *testing.T) {
 			rev.previous = prev
 			forge.mu.Lock()
 			forge.rev = rev
+			if audit.mode == "late_receipt" {
+				forge.branchHead = rev.Head
+				pendingDelivery = task.Name
+			}
 			forge.mu.Unlock()
-			markRepositoryMonitorTestTaskDelivered(t, ctx, cl, task.Name, "feature", rev.Head)
-			audit.deliveries = append(audit.deliveries, rev.Head)
+			if pendingDelivery == "" {
+				markRepositoryMonitorTestTaskDelivered(t, ctx, cl, task.Name, "feature", rev.Head)
+				audit.deliveries = append(audit.deliveries, rev.Head)
+			}
 			if audit.mode == "overlap" || audit.mode == "delivery_poll" {
 				queue("workflow", 0, "")
 			}
@@ -733,6 +740,27 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("invalid cycle transition")
 		}
 		reconcile()
+
+		if stage == "reviewer" && pendingDelivery != "" {
+			before := item()
+			if before.LastReviewedHeadSHA != rev.Head || before.LastReviewID != repositoryMonitorReviewRecordID(task) {
+				t.Fatal("follow-up was not accepted before delivery")
+			}
+			forge.mu.Lock()
+			forge.branchHead = ""
+			forge.mu.Unlock()
+			markRepositoryMonitorTestTaskDelivered(t, ctx, cl, pendingDelivery, "feature", rev.Head)
+			audit.deliveries = append(audit.deliveries, rev.Head)
+			pendingDelivery = ""
+			audit.fired = true
+			rec = newController()
+			reconcile()
+			after := item()
+			if after.LastReviewID != before.LastReviewID || after.LastReviewedHeadSHA != rev.Head ||
+				after.LastVerdict != before.LastVerdict || after.RepairState != repositoryMonitorRepairPhaseSucceeded {
+				t.Fatal("late delivery invalidated the follow-up")
+			}
+		}
 
 		if stage == "repairer" && audit.mode == "delivery_poll" {
 			forge.mu.Lock()

@@ -45,7 +45,7 @@ func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx contex
 		return "", false, nil, err
 	}
 	if retry {
-		name, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
+		name, _, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
 		if err != nil || name != "" {
 			return name, false, nil, err
 		}
@@ -120,7 +120,17 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSelection(ctx conte
 	if err != nil {
 		return nil, "", err
 	}
-	if len(events) != 1 || events[0].ID != id || events[0].ItemSHA != pr.HeadSHA || events[0].Actor != controllerNameValue || strings.TrimSpace(events[0].RunID) == "" {
+	if len(events) != 1 || events[0].ID != id {
+		return nil, "", fmt.Errorf("missing or invalid review selection %s", id)
+	}
+	return decodeRepositoryMonitorReviewSelection(monitor, pr, &events[0])
+}
+
+func decodeRepositoryMonitorReviewSelection(monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, event *store.MonitorEvent) (*store.MonitorRun, string, error) {
+	id := event.ID
+	if id == "" || event.MonitorNamespace != monitor.Namespace || event.MonitorName != monitor.Name ||
+		event.ItemKind != repositoryMonitorPullRequestKind || event.ItemNumber != pr.Number || event.ItemSHA != pr.HeadSHA ||
+		event.EventType != repositoryMonitorReviewSelectedEvent || event.Actor != controllerNameValue || strings.TrimSpace(event.RunID) == "" {
 		return nil, "", fmt.Errorf("missing or invalid review selection %s", id)
 	}
 	var selected struct {
@@ -129,10 +139,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSelection(ctx conte
 		TargetNumber int64  `json:"targetNumber"`
 		TargetSHA    string `json:"targetSHA"`
 	}
-	if err := json.Unmarshal([]byte(events[0].MetadataJSON), &selected); err != nil {
+	if err := json.Unmarshal([]byte(event.MetadataJSON), &selected); err != nil {
 		return nil, "", fmt.Errorf("decode review selection %s: %w", id, err)
 	}
-	original := &store.MonitorRun{ID: events[0].RunID, TargetNumber: selected.TargetNumber, TargetSHA: selected.TargetSHA}
+	original := &store.MonitorRun{ID: event.RunID, TargetNumber: selected.TargetNumber, TargetSHA: selected.TargetSHA}
 	if selected.TaskName != repositoryMonitorReviewTaskName(monitor, original, pr) ||
 		(original.TargetNumber != 0 && original.TargetNumber != pr.Number) ||
 		(original.TargetSHA != "" && original.TargetSHA != pr.HeadSHA) {
@@ -164,7 +174,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewLaunch(ctx co
 	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, fmt.Sprintf("Pull request #%d review task queued", pr.Number), metadata)
 }
 
-func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest) (string, error) {
+func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest) (string, *corev1alpha1.Task, error) {
 	name := repositoryMonitorReviewTaskName(monitor, run, pr)
 	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, run.ID, name)
 	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
@@ -172,7 +182,7 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewCreatedEvent, Limit: 1,
 	})
 	if err != nil || len(events) == 0 {
-		return "", err
+		return "", nil, err
 	}
 	var receipt struct {
 		TaskName   string `json:"taskName"`
@@ -180,28 +190,28 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 	}
 	if len(events) != 1 || events[0].ID != id || events[0].ItemSHA != pr.HeadSHA || events[0].Actor != controllerNameValue ||
 		json.Unmarshal([]byte(events[0].MetadataJSON), &receipt) != nil || receipt.TaskName != name {
-		return "", fmt.Errorf("invalid review creation event %s", id)
+		return "", nil, fmt.Errorf("invalid review creation event %s", id)
 	}
 	if receipt.TaskDigest == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	var task corev1alpha1.Task
 	err = uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
 	if apierrors.IsNotFound(err) {
-		return name, nil
+		return name, nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := validateRepositoryMonitorReviewTaskRunBinding(&task, monitor, run, owner+"/"+repository, pr); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	digest, err := repositoryMonitorReviewTaskDigest(&task)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if digest != receipt.TaskDigest {
-		return "", fmt.Errorf("review task %s no longer matches its creation event", name)
+		return "", nil, fmt.Errorf("review task %s no longer matches its creation event", name)
 	}
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
 	actual := repositoryMonitorComparableReviewTaskSpec(task.Spec)
@@ -209,12 +219,12 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 	if !reflect.DeepEqual(actual.AgentRef, expected.AgentRef) || !reflect.DeepEqual(actual.Workspace, expected.Workspace) ||
 		actual.AgentRuntime == nil || !slices.Equal(actual.AgentRuntime.AllowedTools, repositoryMonitorReviewAllowedTools(monitor)) ||
 		task.Annotations[labels.AnnotationRepositoryValidationImage] != strings.TrimSpace(monitor.Spec.Validation.Image) {
-		return "", fmt.Errorf("review task %s no longer matches the monitor authorization", name)
+		return "", nil, fmt.Errorf("review task %s no longer matches the monitor authorization", name)
 	}
 	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
 		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, &task, monitor); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return name, nil
+	return name, &task, nil
 }

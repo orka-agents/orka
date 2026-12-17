@@ -2149,10 +2149,10 @@ func (r *RepositoryMonitorReconciler) settleRepositoryMonitorRepairJob(ctx conte
 	item, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(job.PRNumber, 10))
 	if err == nil {
 		if item.HeadSHA == job.HeadSHA || (job.PushedSHA != "" && item.HeadSHA == job.PushedSHA) {
-			item.RepairState = job.Phase
 			if job.Phase == repositoryMonitorRepairPhaseSucceeded {
-				repositoryMonitorResetItemAfterRepairPush(item)
+				return r.applyRepositoryMonitorRepairPush(ctx, monitor, job, commandID, item)
 			}
+			item.RepairState = job.Phase
 		} else {
 			state, stateErr := r.repositoryMonitorRepairStateForHead(ctx, monitor, job.PRNumber, item.HeadSHA)
 			if stateErr != nil {

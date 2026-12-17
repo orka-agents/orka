@@ -31,11 +31,13 @@ REPAIR = (
     "re_review",
     "lag",
     "delivery_poll",
+    "late_receipt",
     "repair_identity",
     *launch_faults("repair"),
     *launch_faults("re_review"),
 )
 CHAIN = ("earlier_push", "earlier_pass")
+OVERLAPS = ("overlap", "late_receipt")
 DELAYED = ("lag", "delivery_poll", "contributor", *CHAIN)
 
 
@@ -70,6 +72,8 @@ def controller_tests(binary):
         "RepairUsageRecovery",
         "ChecksTheRepairBranchBeforeDeferring",
         "BoundsWaitAfterRepairPush",
+        "LateRepairRequiresCurrentReview",
+        "LateRepairRequiresMatchingLaunch",
         "WorkflowPollCooldownTracksPullRequestInventory",
         "ConfirmsOnlyContinuousRepairPushes",
         "PreservesCurrentReviewOnOlderPoll",
@@ -116,9 +120,9 @@ def evaluate(binary):
             raise RuntimeError(f"failed {case['id']} {kind} {mode}") from exc
         totals.update(step["role"] for step in steps)
         totals["cycles"] += 1
-        totals["faults"] += int(mode not in ("steady", "overlap", "omitted", *DELAYED))
+        totals["faults"] += int(mode not in ("steady", "omitted", *OVERLAPS, *DELAYED))
         totals["delayed_heads"] += int(mode in DELAYED)
-        totals["overlaps"] += int(mode == "overlap")
+        totals["overlaps"] += int(mode in OVERLAPS)
         totals["omissions"] += int(mode == "omitted")
         totals["tasks"] += len(steps[-1]["audit"]["launches"])
         totals["attributed"] += steps[-1]["audit"]["attributed"]

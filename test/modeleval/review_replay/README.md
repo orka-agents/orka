@@ -99,6 +99,10 @@ A missing run prevents pairing. A pair with incomplete usage still contributes t
 
 Run `make repository-monitor-eval` from the repository root. The Repository Monitor Smoke workflow runs the same target on matching pull requests and pushes to main. You can also start it manually. It uses Go, Git and Python 3.11 or later. Once the Go dependencies are available, the eval needs only loopback networking. It requires no provider credentials, Docker or Kubernetes cluster.
 
+This target makes zero model requests. Scripted answers keep the agent's decisions fixed while the controller handles the same changes in different orders. For example, once a passing review is accepted, a late delivery notification must not start another review of the same change. The Task counts measure scheduling. They cannot predict how often a model will miss a defect, make tool calls or repair a change correctly.
+
+For a prompt or model evaluation, run a separate paired experiment. Use the same cases, checkout access and verification for each arm. Retain all attempts, run the hidden tests on the delivered commits and [score the complete cycles](#measure-a-review-and-repair-cycle) before comparing requests or tokens. A model can spend fewer input tokens on the first review and still need another repair.
+
 The target runs the Python checks and focused controller regressions, then replays 19 scripted paths with the original prompts. Each path has an uninterrupted control, a failed write of the queued review, a lost acknowledgement after a committed write and a failed write during result ingestion. Eight paths also interrupt repair queueing, identity recording, push recording, delivery and follow-up queueing.
 
 At each applicable stage, three more cases interrupt attribution before the write, lose its acknowledgement after the write or interrupt the launch receipt. Each interruption restarts the controller with the same SQLite store and fake Kubernetes objects. The Task controller also saves its regular usage snapshot. A Task can have a row without a link to the PR, so the eval checks both.
@@ -107,7 +111,9 @@ One controller regression interrupts the queued item write twice with a change o
 
 The controller tests also replay a contributor push followed by an older PR response while the review is pending, running or already complete. They check both scheduled and workflow polls, including the branch lookup and the later poll on the current commit. Ten timestamp-only polls must produce no extra item writes or skip events. A title change must still be recorded. The omitted-PR cases remove a PR from the full inventory during a review. Only an eligible, open PR with the same branch and commits can keep its queued review. They cover closed, retargeted, excluded and protected PRs and failed lookups. These tests are separate from the cycle counts below.
 
-Another 19 cycles poll three times while each Task is active and queue a workflow poll at delivery. Another 19 omit the PR from the full listing during each review and follow-up, verify one detail read, then restart the controller and list the PR again. The 26 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. Those two cover both the period before the final review and the stable state after it passes.
+Of 27 overlapping cycles, 19 poll three times while each Task is active and queue a workflow poll at delivery. In the other eight, the PR shows the new commit while the repair Task is still pending. The controller accepts an incremental review, restarts and only then receives the delivery confirmation. The review ID, verdict and commit must survive. A partial fix still needs its second repair and one review of each new commit.
+
+Another 19 cycles omit the PR from the full listing during each review and follow-up, verify one detail read, then restart the controller and list the PR again. The 26 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. Those two cover both the period before the final review and the stable state after it passes.
 
 The other eight cases add a contributor commit after the first repair. The PR still reports the pre-repair head while the branch points at the new contributor commit. Both scheduled and workflow polls must wait. When the PR catches up, the stored push receipt must still identify the repair commit and the reviewer must see the contributor commit and the combined diff. A partial fix must still trigger the second repair. Each stale poll checks the branch once. The fake forge rejects unnecessary branch reads on ordinary paths.
 
@@ -117,7 +123,7 @@ The final JSON line reports the scheduling counts below. It also reports six [re
 
 | Cycles | Write faults | Overlaps | Omissions | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Attributed Tasks | Post-completion polls |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 285 | 202 | 19 | 19 | 26 | 285 | 211 | 211 | 707 | 707 | 855 |
+| 293 | 202 | 27 | 19 | 26 | 293 | 220 | 220 | 733 | 733 | 879 |
 
 The target fails on a missed injection, extra or missing Task, incorrect attribution, incorrect decision, delivery mismatch or late launch. Each failure identifies the fixture, expected outcome and fault. These are scheduling checks with scripted answers. Use the separate cycle scorer for provider requests, token consumption and model quality.
 
