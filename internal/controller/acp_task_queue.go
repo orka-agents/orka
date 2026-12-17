@@ -76,7 +76,7 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 			return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
 		}
 	}
-	bound, err := r.loadVerifiedBoundExecution(ctx, task, task.Status.AgentExecutionBinding)
+	bound, err := r.boundExecutionForQueuePass(ctx, task)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("verify immutable v2 execution before ACP queueing: %w", err)
 	}
@@ -90,8 +90,14 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("WorkspaceUnsupported"), reason)
 	}
 	hasDurableControl := r.DurableControlStore != nil && r.ControllerEpochManager != nil
+	var attempt *store.PromptAttempt
+	var attemptErr error
 	if hasDurableControl {
-		if handled, result, err := r.reconcileDurableACPPlanningFailure(ctx, task); handled || err != nil {
+		attempt, attemptErr = r.queuedACPPromptAttempt(ctx, task)
+		if attemptErr != nil && !errors.Is(attemptErr, store.ErrNotFound) {
+			return ctrl.Result{}, attemptErr
+		}
+		if handled, result, err := r.projectDurableACPPlanningFailure(ctx, task, attempt); handled || err != nil {
 			return result, err
 		}
 	}
@@ -104,9 +110,11 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if !hasDurableControl {
 		return r.failTask(ctx, task, "durable ACP control store and controller epoch manager are required")
 	}
-	attempt, err := r.queuedACPPromptAttempt(ctx, task)
-	if err != nil {
-		return ctrl.Result{}, err
+	if attemptErr != nil {
+		return ctrl.Result{}, attemptErr
+	}
+	if attempt != nil && !queuedPromptAttemptMatchesTask(attempt, task) {
+		return ctrl.Result{}, fmt.Errorf("%w: ACP PromptAttempt does not match the queued Task", store.ErrConflict)
 	}
 	plan := bound.plan
 	var delivery acpRuntimeDeliverySelection
@@ -495,10 +503,7 @@ func (r *TaskReconciler) queuedACPPromptAttempt(
 	}
 	attempt, err := r.DurableControlStore.GetPromptAttempt(ctx, attemptID)
 	if err != nil {
-		return nil, fmt.Errorf("load ACP PromptAttempt before delivery-plan selection: %w", err)
-	}
-	if !queuedPromptAttemptMatchesTask(attempt, task) {
-		return nil, fmt.Errorf("%w: ACP PromptAttempt does not match the queued Task", store.ErrConflict)
+		return nil, fmt.Errorf("load ACP PromptAttempt of the queued Task: %w", err)
 	}
 	return attempt, nil
 }
@@ -988,23 +993,19 @@ func (r *TaskReconciler) reconcileDurableACPPlanningFailure(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 ) (bool, ctrl.Result, error) {
-	if task == nil || task.Status.Execution == nil || task.Status.Execution.Attempt < 1 ||
-		(task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued &&
-			task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved) {
-		return false, ctrl.Result{}, nil
-	}
-	attemptID, err := promptAttemptIDFromTask(task)
-	if err != nil {
+	attempt, err := r.queuedACPPromptAttempt(ctx, task)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, ctrl.Result{}, err
 	}
-	attempt, err := r.DurableControlStore.GetPromptAttempt(ctx, attemptID)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, ctrl.Result{}, nil
-	}
-	if err != nil {
-		return false, ctrl.Result{}, err
-	}
-	if attempt.ExecutionState != store.PromptExecutionFailed || promptAttemptHasRuntimeOrSessionBinding(attempt) {
+	return r.projectDurableACPPlanningFailure(ctx, task, attempt)
+}
+
+func (r *TaskReconciler) projectDurableACPPlanningFailure(
+	ctx context.Context,
+	task *corev1alpha1.Task,
+	attempt *store.PromptAttempt,
+) (bool, ctrl.Result, error) {
+	if attempt == nil || attempt.ExecutionState != store.PromptExecutionFailed || promptAttemptHasRuntimeOrSessionBinding(attempt) {
 		return false, ctrl.Result{}, nil
 	}
 	reason := corev1alpha1.TaskExecutionReason(attempt.TerminalReason)

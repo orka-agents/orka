@@ -1407,8 +1407,9 @@ type validatedAgentExecutionSnapshot struct {
 }
 
 type validatedAgentExecutionSnapshotPass struct {
-	mu     sync.Mutex
-	handed *validatedAgentExecutionSnapshot
+	mu       sync.Mutex
+	handed   *validatedAgentExecutionSnapshot
+	verified *verifiedAgentExecution
 }
 
 type validatedAgentExecutionSnapshotPassKey struct{}
@@ -1439,6 +1440,38 @@ func handOnValidatedAgentExecutionSnapshot(ctx context.Context, verified *verifi
 		key: validatedAgentExecutionSnapshotKeyFor(verified.binding), snapshot: verified.snapshot, body: verified.body,
 		plan: verified.plan, configuration: verified.configuration, mcpConfiguration: verified.mcpConfiguration,
 	}
+	pass.verified = verified
+}
+
+func (r *TaskReconciler) boundExecutionForQueuePass(ctx context.Context, task *corev1alpha1.Task) (*verifiedAgentExecution, error) {
+	binding := task.Status.AgentExecutionBinding
+	if task.Status.Execution != nil && !taskExecutionStateTerminal(task.Status.Execution.State) {
+		if verified := takeVerifiedAgentExecution(ctx, task.UID, binding); verified != nil {
+			return verified, nil
+		}
+	}
+	return r.loadVerifiedBoundExecution(ctx, task, binding)
+}
+
+func takeVerifiedAgentExecution(
+	ctx context.Context,
+	taskUID types.UID,
+	binding *corev1alpha1.AgentExecutionBinding,
+) *verifiedAgentExecution {
+	pass := validatedAgentExecutionSnapshotPassFrom(ctx)
+	if pass == nil {
+		return nil
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	verified := pass.verified
+	pass.verified = nil
+	if verified == nil || binding == nil || binding.Task.UID != taskUID ||
+		validatedAgentExecutionSnapshotKeyFor(verified.binding) != validatedAgentExecutionSnapshotKeyFor(binding) {
+		return nil
+	}
+	pass.handed = nil
+	return verified
 }
 
 func takeValidatedAgentExecutionSnapshot(ctx context.Context, key validatedAgentExecutionSnapshotKey) *validatedAgentExecutionSnapshot {
@@ -1449,7 +1482,7 @@ func takeValidatedAgentExecutionSnapshot(ctx context.Context, key validatedAgent
 	pass.mu.Lock()
 	defer pass.mu.Unlock()
 	handed := pass.handed
-	pass.handed = nil
+	pass.handed, pass.verified = nil, nil
 	if handed == nil || handed.key != key {
 		return nil
 	}

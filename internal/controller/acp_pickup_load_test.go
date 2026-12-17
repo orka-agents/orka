@@ -717,8 +717,16 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 		ACPRuntimeImages: ACPRuntimeImages{Codex: "docker.io/example/codex@sha256:" + strings.Repeat("a", 64)},
 	}
 	bound := bindACPQueueTaskForTest(t, ctx, reconciler, task, agent)
-	if _, err := reconciler.queueACPRuntimeTask(ctx, bound, agent); err != nil {
+	firstPass := withValidatedAgentExecutionSnapshotPass(ctx)
+	if err := reconciler.verifyBoundExecution(firstPass, bound, bound.Status.AgentExecutionBinding); err != nil {
 		t.Fatal(err)
+	}
+	verified := counts.snapshot()
+	if _, err := reconciler.queueACPRuntimeTask(firstPass, bound, agent); err != nil {
+		t.Fatal(err)
+	}
+	if queueing := counts.snapshot().since(verified); queueing.liveTaskGets < 1 || queueing.liveNamespaceGets < 1 {
+		t.Fatalf("queueing pass: %s, want the execution verified live again before its attempt is created", queueing)
 	}
 	current := func() *corev1alpha1.Task {
 		latest := &corev1alpha1.Task{}
@@ -758,8 +766,9 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 	if state := current().Status.Execution.State; state != corev1alpha1.TaskExecutionStateQueued {
 		t.Fatalf("task execution state after queued passes = %s, want Queued", state)
 	}
-	if queuedPass.liveTaskGets < 3 || queuedPass.liveNamespaceGets < 2 || queuedPass.snapshotGets != 1 {
-		t.Fatalf("queued pass: %s, want both bound execution verifications to read the Task and Namespace live and one snapshot load", queuedPass)
+	if !pickupLoadReportOnly() && (queuedPass.liveTaskGets != 2 || queuedPass.liveNamespaceGets != 2 ||
+		queuedPass.promptAttemptGets != 1 || queuedPass.snapshotGets != 1) {
+		t.Fatalf("queued pass: %s, want usage and one bound execution verification to read the Task and Namespace live", queuedPass)
 	}
 
 	running := current()
