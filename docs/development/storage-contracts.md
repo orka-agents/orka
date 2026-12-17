@@ -2343,8 +2343,8 @@ contracts to one backend.
   names the token file in `tokenPath`, a clean absolute path; the Helm chart
   projects each adapter's token to
   `/var/run/secrets/orka.ai/storage/<adapter>/token` and writes that path.
-  Because the kubelet replaces the token before it expires, a client reads the
-  file each time it authenticates. `audience` defaults to
+  Because the kubelet replaces the token before it expires, a client checks
+  the file each time it authenticates. `audience` defaults to
   `orka.ai/storage/<adapter>`; an explicit one has at most 253 characters,
   starts with a letter or digit and uses only letters, digits and
   `. _ ~ : / @ + = -`. It must be an audience the adapter accepts and the
@@ -2400,8 +2400,11 @@ the server name, `<service>.<namespace>.svc` for a `serviceRef` unless
 the token on every call and require transport security: `remote.StaticToken`
 holds a resolved `bearerTokenSecretRef`, and `remote.FileToken` reads a
 `serviceAccountToken`'s projected `tokenPath`, so the kubelet's rotation takes
-effect without a restart. A token that cannot be read fails the call before
-it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
+effect without a restart. The credentials inspect that file on every call and
+read it again when it was replaced, when its size or modification time
+changed, when it was modified less than two seconds before the last read, and
+at least every 30 seconds; a failed read is never kept. A token that cannot be
+read fails the call before it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
 `serviceRef`: besides the configuration check, `remote.NewOptions` refuses a
 `url` for it and `Open` refuses any target other than
 `dns:///<service>.<namespace>.svc:<port>`. `Open`
