@@ -128,7 +128,7 @@ workspace:
 | `publicationRepository` | object | empty | Optional canonical provider/ID publication identity. |
 | `publicationReadCredentialRef.name` | string | empty | Target-read Secret used only for publication preflight and independent verification. |
 | `publicationCredentialRef.name` | string | empty | Target-write Secret used only for the exact branch compare-and-swap push. |
-| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation; required when `createPR` is true. |
+| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation and the publication comment; required when `createPR` is true or `publication.comment` is set. |
 | `subPath` | string | empty | Repository subdirectory exposed as the workspace root. |
 | `pushBranch` | string | generated for write Tasks | Publication branch. Orka-generated names use full Task or Session identity entropy. |
 | `prBaseBranch` | string | empty | Pull-request base branch. |
@@ -136,11 +136,13 @@ workspace:
 | `prBody` | string | publisher summary and Task namespace/name | Pull-request body, up to 32,768 characters. The publisher appends the publication generation and reconciliation markers to custom and default bodies. Reserved Orka reconciliation comments are rejected. |
 | `commitMessage` | string | `orka: apply agent task <name>` | Message of the commit that publishes the Task's changes, up to 4,000 bytes, ending in exactly one newline. Whitespace-only text, carriage returns, NUL, and secret-like text are rejected. Repository monitor repairs set it to the repair intent, the review findings being fixed, and an `Orka-Task` trailer. |
 | `createPR` | boolean | `false` | Reconcile a pull request only after verified branch publication. Requires `intent: write`. |
+| `mergeSHA` | string | empty | Base commit to publish as the second parent of a two-parent merge commit, after the head baseline; it must be reachable from `prBaseBranch`. Requires `intent: write`, `expectedRemoteSHA` (a different commit in the same object format) and `prBaseBranch`. Agent Tasks only. Until the publisher supports base-merge publication, a Task that sets it fails before its prompt with reason `PublicationCapabilityUnavailable`. |
+| `publication.comment` | object | empty | One publisher-owned pull request comment whose body comes from a declared result field: `source` (`TaskResult`), exactly one target (`pullRequestNumber` or `createPR: true`), and an optional `maxBytes` cap up to 65,536. Requires `intent: write` and `forgeCredentialRef`. Agent Tasks only. Until the publisher supports publication comments, a Task that sets it fails before its prompt with reason `PublicationCapabilityUnavailable`. |
 
 The four credential references are distinct roles: `readCredentialRef` is source-read only,
 `publicationReadCredentialRef` is target preflight and verification only,
 `publicationCredentialRef` is target-write only, and `forgeCredentialRef` is
-pull-request reconciliation only. All four are same-namespace Secret references. The
+pull-request reconciliation and the publication comment only. All four are same-namespace Secret references. The
 controller freezes each selected Secret's identity for the attempt, as described in
 [Rotating workspace credentials](#rotating-workspace-credentials), and the credential broker
 releases it only to the Workspace/Publisher for the exact operation. None enters the coding
