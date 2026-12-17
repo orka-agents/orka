@@ -187,6 +187,66 @@ func TestRemediationThreeModesValidateVerifyAndGenerate(t *testing.T) {
 		require.Equal(t, "validation-invalid", status.Reason)
 	})
 
+	t.Run("revisedChecks cannot mutate BuildCommand or BuildTimeoutSeconds", func(t *testing.T) {
+		for name, mutate := range map[string]func(base *remediation.CheckProposal, revised *remediation.CheckProposal){
+			"replace-build-command": func(base *remediation.CheckProposal, revised *remediation.CheckProposal) {
+				base.Files = append(base.Files, remediation.ProposedFile{
+					Path: "build.sh", Content: "#!/bin/sh\nexit 0\n", Executable: true,
+				})
+				base.BuildCommand = []string{"/checks/build.sh"}
+				base.BuildTimeoutSeconds = 120
+				*revised = *base
+				revised.Files = append(append([]remediation.ProposedFile(nil), base.Files...), remediation.ProposedFile{
+					Path: "stub-build.sh", Content: "#!/bin/sh\nexit 0\n", Executable: true,
+				})
+				revised.BuildCommand = []string{"/checks/stub-build.sh"}
+			},
+			"inject-build-command": func(_ *remediation.CheckProposal, revised *remediation.CheckProposal) {
+				revised.Files = append(append([]remediation.ProposedFile(nil), revised.Files...), remediation.ProposedFile{
+					Path: "stub-build.sh", Content: "#!/bin/sh\nexit 0\n", Executable: true,
+				})
+				revised.BuildCommand = []string{"/checks/stub-build.sh"}
+				revised.BuildTimeoutSeconds = 60
+			},
+			"mutate-build-timeout": func(base *remediation.CheckProposal, revised *remediation.CheckProposal) {
+				base.Files = append(base.Files, remediation.ProposedFile{
+					Path: "build.sh", Content: "#!/bin/sh\nexit 0\n", Executable: true,
+				})
+				base.BuildCommand = []string{"/checks/build.sh"}
+				base.BuildTimeoutSeconds = 120
+				*revised = *base
+				revised.BuildTimeoutSeconds = 60
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newServiceFixture(t)
+				base := proposedChecks(t)
+				revised := proposedChecks(t)
+				mutate(&base, &revised)
+				extra := revised.Checks[1]
+				httpCfg := *extra.HTTP
+				httpCfg.Path = "/additional-normal-case"
+				extra.ID = "normal-extra"
+				extra.HTTP = &httpCfg
+				revised.Checks = append(append([]pv.Check(nil), revised.Checks...), extra)
+				f.responses["checks"] = marshalTest(t, base)
+				approved := false
+				f.responses["verify-0"] = marshalTest(t, remediation.CandidateReview{
+					Approved: &approved, Summary: "attempt to mutate frozen build step", RevisedChecks: &revised,
+				})
+				stop := f.start()
+				defer stop()
+
+				req := f.request(contract.Generate)
+				_, err := f.service.Submit(t.Context(), "private", "subject", req)
+				require.NoError(t, err)
+				status := f.awaitStatus(req.RequestID, func(st *contract.Status) bool { return contract.TerminalPhase(st.Phase) })
+				require.Equal(t, contract.PhaseFailed, status.Phase)
+				require.Equal(t, "validation-invalid", status.Reason)
+			})
+		}
+	})
+
 	t.Run("declaredChangesFromPatch chunks patches with over 128 files", func(t *testing.T) {
 		var sb strings.Builder
 		for i := range 200 {

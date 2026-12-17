@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"io"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -26,7 +26,8 @@ const (
 )
 
 func applicationApplyPatch(ctx context.Context, git *sourceGit, tree string, patch []byte) (string, error) {
-	if err := applicationPatchBounds(patch); err != nil {
+	normalized, err := NormalizeApplicationPatch(patch)
+	if err != nil {
 		return "", err
 	}
 	for _, args := range [][]string{
@@ -35,7 +36,7 @@ func applicationApplyPatch(ctx context.Context, git *sourceGit, tree string, pat
 	} {
 		var stdin []byte
 		if args[0] == fullCheckoutGitApply {
-			stdin = patch
+			stdin = normalized
 		}
 		if _, err := git.run(ctx, stdin, 0, args...); err != nil {
 			return "", err
@@ -49,16 +50,38 @@ func applicationApplyPatch(ctx context.Context, git *sourceGit, tree string, pat
 	return result, nil
 }
 
-func applicationPatchBounds(patch []byte) error {
-	if len(patch) == 0 || len(patch) > MaxPreparationPatchBytes || !sourceCleanText(string(patch)) ||
-		bytes.Contains(patch, []byte("GIT binary patch")) {
-		return errors.New("patches require bounded text diffs; binary expansion is unsupported")
+func PrepareFullCheckoutFromObjects(
+	ctx context.Context, input PreparationInput, objectsDir, workRoot string,
+) (*PreparationReport, error) {
+	if err := ValidatePreparationInput(input); err != nil {
+		return nil, PreparationFailure(PreparationInputDecode, err)
 	}
-	sections := bytes.Count(patch, []byte("diff --git "))
-	if sections == 0 || sections > 1024 {
-		return ErrLimit
+	format := sourceSHA1
+	if len(input.Manifest.Sources.Original.Commit) == 64 {
+		format = sourceSHA256
 	}
-	return nil
+	gitRoot, err := os.MkdirTemp(workRoot, "git-*")
+	if err != nil {
+		return nil, PreparationFailure(PreparationWorkspace, err)
+	}
+	defer func() { _ = os.RemoveAll(gitRoot) }()
+	git, err := sourceNewGitLauncher(ctx, gitRoot, format, []string{"/usr/bin/env"})
+	if err != nil {
+		return nil, PreparationFailure(PreparationGitInit, err)
+	}
+	tree, err := git.importCommit(ctx, objectsDir, input.Manifest.Sources.Original.Commit)
+	if err != nil {
+		return nil, PreparationFailure(PreparationGitImport, err)
+	}
+	if tree != input.Manifest.Sources.Original.Tree {
+		return nil, PreparationFailure(PreparationGitImport, ErrIntegrity)
+	}
+	stageRoot, err := os.MkdirTemp(workRoot, "stage-*")
+	if err != nil {
+		return nil, PreparationFailure(PreparationWorkspace, err)
+	}
+	defer func() { _ = os.RemoveAll(stageRoot) }()
+	return prepareFullCheckoutReport(ctx, git, input, stageRoot, tree)
 }
 
 func applicationTreeEntries(content []byte) ([]sourceTreeEntry, error) {

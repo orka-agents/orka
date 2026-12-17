@@ -477,6 +477,11 @@ func verifyCanaryWithRetry(ctx context.Context, host string, port int) error {
 	}
 }
 
+var (
+	reclaimTreeChown = os.Chown
+	sealSharedChown  = os.Chown
+)
+
 func reclaimOwnedTree(target string) error {
 	info, err := os.Lstat(target)
 	if os.IsNotExist(err) {
@@ -488,11 +493,11 @@ func reclaimOwnedTree(target string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	if os.Chown(target, 0, 0) != nil {
+	if reclaimTreeChown(target, 0, 0) != nil {
 		return errors.New("role path ownership could not be reclaimed")
 	}
 	if !info.IsDir() {
-		return os.Chmod(target, 0600)
+		return nil
 	}
 	if os.Chmod(target, 0700) != nil {
 		return errors.New("role directory permissions could not be reclaimed")
@@ -530,7 +535,7 @@ func sealSharedBuildDirectory(sharedDir string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("shared build directory cannot contain symlinks")
 	}
-	if os.Chown(sharedDir, 0, 0) != nil {
+	if sealSharedChown(sharedDir, 0, 0) != nil {
 		return errors.New("shared build artifact ownership could not be sealed")
 	}
 	if !info.IsDir() {

@@ -223,6 +223,90 @@ func TestFullCheckoutSupportsTrackedSymlinksGitlinksAndLargeManifestDeltas(t *te
 	require.Error(t, validateRelativeSymlinkTarget(".github/escape", "../../outside"))
 }
 
+func TestFullCheckoutPreparationSupportsBoundedUnifiedDiffWithoutGitHeader(t *testing.T) {
+	repository := t.TempDir()
+	sourceFixtureGit(t, repository, nil, "init", "--quiet")
+	largePayload := strings.Repeat("package scalers\n", 40_000)
+	sourceFixtureWrite(t, filepath.Join(repository, "pkg/scalers/large.go"), largePayload, 0600)
+	sourceFixtureWrite(t, filepath.Join(repository, "pkg/scalers/parser.go"), "package scalers\n-- wrongKey\nconst key = \"wrongKey\"\n", 0600)
+	sourceFixtureGit(t, repository, nil, "add", ".")
+	sourceFixtureGit(t, repository, nil, "commit", "--quiet", "-m", "initial")
+	commit := strings.TrimSpace(string(sourceFixtureGit(t, repository, nil, "rev-parse", "HEAD")))
+	tree := strings.TrimSpace(string(sourceFixtureGit(t, repository, nil, "rev-parse", "HEAD^{tree}")))
+
+	runFile := FrozenFile{Path: "run.sh", Content: []byte("#!/bin/sh\nexit 0\n"), Executable: true}
+	runFile.Digest = Digest(runFile.Content)
+
+	for name, patch := range map[string]string{
+		"plain-unified-with-timestamps": "--- a/pkg/scalers/parser.go\t2026-01-01\n+++ b/pkg/scalers/parser.go\t2026-01-02\n" +
+			"@@ -1,3 +1,3 @@\n package scalers\n--- wrongKey\n+++ rightKey\n-const key = \"wrongKey\"\n+const key = \"rightKey\"\n",
+		"plain-unified-without-prefix": "--- pkg/scalers/parser.go\n+++ pkg/scalers/parser.go\n" +
+			"@@ -1,3 +1,3 @@\n package scalers\n--- wrongKey\n+++ rightKey\n-const key = \"wrongKey\"\n+const key = \"rightKey\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, []string{"pkg/scalers/parser.go", "pkg/scalers/parser.go"}, PatchReferencedPaths(patch))
+			input := PreparationInput{
+				Version: PreparationProtocolVersion, ID: "unified-run", Namespace: "default",
+				ParentTaskName: "parent", ParentTaskUID: "parent-uid", TaskUID: "prepare-uid",
+				Patch: []byte(patch),
+				Manifest: Manifest{
+					Version: SchemaVersion, Action: VerifyPatch, Problem: "wrong key",
+					Scope:           []string{"parser diagnostic"},
+					DeclaredChanges: []DeclaredChange{{Kind: "source", Paths: []string{"pkg/scalers/parser.go"}, Description: "fix key"}},
+					Files:           []FrozenFile{runFile},
+					Sources:         Sources{Repository: "https://github.com/example/keda", Original: SourceIdentity{Commit: commit, Tree: tree}},
+					Environment: Environment{
+						Image: "example/tool@" + Digest(nil), ImageID: Digest(nil), Platform: "linux/amd64", Profile: Offline,
+						Dependencies: map[string]string{
+							"orka.kubernetes.policy":    KubernetesPolicyVersion,
+							FullCheckoutPolicyKey:       FullCheckoutPolicy,
+							PreparationPolicyKey:        PreparationPolicy,
+							PreparationConfigurationKey: Digest([]byte("authority")),
+						},
+					},
+					Checks: []Check{
+						{ID: "repro", Kind: Reproduction, Command: []string{"/checks/run.sh"}, Healthy: Expectation{ExitCode: 0, Stdout: "ok\n"}, Failure: Expectation{ExitCode: 1, Stdout: "fail\n"}, TimeoutSeconds: 10},
+						{ID: "ctrl", Kind: Normal, Command: []string{"/checks/run.sh"}, Healthy: Expectation{ExitCode: 0, Stdout: "ok\n"}, Failure: Expectation{ExitCode: 1, Stdout: "fail\n"}, TimeoutSeconds: 10},
+					},
+				},
+			}
+			var err error
+			input.Manifest.ReportDigest, err = StableReportDigest(input.Manifest.Problem, input.Manifest.Scope)
+			require.NoError(t, err)
+
+			report, err := PrepareFullCheckoutFromObjects(t.Context(), input, filepath.Join(repository, ".git", "objects"), t.TempDir())
+			require.NoError(t, err)
+			require.NoError(t, ValidatePreparationReport(input, *report))
+			require.Equal(t, Digest([]byte(patch)), report.Manifest.Sources.PatchDigest)
+
+			stageDir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(stageDir, "pkg/scalers"), 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(stageDir, "pkg/scalers/large.go"), []byte(largePayload), 0644))
+			require.NoError(t, os.WriteFile(filepath.Join(stageDir, "pkg/scalers/parser.go"), []byte("package scalers\n-- wrongKey\nconst key = \"wrongKey\"\n"), 0644))
+			_, err = workspacedelta.ApplyToDirectoryWithResult(stageDir, report.Provenance[report.Manifest.Sources.DeltaDigest], workspacedelta.ApplyOptions{
+				ExpectedDigest: report.Manifest.Sources.DeltaDigest, MaxBytes: MaxPreparationDeltaBytes,
+			})
+			require.NoError(t, err)
+			patchedContent, err := os.ReadFile(filepath.Join(stageDir, "pkg/scalers/parser.go"))
+			require.NoError(t, err)
+			require.Equal(t, "package scalers\n++ rightKey\nconst key = \"rightKey\"\n", string(patchedContent))
+		})
+	}
+
+	var overLimit strings.Builder
+	for i := range 1025 {
+		overLimit.WriteString("--- a/f")
+		overLimit.WriteString(strings.Repeat("x", 1))
+		overLimit.WriteString(string(rune('0' + (i % 10))))
+		overLimit.WriteString("\n+++ b/f")
+		overLimit.WriteString(strings.Repeat("x", 1))
+		overLimit.WriteString(string(rune('0' + (i % 10))))
+		overLimit.WriteString("\n@@ -1 +1 @@\n-old\n+new\n")
+	}
+	_, err := NormalizeApplicationPatch([]byte(overLimit.String()))
+	require.ErrorIs(t, err, ErrLimit)
+}
+
 func TestCompilerOrSetupFailureNeverClassifiesAsReproduced(t *testing.T) {
 	manifest := Manifest{
 		Version: SchemaVersion, Action: ValidateReport, Problem: "compiler error must be UnableToValidate",

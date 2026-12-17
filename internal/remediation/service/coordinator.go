@@ -487,6 +487,10 @@ func (s *Coordinator) linkedBaselineReference(ctx context.Context, r *run) (*pv.
 }
 
 func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckProposal) bool {
+	if !slices.Equal(previous.BuildCommand, revised.BuildCommand) ||
+		previous.BuildTimeoutSeconds != revised.BuildTimeoutSeconds {
+		return false
+	}
 	for _, scope := range previous.Scope {
 		if !slices.Contains(revised.Scope, scope) {
 			return false
@@ -500,6 +504,13 @@ func preservesCheckCoverage(previous contract.Checks, revised remediation.CheckP
 	for _, file := range previous.Files {
 		if !slices.ContainsFunc(revised.Files, func(next remediation.ProposedFile) bool {
 			return next.Path == file.Path && next.Executable == file.Executable && next.Content == string(file.Content)
+		}) {
+			return false
+		}
+	}
+	for _, service := range previous.Services {
+		if !slices.ContainsFunc(revised.Services, func(next pv.Service) bool {
+			return jsonEqual(service, next)
 		}) {
 			return false
 		}
@@ -839,16 +850,7 @@ func scopedPreparationPaths(inventory []source.Entry, packet source.Packet, patc
 }
 
 func patchReferencedPaths(patch string) []string {
-	var paths []string
-	for line := range strings.SplitSeq(patch, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		for _, prefix := range []string{"--- a/", "+++ b/"} {
-			if candidate, ok := strings.CutPrefix(line, prefix); ok && candidate != "/dev/null" {
-				paths = append(paths, candidate)
-			}
-		}
-	}
-	return paths
+	return pv.PatchReferencedPaths(patch)
 }
 
 func declaredChangesFromPatch(patch string) []pv.DeclaredChange {
