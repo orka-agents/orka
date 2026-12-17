@@ -55,6 +55,8 @@ def scenarios():
 def controller_tests(binary):
     tests = (
         "ReviewDispatchSurvivesQueuedItemWriteFailure",
+        "ReviewDispatchBindsTheComparison",
+        "ReviewDispatchNeedsComparisonEvidence",
         "ReviewDispatchRespectsHeadAndOwnership",
         "ReviewDispatchRecoversOnlyTheRecordedTask",
         "ReviewDispatchRequiresDurableSelection",

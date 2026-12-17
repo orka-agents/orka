@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,6 +84,95 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 				t.Fatalf("expired review created=%d err=%v, want a fresh task", created, err)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorReviewDispatchBindsTheComparison(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, old, replacement string
+	}{
+		{"base advanced", `"sha":"base"`, `"sha":"newbase"`},
+		{"source branch changed", "feature", "other"},
+		{"source repository changed", "orka-agents/orka", "someone/orka"},
+		{"different author", `"number":7`, `"number":7,"user":{"login":"bob"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "comparison")
+			r.Client = withRepositoryMonitorTaskUIDs(r.Client.(client.WithWatch))
+			r.Store = &repositoryMonitorQueuedUpsertFailingStore{RepositoryMonitorStore: db, failures: 2}
+			poll := func(id string, want int, failure string) {
+				t.Helper()
+				run := &store.MonitorRun{ID: id, Trigger: repositoryMonitorRunTriggerSchedule}
+				_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+				if failure == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, failure)
+				}
+				require.Equal(t, want, created)
+			}
+			poll("first", 1, "injected item write failure")
+			var tasks corev1alpha1.TaskList
+			require.NoError(t, r.List(ctx, &tasks))
+			require.Len(t, tasks.Items, 1)
+			first := tasks.Items[0].Name
+			body := strings.Replace(repositoryMonitorBackoffPullRequests, tc.old, tc.replacement, 1)
+			server := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
+			defer server.Close()
+			r.GitHubAPIBaseURL = server.URL
+			poll("first", 0, "changed during review run")
+			poll("second", 1, "injected item write failure")
+			poll("retry", 0, "")
+			poll("steady", 0, "")
+			require.NoError(t, r.List(ctx, &tasks))
+			require.Len(t, tasks.Items, 2)
+			item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+			require.NoError(t, err)
+			require.NotEqual(t, first, item.LastReviewID)
+			second := &corev1alpha1.Task{}
+			require.NoError(t, r.Get(ctx, client.ObjectKey{Namespace: monitor.Namespace, Name: item.LastReviewID}, second))
+			comparison, ok := repositoryMonitorReviewPromptContext(second.Spec.Prompt)
+			require.True(t, ok)
+			require.Equal(t, item.BaseSHA, comparison.BaseSHA)
+			require.Equal(t, item.HeadSHA, comparison.HeadSHA)
+			require.Equal(t, repositoryMonitorRunPhaseQueued, item.LastVerdict)
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewDispatchNeedsComparisonEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "early")
+	const repo = "orka-agents/orka"
+	run := &store.MonitorRun{ID: "legacy"}
+	pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "head7", HeadRepo: repo, HeadBranch: "feature", BaseSHA: "old", BaseBranch: "main"}
+	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewSelectedEvent, "review", string(monitor.UID), repo, "")
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID: id, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, RunID: run.ID,
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, ItemSHA: pr.HeadSHA,
+		EventType: repositoryMonitorReviewSelectedEvent, Actor: controllerNameValue, Summary: "Legacy review selection",
+		Metadata: map[string]any{eventTaskNameField: repositoryMonitorReviewTaskName(monitor, run, pr)},
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.CreateMonitorEvent(ctx, event))
+	selectRun := func(id string) (*store.MonitorRun, bool, error) {
+		return r.selectRepositoryMonitorReviewRun(ctx, monitor, &store.MonitorRun{ID: id}, repo, pr, nil)
+	}
+	_, _, err = selectRun("legacy")
+	require.ErrorContains(t, err, "changed during review run")
+	for _, base := range []string{"old", "next", "last"} {
+		pr.BaseSHA = base
+		fresh, retry, err := selectRun(base)
+		require.NoError(t, err)
+		require.False(t, retry)
+		require.Equal(t, base, fresh.ID)
+		recovered, retry, err := selectRun("another")
+		require.NoError(t, err)
+		require.True(t, retry)
+		require.Equal(t, base, recovered.ID)
 	}
 }
 

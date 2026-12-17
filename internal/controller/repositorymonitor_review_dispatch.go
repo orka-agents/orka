@@ -17,7 +17,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const repositoryMonitorReviewCreatedEvent = "review_task_created"
+const (
+	repositoryMonitorReviewCreatedEvent  = "review_task_created"
+	repositoryMonitorReviewSelectedEvent = "item_selected"
+)
 
 type repositoryMonitorReviewLaunch struct {
 	task      *corev1alpha1.Task
@@ -63,56 +66,79 @@ func (r *RepositoryMonitorReconciler) selectRepositoryMonitorReviewRun(ctx conte
 			previous = repositoryMonitorReviewRecordIDForTask(monitor.Namespace, previous)
 		}
 	}
-	const eventType = "item_selected"
-	id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, eventType, "review", string(monitor.UID), repo, previous)
-	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
-		ID:               id,
-		MonitorNamespace: monitor.Namespace,
-		MonitorName:      monitor.Name,
-		RunID:            run.ID,
-		ItemKind:         repositoryMonitorPullRequestKind,
-		ItemNumber:       pr.Number,
-		ItemSHA:          pr.HeadSHA,
-		EventType:        eventType,
-		Actor:            controllerNameValue,
-		Summary:          fmt.Sprintf("Pull request #%d selected for review", pr.Number),
-		Metadata: map[string]any{
-			eventTaskNameField: repositoryMonitorReviewTaskName(monitor, run, pr),
-			"targetNumber":     run.TargetNumber,
-			"targetSHA":        run.TargetSHA,
-		},
-	})
-	if err != nil {
-		return nil, false, err
+	comparison := repositoryMonitorReviewComparison(pr)
+	for {
+		id := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewSelectedEvent, "review", string(monitor.UID), repo, previous)
+		event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+			ID:               id,
+			MonitorNamespace: monitor.Namespace,
+			MonitorName:      monitor.Name,
+			RunID:            run.ID,
+			ItemKind:         repositoryMonitorPullRequestKind,
+			ItemNumber:       pr.Number,
+			ItemSHA:          pr.HeadSHA,
+			EventType:        repositoryMonitorReviewSelectedEvent,
+			Actor:            controllerNameValue,
+			Summary:          fmt.Sprintf("Pull request #%d selected for review", pr.Number),
+			Metadata: map[string]any{
+				eventTaskNameField: repositoryMonitorReviewTaskName(monitor, run, pr),
+				"targetNumber":     run.TargetNumber,
+				"targetSHA":        run.TargetSHA,
+				"comparison":       comparison,
+			},
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if err := r.Store.CreateMonitorEvent(ctx, event); !store.IsDuplicateCreate(err) {
+			return run, false, err
+		}
+		original, saved, err := r.repositoryMonitorReviewSelection(ctx, monitor, pr, id)
+		if err != nil {
+			return nil, false, err
+		}
+		if saved == comparison {
+			return original, true, nil
+		}
+		if original.ID == run.ID {
+			return nil, false, fmt.Errorf("pull request #%d changed during review run %s", pr.Number, run.ID)
+		}
+		previous = id
 	}
-	if err := r.Store.CreateMonitorEvent(ctx, event); !store.IsDuplicateCreate(err) {
-		return run, false, err
-	}
+}
+
+func repositoryMonitorReviewComparison(pr repositoryMonitorPullRequest) string {
+	fields, _ := json.Marshal([]string{pr.BaseBranch, pr.BaseSHA, strings.ToLower(pr.HeadRepo), pr.HeadBranch, pr.HeadSHA, strings.ToLower(pr.Author)})
+	return repositoryMonitorBodyDigest(string(fields))
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewSelection(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, id string) (*store.MonitorRun, string, error) {
 	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: id,
-		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: eventType, Limit: 1,
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewSelectedEvent, Limit: 1,
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	if len(events) != 1 || events[0].ID != id || events[0].ItemSHA != pr.HeadSHA || events[0].Actor != controllerNameValue || strings.TrimSpace(events[0].RunID) == "" {
-		return nil, false, fmt.Errorf("missing or invalid review selection %s", id)
+		return nil, "", fmt.Errorf("missing or invalid review selection %s", id)
 	}
 	var selected struct {
+		Comparison   string `json:"comparison"`
 		TaskName     string `json:"taskName"`
 		TargetNumber int64  `json:"targetNumber"`
 		TargetSHA    string `json:"targetSHA"`
 	}
 	if err := json.Unmarshal([]byte(events[0].MetadataJSON), &selected); err != nil {
-		return nil, false, fmt.Errorf("decode review selection %s: %w", id, err)
+		return nil, "", fmt.Errorf("decode review selection %s: %w", id, err)
 	}
 	original := &store.MonitorRun{ID: events[0].RunID, TargetNumber: selected.TargetNumber, TargetSHA: selected.TargetSHA}
 	if selected.TaskName != repositoryMonitorReviewTaskName(monitor, original, pr) ||
 		(original.TargetNumber != 0 && original.TargetNumber != pr.Number) ||
 		(original.TargetSHA != "" && original.TargetSHA != pr.HeadSHA) {
-		return nil, false, fmt.Errorf("review selection %s does not match the pull request", id)
+		return nil, "", fmt.Errorf("review selection %s does not match the pull request", id)
 	}
-	return original, true, nil
+	return original, selected.Comparison, nil
 }
 
 func repositoryMonitorReviewTaskDigest(task *corev1alpha1.Task) (string, error) {
