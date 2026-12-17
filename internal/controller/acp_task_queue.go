@@ -54,6 +54,7 @@ const (
 const (
 	DefaultACPQueueAgingInterval = 30 * time.Second
 	DefaultACPQueueMaximumWait   = 5 * time.Minute
+	acpQueuedTaskRecheckInterval = 5 * time.Second
 )
 
 var errACPWorkspaceRecoveryPending = fmt.Errorf("execution workspace recovery is pending: %w", store.ErrNotReady)
@@ -181,6 +182,10 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 			if rebound && r.Recorder != nil {
 				r.Recorder.Eventf(task, corev1.EventTypeNormal, "ACPRuntimePoolRebound", "Rebound pre-submission attempt %d to replacement RuntimePool %s", task.Status.Execution.Attempt, pool.Name)
 			}
+		}
+		if !externalDispatch && (task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
+			task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved) {
+			return ctrl.Result{RequeueAfter: acpQueuedTaskRecheckInterval}, nil
 		}
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
