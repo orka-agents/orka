@@ -383,8 +383,8 @@ func TestListTasksFilters(t *testing.T) {
 	require.Equal(t, [][]string{{"build-api", "fresh"}, {"nightly", "parked"}, {"queued"}}, env.walk(t, "limit=2&active=true"))
 
 	for _, query := range []string{
-		"phase=Done", "phase=Running,", "active=maybe", "view=tiny", "sort=oldest", "buckets=4", "view=counts&buckets=0",
-		"view=counts&buckets=61", "search=" + strings.Repeat("a", taskListMaxSearchLength+1), "search=a%20b%20c%20d%20e%20f%20g%20h%20i",
+		"phase=Done", "phase=Running,", "active=maybe", "view=tiny", "sort=oldest",
+		"search=" + strings.Repeat("a", taskListMaxSearchLength+1), "search=a%20b%20c%20d%20e%20f%20g%20h%20i",
 	} {
 		require.Equal(t, http.StatusBadRequest, env.get(t, query).status, query)
 	}
@@ -432,7 +432,7 @@ func TestListTasksSummaryViewKeepsOnlyListFields(t *testing.T) {
 			"status": map[string]any{
 				"phase": "Succeeded", "startTime": "2026-03-01T12:05:00Z", "message": strings.Repeat("m", taskSummaryMessageLimit-1),
 				"conditions": []any{map[string]any{
-					"type": "WaitingForApproval", "status": "True", "reason": "Parked", "lastTransitionTime": "2026-03-01T12:05:00Z",
+					"type": "WaitingForApproval", "status": "True", "reason": "Parked", "message": "the-condition-message", "lastTransitionTime": "2026-03-01T12:05:00Z",
 				}},
 				"wait": map[string]any{
 					"state": "Waiting", "kind": "Approval", "references": []any{"approval-1"}, "deadline": "2026-03-02T00:00:00Z",
@@ -460,7 +460,7 @@ func TestListTasksCounts(t *testing.T) {
 		listTestTask("e", listTestCreated(4*time.Hour)),
 		listTestTask("undated", listTestPhase(corev1alpha1.TaskPhaseRunning)),
 	)
-	page := env.get(t, "view=counts&buckets=4")
+	page := env.get(t, "view=counts")
 	require.Equal(t, http.StatusOK, page.status, page.errorMsg)
 	require.Empty(t, page.items)
 	require.Empty(t, page.next)
@@ -470,29 +470,80 @@ func TestListTasksCounts(t *testing.T) {
 	require.Equal(t, map[corev1alpha1.TaskPhase]int{
 		corev1alpha1.TaskPhaseSucceeded: 2, corev1alpha1.TaskPhaseFailed: 1, corev1alpha1.TaskPhaseRunning: 2, corev1alpha1.TaskPhasePending: 1,
 	}, page.counts.Phases)
-	require.Equal(t, "2026-03-01T12:00:00Z", page.counts.Oldest.UTC().Format(time.RFC3339))
-	require.Equal(t, "2026-03-01T16:00:00Z", page.counts.Newest.UTC().Format(time.RFC3339))
-	require.Equal(t, map[corev1alpha1.TaskPhase][]int{
-		corev1alpha1.TaskPhaseSucceeded: {1, 1, 0, 0},
-		corev1alpha1.TaskPhaseFailed:    {0, 0, 1, 0},
-		corev1alpha1.TaskPhaseRunning:   {0, 0, 0, 1},
-		corev1alpha1.TaskPhasePending:   {0, 0, 0, 1},
-	}, page.counts.Buckets)
 	require.Zero(t, env.server.lists.Load())
 	require.Zero(t, env.cache.limitedLists.Load())
 
 	filtered := env.get(t, "view=counts&phase=Succeeded,Failed&limit=1")
 	require.Equal(t, 3, filtered.counts.Total)
 	require.Zero(t, filtered.counts.Active)
-	require.Nil(t, filtered.counts.Buckets)
 
-	empty := newTaskListTestEnv(t, true).get(t, "view=counts&buckets=3")
+	empty := newTaskListTestEnv(t, true).get(t, "view=counts")
 	require.Equal(t, http.StatusOK, empty.status)
 	require.Zero(t, empty.counts.Total)
 	require.Empty(t, empty.counts.Phases)
-	require.Nil(t, empty.counts.Oldest)
 	require.Contains(t, empty.raw, `"items":[]`)
 	require.Contains(t, empty.raw, `"phases":{}`)
+}
+
+func TestListTasksGroupsMatchTheDashboard(t *testing.T) {
+	t.Parallel()
+	approval := func(state corev1alpha1.TaskWaitState, deadline time.Duration) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) {
+			task.Status.Wait = &corev1alpha1.TaskWaitStatus{
+				Kind: corev1alpha1.TaskWaitKindApproval, State: state, References: []string{"approval-1"},
+				Deadline: metav1.NewTime(time.Now().Add(deadline)),
+			}
+		}
+	}
+	message := func(text string) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) { task.Status.Message = text }
+	}
+	condition := func(task *corev1alpha1.Task) {
+		task.Status.Conditions = []metav1.Condition{{Type: "WaitingForApproval", Status: metav1.ConditionTrue}}
+	}
+	deleting := func(task *corev1alpha1.Task) {
+		now := metav1.Now()
+		task.DeletionTimestamp = &now
+		task.Finalizers = []string{"orka.ai/test"}
+	}
+	coder := func(task *corev1alpha1.Task) { task.Spec.AgentRef = &corev1alpha1.AgentReference{Name: "Night-Coder"} }
+	ended := func(ago time.Duration) func(*corev1alpha1.Task) {
+		return func(task *corev1alpha1.Task) {
+			at := metav1.NewTime(time.Now().Add(-ago))
+			task.Status.CompletionTime = &at
+		}
+	}
+	env := newTaskListTestEnv(t, true,
+		listTestTask("cancelled", listTestPhase(corev1alpha1.TaskPhaseCancelled)),
+		listTestTask("condition", listTestPhase(corev1alpha1.TaskPhaseRunning), condition),
+		listTestTask("deleting", listTestPhase(corev1alpha1.TaskPhaseRunning), condition, deleting),
+		listTestTask("done-condition", listTestPhase(corev1alpha1.TaskPhaseSucceeded), condition, ended(8*time.Hour)),
+		listTestTask("expired", listTestPhase(corev1alpha1.TaskPhaseSucceeded), approval(corev1alpha1.TaskWaitStateWaiting, -time.Hour)),
+		listTestTask("failed", listTestPhase(corev1alpha1.TaskPhaseFailed), coder, ended(time.Hour)),
+		listTestTask("fresh"),
+		listTestTask("message", listTestPhase(corev1alpha1.TaskPhaseRunning), message("waiting for approval a for b")),
+		listTestTask("parked", listTestPhase(corev1alpha1.TaskPhaseSucceeded), approval(corev1alpha1.TaskWaitStateWaiting, time.Hour)),
+		listTestTask("pod", listTestPhase(corev1alpha1.TaskPhaseRunning), message("pod waiting: ImagePullBackOff")),
+		listTestTask("pod-done", listTestPhase(corev1alpha1.TaskPhaseSucceeded), message("pod waiting: ImagePullBackOff"), ended(time.Minute)),
+	)
+	for query, want := range map[string][]string{
+		"group=needsYou":                  {"condition", "failed", "message", "parked", "pod"},
+		"group=inProgress":                {"deleting", "fresh"},
+		"group=finished":                  {"cancelled", "done-condition", "expired", "pod-done"},
+		"group=needsYou&phase=Failed":     {"failed"},
+		"search=coder":                    {"failed"},
+		"search=night%20fail":             {"failed"},
+		"activeWithin=6h":                 {"condition", "deleting", "failed", "fresh", "message", "pod", "pod-done"},
+		"activeWithin=30m&group=finished": {"pod-done"},
+	} {
+		page := env.get(t, query)
+		require.Equal(t, http.StatusOK, page.status, "%s: %s", query, page.errorMsg)
+		require.Equal(t, want, page.names, query)
+	}
+	require.Equal(t, map[string]int{"needsYou": 5, "inProgress": 2, "finished": 4}, env.get(t, "view=counts").counts.Groups)
+	for _, query := range []string{"group=other", "activeWithin=soon", "activeWithin=-1h", "activeWithin=200h"} {
+		require.Equal(t, http.StatusBadRequest, env.get(t, query).status, query)
+	}
 }
 
 func ahpTurnListTask(name, subject string) *corev1alpha1.Task {
@@ -608,7 +659,7 @@ func TestListTasksNeverWritesThroughTheSharedCacheSnapshot(t *testing.T) {
 	}
 
 	for _, query := range []string{
-		"limit=2", "limit=2&sort=newest", "limit=4&view=summary", "limit=3&phase=Pending&search=item", "view=counts&buckets=3", "limit=0&sort=newest",
+		"limit=2", "limit=2&sort=newest", "limit=4&view=summary", "limit=3&phase=Pending&search=item", "view=counts", "limit=0&sort=newest",
 	} {
 		require.Equal(t, http.StatusOK, env.get(t, query).status, query)
 	}

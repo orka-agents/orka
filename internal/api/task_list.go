@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/controller"
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -29,9 +31,14 @@ const (
 	taskListViewSummary = "summary"
 	taskListViewCounts  = "counts"
 
+	taskListGroupNeedsYou   = "needsYou"
+	taskListGroupInProgress = "inProgress"
+	taskListGroupFinished   = "finished"
+
+	taskListMaxActiveWithin = 7 * 24 * time.Hour
+
 	taskListMaxSearchLength = 256
 	taskListMaxSearchTerms  = 8
-	taskListMaxBuckets      = 60
 
 	taskSummaryMessageLimit = 512
 
@@ -49,12 +56,13 @@ var taskListPhases = []corev1alpha1.TaskPhase{
 }
 
 type taskListQuery struct {
-	view    string
-	sort    string
-	phases  map[corev1alpha1.TaskPhase]bool
-	terms   []string
-	active  *bool
-	buckets int
+	view   string
+	sort   string
+	phases map[corev1alpha1.TaskPhase]bool
+	terms  []string
+	active *bool
+	group  string
+	since  time.Time
 }
 
 func parseTaskListQuery(c fiber.Ctx) (*taskListQuery, error) {
@@ -98,15 +106,18 @@ func parseTaskListQuery(c fiber.Ctx) (*taskListQuery, error) {
 		}
 		query.active = &active
 	}
-	if raw := strings.TrimSpace(c.Query("buckets", "")); raw != "" {
-		buckets, err := strconv.Atoi(raw)
-		if err != nil || buckets < 1 || buckets > taskListMaxBuckets {
-			return nil, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("buckets must be between 1 and %d", taskListMaxBuckets))
+	switch group := strings.TrimSpace(c.Query("group", "")); group {
+	case "", taskListGroupNeedsYou, taskListGroupInProgress, taskListGroupFinished:
+		query.group = group
+	default:
+		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid group: expected needsYou, inProgress, or finished")
+	}
+	if raw := strings.TrimSpace(c.Query("activeWithin", "")); raw != "" {
+		window, err := time.ParseDuration(raw)
+		if err != nil || window <= 0 || window > taskListMaxActiveWithin {
+			return nil, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("activeWithin must be a duration up to %s", taskListMaxActiveWithin))
 		}
-		if query.view != taskListViewCounts {
-			return nil, fiber.NewError(fiber.StatusBadRequest, "buckets requires view=counts")
-		}
-		query.buckets = buckets
+		query.since = time.Now().Add(-window)
 	}
 	return query, nil
 }
@@ -136,14 +147,25 @@ func (q *taskListQuery) matches(task *corev1alpha1.Task) bool {
 	if q.active != nil && taskListActive(task, phase) != *q.active {
 		return false
 	}
+	if q.group != "" && taskListGroup(task, phase) != q.group {
+		return false
+	}
+	if !q.since.IsZero() && !taskListActiveSince(task, phase, q.since) {
+		return false
+	}
 	if len(q.terms) == 0 {
 		return true
+	}
+	agent := ""
+	if task.Spec.AgentRef != nil {
+		agent = strings.ToLower(task.Spec.AgentRef.Name)
 	}
 	name := strings.ToLower(task.Name)
 	taskType := strings.ToLower(string(task.Spec.Type))
 	phaseName := strings.ToLower(string(phase))
 	for _, term := range q.terms {
-		if !strings.Contains(name, term) && !strings.HasPrefix(taskType, term) && !strings.HasPrefix(phaseName, term) {
+		if !strings.Contains(name, term) && !strings.Contains(agent, term) &&
+			!strings.HasPrefix(taskType, term) && !strings.HasPrefix(phaseName, term) {
 			return false
 		}
 	}
@@ -151,7 +173,7 @@ func (q *taskListQuery) matches(task *corev1alpha1.Task) bool {
 }
 
 func (q *taskListQuery) selectMatching(tasks []*corev1alpha1.Task) []*corev1alpha1.Task {
-	if q.phases == nil && q.active == nil && len(q.terms) == 0 {
+	if q.phases == nil && q.active == nil && q.group == "" && q.since.IsZero() && len(q.terms) == 0 {
 		return tasks
 	}
 	matching := tasks[:0]
@@ -180,6 +202,32 @@ func taskListActive(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) bool 
 		return true
 	}
 	return meta.IsStatusConditionTrue(task.Status.Conditions, corev1alpha1.TaskConditionWaitingForCapacity)
+}
+
+func taskListGroup(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) string {
+	switch {
+	case phase == corev1alpha1.TaskPhaseFailed, taskListAwaitsApproval(task, phase),
+		phase == corev1alpha1.TaskPhaseRunning && strings.HasPrefix(task.Status.Message, attentionPodWaitingPrefix):
+		return taskListGroupNeedsYou
+	case phase.IsTerminal():
+		return taskListGroupFinished
+	default:
+		return taskListGroupInProgress
+	}
+}
+
+func taskListAwaitsApproval(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) bool {
+	if !attentionApprovalCandidate(task) {
+		return false
+	}
+	return !phase.IsTerminal() || task.Status.Wait.Deadline.IsZero() || time.Now().Before(task.Status.Wait.Deadline.Time)
+}
+
+func taskListActiveSince(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase, since time.Time) bool {
+	if !phase.IsTerminal() {
+		return true
+	}
+	return task.Status.CompletionTime != nil && !task.Status.CompletionTime.Time.Before(since)
 }
 
 type taskListCursor struct {
@@ -396,12 +444,10 @@ func (h *Handlers) listTasksFromCache(
 }
 
 type taskListCounts struct {
-	Total   int                              `json:"total"`
-	Active  int                              `json:"active"`
-	Phases  map[corev1alpha1.TaskPhase]int   `json:"phases"`
-	Oldest  *metav1.Time                     `json:"oldest,omitempty"`
-	Newest  *metav1.Time                     `json:"newest,omitempty"`
-	Buckets map[corev1alpha1.TaskPhase][]int `json:"buckets,omitempty"`
+	Total  int                            `json:"total"`
+	Active int                            `json:"active"`
+	Phases map[corev1alpha1.TaskPhase]int `json:"phases"`
+	Groups map[string]int                 `json:"groups"`
 }
 
 type taskListCountsResponse struct {
@@ -429,46 +475,14 @@ func (h *Handlers) countTasks(
 		}
 		visible = append(visible, readable...)
 	}
-	counts := &taskListCounts{Total: len(visible), Phases: map[corev1alpha1.TaskPhase]int{}}
-	var oldest, newest *metav1.Time
+	counts := &taskListCounts{Total: len(visible), Phases: map[corev1alpha1.TaskPhase]int{}, Groups: map[string]int{}}
 	for _, task := range visible {
 		phase := taskListPhase(task)
 		counts.Phases[phase]++
+		counts.Groups[taskListGroup(task, phase)]++
 		if taskListActive(task, phase) {
 			counts.Active++
 		}
-		created := &task.CreationTimestamp
-		if created.IsZero() {
-			continue
-		}
-		if oldest == nil || created.Before(oldest) {
-			oldest = created
-		}
-		if newest == nil || newest.Before(created) {
-			newest = created
-		}
-	}
-	if oldest == nil {
-		return counts, nil
-	}
-	first, last := *oldest, *newest
-	counts.Oldest, counts.Newest = &first, &last
-	if query.buckets == 0 {
-		return counts, nil
-	}
-	start := first.Unix()
-	span := max(last.Unix()-start, 1)
-	counts.Buckets = map[corev1alpha1.TaskPhase][]int{}
-	for _, task := range visible {
-		if task.CreationTimestamp.IsZero() {
-			continue
-		}
-		phase := taskListPhase(task)
-		if counts.Buckets[phase] == nil {
-			counts.Buckets[phase] = make([]int, query.buckets)
-		}
-		index := int((task.CreationTimestamp.Unix() - start) * int64(query.buckets) / span)
-		counts.Buckets[phase][min(index, query.buckets-1)]++
 	}
 	return counts, nil
 }
@@ -510,6 +524,7 @@ type taskSummaryCondition struct {
 	Type               string                 `json:"type"`
 	Status             metav1.ConditionStatus `json:"status"`
 	Reason             string                 `json:"reason,omitempty"`
+	Message            string                 `json:"message,omitempty"`
 	LastTransitionTime metav1.Time            `json:"lastTransitionTime"`
 }
 
@@ -556,6 +571,9 @@ func summarizeTask(task *corev1alpha1.Task) taskSummary {
 			condition := &task.Status.Conditions[i]
 			summary.Status.Conditions[i] = taskSummaryCondition{
 				Type: condition.Type, Status: condition.Status, Reason: condition.Reason, LastTransitionTime: condition.LastTransitionTime,
+			}
+			if condition.Type == controller.ConditionTypeWaitingForApproval && condition.Status == metav1.ConditionTrue {
+				summary.Status.Conditions[i].Message = truncateTaskSummaryMessage(condition.Message)
 			}
 		}
 	}

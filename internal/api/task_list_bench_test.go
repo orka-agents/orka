@@ -276,7 +276,7 @@ func BenchmarkTaskListPage(b *testing.B) {
 		benchmarkTaskListRequest(b, env, "/tasks?namespace="+benchTaskNamespace+"&limit=20&view=summary&sort=newest&phase=Running")
 	})
 	b.Run("counts", func(b *testing.B) {
-		benchmarkTaskListRequest(b, env, "/tasks?namespace="+benchTaskNamespace+"&view=counts&buckets=12")
+		benchmarkTaskListRequest(b, env, "/tasks?namespace="+benchTaskNamespace+"&view=counts")
 	})
 }
 
@@ -316,7 +316,7 @@ func BenchmarkTaskListRefresh(b *testing.B) {
 		})
 	})
 	b.Run("overview", func(b *testing.B) {
-		counts := prefix + "&view=counts&buckets=12"
+		counts := prefix + "&view=counts"
 		recent := prefix + "&limit=10&view=summary&sort=newest"
 		benchmarkTaskListRefresh(b, env, func() (int, int) { return 2, env.fetch(b, counts) + env.fetch(b, recent) })
 	})
