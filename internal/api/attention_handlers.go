@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -82,6 +84,8 @@ const (
 	attentionScopeAttention      = "attention"
 	attentionScopeApprovals      = "approvals"
 	attentionApprovalStatusQuery = "pending"
+
+	attentionApprovalFetchWorkers = 8
 )
 
 type attentionBounds struct {
@@ -447,14 +451,17 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 		if err != nil {
 			return nil, err
 		}
+		var pending []attentionPending
+		var fetches []*attentionApprovalFetch
+		var pageErr error
 		for i := range taskList.Items {
 			if scanned >= limits.TaskScan {
 				scan.markIncomplete(attentionIncompleteTaskScanLimit)
 				break
 			}
 			scanned++
-			if err := ctx.Err(); err != nil {
-				return nil, err
+			if pageErr = ctx.Err(); pageErr != nil {
+				break
 			}
 			task := &taskList.Items[i]
 			if !permitted[i] {
@@ -462,14 +469,15 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 			}
 			allowed, err := h.taskAccess().gatewayTaskReadableCached(c, action, task, gatewayAuthorizations)
 			if err != nil {
-				return nil, err
+				pageErr = err
+				break
 			}
 			if !allowed {
 				continue
 			}
 			if req.scope == attentionScopeAttention {
 				if entry, ok := attentionTaskStateEntry(task, req.since); ok {
-					scan.entries = append(scan.entries, entry)
+					pending = append(pending, attentionPending{entry: entry})
 				}
 			}
 			if !attentionApprovalCandidate(task) {
@@ -477,7 +485,8 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 			}
 			readable, err := h.contextTokenAllowsTaskRead(c, action, task)
 			if err != nil {
-				return nil, err
+				pageErr = err
+				break
 			}
 			if !readable {
 				scan.approvalsSkipped = true
@@ -488,22 +497,41 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 				continue
 			}
 			approvalCandidates++
-			entries, complete, err := h.attentionApprovalEntries(ctx, task, req.now, limits.ApprovalEvents)
-			if err != nil {
-				return nil, err
+			fetch := &attentionApprovalFetch{task: task}
+			fetches = append(fetches, fetch)
+			pending = append(pending, attentionPending{fetch: fetch})
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h.fetchAttentionApprovals(ctx, fetches, req.now, limits.ApprovalEvents)
+		for _, item := range pending {
+			fetch := item.fetch
+			if fetch == nil {
+				scan.entries = append(scan.entries, item.entry)
+				continue
 			}
-			if !complete {
+			if fetch.panicked != nil {
+				panic(fetch.panicked)
+			}
+			if fetch.err != nil {
+				return nil, fetch.err
+			}
+			if !fetch.complete {
 				scan.markIncomplete(attentionIncompleteApprovalEventLimit)
 				continue
 			}
-			if len(entries) > 0 {
-				kept := task.DeepCopy()
+			if len(fetch.entries) > 0 {
+				kept := fetch.task.DeepCopy()
 				kept.ManagedFields = nil
-				for i := range entries {
-					entries[i].task = kept
+				for i := range fetch.entries {
+					fetch.entries[i].task = kept
 				}
 			}
-			scan.entries = append(scan.entries, entries...)
+			scan.entries = append(scan.entries, fetch.entries...)
+		}
+		if pageErr != nil {
+			return nil, pageErr
 		}
 		continueToken = taskList.Continue
 		if continueToken == "" || scan.incomplete[attentionIncompleteTaskScanLimit] {
@@ -586,6 +614,48 @@ func attentionApprovalCandidate(task *corev1alpha1.Task) bool {
 		return true
 	}
 	return strings.HasPrefix(task.Status.Message, "waiting for approval ")
+}
+
+type attentionPending struct {
+	entry attentionEntry
+	fetch *attentionApprovalFetch
+}
+
+type attentionApprovalFetch struct {
+	task     *corev1alpha1.Task
+	entries  []attentionEntry
+	complete bool
+	err      error
+	panicked any
+}
+
+func (h *Handlers) fetchAttentionApprovals(ctx context.Context, fetches []*attentionApprovalFetch, now time.Time, maxEvents int) {
+	var failed atomic.Bool
+	load := func(fetch *attentionApprovalFetch) {
+		defer func() {
+			if fetch.panicked = recover(); fetch.panicked != nil || fetch.err != nil {
+				failed.Store(true)
+			}
+		}()
+		fetch.entries, fetch.complete, fetch.err = h.attentionApprovalEntries(ctx, fetch.task, now, maxEvents)
+	}
+	queue := make(chan *attentionApprovalFetch)
+	var workers sync.WaitGroup
+	for range min(attentionApprovalFetchWorkers, len(fetches)) {
+		workers.Go(func() {
+			for fetch := range queue {
+				load(fetch)
+			}
+		})
+	}
+	for _, fetch := range fetches {
+		if failed.Load() {
+			break
+		}
+		queue <- fetch
+	}
+	close(queue)
+	workers.Wait()
 }
 
 func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alpha1.Task, now time.Time, maxEvents int) ([]attentionEntry, bool, error) {

@@ -19,10 +19,12 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -813,6 +815,127 @@ func TestAttentionHonorsCancellation(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, http.StatusOK, resp.StatusCode)
 	require.Empty(t, f.events.readStreams())
+}
+
+type attentionStreamReadStore struct {
+	*attentionCountingEventStore
+	read     func(stream string) error
+	inflight atomic.Int32
+	peak     atomic.Int32
+}
+
+func (s *attentionStreamReadStore) ListExecutionEvents(ctx context.Context, filter store.ExecutionEventFilter) ([]store.ExecutionEvent, error) {
+	current := s.inflight.Add(1)
+	defer s.inflight.Add(-1)
+	for {
+		peak := s.peak.Load()
+		if current <= peak || s.peak.CompareAndSwap(peak, current) {
+			break
+		}
+	}
+	if err := s.read(filter.StreamID); err != nil {
+		return nil, err
+	}
+	return s.attentionCountingEventStore.ListExecutionEvents(ctx, filter)
+}
+
+func attentionWaitingFixture(t *testing.T, count int) (*attentionFixture, []string) {
+	t.Helper()
+	objects := make([]client.Object, 0, count)
+	names := make([]string, 0, count)
+	for i := range count {
+		names = append(names, fmt.Sprintf("waiting-%02d", i))
+		objects = append(objects, attentionWaitingTask(names[i]))
+	}
+	f := newAttentionFixture(t, objects)
+	for _, name := range names {
+		f.appendApproval(name, map[string]any{"approvalID": "approval-" + name, "action": "write"})
+	}
+	return f, names
+}
+
+func TestAttentionReadsApprovalStreamsConcurrentlyWithinTheWorkerBound(t *testing.T) {
+	t.Parallel()
+	f, names := attentionWaitingFixture(t, 3*attentionApprovalFetchWorkers)
+	reference := f.list("/api/v1/approvals?namespace=default")
+	require.Len(t, reference.Items, len(names))
+
+	full := make(chan struct{})
+	var once sync.Once
+	reads := &attentionStreamReadStore{attentionCountingEventStore: f.events}
+	reads.read = func(string) error {
+		if reads.inflight.Load() >= attentionApprovalFetchWorkers {
+			once.Do(func() { close(full) })
+		}
+		select {
+		case <-full:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("approval streams were read one at a time")
+		}
+	}
+	f.h.executionEventStore = reads
+	resp, err := f.app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/approvals?namespace=default", nil),
+		fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var concurrent AttentionResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&concurrent))
+	require.Equal(t, attentionKinds(reference.Items), attentionKinds(concurrent.Items))
+	require.EqualValues(t, attentionApprovalFetchWorkers, reads.peak.Load())
+}
+
+func TestAttentionReportsTheEarliestFailingApprovalStream(t *testing.T) {
+	t.Parallel()
+	f, names := attentionWaitingFixture(t, 4)
+	laterFailed := make(chan struct{})
+	reads := &attentionStreamReadStore{attentionCountingEventStore: f.events}
+	reads.read = func(stream string) error {
+		switch stream {
+		case names[1]:
+			select {
+			case <-laterFailed:
+			case <-time.After(500 * time.Millisecond):
+			}
+			return errors.New("the earlier stream failed last")
+		case names[3]:
+			defer close(laterFailed)
+			return store.ErrUnavailable
+		default:
+			return nil
+		}
+	}
+	f.h.executionEventStore = reads
+	resp, err := f.app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/approvals?namespace=default", nil),
+		fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode, "the failure of the first Task in scan order is the one reported")
+}
+
+func TestAttentionApprovalReadPanicStaysOnItsRequest(t *testing.T) {
+	t.Parallel()
+	f, names := attentionWaitingFixture(t, 4)
+	reads := &attentionStreamReadStore{attentionCountingEventStore: f.events}
+	reads.read = func(stream string) error {
+		if stream == names[2] {
+			panic("approval stream read panicked")
+		}
+		return nil
+	}
+	f.h.executionEventStore = reads
+	app := fiber.New()
+	app.Use(recover.New())
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals(UserInfoContextKey, f.user)
+		return c.Next()
+	})
+	app.Get("/api/v1/approvals", f.h.ListPendingApprovals)
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/approvals?namespace=default", nil))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 }
 
 func TestAttentionMonitorItemsAreAuthorizedSeparately(t *testing.T) {
