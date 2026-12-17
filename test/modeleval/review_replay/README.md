@@ -127,6 +127,27 @@ The final JSON line reports the scheduling counts below. It also reports six [re
 
 The target fails on a missed injection, extra or missing Task, incorrect attribution, incorrect decision, delivery mismatch or late launch. Each failure identifies the fixture, expected outcome and fault. These are scheduling checks with scripted answers. Use the separate cycle scorer for provider requests, token consumption and model quality.
 
+### Count repeat reviews after a repair
+
+Use `incidence.py` to check how often a review finishes before Orka records a successful repair and how often the next review repeats that comparison. The reader runs offline and prints aggregate JSON. Use a trusted, authorized, standalone SQLite backup with complete records for the observation period. Keep it local. Never point this at a live database or copy the main file away from an active journal. The reader opens the snapshot read-only and rejects journal sidecars.
+
+Set the UTC cutoff to the last time you know the snapshot covers. Pick the follow-up interval before comparing versions. This example allows 15 minutes after each repair. Substitute the actual cutoff and file.
+
+```sh
+python3 -B test/modeleval/review_replay/incidence.py "$SNAPSHOT" \
+  --observed-through 2026-01-01T00:00:00Z --followup-seconds 900
+```
+
+Report all three counts together. An absent category has zero observations.
+
+1. `successfulAutomaticFixes` counts successful controller-initiated fix jobs. Each job appears once in `deliveries`. This includes invalid receipts, reused destination commits, incomplete observation windows, other triggers and uncertain ordering. Keep these categories visible.
+2. `deliveries.accepted_early` counts jobs whose pushed commit had a new automatic review accepted before the delivery event. The reader checks the launch, run, stored verdict and ingestion event. `acceptanceToCompletion` groups the time from acceptance to job completion. `no_early_review_observed` can include gaps in retained history.
+3. `nextReview.same_comparison` counts early acceptances followed by a distinct automatic review selected after completion and accepted within the window. Both selections must identify the same base, head, branches, source repository and author via the comparison digest. Recorded validation must also match. Only the first later launch counts. A contributor push, an explicit request or another repair can change what happens next. Older snapshots without comparison evidence can show `same_head_only`.
+
+Show the fraction of automatic fixes with early acceptance and the fraction of early acceptances with matching repeats. Leave a fraction undefined if its denominator is zero. `repeatVerdicts` separates changed verdicts from agreements. `repeatUsage.linked` counts matching Task and work records. It does not establish provider usage or cost.
+
+Use separate snapshots for each controller version and policy. The records cannot establish that policy, freshness requirements and authorization were unchanged, or that a second reviewer would miss or find the same defects. Treat repeats as candidates for investigation. Use [paired cycles](#measure-a-review-and-repair-cycle) to measure cost per correct outcome.
+
 ### Replay a single prompt variant
 
 Run the offline controller smoke test with scripted agents. It creates temporary Git histories, serves PRs on loopback and reconciles a RepositoryMonitor against the test SQLite store. It exercises the production review parser, repair decision, branch and SHA checks, and incremental review of a new commit. A test helper supplies the delivery receipt. Nothing is pushed.
