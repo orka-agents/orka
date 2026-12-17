@@ -41,6 +41,8 @@ import (
 
 const (
 	pickupLoadTasksEnv      = "ORKA_PICKUP_LOAD_TASKS"
+	pickupLoadLatencyEnv    = "ORKA_PICKUP_LOAD_API_LATENCY"
+	pickupLoadReportEnv     = "ORKA_PICKUP_LOAD_REPORT_ONLY"
 	pickupLoadDefaultQueued = 200
 	pickupLoadBusyPool      = "busy-pool"
 	pickupLoadBusyPoolUID   = "busy-pool-uid"
@@ -57,6 +59,31 @@ type pickupLoadCounts struct {
 	promptAttemptGets atomic.Int64
 	snapshotGets      atomic.Int64
 	eventLists        atomic.Int64
+	apiLatency        time.Duration
+}
+
+func newPickupLoadCounts(t *testing.T) *pickupLoadCounts {
+	t.Helper()
+	value := strings.TrimSpace(os.Getenv(pickupLoadLatencyEnv))
+	if value == "" {
+		return &pickupLoadCounts{}
+	}
+	latency, err := time.ParseDuration(value)
+	if err != nil || latency < 0 {
+		t.Fatalf("%s=%q, want a duration", pickupLoadLatencyEnv, value)
+	}
+	return &pickupLoadCounts{apiLatency: latency}
+}
+
+func (c *pickupLoadCounts) count(calls *atomic.Int64) {
+	calls.Add(1)
+	if c.apiLatency > 0 {
+		time.Sleep(c.apiLatency)
+	}
+}
+
+func pickupLoadReportOnly() bool {
+	return os.Getenv(pickupLoadReportEnv) != ""
 }
 
 type pickupLoadSnapshot struct {
@@ -111,17 +138,17 @@ type pickupLiveReader struct {
 func (r *pickupLiveReader) Get(ctx context.Context, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
 	switch object.(type) {
 	case *corev1alpha1.Task:
-		r.counts.liveTaskGets.Add(1)
+		r.counts.count(&r.counts.liveTaskGets)
 	case *corev1.Namespace:
-		r.counts.liveNamespaceGets.Add(1)
+		r.counts.count(&r.counts.liveNamespaceGets)
 	default:
-		r.counts.liveOtherGets.Add(1)
+		r.counts.count(&r.counts.liveOtherGets)
 	}
 	return r.Reader.Get(ctx, key, object, options...)
 }
 
 func (r *pickupLiveReader) List(ctx context.Context, list client.ObjectList, options ...client.ListOption) error {
-	r.counts.liveLists.Add(1)
+	r.counts.count(&r.counts.liveLists)
 	return r.Reader.List(ctx, list, options...)
 }
 
@@ -189,22 +216,22 @@ func (c *pickupCachedClient) List(ctx context.Context, list client.ObjectList, o
 }
 
 func (c *pickupCachedClient) Create(ctx context.Context, object client.Object, options ...client.CreateOption) error {
-	c.counts.writes.Add(1)
+	c.counts.count(&c.counts.writes)
 	return c.Client.Create(ctx, object, options...)
 }
 
 func (c *pickupCachedClient) Update(ctx context.Context, object client.Object, options ...client.UpdateOption) error {
-	c.counts.writes.Add(1)
+	c.counts.count(&c.counts.writes)
 	return c.Client.Update(ctx, object, options...)
 }
 
 func (c *pickupCachedClient) Patch(ctx context.Context, object client.Object, patch client.Patch, options ...client.PatchOption) error {
-	c.counts.writes.Add(1)
+	c.counts.count(&c.counts.writes)
 	return c.Client.Patch(ctx, object, patch, options...)
 }
 
 func (c *pickupCachedClient) Delete(ctx context.Context, object client.Object, options ...client.DeleteOption) error {
-	c.counts.writes.Add(1)
+	c.counts.count(&c.counts.writes)
 	return c.Client.Delete(ctx, object, options...)
 }
 
@@ -218,12 +245,12 @@ type pickupStatusWriter struct {
 }
 
 func (w *pickupStatusWriter) Update(ctx context.Context, object client.Object, options ...client.SubResourceUpdateOption) error {
-	w.parent.counts.writes.Add(1)
+	w.parent.counts.count(&w.parent.counts.writes)
 	return w.SubResourceWriter.Update(ctx, object, options...)
 }
 
 func (w *pickupStatusWriter) Patch(ctx context.Context, object client.Object, patch client.Patch, options ...client.SubResourcePatchOption) error {
-	w.parent.counts.writes.Add(1)
+	w.parent.counts.count(&w.parent.counts.writes)
 	err := w.SubResourceWriter.Patch(ctx, object, patch, options...)
 	if task, ok := object.(*corev1alpha1.Task); ok && err == nil && w.parent.onReserved != nil &&
 		task.Status.Execution != nil && task.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved {
@@ -238,17 +265,17 @@ type pickupCountingStore struct {
 }
 
 func (s *pickupCountingStore) GetPromptAttempt(ctx context.Context, id string) (*store.PromptAttempt, error) {
-	s.counts.promptAttemptGets.Add(1)
+	s.counts.count(&s.counts.promptAttemptGets)
 	return s.sealedTestStore.GetPromptAttempt(ctx, id)
 }
 
 func (s *pickupCountingStore) GetAgentExecutionSnapshot(ctx context.Context, key store.AgentExecutionSnapshotKey) (*store.AgentExecutionSnapshot, error) {
-	s.counts.snapshotGets.Add(1)
+	s.counts.count(&s.counts.snapshotGets)
 	return s.sealedTestStore.GetAgentExecutionSnapshot(ctx, key)
 }
 
 func (s *pickupCountingStore) ListExecutionEvents(ctx context.Context, filter store.ExecutionEventFilter) ([]store.ExecutionEvent, error) {
-	s.counts.eventLists.Add(1)
+	s.counts.count(&s.counts.eventLists)
 	return s.sealedTestStore.ListExecutionEvents(ctx, filter)
 }
 
@@ -344,9 +371,6 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 	if err != nil {
 		t.Fatal(err)
 	}
-	capacity := corev1alpha1.RuntimePoolCapacityStatus{
-		MaxResidentSessions: 1, MaxRunningPrompts: 1, ResidentSessions: 1, RunningPrompts: 1,
-	}
 	newPool := &corev1alpha1.RuntimePool{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: plan.PoolName, UID: types.UID("pool-uid"), Generation: 1},
 		Spec: corev1alpha1.RuntimePoolSpec{
@@ -356,27 +380,27 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 			Capacity: &corev1alpha1.RuntimePoolCapacitySpec{MaxResidentSessions: 1, MaxRunningPrompts: 1},
 		},
 		Status: corev1alpha1.RuntimePoolStatus{
-			Lifecycle: corev1alpha1.RuntimePoolLifecycleServing, AdmissionState: corev1alpha1.RuntimePoolAdmissionAccepting,
+			Lifecycle: corev1alpha1.RuntimePoolLifecycleServing,
 			ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{
 				PodNamespace: "orka-runtimes", PodName: "runtime-pod", PodAddress: parsed.Host,
 				PodUID: "pod-uid", BootID: "boot-id", RuntimeInstanceID: "pod-uid.boot-id", ControllerEpoch: 1,
 				ProtocolVersion: corev1alpha1.RuntimePoolProtocolHarnessV2, ProfileDigest: string(plan.Digest),
 				ProfileDigestSchemaVersion: strconv.FormatUint(uint64(harnessv2.ProfileDigestSchemaVersion), 10),
 			},
-			Capacity: capacity,
 		},
 	}
+	pickupLoadSetPoolLoad(newPool, 1)
 	busyPool := &corev1alpha1.RuntimePool{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: pickupLoadBusyPool, UID: types.UID(pickupLoadBusyPoolUID), Generation: 1},
 		Spec: corev1alpha1.RuntimePoolSpec{
 			DesiredReplicas: 1, Capacity: &corev1alpha1.RuntimePoolCapacitySpec{MaxResidentSessions: 1, MaxRunningPrompts: 1},
 		},
 		Status: corev1alpha1.RuntimePoolStatus{
-			Lifecycle: corev1alpha1.RuntimePoolLifecycleServing, AdmissionState: corev1alpha1.RuntimePoolAdmissionAccepting,
+			Lifecycle: corev1alpha1.RuntimePoolLifecycleServing,
 			ActiveInstance: &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "busy-pod.boot-id", ControllerEpoch: 1},
-			Capacity:       capacity,
 		},
 	}
+	pickupLoadSetPoolLoad(busyPool, 1)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "orka-runtimes", Name: "pool-auth-e1", Labels: map[string]string{
 			runtimePoolAuthLabel: "true", runtimePoolUIDLabel: string(newPool.UID),
@@ -451,7 +475,7 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 	for _, task := range bulk {
 		createAttempt(task)
 	}
-	counts := &pickupLoadCounts{}
+	counts := newPickupLoadCounts(t)
 	counting := &pickupCountingStore{sealedTestStore: controlStore, counts: counts}
 	fixture := &pickupLoadFixture{
 		kube: kube, counts: counts, newTask: newTask, queued: queued, running: running, freeSlots: freeSlots,
@@ -492,14 +516,39 @@ func (f *pickupLoadFixture) scan(t *testing.T, ctx context.Context) (pickupLoadS
 	return f.counts.snapshot().since(before), time.Since(started)
 }
 
-func (f *pickupLoadFixture) setNewPoolLoad(t *testing.T, ctx context.Context, residentSessions, runningPrompts int32) {
+func (f *pickupLoadFixture) settle(t *testing.T, ctx context.Context) {
+	t.Helper()
+	for range f.queued + 3 {
+		cost, _ := f.scan(t, ctx)
+		if (cost.liveReads() == 0 && cost.writes == 0) || (pickupLoadReportOnly() && cost.liveReads() >= int64(f.queued)) {
+			return
+		}
+	}
+	t.Fatal("dispatch scans never settled")
+}
+
+func pickupLoadSetPoolLoad(pool *corev1alpha1.RuntimePool, running int32) {
+	pool.Status.Capacity.MaxResidentSessions, pool.Status.Capacity.MaxRunningPrompts = 1, 1
+	pool.Status.Capacity.ResidentSessions, pool.Status.Capacity.RunningPrompts = running, running
+	condition := metav1.Condition{
+		Type: corev1alpha1.RuntimePoolConditionAdmissionReady, Status: metav1.ConditionTrue, Reason: "Serving",
+		LastTransitionTime: metav1.Now(),
+	}
+	pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionAccepting
+	if runtimePoolAtCapacity(pool.Status.Capacity) {
+		pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionClosed
+		condition.Status, condition.Reason = metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAtCapacity
+	}
+	pool.Status.Conditions = []metav1.Condition{condition}
+}
+
+func (f *pickupLoadFixture) setNewPoolLoad(t *testing.T, ctx context.Context, running int32) {
 	t.Helper()
 	pool := &corev1alpha1.RuntimePool{}
 	if err := f.kube.Get(ctx, f.newPool, pool); err != nil {
 		t.Fatal(err)
 	}
-	pool.Status.Capacity.ResidentSessions = residentSessions
-	pool.Status.Capacity.RunningPrompts = runningPrompts
+	pickupLoadSetPoolLoad(pool, running)
 	if err := f.kube.Status().Update(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -533,30 +582,30 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 
 	t.Run("worker slots saturated", func(t *testing.T) {
 		fixture := newPickupLoadFixture(t, ctx, queued, running, 0)
-		fixture.scan(t, ctx)
+		fixture.settle(t, ctx)
 		steady, elapsed := fixture.scan(t, ctx)
 		t.Logf("PICKUP dispatchScan saturated queued=%d running=%d: %s wall=%s", queued, running, steady, elapsed)
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while every worker slot is held", state)
 		}
-		if steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets > int64(queued+1) {
+		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets > int64(queued+1)) {
 			t.Fatalf("scan with no free worker slot did per-Task API work: %s", steady)
 		}
 	})
 
 	t.Run("pool backpressure then pickup", func(t *testing.T) {
 		fixture := newPickupLoadFixture(t, ctx, queued, running, 4)
-		fixture.scan(t, ctx)
+		fixture.settle(t, ctx)
 		steady, elapsed := fixture.scan(t, ctx)
 		t.Logf("PICKUP dispatchScan poolBackpressure queued=%d running=%d freeSlots=4: %s wall=%s", queued, running, steady, elapsed)
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while its RuntimePool is full", state)
 		}
-		if steady.liveReads() != 0 || steady.writes != 0 || steady.cachedGets > 8 {
+		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.cachedGets > 8) {
 			t.Fatalf("scan over Tasks waiting on full RuntimePools did per-Task API work: %s", steady)
 		}
 
-		fixture.setNewPoolLoad(t, ctx, 0, 0)
+		fixture.setNewPoolLoad(t, ctx, 0)
 		scanCtx, cancelScan := context.WithCancel(ctx)
 		before := fixture.counts.snapshot()
 		started := time.Now()
@@ -572,7 +621,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		pickup := fixture.reservedAtN.since(before)
 		t.Logf("PICKUP newTaskReservation queued=%d running=%d freeSlots=4: %s wall=%s",
 			queued, running, pickup, fixture.reservedAt.Sub(started))
-		if pickup.liveReads() > 8 || pickup.writes > 4 {
+		if !pickupLoadReportOnly() && (pickup.liveReads() > 8 || pickup.writes > 4) {
 			t.Fatalf("reserving one Task behind %d waiting Tasks scaled with the queue: %s", queued, pickup)
 		}
 	})
@@ -591,7 +640,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		}
 		fixture.scan(t, ctx)
 		fixture.scan(t, ctx)
-		fixture.setNewPoolLoad(t, ctx, 0, 0)
+		fixture.setNewPoolLoad(t, ctx, 0)
 		scanCtx, cancelScan := context.WithCancel(ctx)
 		err := fixture.dispatcher.dispatchScan(scanCtx, true)
 		cancelScan()
@@ -643,7 +692,7 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	counts := &pickupLoadCounts{}
+	counts := newPickupLoadCounts(t)
 	controlStore := &pickupCountingStore{sealedTestStore: sealedStore(t, sqlite.NewStore(db, "test")), counts: counts}
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
@@ -741,7 +790,7 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = db.Close() })
-		counts := &pickupLoadCounts{}
+		counts := newPickupLoadCounts(t)
 		dispatcher := &ACPDispatcher{
 			Client: &pickupCachedClient{Client: kube, counts: counts}, APIReader: &pickupLiveReader{Reader: kube, counts: counts},
 			Store: sealedStore(t, sqlite.NewStore(db, "test")),
@@ -759,7 +808,7 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 		dispatcher.watchTaskCancellation(watchCtx, cancelWatch, client.ObjectKeyFromObject(task))
 		seen := counts.snapshot()
 		t.Logf("PICKUP cancellationWatch perRunningTask over %s: %s", observed, seen)
-		if seen.liveReads() != 0 || seen.cachedGets < 1 {
+		if !pickupLoadReportOnly() && (seen.liveReads() != 0 || seen.cachedGets < 1) {
 			t.Fatalf("steady cancellation watch: %s, want cached reads only", seen)
 		}
 	})

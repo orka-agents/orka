@@ -87,7 +87,12 @@ var (
 	errACPRuntimePoolAtCapacity      = errors.New("RuntimePool is at capacity")
 	errACPRuntimePoolNotAdmitting    = errors.New("RuntimePool is not admitting work")
 	errACPRuntimePoolReservationLost = errors.New("RuntimePool capacity reservation is no longer held")
+
+	errACPRuntimePoolInstanceIneligible = fmt.Errorf("%w: RuntimePool is not eligible for exact-instance admission on the current controller epoch", errACPRuntimePoolNotAdmitting)
+	errACPRuntimePoolSlotsClaimed       = fmt.Errorf("%w: RuntimePool has no unclaimed resident or prompt slot", errACPRuntimePoolAtCapacity)
 )
+
+const acpCapacityWaitRecordsPerScan = 32
 
 type acpReservedRetryStage string
 
@@ -337,14 +342,19 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
-	fullPools := newACPFullRuntimePoolScan(d, time.Now().UTC())
+	refusals := newACPRuntimePoolRefusalScan(d, fence.Epoch, time.Now().UTC())
+	capacityWaitRecords := 0
 dispatchLoop:
 	for _, queuedTask := range queued {
 		select {
 		case d.sem <- struct{}{}:
-			if fullPools.stillFullFor(ctx, queuedTask) {
+			refused, recorded := refusals.refuses(ctx, queuedTask)
+			if refused && (recorded || capacityWaitRecords >= acpCapacityWaitRecordsPerScan) {
 				<-d.sem
 				continue
+			}
+			if refused {
+				capacityWaitRecords++
 			}
 			if !d.markActive(queuedTask.UID) {
 				<-d.sem
@@ -354,12 +364,16 @@ dispatchLoop:
 			if reserveErr != nil || task == nil {
 				<-d.sem
 				d.unmarkActive(queuedTask.UID)
+				if !refused {
+					refusals.forget(queuedTask)
+				}
 				if reserveErr != nil && !errors.Is(reserveErr, context.Canceled) {
 					logf.FromContext(ctx).Error(reserveErr, "ACP task reservation failed", "namespace", queuedTask.Namespace, "task", queuedTask.Name)
 				}
 				continue
 			}
 			timer.reserved++
+			refusals.observe(target.pool.DeepCopy())
 			go func(task *corev1alpha1.Task, target acpDispatchTarget) {
 				defer func() {
 					<-d.sem
@@ -3528,14 +3542,14 @@ func runtimePoolReservationAdmission(
 	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing ||
 		(requiresNewSession && pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting) ||
 		active == nil || active.ControllerEpoch != controllerEpoch || strings.TrimSpace(active.RuntimeInstanceID) == "" {
-		return "", fmt.Errorf("%w: RuntimePool is not eligible for exact-instance admission on the current controller epoch", errACPRuntimePoolNotAdmitting)
+		return "", errACPRuntimePoolInstanceIneligible
 	}
 	maxResident, maxPrompts := effectiveRuntimePoolCapacityLimits(pool)
 	reservedResident, reservedPrompts := runtimePoolReservedSlots(reservations)
 	if int64(pool.Status.Capacity.ResidentSessions)+reservedResident+int64(residentSlots) > maxResident ||
 		int64(pool.Status.Capacity.RunningPrompts)+reservedPrompts+int64(promptSlots) > maxPrompts ||
 		len(reservations) >= corev1alpha1.MaxRuntimePoolCapacityReservations {
-		return "", fmt.Errorf("%w: RuntimePool has no unclaimed resident or prompt slot", errACPRuntimePoolAtCapacity)
+		return "", errACPRuntimePoolSlotsClaimed
 	}
 	return active.RuntimeInstanceID, nil
 }
@@ -3841,68 +3855,73 @@ func (d *ACPDispatcher) queuedTaskMayNeedSettlementBeforeAdmission(task *corev1a
 	return binding != nil && binding.Agent != nil && binding.Agent.Identity != nil
 }
 
-type acpFullRuntimePoolScan struct {
+type acpRuntimePoolRefusalScan struct {
 	dispatcher *ACPDispatcher
 	now        time.Time
 	epoch      int64
-	fenced     bool
-	pools      map[types.NamespacedName]*acpFullRuntimePoolView
+	pools      map[types.NamespacedName]*acpRuntimePoolRefusalView
 }
 
-type acpFullRuntimePoolView struct {
+type acpRuntimePoolRefusalView struct {
 	pool         *corev1alpha1.RuntimePool
 	reservations []corev1alpha1.RuntimePoolCapacityReservationStatus
 	usable       bool
 }
 
-func newACPFullRuntimePoolScan(d *ACPDispatcher, now time.Time) *acpFullRuntimePoolScan {
-	return &acpFullRuntimePoolScan{dispatcher: d, now: now, pools: make(map[types.NamespacedName]*acpFullRuntimePoolView)}
+func newACPRuntimePoolRefusalScan(d *ACPDispatcher, epoch int64, now time.Time) *acpRuntimePoolRefusalScan {
+	return &acpRuntimePoolRefusalScan{
+		dispatcher: d, now: now, epoch: epoch, pools: make(map[types.NamespacedName]*acpRuntimePoolRefusalView),
+	}
 }
 
-func (s *acpFullRuntimePoolScan) view(ctx context.Context, key types.NamespacedName) *acpFullRuntimePoolView {
+func (s *acpRuntimePoolRefusalScan) view(ctx context.Context, key types.NamespacedName) *acpRuntimePoolRefusalView {
 	if view, seen := s.pools[key]; seen {
 		return view
 	}
-	view := &acpFullRuntimePoolView{}
-	s.pools[key] = view
-	if !s.fenced {
-		fence, err := s.dispatcher.Epochs.CurrentFence(ctx)
-		if err != nil {
-			return view
-		}
-		s.epoch, s.fenced = fence.Epoch, true
-	}
 	pool := &corev1alpha1.RuntimePool{}
 	if err := s.dispatcher.Client.Get(ctx, key, pool); err != nil {
+		view := &acpRuntimePoolRefusalView{}
+		s.pools[key] = view
 		return view
 	}
+	return s.observe(pool)
+}
+
+func (s *acpRuntimePoolRefusalScan) observe(pool *corev1alpha1.RuntimePool) *acpRuntimePoolRefusalView {
+	if pool == nil {
+		return nil
+	}
 	reservations, changed := activeRuntimePoolReservations(pool, s.epoch, s.now)
-	view.pool, view.reservations, view.usable = pool, reservations, !changed
+	view := &acpRuntimePoolRefusalView{pool: pool, reservations: reservations, usable: !changed}
+	s.pools[client.ObjectKeyFromObject(pool)] = view
 	return view
 }
 
-func (s *acpFullRuntimePoolScan) stillFullFor(ctx context.Context, task *corev1alpha1.Task) bool {
-	if s == nil || task == nil || task.Status.Execution == nil {
-		return false
+func (s *acpRuntimePoolRefusalScan) forget(task *corev1alpha1.Task) {
+	delete(s.pools, types.NamespacedName{Namespace: task.Namespace, Name: strings.TrimSpace(task.Status.Execution.RuntimePoolName)})
+}
+
+func (s *acpRuntimePoolRefusalScan) refuses(ctx context.Context, task *corev1alpha1.Task) (bool, bool) {
+	if task == nil || task.Status.Execution == nil {
+		return false, false
 	}
 	execution := task.Status.Execution
 	poolName := strings.TrimSpace(execution.RuntimePoolName)
 	poolUID := strings.TrimSpace(execution.RuntimePoolUID)
 	if execution.State != corev1alpha1.TaskExecutionStateQueued || poolName == "" || poolUID == "" || task.UID == "" ||
-		execution.Attempt < 1 || execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity ||
-		execution.Message == "" || strings.TrimSpace(execution.AgentRuntimeName) != "" {
-		return false
+		execution.Attempt < 1 || execution.ControllerEpoch != s.epoch || strings.TrimSpace(execution.AgentRuntimeName) != "" {
+		return false, false
 	}
 	view := s.view(ctx, types.NamespacedName{Namespace: task.Namespace, Name: poolName})
-	if !view.usable || execution.ControllerEpoch != s.epoch || string(view.pool.UID) != poolUID {
-		return false
+	if !view.usable || string(view.pool.UID) != poolUID {
+		return false, false
 	}
 	identity := acpRuntimePoolReservationIdentity{
 		PoolUID: view.pool.UID, TaskUID: task.UID, Attempt: execution.Attempt, ControllerEpoch: s.epoch,
 	}
 	for i := range view.reservations {
 		if runtimePoolReservationMatches(view.reservations[i], identity) {
-			return false
+			return false, false
 		}
 	}
 	residentSlots := int32(1)
@@ -3910,7 +3929,29 @@ func (s *acpFullRuntimePoolScan) stillFullFor(ctx context.Context, task *corev1a
 		residentSlots = 0
 	}
 	_, admissionErr := runtimePoolReservationAdmission(view.pool, view.reservations, s.epoch, residentSlots, 1)
-	return errors.Is(admissionErr, errACPRuntimePoolAtCapacity) && admissionErr.Error() == execution.Message
+	if admissionErr == nil {
+		return false, false
+	}
+	if _, unavailable := runtimePoolToolboxUnavailableMessage(view.pool); unavailable {
+		return false, false
+	}
+	return true, acpCapacityWaitRecorded(execution, view.pool, admissionErr)
+}
+
+func acpCapacityWaitRecorded(
+	execution *corev1alpha1.TaskExecutionStatus,
+	pool *corev1alpha1.RuntimePool,
+	admissionErr error,
+) bool {
+	if execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity {
+		return false
+	}
+	if execution.Message == admissionErr.Error() {
+		return true
+	}
+	waitsForSlot := errors.Is(admissionErr, errACPRuntimePoolAtCapacity) || acpSharedRuntimePoolClosedAtCapacity(pool)
+	return waitsForSlot && (execution.Message == errACPRuntimePoolInstanceIneligible.Error() ||
+		execution.Message == errACPRuntimePoolSlotsClaimed.Error())
 }
 
 func (d *ACPDispatcher) settleQueuedTaskBeforeAdmission(ctx context.Context, queued *corev1alpha1.Task) (bool, error) {

@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -72,7 +73,7 @@ func TestACPDispatcherQueuedTaskSettlementPredicate(t *testing.T) {
 	}
 }
 
-func TestACPDispatcherFullRuntimePoolScan(t *testing.T) {
+func TestACPDispatcherRuntimePoolRefusalScan(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture := newPickupLoadFixture(t, ctx, 1, 0, 1)
@@ -106,16 +107,36 @@ func TestACPDispatcherFullRuntimePoolScan(t *testing.T) {
 		mutatePool func(*corev1alpha1.RuntimePool)
 		noPool     bool
 		want       bool
+		unrecorded bool
 	}{
 		{name: "pool still full", want: true},
+		{name: "full pool reopened before its counters dropped", want: true, mutatePool: func(pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState, pool.Status.Conditions = corev1alpha1.RuntimePoolAdmissionAccepting, nil
+		}},
+		{name: "session Task on a full pool", want: true, mutateTask: func(task *corev1alpha1.Task) {
+			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "session"}
+		}},
 		{name: "pool freed a slot", mutatePool: func(pool *corev1alpha1.RuntimePool) {
-			pool.Status.Capacity.ResidentSessions, pool.Status.Capacity.RunningPrompts = 0, 0
+			pickupLoadSetPoolLoad(pool, 0)
 		}},
 		{name: "pool raised its limits", mutatePool: func(pool *corev1alpha1.RuntimePool) {
 			pool.Status.Capacity.MaxResidentSessions, pool.Status.Capacity.MaxRunningPrompts = 2, 2
+			pool.Status.AdmissionState, pool.Status.Conditions = corev1alpha1.RuntimePoolAdmissionAccepting, nil
 		}},
-		{name: "pool stopped admitting", mutatePool: func(pool *corev1alpha1.RuntimePool) {
+		{name: "pool stopped admitting", want: true, mutatePool: func(pool *corev1alpha1.RuntimePool) {
 			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionDraining
+		}},
+		{name: "pool stopped admitting after a slot wait", want: true, unrecorded: true, mutateTask: func(task *corev1alpha1.Task) {
+			task.Status.Execution.Message = errACPRuntimePoolSlotsClaimed.Error()
+		}, mutatePool: func(pool *corev1alpha1.RuntimePool) {
+			pool.Status.AdmissionState = corev1alpha1.RuntimePoolAdmissionDraining
+		}},
+		{name: "pool cannot bind a toolbox", mutatePool: func(pool *corev1alpha1.RuntimePool) {
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStarting
+			pool.Status.Conditions = []metav1.Condition{{
+				Type: corev1alpha1.RuntimePoolConditionRolloutReady, Status: metav1.ConditionFalse,
+				Reason: corev1alpha1.RuntimePoolReasonToolboxUnavailable, Message: "toolbox missing",
+			}}
 		}},
 		{name: "pool replaced", mutatePool: func(pool *corev1alpha1.RuntimePool) {
 			pool.UID = "replacement-pool-uid"
@@ -127,10 +148,10 @@ func TestACPDispatcherFullRuntimePoolScan(t *testing.T) {
 			pool.Status.Capacity.Reservations = append(pool.Status.Capacity.Reservations, reservation(waiting.UID, now.Add(time.Minute)))
 		}},
 		{name: "pool missing", noPool: true},
-		{name: "wait not recorded", mutateTask: func(task *corev1alpha1.Task) {
+		{name: "wait not recorded", want: true, unrecorded: true, mutateTask: func(task *corev1alpha1.Task) {
 			task.Status.Execution.Reason, task.Status.Execution.Message = "", ""
 		}},
-		{name: "recorded wait differs", mutateTask: func(task *corev1alpha1.Task) {
+		{name: "recorded wait differs", want: true, unrecorded: true, mutateTask: func(task *corev1alpha1.Task) {
 			task.Status.Execution.Message = errACPRuntimePoolNotAdmitting.Error()
 		}},
 		{name: "reserved task", mutateTask: func(task *corev1alpha1.Task) {
@@ -162,9 +183,10 @@ func TestACPDispatcherFullRuntimePoolScan(t *testing.T) {
 			}
 			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 			dispatcher := &ACPDispatcher{Client: kube, Epochs: fixture.dispatcher.Epochs}
-			scan := newACPFullRuntimePoolScan(dispatcher, now)
-			if got := scan.stillFullFor(ctx, task); got != test.want {
-				t.Fatalf("stillFullFor() = %t, want %t", got, test.want)
+			scan := newACPRuntimePoolRefusalScan(dispatcher, 1, now)
+			refused, recorded := scan.refuses(ctx, task)
+			if refused != test.want || recorded != (test.want && !test.unrecorded) {
+				t.Fatalf("refuses() = %t, %t, want %t, %t", refused, recorded, test.want, test.want && !test.unrecorded)
 			}
 		})
 	}
@@ -217,7 +239,7 @@ func TestACPDispatcherScanDropsTasksAwaitingEpochRecovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			fixture := newPickupLoadFixture(t, ctx, 0, 0, 1)
-			fixture.setNewPoolLoad(t, ctx, 0, 0)
+			fixture.setNewPoolLoad(t, ctx, 0)
 			held := &corev1alpha1.Task{}
 			if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), held); err != nil {
 				t.Fatal(err)
@@ -240,5 +262,82 @@ func TestACPDispatcherScanDropsTasksAwaitingEpochRecovery(t *testing.T) {
 				t.Fatalf("held Task changed from %#v to %#v", held.Status.Execution, after.Status.Execution)
 			}
 		})
+	}
+}
+
+func TestACPDispatcherScanSkipsTasksBehindAPoolItJustFilled(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const waiting = 20
+	fixture := newPickupLoadFixture(t, ctx, waiting, 0, 4)
+	fixture.settle(t, ctx)
+	for i := range waiting {
+		task := &corev1alpha1.Task{}
+		key := types.NamespacedName{Namespace: "default", Name: fmt.Sprintf("queued-%05d", i)}
+		if err := fixture.kube.Get(ctx, key, task); err != nil {
+			t.Fatal(err)
+		}
+		task.Status.Execution.RuntimePoolName = fixture.newPool.Name
+		task.Status.Execution.RuntimePoolUID = fixture.newTask.Status.Execution.RuntimePoolUID
+		task.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Add(time.Duration(i+1) * time.Millisecond).Format(time.RFC3339Nano)
+		status := *task.Status.DeepCopy()
+		if err := fixture.kube.Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		task.Status = status
+		if err := fixture.kube.Status().Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.setNewPoolLoad(t, ctx, 0)
+	scanCtx, cancelScan := context.WithCancel(ctx)
+	before := fixture.counts.snapshot()
+	err := fixture.dispatcher.dispatchScan(scanCtx, false)
+	cancelScan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.waitForIdleWorkers(t)
+	if fixture.reservedAt.IsZero() {
+		t.Fatalf("the oldest Task was not reserved; state=%s", fixture.newTaskState(t, ctx))
+	}
+	if cost := fixture.counts.snapshot().since(before); cost.liveTaskGets > 10 {
+		t.Fatalf("scan cost %s, want the %d Tasks behind the filled RuntimePool left unread", cost, waiting)
+	}
+	for i := range waiting {
+		task := &corev1alpha1.Task{}
+		key := types.NamespacedName{Namespace: "default", Name: fmt.Sprintf("queued-%05d", i)}
+		if err := fixture.kube.Get(ctx, key, task); err != nil {
+			t.Fatal(err)
+		}
+		if task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued {
+			t.Fatalf("%s overtook the older Task: state = %s", task.Name, task.Status.Execution.State)
+		}
+	}
+}
+
+func TestACPDispatcherScanBoundsNewCapacityWaitRecords(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const queued = 2*acpCapacityWaitRecordsPerScan + 5
+	fixture := newPickupLoadFixture(t, ctx, queued, 0, 1)
+	for _, want := range []int{acpCapacityWaitRecordsPerScan, 2 * acpCapacityWaitRecordsPerScan, queued + 1, queued + 1} {
+		cost, _ := fixture.scan(t, ctx)
+		if cost.liveTaskGets > 3*acpCapacityWaitRecordsPerScan {
+			t.Fatalf("scan cost %s, want at most %d Tasks recorded", cost, acpCapacityWaitRecordsPerScan)
+		}
+		tasks := &corev1alpha1.TaskList{}
+		if err := fixture.kube.List(ctx, tasks); err != nil {
+			t.Fatal(err)
+		}
+		recorded := 0
+		for i := range tasks.Items {
+			if tasks.Items[i].Status.Execution.Reason == corev1alpha1.TaskExecutionReasonWaitingForCapacity {
+				recorded++
+			}
+		}
+		if recorded != want {
+			t.Fatalf("recorded capacity waits = %d, want %d", recorded, want)
+		}
 	}
 }
