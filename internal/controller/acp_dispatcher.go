@@ -280,7 +280,7 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	}
 	defer timer.log(ctx)
 	var tasks corev1alpha1.TaskList
-	if err := d.Client.List(ctx, &tasks); err != nil {
+	if err := d.Client.List(ctx, &tasks, client.UnsafeDisableDeepCopy); err != nil {
 		return err
 	}
 	timer.mark("list")
@@ -303,13 +303,20 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 			hasPool == hasExternal {
 			continue
 		}
-		queued = append(queued, task.DeepCopy())
+		queued = append(queued, task)
 	}
-	sortACPTasksByQueuePriority(queued, time.Now().UTC())
+	scanStarted := time.Now().UTC()
+	sortACPTasksByQueuePriority(queued, scanStarted)
 	timer.queued = len(queued)
 	admissible := queued[:0]
 	for _, queuedTask := range queued {
 		acpPreDispatch.mark(queuedTask, acpPreDispatchScanned)
+		if !d.queuedTaskMayNeedSettlementBeforeAdmission(queuedTask, scanStarted) {
+			if !d.isActive(queuedTask.UID) {
+				admissible = append(admissible, queuedTask)
+			}
+			continue
+		}
 		keep, err := d.settleQueuedTaskBeforeAdmission(ctx, queuedTask)
 		if err != nil {
 			return fmt.Errorf("settle ACP task before admission %s/%s: %w", queuedTask.Namespace, queuedTask.Name, err)
@@ -323,10 +330,15 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
+	fullPools := newACPFullRuntimePoolScan(d, time.Now().UTC())
 dispatchLoop:
 	for _, queuedTask := range queued {
 		select {
 		case d.sem <- struct{}{}:
+			if fullPools.stillFullFor(ctx, queuedTask) {
+				<-d.sem
+				continue
+			}
 			if !d.markActive(queuedTask.UID) {
 				<-d.sem
 				continue
@@ -379,7 +391,7 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 		if task.Status.Execution.Attempt < 1 || strings.TrimSpace(task.Status.Execution.PromptID) == "" {
 			continue
 		}
-		if d.deliveryRecoverySettled(task, fence.Epoch) {
+		if d.deliveryRecoverySettled(task, fence.Epoch) || d.isActive(task.UID) {
 			continue
 		}
 		attemptID, idErr := promptAttemptIDFromTask(task)
@@ -3789,6 +3801,95 @@ func taskDeadlineFromTimeout(task *corev1alpha1.Task, now time.Time, timeout tim
 	return startedAt.Add(timeout)
 }
 
+func (d *ACPDispatcher) queuedTaskMayNeedSettlementBeforeAdmission(task *corev1alpha1.Task, now time.Time) bool {
+	if task == nil {
+		return false
+	}
+	if !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled || acpTaskCancelRequested(task) {
+		return true
+	}
+	if deadline, hasDeadline := acpTaskDeadline(task, now); hasDeadline && !now.Before(deadline) {
+		return true
+	}
+	binding := task.Status.AgentExecutionBinding
+	if checkBoundRuntimeServedByProviderProxy(d.ACPProviderProxyEntraIdentity, binding) != nil {
+		return true
+	}
+	return binding != nil && binding.Agent != nil && binding.Agent.Identity != nil
+}
+
+type acpFullRuntimePoolScan struct {
+	dispatcher *ACPDispatcher
+	now        time.Time
+	epoch      int64
+	fenced     bool
+	pools      map[types.NamespacedName]*acpFullRuntimePoolView
+}
+
+type acpFullRuntimePoolView struct {
+	pool         *corev1alpha1.RuntimePool
+	reservations []corev1alpha1.RuntimePoolCapacityReservationStatus
+	usable       bool
+}
+
+func newACPFullRuntimePoolScan(d *ACPDispatcher, now time.Time) *acpFullRuntimePoolScan {
+	return &acpFullRuntimePoolScan{dispatcher: d, now: now, pools: make(map[types.NamespacedName]*acpFullRuntimePoolView)}
+}
+
+func (s *acpFullRuntimePoolScan) view(ctx context.Context, key types.NamespacedName) *acpFullRuntimePoolView {
+	if view, seen := s.pools[key]; seen {
+		return view
+	}
+	view := &acpFullRuntimePoolView{}
+	s.pools[key] = view
+	if !s.fenced {
+		fence, err := s.dispatcher.Epochs.CurrentFence(ctx)
+		if err != nil {
+			return view
+		}
+		s.epoch, s.fenced = fence.Epoch, true
+	}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := s.dispatcher.Client.Get(ctx, key, pool); err != nil {
+		return view
+	}
+	reservations, changed := activeRuntimePoolReservations(pool, s.epoch, s.now)
+	view.pool, view.reservations, view.usable = pool, reservations, !changed
+	return view
+}
+
+func (s *acpFullRuntimePoolScan) stillFullFor(ctx context.Context, task *corev1alpha1.Task) bool {
+	if s == nil || task == nil || task.Status.Execution == nil {
+		return false
+	}
+	execution := task.Status.Execution
+	poolName := strings.TrimSpace(execution.RuntimePoolName)
+	poolUID := strings.TrimSpace(execution.RuntimePoolUID)
+	if execution.State != corev1alpha1.TaskExecutionStateQueued || poolName == "" || poolUID == "" || task.UID == "" ||
+		execution.Attempt < 1 || execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity ||
+		execution.Message == "" || strings.TrimSpace(execution.AgentRuntimeName) != "" {
+		return false
+	}
+	view := s.view(ctx, types.NamespacedName{Namespace: task.Namespace, Name: poolName})
+	if !view.usable || execution.ControllerEpoch != s.epoch || string(view.pool.UID) != poolUID {
+		return false
+	}
+	identity := acpRuntimePoolReservationIdentity{
+		PoolUID: view.pool.UID, TaskUID: task.UID, Attempt: execution.Attempt, ControllerEpoch: s.epoch,
+	}
+	for i := range view.reservations {
+		if runtimePoolReservationMatches(view.reservations[i], identity) {
+			return false
+		}
+	}
+	residentSlots := int32(1)
+	if task.Spec.SessionRef != nil {
+		residentSlots = 0
+	}
+	_, admissionErr := runtimePoolReservationAdmission(view.pool, view.reservations, s.epoch, residentSlots, 1)
+	return errors.Is(admissionErr, errACPRuntimePoolAtCapacity) && admissionErr.Error() == execution.Message
+}
+
 func (d *ACPDispatcher) settleQueuedTaskBeforeAdmission(ctx context.Context, queued *corev1alpha1.Task) (bool, error) {
 	if queued == nil {
 		return false, nil
@@ -4030,10 +4131,13 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 				}
 			}
 			if errors.Is(claimErr, errACPRuntimePoolAtCapacity) || errors.Is(claimErr, errACPRuntimePoolNotAdmitting) {
-				_ = d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
-					status.Reason = corev1alpha1.TaskExecutionReasonWaitingForCapacity
-					status.Message = claimErr.Error()
-				})
+				if task.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity ||
+					task.Status.Execution.Message != claimErr.Error() {
+					_ = d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
+						status.Reason = corev1alpha1.TaskExecutionReasonWaitingForCapacity
+						status.Message = claimErr.Error()
+					})
+				}
 				return nil, acpDispatchTarget{}, nil
 			}
 			return nil, acpDispatchTarget{}, claimErr

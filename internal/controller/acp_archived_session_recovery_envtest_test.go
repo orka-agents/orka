@@ -170,7 +170,9 @@ type taskListSignalClient struct {
 }
 
 func (c *taskListSignalClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, ok := list.(*corev1alpha1.TaskList); ok && len(opts) == 0 && c.lists.Add(1) == c.signalAt {
+	applied := (&client.ListOptions{}).ApplyOptions(opts)
+	unfiltered := applied.LabelSelector == nil && applied.FieldSelector == nil && applied.Namespace == ""
+	if _, ok := list.(*corev1alpha1.TaskList); ok && unfiltered && c.lists.Add(1) == c.signalAt {
 		close(c.signal)
 	}
 	return c.Client.List(ctx, list, opts...)

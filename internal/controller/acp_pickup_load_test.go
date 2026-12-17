@@ -22,6 +22,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -32,6 +33,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
@@ -126,6 +128,50 @@ type pickupCachedClient struct {
 	client.Client
 	counts     *pickupLoadCounts
 	onReserved func(*corev1alpha1.Task)
+	shared     *pickupSharedLists
+}
+
+type pickupSharedLists struct {
+	mu     sync.Mutex
+	handed []pickupSharedList
+}
+
+type pickupSharedList struct {
+	informer *corev1alpha1.TaskList
+	pristine *corev1alpha1.TaskList
+}
+
+func (s *pickupSharedLists) list(ctx context.Context, reader client.Reader, out client.ObjectList, options ...client.ListOption) error {
+	applied := (&client.ListOptions{}).ApplyOptions(options)
+	if applied.UnsafeDisableDeepCopy == nil || !*applied.UnsafeDisableDeepCopy {
+		return reader.List(ctx, out, options...)
+	}
+	tasks, ok := out.(*corev1alpha1.TaskList)
+	if !ok {
+		return fmt.Errorf("%T was listed without copies; only the dispatch scan's Task list may be", out)
+	}
+	informer := &corev1alpha1.TaskList{}
+	if err := reader.List(ctx, informer, options...); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.handed = append(s.handed, pickupSharedList{informer: informer, pristine: informer.DeepCopy()})
+	s.mu.Unlock()
+	tasks.ListMeta = informer.ListMeta
+	tasks.Items = append(tasks.Items[:0], informer.Items...)
+	return nil
+}
+
+func (s *pickupSharedLists) requireUntouched(t *testing.T) int {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, handed := range s.handed {
+		if !apiequality.Semantic.DeepEqual(handed.informer, handed.pristine) {
+			t.Fatal("dispatch scan changed Tasks it shares with the informer cache")
+		}
+	}
+	return len(s.handed)
 }
 
 func (c *pickupCachedClient) Get(ctx context.Context, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
@@ -135,6 +181,9 @@ func (c *pickupCachedClient) Get(ctx context.Context, key client.ObjectKey, obje
 
 func (c *pickupCachedClient) List(ctx context.Context, list client.ObjectList, options ...client.ListOption) error {
 	c.counts.cachedLists.Add(1)
+	if c.shared != nil {
+		return c.shared.list(ctx, c.Client, list, options...)
+	}
 	return c.Client.List(ctx, list, options...)
 }
 
@@ -217,6 +266,7 @@ func pickupLoadQueuedTasks(t *testing.T) int {
 
 type pickupLoadFixture struct {
 	dispatcher *ACPDispatcher
+	cached     *pickupCachedClient
 	kube       client.Client
 	counts     *pickupLoadCounts
 	newTask    *corev1alpha1.Task
@@ -427,7 +477,7 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 			dispatcher.sem <- struct{}{}
 		}
 	}
-	fixture.dispatcher = dispatcher
+	fixture.dispatcher, fixture.cached = dispatcher, cached
 	return fixture
 }
 
@@ -488,6 +538,9 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while every worker slot is held", state)
 		}
+		if steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets > int64(queued+1) {
+			t.Fatalf("scan with no free worker slot did per-Task API work: %s", steady)
+		}
 	})
 
 	t.Run("pool backpressure then pickup", func(t *testing.T) {
@@ -497,6 +550,9 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		t.Logf("PICKUP dispatchScan poolBackpressure queued=%d running=%d freeSlots=4: %s wall=%s", queued, running, steady, elapsed)
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while its RuntimePool is full", state)
+		}
+		if steady.liveReads() != 0 || steady.writes != 0 || steady.cachedGets > 8 {
+			t.Fatalf("scan over Tasks waiting on full RuntimePools did per-Task API work: %s", steady)
 		}
 
 		fixture.setNewPoolLoad(t, ctx, 0, 0)
@@ -512,8 +568,48 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		if fixture.reservedAt.IsZero() {
 			t.Fatalf("new task was not reserved by the scan after its RuntimePool freed a slot; state=%s", fixture.newTaskState(t, ctx))
 		}
+		pickup := fixture.reservedAtN.since(before)
 		t.Logf("PICKUP newTaskReservation queued=%d running=%d freeSlots=4: %s wall=%s",
-			queued, running, fixture.reservedAtN.since(before), fixture.reservedAt.Sub(started))
+			queued, running, pickup, fixture.reservedAt.Sub(started))
+		if pickup.liveReads() > 8 || pickup.writes > 4 {
+			t.Fatalf("reserving one Task behind %d waiting Tasks scaled with the queue: %s", queued, pickup)
+		}
+	})
+
+	t.Run("informer objects stay untouched", func(t *testing.T) {
+		fixture := newPickupLoadFixture(t, ctx, 8, 2, 4)
+		fixture.cached.shared = &pickupSharedLists{}
+		cancelled := &corev1alpha1.Task{}
+		cancelledKey := types.NamespacedName{Namespace: "default", Name: "queued-00003"}
+		if err := fixture.kube.Get(ctx, cancelledKey, cancelled); err != nil {
+			t.Fatal(err)
+		}
+		cancelled.Annotations[labels.AnnotationCancelRequested] = "stop"
+		if err := fixture.kube.Update(ctx, cancelled); err != nil {
+			t.Fatal(err)
+		}
+		fixture.scan(t, ctx)
+		fixture.scan(t, ctx)
+		fixture.setNewPoolLoad(t, ctx, 0, 0)
+		scanCtx, cancelScan := context.WithCancel(ctx)
+		err := fixture.dispatcher.dispatchScan(scanCtx, true)
+		cancelScan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.waitForIdleWorkers(t)
+		if taskLists := fixture.cached.shared.requireUntouched(t); taskLists != 3 {
+			t.Fatalf("dispatch scans read %d shared Task lists, want one per scan", taskLists)
+		}
+		if err := fixture.kube.Get(ctx, cancelledKey, cancelled); err != nil {
+			t.Fatal(err)
+		}
+		if cancelled.Status.Execution.State != corev1alpha1.TaskExecutionStateCancelled {
+			t.Fatalf("cancel-requested queued Task state = %s, want Cancelled", cancelled.Status.Execution.State)
+		}
+		if fixture.reservedAt.IsZero() {
+			t.Fatalf("new task was not reserved from shared informer objects; state=%s", fixture.newTaskState(t, ctx))
+		}
 	})
 }
 
