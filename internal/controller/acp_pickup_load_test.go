@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	klabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
@@ -37,6 +38,7 @@ import (
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	kubestore "github.com/orka-agents/orka/internal/store/kube"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 )
 
@@ -84,7 +86,22 @@ func (c *pickupLoadCounts) count(calls *atomic.Int64) {
 }
 
 func pickupLoadReportOnly() bool {
-	return os.Getenv(pickupLoadReportEnv) != ""
+	report, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(pickupLoadReportEnv)))
+	return err == nil && report
+}
+
+func TestPickupLoadReportOnly(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		enabled bool
+	}{
+		{"", false}, {"false", false}, {"0", false}, {"invalid", false}, {"true", true}, {"1", true},
+	} {
+		t.Setenv(pickupLoadReportEnv, tc.value)
+		if got := pickupLoadReportOnly(); got != tc.enabled {
+			t.Fatalf("report only for %q = %t, want %t", tc.value, got, tc.enabled)
+		}
+	}
 }
 
 type pickupLoadSnapshot struct {
@@ -435,6 +452,10 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	reader := pickupControlReader{Reader: controlStore.kube, cluster: controlStore.controlTestCluster}
+	if err := kubestore.WithAPIReader(reader)(controlStore.kubeControlStore); err != nil {
+		t.Fatal(err)
+	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
 		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
 		WithObjects(objects...).Build()
@@ -520,8 +541,10 @@ func (f *pickupLoadFixture) scan(t *testing.T, ctx context.Context) (pickupLoadS
 func (f *pickupLoadFixture) settle(t *testing.T, ctx context.Context) {
 	t.Helper()
 	for range f.queued + 3 {
-		cost, _ := f.scan(t, ctx)
-		if (cost.liveReads() == 0 && cost.writes == 0) || (pickupLoadReportOnly() && cost.liveReads() >= int64(f.queued)) {
+		cost, elapsed := f.scan(t, ctx)
+		t.Logf("WARMUP queued=%d reads=%d attempts=%d elapsed=%v", f.queued, cost.liveReads(), cost.promptAttemptGets, elapsed)
+		quiet := cost.liveReads() == 0 && cost.writes == 0 && cost.promptAttemptGets == 0
+		if quiet || (pickupLoadReportOnly() && cost.liveReads() >= int64(f.queued)) {
 			return
 		}
 	}
@@ -874,4 +897,97 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 			t.Fatalf("watch cause = %v, want %v", cause, errACPTaskCancelRequested)
 		}
 	})
+}
+
+type pickupControlReader struct {
+	client.Reader
+	cluster controlTestCluster
+}
+
+func (r pickupControlReader) List(ctx context.Context, dst client.ObjectList, opts ...client.ListOption) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	options := (&client.ListOptions{}).ApplyOptions(opts)
+	if options.FieldSelector != nil || options.Limit != 0 || options.Continue != "" || options.Raw != nil || options.UnsafeDisableDeepCopy != nil {
+		return r.Reader.List(ctx, dst, opts...)
+	}
+	gv := corev1alpha1.GroupVersion
+	switch result := dst.(type) {
+	case *corev1alpha1.TaskList:
+		if options.LabelSelector != nil {
+			return r.Reader.List(ctx, dst, opts...)
+		}
+		items, err := r.cluster.objects.List(gv.WithResource("tasks"), gv.WithKind("Task"), options.Namespace)
+		if err != nil {
+			return err
+		}
+		result.Items = items.(*corev1alpha1.TaskList).Items
+	case *corev1alpha1.PromptAttemptList:
+		items, err := r.cluster.objects.List(gv.WithResource("promptattempts"), gv.WithKind("PromptAttempt"), options.Namespace)
+		if err != nil {
+			return err
+		}
+		result.Items = nil
+		for _, item := range items.(*corev1alpha1.PromptAttemptList).Items {
+			if options.LabelSelector == nil || options.LabelSelector.Matches(klabels.Set(item.Labels)) {
+				result.Items = append(result.Items, item)
+			}
+		}
+	default:
+		return r.Reader.List(ctx, dst, opts...)
+	}
+	return ctx.Err()
+}
+
+func TestPickupControlReader(t *testing.T) {
+	ctx := t.Context()
+	cluster := newControlTestCluster(t)
+	reader := pickupControlReader{Reader: cluster.kube, cluster: cluster}
+	for i, label := range []string{"match", "match", "other", "match"} {
+		namespace := "test"
+		if i == 3 {
+			namespace = "elsewhere"
+		}
+		name := fmt.Sprintf("item-%d", i)
+		obj := metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(name), Labels: map[string]string{"group": label}}
+		for _, item := range []client.Object{
+			&corev1alpha1.Task{ObjectMeta: *obj.DeepCopy()},
+			&corev1alpha1.PromptAttempt{ObjectMeta: *obj.DeepCopy()},
+		} {
+			if err := cluster.kube.Create(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ns := client.InNamespace("test")
+	wantTasks, gotTasks := &corev1alpha1.TaskList{}, &corev1alpha1.TaskList{}
+	if err := cluster.kube.List(ctx, wantTasks, ns); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.List(ctx, gotTasks, ns); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotTasks.Items) != 3 || !apiequality.Semantic.DeepEqual(wantTasks.Items, gotTasks.Items) {
+		t.Fatal("typed task list differs from fake client")
+	}
+	want, got := &corev1alpha1.PromptAttemptList{}, &corev1alpha1.PromptAttemptList{}
+	selector := client.MatchingLabels{"group": "match"}
+	if err := cluster.kube.List(ctx, want, ns, selector); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := reader.List(ctx, got, ns, selector); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Items) != 2 || !apiequality.Semantic.DeepEqual(want.Items, got.Items) {
+			t.Fatal("typed attempt list must preserve both matches and isolate returned objects")
+		}
+		got.Items[0].Labels["group"] = "changed"
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := reader.List(cancelled, got, ns); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled list error = %v", err)
+	}
 }

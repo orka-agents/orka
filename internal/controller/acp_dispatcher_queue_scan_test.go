@@ -460,6 +460,15 @@ func TestACPDispatcherRechecksQueuedAttempts(t *testing.T) {
 		}
 	})
 
+	t.Run("warmup finishes after scheduled rechecks", func(t *testing.T) {
+		ctx, fixture := newFixture(t, acpQueuedAttemptRechecksPerScan+10)
+		age(fixture)
+		fixture.settle(t, ctx)
+		if steady, _ := fixture.scan(t, ctx); steady.promptAttemptGets != 0 {
+			t.Fatalf("warmup left scheduled attempt reads in the steady scan: %s", steady)
+		}
+	})
+
 	t.Run("attempt failed without a Task write", func(t *testing.T) {
 		ctx, fixture := newFixture(t, 0)
 		failAttempt(t, ctx, fixture)
