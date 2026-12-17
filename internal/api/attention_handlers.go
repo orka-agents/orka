@@ -86,6 +86,8 @@ const (
 	attentionApprovalStatusQuery = "pending"
 
 	attentionApprovalFetchWorkers = 8
+
+	attentionBoardLimit = 2000
 )
 
 type attentionBounds struct {
@@ -364,12 +366,26 @@ func (h *Handlers) serveAttention(c fiber.Ctx, scope string) error {
 
 func parseAttentionRequest(c fiber.Ctx, scope, namespace string, now time.Time) (attentionRequest, error) {
 	req := attentionRequest{scope: scope, namespace: namespace, limit: attentionDefaultLimit, now: now}
-	if raw := strings.TrimSpace(c.Query("limit", "")); raw != "" {
-		limit, err := strconv.Atoi(raw)
+	rawLimit := strings.TrimSpace(c.Query("limit", ""))
+	if rawLimit != "" {
+		limit, err := strconv.Atoi(rawLimit)
 		if err != nil || limit < 1 || limit > attentionMaxLimit {
 			return req, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", attentionMaxLimit))
 		}
 		req.limit = limit
+	}
+	switch strings.TrimSpace(c.Query("board", "")) {
+	case "", "false":
+	case "true":
+		if scope != attentionScopeAttention {
+			return req, fiber.NewError(fiber.StatusBadRequest, "board is not supported for approvals")
+		}
+		if rawLimit != "" {
+			return req, fiber.NewError(fiber.StatusBadRequest, "limit cannot be combined with board; the board sets its own page size")
+		}
+		req.limit = attentionBoardLimit
+	default:
+		return req, fiber.NewError(fiber.StatusBadRequest, "board must be true or false")
 	}
 	rawSince := strings.TrimSpace(c.Query("since", ""))
 	if scope == attentionScopeApprovals && rawSince != "" {
