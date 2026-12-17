@@ -543,13 +543,13 @@ func pickupLoadSetPoolLoad(pool *corev1alpha1.RuntimePool, running int32) {
 	pool.Status.Conditions = []metav1.Condition{condition}
 }
 
-func (f *pickupLoadFixture) setNewPoolLoad(t *testing.T, ctx context.Context, running int32) {
+func (f *pickupLoadFixture) freeNewPool(t *testing.T, ctx context.Context) {
 	t.Helper()
 	pool := &corev1alpha1.RuntimePool{}
 	if err := f.kube.Get(ctx, f.newPool, pool); err != nil {
 		t.Fatal(err)
 	}
-	pickupLoadSetPoolLoad(pool, running)
+	pickupLoadSetPoolLoad(pool, 0)
 	if err := f.kube.Status().Update(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -606,7 +606,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 			t.Fatalf("scan over Tasks waiting on full RuntimePools did per-Task API work: %s", steady)
 		}
 
-		fixture.setNewPoolLoad(t, ctx, 0)
+		fixture.freeNewPool(t, ctx)
 		scanCtx, cancelScan := context.WithCancel(ctx)
 		before := fixture.counts.snapshot()
 		started := time.Now()
@@ -641,7 +641,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		}
 		fixture.scan(t, ctx)
 		fixture.scan(t, ctx)
-		fixture.setNewPoolLoad(t, ctx, 0)
+		fixture.freeNewPool(t, ctx)
 		scanCtx, cancelScan := context.WithCancel(ctx)
 		err := fixture.dispatcher.dispatchScan(scanCtx, true)
 		cancelScan()

@@ -239,7 +239,7 @@ func TestACPDispatcherScanDropsTasksAwaitingEpochRecovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			fixture := newPickupLoadFixture(t, ctx, 0, 0, 1)
-			fixture.setNewPoolLoad(t, ctx, 0)
+			fixture.freeNewPool(t, ctx)
 			held := &corev1alpha1.Task{}
 			if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), held); err != nil {
 				t.Fatal(err)
@@ -289,7 +289,7 @@ func TestACPDispatcherScanSkipsTasksBehindAPoolItJustFilled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fixture.setNewPoolLoad(t, ctx, 0)
+	fixture.freeNewPool(t, ctx)
 	scanCtx, cancelScan := context.WithCancel(ctx)
 	before := fixture.counts.snapshot()
 	err := fixture.dispatcher.dispatchScan(scanCtx, false)
