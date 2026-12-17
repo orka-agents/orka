@@ -265,6 +265,48 @@ func TestACPDispatcherScanDropsTasksAwaitingEpochRecovery(t *testing.T) {
 	}
 }
 
+func TestACPDispatcherReservesAQueuedTaskOnceItsOldEpochIsRecovered(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	fixture := newPickupLoadFixture(t, ctx, 0, 0, 1)
+	fixture.freeNewPool(t, ctx)
+	fence, err := fixture.dispatcher.Epochs.CurrentFence(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := &corev1alpha1.Task{}
+	if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), queued); err != nil {
+		t.Fatal(err)
+	}
+	queued.Status.Execution.ControllerEpoch = fence.Epoch - 1
+	if err := fixture.kube.Status().Update(ctx, queued); err != nil {
+		t.Fatal(err)
+	}
+	scanCtx, cancelScans := context.WithCancel(ctx)
+	defer cancelScans()
+	for range 200 {
+		if err := fixture.dispatcher.dispatchScan(scanCtx, false); err != nil {
+			t.Fatal(err)
+		}
+		fixture.dispatcher.staleRecoveryMu.Lock()
+		recovering := &corev1alpha1.Task{}
+		err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), recovering)
+		fixture.dispatcher.staleRecoveryMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recovering.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancelScans()
+	fixture.waitForIdleWorkers(t)
+	if fixture.reservedAt.IsZero() {
+		t.Fatalf("the recovered Task was never reserved; state=%s", fixture.newTaskState(t, ctx))
+	}
+}
+
 func TestACPDispatcherScanSkipsTasksBehindAPoolItJustFilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
