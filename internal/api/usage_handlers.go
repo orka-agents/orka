@@ -125,16 +125,17 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 			return empty, fiber.NewError(fiber.StatusServiceUnavailable, "usage namespace identity changed")
 		}
 	}
-	var report usage.Report
-	if detail {
-		report, err = usage.Build(data, filter)
-	} else {
-		report, err = usage.BuildPage(data, filter, page, c.Params("category"))
-	}
+	report, err := h.usageReports.report(snapshot, data, filter, detail)
 	if errors.Is(err, usage.ErrTotalsOutOfRange) {
 		return empty, fiber.NewError(fiber.StatusUnprocessableEntity, "usage totals exceed the reporting limit; narrow the selection")
 	}
-	return report, err
+	if err != nil {
+		return empty, err
+	}
+	if !detail {
+		report = report.Paged(page, c.Params("category"))
+	}
+	return report, nil
 }
 
 func usageReportPage(c fiber.Ctx) (usage.Page, error) {
@@ -251,12 +252,13 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 		linkedWorks[key] = append(linkedWorks[key], link.WorkID)
 	}
 	ui := GetUserInfo(c)
+	person := ahpPerson(ui)
 	loaded := len(data.Works) + len(data.Tasks) + len(data.Observations) + len(data.Links) + len(data.PullRequests)
 	ahpObserved := ahpObservedTasks(data.Observations)
 	for _, task := range data.Tasks {
 		key := task.Namespace + "/" + task.TaskUID
 		known[key] = true
-		if ahpUsageTaskHidden(ui, task, ahpObserved[key]) {
+		if ahpUsageTaskHidden(ui, person, task, ahpObserved[key]) {
 			data.HiddenTasks[key] = true
 			if task.WorkID != "" {
 				hiddenWorks[task.WorkID] = true
@@ -302,7 +304,7 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 			data.HiddenTasks[key] = true
 		}
 		_, ahp := ahpSessionName(observation.SessionName)
-		if !ahp || !ahpPerson(ui) {
+		if !ahp || !person {
 			continue
 		}
 		if observation.TaskUID == "" {
@@ -318,7 +320,7 @@ func (h *Handlers) filterUsageTaskAccess(c fiber.Ctx, data *store.UsageData, asO
 				SessionName: observation.SessionName, StartedAt: observation.ObservedAt})
 		}
 	}
-	if ahpPerson(ui) {
+	if person {
 		if err := h.addHiddenAHPSessionTasks(c, ui, data, persisted, asOf, usageMaxRecords-loaded); err != nil {
 			return err
 		}
@@ -351,9 +353,9 @@ func ahpObservedTasks(observations []store.UsageObservation) map[string]bool {
 	return observed
 }
 
-func ahpUsageTaskHidden(ui *UserInfo, task store.UsageTask, observed bool) bool {
+func ahpUsageTaskHidden(ui *UserInfo, person bool, task store.UsageTask, observed bool) bool {
 	_, ahp := ahpSessionName(task.SessionName)
-	return ahpPerson(ui) && (ahp || task.AHPTurn || observed) && ahpUsageHidden(ui, task.Requester)
+	return person && (ahp || task.AHPTurn || observed) && ahpUsageHidden(ui, task.Requester)
 }
 
 func (h *Handlers) addHiddenAHPSessionTasks(c fiber.Ctx, ui *UserInfo, data *store.UsageData, persisted int, asOf time.Time, remaining int) error {

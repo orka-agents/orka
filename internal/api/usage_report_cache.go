@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -12,12 +14,16 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/orka-agents/orka/internal/store"
+	"github.com/orka-agents/orka/internal/usage"
 )
+
+var errUsageReportUnfinished = errors.New("usage report build did not finish")
 
 const (
 	usageReportTTL         = 30 * time.Second
 	usageReportMaxEntries  = 32
 	usageReportMaxRecords  = 5 * usageMaxRecords
+	usageReportMaxViews    = 4
 	usageReportMaxLive     = 256
 	usageReportLoadTimeout = 2 * time.Minute
 )
@@ -49,7 +55,21 @@ type usageCacheEntry struct {
 }
 
 type usageSnapshot struct {
-	data store.UsageData
+	key   usageSnapshotKey
+	data  store.UsageData
+	mu    sync.Mutex
+	views []*usageReportView
+}
+
+type usageReportView struct {
+	detail          bool
+	works           []store.UsageWorkRequest
+	added           []store.UsageTask
+	hiddenTasks     map[string]bool
+	hiddenBaselines map[string]bool
+	ready           chan struct{}
+	report          usage.Report
+	err             error
 }
 
 type usageReportCache struct {
@@ -105,12 +125,83 @@ func (cache *usageReportCache) snapshot(ctx context.Context, backend store.Usage
 		if err != nil {
 			return nil, 0, err
 		}
-		return &usageSnapshot{data: data}, usageDataRecords(data), nil
+		return &usageSnapshot{key: key, data: data}, usageDataRecords(data), nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return value.(*usageSnapshot), nil
+}
+
+func (v *usageReportView) shows(detail bool, data store.UsageData, added []store.UsageTask) bool {
+	return v.detail == detail && maps.Equal(v.hiddenTasks, data.HiddenTasks) && maps.Equal(v.hiddenBaselines, data.HiddenSessionBaselines) &&
+		slices.Equal(v.works, data.Works) && slices.EqualFunc(v.added, added, func(a, b store.UsageTask) bool { return reflect.DeepEqual(a, b) })
+}
+
+func sameUsageRows[T any](a, b []T) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+func (s *usageSnapshot) shares(data store.UsageData) bool {
+	return len(data.Tasks) >= len(s.data.Tasks) && data.RetainedSince == s.data.RetainedSince && sameUsageRows(s.data.Observations, data.Observations) &&
+		sameUsageRows(s.data.Links, data.Links) && sameUsageRows(s.data.PullRequests, data.PullRequests)
+}
+
+func usageReportFilterCopy(filter store.UsageFilter) store.UsageFilter {
+	owned := filter
+	owned.Namespaces = make([]string, len(filter.Namespaces))
+	owned.NamespaceUIDs = make(map[string]string, len(filter.Namespaces))
+	for i, team := range filter.Namespaces {
+		owned.Namespaces[i] = strings.Clone(team)
+		owned.NamespaceUIDs[owned.Namespaces[i]] = strings.Clone(filter.NamespaceUIDs[team])
+	}
+	owned.WorkID, owned.Repository = strings.Clone(filter.WorkID), strings.Clone(filter.Repository)
+	owned.Kind, owned.Model = strings.Clone(filter.Kind), strings.Clone(filter.Model)
+	return owned
+}
+
+func buildUsageReport(data store.UsageData, filter store.UsageFilter, detail bool) (usage.Report, error) {
+	if detail {
+		return usage.Build(data, filter)
+	}
+	return usage.BuildSummaries(data, filter)
+}
+
+func (cache *usageReportCache) report(snapshot *usageSnapshot, data store.UsageData, filter store.UsageFilter, detail bool) (usage.Report, error) {
+	if cache == nil || !snapshot.shares(data) {
+		return buildUsageReport(data, filter, detail)
+	}
+	added := data.Tasks[len(snapshot.data.Tasks):]
+	snapshot.mu.Lock()
+	for _, view := range snapshot.views {
+		if view.shows(detail, data, added) {
+			snapshot.mu.Unlock()
+			<-view.ready
+			return view.report, view.err
+		}
+	}
+	view := &usageReportView{detail: detail, works: data.Works, added: slices.Clone(added), hiddenTasks: maps.Clone(data.HiddenTasks),
+		hiddenBaselines: maps.Clone(data.HiddenSessionBaselines), ready: make(chan struct{}), err: errUsageReportUnfinished}
+	if len(snapshot.views) < usageReportMaxViews {
+		snapshot.views = append(snapshot.views, view)
+		cache.grow(snapshot, usageDataRecords(snapshot.data))
+	} else {
+		snapshot.views = append(snapshot.views[1:], view)
+	}
+	snapshot.mu.Unlock()
+	defer close(view.ready)
+	view.report, view.err = buildUsageReport(data, usageReportFilterCopy(filter), detail)
+	return view.report, view.err
+}
+
+func (cache *usageReportCache) grow(snapshot *usageSnapshot, records int) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if entry := cache.entries[snapshot.key]; entry != nil && entry.value == any(snapshot) {
+		entry.records += records
+		cache.records += records
+		cache.evict(cache.now())
+	}
 }
 
 func (cache *usageReportCache) sessionTasks(ctx context.Context, backend store.UsageStore, namespace, namespaceUID string, sessions []string,

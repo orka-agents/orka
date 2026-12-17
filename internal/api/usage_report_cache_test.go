@@ -33,6 +33,7 @@ import (
 type usageCountingStore struct {
 	*storageclient.Client
 	data         store.UsageData
+	sessionTasks []store.UsageTask
 	latency      time.Duration
 	release      chan struct{}
 	failures     atomic.Int64
@@ -57,7 +58,7 @@ func (s *usageCountingStore) LoadUsage(context.Context, store.UsageFilter) (stor
 
 func (s *usageCountingStore) ListUsageTasksInSessions(context.Context, string, string, []string, time.Time, int) ([]store.UsageTask, error) {
 	s.sessionLoads.Add(1)
-	return nil, nil
+	return slices.Clone(s.sessionTasks), nil
 }
 
 type usageLoadHarness struct {
@@ -94,7 +95,7 @@ func newUsageLoadHarness(backend *usageCountingStore) *usageLoadHarness {
 	return &usageLoadHarness{handlers: handlers, app: app, backend: backend}
 }
 
-func (h *usageLoadHarness) get(tb testing.TB, caller, path string) string {
+func (h *usageLoadHarness) request(tb testing.TB, caller, path string) (int, string) {
 	tb.Helper()
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.Header.Set("X-Caller", caller)
@@ -103,8 +104,14 @@ func (h *usageLoadHarness) get(tb testing.TB, caller, path string) string {
 	defer response.Body.Close() //nolint:errcheck
 	body, err := io.ReadAll(response.Body)
 	require.NoError(tb, err)
-	require.Equal(tb, http.StatusOK, response.StatusCode, string(body))
-	return string(body)
+	return response.StatusCode, string(body)
+}
+
+func (h *usageLoadHarness) get(tb testing.TB, caller, path string) string {
+	tb.Helper()
+	status, body := h.request(tb, caller, path)
+	require.Equal(tb, http.StatusOK, status, body)
+	return body
 }
 
 func expireUsageReports(h *Handlers) {
@@ -245,6 +252,110 @@ func TestUsageAPIAuthorizesEachRequestAgainstACachedSnapshot(t *testing.T) {
 	require.Len(t, backend.data.Works, 40)
 }
 
+func usageMixedAccessData() (store.UsageData, []store.UsageTask) {
+	data := usageLoadData(60)
+	at := data.Works[0].StartedAt
+	data.Tasks = append(data.Tasks, store.UsageTask{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: "private-task",
+		TaskName: "private-task", WorkID: data.Works[0].ID, Phase: "Succeeded", StartedAt: at,
+		GatewayOwner: &store.UsageGatewayOwner{Namespace: "default", NamespaceUID: "namespace-uid", Name: "private", UID: "gateway-uid"}})
+	observe := func(task, session, id, scope string, tokens int64) {
+		data.Observations = append(data.Observations, store.UsageObservation{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: task,
+			SessionName: session, ID: id, CounterID: id, Scope: scope, Source: store.UsageSourceProvider, InputTokens: &tokens,
+			OutputTokens: new(int64(0)), Complete: true, Status: store.UsageStatusCompleted, ObservedAt: at})
+	}
+	observe("private-task", "", "private-call", store.UsageScopeCall, 7654)
+	requester := func(subject string) *store.UsageRequester {
+		return &store.UsageRequester{Issuer: "https://issuer.example", Subject: subject}
+	}
+	for i, person := range []string{"alice", "bob"} {
+		data.Tasks = append(data.Tasks, store.UsageTask{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: person + "-turn",
+			TaskName: "ahp-" + person + "-turn", SessionName: "ahp-" + person, Phase: "Succeeded", StartedAt: at, Requester: requester(person), AHPTurn: true})
+		observe(person+"-turn", "ahp-"+person, person+"-session", store.UsageScopeSession, int64(1000*(i+1)))
+		observe(person+"-turn", "ahp-"+person, person+"-call", store.UsageScopeCall, int64(300*(i+1)))
+		observe("", "ahp-"+person, person+"-chat", store.UsageScopeCall, int64(40*(i+1)))
+	}
+	return data, []store.UsageTask{{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: "bob-earlier-turn", TaskName: "ahp-bob-earlier",
+		SessionName: "ahp-alice", Phase: "Succeeded", StartedAt: at.Add(-time.Hour), Requester: requester("bob"), AHPTurn: true}}
+}
+
+func TestUsageAPICachedReportsMatchUncachedForEveryCaller(t *testing.T) {
+	t.Parallel()
+	data, sessionTasks := usageMixedAccessData()
+	pinned := "from=2000-01-01&limit=10&asOf=" + time.Now().UTC().Format(time.RFC3339Nano)
+	callers := []string{usageHarnessOperator, "system:serviceaccount:default:viewer", "person:alice", "person:bob", "person:carol"}
+	paths := []string{
+		"/usage?" + pinned, "/usage?offset=20&" + pinned, "/usage?offset=50&teams=default&" + pinned,
+		"/usage/other/unassociated?" + pinned, "/usage/other/unassociated?offset=10&" + pinned,
+		"/usage/other/other_requests?" + pinned, "/usage/other/review_only?" + pinned,
+		"/usage/work/" + data.Works[0].ID + "?" + pinned, "/usage/work/" + data.Works[1].ID + "?" + pinned,
+	}
+	type response struct {
+		status int
+		body   string
+	}
+	uncached := newUsageLoadHarness(&usageCountingStore{data: data, sessionTasks: sessionTasks})
+	uncached.handlers.usageReports = nil
+	want := map[string]response{}
+	for _, caller := range callers {
+		for _, path := range paths {
+			status, body := uncached.request(t, caller, path)
+			want[caller+path] = response{status, body}
+		}
+	}
+	require.EqualValues(t, len(callers)*len(paths), uncached.backend.loads.Load())
+	require.EqualValues(t, 3*len(paths), uncached.backend.sessionLoads.Load())
+	summary := func(caller string) usage.Report {
+		var report usage.Report
+		require.Equal(t, http.StatusOK, want[caller+paths[0]].status)
+		require.NoError(t, json.Unmarshal([]byte(want[caller+paths[0]].body), &report))
+		return report
+	}
+	require.Equal(t, 60, summary(usageHarnessOperator).Page.Total)
+	require.Equal(t, 59, summary(callers[1]).Page.Total)
+	require.Equal(t, http.StatusNotFound, want[callers[1]+paths[7]].status)
+	visible := map[int64]bool{}
+	for _, caller := range callers {
+		visible[summary(caller).OtherWork[2].Totals.TotalTokens] = true
+	}
+	require.Len(t, visible, 4, "the operator and the reader see the same other usage, and each person a different part of it")
+
+	cached := newUsageLoadHarness(&usageCountingStore{data: data, sessionTasks: sessionTasks})
+	var requests sync.WaitGroup
+	for range 3 {
+		for _, caller := range callers {
+			for _, path := range paths {
+				requests.Go(func() {
+					status, body := cached.request(t, caller, path)
+					require.Equal(t, want[caller+path], response{status, body}, "%s %s", caller, path)
+				})
+			}
+		}
+	}
+	requests.Wait()
+	require.EqualValues(t, 3, cached.backend.loads.Load(), "one load for the summaries and one for each work request")
+	require.LessOrEqual(t, cached.backend.sessionLoads.Load(), int64(3))
+	for _, caller := range callers {
+		for _, path := range paths {
+			status, body := cached.request(t, caller, path)
+			require.Equal(t, want[caller+path], response{status, body}, "%s %s", caller, path)
+		}
+	}
+	require.EqualValues(t, 3, cached.backend.loads.Load())
+	cache := cached.handlers.usageReports
+	views, records := 0, 0
+	for _, entry := range cache.entries {
+		records += entry.records
+		if snapshot, ok := entry.value.(*usageSnapshot); ok {
+			require.LessOrEqual(t, len(snapshot.views), usageReportMaxViews)
+			require.Equal(t, (1+len(snapshot.views))*usageDataRecords(snapshot.data), entry.records)
+			require.Equal(t, usageDataRecords(data), usageDataRecords(snapshot.data))
+			views += len(snapshot.views)
+		}
+	}
+	require.Equal(t, 3*usageReportMaxViews, views, "five callers see five different reports, and each snapshot keeps four")
+	require.Equal(t, records, cache.records)
+}
+
 func TestUsageReportCacheSharesConcurrentLoads(t *testing.T) {
 	t.Parallel()
 	backend := &usageCountingStore{data: usageLoadData(10), release: make(chan struct{})}
@@ -321,11 +432,27 @@ func TestUsageReportCacheBoundsWhatItKeeps(t *testing.T) {
 	require.Len(t, cache.live, 1)
 }
 
+func usagePeopleData(works, people int) store.UsageData {
+	data := usageLoadData(works)
+	at := data.Works[0].StartedAt
+	for i := range people {
+		person := fmt.Sprint("p", i)
+		tokens := int64(100 * (i + 1))
+		data.Tasks = append(data.Tasks, store.UsageTask{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: person + "-turn",
+			TaskName: "ahp-" + person + "-turn", SessionName: "ahp-" + person, Phase: "Succeeded", StartedAt: at, AHPTurn: true,
+			Requester: &store.UsageRequester{Issuer: "https://issuer.example", Subject: person}})
+		data.Observations = append(data.Observations, store.UsageObservation{Namespace: "default", NamespaceUID: "namespace-uid", TaskUID: person + "-turn",
+			SessionName: "ahp-" + person, ID: person + "-call", CounterID: person + "-call", Scope: store.UsageScopeCall, Source: store.UsageSourceProvider,
+			InputTokens: &tokens, OutputTokens: new(int64(0)), Complete: true, Status: store.UsageStatusCompleted, ObservedAt: at})
+	}
+	return data
+}
+
 func BenchmarkUsageAPIReport(b *testing.B) {
 	for _, latency := range []time.Duration{0, 110 * time.Millisecond} {
 		for _, cached := range []bool{false, true} {
 			name := fmt.Sprintf("storage=%s/cached=%t", latency, cached)
-			h := newUsageLoadHarness(&usageCountingStore{data: usageLoadData(1600), latency: latency})
+			h := newUsageLoadHarness(&usageCountingStore{data: usagePeopleData(1595, 10), latency: latency})
 			if !cached {
 				h.handlers.usageReports = nil
 			}
@@ -345,20 +472,26 @@ func BenchmarkUsageAPIReport(b *testing.B) {
 					b.ReportMetric(float64(h.backend.loads.Load()-loads)/float64(b.N), "loads/op")
 				})
 			}
-			b.Run(name+"/10concurrent", func(b *testing.B) {
-				loads := h.backend.loads.Load()
-				for b.Loop() {
-					if cached {
-						expireUsageReports(h.handlers)
+			for _, people := range []bool{false, true} {
+				b.Run(fmt.Sprintf("%s/10concurrent/people=%t", name, people), func(b *testing.B) {
+					loads := h.backend.loads.Load()
+					for b.Loop() {
+						if cached {
+							expireUsageReports(h.handlers)
+						}
+						var requests sync.WaitGroup
+						for i := range 10 {
+							caller := usageHarnessOperator
+							if people {
+								caller = fmt.Sprint("person:p", i)
+							}
+							requests.Go(func() { h.get(b, caller, "/usage?from=2000-01-01") })
+						}
+						requests.Wait()
 					}
-					var requests sync.WaitGroup
-					for range 10 {
-						requests.Go(func() { h.get(b, usageHarnessOperator, "/usage?from=2000-01-01") })
-					}
-					requests.Wait()
-				}
-				b.ReportMetric(float64(h.backend.loads.Load()-loads)/float64(b.N), "loads/op")
-			})
+					b.ReportMetric(float64(h.backend.loads.Load()-loads)/float64(b.N), "loads/op")
+				})
+			}
 		}
 	}
 }
