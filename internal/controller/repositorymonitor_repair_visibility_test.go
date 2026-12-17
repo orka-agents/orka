@@ -74,9 +74,90 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			r := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
-			got := r.repositoryMonitorRepairPushAheadOfPullRequest(t.Context(), monitor, repo, "", pr, job, now)
+			history := &repositoryMonitorRepairHistory{latest: job, pushes: []*store.RepairJob{job}}
+			got := r.repositoryMonitorRepairPushAheadOfPullRequest(t.Context(), monitor, repo, "", pr, history, now)
 			if got != tc.deferReview || reads.Load() != tc.wantReads {
 				t.Fatalf("defer=%v reads=%d, want %v and %d", got, reads.Load(), tc.deferReview, tc.wantReads)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorConfirmsOnlyContinuousRepairPushes(t *testing.T) {
+	now := time.Now().UTC()
+	earlier := now.Add(-3 * time.Minute)
+	later := now.Add(-time.Minute)
+	future := now.Add(time.Minute)
+	for _, tc := range []struct {
+		name        string
+		change      func(*store.RepairJob)
+		refresh     func(*repositoryMonitorPullRequest)
+		thirdFrom   string
+		tip         string
+		deferReview bool
+	}{
+		{name: "connected pushes", deferReview: true},
+		{name: "three pushes", thirdFrom: "c", tip: "d", deferReview: true},
+		{name: "later unrelated push", thirdFrom: "unrelated", tip: "d"},
+		{name: "ambiguous successor", thirdFrom: "b", tip: "d"},
+		{name: "fork tip", refresh: func(pr *repositoryMonitorPullRequest) { pr.HeadRepo = "other/fork" }},
+		{name: "pull base moved", refresh: func(pr *repositoryMonitorPullRequest) { pr.BaseSHA = "another" }},
+		{name: "repository case", change: func(j *store.RepairJob) { j.Repo = "Orka-Agents/Orka" }, deferReview: true},
+		{name: "reset to first head", tip: "a"},
+		{name: "unrecorded new tip", tip: "other"},
+		{name: "unknown head", change: func(j *store.RepairJob) { j.HeadSHA = "unknown" }},
+		{name: "other branch", change: func(j *store.RepairJob) { j.Branch = "other" }},
+		{name: "other repository", change: func(j *store.RepairJob) { j.Repo = "org/other" }},
+		{name: "new base", change: func(j *store.RepairJob) { j.BaseSHA = "new-base" }},
+		{name: "retargeted", change: func(j *store.RepairJob) { j.BaseBranch = "other" }},
+		{name: "other PR", change: func(j *store.RepairJob) { j.PRNumber++ }},
+		{name: "other monitor", change: func(j *store.RepairJob) { j.MonitorName = "other" }},
+		{name: "missing completion", change: func(j *store.RepairJob) { j.CompletedAt = nil }},
+		{name: "future completion", change: func(j *store.RepairJob) { j.CompletedAt = &future }},
+		{name: "tied timestamps", change: func(j *store.RepairJob) { j.CreatedAt = earlier }},
+		{name: "overlapping deliveries", change: func(j *store.RepairJob) { j.CreatedAt = earlier.Add(-time.Second) }},
+		{name: "out of order", change: func(j *store.RepairJob) { j.CreatedAt = later.Add(time.Second) }},
+		{name: "failed delivery", change: func(j *store.RepairJob) { j.Phase = repositoryMonitorRepairPhaseFailed }},
+		{name: "validation only", change: func(j *store.RepairJob) { j.PushedSHA = j.HeadSHA }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor, _ := repositoryMonitorInventoryTestObjects("chain")
+			pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "a", HeadBranch: "topic", HeadRepo: "orka-agents/orka", BaseSHA: "base", BaseBranch: "main"}
+			first := store.RepairJob{
+				ID: "first", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				PRNumber: pr.Number, Repo: pr.HeadRepo, Branch: pr.HeadBranch, HeadSHA: pr.HeadSHA, PushedSHA: "b",
+				BaseSHA: pr.BaseSHA, BaseBranch: pr.BaseBranch, Phase: repositoryMonitorRepairPhaseSucceeded,
+				CreatedAt: earlier.Add(-time.Minute), CompletedAt: &earlier,
+			}
+			second := first
+			second.ID, second.HeadSHA, second.PushedSHA = "next", "b", "c"
+			second.CreatedAt, second.CompletedAt = earlier.Add(time.Minute), &later
+			if tc.change != nil {
+				tc.change(&second)
+			}
+			db := setupControllerSQLiteStore(t)
+			jobs := []*store.RepairJob{&second, &first}
+			if tc.thirdFrom != "" {
+				third := second
+				third.ID, third.HeadSHA, third.PushedSHA = "third", tc.thirdFrom, "d"
+				third.CreatedAt, third.CompletedAt = later.Add(time.Second), &now
+				jobs = append(jobs, &third)
+			}
+			for _, job := range jobs {
+				if err := db.CreateRepairJob(t.Context(), job); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := &RepositoryMonitorReconciler{Store: db}
+			state, history, err := r.repositoryMonitorRepairHistoryForHead(t.Context(), monitor, pr.Number, pr.HeadSHA, now)
+			if err != nil || state != first.Phase || history == nil || history.latest == nil || history.latest.ID != first.ID {
+				t.Fatalf("source job was lost, state=%q err=%v", state, err)
+			}
+			if tc.refresh != nil {
+				tc.refresh(&pr)
+			}
+			if got := history.reaches(pr, firstNonEmptyString(tc.tip, "c")); got != tc.deferReview {
+				t.Fatalf("defer=%v, want %v", got, tc.deferReview)
 			}
 		})
 	}

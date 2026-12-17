@@ -177,11 +177,11 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		}
 		item := repositoryMonitorItemFromPullRequest(monitor, pr, existing)
 		if repositoryMonitorManagedWorkflow(monitor) && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
-			state, job, err := r.repositoryMonitorRepairStateAndJobForHead(ctx, monitor, pr.Number, pr.HeadSHA)
+			state, history, err := r.repositoryMonitorRepairHistoryForHead(ctx, monitor, pr.Number, pr.HeadSHA, now)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
-			if run.CommandEventID == "" && r.repositoryMonitorRepairPushAheadOfPullRequest(ctx, monitor, owner+"/"+repository, token, pr, job, now) {
+			if run.CommandEventID == "" && r.repositoryMonitorRepairPushAheadOfPullRequest(ctx, monitor, owner+"/"+repository, token, pr, history, now) {
 				skipped++
 				continue
 			}

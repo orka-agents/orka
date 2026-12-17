@@ -55,6 +55,7 @@ type cycleForge struct {
 	mu         sync.RWMutex
 	rev        cycleRevision
 	branchHead string
+	behind     map[string]int
 	refReads   int
 	unexpected bool
 }
@@ -102,6 +103,8 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		reply = map[string]any{"status": "ahead", "files": r.Files}
 	case r.previous != "" && path == cycleAPI+"/compare/"+r.previous+"..."+r.Head:
 		reply = map[string]any{"status": "ahead", "files": r.Delta, "ahead_by": 1, "behind_by": 0, "total_commits": 1}
+	case g.behind[path] > 0:
+		reply = map[string]any{"status": "behind", "files": []any{}, "ahead_by": 0, "behind_by": g.behind[path], "total_commits": 0}
 	case strings.HasSuffix(path, "/check-runs"):
 		reply = map[string]any{"total_count": 0, "check_runs": []any{}}
 	case strings.HasSuffix(path, "/status"):
@@ -296,6 +299,7 @@ func TestReviewCycle(t *testing.T) {
 	var rev cycleRevision
 	check(input.Decode(&rev))
 	rev.validate(t, nil)
+	initial := rev
 	compactEvidence := rev.CompactEvidence
 	forge.rev = rev
 	server := httptest.NewServer(forge)
@@ -364,6 +368,39 @@ func TestReviewCycle(t *testing.T) {
 		check(err)
 		return v
 	}
+	checkStaleHead := func(source cycleRevision) {
+		t.Helper()
+		audit.fired = true
+		before := len(audit.launches)
+		forge.mu.Lock()
+		forge.rev, forge.branchHead = source, rev.Head
+		forge.behind = map[string]int{}
+		for i, head := range audit.deliveries {
+			forge.behind[cycleAPI+"/compare/"+head+"..."+source.Head] = i + 1
+		}
+		forge.mu.Unlock()
+		for _, trigger := range []string{"workflow", "schedule"} {
+			rec = newController()
+			if trigger == "workflow" {
+				queue(trigger, 31, source.Head)
+			} else {
+				queue(trigger, 0, "")
+			}
+			reconcile()
+			row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
+			check(err)
+			if row.Phase != repositoryMonitorRunPhaseSucceeded || len(audit.launches) != before || row.SkippedCount != 1 {
+				t.Fatal("stale pull request after repair was not deferred")
+			}
+		}
+		forge.mu.Lock()
+		forge.rev, forge.branchHead, forge.behind = rev, "", nil
+		reads := forge.refReads
+		forge.mu.Unlock()
+		if reads != 2 {
+			t.Fatal("expected one branch check per stale poll")
+		}
+	}
 	finish := func() {
 		t.Helper()
 		if audit.mode == "" {
@@ -371,6 +408,9 @@ func TestReviewCycle(t *testing.T) {
 		}
 		const polls = 3
 		original := item()
+		if audit.mode == "earlier_pass" && len(audit.deliveries) == 2 {
+			checkStaleHead(initial)
+		}
 		before := len(audit.launches)
 		fired := audit.fired
 		for range polls {
@@ -446,6 +486,20 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("missing agent or workspace")
 		}
 		stage := task.Spec.AgentRef.Name
+		if audit.mode == "overlap" {
+			audit.fired = true
+			before := len(audit.launches)
+			for _, trigger := range []string{"workflow", "schedule", "workflow"} {
+				rec = newController()
+				queue(trigger, 0, "")
+				reconcile()
+				row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
+				check(err)
+				if row.Phase != repositoryMonitorRunPhaseSucceeded || len(audit.launches) != before {
+					t.Fatal("inventory replaced active work")
+				}
+			}
+		}
 		prompt := task.Spec.Prompt
 		if stage == "repairer" && (task.Spec.Workspace.ExpectedRemoteSHA != rev.Head || task.Spec.Workspace.PushBranch != "feature") {
 			t.Fatal("repair binding mismatch")
@@ -517,37 +571,41 @@ func TestReviewCycle(t *testing.T) {
 			forge.mu.Unlock()
 			markRepositoryMonitorTestTaskDelivered(t, ctx, cl, task.Name, "feature", rev.Head)
 			audit.deliveries = append(audit.deliveries, rev.Head)
+			if audit.mode == "overlap" || audit.mode == "delivery_poll" {
+				queue("workflow", 0, "")
+			}
+			if audit.mode == "delivery_poll" {
+				audit.fired = true
+				forge.mu.Lock()
+				forge.rev, forge.branchHead = source, rev.Head
+				forge.mu.Unlock()
+			}
 		} else {
 			t.Fatal("invalid cycle transition")
 		}
 		reconcile()
 
-		if stage == "repairer" && audit.mode == "lag" && !audit.fired {
-			audit.fired = true
-			before := len(audit.launches)
-			forge.mu.Lock()
-			forge.rev, forge.branchHead = source, rev.Head
-			forge.mu.Unlock()
-			for _, trigger := range []string{"workflow", "schedule"} {
-				rec = newController()
-				if trigger == "workflow" {
-					queue(trigger, 31, source.Head)
-				} else {
-					queue(trigger, 0, "")
-				}
-				reconcile()
-				row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
-				check(err)
-				if row.Phase != repositoryMonitorRunPhaseSucceeded || len(audit.launches) != before || row.SkippedCount != 1 {
-					t.Fatal("stale pull request after repair was not deferred")
-				}
-			}
+		if stage == "repairer" && audit.mode == "delivery_poll" {
 			forge.mu.Lock()
 			forge.rev, forge.branchHead = rev, ""
 			reads := forge.refReads
 			forge.mu.Unlock()
-			if reads != 2 {
-				t.Fatal("expected one branch check per stale poll")
+			row, err := db.GetMonitorRun(ctx, monitor.Namespace, fmt.Sprintf("cycle-%d", run))
+			check(err)
+			if reads != len(audit.deliveries) || row.Phase != repositoryMonitorRunPhaseSucceeded || row.SkippedCount != 1 {
+				t.Fatal("overlapping stale inventory did not check the delivery")
+			}
+			inventory()
+			reconcile()
+		}
+		if stage == "repairer" && !audit.fired {
+			switch audit.mode {
+			case "lag":
+				checkStaleHead(source)
+			case "earlier_push":
+				if len(audit.deliveries) == 2 {
+					checkStaleHead(initial)
+				}
 			}
 		}
 

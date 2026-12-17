@@ -2188,13 +2188,55 @@ func repositoryMonitorResetItemAfterRepairPush(item *store.MonitorItem) {
 	item.LastVerdict = ""
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, job *store.RepairJob, now time.Time) bool {
-	if job == nil || job.Phase != repositoryMonitorRepairPhaseSucceeded || job.CompletedAt == nil ||
-		job.PRNumber != pr.Number || !strings.EqualFold(job.Repo, repo) || job.Branch != pr.HeadBranch ||
-		job.HeadSHA != pr.HeadSHA || job.PushedSHA == "" || job.PushedSHA == pr.HeadSHA {
+type repositoryMonitorRepairHistory struct {
+	latest *store.RepairJob
+	pushes []*store.RepairJob
+}
+
+func repositoryMonitorRecentRepairPush(job *store.RepairJob, now time.Time) bool {
+	if now.IsZero() || job == nil || job.Phase != repositoryMonitorRepairPhaseSucceeded || job.CompletedAt == nil ||
+		job.HeadSHA == "" || job.PushedSHA == "" || job.PushedSHA == job.HeadSHA {
 		return false
 	}
-	if age := now.Sub(*job.CompletedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+	age := now.Sub(*job.CompletedAt)
+	return age >= 0 && age < repositoryMonitorStaleHeadReadWindow
+}
+
+func (history *repositoryMonitorRepairHistory) reaches(pr repositoryMonitorPullRequest, tip string) bool {
+	first := history.latest
+	if tip == first.PushedSHA {
+		return true
+	}
+	if tip == "" || tip == first.HeadSHA || first.CreatedAt.IsZero() || first.CompletedAt.Before(first.CreatedAt) ||
+		!strings.EqualFold(pr.HeadRepo, first.Repo) ||
+		pr.BaseSHA == "" || pr.BaseSHA != first.BaseSHA || pr.BaseBranch == "" || pr.BaseBranch != first.BaseBranch {
+		return false
+	}
+	slices.SortFunc(history.pushes, func(a, b *store.RepairJob) int {
+		return a.CreatedAt.Compare(b.CreatedAt)
+	})
+	last := first
+	for _, job := range history.pushes {
+		if job == first || job.CompletedAt.Before(*first.CompletedAt) {
+			continue
+		}
+		if !job.CreatedAt.After(*last.CompletedAt) || job.CompletedAt.Before(job.CreatedAt) ||
+			job.HeadSHA != last.PushedSHA || job.Branch != first.Branch || !strings.EqualFold(job.Repo, first.Repo) ||
+			job.BaseBranch != first.BaseBranch || job.BaseSHA != first.BaseSHA || job.PRNumber != first.PRNumber ||
+			job.MonitorNamespace != first.MonitorNamespace || job.MonitorName != first.MonitorName {
+			return false
+		}
+		last = job
+	}
+	return last.PushedSHA == tip
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, history *repositoryMonitorRepairHistory, now time.Time) bool {
+	if history == nil || !repositoryMonitorRecentRepairPush(history.latest, now) {
+		return false
+	}
+	job := history.latest
+	if job.PRNumber != pr.Number || !strings.EqualFold(job.Repo, repo) || job.Branch != pr.HeadBranch || job.HeadSHA != pr.HeadSHA {
 		return false
 	}
 	headRepo, reason := repositoryMonitorRepairRepository(monitor, repo, pr)
@@ -2218,18 +2260,18 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequ
 	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, read, &tip); err != nil {
 		return false
 	}
-	return tip.Ref == ref && tip.Object.Type == "commit" && tip.Object.SHA == job.PushedSHA
+	return tip.Ref == ref && tip.Object.Type == "commit" && history.reaches(pr, tip.Object.SHA)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, error) {
-	state, _, err := r.repositoryMonitorRepairStateAndJobForHead(ctx, monitor, number, head)
+	state, _, err := r.repositoryMonitorRepairHistoryForHead(ctx, monitor, number, head, time.Time{})
 	return state, err
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, *store.RepairJob, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairHistoryForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string, now time.Time) (string, *repositoryMonitorRepairHistory, error) {
 	cursor, state := "", ""
 	var latest time.Time
-	var latestJob *store.RepairJob
+	var history repositoryMonitorRepairHistory
 	projectedJobs := map[string]struct{}{}
 	projectedCommands := map[string]struct{}{}
 	for {
@@ -2239,6 +2281,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(
 		}
 		for i := range jobs {
 			job := &jobs[i]
+			if repositoryMonitorRecentRepairPush(job, now) {
+				history.pushes = append(history.pushes, job)
+			}
 			if job.HeadSHA != head && (job.PushedSHA == "" || job.PushedSHA != head) {
 				continue
 			}
@@ -2254,7 +2299,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(
 			}
 			projectedJobs[job.ID] = struct{}{}
 			if state == "" || job.CreatedAt.After(latest) {
-				state, latest, latestJob = job.Phase, job.CreatedAt, job
+				state, latest, history.latest = job.Phase, job.CreatedAt, job
 			}
 		}
 		if next == "" {
@@ -2275,7 +2320,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(
 			case repositoryMonitorRunPhaseFailed, repositoryMonitorRunPhaseSucceeded:
 				projectedCommands[mutation.CommandEventID] = struct{}{}
 				if state == "" || mutation.CreatedAt.After(latest) {
-					state, latest, latestJob = mutation.Status, mutation.CreatedAt, nil
+					state, latest, history.latest = mutation.Status, mutation.CreatedAt, nil
 				}
 			}
 		}
@@ -2300,11 +2345,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateAndJobForHead(
 				continue
 			}
 			if state == "" || command.CreatedAt.After(latest) {
-				state, latest, latestJob = repositoryMonitorRepairPhaseFailed, command.CreatedAt, nil
+				state, latest, history.latest = repositoryMonitorRepairPhaseFailed, command.CreatedAt, nil
 			}
 		}
 		if next == "" {
-			return state, latestJob, nil
+			return state, &history, nil
 		}
 		cursor = next
 	}

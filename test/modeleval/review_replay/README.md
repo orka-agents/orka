@@ -97,15 +97,15 @@ Run `make repository-monitor-eval` from the repository root. The Repository Moni
 
 The target runs the Python checks and focused controller regressions, then replays 19 scripted paths with the original prompts. Each path has an uninterrupted control, a failed write of the queued review, a lost acknowledgement after a committed write and a failed write during result ingestion. Eight paths that require repairs also test interrupted writes while queueing the repair, recording its push, updating the item after delivery and queueing the follow-up review. Each interruption recreates the controller with the same SQLite store and fake Kubernetes objects.
 
-Eight additional cycles delay the PR endpoint after a repair. A workflow run and a scheduled poll still see the previous commit while the branch already points to the delivered commit. Each stale poll checks the branch once and defers work. The next poll must review the new commit. The fake forge rejects unnecessary branch reads on the ordinary paths.
+Another 19 cycles poll three times while each Task is active and queue a workflow poll at delivery. The 18 delayed-head cases exercise PR visibility. Eight poll after a successful push, eight poll in the same reconciliation that accepts delivery, and two replay the original commit after two repairs. The last two check both the period before the final review and the stable state after it passes. Each stale poll checks the branch once. The new commit must still receive its review. The fake forge rejects unnecessary branch reads on ordinary paths.
 
 The fake client records every accepted Task separately from the controller's counters. The eval checks the agent, Task name and commit against each consumed answer. It verifies the original review record, the blocking findings, the repair job, the push receipt and the head of the next review. A partial repair must leave the original finding open through another repair. Three more inventory polls must complete without replacing the final review or launching work.
 
 The final JSON line reports the scheduling counts below. It also reports six [repair evidence comparisons](#check-what-reaches-the-repairer) and nine inspections at the evidence limit. Those runs are counted separately.
 
-| Cycles | Write faults | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Extra polls |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 116 | 89 | 8 | 116 | 81 | 81 | 278 | 348 |
+| Cycles | Write faults | Overlaps | Delayed heads | Initial reviews | Repairs | Follow-up reviews | Total Tasks | Post-completion polls |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 145 | 89 | 19 | 18 | 145 | 103 | 103 | 351 | 435 |
 
 The target fails on a missed injection, extra or missing Task, incorrect decision, delivery mismatch or late launch. Each failure identifies the fixture, expected outcome and fault. These are scheduling checks with scripted answers. Use the separate cycle scorer for provider requests, token consumption and model quality.
 

@@ -10,8 +10,10 @@ from evidence import comparisons
 from evidence_limits import limits
 from renderer import ROOT
 
-COMMON = ("steady", "review", "ack", "result")
-REPAIR = ("repair", "push", "delivered", "re_review", "lag")
+COMMON = ("steady", "review", "ack", "result", "overlap")
+REPAIR = ("repair", "push", "delivered", "re_review", "lag", "delivery_poll")
+CHAIN = ("earlier_push", "earlier_pass")
+DELAYED = ("lag", "delivery_poll", *CHAIN)
 
 
 def scenarios():
@@ -21,6 +23,8 @@ def scenarios():
                 continue
             truth = "clean" if clean else case["truth"]
             modes = COMMON + REPAIR if truth == "defect" else COMMON
+            if partial:
+                modes += CHAIN
             for mode in modes:
                 yield case, truth, partial, mode
 
@@ -39,6 +43,7 @@ def controller_tests(binary):
         "FailedReviewTaskBacksOffNextInventory",
         "RepairRestartReusesTaskAndPushRecord",
         "ChecksTheRepairBranchBeforeDeferring",
+        "ConfirmsOnlyContinuousRepairPushes",
         "ExhaustiveReviewPasses",
         "ReviewTaskAdoptionRejectsFabricatedContext",
         "ReviewTaskAdoptionFailsClosedWhenContextCannotBeReproduced",
@@ -76,8 +81,9 @@ def evaluate(binary):
             raise RuntimeError(f"failed {case['id']} {kind} {mode}") from exc
         totals.update(step["role"] for step in steps)
         totals["cycles"] += 1
-        totals["faults"] += int(mode not in ("steady", "lag"))
-        totals["delayed_heads"] += int(mode == "lag")
+        totals["faults"] += int(mode not in ("steady", "overlap", *DELAYED))
+        totals["delayed_heads"] += int(mode in DELAYED)
+        totals["overlaps"] += int(mode == "overlap")
         totals["tasks"] += len(steps[-1]["audit"]["launches"])
         totals["post_completion_polls"] += steps[-1]["audit"]["polls"]
     return totals
