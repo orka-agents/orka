@@ -341,3 +341,113 @@ func TestACPDispatcherScanBoundsNewCapacityWaitRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestACPDispatcherRechecksQueuedAttempts(t *testing.T) {
+	newFixture := func(t *testing.T, queued int) (context.Context, *pickupLoadFixture) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		t.Cleanup(cancel)
+		fixture := newPickupLoadFixture(t, ctx, queued, 0, 0)
+		if first, _ := fixture.scan(t, ctx); first.promptAttemptGets != int64(queued+1) {
+			t.Fatalf("first scan: %s, want every queued attempt read once", first)
+		}
+		if steady, _ := fixture.scan(t, ctx); steady.promptAttemptGets != 0 {
+			t.Fatalf("steady scan: %s, want no attempt read", steady)
+		}
+		return ctx, fixture
+	}
+	age := func(fixture *pickupLoadFixture) {
+		fixture.dispatcher.mu.Lock()
+		defer fixture.dispatcher.mu.Unlock()
+		for uid, check := range fixture.dispatcher.queuedAttemptChecks {
+			check.checkedAt = check.checkedAt.Add(-acpQueuedAttemptRecheckInterval)
+			fixture.dispatcher.queuedAttemptChecks[uid] = check
+		}
+	}
+	failAttempt := func(t *testing.T, ctx context.Context, fixture *pickupLoadFixture) {
+		t.Helper()
+		attemptID, err := promptAttemptIDFromTask(fixture.newTask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fence, err := fixture.dispatcher.Epochs.CurrentFence(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.dispatcher.transitionAttemptToFailed(
+			ctx, attemptID, fence, "test-failure", acpInvalidRuntimeProfileReason, "failed outside the Task",
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovered := func(t *testing.T, ctx context.Context, fixture *pickupLoadFixture) bool {
+		t.Helper()
+		fixture.dispatcher.sem = make(chan struct{}, 1)
+		fixture.scan(t, ctx)
+		fixture.waitForIdleWorkers(t)
+		current := &corev1alpha1.Task{}
+		if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), current); err != nil {
+			t.Fatal(err)
+		}
+		return current.Status.Execution.Reason == acpInvalidRuntimeProfileReason
+	}
+
+	t.Run("changed Task", func(t *testing.T) {
+		ctx, fixture := newFixture(t, 5)
+		current := &corev1alpha1.Task{}
+		if err := fixture.kube.Get(ctx, client.ObjectKeyFromObject(fixture.newTask), current); err != nil {
+			t.Fatal(err)
+		}
+		current.Annotations["orka.ai/unrelated"] = "changed"
+		if err := fixture.kube.Update(ctx, current); err != nil {
+			t.Fatal(err)
+		}
+		if cost, _ := fixture.scan(t, ctx); cost.promptAttemptGets != 1 {
+			t.Fatalf("scan after one Task changed: %s, want one attempt read", cost)
+		}
+	})
+
+	t.Run("aged checks are spread over scans", func(t *testing.T) {
+		const queued = acpQueuedAttemptRechecksPerScan + 10
+		ctx, fixture := newFixture(t, queued)
+		age(fixture)
+		for _, want := range []int64{acpQueuedAttemptRechecksPerScan, queued + 1 - acpQueuedAttemptRechecksPerScan, 0} {
+			if cost, _ := fixture.scan(t, ctx); cost.promptAttemptGets != want {
+				t.Fatalf("scan: %s, want %d attempt reads", cost, want)
+			}
+		}
+	})
+
+	t.Run("attempt failed without a Task write", func(t *testing.T) {
+		ctx, fixture := newFixture(t, 0)
+		failAttempt(t, ctx, fixture)
+		age(fixture)
+		if !recovered(t, ctx, fixture) {
+			t.Fatal("an aged check did not project the failed attempt onto the Task")
+		}
+	})
+
+	t.Run("attempt failed while this dispatcher held the Task", func(t *testing.T) {
+		ctx, fixture := newFixture(t, 0)
+		if !fixture.dispatcher.markActive(fixture.newTask.UID) {
+			t.Fatal("Task was already active")
+		}
+		failAttempt(t, ctx, fixture)
+		fixture.dispatcher.unmarkActive(fixture.newTask.UID)
+		if !recovered(t, ctx, fixture) {
+			t.Fatal("the next scan did not project the failed attempt onto the Task")
+		}
+	})
+
+	t.Run("removed Task", func(t *testing.T) {
+		ctx, fixture := newFixture(t, 1)
+		removed := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "queued-00000"}}
+		if err := fixture.kube.Delete(ctx, removed); err != nil {
+			t.Fatal(err)
+		}
+		fixture.scan(t, ctx)
+		if _, kept := fixture.dispatcher.queuedAttemptChecks[fixture.newTask.UID]; !kept || len(fixture.dispatcher.queuedAttemptChecks) != 1 {
+			t.Fatalf("remembered checks = %v, want only the remaining Task", fixture.dispatcher.queuedAttemptChecks)
+		}
+	})
+}

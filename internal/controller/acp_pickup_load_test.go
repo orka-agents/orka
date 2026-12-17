@@ -588,7 +588,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while every worker slot is held", state)
 		}
-		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets > int64(queued+1)) {
+		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets != 0) {
 			t.Fatalf("scan with no free worker slot did per-Task API work: %s", steady)
 		}
 	})
@@ -601,7 +601,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		if state := fixture.newTaskState(t, ctx); state != corev1alpha1.TaskExecutionStateQueued {
 			t.Fatalf("new task state = %s, want Queued while its RuntimePool is full", state)
 		}
-		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.cachedGets > 8) {
+		if !pickupLoadReportOnly() && (steady.liveReads() != 0 || steady.writes != 0 || steady.promptAttemptGets != 0 || steady.cachedGets > 8) {
 			t.Fatalf("scan over Tasks waiting on full RuntimePools did per-Task API work: %s", steady)
 		}
 
@@ -621,7 +621,7 @@ func TestACPPickupLoadDispatchScan(t *testing.T) {
 		pickup := fixture.reservedAtN.since(before)
 		t.Logf("PICKUP newTaskReservation queued=%d running=%d freeSlots=4: %s wall=%s",
 			queued, running, pickup, fixture.reservedAt.Sub(started))
-		if !pickupLoadReportOnly() && (pickup.liveReads() > 8 || pickup.writes > 4) {
+		if !pickupLoadReportOnly() && (pickup.liveReads() > 8 || pickup.writes > 4 || pickup.promptAttemptGets > 4) {
 			t.Fatalf("reserving one Task behind %d waiting Tasks scaled with the queue: %s", queued, pickup)
 		}
 	})

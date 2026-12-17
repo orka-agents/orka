@@ -150,6 +150,7 @@ type ACPDispatcher struct {
 	parkedRuntimeReleases     map[acpParkedRuntimeReleaseKey]acpParkedRuntimeRelease
 	finalizedTurns            map[types.UID]string
 	settledDeliveryRecoveries acpSettledDeliveryRecoveryCache
+	queuedAttemptChecks       map[types.UID]acpQueuedAttemptCheck
 	staleRecoveryMu           sync.Mutex
 
 	approvalRecoveryMu sync.Mutex
@@ -401,6 +402,8 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 	}
 	d.pruneSettledDeliveryRecoveries(tasks)
 	d.scheduleStaleAttemptRecoveries(ctx, tasks, fence)
+	now := time.Now()
+	rechecks := 0
 	for i := range tasks {
 		task := &tasks[i]
 		if !taskDispatchableByACP(task) || task.Status.Execution == nil {
@@ -414,6 +417,15 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 		}
 		if d.deliveryRecoverySettled(task, fence.Epoch) || d.isActive(task.UID) {
 			continue
+		}
+		awaitsDispatch := task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued && task.DeletionTimestamp.IsZero()
+		if awaitsDispatch {
+			if checked, unchanged := d.queuedAttemptChecked(task, fence.Epoch); unchanged {
+				if now.Sub(checked) < acpQueuedAttemptRecheckInterval || rechecks >= acpQueuedAttemptRechecksPerScan {
+					continue
+				}
+				rechecks++
+			}
 		}
 		attemptID, idErr := promptAttemptIDFromTask(task)
 		if idErr != nil {
@@ -461,6 +473,9 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 		if recoveryKind == "" {
 			if acpDeliveryRecoveryVerdictSettled(task, attempt, cleanupPending) {
 				d.rememberDeliveryRecoverySettled(task, fence.Epoch)
+			}
+			if awaitsDispatch && !store.IsTerminalPromptExecutionState(attempt.ExecutionState) {
+				d.rememberQueuedAttemptCheck(task, fence.Epoch, now)
 			}
 			continue
 		}
@@ -955,6 +970,7 @@ func (d *ACPDispatcher) markActive(uid types.UID) bool {
 func (d *ACPDispatcher) unmarkActive(uid types.UID) {
 	d.mu.Lock()
 	delete(d.active, uid)
+	delete(d.queuedAttemptChecks, uid)
 	d.mu.Unlock()
 }
 
