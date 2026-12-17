@@ -88,6 +88,133 @@ func TestRepositoryMonitorPreservesCurrentReviewOnOlderPoll(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorKeepsReviewOfOmittedOpenPR(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "omitted")
+	poll := func(id, trigger string, want int) *store.MonitorItem {
+		t.Helper()
+		run := &store.MonitorRun{ID: id, Trigger: trigger}
+		_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+		require.NoError(t, err)
+		require.Equal(t, want, created)
+		item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+		require.NoError(t, err)
+		return item
+	}
+	first := poll("initial", "schedule", 1)
+	original := r.GitHubAPIBaseURL
+	var lookups atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/repos/orka-agents/orka/pulls":
+			_, _ = w.Write([]byte("[]"))
+		case "/repos/orka-agents/orka/pulls/7":
+			lookups.Add(1)
+			_, _ = w.Write([]byte(strings.Trim(repositoryMonitorBackoffPullRequests, "[]")))
+		default:
+			t.Errorf("unexpected request while PR was omitted: %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	r.GitHubAPIBaseURL = server.URL
+	require.Equal(t, first, poll("omitted", repositoryMonitorRunTriggerWorkflow, 0))
+	require.Equal(t, int32(1), lookups.Load())
+	r.GitHubAPIBaseURL = original
+	require.Equal(t, first.LastReviewID, poll("returned", "schedule", 0).LastReviewID)
+
+	var tasks corev1alpha1.TaskList
+	require.NoError(t, r.List(ctx, &tasks))
+	require.Len(t, tasks.Items, 1)
+	task := &tasks.Items[0]
+	task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	require.NoError(t, db.SaveResult(ctx, task.Namespace, task.Name, repositoryMonitorReviewResultEnvelope(t, 7, "head7", repositoryMonitorReviewVerdictPassed)))
+	require.NoError(t, r.Update(ctx, task))
+	ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
+	require.NoError(t, err)
+	require.True(t, ingested)
+	require.Equal(t, repositoryMonitorReviewVerdictPassed, poll("settled", "schedule", 0).LastVerdict)
+}
+
+func TestRepositoryMonitorLimitsOmittedPullRequestLookups(t *testing.T) {
+	t.Parallel()
+	const detail = `{"number":7,"state":"open","user":{"login":"alice"},"labels":[{"name":"review"}],"head":{"sha":"head7","ref":"feature","repo":{"full_name":"orka-agents/orka"}},"base":{"ref":"main","sha":"base"}}`
+	for _, tc := range []struct {
+		name, old, replacement string
+		skip, keep             bool
+	}{
+		{name: "same open PR", keep: true},
+		{name: "closed", old: `"open"`, replacement: `"closed"`},
+		{name: "draft", old: `"state"`, replacement: `"draft":true,"state"`},
+		{name: "merged", old: `"state"`, replacement: `"merged":true,"state"`},
+		{name: "other PR", old: `"number":7`, replacement: `"number":8`},
+		{name: "pushed", old: "head7", replacement: "next"},
+		{name: "renamed", old: "feature", replacement: "other"},
+		{name: "fork", old: "orka-agents/orka", replacement: "someone/orka"},
+		{name: "retargeted", old: "main", replacement: "stable"},
+		{name: "base advanced", old: `"sha":"base"`, replacement: `"sha":"other"`},
+		{name: "not selected", old: `"review"`, replacement: `"unrelated"`},
+		{name: "protected", old: `{"name":"review"}`, replacement: `{"name":"review"},{"name":"blocked"}`},
+		{name: "other author", old: "alice", replacement: "bob"},
+		{name: "author excluded"},
+		{name: "not found"},
+		{name: "unavailable"},
+		{name: "expired", skip: true},
+		{name: "command", skip: true},
+		{name: "requesters", skip: true},
+		{name: "completed", skip: true},
+		{name: "stopped", skip: true},
+		{name: "no task", skip: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor, _ := repositoryMonitorInventoryTestObjects("omitted")
+			monitor.Spec.Targets.PullRequests.IncludeLabels = []string{"review"}
+			monitor.Spec.Policy.ProtectedLabels = []string{"blocked"}
+			run := &store.MonitorRun{Trigger: "schedule"}
+			item := &store.MonitorItem{Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: "head7", HeadBranch: "feature", BaseBranch: "main", BaseSHA: "base", Author: "alice", LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewID: "monrev-review", UpdatedAt: time.Now()}
+			switch tc.name {
+			case "expired":
+				item.UpdatedAt = item.UpdatedAt.Add(-repositoryMonitorStaleHeadReadWindow)
+			case "command":
+				run.CommandEventID = "requested"
+			case "requesters":
+				monitor.Spec.Review.Requesters = &corev1alpha1.RepositoryMonitorReviewRequestersSpec{}
+			case "completed":
+				item.LastVerdict = repositoryMonitorReviewVerdictPassed
+			case "stopped":
+				item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+			case "no task":
+				item.LastReviewID = ""
+			case "author excluded":
+				monitor.Spec.Targets.PullRequests.Authors = []string{"bob"}
+			}
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				reads.Add(1)
+				switch tc.name {
+				case "not found":
+					w.WriteHeader(http.StatusNotFound)
+				case "unavailable":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					_, _ = w.Write([]byte(strings.Replace(detail, tc.old, tc.replacement, 1)))
+				}
+			}))
+			defer server.Close()
+			r := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
+			got := r.repositoryMonitorOmittedPRStillUnderReview(t.Context(), monitor, run, "orka-agents", "orka", "", item)
+			require.Equal(t, tc.keep, got)
+			if tc.skip {
+				require.Zero(t, reads.Load())
+			} else {
+				require.Equal(t, int32(1), reads.Load())
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorSkipsTimestampOnlyPullRequestWrites(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -494,7 +494,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 	}
 
 	if repositoryMonitorRunCoversFullInventory(run) {
-		if err := r.retireMissingRepositoryMonitorPullRequests(ctx, monitor, run, readinessInventory); err != nil {
+		if err := r.retireMissingRepositoryMonitorPullRequests(ctx, monitor, run, owner, repository, token, readinessInventory); err != nil {
 			return selected, createdTasks, skipped, err
 		}
 	}
@@ -941,8 +941,13 @@ func repositoryMonitorReviewTemporarilyHeld(reason string) bool {
 	return reason == repositoryMonitorSkipReasonDraft || reason == repositoryMonitorSkipReasonBlockedLabel
 }
 
+func repositoryMonitorAutomaticReviewPoll(run *store.MonitorRun) bool {
+	return run != nil && run.CommandEventID == "" && !strings.HasPrefix(run.ID, repositoryMonitorExhaustiveRunPrefix) &&
+		(run.Trigger == repositoryMonitorRunTriggerSchedule || run.Trigger == repositoryMonitorRunTriggerWorkflow)
+}
+
 func repositoryMonitorRecentReviewHead(monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, repo string, pr repositoryMonitorPullRequest, existing *store.MonitorItem, now time.Time) string {
-	if run.CommandEventID != "" || strings.HasPrefix(run.ID, repositoryMonitorExhaustiveRunPrefix) || (run.Trigger != repositoryMonitorRunTriggerSchedule && run.Trigger != repositoryMonitorRunTriggerWorkflow) ||
+	if !repositoryMonitorAutomaticReviewPoll(run) ||
 		existing == nil || existing.LastReviewID == "" || existing.HeadSHA == "" || pr.HeadSHA == "" || existing.HeadSHA == pr.HeadSHA {
 		return ""
 	}
@@ -1232,7 +1237,24 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorPullRequestItems(ctx 
 	}
 }
 
-func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, inventory []repositoryMonitorPullRequest) error {
+func (r *RepositoryMonitorReconciler) repositoryMonitorOmittedPRStillUnderReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, item *store.MonitorItem) bool {
+	if !repositoryMonitorAutomaticReviewPoll(run) || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand ||
+		item.State != repositoryMonitorItemStateOpen || item.LastVerdict != repositoryMonitorRunPhaseQueued ||
+		!strings.HasPrefix(item.LastReviewID, "monrev-") || item.HeadSHA == "" || item.HeadBranch == "" || item.BaseSHA == "" ||
+		item.BaseBranch != effectiveRepositoryMonitorBranch(monitor) || repositoryMonitorReviewRequestersConfigured(monitor.Spec) {
+		return false
+	}
+	if age := time.Since(item.UpdatedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+		return false
+	}
+	pr, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, item.Number)
+	return err == nil && pr.Number == item.Number && pr.State == repositoryMonitorItemStateOpen && !pr.Merged && !pr.Draft &&
+		pr.HeadSHA == item.HeadSHA && pr.HeadBranch == item.HeadBranch && strings.EqualFold(pr.HeadRepo, owner+"/"+repository) &&
+		pr.BaseSHA == item.BaseSHA && pr.BaseBranch == item.BaseBranch && pr.Author == item.Author &&
+		repositoryMonitorPullRequestReviewed(monitor.Spec, *pr) && repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) == ""
+}
+
+func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, inventory []repositoryMonitorPullRequest) error {
 	items, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
 	if err != nil {
 		return err
@@ -1252,7 +1274,7 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests
 				return err
 			}
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope {
+		if item.State == repositoryMonitorItemStateOutOfScope || r.repositoryMonitorOmittedPRStillUnderReview(ctx, monitor, run, owner, repository, token, &item) {
 			continue
 		}
 		item.State = repositoryMonitorItemStateOutOfScope

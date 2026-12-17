@@ -53,12 +53,14 @@ func (r cycleRevision) validate(t *testing.T, previous *cycleRevision) {
 }
 
 type cycleForge struct {
-	mu         sync.RWMutex
-	rev        cycleRevision
-	branchHead string
-	behind     map[string]int
-	refReads   int
-	unexpected bool
+	mu           sync.RWMutex
+	rev          cycleRevision
+	branchHead   string
+	behind       map[string]int
+	refReads     int
+	unexpected   bool
+	omit         bool
+	omittedReads int
 }
 
 func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -86,7 +88,12 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case path == cycleAPI+"/git/ref/heads/feature" && g.branchHead != "":
 		g.refReads++
 		reply = map[string]any{"ref": "refs/heads/feature", "object": map[string]string{"type": "commit", "sha": g.branchHead}}
+	case path == cycleAPI+"/pulls" && g.omit:
+		reply = []any{}
 	case path == p || path == cycleAPI+"/pulls":
+		if g.omit {
+			g.omittedReads++
+		}
 		repo := map[string]any{"full_name": cycleRepo, "clone_url": "https://github.com/" + cycleRepo + ".git", "html_url": "https://github.com/" + cycleRepo}
 		reply = map[string]any{
 			"number": 31, "title": r.Title, "body": r.Body, "state": "open", "draft": false,
@@ -590,6 +597,30 @@ func TestReviewCycle(t *testing.T) {
 			t.Fatal("missing agent or workspace")
 		}
 		stage := task.Spec.AgentRef.Name
+		if audit.mode == "omitted" && stage == "reviewer" {
+			audit.fired = true
+			before := len(audit.launches)
+			forge.mu.Lock()
+			forge.omit = true
+			reads := forge.omittedReads
+			forge.mu.Unlock()
+			rec = newController()
+			queue("schedule", 0, "")
+			reconcile()
+			forge.mu.Lock()
+			forge.omit = false
+			checked := forge.omittedReads == reads+1
+			forge.mu.Unlock()
+			if !checked || item().LastReviewID != task.Name || item().LastVerdict != repositoryMonitorRunPhaseQueued {
+				t.Fatal("full inventory lost a verified review")
+			}
+			rec = newController()
+			inventory()
+			reconcile()
+			if len(audit.launches) != before || item().LastReviewID != task.Name {
+				t.Fatal("returning PR started another review")
+			}
+		}
 		if audit.mode == "overlap" {
 			audit.fired = true
 			before := len(audit.launches)

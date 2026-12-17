@@ -15,7 +15,15 @@ def launch_faults(stage):
     return (f"{stage}_usage", f"{stage}_usage_ack", f"{stage}_receipt")
 
 
-COMMON = ("steady", "review", "ack", "result", "overlap", *launch_faults("review"))
+COMMON = (
+    "steady",
+    "review",
+    "ack",
+    "result",
+    "overlap",
+    "omitted",
+    *launch_faults("review"),
+)
 REPAIR = (
     "repair",
     "push",
@@ -63,6 +71,8 @@ def controller_tests(binary):
         "PreservesCurrentReviewOnOlderPoll",
         "LimitsConflictingHeadChecks",
         "SkipsTimestampOnlyPullRequestWrites",
+        "KeepsReviewOfOmittedOpenPR",
+        "LimitsOmittedPullRequestLookups",
         "ExhaustiveReviewPasses",
         "ReviewTaskAdoptionRejectsFabricatedContext",
         "ReviewTaskAdoptionFailsClosedWhenContextCannotBeReproduced",
@@ -100,9 +110,10 @@ def evaluate(binary):
             raise RuntimeError(f"failed {case['id']} {kind} {mode}") from exc
         totals.update(step["role"] for step in steps)
         totals["cycles"] += 1
-        totals["faults"] += int(mode not in ("steady", "overlap", *DELAYED))
+        totals["faults"] += int(mode not in ("steady", "overlap", "omitted", *DELAYED))
         totals["delayed_heads"] += int(mode in DELAYED)
         totals["overlaps"] += int(mode == "overlap")
+        totals["omissions"] += int(mode == "omitted")
         totals["tasks"] += len(steps[-1]["audit"]["launches"])
         totals["attributed"] += steps[-1]["audit"]["attributed"]
         totals["post_completion_polls"] += steps[-1]["audit"]["polls"]
