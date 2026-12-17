@@ -113,7 +113,11 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 	if err := validateObjectID("prepared tree", treeOID); err != nil {
 		return PreparedPublication{}, err
 	}
-	if treeOID == baselineTreeOID {
+	if request.Merge != nil {
+		if err := p.checkMergeTree(ctx, box, repositoryPath, request, treeOID); err != nil {
+			return PreparedPublication{}, err
+		}
+	} else if treeOID == baselineTreeOID {
 		return PreparedPublication{}, rejectDelta(ErrUnsupportedDelta, DeltaRejectionNoTreeChange, "prepare publication", "delta does not change the Git tree (for example, it only changes empty directories)", nil)
 	}
 	authorName, authorEmail, err := ValidateCommitIdentity(request.CommitAuthorName, request.CommitAuthorEmail)
@@ -130,7 +134,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 			return PreparedPublication{}, invalid("commit signing key", "signing key fingerprint does not match private key")
 		}
 		commitDate := gitCommitObjectDate(request.CommitTimestamp)
-		unsignedPayload := buildUnsignedCommitObject(treeOID, request.BaselineOID, authorName, authorEmail, commitDate, request.CommitMessage)
+		unsignedPayload := buildUnsignedCommitObject(treeOID, request.parents(), authorName, authorEmail, commitDate, request.CommitMessage)
 		armoredSig, signErr := SignGitCommitPayload(signer, unsignedPayload)
 		if signErr != nil {
 			return PreparedPublication{}, fmt.Errorf("sign deterministic Orka commit: %w", signErr)
@@ -138,7 +142,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		if verifyErr := VerifyGitCommitSignature(signer.PublicKey(), unsignedPayload, armoredSig); verifyErr != nil {
 			return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "verify prepared commit signature", "", verifyErr)
 		}
-		signedPayload := buildSignedCommitObject(treeOID, request.BaselineOID, authorName, authorEmail, commitDate, armoredSig, request.CommitMessage)
+		signedPayload := buildSignedCommitObject(treeOID, request.parents(), authorName, authorEmail, commitDate, armoredSig, request.CommitMessage)
 		committed, hashErr := p.runGit(ctx, box, box.root, nil, signedPayload, "--git-dir="+repositoryPath, "hash-object", "-t", "commit", "-w", "--stdin")
 		if hashErr != nil {
 			return PreparedPublication{}, fmt.Errorf("create signed deterministic Orka commit: %w", hashErr)
@@ -153,7 +157,11 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 			"GIT_COMMITTER_EMAIL": authorEmail,
 			"GIT_COMMITTER_DATE":  gitDate(request.CommitTimestamp),
 		}
-		committed, commitErr := p.runGit(ctx, box, box.root, commitEnv, []byte(request.CommitMessage), "--git-dir="+repositoryPath, "commit-tree", treeOID, "-p", request.BaselineOID, "-F", "-")
+		args := []string{"--git-dir=" + repositoryPath, "commit-tree", treeOID}
+		for _, parent := range request.parents() {
+			args = append(args, "-p", parent)
+		}
+		committed, commitErr := p.runGit(ctx, box, box.root, commitEnv, []byte(request.CommitMessage), append(args, "-F", "-")...)
 		if commitErr != nil {
 			return PreparedPublication{}, fmt.Errorf("create deterministic Orka commit: %w", commitErr)
 		}
@@ -188,7 +196,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		PublicationID: request.PublicationID, PublicationGeneration: request.PublicationGeneration,
 		OperationID: request.OperationID, RequestDigest: requestDigest,
 		Source: request.Source, SourceRef: request.SourceRef, Target: request.Target, TargetRef: request.TargetRef,
-		BranchClaimGeneration: request.BranchClaimGeneration, BaselineOID: request.BaselineOID,
+		BranchClaimGeneration: request.BranchClaimGeneration, BaselineOID: request.BaselineOID, Merge: request.Merge,
 		RemoteBefore: request.RemoteBefore, DeltaArtifactDigest: request.DeltaArtifactDigest,
 		RelativeRoot:   request.RelativeRoot,
 		ManifestDigest: delta.manifestDigest, TreeOID: treeOID, CommitOID: commitOID,
@@ -234,6 +242,9 @@ func validatePrepareRequest(request PrepareRequest) error {
 	}
 	if request.RemoteBefore.OID != "" && len(request.RemoteBefore.OID) != len(request.BaselineOID) {
 		return invalid("remote before", "object format differs from source baseline")
+	}
+	if err := request.validateMerge(); err != nil {
+		return err
 	}
 	if err := validateDigest("workspace delta digest", request.DeltaArtifactDigest); err != nil {
 		return err
@@ -304,6 +315,8 @@ func prepareRequestDigest(request PrepareRequest) (string, error) {
 		TargetRef             string     `json:"targetRef"`
 		BranchClaimGeneration int64      `json:"branchClaimGeneration"`
 		BaselineOID           string     `json:"baselineOid"`
+		Merge                 *BaseMerge `json:"merge,omitempty"`
+		DeliberateEdits       []string   `json:"deliberateEdits,omitempty"`
 		RemoteBefore          RemoteRef  `json:"remoteBefore"`
 		DeltaArtifactDigest   string     `json:"deltaArtifactDigest"`
 		RelativeRoot          string     `json:"relativeRoot,omitempty"`
@@ -316,7 +329,7 @@ func prepareRequestDigest(request PrepareRequest) (string, error) {
 		Domain: "orka.publisher.prepare.v1", PublicationID: request.PublicationID,
 		PublicationGeneration: request.PublicationGeneration, Source: request.Source, SourceRef: request.SourceRef,
 		Target: request.Target, TargetRef: request.TargetRef, BranchClaimGeneration: request.BranchClaimGeneration,
-		BaselineOID: request.BaselineOID, RemoteBefore: request.RemoteBefore,
+		BaselineOID: request.BaselineOID, RemoteBefore: request.RemoteBefore, Merge: request.Merge, DeliberateEdits: request.DeliberateEdits,
 		DeltaArtifactDigest: request.DeltaArtifactDigest, RelativeRoot: request.RelativeRoot, CommitAuthorName: authorName,
 		CommitAuthorEmail: authorEmail, CommitMessage: request.CommitMessage, CommitTimestamp: request.CommitTimestamp,
 		SigningKeyFingerprint: fingerprint,
@@ -463,8 +476,8 @@ func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repo
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit tree", fmt.Sprintf("expected %s, resolved %s", treeOID, resolvedTree), err)
 	}
 	parents, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "show", "-s", "--format=%P", commitOID)
-	if err != nil || strings.TrimSpace(parents.stdout) != request.BaselineOID {
-		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit parent", fmt.Sprintf("expected %s, resolved %s", request.BaselineOID, strings.TrimSpace(parents.stdout)), err)
+	if err != nil || strings.TrimSpace(parents.stdout) != strings.Join(request.parents(), " ") {
+		return operationError(ErrPreparedArtifactCorrupt, "verify prepared commit parent", fmt.Sprintf("expected %s, resolved %s", strings.Join(request.parents(), " "), strings.TrimSpace(parents.stdout)), err)
 	}
 	identity, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%at%x00%ct%x00%B", commitOID)
 	if err != nil {

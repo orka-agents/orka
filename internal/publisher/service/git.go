@@ -519,6 +519,10 @@ func (r *gitRunner) observeRef(ctx context.Context, box *gitSandbox, repositoryU
 }
 
 func (r *gitRunner) prepareExactRepository(ctx context.Context, repositoryURL, ref, baselineOID string) (*gitSandbox, string, string, error) {
+	return r.prepareWorkspaceRepository(ctx, repositoryURL, ref, baselineOID, true)
+}
+
+func (r *gitRunner) prepareWorkspaceRepository(ctx context.Context, repositoryURL, ref, baselineOID string, shallow bool) (*gitSandbox, string, string, error) {
 	box, err := r.sandbox("workspace")
 	if err != nil {
 		return nil, "", "", apiError(ErrSCMTransport, "sandbox_unavailable", "workspace sandbox could not be created", 503, true, err)
@@ -550,7 +554,11 @@ func (r *gitRunner) prepareExactRepository(ctx context.Context, repositoryURL, r
 	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, "init", "--bare", "--object-format="+format, "--", repositoryPath); err != nil {
 		return nil, "", "", err
 	}
-	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "--", repositoryURL, ref+":refs/orka/source"); err != nil {
+	args := []string{"--git-dir=" + repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules"}
+	if shallow {
+		args = append(args, "--depth=1")
+	}
+	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, append(args, "--", repositoryURL, ref+":refs/orka/source")...); err != nil {
 		return nil, "", "", err
 	}
 	resolved, err := r.run(ctx, box, box.root, 256, "--git-dir="+repositoryPath, "rev-parse", "--verify", "refs/orka/source^{commit}")

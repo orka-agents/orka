@@ -270,6 +270,7 @@ func (a ArtifactReference) Validate() error {
 }
 
 type WorkspaceBaseline struct {
+	MergeRevision      string             `json:"mergeRevision,omitempty"`
 	RepositoryIdentity string             `json:"repositoryIdentity"`
 	Revision           string             `json:"revision"`
 	TreeDigest         string             `json:"treeDigest"`
@@ -294,7 +295,14 @@ func (b WorkspaceBaseline) Validate() error {
 	return nil
 }
 
+type WorkspaceMerge struct {
+	Revision  string            `json:"revision"`
+	Artifact  ArtifactReference `json:"artifact"`
+	Conflicts []string          `json:"conflicts,omitempty"`
+}
+
 type WorkspaceSpec struct {
+	Merge                            *WorkspaceMerge   `json:"merge,omitempty"`
 	Intent                           WorkspaceIntent   `json:"intent"`
 	Baseline                         WorkspaceBaseline `json:"baseline"`
 	RelativeRoot                     string            `json:"relativeRoot,omitempty"`
@@ -309,6 +317,22 @@ func (w WorkspaceSpec) Validate() error {
 	}
 	if err := w.Baseline.Validate(); err != nil {
 		return err
+	}
+	if (w.Merge == nil) != (w.Baseline.MergeRevision == "") || w.Merge != nil && w.Baseline.MergeRevision != w.Merge.Revision {
+		return fmt.Errorf("workspace merge revision mismatch")
+	}
+	if w.Merge != nil {
+		if w.Intent != WorkspaceIntentWrite || w.Baseline.Artifact == nil || w.ExpectDurableResume || (w.RelativeRoot != "" && w.RelativeRoot != ".") || w.Merge.Revision == w.Baseline.Revision || len(w.Merge.Revision) != len(w.Baseline.Revision) || w.Merge.Revision == "" {
+			return fmt.Errorf("base merge requires a fresh root write workspace with distinct revisions")
+		}
+		if err := w.Merge.Artifact.Validate(); err != nil {
+			return fmt.Errorf("merge artifact: %w", err)
+		}
+		for _, path := range w.Merge.Conflicts {
+			if path == "" || path == "." || validateWorkspaceRelativeRoot(path) != nil {
+				return fmt.Errorf("invalid conflict path")
+			}
+		}
 	}
 	if err := validateBoundedString("expected durable resume prior identity", w.ExpectDurableResumeFrom, false, 1024); err != nil {
 		return err
@@ -378,6 +402,7 @@ type CreateRuntimeSessionRequest struct {
 	AgentConfiguration             *AgentSessionConfiguration `json:"agentConfiguration,omitempty"`
 	MCPConfiguration               MCPPolicyConfiguration     `json:"mcpConfiguration"`
 	Workspace                      WorkspaceSpec              `json:"workspace"`
+	MergeArtifactAuthorization     *ArtifactAuthorization     `json:"mergeArtifactAuthorization,omitempty"`
 	WorkspaceArtifactAuthorization *ArtifactAuthorization     `json:"workspaceArtifactAuthorization,omitempty"`
 	NativeRestore                  *NativeSessionRestore      `json:"nativeRestore,omitempty"`
 	Bootstrap                      *SessionBootstrap          `json:"bootstrap,omitempty"`
@@ -414,6 +439,16 @@ func (r CreateRuntimeSessionRequest) ValidateAt(now time.Time) error {
 	}
 	if err := r.Workspace.Validate(); err != nil {
 		return fmt.Errorf("workspace: %w", err)
+	}
+	if r.Workspace.Merge != nil {
+		if r.MergeArtifactAuthorization == nil {
+			return fmt.Errorf("workspace merge artifact authorization is required")
+		}
+		if err := r.MergeArtifactAuthorization.Validate(); err != nil {
+			return err
+		}
+	} else if r.MergeArtifactAuthorization != nil {
+		return fmt.Errorf("unexpected merge artifact authorization")
 	}
 	if r.Workspace.Baseline.Artifact != nil {
 		if r.WorkspaceArtifactAuthorization == nil {

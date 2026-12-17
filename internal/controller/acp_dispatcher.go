@@ -1113,6 +1113,14 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		}
 		return d.requeueReservedTask(ctx, task, acpReservedRetryRuntimeClient, authErr)
 	}
+	if workspaceBaseMerge(task.Spec.Workspace) != nil && !d.workspaceMergeAvailable(runtimeCtx, poolCapabilities) {
+		reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+		const message = "workspace.mergeSHA requires publisher and runtime support for base merges"
+		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "base-merge-unavailable", reason, message); err != nil {
+			return err
+		}
+		return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+	}
 	nativeSessionsSupported := false
 	nativePermissionAskSupported := false
 	if target.pool != nil {
@@ -1494,7 +1502,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		Metadata:         mutationMetadata(runtimeFence, task, createOperation, false, createExpiresAt),
 		RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)),
 		Profile:          profile, AgentConfiguration: agentConfigurationRef, MCPConfiguration: mcpConfiguration,
-		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization,
+		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization, MergeArtifactAuthorization: preparedWorkspace.mergeAuthorization,
 	}
 	nativeRestore, nativeRestoreErr := nativeRestoreForTask(sessionExecution, createRequest, nativeSessionsSupported)
 	if nativeRestoreErr != nil {
@@ -6557,6 +6565,13 @@ func (d *ACPDispatcher) handlePrePromptClientError(ctx context.Context, task *co
 		"diagnostic", diagnostic,
 		"serverMessage", boundedRuntimeSessionServerMessage(err),
 	)
+	if code == harnessv2.ErrorCodeInvalidRequest && diagnostic == acp.WorkspaceValidationFailedMessage && workspaceBaseMerge(task.Spec.Workspace) != nil {
+		reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonWorkspaceMergeRejected)
+		if transitionErr := d.transitionAttemptToFailed(ctx, attemptID, fence, "workspace-merge-rejected", reason, diagnostic); transitionErr != nil {
+			return false, transitionErr
+		}
+		return false, d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, diagnostic)
+	}
 	if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "runtime-session-start-failed"); transitionErr != nil {
 		return false, transitionErr
 	}

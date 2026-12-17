@@ -1,0 +1,207 @@
+package publisher
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/orka-agents/orka/internal/workspacedelta"
+)
+
+func mergeFixture(t *testing.T, conflict bool) (repositoryFixture, PrepareRequest) {
+	t.Helper()
+	f := newRepositoryFixture(t, false)
+	f.target = f.source
+	head := f.baselineOID
+	if conflict {
+		runTestGit(t, f.seed, nil, "checkout", "-b", "feature")
+		mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), "head change\n", 0o644)
+		runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "-am", "head")
+		head = strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD"))
+		runTestGit(t, f.seed, nil, "checkout", "main")
+	}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, head+":"+testPublicationRef)
+	mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), "changed\n", 0o644)
+	mustWriteFile(t, filepath.Join(f.seed, "new.txt"), "new\n", 0o644)
+	if err := os.Remove(filepath.Join(f.seed, "delete.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("keep.txt", filepath.Join(f.seed, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "add", "--all")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "-m", "base")
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:refs/heads/main")
+	request := f.prepareRequest("merge-publication", "prepare-merge", RemoteRef{OID: head})
+	request.BaselineOID = head
+	request.SourceRef = head
+	request.Merge = &BaseMerge{OID: strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD")), Ref: "refs/heads/main"}
+	return f, request
+}
+
+func TestBaseMergePublishAndVerify(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		name := "clean"
+		if conflict {
+			name = "signed-resolution"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, r := mergeFixture(t, conflict)
+			if conflict {
+				r.SigningKey, _ = generateTestEd25519KeyPEM(t)
+			}
+			p := newTestPublisher(t)
+			ctx := context.Background()
+			prepared, err := p.Prepare(ctx, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPreparedCommit(t, prepared, r.BaselineOID+" "+r.Merge.OID, r.CommitMessage, r.CommitTimestamp)
+			transport := prepared
+			transport.BundlePath = ""
+			if err := p.RestorePrepared(ctx, transport, mustReadFile(t, prepared.BundlePath)); err != nil {
+				t.Fatalf("restore prepared merge: %v", err)
+			}
+			different := r
+			different.DeliberateEdits = []string{"new.txt"}
+			if _, err := p.Prepare(ctx, different); !errors.Is(err, ErrIdempotencyConflict) {
+				t.Fatalf("changed merge intent: %v", err)
+			}
+			claim := branchClaim(f.target, r.RemoteBefore)
+			runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "--allow-empty", "-m", "advance base")
+			runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:refs/heads/main")
+			receipt, err := p.Publish(ctx, publishRequest(prepared, "publish-merge", claim))
+			if err != nil || receipt.Outcome != PublishAcknowledged {
+				t.Fatalf("publish: %v, %s", err, receipt.Outcome)
+			}
+			verified, err := p.Verify(ctx, verifyRequest(prepared, "verify-merge", claim))
+			if err != nil || verified.Outcome != VerifiedExact {
+				t.Fatalf("verify: %v, %s", err, verified.Outcome)
+			}
+		})
+	}
+}
+
+func TestBaseMergeRefusesRewrittenBaseAtPush(t *testing.T) {
+	f, r := mergeFixture(t, false)
+	p := newTestPublisher(t)
+	ctx := context.Background()
+	prepared, err := p.Prepare(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "+"+f.baselineOID+":refs/heads/main")
+	if _, err := p.Publish(ctx, publishRequest(prepared, "publish-merge", branchClaim(f.target, r.RemoteBefore))); !errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("rewritten base: %v", err)
+	}
+	if _, err := newTestPublisher(t).Prepare(ctx, r); !errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("unreachable second parent: %v", err)
+	}
+}
+
+func TestBaseMergeGuardsHeadAndResult(t *testing.T) {
+	f, r := mergeFixture(t, false)
+	ctx := context.Background()
+	p := newTestPublisher(t)
+	stale := r
+	stale.RemoteBefore.OID = r.Merge.OID
+	if _, err := p.Prepare(ctx, stale); err == nil {
+		t.Fatal("wrong head lease accepted")
+	}
+	root := t.TempDir()
+	copyTreeWithoutGit(t, f.seed, root)
+	baseline, err := workspacedelta.Capture(root, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(root, "keep.txt"), "different\n", 0o644)
+	delta, err := workspacedelta.BuildWithLimits(baseline, root, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.DeltaArtifact, r.DeltaArtifactDigest = delta.Artifact, delta.ArtifactDigest
+	if _, err := p.Prepare(ctx, r); err == nil || !strings.Contains(err.Error(), "undeclared") {
+		t.Fatalf("dropped clean changes: %v", err)
+	}
+	r.DeliberateEdits = []string{"keep.txt", "new.txt", "delete.txt", "latest"}
+	prepared, err := p.Prepare(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := p.newSandbox("wrong-parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	prepared.Merge = nil
+	if _, err := p.importBundle(ctx, box, prepared); !errors.Is(err, ErrPreparedArtifactCorrupt) {
+		t.Fatalf("stripped merge intent: %v", err)
+	}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:"+testPublicationRef)
+	if _, err := p.Publish(ctx, publishRequest(prepared, "publish-merge", branchClaim(f.target, r.RemoteBefore))); !errors.Is(err, ErrCASRejected) {
+		t.Fatalf("moved head: %v", err)
+	}
+}
+
+func TestBaseMergeRefusesUnresolvedMarkersAndControlFiles(t *testing.T) {
+	f, r := mergeFixture(t, true)
+	ctx := context.Background()
+	root := t.TempDir()
+	copyTreeWithoutGit(t, f.seed, root)
+	baseline, err := workspacedelta.Capture(root, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(root, "keep.txt"), "<<<<<<< head\nleft\n=======\nright\n>>>>>>> base\n", 0o644)
+	delta, err := workspacedelta.BuildWithLimits(baseline, root, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.DeltaArtifact, r.DeltaArtifactDigest = delta.Artifact, delta.ArtifactDigest
+	p := newTestPublisher(t)
+	if _, err := p.Prepare(ctx, r); err == nil || !strings.Contains(err.Error(), "unresolved conflict") {
+		t.Fatalf("unresolved markers: %v", err)
+	}
+	mustWriteFile(t, filepath.Join(f.seed, ".github", "workflows", "build.yml"), "name: build\n", 0o644)
+	runTestGit(t, f.seed, nil, "add", "--all")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "-m", "control path")
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:refs/heads/main")
+	r.Merge.OID = strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD"))
+	if _, err := p.Prepare(ctx, r); err == nil || !strings.Contains(err.Error(), "protected path") {
+		t.Fatalf("control path accepted: %v", err)
+	}
+}
+
+func TestBaseMergePreservesAnEmptyPatch(t *testing.T) {
+	f := newRepositoryFixture(t, false)
+	f.target = f.source
+	ctx := context.Background()
+	root := t.TempDir()
+	copyTreeWithoutGit(t, f.seed, root)
+	baseline, err := workspacedelta.Capture(root, workspacedelta.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := baseline.CaptureMerge(ctx, root, nil); err != nil {
+		t.Fatal(err)
+	}
+	delta, err := workspacedelta.BuildWithLimits(baseline, root, workspacedelta.IntentWrite, workspacedelta.BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:"+testPublicationRef)
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "--allow-empty", "-m", "advance")
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:refs/heads/main")
+	r := f.prepareRequest("empty-tree-merge", "prepare-empty-tree-merge", RemoteRef{OID: f.baselineOID})
+	r.SourceRef = f.baselineOID
+	r.Merge = &BaseMerge{OID: strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD")), Ref: "refs/heads/main"}
+	r.DeltaArtifact, r.DeltaArtifactDigest = delta.Artifact, delta.ArtifactDigest
+	prepared, err := newTestPublisher(t).Prepare(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPreparedCommit(t, prepared, r.BaselineOID+" "+r.Merge.OID, r.CommitMessage, r.CommitTimestamp)
+}

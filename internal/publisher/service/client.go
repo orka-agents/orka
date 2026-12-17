@@ -113,8 +113,16 @@ func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
 
 func (c *Client) Capabilities(ctx context.Context) (CapabilitiesResponse, error) {
 	var response CapabilitiesResponse
-	err := c.get(ctx, CapabilitiesPath+"?features="+PullRequestPresentationFeature, &response)
+	err := c.get(ctx, CapabilitiesPath+"?features="+PullRequestPresentationFeature+"&features="+BaseMergeFeature, &response)
 	return response, err
+}
+
+func (c *Client) SupportsBaseMerge(ctx context.Context) bool {
+	if c == nil {
+		return false
+	}
+	response, err := c.Capabilities(ctx)
+	return err == nil && response.Protocol == ProtocolVersion && response.BaseMerge
 }
 
 func (c *Client) ResolveWorkspace(ctx context.Context, request WorkspaceResolveRequest) (WorkspaceResolveResponse, error) {

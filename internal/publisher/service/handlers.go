@@ -81,6 +81,11 @@ func (s *Server) handleWorkspacePrepare(writer http.ResponseWriter, request *htt
 			if err := validateSourceRefBaseline(value.SourceRef, value.BaselineOID); err != nil {
 				return value.Metadata, nil, err
 			}
+			if value.Merge != nil {
+				if err := value.Merge.Validate(value.BaselineOID); err != nil {
+					return value.Metadata, nil, invalidRequest("invalid workspace base merge", err)
+				}
+			}
 			if _, err := mergeWorkspaceLimits(value.Limits, s.config.WorkspaceLimits); err != nil {
 				return value.Metadata, nil, err
 			}
@@ -119,7 +124,12 @@ func (s *Server) handleWorkspacePrepare(writer http.ResponseWriter, request *htt
 					}
 					sourceRef = resolvedRef
 				}
-				archive, err := buildWorkspaceArchive(ctx, runner, value.Source.ID, value.Source.URL, sourceRef, value.BaselineOID, limits)
+				box, repo, tree, err := runner.prepareWorkspaceRepository(ctx, value.Source.URL, sourceRef, value.BaselineOID, value.Merge == nil)
+				if err != nil {
+					return 0, nil, err
+				}
+				defer box.close()
+				archive, err := archiveWorkspaceTree(ctx, runner, box, repo, value.Source.ID, sourceRef, value.BaselineOID, tree, limits)
 				if err != nil {
 					return 0, nil, err
 				}
@@ -133,6 +143,12 @@ func (s *Server) handleWorkspacePrepare(writer http.ResponseWriter, request *htt
 					SourceRef: sourceRef, BaselineOID: value.BaselineOID, TreeOID: archive.treeOID,
 					ManifestDigest: archive.manifestDigest, EntryCount: archive.entryCount,
 					ExpandedBytes: archive.expandedBytes, Artifact: reference,
+				}
+				if value.Merge != nil {
+					prepared.Merge, err = s.uploadMergeWorkspace(ctx, runner, box, repo, value, sourceRef, digest, limits)
+					if err != nil {
+						return 0, nil, err
+					}
 				}
 				if err := s.journal.setWorkspaceObjectFile(
 					context.WithoutCancel(ctx), metadata.OperationID, digest, prepared, archive.path, archive.size,
@@ -158,6 +174,45 @@ func (s *Server) handleWorkspacePrepare(writer http.ResponseWriter, request *htt
 			}
 			return http.StatusOK, *response, nil
 		})
+}
+
+func (s *Server) uploadMergeWorkspace(ctx context.Context, runner *gitRunner, box *gitSandbox, repo string, request WorkspacePrepareRequest, sourceRef, digest string, limits WorkspaceLimits) (*harnessv2.WorkspaceMerge, error) {
+	run := func(args ...string) (string, error) {
+		result, err := runner.run(ctx, box, box.root, 0, append([]string{"--git-dir=" + repo}, args...)...)
+		if failure, ok := errors.AsType[*operationError](err); ok && failure.code == "scm_output_limit" {
+			return "", err
+		}
+		return string(result.stdout), err
+	}
+	tree, conflicts, err := request.Merge.Tree(run, request.Source.URL, request.BaselineOID)
+	if err != nil {
+		return nil, invalidRequest("base merge workspace could not be prepared", err)
+	}
+	archive, err := archiveWorkspaceTree(ctx, runner, box, repo, request.Source.ID, sourceRef, request.BaselineOID, tree, limits)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(archive.path) }()
+	ref, err := workspaceArtifactReference(archive)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(archive.path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if err := verifyWorkspaceObject(file, ref); err != nil {
+		return nil, err
+	}
+	attempt, err := s.journal.nextRemoteAttempt(context.WithoutCancel(ctx), request.Metadata.OperationID, digest)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.artifacts.upload(ctx, OperationWorkspacePrepare, request.Metadata, attempt, ref, file); err != nil {
+		return nil, err
+	}
+	return &harnessv2.WorkspaceMerge{Revision: request.Merge.OID, Artifact: ref, Conflicts: conflicts}, nil
 }
 
 func (s *Server) handlePublicationPreflight(writer http.ResponseWriter, request *http.Request) {
@@ -611,7 +666,7 @@ func internalPrepared(value PreparedPublication) publisher.PreparedPublication {
 		PublicationID: value.PublicationID, PublicationGeneration: value.PublicationGeneration,
 		OperationID: value.OperationID, RequestDigest: value.RequestDigest, Source: value.Source,
 		SourceRef: value.SourceRef, Target: value.Target, TargetRef: value.TargetRef,
-		BranchClaimGeneration: value.BranchClaimGeneration, BaselineOID: value.BaselineOID,
+		BranchClaimGeneration: value.BranchClaimGeneration, BaselineOID: value.BaselineOID, Merge: value.Merge,
 		RemoteBefore: value.RemoteBefore, DeltaArtifactDigest: value.DeltaArtifactDigest,
 		RelativeRoot:   value.RelativeRoot,
 		ManifestDigest: value.ManifestDigest, TreeOID: value.TreeOID, CommitOID: value.CommitOID,
@@ -640,7 +695,7 @@ func externalPrepared(value publisher.PreparedPublication, bundleArtifact harnes
 		PublicationID: value.PublicationID, PublicationGeneration: value.PublicationGeneration,
 		OperationID: value.OperationID, RequestDigest: value.RequestDigest, Source: value.Source,
 		SourceRef: value.SourceRef, Target: value.Target, TargetRef: value.TargetRef,
-		BranchClaimGeneration: value.BranchClaimGeneration, BaselineOID: value.BaselineOID,
+		BranchClaimGeneration: value.BranchClaimGeneration, BaselineOID: value.BaselineOID, Merge: value.Merge,
 		RemoteBefore: value.RemoteBefore, DeltaArtifactDigest: value.DeltaArtifactDigest,
 		RelativeRoot:   value.RelativeRoot,
 		ManifestDigest: value.ManifestDigest, TreeOID: value.TreeOID, CommitOID: value.CommitOID,

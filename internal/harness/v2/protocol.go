@@ -189,7 +189,10 @@ func (c WorkspaceGovernanceCapabilities) Validate() error {
 	return nil
 }
 
+const WorkspaceMergeHeader = "X-Orka-Workspace-Merge"
+
 type CapabilitiesResponse struct {
+	SupportsWorkspaceMerge            bool                            `json:"supportsWorkspaceMerge,omitempty"`
 	Protocol                          string                          `json:"protocol"`
 	Transport                         string                          `json:"transport"`
 	ACPVersion                        string                          `json:"acpVersion"`

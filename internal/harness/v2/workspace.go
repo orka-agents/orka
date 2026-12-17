@@ -158,7 +158,7 @@ func (d WorkspaceDeltaDescriptor) Validate() error {
 		if err := validateSHA256Digest(d.ManifestDigest); err != nil {
 			return fmt.Errorf("workspace delta manifest digest: %w", err)
 		}
-		if d.EntryCount == 0 {
+		if d.EntryCount == 0 && d.VerifiedBaseline.MergeRevision == "" {
 			return fmt.Errorf("prepared workspace delta requires entries")
 		}
 		if !d.NoFollowVerified || !d.PublicationSafe {

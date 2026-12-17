@@ -208,8 +208,8 @@ func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *
 		if prepared.OperationID != identity.OperationID || prepared.RepositoryID == "" || prepared.SourceRef == "" || prepared.BaselineOID == "" {
 			return fail(fmt.Errorf("%w: committed workspace preparation identity is incomplete", store.ErrConflict))
 		}
-		baseline = harnessv2.WorkspaceBaseline{RepositoryIdentity: prepared.RepositoryID, Revision: prepared.BaselineOID, TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact}
-		workspace = harnessv2.WorkspaceSpec{Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(frozen)), Baseline: baseline, RelativeRoot: strings.TrimSpace(body.Workspace.SubPath)}
+		baseline = harnessv2.WorkspaceBaseline{MergeRevision: body.Workspace.MergeSHA, RepositoryIdentity: prepared.RepositoryID, Revision: prepared.BaselineOID, TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact}
+		workspace = harnessv2.WorkspaceSpec{Merge: prepared.Merge, Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(frozen)), Baseline: baseline, RelativeRoot: strings.TrimSpace(body.Workspace.SubPath)}
 		sourceRef = prepared.SourceRef
 	}
 	if err := workspace.Validate(); err != nil {

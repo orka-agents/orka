@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -124,8 +123,21 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
 	}
-	if message := cmp.Or(unavailableACPPublicationCapability(frozenTask), unavailableACPPublicationCapability(task)); message != "" {
+	if message := r.unavailableACPPublicationCapability(ctx, frozenTask, task); message != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message)
+	}
+	if workspaceBaseMerge(frozenTask.Spec.Workspace) != nil {
+		if externalDispatch {
+			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, "workspace.mergeSHA requires a built-in runtime")
+		}
+		if ok, err := r.monitorMergeTaskRecorded(ctx, task); err != nil {
+			return ctrl.Result{}, err
+		} else if !ok {
+			if !task.CreationTimestamp.IsZero() && time.Since(task.CreationTimestamp.Time) < 5*time.Minute {
+				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
+			return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, "workspace.mergeSHA requires a recorded monitor repair Task UID")
+		}
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
 	var pool *corev1alpha1.RuntimePool
@@ -1292,6 +1304,22 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		}
 		return nil
 	}
+	if merge := workspaceBaseMerge(workspace); merge != nil {
+		if err := merge.Validate(workspace.ExpectedRemoteSHA); err != nil {
+			return fmt.Errorf("workspace.mergeSHA: %w", err)
+		}
+		source, err := workspaceRepository(workspace)
+		if err != nil {
+			return err
+		}
+		target, err := workspacePublicationRepository(workspace)
+		if err != nil {
+			return err
+		}
+		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || strings.TrimPrefix(workspace.PushBranch, "refs/heads/") == strings.TrimPrefix(merge.Ref, "refs/heads/") {
+			return fmt.Errorf("workspace.mergeSHA requires a same-repository root write workspace and distinct head and base branches")
+		}
+	}
 	if err := validateTaskPullRequestText(task); err != nil {
 		return err
 	}
@@ -1374,13 +1402,30 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	return nil
 }
 
+func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) string {
+	merge := workspaceBaseMerge(frozen.Spec.Workspace)
+	current := workspaceBaseMerge(live.Spec.Workspace)
+	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
+		return "workspace.mergeSHA differs from the frozen Task"
+	}
+	supported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
+	if reason := missingPublicationCapability(frozen, supported); reason != "" {
+		return reason
+	}
+	return missingPublicationCapability(live, supported)
+}
+
 func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
+	return missingPublicationCapability(task, false)
+}
+
+func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported bool) string {
 	if task == nil || task.Spec.Workspace == nil {
 		return ""
 	}
 	workspace := task.Spec.Workspace
-	if strings.TrimSpace(workspace.MergeSHA) != "" {
-		return "workspace.mergeSHA requires base-merge publication, which the publisher does not support yet"
+	if !mergeSupported && workspace.MergeSHA != "" {
+		return "workspace.mergeSHA requires publisher support for base merges"
 	}
 	if workspace.Publication != nil && workspace.Publication.Comment != nil {
 		return "workspace.publication.comment requires publication comments, which the publisher does not support yet"

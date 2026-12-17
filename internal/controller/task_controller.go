@@ -60,6 +60,7 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -111,6 +112,9 @@ const (
 )
 
 type TaskReconciler struct {
+	Publisher *publisherservice.Client
+
+	MonitorStore store.RepositoryMonitorStore
 	client.Client
 	APIReader                             client.Reader
 	Scheme                                *runtime.Scheme

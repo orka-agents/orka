@@ -313,6 +313,9 @@ func (p *Publisher) importBundle(ctx context.Context, box *sandbox, prepared Pre
 	if resolved != prepared.CommitOID {
 		return "", operationError(ErrPreparedArtifactCorrupt, "import durable bundle", "bundle ref does not resolve to persisted commit", nil)
 	}
+	if err := p.verifyBundleParents(ctx, box, repositoryPath, prepared); err != nil {
+		return "", err
+	}
 	if err := p.fsckCommit(ctx, box, repositoryPath, prepared.CommitOID); err != nil {
 		return "", operationError(ErrPreparedArtifactCorrupt, "import durable bundle", "strict fsck failed", err)
 	}

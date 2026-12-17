@@ -1952,7 +1952,11 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta exceeds changed-file limit", nil, false)
 		return
 	}
-	for _, changedPath := range changedPaths {
+	policyPaths := changedPaths
+	if request.VerifiedBaseline.MergeRevision != "" {
+		policyPaths = result.MergeEdits
+	}
+	for _, changedPath := range policyPaths {
 		if message := workspaceDeltaPathViolation(state.workspaceRelativeRoot, changedPath, request.Limits); message != "" {
 			s.poisonSession(state, message)
 			writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, message, nil, false)

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -164,7 +165,7 @@ func (s *journalStore) setWorkspaceObjectFile(
 		return ErrOperationConflict
 	}
 	if record.Workspace != nil {
-		if *record.Workspace != response {
+		if !reflect.DeepEqual(*record.Workspace, response) {
 			return ErrOperationConflict
 		}
 		return nil

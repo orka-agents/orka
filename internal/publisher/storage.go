@@ -464,5 +464,9 @@ func validateRestoredRelativeRoot(relativeRoot string) error {
 func preparedPublicationsEqual(left, right PreparedPublication) bool {
 	left.BundlePath = ""
 	right.BundlePath = ""
+	if (left.Merge == nil) != (right.Merge == nil) || left.Merge != nil && *left.Merge != *right.Merge {
+		return false
+	}
+	left.Merge, right.Merge = nil, nil
 	return left == right
 }

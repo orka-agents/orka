@@ -38,6 +38,7 @@ type preparedACPRuntimeWorkspace struct {
 	baseline                harnessv2.WorkspaceBaseline
 	spec                    harnessv2.WorkspaceSpec
 	authorization           *harnessv2.ArtifactAuthorization
+	mergeAuthorization      *harnessv2.ArtifactAuthorization
 	bindingDigest           string
 	createIssuedAt          time.Time
 	priorRepositoryIdentity string
@@ -228,8 +229,13 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 			}
 		}
 	}
+	merge := workspaceBaseMerge(workspace)
+	if merge != nil && resolved.BaselineOID != workspace.ExpectedRemoteSHA {
+		return preparedACPRuntimeWorkspace{}, &sessionBaselineMovedError{message: "workspace.mergeSHA requires the expected head baseline"}
+	}
 	metadata.OperationID = "workspace-prepare-" + task.Status.Execution.PromptID
 	prepareRequest := publisherservice.WorkspacePrepareRequest{
+		Merge:    merge,
 		Metadata: metadata, Source: repository, SourceRef: resolved.SourceRef, BaselineOID: resolved.BaselineOID,
 		CredentialRef: credential,
 	}
@@ -253,12 +259,16 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	if prepareCommittedAt.After(createIssuedAt) {
 		createIssuedAt = prepareCommittedAt
 	}
+	if (merge == nil) != (prepared.Merge == nil) || merge != nil && (prepared.Merge.Revision != merge.OID || prepared.BaselineOID != resolved.BaselineOID) {
+		return preparedACPRuntimeWorkspace{}, fmt.Errorf("publisher did not prepare the requested merge workspace")
+	}
 	baseline := harnessv2.WorkspaceBaseline{
+		MergeRevision:      workspace.MergeSHA,
 		RepositoryIdentity: repository.ID, Revision: resolved.BaselineOID,
 		TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact,
 	}
 	spec := harnessv2.WorkspaceSpec{
-		Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(task)), Baseline: baseline,
+		Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(task)), Baseline: baseline, Merge: prepared.Merge,
 		RelativeRoot: strings.TrimSpace(workspace.SubPath),
 	}
 	bindingDigest, err := acpRuntimeWorkspaceBindingDigest(resolved.SourceRef, spec)
@@ -273,29 +283,42 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 		return result, nil
 	}
 
+	result.authorization, err = d.authorizeWorkspaceDownload(ctx, task, prepared.Artifact, "runtime-workspace-download", result.createIssuedAt)
+	if err != nil {
+		return preparedACPRuntimeWorkspace{}, err
+	}
+	if prepared.Merge != nil {
+		result.mergeAuthorization, err = d.authorizeWorkspaceDownload(ctx, task, prepared.Merge.Artifact, "runtime-merge-download", result.createIssuedAt)
+		if err != nil {
+			return preparedACPRuntimeWorkspace{}, err
+		}
+	}
+	return result, nil
+}
+
+func (d *ACPDispatcher) authorizeWorkspaceDownload(ctx context.Context, task *corev1alpha1.Task, artifact harnessv2.ArtifactReference, prefix string, authorizedAt time.Time) (*harnessv2.ArtifactAuthorization, error) {
 	binding := artifactcap.OperationRequest{
-		Operation: artifactcap.OperationDownload, ObjectDigest: prepared.Artifact.Digest,
+		Operation: artifactcap.OperationDownload, ObjectDigest: artifact.Digest,
 		Identity:      artifactcap.Identity{Namespace: task.Namespace, TaskID: string(task.UID)},
-		ContentLength: prepared.Artifact.SizeBytes, MediaType: prepared.Artifact.MediaType,
-		OperationID: fmt.Sprintf("runtime-workspace-download-%s-a%d-g%d",
+		ContentLength: artifact.SizeBytes, MediaType: artifact.MediaType,
+		OperationID: fmt.Sprintf("%s-%s-a%d-g%d", prefix,
 			task.Status.Execution.PromptID, task.Status.Execution.Attempt, task.Status.Execution.RuntimeSessionGeneration),
 	}
-	authorizedAt := result.createIssuedAt
+
 	const capabilityTTL = artifactcap.MaxCapabilityTTL
 	authorization, err := artifactcap.Issue(d.ArtifactCapabilitySecret, binding, authorizedAt, capabilityTTL)
 	if err != nil {
-		return preparedACPRuntimeWorkspace{}, fmt.Errorf("authorize runtime workspace download: %w", err)
+		return nil, fmt.Errorf("authorize runtime workspace download: %w", err)
 	}
 	if d.ArtifactReservations == nil {
-		return preparedACPRuntimeWorkspace{}, fmt.Errorf("artifact capability reservation recorder is required")
+		return nil, fmt.Errorf("artifact capability reservation recorder is required")
 	}
 	if err := d.ArtifactReservations.Reserve(ctx, binding, authorizedAt.Add(capabilityTTL+artifactcap.MaxClockSkew)); err != nil {
-		return preparedACPRuntimeWorkspace{}, fmt.Errorf("reserve runtime workspace download: %w", err)
+		return nil, fmt.Errorf("reserve runtime workspace download: %w", err)
 	}
-	result.authorization = &harnessv2.ArtifactAuthorization{
+	return &harnessv2.ArtifactAuthorization{
 		Capability: authorization.Capability, RequestDigest: authorization.RequestDigest,
-	}
-	return result, nil
+	}, nil
 }
 
 func externalEffectSucceededAt(
@@ -317,14 +340,18 @@ func externalEffectSucceededAt(
 }
 
 func acpRuntimeWorkspaceBindingDigest(sourceRef string, workspace harnessv2.WorkspaceSpec) (string, error) {
-	return acpDomainDigest("runtime-session-workspace-binding", map[string]any{
+	binding := map[string]any{
 		"repositoryIdentity": strings.TrimSpace(workspace.Baseline.RepositoryIdentity),
 		sourceRefField:       strings.TrimSpace(sourceRef),
 		"revision":           strings.TrimSpace(workspace.Baseline.Revision),
 		"treeDigest":         strings.TrimSpace(workspace.Baseline.TreeDigest),
 		intentField:          workspace.Intent,
 		relativeRootField:    strings.TrimSpace(workspace.RelativeRoot),
-	})
+	}
+	if workspace.Merge != nil {
+		binding["merge"] = workspace.Merge
+	}
+	return acpDomainDigest("runtime-session-workspace-binding", binding)
 }
 
 func runtimeWorkspaceSourceRef(workspace *corev1alpha1.WorkspaceConfig) (string, error) {

@@ -108,6 +108,11 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 		}
 		return persisted, operationError(ErrBranchMoved, "publish branch preflight", fmt.Sprintf("expected %s, observed %s", formatRemoteRef(request.RemoteBefore), formatRemoteRef(observed)), nil)
 	}
+	if prepared.Merge != nil {
+		if err := prepared.Merge.Fetch(p.mergeRunner(ctx, box, repositoryPath), request.Target.URL); err != nil {
+			return PublishReceipt{}, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return PublishReceipt{}, err
 	}
