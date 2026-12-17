@@ -527,23 +527,8 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 			return nil, err
 		}
 		h.fetchAttentionApprovals(ctx, fetches, req.now, limits.ApprovalEvents)
-		for _, item := range pending {
-			fetch := item.fetch
-			if fetch == nil {
-				scan.entries = append(scan.entries, item.entry)
-				continue
-			}
-			if fetch.panicked != nil {
-				panic(fetch.panicked)
-			}
-			if fetch.err != nil {
-				return nil, fetch.err
-			}
-			if !fetch.complete {
-				scan.markIncomplete(attentionIncompleteApprovalEventLimit)
-				continue
-			}
-			scan.entries = append(scan.entries, fetch.entries...)
+		if err := scan.appendPage(pending); err != nil {
+			return nil, err
 		}
 		if pageErr != nil {
 			return nil, pageErr
@@ -666,6 +651,28 @@ type attentionApprovalFetch struct {
 	complete bool
 	err      error
 	panicked any
+}
+
+func (s *attentionScan) appendPage(pending []attentionPending) error {
+	for _, item := range pending {
+		fetch := item.fetch
+		if fetch == nil {
+			s.entries = append(s.entries, item.entry)
+			continue
+		}
+		if fetch.panicked != nil {
+			panic(fetch.panicked)
+		}
+		if fetch.err != nil {
+			return fetch.err
+		}
+		if !fetch.complete {
+			s.markIncomplete(attentionIncompleteApprovalEventLimit)
+			continue
+		}
+		s.entries = append(s.entries, fetch.entries...)
+	}
+	return nil
 }
 
 func (h *Handlers) fetchAttentionApprovals(ctx context.Context, fetches []*attentionApprovalFetch, now time.Time, maxEvents int) {

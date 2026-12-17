@@ -257,6 +257,25 @@ func attentionKinds(items []AttentionItem) []string {
 	return out
 }
 
+func TestAttentionScanAppendsEntriesUntilTheFirstFailedRead(t *testing.T) {
+	task := attentionEntry{item: AttentionItem{ID: "task"}}
+	first := attentionEntry{item: AttentionItem{ID: "first"}}
+	second := attentionEntry{item: AttentionItem{ID: "second"}}
+	failed := errors.New("approval read failed")
+	pending := []attentionPending{
+		{entry: task},
+		{fetch: &attentionApprovalFetch{entries: []attentionEntry{task}}},
+		{fetch: &attentionApprovalFetch{complete: true, entries: []attentionEntry{first, second}}},
+		{fetch: &attentionApprovalFetch{err: failed}},
+		{fetch: &attentionApprovalFetch{panicked: "later read"}},
+	}
+	var scan attentionScan
+	require.ErrorIs(t, scan.appendPage(pending), failed)
+	require.Equal(t, []attentionEntry{task, first, second}, scan.entries)
+	require.True(t, scan.incomplete[attentionIncompleteApprovalEventLimit])
+	require.PanicsWithValue(t, "later read", func() { _ = scan.appendPage(pending[4:]) })
+}
+
 func TestAttentionRanksSafeSummariesAndReadsOnlyCandidateStreams(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
