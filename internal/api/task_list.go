@@ -193,9 +193,7 @@ func taskListPhase(task *corev1alpha1.Task) corev1alpha1.TaskPhase {
 }
 
 func taskListActive(task *corev1alpha1.Task, phase corev1alpha1.TaskPhase) bool {
-	switch phase {
-	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
-	default:
+	if !phase.IsTerminal() {
 		return true
 	}
 	if wait := task.Status.Wait; wait != nil && !wait.State.IsTerminal() {
