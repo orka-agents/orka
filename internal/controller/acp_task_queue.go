@@ -493,9 +493,12 @@ func acpBackgroundRecheck(after time.Duration) ctrl.Result {
 }
 
 func acpWaitingTaskRecheckInterval(task *corev1alpha1.Task, plan ACPRuntimePlan, external bool) time.Duration {
+	if external {
+		return time.Second
+	}
 	switch task.Status.Execution.State {
 	case corev1alpha1.TaskExecutionStateQueued:
-		if !external && plan.Workspace == nil && labels.ParentTaskName(task.Labels, task.Annotations) == "" {
+		if plan.Workspace == nil && labels.ParentTaskName(task.Labels, task.Annotations) == "" {
 			return acpWatchedQueuedTaskRecheckInterval
 		}
 		return acpQueuedTaskRecheckInterval

@@ -463,7 +463,8 @@ func TestACPWaitingTaskRecheckInterval(t *testing.T) {
 	}{
 		{name: "queued on a shared pool", state: queued, want: 30 * time.Second},
 		{name: "queued with a workspace", state: queued, plan: ACPRuntimePlan{Workspace: &ACPRuntimeWorkspaceBinding{}}, want: 5 * time.Second},
-		{name: "queued for an external runtime", state: queued, external: true, want: 5 * time.Second},
+		{name: "queued for an external runtime", state: queued, external: true, want: time.Second},
+		{name: "reserved for an external runtime", state: reserved, external: true, want: time.Second},
 		{name: "queued by a parent Task", state: queued, labels: map[string]string{labels.LabelParentTask: "parent"}, want: 5 * time.Second},
 		{name: "reserved", state: reserved, want: 5 * time.Second},
 		{name: "submitting", state: corev1alpha1.TaskExecutionStateSubmitting, want: time.Second},
