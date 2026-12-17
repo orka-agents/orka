@@ -289,10 +289,21 @@ func BenchmarkTaskListRefresh(b *testing.B) {
 			return env.walk(b, target, benchWalkMaxPages)
 		})
 	})
-	b.Run("task-list-page", func(b *testing.B) {
-		target := prefix + "&limit=50&view=summary&sort=newest"
-		benchmarkTaskListRefresh(b, env, func() (int, int) { return 1, env.fetch(b, target) })
-	})
+	pages := func(name string, queries ...string) {
+		b.Run(name, func(b *testing.B) {
+			benchmarkTaskListRefresh(b, env, func() (int, int) {
+				size := 0
+				for _, query := range queries {
+					size += env.fetch(b, prefix+query)
+				}
+				return len(queries), size
+			})
+		})
+	}
+	newest := "&view=summary&sort=newest"
+	pages("tasks-page", "&view=counts", "&limit=25&view=full&sort=newest&group=needsYou",
+		"&limit=25"+newest+"&group=inProgress", "&limit=10"+newest+"&group=finished")
+	pages("tasks-page-one-group", "&view=counts", "&limit=50"+newest+"&group=finished")
 	b.Run("phase-board", func(b *testing.B) {
 		targets := make([]string, 0, 1+len(taskListPhases))
 		targets = append(targets, prefix+"&view=counts")
@@ -315,9 +326,15 @@ func BenchmarkTaskListRefresh(b *testing.B) {
 			return pages + 1, size + env.fetch(b, settled)
 		})
 	})
-	b.Run("overview", func(b *testing.B) {
-		counts := prefix + "&view=counts"
-		recent := prefix + "&limit=10&view=summary&sort=newest"
-		benchmarkTaskListRefresh(b, env, func() (int, int) { return 2, env.fetch(b, counts) + env.fetch(b, recent) })
+	b.Run("home", func(b *testing.B) {
+		charted := prefix + "&limit=500" + newest + "&activeWithin=6h"
+		benchmarkTaskListRefresh(b, env, func() (int, int) {
+			requests, size := env.walk(b, charted, 4)
+			for _, query := range []string{"&view=counts", "&limit=5" + newest, "&limit=50" + newest + "&group=needsYou"} {
+				size += env.fetch(b, prefix+query)
+				requests++
+			}
+			return requests, size
+		})
 	})
 }
