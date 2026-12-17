@@ -261,23 +261,23 @@ func (w *pickupStatusWriter) Patch(ctx context.Context, object client.Object, pa
 }
 
 type pickupCountingStore struct {
-	*sealedTestStore
+	*sealedControlTestStore
 	counts *pickupLoadCounts
 }
 
 func (s *pickupCountingStore) GetPromptAttempt(ctx context.Context, id string) (*store.PromptAttempt, error) {
 	s.counts.count(&s.counts.promptAttemptGets)
-	return s.sealedTestStore.GetPromptAttempt(ctx, id)
+	return s.sealedControlTestStore.GetPromptAttempt(ctx, id)
 }
 
 func (s *pickupCountingStore) GetAgentExecutionSnapshot(ctx context.Context, key store.AgentExecutionSnapshotKey) (*store.AgentExecutionSnapshot, error) {
 	s.counts.count(&s.counts.snapshotGets)
-	return s.sealedTestStore.GetAgentExecutionSnapshot(ctx, key)
+	return s.sealedControlTestStore.GetAgentExecutionSnapshot(ctx, key)
 }
 
 func (s *pickupCountingStore) ListExecutionEvents(ctx context.Context, filter store.ExecutionEventFilter) ([]store.ExecutionEvent, error) {
 	s.counts.count(&s.counts.eventLists)
-	return s.sealedTestStore.ListExecutionEvents(ctx, filter)
+	return s.sealedControlTestStore.ListExecutionEvents(ctx, filter)
 }
 
 func pickupLoadQueuedTasks(t *testing.T) int {
@@ -429,15 +429,15 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 	for _, task := range bulk {
 		objects = append(objects, task)
 	}
-	kube := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(objects...).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "pickup-load.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(objects...).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-pickup-load")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -477,7 +477,7 @@ func newPickupLoadFixture(t *testing.T, ctx context.Context, queued, running, fr
 		createAttempt(task)
 	}
 	counts := newPickupLoadCounts(t)
-	counting := &pickupCountingStore{sealedTestStore: controlStore, counts: counts}
+	counting := &pickupCountingStore{sealedControlTestStore: controlStore, counts: counts}
 	fixture := &pickupLoadFixture{
 		kube: kube, counts: counts, newTask: newTask, queued: queued, running: running, freeSlots: freeSlots,
 		newPool: types.NamespacedName{Namespace: newPool.Namespace, Name: newPool.Name},
@@ -686,15 +686,15 @@ func TestACPPickupLoadTaskReconcilePasses(t *testing.T) {
 			ContractVersion: new(corev1alpha1.AgentRuntimeContractHarnessV2),
 		}},
 	}
-	kube := fake.NewClientBuilder().WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
 	counts := newPickupLoadCounts(t)
-	controlStore := &pickupCountingStore{sealedTestStore: sealedStore(t, sqlite.NewStore(db, "test")), counts: counts}
+	controlStore := &pickupCountingStore{sealedControlTestStore: sealedControlStore(t, sqlite.NewStore(db, "test")), counts: counts}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).WithObjects(task).Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -806,7 +806,7 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 		counts := newPickupLoadCounts(t)
 		dispatcher := &ACPDispatcher{
 			Client: &pickupCachedClient{Client: kube, counts: counts}, APIReader: &pickupLiveReader{Reader: kube, counts: counts},
-			Store: sealedStore(t, sqlite.NewStore(db, "test")),
+			Store: sealedControlStore(t, sqlite.NewStore(db, "test")),
 		}
 		return dispatcher, kube, task, counts
 	}
