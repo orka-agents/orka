@@ -1,10 +1,31 @@
 package supervisor
 
 import (
+	"io"
+	"net/http"
+
 	"github.com/orka-agents/orka/internal/acp"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/providerproxy"
 )
+
+func (p *providerProxy) observeResponseUsage(body io.Reader, class providerRequestClass, status int) (io.Reader, *providerproxy.ResponsesUsageScanner) {
+	if p.providerKind != providerKindCodex || class != providerRequestInference || status < http.StatusOK {
+		return body, nil
+	}
+	scanner := &providerproxy.ResponsesUsageScanner{}
+	return io.TeeReader(body, scanner), scanner
+}
+
+func (s *providerProxySession) recordStreamUsage(promptID string, seq uint64, scanner *providerproxy.ResponsesUsageScanner, relayErr error) {
+	if scanner == nil {
+		return
+	}
+	if usage, ok := scanner.Result(); ok {
+		usage.Incomplete = usage.Incomplete || relayErr != nil
+		s.recordInferenceUsage(promptID, seq, usage)
+	}
+}
 
 func (s *providerProxySession) recordInferenceUsage(promptID string, seq uint64, usage providerproxy.ResponsesUsage) {
 	s.mu.Lock()

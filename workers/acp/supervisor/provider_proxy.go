@@ -1374,10 +1374,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 	var usageScanner *providerproxy.ResponsesUsageScanner
 	if !upstreamFailed && strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
 		streamScanner = &sseTerminalErrorScanner{}
-		if p.providerKind == providerKindCodex && requestClass == providerRequestInference && response.StatusCode >= http.StatusOK {
-			usageScanner = &providerproxy.ResponsesUsageScanner{}
-			body = io.TeeReader(body, usageScanner)
-		}
+		body, usageScanner = p.observeResponseUsage(body, requestClass, response.StatusCode)
 	}
 	if !upstreamFailed {
 		session.markInferenceResponseStarted(promptID, requestClass, time.Now().UTC())
@@ -1391,12 +1388,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
-	if usageScanner != nil {
-		if usage, ok := usageScanner.Result(); ok {
-			usage.Incomplete = usage.Incomplete || err != nil
-			session.recordInferenceUsage(promptID, seq, usage)
-		}
-	}
+	session.recordStreamUsage(promptID, seq, usageScanner, err)
 	streamFailed := func() bool {
 		if streamScanner == nil {
 			return false
