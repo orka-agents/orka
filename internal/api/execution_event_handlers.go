@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -60,13 +61,29 @@ func (h *Handlers) ListTaskEvents(c fiber.Ctx) error {
 		AfterSeq:   query.afterSeq,
 		Limit:      query.limit,
 	}
-	listed, err := h.executionEventStore.ListExecutionEvents(c.Context(), filter)
+	ctx := c.Context()
+	eventStore := h.executionEventStore
+	var latestSeq int64
+	var latestErr error
+	var latestPanic any
+	var latest sync.WaitGroup
+	latest.Go(func() {
+		defer func() { latestPanic = recover() }()
+		latestSeq, latestErr = eventStore.GetLatestExecutionEventSeq(ctx, namespace, events.ExecutionEventStreamTypeTask, taskName)
+	})
+	listed, err := eventStore.ListExecutionEvents(ctx, filter)
+	latest.Wait()
+	if latestPanic != nil {
+		panic(latestPanic)
+	}
 	if err != nil {
 		return storageFailure(err, fmt.Sprintf("failed to list execution events: %v", err))
 	}
-	latestSeq, err := h.executionEventStore.GetLatestExecutionEventSeq(c.Context(), namespace, events.ExecutionEventStreamTypeTask, taskName)
-	if err != nil {
-		return storageFailure(err, fmt.Sprintf("failed to get latest execution event sequence: %v", err))
+	if latestErr != nil {
+		return storageFailure(latestErr, fmt.Sprintf("failed to get latest execution event sequence: %v", latestErr))
+	}
+	if len(listed) > 0 {
+		latestSeq = max(latestSeq, listed[len(listed)-1].Seq)
 	}
 	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
 		return err
