@@ -112,6 +112,11 @@ var externalAPIPolicies = map[string]apiRoutePolicy{
 	"PUT /api/v1/tasks/:id/files": coreAPIPolicy(operatoraccess.FilesWriteVerb, operatoraccess.FilesResource, "id",
 		operatorTaskGetPermission),
 
+	"POST /api/v1/remediations":            coreAPIPolicy("create", "remediations", "").inNamespace(apiQueryNamespace),
+	"GET /api/v1/remediations/:id":         coreAPIPolicy("get", "remediations", "id").inNamespace(apiQueryNamespace),
+	"POST /api/v1/remediations/:id/cancel": coreAPIPolicy("update", "remediations/cancel", "id").inNamespace(apiQueryNamespace),
+	"GET /api/v1/remediations/:id/patch":   coreAPIPolicy("get", "remediations/patch", "id").inNamespace(apiQueryNamespace),
+
 	"GET /api/v1/sessions":            coreAPIPolicy("list", "sessions", ""),
 	"GET /api/v1/sessions/:id":        coreAPIPolicy("get", "sessions", "id"),
 	"GET /api/v1/sessions/:id/native": coreAPIPolicy("get", "sessions", "id"),
@@ -372,6 +377,11 @@ func (h *Handlers) checkExternalRoute(c fiber.Ctx, route string) error {
 	}
 	if policy.identityOnly || ui.AuthType != AuthTypeTokenReview {
 		return nil
+	}
+	if isRemediationPath(c.Path()) {
+		if _, err := remediationExplicitNamespace(c); err != nil {
+			return err
+		}
 	}
 	h.recordObserverReadRoute(c, route, policy, ui)
 	namespaces, err := h.externalRequestNamespaces(c, policy)

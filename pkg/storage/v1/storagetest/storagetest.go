@@ -18,6 +18,7 @@ type stateFamily struct {
 
 var stateFamilies = []stateFamily{
 	{"results", runResults},
+	{"verification", runVerification},
 	{"plans", runPlans},
 	{"messages", runMessages},
 	{"message-budget", runMessageBudget},

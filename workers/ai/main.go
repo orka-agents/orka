@@ -46,6 +46,7 @@ import (
 	"github.com/orka-agents/orka/internal/llm"
 	_ "github.com/orka-agents/orka/internal/llm/anthropic"
 	_ "github.com/orka-agents/orka/internal/llm/openai"
+	"github.com/orka-agents/orka/internal/remediation/contract"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/tracing"
@@ -113,6 +114,22 @@ func run(transcriptPath string) (err error) {
 
 	workerEnv := workerenv.ParseAIWorkerEnv(os.Getenv)
 	worker.SetAllowPrivateToolEndpoints(workerenv.IsTrue(os.Getenv(workerenv.AllowPrivateToolEndpoints)))
+	bounded, err := boundedModelRequests(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if bounded {
+		if err := validateBoundedModelEnvironment(os.Getenv, workerEnv); err != nil {
+			return err
+		}
+		deadline, err := time.Parse(time.RFC3339Nano, os.Getenv(contract.ModelBudgetDeadlineEnv))
+		if err != nil {
+			return errModelCallBudget
+		}
+		boundedCtx, stop := context.WithDeadline(ctx, deadline)
+		defer stop()
+		ctx = boundedCtx
+	}
 	taskName := workerEnv.TaskName
 	taskNamespace := workerEnv.TaskNamespace
 	eventRecorder := common.NewHTTPEventRecorderFromEnv()
@@ -193,13 +210,22 @@ func run(transcriptPath string) (err error) {
 			return fmt.Errorf("API key for %s not found", provider)
 		}
 	}
+	if bounded {
+		claim, err := modelCallPermitFromEnvironment(os.Getenv)
+		if err != nil {
+			return err
+		}
+		primaryConfig.HTTPClient, primaryConfig.DisableRetries = boundedModelClient(claim), true
+	}
 
 	llmProvider, err := llm.NewProvider(provider, primaryConfig)
 	if err != nil {
 		return fmt.Errorf("failed to create LLM provider: %w", err)
 	}
 
-	llmProvider = llm.NewRetryProvider(llmProvider)
+	if !bounded {
+		llmProvider = llm.NewRetryProvider(llmProvider)
+	}
 
 	if len(workerEnv.Fallbacks) > 0 {
 		var fallbacks []llm.FallbackEntry
@@ -290,6 +316,9 @@ func run(transcriptPath string) (err error) {
 	}
 
 	if skillContent := loadSkillsFromVolume(); skillContent != "" {
+		if bounded {
+			return errors.New("budgeted model roles cannot load ambient skills")
+		}
 		systemPrompt = skillContent + "\n\n" + systemPrompt
 	}
 
@@ -1322,7 +1351,18 @@ func executeAgentLoopWithEvents(
 	baseToolCtx := optionalToolContext(baseToolCtxOpt)
 	replyExecutionID := rand.Text()
 	coordinationEnv := workerenv.ParseCoordinationEnv(os.Getenv)
+	bounded, err := boundedModelRequests(os.Getenv)
+	if err != nil {
+		return "", err
+	}
+	if bounded && (len(llmTools) != 0 || len(customTools) != 0 ||
+		coordinationEnv.Enabled || coordinationEnv.AutonomousMode) {
+		return "", errors.New("budgeted model roles cannot execute tools or coordination")
+	}
 	maxIterations := agentLoopMaxIterations(coordinationEnv)
+	if bounded {
+		maxIterations = 1
+	}
 	allowedToolCalls := advertisedToolNames(llmTools)
 	deprecatedMemoryTools := workerenv.SplitCSV(os.Getenv(workerenv.AIDeprecatedMemoryTools))
 	if !coordinationEnv.AutonomousMode && approvalToolingRequested(coordinationEnv, allowedToolCalls) {
@@ -1352,6 +1392,10 @@ func executeAgentLoopWithEvents(
 			TemperatureSet: settings.temperatureSet,
 			Tools:          requestTools,
 		}
+		if bounded {
+			storeResponse := false
+			req.Store = &storeResponse
+		}
 		common.RecordEventWithTimeout(eventRecorder, events.ExecutionEventTypeModelRequestStarted, modelLoopEventTimeout,
 			common.WithEventSummary("model request started"),
 			common.WithEventContent(eventContent(map[string]any{
@@ -1364,7 +1408,7 @@ func executeAgentLoopWithEvents(
 		)
 
 		resp, err := provider.Complete(stepCtx, req)
-		if err != nil && llm.IsContextTooLongErr(err) {
+		if err != nil && !bounded && llm.IsContextTooLongErr(err) {
 			tokenEstimate := 0
 			for _, m := range messages {
 				tokenEstimate += len(m.Content) / 4
@@ -1424,6 +1468,9 @@ func executeAgentLoopWithEvents(
 		)
 
 		decision, result, completionErr := evaluateCompletionResponse(resp, finalAnswerRetry, blankFinalRetried)
+		if bounded && completionErr == nil && decision != completionDecisionReturn {
+			completionErr = errors.New("budgeted model roles require one complete final response without tools or retries")
+		}
 		if completionErr != nil {
 			tracing.RecordSpanErrorType(stepSpan, aiWorkerErrorType(completionErr))
 			stepSpan.End()

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -168,7 +169,11 @@ func upgradeSchema(db *sql.DB, path string, validationErr error) error {
 	if err != nil {
 		return err
 	}
-	source := schemaFingerprint(schema)
+	core, optional, err := splitOptionalValidationSchema(schema)
+	if err != nil {
+		return err
+	}
+	source := schemaFingerprint(core)
 	steps := schemaMigrations()
 	first := -1
 	for i, step := range steps {
@@ -185,7 +190,7 @@ func upgradeSchema(db *sql.DB, path string, validationErr error) error {
 		return fmt.Errorf("back up SQLite before upgrade: %w", err)
 	}
 	log.FromContext(ctx).WithName("sqlite-store").Info("Retained SQLite pre-upgrade backup", "path", backup)
-	if err := runSchemaMigrations(ctx, conn, source, steps[first:]); err != nil {
+	if err := runSchemaMigrations(ctx, conn, source, optional, steps[first:]); err != nil {
 		return fmt.Errorf("upgrade SQLite (pre-upgrade backup %q): %w", backup, err)
 	}
 	return nil
@@ -207,7 +212,11 @@ func upgradeVersionedSchema(ctx context.Context, conn *sql.Conn, path string, fr
 	if err != nil {
 		return err
 	}
-	source := schemaFingerprint(schema)
+	core, optional, err := splitOptionalValidationSchema(schema)
+	if err != nil {
+		return err
+	}
+	source := schemaFingerprint(core)
 	if source != steps[first].fromLayout {
 		return validationErr
 	}
@@ -216,13 +225,13 @@ func upgradeVersionedSchema(ctx context.Context, conn *sql.Conn, path string, fr
 		return fmt.Errorf("back up SQLite before upgrade: %w", err)
 	}
 	log.FromContext(ctx).WithName("sqlite-store").Info("Retained SQLite pre-upgrade backup", "path", backup)
-	if err := runVersionUpgrades(ctx, conn, from, source, steps[first:]); err != nil {
+	if err := runVersionUpgrades(ctx, conn, from, source, optional, steps[first:]); err != nil {
 		return fmt.Errorf("upgrade SQLite (pre-upgrade backup %q): %w", backup, err)
 	}
 	return nil
 }
 
-func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source string, steps []versionUpgrade) error {
+func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source string, optional map[string]string, steps []versionUpgrade) error {
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		return err
 	}
@@ -238,7 +247,8 @@ func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source
 	if err != nil {
 		return err
 	}
-	if schemaFingerprint(schema) != source {
+	core, retained, err := splitOptionalValidationSchema(schema)
+	if err != nil || schemaFingerprint(core) != source || !maps.Equal(retained, optional) {
 		return fmt.Errorf("SQLite schema changed after backup; refusing upgrade")
 	}
 	identity, err := readDataset(conn)
@@ -256,7 +266,8 @@ func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source
 		if err != nil {
 			return err
 		}
-		if schemaFingerprint(schema) != step.toLayout {
+		core, retained, err = splitOptionalValidationSchema(schema)
+		if err != nil || schemaFingerprint(core) != step.toLayout || !maps.Equal(retained, optional) {
 			return fmt.Errorf("SQLite schema version %d upgrade produced an unexpected layout", step.to)
 		}
 		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", step.to)); err != nil {
@@ -267,7 +278,7 @@ func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source
 	if version != SchemaVersion {
 		return fmt.Errorf("SQLite version upgrades end at version %d, not %d", version, SchemaVersion)
 	}
-	if err := validateSchema(schema, currentSchemaStatements()); err != nil {
+	if err := validateSchema(core, currentSchemaStatements()); err != nil {
 		return err
 	}
 	upgraded, err := readDataset(conn)
@@ -287,7 +298,7 @@ func runVersionUpgrades(ctx context.Context, conn *sql.Conn, version int, source
 	return err
 }
 
-func runSchemaMigrations(ctx context.Context, conn *sql.Conn, source string, steps []schemaMigration) error {
+func runSchemaMigrations(ctx context.Context, conn *sql.Conn, source string, optional map[string]string, steps []schemaMigration) error {
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		return err
 	}
@@ -303,7 +314,8 @@ func runSchemaMigrations(ctx context.Context, conn *sql.Conn, source string, ste
 	if err != nil {
 		return err
 	}
-	if schemaFingerprint(schema) != source {
+	core, retained, err := splitOptionalValidationSchema(schema)
+	if err != nil || schemaFingerprint(core) != source || !maps.Equal(retained, optional) {
 		return fmt.Errorf("SQLite schema changed after backup; refusing upgrade")
 	}
 	for _, step := range steps {
@@ -322,12 +334,13 @@ func runSchemaMigrations(ctx context.Context, conn *sql.Conn, source string, ste
 		if err != nil {
 			return err
 		}
-		if schemaFingerprint(schema) != step.to {
+		core, retained, err = splitOptionalValidationSchema(schema)
+		if err != nil || schemaFingerprint(core) != step.to || !maps.Equal(retained, optional) {
 			return fmt.Errorf("SQLite transition produced an unexpected layout")
 		}
 		source = step.to
 	}
-	if err := validateSchema(schema, currentSchemaStatements()); err != nil {
+	if err := validateSchema(core, currentSchemaStatements()); err != nil {
 		return err
 	}
 	if err := initializeDatasetRecord(conn, datasetOriginAdopted); err != nil {

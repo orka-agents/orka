@@ -28,7 +28,7 @@ var catalogInterfaces = map[string]reflect.Type{
 
 var readPrefixes = []string{"Get", "List", "Has", "Count", "Load", "Read", "Search", "Check", "Is", "Describe", "HealthCheck", "Export"}
 
-var writesNamedLikeReads = []string{"IsLocked"}
+var writesNamedLikeReads = []string{"IsLocked", "GetPatchVerificationRun", "GetPatchVerificationBlob"}
 
 var readsNamedLikeWrites = []string{"PreviewScanTaskIngestion", "ResolveMemoryProposalApplication", "ResolveTaskDataFence"}
 
@@ -124,12 +124,27 @@ func TestMethodCatalogKinds(t *testing.T) {
 }
 
 var classified = map[string]storagev1.CallClass{
-	"AdvanceControllerEpoch":    storagev1.CallControl,
-	"Describe":                  storagev1.CallControl,
-	"GetControllerEpochMirror":  storagev1.CallControl,
-	"HealthCheck":               storagev1.CallControl,
-	"ResolveOperation":          storagev1.CallControl,
-	"SyncControllerEpochMirror": storagev1.CallControl,
+	"InitializePatchVerificationStore":          storagev1.CallControl,
+	"InitializeKubernetesValidationStore":       storagev1.CallControl,
+	"CreatePatchVerificationRun":                storagev1.CallBulk,
+	"GetPatchVerificationRun":                   storagev1.CallBulk,
+	"GetCompletedReportValidation":              storagev1.CallBulk,
+	"GetPatchVerificationBlob":                  storagev1.CallBulk,
+	"RecordPatchVerificationEvidence":           storagev1.CallBulk,
+	"FinalizePatchVerificationRun":              storagev1.CallBulk,
+	"CancelPatchVerificationRun":                storagev1.CallBulk,
+	"RecoverInterruptedPatchVerificationRun":    storagev1.CallBulk,
+	"CreateKubernetesValidationSubmission":      storagev1.CallBulk,
+	"GetKubernetesValidationSubmission":         storagev1.CallBulk,
+	"GetKubernetesValidationSubmissionByTask":   storagev1.CallBulk,
+	"GetKubernetesValidationSubmissionByRun":    storagev1.CallBulk,
+	"ListActiveKubernetesValidationSubmissions": storagev1.CallBackground,
+	"AdvanceControllerEpoch":                    storagev1.CallControl,
+	"Describe":                                  storagev1.CallControl,
+	"GetControllerEpochMirror":                  storagev1.CallControl,
+	"HealthCheck":                               storagev1.CallControl,
+	"ResolveOperation":                          storagev1.CallControl,
+	"SyncControllerEpochMirror":                 storagev1.CallControl,
 
 	"BindDataset":                 storagev1.CallControl,
 	"CompleteDatasetBootstrap":    storagev1.CallControl,

@@ -88,40 +88,74 @@ type Provider struct {
 	sendPromptCacheKey                  bool
 }
 
-func NewProvider(config llm.ProviderConfig) (*Provider, error) {
+func validateProviderConfig(config llm.ProviderConfig) error {
 	switch {
 	case config.Relay != nil:
 		if config.ProviderType != providerTypeAzureOpenAI || config.APIKey != "" || config.BearerToken != nil {
-			return nil, llm.ErrBearerTokenUnsupported
+			return llm.ErrBearerTokenUnsupported
 		}
 	case config.BearerToken != nil:
 		if config.ProviderType != providerTypeAzureOpenAI || config.APIKey != "" {
-			return nil, llm.ErrBearerTokenUnsupported
+			return llm.ErrBearerTokenUnsupported
 		}
 	case config.APIKey == "":
-		return nil, llm.ErrAPIKeyRequired
+		return llm.ErrAPIKeyRequired
 	}
+	return nil
+}
 
-	httpClient := llm.SharedHTTPClient()
+func providerHTTPClient(config llm.ProviderConfig) (*http.Client, error) {
+	baseTransport := config.HTTPTransport
+	if config.HTTPClient != nil && config.HTTPClient.Transport != nil {
+		baseTransport = config.HTTPClient.Transport
+	}
 	switch {
 	case config.Relay != nil:
-		relayClient, err := llm.NewControllerRelayHTTPClient(config.BaseURL, config.Relay)
+		relayClient, err := llm.NewControllerRelayHTTPClientWithTransport(config.BaseURL, config.Relay, baseTransport)
 		if err != nil {
 			return nil, err
 		}
-		httpClient = relayClient
+		if config.HTTPClient != nil && config.HTTPClient.Timeout > 0 {
+			relayClient.Timeout = config.HTTPClient.Timeout
+		}
+		return relayClient, nil
 	case config.BearerToken != nil:
-		bearerClient, err := llm.NewBearerHTTPClientWithTransport(config.BaseURL, config.BearerToken, config.HTTPTransport)
+		bearerClient, err := llm.NewBearerHTTPClientWithTransport(config.BaseURL, config.BearerToken, baseTransport)
 		if err != nil {
 			return nil, err
 		}
-		httpClient = bearerClient
+		if config.HTTPClient != nil {
+			if config.HTTPClient.Timeout > 0 {
+				bearerClient.Timeout = config.HTTPClient.Timeout
+			}
+			if config.HTTPClient.CheckRedirect != nil {
+				bearerClient.CheckRedirect = config.HTTPClient.CheckRedirect
+			}
+		}
+		return bearerClient, nil
+	case config.HTTPClient != nil:
+		return config.HTTPClient, nil
 	case config.HTTPTransport != nil:
-		httpClient = &http.Client{Transport: config.HTTPTransport}
+		return &http.Client{Transport: config.HTTPTransport}, nil
+	default:
+		return llm.SharedHTTPClient(), nil
+	}
+}
+
+func NewProvider(config llm.ProviderConfig) (*Provider, error) {
+	if err := validateProviderConfig(config); err != nil {
+		return nil, err
+	}
+	httpClient, err := providerHTTPClient(config)
+	if err != nil {
+		return nil, err
 	}
 	opts := []option.RequestOption{
 		option.WithMiddleware(llm.UsageHTTPMiddleware),
 		option.WithHTTPClient(httpClient),
+	}
+	if config.DisableRetries {
+		opts = append(opts, option.WithMaxRetries(0))
 	}
 	if config.ProviderType == providerTypeAzureOpenAI {
 		apiVersion := config.AzureAPIVersion

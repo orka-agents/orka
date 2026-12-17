@@ -157,11 +157,11 @@ func TestControllerAdapterStartupRefusesAnIncompleteWireWithoutTheFlag(t *testin
 func TestControllerAdapterStartupRefusesFeaturesWithUnservedFamilies(t *testing.T) {
 	store := remotetest.OpenSQLite(t)
 	startup := newAdapterStartup(t, remotetest.Serve(t, remotetest.Config{State: store, Artifacts: store}))
-	_, err := startup.start(t, partialWireFeatures(true, true, true, true))
+	_, err := startup.start(t, partialWireFeatures(true, true, true, true, true))
 	reason, _ := storageconfig.ReasonOf(err)
 	require.Equal(t, storageconfig.ReasonAdapterWireIncomplete, reason, "error %v", err)
 	unserved := wire.UnservedFamilies(0)
-	for _, feature := range partialWireFeatures(true, true, true, true) {
+	for _, feature := range partialWireFeatures(true, true, true, true, true) {
 		var missing []string
 		for _, family := range feature.families {
 			if slices.Contains(unserved, family) {
@@ -176,7 +176,7 @@ func TestControllerAdapterStartupRefusesFeaturesWithUnservedFamilies(t *testing.
 	}
 	require.Empty(t, startup.secretKey(t))
 
-	_, err = startup.start(t, partialWireFeatures(false, false, false, false))
+	_, err = startup.start(t, partialWireFeatures(false, false, false, false, false))
 	require.NoError(t, err, "features that are off need nothing")
 }
 
@@ -185,19 +185,19 @@ func TestControllerAdapterStartupRefusesTheGatewayWhenTheAdapterStubsItsFamilies
 	startup := newAdapterStartup(t, remotetest.Serve(t, remotetest.Config{
 		State: store, Artifacts: store, Unimplemented: []string{"ListGatewaySessionCleanupCandidates"},
 	}))
-	_, err := startup.start(t, partialWireFeatures(false, false, false, true))
+	_, err := startup.start(t, partialWireFeatures(false, false, false, true, false))
 	reason, _ := storageconfig.ReasonOf(err)
 	require.Equal(t, storageconfig.ReasonAdapterWireIncomplete, reason, "error %v", err)
 	require.ErrorContains(t, err, "--gateway-enabled needs GatewaySessionCleanupCandidateStore")
 	require.Empty(t, startup.secretKey(t))
 
-	_, err = startup.start(t, partialWireFeatures(false, false, false, false))
+	_, err = startup.start(t, partialWireFeatures(false, false, false, false, false))
 	require.NoError(t, err, "with the gateway off the controller needs none of its delivery and cleanup families")
 }
 
 func TestEveryOptionalFamilyBelongsToAFeature(t *testing.T) {
 	var mapped []string
-	for _, feature := range partialWireFeatures(true, true, true, true) {
+	for _, feature := range partialWireFeatures(true, true, true, true, true) {
 		for _, family := range feature.families {
 			require.NotContains(t, remote.RequiredFamilies(), family,
 				"%s needs %s, which every controller needs", feature.flag, family)
@@ -210,12 +210,13 @@ func TestEveryOptionalFamilyBelongsToAFeature(t *testing.T) {
 
 func TestRequireFeatureFamiliesNamesOnlyMissingFamilies(t *testing.T) {
 	serves := func(family string) bool { return family != "GatewayDeliveryStore" }
-	err := requireFeatureFamilies(serves, "pg", partialWireFeatures(true, true, true, true))
+	err := requireFeatureFamilies(serves, "pg", partialWireFeatures(true, true, true, true, true))
 	var configErr *storageconfig.Error
 	require.True(t, errors.As(err, &configErr))
 	require.Equal(t, "pg", configErr.Backend)
 	require.ErrorContains(t, err, "--gateway-enabled needs GatewayDeliveryStore)")
 	require.NotContains(t, err.Error(), "--connectors-enabled")
+	require.NotContains(t, err.Error(), "--remediation-enabled")
 	servesAll := func(string) bool { return true }
-	require.NoError(t, requireFeatureFamilies(servesAll, "pg", partialWireFeatures(true, true, true, true)))
+	require.NoError(t, requireFeatureFamilies(servesAll, "pg", partialWireFeatures(true, true, true, true, true)))
 }

@@ -5,6 +5,7 @@ package wire
 import (
 	"context"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
+	"github.com/orka-agents/orka/pkg/storage/v1/verification"
 	"time"
 )
 
@@ -19,6 +20,7 @@ var unservedFamilies = []string{
 	"SealedConnectorConsentStore",
 	"SealedConnectorCustodyStore",
 	"SecurityStore",
+	"VerificationStore",
 }
 
 // familyRevisions gives, for every contract family whose methods all have
@@ -76,12 +78,24 @@ func (unserved) ArchiveMemoryProposal(context.Context, string, string) error {
 	return unservedFamily("MemoryProposalStore", "ArchiveMemoryProposal")
 }
 
+func (unserved) AttachCancelledKubernetesValidationRun(context.Context, string, string, verification.Binding) error {
+	return unservedFamily("VerificationStore", "AttachCancelledKubernetesValidationRun")
+}
+
 func (unserved) BeginMemoryConsolidationRun(context.Context, *storagev1.MemoryConsolidationRun) error {
 	return unservedFamily("MemoryConsolidationStore", "BeginMemoryConsolidationRun")
 }
 
+func (unserved) BindKubernetesValidationTasks(context.Context, string, string, string, string, verification.Binding) error {
+	return unservedFamily("VerificationStore", "BindKubernetesValidationTasks")
+}
+
 func (unserved) BindPatchProposalPublicationEvidence(context.Context, *storagev1.PatchProposal) error {
 	return unservedFamily("SecurityStore", "BindPatchProposalPublicationEvidence")
+}
+
+func (unserved) CancelPatchVerificationRun(context.Context, verification.Binding) (*verification.Record, error) {
+	return nil, unservedFamily("VerificationStore", "CancelPatchVerificationRun")
 }
 
 func (unserved) CommitMemoryProposalApplication(context.Context, storagev1.MemoryProposalApplication) (*storagev1.Memory, error) {
@@ -94,6 +108,10 @@ func (unserved) CommitScanTaskIngestion(context.Context, storagev1.ScanTaskInges
 
 func (unserved) CommitSealedConnectorCompletion(context.Context, storagev1.CommitSealedConnectorCompletionRequest) (*storagev1.SealedConnectorCredential, error) {
 	return nil, unservedFamily("SealedConnectorConsentStore", "CommitSealedConnectorCompletion")
+}
+
+func (unserved) CompleteKubernetesValidationSubmission(context.Context, string, string, string) error {
+	return unservedFamily("VerificationStore", "CompleteKubernetesValidationSubmission")
 }
 
 func (unserved) CompleteMemoryConsolidationRun(context.Context, storagev1.MemoryConsolidationCompletion) (*storagev1.MemoryConsolidationRun, error) {
@@ -128,6 +146,14 @@ func (unserved) CreateDroppedFinding(context.Context, *storagev1.DroppedFinding)
 	return unservedFamily("SecurityStore", "CreateDroppedFinding")
 }
 
+func (unserved) CreateKubernetesValidationDispatch(context.Context, verification.KubernetesDispatch) error {
+	return unservedFamily("VerificationStore", "CreateKubernetesValidationDispatch")
+}
+
+func (unserved) CreateKubernetesValidationSubmission(context.Context, verification.KubernetesSubmission) error {
+	return unservedFamily("VerificationStore", "CreateKubernetesValidationSubmission")
+}
+
 func (unserved) CreateMemory(context.Context, *storagev1.Memory) error {
 	return unservedFamily("MemoryStore", "CreateMemory")
 }
@@ -138,6 +164,10 @@ func (unserved) CreateMemoryProposal(context.Context, *storagev1.MemoryProposal)
 
 func (unserved) CreatePatchProposal(context.Context, *storagev1.PatchProposal) error {
 	return unservedFamily("SecurityStore", "CreatePatchProposal")
+}
+
+func (unserved) CreatePatchVerificationRun(context.Context, verification.Manifest, verification.Binding, map[string][]byte) error {
+	return unservedFamily("VerificationStore", "CreatePatchVerificationRun")
 }
 
 func (unserved) CreateScanRun(context.Context, *storagev1.ScanRun) error {
@@ -184,6 +214,10 @@ func (unserved) DeleteMemory(context.Context, string, string) error {
 	return unservedFamily("MemoryStore", "DeleteMemory")
 }
 
+func (unserved) FinalizePatchVerificationRun(context.Context, verification.Binding) (*verification.Record, error) {
+	return nil, unservedFamily("VerificationStore", "FinalizePatchVerificationRun")
+}
+
 func (unserved) GetAHPChannelState(context.Context, string, string) (storagev1.AHPChannelState, error) {
 	return storagev1.AHPChannelState{}, unservedFamily("AHPStore", "GetAHPChannelState")
 }
@@ -212,12 +246,32 @@ func (unserved) GetAuthSessionByHash(context.Context, string) (storagev1.AuthSes
 	return storagev1.AuthSession{}, unservedFamily("AuthSessionStore", "GetAuthSessionByHash")
 }
 
+func (unserved) GetCompletedReportValidation(context.Context, string) (*verification.Record, error) {
+	return nil, unservedFamily("VerificationStore", "GetCompletedReportValidation")
+}
+
 func (unserved) GetFinding(context.Context, string, string) (*storagev1.Finding, error) {
 	return nil, unservedFamily("SecurityStore", "GetFinding")
 }
 
 func (unserved) GetFindingCounts(context.Context, string, string) (storagev1.FindingCounts, error) {
 	return storagev1.FindingCounts{}, unservedFamily("SecurityStore", "GetFindingCounts")
+}
+
+func (unserved) GetKubernetesValidationDispatch(context.Context, string, string, string) (*verification.KubernetesDispatch, error) {
+	return nil, unservedFamily("VerificationStore", "GetKubernetesValidationDispatch")
+}
+
+func (unserved) GetKubernetesValidationSubmission(context.Context, string, string) (*verification.KubernetesSubmission, error) {
+	return nil, unservedFamily("VerificationStore", "GetKubernetesValidationSubmission")
+}
+
+func (unserved) GetKubernetesValidationSubmissionByRun(context.Context, string, string) (*verification.KubernetesSubmission, error) {
+	return nil, unservedFamily("VerificationStore", "GetKubernetesValidationSubmissionByRun")
+}
+
+func (unserved) GetKubernetesValidationSubmissionByTask(context.Context, string, string) (*verification.KubernetesSubmission, error) {
+	return nil, unservedFamily("VerificationStore", "GetKubernetesValidationSubmissionByTask")
 }
 
 func (unserved) GetLatestThreatModel(context.Context, string, string) (*storagev1.ThreatModel, error) {
@@ -240,6 +294,14 @@ func (unserved) GetMemoryProposal(context.Context, string, string) (*storagev1.M
 	return nil, unservedFamily("MemoryProposalStore", "GetMemoryProposal")
 }
 
+func (unserved) GetPatchVerificationBlob(context.Context, string, string) ([]byte, error) {
+	return nil, unservedFamily("VerificationStore", "GetPatchVerificationBlob")
+}
+
+func (unserved) GetPatchVerificationRun(context.Context, string) (*verification.Record, error) {
+	return nil, unservedFamily("VerificationStore", "GetPatchVerificationRun")
+}
+
 func (unserved) GetReviewSlice(context.Context, string, string, string) (*storagev1.ReviewSlice, error) {
 	return nil, unservedFamily("SecurityStore", "GetReviewSlice")
 }
@@ -260,6 +322,14 @@ func (unserved) GetSealedConnectorCredential(context.Context, string) (*storagev
 	return nil, unservedFamily("SealedConnectorCustodyStore", "GetSealedConnectorCredential")
 }
 
+func (unserved) InitializeKubernetesValidationStore(context.Context) error {
+	return unservedFamily("VerificationStore", "InitializeKubernetesValidationStore")
+}
+
+func (unserved) InitializePatchVerificationStore(context.Context) error {
+	return unservedFamily("VerificationStore", "InitializePatchVerificationStore")
+}
+
 func (unserved) ListAHPChannels(context.Context, string, string) ([]string, error) {
 	return nil, unservedFamily("AHPStore", "ListAHPChannels")
 }
@@ -274,6 +344,10 @@ func (unserved) ListAHPSessions(context.Context, string) ([]storagev1.AHPSession
 
 func (unserved) ListAHPTokens(context.Context, string) ([]storagev1.AHPToken, error) {
 	return nil, unservedFamily("AHPStore", "ListAHPTokens")
+}
+
+func (unserved) ListActiveKubernetesValidationSubmissions(context.Context, string) ([]verification.KubernetesSubmission, error) {
+	return nil, unservedFamily("VerificationStore", "ListActiveKubernetesValidationSubmissions")
 }
 
 func (unserved) ListActiveScanRuns(context.Context, string, string) ([]storagev1.ScanRun, error) {
@@ -336,6 +410,22 @@ func (unserved) MarkFindingDuplicate(context.Context, string, string, string) er
 	return unservedFamily("SecurityStore", "MarkFindingDuplicate")
 }
 
+func (unserved) MarkKubernetesValidationDispatchCreated(context.Context, string, string, string, string) error {
+	return unservedFamily("VerificationStore", "MarkKubernetesValidationDispatchCreated")
+}
+
+func (unserved) MarkKubernetesValidationDispatchFailed(context.Context, string, string, string, string) error {
+	return unservedFamily("VerificationStore", "MarkKubernetesValidationDispatchFailed")
+}
+
+func (unserved) MarkKubernetesValidationDispatchObserved(context.Context, string, string, string, string, string, string) error {
+	return unservedFamily("VerificationStore", "MarkKubernetesValidationDispatchObserved")
+}
+
+func (unserved) MarkKubernetesValidationDispatchRecorded(context.Context, string, string, string, string, string) error {
+	return unservedFamily("VerificationStore", "MarkKubernetesValidationDispatchRecorded")
+}
+
 func (unserved) PreviewScanTaskIngestion(context.Context, storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
 	return nil, unservedFamily("SecurityStore", "PreviewScanTaskIngestion")
 }
@@ -364,8 +454,20 @@ func (unserved) ReadConnectorCustody(context.Context, string) (*storagev1.Connec
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ReadConnectorCustody")
 }
 
+func (unserved) RecordKubernetesValidationTaskUID(context.Context, string, string, string, string) error {
+	return unservedFamily("VerificationStore", "RecordKubernetesValidationTaskUID")
+}
+
 func (unserved) RecordMemoryRecall(context.Context, storagev1.MemoryRecall) error {
 	return unservedFamily("MemoryStore", "RecordMemoryRecall")
+}
+
+func (unserved) RecordPatchVerificationEvidence(context.Context, verification.Binding, verification.ExecutionEvidence) error {
+	return unservedFamily("VerificationStore", "RecordPatchVerificationEvidence")
+}
+
+func (unserved) RecoverInterruptedPatchVerificationRun(context.Context, verification.Binding) (*verification.Record, error) {
+	return nil, unservedFamily("VerificationStore", "RecoverInterruptedPatchVerificationRun")
 }
 
 func (unserved) ReleaseMemoryConsolidationRun(context.Context, string, string, bool) error {
@@ -378,6 +480,10 @@ func (unserved) RenewAuthSession(context.Context, string, storagev1.AuthSession,
 
 func (unserved) ReplaceSealedConnectorCredential(context.Context, storagev1.ReplaceSealedConnectorCredentialRequest) (*storagev1.SealedConnectorCredential, error) {
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ReplaceSealedConnectorCredential")
+}
+
+func (unserved) RequestKubernetesValidationCancellation(context.Context, string, string) error {
+	return unservedFamily("VerificationStore", "RequestKubernetesValidationCancellation")
 }
 
 func (unserved) RequestScanRunCancellation(context.Context, *storagev1.ScanRun, string) error {
