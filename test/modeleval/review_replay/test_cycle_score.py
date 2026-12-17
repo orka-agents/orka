@@ -1,5 +1,10 @@
 import copy
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from cycle_score import meter, result, score
 
@@ -331,6 +336,195 @@ class PairedTests(unittest.TestCase):
         self.assertEqual(paired["byTruth"]["clean"]["delta"]["total"]["tokens"], 0)
         self.assertIsNone(report["arms"]["A"]["all"]["perCorrect"])
         self.assertIsNone(report["arms"]["B"]["all"]["perCorrect"])
+
+
+def with_launches():
+    plan, rows = evidence()
+    ledger = []
+    for row in rows:
+        launches = []
+        for i, attempt in enumerate(row["stages"]):
+            attempt["task"] = f"t{i}"
+            launch = {k: attempt[k] for k in ("task", "role", "head")}
+            if attempt["role"] != "repair":
+                launch["recorded"] = True
+            launches.append(launch)
+        ledger.append(
+            dict(arm=row["arm"], id=row["id"], trial=row["trial"], launches=launches)
+        )
+    return plan, rows, ledger
+
+
+def duplicate(row, ledger, i=0):
+    winner = ledger["launches"][i]
+    winner.update(inputDigest="sha256:" + "c" * 64, decisionDigest="sha256:" + "d" * 64)
+    name = "extra-" + winner["task"]
+    launch = dict(winner, task=name, supersededBy=winner["task"], recorded=False)
+    ledger["launches"].insert(i, launch)
+    extra = stage(winner["role"], winner["head"], task=name)
+    row["stages"].insert(i, extra)
+    return launch, extra
+
+
+class LaunchTests(unittest.TestCase):
+    def test_command_checks_every_task_before_printing_aggregates(self):
+        plan, rows, ledger = with_launches()
+        duplicate(rows[0], ledger[0])
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            (path / "plan").write_text(json.dumps(plan))
+            for name, items in (("attempts", rows), ("launches", ledger)):
+                (path / name).write_text("".join(json.dumps(r) + "\n" for r in items))
+            command = [
+                sys.executable,
+                "-B",
+                Path(__file__).with_name("cycle_score.py"),
+                path / "plan",
+                path / "attempts",
+                "--launches",
+                path / "launches",
+            ]
+            valid = subprocess.run(command, capture_output=True, check=True)
+            self.assertEqual(json.loads(valid.stdout)["launchesChecked"], 11)
+            self.assertNotIn(b"extra-t0", valid.stdout)
+            (path / "launches").write_text(json.dumps(ledger[0]))
+            invalid = subprocess.run(command, capture_output=True, check=False)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertFalse(invalid.stdout)
+            self.assertNotIn(b"extra-t0", invalid.stderr)
+
+    def test_launches_without_duplicates_preserve_existing_scores(self):
+        plan, rows, ledger = with_launches()
+        audited = score(plan, rows, ledger[::-1])
+        self.assertEqual(audited.pop("launchesChecked"), 10)
+        self.assertEqual(audited, score(plan, rows))
+
+    def test_bills_both_reviews_without_adding_a_decision(self):
+        plan, rows, ledger = with_launches()
+        duplicate(rows[1], ledger[1], 2)
+        duplicate(rows[1], ledger[1])
+        report = score(plan, rows, ledger)
+        group = report["arms"]["A"]["byTruth"]["defect"]
+        self.assertEqual(group["correct"], 1)
+        self.assertEqual(group["observed"]["supersededAttempts"], 2)
+        self.assertEqual(group["observed"]["supersededRequests"], 2)
+        self.assertEqual(group["observed"]["supersededTokens"], 240)
+        self.assertEqual(group["tokensPerCorrect"], 600)
+        self.assertEqual(group["perCorrect"]["failedAttempts"], 0)
+        pair = report["paired"]["B"]["all"]
+        self.assertEqual(pair["outcomes"]["bothCorrect"], 3)
+        self.assertEqual(pair["delta"]["total"]["attempts"], -2)
+        self.assertEqual(pair["delta"]["total"]["requests"], -2)
+        self.assertEqual(pair["delta"]["total"]["toolCalls"], -4)
+        self.assertEqual(pair["delta"]["stages"]["review"]["tokens"], -120)
+        self.assertEqual(pair["delta"]["stages"]["re_review"]["tokens"], -120)
+        self.assertEqual(pair["delta"]["stages"]["repair"]["tokens"], 0)
+        self.assertEqual(score(plan, rows)["arms"]["A"]["all"]["correct"], 2)
+
+    def test_different_decisions_do_not_earn_credit(self):
+        plan, rows, ledger = with_launches()
+        launch, _ = duplicate(rows[0], ledger[0])
+        launch["decisionDigest"] = "sha256:" + "e" * 64
+        report = score(plan, rows, ledger)
+        group = report["arms"]["A"]["byTruth"]["clean"]
+        self.assertEqual(group["outcomes"], {"conflicting_reviews": 1})
+        self.assertEqual(group["observed"]["tokens"], 240)
+        self.assertIsNone(group["perCorrect"])
+        self.assertEqual(report["paired"]["B"]["all"]["outcomes"]["gained"], 1)
+
+    def test_supersession_never_substitutes_for_final_checks(self):
+        plan, rows, ledger = with_launches()
+        duplicate(rows[1], ledger[1], 2)
+        rows[1]["stages"][-1]["checks"]["hidden"] = False
+        report = score(plan, rows, ledger)
+        group = report["arms"]["A"]["byTruth"]["defect"]
+        self.assertEqual(group["outcomes"], {"unverified_repair": 1})
+        self.assertEqual(group["observed"]["attempts"], 4)
+        self.assertIsNone(group["perCorrect"])
+
+    def test_missing_usage_for_superseded_review_blocks_cost_comparison(self):
+        plan, rows, ledger = with_launches()
+        _, attempt = duplicate(rows[0], ledger[0])
+        attempt.update(complete=False, usage=[])
+        report = score(plan, rows, ledger)
+        self.assertFalse(report["comparable"])
+        self.assertIsNone(report["paired"]["B"]["all"]["delta"])
+        self.assertEqual(report["paired"]["B"]["all"]["incompletePairs"], 1)
+        self.assertIsNone(report["arms"]["A"]["all"]["tokensPerCorrect"])
+
+    def test_all_lists_and_attempts_must_match(self):
+        plan, rows, ledger = with_launches()
+        for invalid in (ledger[:-1], ledger + [ledger[0]], []):
+            with self.assertRaises(ValueError):
+                score(plan, rows, invalid)
+        with self.assertRaises(ValueError):
+            score(plan, rows[:-1], ledger)
+        for change in (
+            lambda tasks: tasks.pop(),
+            lambda tasks: tasks.reverse(),
+            lambda tasks: tasks[0].update(recorded=False),
+            lambda tasks: tasks[0].update(task="t1"),
+            lambda tasks: tasks[0].update(head=NEW),
+        ):
+            invalid = copy.deepcopy(ledger)
+            change(invalid[1]["launches"])
+            with self.assertRaises(ValueError):
+                score(plan, rows, invalid)
+
+    def test_wrong_or_unproven_replacement_is_rejected(self):
+        for field, value in (
+            ("recorded", True),
+            ("supersededBy", "absent"),
+            ("supersededBy", "extra-t0"),
+            ("supersededBy", "t1"),
+            ("supersededBy", "t2"),
+            ("inputDigest", "sha256:" + "b" * 64),
+            ("decisionDigest", ""),
+        ):
+            plan, rows, ledger = with_launches()
+            launch, _ = duplicate(rows[1], ledger[1])
+            launch[field] = value
+            with self.assertRaises(ValueError):
+                score(plan, rows, ledger)
+
+    def test_never_ignore_recorded_or_failed_attempts_or_repairs(self):
+        for updates in (
+            {"state": "failed"},
+            {"recordHead": OLD},
+            {"deliveredHead": NEW},
+            {"verdict": "needs_human"},
+            {"blocking": 1},
+        ):
+            plan, rows, ledger = with_launches()
+            _, attempt = duplicate(rows[1], ledger[1])
+            attempt.update(updates)
+            with self.assertRaises(ValueError):
+                score(plan, rows, ledger)
+        plan, rows, ledger = with_launches()
+        duplicate(rows[1], ledger[1], 1)
+        with self.assertRaises(ValueError):
+            score(plan, rows, ledger)
+
+    def test_follow_up_cannot_be_launched_before_the_repair(self):
+        plan, rows, ledger = with_launches()
+        duplicate(rows[1], ledger[1], 2)
+        for group in (rows[1]["stages"], ledger[1]["launches"]):
+            group.insert(0, group.pop(2))
+        with self.assertRaises(ValueError):
+            score(plan, rows, ledger)
+
+    def test_replacement_must_itself_be_the_recorded_review(self):
+        plan, rows, ledger = with_launches()
+        duplicate(rows[0], ledger[0])
+        duplicate(rows[0], ledger[0])
+        with self.assertRaises(ValueError):
+            score(plan, rows, ledger)
+        plan, rows, ledger = with_launches()
+        duplicate(rows[0], ledger[0])
+        ledger[0]["launches"].reverse()
+        rows[0]["stages"].reverse()
+        with self.assertRaises(ValueError):
+            score(plan, rows, ledger)
 
 
 if __name__ == "__main__":

@@ -12,9 +12,20 @@ FIELDS = (
     "totalTokens",
 )
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 TRUTHS = ("clean", "defect", "human")
 ROLES = ("review", "repair", "re_review")
 SUCCESS = ("correct", "recovered")
+OUTCOME_FIELDS = {
+    "recordHead",
+    "verdict",
+    "blocking",
+    "repairable",
+    "matched",
+    "priorResolved",
+    "checks",
+    "deliveredHead",
+}
 COSTS = (
     "requests",
     "attempts",
@@ -230,7 +241,102 @@ def paired(reference, candidate, keys):
     }
 
 
-def score(plan, rows):
+def index_launches(rows):
+    by_run = {}
+    for row in rows:
+        key = row["arm"], run_key(row)
+        require(key not in by_run, "duplicate list of launches")
+        tasks = row["launches"]
+        require(isinstance(tasks, list) and tasks, "empty list of launches")
+        by_run[key] = tasks
+    return by_run
+
+
+def reconcile_launches(stages, launches):
+    require(len(stages) == len(launches), "missing attempt or launch")
+    seen = set()
+    for stage, launch in zip(stages, launches, strict=True):
+        task = launch["task"]
+        require(
+            isinstance(task, str)
+            and task
+            and task == task.strip()
+            and task not in seen
+            and all(stage[k] == launch[k] for k in ("task", "role", "head")),
+            "attempt does not match launch order or identity",
+        )
+        if launch["role"] != "repair":
+            require(
+                launch["recorded"] is bool(stage.get("recordHead")),
+                "review record and launch disagree",
+            )
+        seen.add(task)
+
+    discarded = set()
+    conflict = False
+    next_attempt = None
+    for i in reversed(range(len(launches))):
+        launch = launches[i]
+        if "supersededBy" not in launch:
+            next_attempt = i
+            continue
+        require(next_attempt is not None, "missing replacement")
+        winner = launches[next_attempt]
+        accepted = stages[next_attempt]
+        require(
+            launch["supersededBy"] == winner["task"]
+            and launch["role"] in ("review", "re_review")
+            and launch["role"] == winner["role"]
+            and launch["head"] == winner["head"]
+            and stages[i]["state"] == accepted["state"] == "completed"
+            and OUTCOME_FIELDS.isdisjoint(stages[i])
+            and "deliveredHead" not in accepted
+            and accepted.get("recordHead") == winner["head"],
+            "invalid superseded review",
+        )
+        for entry in (launch, winner):
+            require(
+                DIGEST.fullmatch(entry.get("inputDigest", ""))
+                and DIGEST.fullmatch(entry.get("decisionDigest", "")),
+                "missing review digest",
+            )
+        require(launch["inputDigest"] == winner["inputDigest"], "changed review input")
+        if launch["decisionDigest"] != winner["decisionDigest"]:
+            conflict = True
+        discarded.add(i)
+    return discarded, conflict
+
+
+def measure_run(case, stages, launches):
+    require(isinstance(stages, list) and stages, "empty run")
+    discarded, conflict = set(), False
+    if launches is not None:
+        discarded, conflict = reconcile_launches(stages, launches)
+    observed = []
+    decisions = []
+    for i, stage in enumerate(stages):
+        require(stage["role"] in ROLES, "unexpected role")
+        require(stage["state"] in ("failed", "completed"), "unexpected state")
+        require(is_head(stage["head"]), "invalid stage head")
+        usage = meter(stage)
+        if i in discarded:
+            usage.update(
+                supersededAttempts=1,
+                supersededRequests=usage["requests"],
+                supersededTokens=usage["tokens"],
+            )
+        else:
+            decisions.append(stage)
+        observed.append((stage["role"], usage))
+    outcome = result(case, decisions)
+    if conflict and outcome in SUCCESS:
+        outcome = "conflicting_reviews"
+    return outcome, observed
+
+
+def score(plan, rows, launches=None):
+    checked = 0
+    ledger = index_launches(launches) if launches is not None else None
     cases = {}
     arms = plan["arms"]
     require(
@@ -260,14 +366,13 @@ def score(plan, rows):
                 "model or resolved effort mismatch",
             )
         stages = row["stages"]
-        require(isinstance(stages, list) and stages, "empty run")
-        observed = []
-        for stage in stages:
-            require(stage["role"] in ROLES, "unexpected role")
-            require(stage["state"] in ("failed", "completed"), "unexpected state")
-            require(is_head(stage["head"]), "invalid stage head")
-            observed.append((stage["role"], meter(stage)))
-        runs[arm][key] = result(cases[key], stages), observed
+        tasks = None
+        if ledger is not None:
+            require((arm, key) in ledger, "missing list of launches")
+            tasks = ledger.pop((arm, key))
+            checked += len(tasks)
+        runs[arm][key] = measure_run(cases[key], stages, tasks)
+    require(not ledger, "launch list without a corresponding run")
 
     by_truth = {
         truth: [key for key, case in cases.items() if case["truth"] == truth]
@@ -297,18 +402,24 @@ def score(plan, rows):
         }
         for arm in arms[1:]
     }
-    return {
+    report = {
         "arms": summary,
         "comparable": comparable,
         "baseline": baseline,
         "paired": comparisons,
     }
+    if ledger is not None:
+        report["launchesChecked"] = checked
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("plan", type=Path)
     parser.add_argument("attempts", type=Path)
+    parser.add_argument(
+        "--launches", type=Path, help="Check every attempt against a separate Task list"
+    )
     args = parser.parse_args()
     try:
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
@@ -317,7 +428,12 @@ def main():
     with args.attempts.open(encoding="utf-8") as stream:
         rows = (json.loads(line) for line in stream if line.strip())
         try:
-            report = score(plan, rows)
+            if args.launches is None:
+                report = score(plan, rows)
+            else:
+                with args.launches.open(encoding="utf-8") as source:
+                    ledger = (json.loads(line) for line in source if line.strip())
+                    report = score(plan, rows, ledger)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             parser.error(f"invalid cycle evidence ({type(error).__name__})")
     print(json.dumps(report, indent=2, allow_nan=False))

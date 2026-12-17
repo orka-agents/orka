@@ -93,6 +93,26 @@ The first planned arm is the `baseline`. Each other arm is paired with it by cas
 
 A missing run prevents pairing. A pair with incomplete usage still contributes to outcomes. Either condition withholds both deltas for the affected group. Compare overall ratios only when `comparable` is true, and inspect correctness and escalation counts before interpreting savings. Counts alone do not establish billing cost.
 
+### Count usage from superseded reviews
+
+If two Tasks ran for one review, include both attempts in `stages`, in launch order. Keep the normal outcome evidence on the Task Orka accepted. Give each attempt a distinct opaque `task` ID within the run. Use a new ID for a recreated Task, even if its name stayed the same.
+
+Use `--launches` to check this against an independent list of Tasks. Build the list from the controller's launch records and Task identities, then check for recorded reviews after the cycle settles. Never derive the list from the usage rows being checked.
+
+```sh
+python3 "$replay/cycle_score.py" "$work/plan.json" "$work/attempts.jsonl" \
+  --launches "$work/launches.jsonl"
+```
+
+Supply one JSON line per observed run with `id`, `trial`, `arm` and a `launches` array. Every launch specifies `task`, `role` and `head`. For each reviewer, set `recorded` to whether Orka stored a review. Include failures and repairs in the same order. Missing, repeated or mismatched entries stop the comparison. The report includes `launchesChecked` when this check runs. A scheduled run missing from both files remains missing.
+
+For a completed reviewer whose answer was discarded, set `supersededBy` on its launch to the ID of the next recorded reviewer. Keep all its superseded attempts together immediately before it. Both launches need the same review role and head. For both launches, use Task inputs and independently captured responses to supply two lowercase SHA-256 digests with the `sha256:` prefix.
+
+* `inputDigest` covers the same comparison, full rendered prompt, checkout and resolved model settings. A mismatch stops the comparison.
+* `decisionDigest` covers the normalized decision including verdict, repairability, findings and closure evidence. A disagreement prevents credit for an otherwise correct run (`conflicting_reviews`).
+
+Count only an unrecorded review with a direct recorded replacement this way. A second accepted review, a repair, a failed attempt or a chain of replacements cannot be discarded. All observed calls, tools and tokens still count. The `observed` totals and per-stage totals include `supersededAttempts`, `supersededRequests` and `supersededTokens` for these reviews. Missing usage still blocks cost comparisons. These subtotals measure observed work. They do not predict the cost or outcome of rerunning a different scheduler.
+
 ## Replay scheduling and delivery
 
 ### Check scheduling in CI
