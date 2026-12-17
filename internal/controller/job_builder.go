@@ -485,14 +485,23 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 	return b.BuildWithOptions(ctx, task, agent, provider, JobBuildOptions{})
 }
 
+func jobTaskWithValidationImage(task *corev1alpha1.Task) (*corev1alpha1.Task, error) {
+	if !isPublicationCheck(task) {
+		return task, nil
+	}
+	image := task.Annotations[labels.AnnotationRepositoryValidationImage]
+	if task.Spec.Image != "" || !tools.ValidRepositoryValidationImage(image) {
+		return nil, fmt.Errorf("publication check requires the pinned validation image")
+	}
+	rendered := task.DeepCopy()
+	rendered.Spec.Image = image
+	return rendered, nil
+}
+
 func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
-	if isPublicationCheck(task) {
-		image := task.Annotations[labels.AnnotationRepositoryValidationImage]
-		if task.Spec.Image != "" || !tools.ValidRepositoryValidationImage(image) {
-			return nil, fmt.Errorf("publication check requires the pinned validation image")
-		}
-		task = task.DeepCopy()
-		task.Spec.Image = image
+	task, err := jobTaskWithValidationImage(task)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateContainerPublicationWorkspace(task); err != nil {
 		return nil, err
