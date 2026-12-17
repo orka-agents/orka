@@ -64,6 +64,7 @@ jobs:
 
       - name: Run RepositoryMonitor smoke tests
         run: |
+          set -euo pipefail
           go test ./internal/store/sqlite \
             -run 'TestRepositoryMonitorStoreCRUD|TestMonitorStoreRunsItemsReviewsRepairsAndEvents' \
             -count=1 \
@@ -76,10 +77,13 @@ jobs:
             -run 'TestRepositoryMonitor(Reconcile|Status)|TestReadRepositoryMonitorGitHubResponse|TestExtractStdoutTaskResult|TestStdoutResultPodLogOptionsReadsBoundedFullLog' \
             -count=1 \
             -v
+          worker_log="$RUNNER_TEMP/repository-monitor-stdout.log"
           go test ./workers/common \
-            -run 'TestSubmitResult_ResultStdoutWritesMarkerFile' \
+            -run '^TestSubmitResult.*Stdout' \
             -count=1 \
-            -v
+            -v | tee "$worker_log"
+          grep -q '^--- PASS: TestSubmitResult_ResultStdoutPrintsMarker ' "$worker_log"
+          grep -q '^--- PASS: TestSubmitResultContext_PreservesPublishedStdoutMarkerAfterCancellation ' "$worker_log"
           go test ./internal/tools \
             -run 'TestCheckPRReviewMarkerTool|TestContainsPRReviewMarkerRequiresSignedMarker|TestCreatePRMonitorTool' \
             -count=1 \
