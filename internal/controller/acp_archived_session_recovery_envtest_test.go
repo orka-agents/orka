@@ -144,19 +144,26 @@ func TestACPDispatcherArchivedSessionRestartWithAPIServer(t *testing.T) {
 }
 
 func runArchivedRecoveryRestart(ctx context.Context, dispatcher *ACPDispatcher) error {
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	scanning := make(chan struct{})
 	dispatcher.Client = &taskListSignalClient{Client: dispatcher.Client, signalAt: 2, signal: scanning}
+	return runArchivedRecoveryUntil(ctx, dispatcher, scanning)
+}
+
+func runArchivedRecoveryUntil(ctx context.Context, dispatcher *ACPDispatcher, ready <-chan struct{}) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- dispatcher.Start(runCtx) }()
+	go func() { done <- runArchivedRecoveryAndWaitForWorkers(runCtx, dispatcher) }()
 	select {
-	case <-scanning:
+	case <-ready:
 		cancel()
-		return <-done
+		if err := <-done; err != nil {
+			return err
+		}
+		return ctx.Err()
 	case err := <-done:
 		if err == nil {
-			err = errors.New("dispatcher stopped before its first dispatch scan")
+			err = errors.New("dispatcher stopped before reaching the expected recovery step")
 		}
 		return err
 	}
@@ -170,12 +177,15 @@ type taskListSignalClient struct {
 }
 
 func (c *taskListSignalClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := c.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
 	applied := (&client.ListOptions{}).ApplyOptions(opts)
 	unfiltered := applied.LabelSelector == nil && applied.FieldSelector == nil && applied.Namespace == ""
 	if _, ok := list.(*corev1alpha1.TaskList); ok && unfiltered && c.lists.Add(1) == c.signalAt {
 		close(c.signal)
 	}
-	return c.Client.List(ctx, list, opts...)
+	return nil
 }
 
 func newArchivedSessionAPIClient(t *testing.T) client.Client {
