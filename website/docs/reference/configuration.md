@@ -46,6 +46,8 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.metricsPort` | `8081` | Metrics endpoint port |
 | `controller.healthPort` | `8082` | Health probe port |
 | `controller.logLevel` | `info` | Log level (debug/info/warn/error) |
+| `controller.taskMaxConcurrentReconciles` | `4` | Sets `--task-max-concurrent-reconciles`: different Tasks the Task controller reconciles at once (1-64). A Task is never reconciled concurrently with itself. Raise it when many Tasks are active at once and their reconciles queue behind each other. |
+| `controller.runtimePoolMaxConcurrentReconciles` | `4` | Sets `--runtime-pool-max-concurrent-reconciles`: different RuntimePools the RuntimePool controller reconciles at once (1-64). A pool is never reconciled concurrently with itself. |
 | `controller.repositoryMonitorCommentAssetBaseURL` | `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). `""` shows text labels instead |
 | `controller.dashboard.enabled` | `false` | Serve the [web dashboard](../guides/ui.md) on the API port. |
 | `controller.connectors.enabled` / `controller.connectors.callbackBaseUrl` | `false` / `""` | Enable per-person [connectors](../guides/connectors.md), and the public https origin the OAuth provider redirects back to. |
