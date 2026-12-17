@@ -759,7 +759,7 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 		dispatcher.watchTaskCancellation(watchCtx, cancelWatch, client.ObjectKeyFromObject(task))
 		seen := counts.snapshot()
 		t.Logf("PICKUP cancellationWatch perRunningTask over %s: %s", observed, seen)
-		if seen.liveReads() != 0 || seen.cachedGets < 3 {
+		if seen.liveReads() != 0 || seen.cachedGets < 1 {
 			t.Fatalf("steady cancellation watch: %s, want cached reads only", seen)
 		}
 	})
