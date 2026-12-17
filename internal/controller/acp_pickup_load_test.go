@@ -8,6 +8,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -731,23 +732,84 @@ func TestACPPickupLoadCancellationWatch(t *testing.T) {
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	task := pickupLoadBulkTask("watched", corev1alpha1.TaskExecutionStateRunning, corev1alpha1.TaskPhaseRunning, time.Now().UTC())
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
-	counts := &pickupLoadCounts{}
-	dispatcher := &ACPDispatcher{
-		Client: &pickupCachedClient{Client: kube, counts: counts}, APIReader: &pickupLiveReader{Reader: kube, counts: counts},
+	newWatch := func(t *testing.T) (*ACPDispatcher, client.Client, *corev1alpha1.Task, *pickupLoadCounts) {
+		t.Helper()
+		task := pickupLoadBulkTask("watched", corev1alpha1.TaskExecutionStateRunning, corev1alpha1.TaskPhaseRunning, time.Now().UTC())
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task).Build()
+		db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		counts := &pickupLoadCounts{}
+		dispatcher := &ACPDispatcher{
+			Client: &pickupCachedClient{Client: kube, counts: counts}, APIReader: &pickupLiveReader{Reader: kube, counts: counts},
+			Store: sealedStore(t, sqlite.NewStore(db, "test")),
+		}
+		return dispatcher, kube, task, counts
 	}
-	const observed = 3200 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), observed)
-	defer cancel()
-	watchCtx, cancelWatch := context.WithCancelCause(ctx)
-	defer cancelWatch(nil)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+
+	t.Run("steady running Task", func(t *testing.T) {
+		dispatcher, _, task, counts := newWatch(t)
+		const observed = 3200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), observed)
+		defer cancel()
+		watchCtx, cancelWatch := context.WithCancelCause(ctx)
+		defer cancelWatch(nil)
 		dispatcher.watchTaskCancellation(watchCtx, cancelWatch, client.ObjectKeyFromObject(task))
-	}()
-	<-done
-	seen := counts.snapshot()
-	t.Logf("PICKUP cancellationWatch perRunningTask over %s: %s", observed, seen)
+		seen := counts.snapshot()
+		t.Logf("PICKUP cancellationWatch perRunningTask over %s: %s", observed, seen)
+		if seen.liveReads() != 0 || seen.cachedGets < 3 {
+			t.Fatalf("steady cancellation watch: %s, want cached reads only", seen)
+		}
+	})
+
+	t.Run("cancel request seen in the cache is confirmed live", func(t *testing.T) {
+		dispatcher, kube, task, counts := newWatch(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		current := &corev1alpha1.Task{}
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(task), current); err != nil {
+			t.Fatal(err)
+		}
+		if current.Annotations == nil {
+			current.Annotations = map[string]string{}
+		}
+		current.Annotations[labels.AnnotationCancelRequested] = "stop"
+		if err := kube.Update(ctx, current); err != nil {
+			t.Fatal(err)
+		}
+		watchCtx, cancelWatch := context.WithCancelCause(ctx)
+		defer cancelWatch(nil)
+		dispatcher.watchTaskCancellation(watchCtx, cancelWatch, client.ObjectKeyFromObject(task))
+		if cause := context.Cause(watchCtx); !errors.Is(cause, errACPTaskCancelRequested) {
+			t.Fatalf("watch cause = %v, want %v", cause, errACPTaskCancelRequested)
+		}
+		if seen := counts.snapshot(); seen.liveTaskGets != 1 {
+			t.Fatalf("cancellation watch: %s, want one live Task read confirming the cancel", seen)
+		}
+	})
+
+	t.Run("cache that misses a cancel falls back to a live read", func(t *testing.T) {
+		dispatcher, kube, task, counts := newWatch(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*acpTaskCancellationLiveReadEvery*time.Second)
+		defer cancel()
+		current := &corev1alpha1.Task{}
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(task), current); err != nil {
+			t.Fatal(err)
+		}
+		live := current.DeepCopy()
+		if live.Annotations == nil {
+			live.Annotations = map[string]string{}
+		}
+		live.Annotations[labels.AnnotationCancelRequested] = "stop"
+		liveKube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(live).Build()
+		dispatcher.APIReader = &pickupLiveReader{Reader: liveKube, counts: counts}
+		watchCtx, cancelWatch := context.WithCancelCause(ctx)
+		defer cancelWatch(nil)
+		dispatcher.watchTaskCancellation(watchCtx, cancelWatch, client.ObjectKeyFromObject(task))
+		if cause := context.Cause(watchCtx); !errors.Is(cause, errACPTaskCancelRequested) {
+			t.Fatalf("watch cause = %v, want %v", cause, errACPTaskCancelRequested)
+		}
+	})
 }

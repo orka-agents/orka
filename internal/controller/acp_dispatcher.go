@@ -873,11 +873,14 @@ func acpTaskCancelRequested(task *corev1alpha1.Task) bool {
 func (d *ACPDispatcher) watchTaskCancellation(ctx context.Context, cancel context.CancelCauseFunc, key types.NamespacedName) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
+	for tick := 1; ; tick++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if tick%acpTaskCancellationLiveReadEvery != 0 && !d.cachedTaskMaySignalCancellation(ctx, key) {
+				continue
+			}
 			task := &corev1alpha1.Task{}
 			if err := d.APIReader.Get(ctx, key, task); err != nil {
 				if apierrors.IsNotFound(err) {
@@ -900,6 +903,19 @@ func (d *ACPDispatcher) watchTaskCancellation(ctx context.Context, cancel contex
 			}
 		}
 	}
+}
+
+const acpTaskCancellationLiveReadEvery = 10
+
+func (d *ACPDispatcher) cachedTaskMaySignalCancellation(ctx context.Context, key types.NamespacedName) bool {
+	if d.Client == nil {
+		return true
+	}
+	task := &corev1alpha1.Task{}
+	if err := d.Client.Get(ctx, key, task); err != nil {
+		return true
+	}
+	return !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled || acpTaskCancelRequested(task)
 }
 
 func (d *ACPDispatcher) markActive(uid types.UID) bool {
