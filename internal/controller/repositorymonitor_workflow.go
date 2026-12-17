@@ -175,24 +175,30 @@ func mergeRepositoryMonitorWorkActionMetadata(action *store.WorkAction, metadata
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorWorkActionHalted(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, commandID, actionKind string) (bool, error) {
+	action, err := r.repositoryMonitorWorkActionForCommand(ctx, monitor, commandID, actionKind)
+	return repositoryMonitorWorkActionIsHalted(action), err
+}
+
+func repositoryMonitorWorkActionIsHalted(action *store.WorkAction) bool {
+	return action != nil && (action.Status == repositoryMonitorWorkActionStatusCancelled || action.Status == repositoryMonitorWorkActionStatusCompleted)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorWorkActionForCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, commandID, actionKind string) (*store.WorkAction, error) {
 	if r.Store == nil || monitor == nil || strings.TrimSpace(commandID) == "" {
-		return false, nil
+		return nil, nil
 	}
 	desiredAction := store.RepositoryMonitorDesiredActionForActionKind(actionKind)
 	if desiredAction == "" {
 		desiredAction = store.RepositoryMonitorDesiredActionForIntent(actionKind)
 	}
 	if desiredAction == "" {
-		return false, nil
+		return nil, nil
 	}
 	action, err := r.Store.GetWorkAction(ctx, monitor.Namespace, store.RepositoryMonitorWorkActionID(commandID, desiredAction))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
 	}
-	return action.Status == repositoryMonitorWorkActionStatusCancelled || action.Status == repositoryMonitorWorkActionStatusCompleted, nil
+	return action, err
 }
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorGitHubMutation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.GitHubMutationRecord) error {

@@ -1359,11 +1359,11 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorRepairTaskWithEvide
 		return 0, ciInput, err
 	}
 	created, err := r.createOrRecoverRepositoryMonitorRepairTask(ctx, monitor, job, pushMutation, task)
-	if err != nil {
+	if err != nil && created == 0 {
 		return created, ciInput, err
 	}
-	if err := r.retainMonitorUsageTask(ctx, task, usageWorkID, "repair", pr.Number); err != nil {
-		return created, ciInput, err
+	if usageErr := r.retainMonitorUsageTask(ctx, task, usageWorkID, "repair", pr.Number); usageErr != nil || err != nil {
+		return created, ciInput, errors.Join(err, usageErr)
 	}
 	if job.LastError == repositoryMonitorRepairTaskCreateError {
 		job.Phase = repositoryMonitorRepairPhaseQueued
@@ -1963,6 +1963,30 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepoHeadContainsBase(ctx 
 	return result.Status == "ahead" || result.Status == "identical", nil
 }
 
+func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRepairUsage(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task, action *store.WorkAction) error {
+	if action != nil && action.TaskName == job.TaskName && action.Phase == repositoryMonitorRepairPhaseQueued && action.Status == repositoryMonitorWorkActionStatusRunning {
+		return nil
+	}
+	if !repositoryMonitorRepairTaskIsOriginal(mutation, task) || monitor.UID == "" || task.Name != job.TaskName ||
+		job.MonitorNamespace != monitor.Namespace || job.MonitorName != monitor.Name || job.Repo == "" || job.PRNumber <= 0 || job.HeadSHA == "" {
+		return nil
+	}
+	if mutation.Operation != pushBranchAction || mutation.TargetKind != repositoryMonitorPullRequestKind ||
+		mutation.TargetNumber != job.PRNumber || mutation.TargetSHA != job.HeadSHA || mutation.CommandEventID == "" ||
+		mutation.CommandEventID != task.Annotations[repositoryMonitorIssueAnnotationCommandID] {
+		return nil
+	}
+	if validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, job.PRNumber) != nil ||
+		task.Annotations[labels.AnnotationGitHubRepository] != job.Repo || task.Annotations[labels.AnnotationMonitorHeadSHA] != job.HeadSHA {
+		return nil
+	}
+	workID, err := r.prepareMonitorUsageWork(ctx, monitor, job.Repo, repositoryMonitorPullRequestKind, job.PRNumber)
+	if err != nil {
+		return err
+	}
+	return r.retainMonitorUsageTask(ctx, task, workID, "repair", job.PRNumber)
+}
+
 //nolint:gocyclo // Repair ingestion keeps delivery, audit, and work-action settlement in one transaction.
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, error) {
 	jobs, _, err := r.Store.ListRepairJobs(ctx, store.RepairJobFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, Phase: repositoryMonitorRepairPhaseQueued, Limit: 100})
@@ -2014,9 +2038,14 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorRepairTask
 		} else {
 			commandID = task.Annotations[repositoryMonitorIssueAnnotationCommandID]
 		}
-		if cancelled, cancelErr := r.repositoryMonitorWorkActionHalted(ctx, monitor, commandID, repositoryMonitorRepairWorkflowActionKind(job.Intent)); cancelErr != nil {
-			return ingested, cancelErr
-		} else if cancelled {
+		action, err := r.repositoryMonitorWorkActionForCommand(ctx, monitor, commandID, repositoryMonitorRepairWorkflowActionKind(job.Intent))
+		if err != nil {
+			return ingested, err
+		}
+		if err := r.recoverRepositoryMonitorRepairUsage(ctx, monitor, &job, pushMutation, &task, action); err != nil {
+			return ingested, err
+		}
+		if repositoryMonitorWorkActionIsHalted(action) {
 			completedAt := time.Now()
 			job.Phase = repositoryMonitorRepairPhaseFailed
 			job.LastError = repositoryMonitorIssueSkipStoppedByCommand
