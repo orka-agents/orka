@@ -49,6 +49,7 @@ const (
 	repositoryMonitorPhaseError     = "Error"
 	repositoryMonitorPhaseSuspended = "Suspended"
 
+	repositoryMonitorRunTriggerSchedule        = "schedule"
 	repositoryMonitorRunPhaseQueued            = "queued"
 	repositoryMonitorRunPhaseRunning           = "running"
 	repositoryMonitorRunPhaseWaitingForSession = "waiting_for_session"
@@ -780,7 +781,7 @@ func (r *RepositoryMonitorReconciler) enqueueScheduledRunIfDue(ctx context.Conte
 	runs, _, err := r.Store.ListMonitorRuns(ctx, store.MonitorRunFilter{
 		Namespace:   monitor.Namespace,
 		MonitorName: monitor.Name,
-		Trigger:     "schedule",
+		Trigger:     repositoryMonitorRunTriggerSchedule,
 		Limit:       1,
 	})
 	if err != nil {
@@ -805,7 +806,7 @@ func (r *RepositoryMonitorReconciler) enqueueScheduledRunIfDue(ctx context.Conte
 		ID:               fmt.Sprintf("monrun-%d", now.UTC().UnixNano()),
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
-		Trigger:          "schedule",
+		Trigger:          repositoryMonitorRunTriggerSchedule,
 		Phase:            repositoryMonitorRunPhaseQueued,
 		StartedAt:        now,
 	}

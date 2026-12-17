@@ -2260,12 +2260,17 @@ func (history *repositoryMonitorRepairHistory) reaches(pr repositoryMonitorPullR
 	return last.PushedSHA == tip
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, history *repositoryMonitorRepairHistory, now time.Time) bool {
-	if history == nil || !repositoryMonitorRecentRepairPush(history.latest, now) {
-		return false
+func (r *RepositoryMonitorReconciler) repositoryMonitorPullRequestHeadBehind(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repo, token string, pr repositoryMonitorPullRequest, history *repositoryMonitorRepairHistory, previous string, now time.Time) bool {
+	repair := history != nil && repositoryMonitorRecentRepairPush(history.latest, now)
+	if repair {
+		job := history.latest
+		repair = job.PRNumber == pr.Number && strings.EqualFold(job.Repo, repo) && job.Branch == pr.HeadBranch
+		if repair && job.HeadSHA == previous && job.PushedSHA == pr.HeadSHA {
+			return false
+		}
+		repair = repair && job.HeadSHA == pr.HeadSHA
 	}
-	job := history.latest
-	if job.PRNumber != pr.Number || !strings.EqualFold(job.Repo, repo) || job.Branch != pr.HeadBranch || job.HeadSHA != pr.HeadSHA {
+	if !repair && previous == "" {
 		return false
 	}
 	headRepo, reason := repositoryMonitorRepairRepository(monitor, repo, pr)
@@ -2285,11 +2290,12 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairPushAheadOfPullRequ
 			SHA  string `json:"sha"`
 		} `json:"object"`
 	}
-	read := repositoryMonitorGitHubRead{operation: "repair branch head"}
+	read := repositoryMonitorGitHubRead{operation: "pull request branch head"}
 	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, read, &tip); err != nil {
 		return false
 	}
-	return tip.Ref == ref && tip.Object.Type == "commit" && history.reaches(pr, tip.Object.SHA)
+	return tip.Ref == ref && tip.Object.Type == "commit" && tip.Object.SHA != "" &&
+		(tip.Object.SHA == previous || (repair && history.reaches(pr, tip.Object.SHA)))
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorRepairStateForHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, head string) (string, error) {

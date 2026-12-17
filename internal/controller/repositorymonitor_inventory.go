@@ -67,6 +67,7 @@ const (
 )
 
 type repositoryMonitorPullRequest struct {
+	UpdatedAt           time.Time
 	Number              int64
 	Title               string
 	Body                string
@@ -176,16 +177,20 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			return selected, createdTasks, skipped, err
 		}
 		item := repositoryMonitorItemFromPullRequest(monitor, pr, existing)
-		if repositoryMonitorManagedWorkflow(monitor) && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
-			state, history, err := r.repositoryMonitorRepairHistoryForHead(ctx, monitor, pr.Number, pr.HeadSHA, now)
-			if err != nil {
-				return selected, createdTasks, skipped, err
+		if item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+			var history *repositoryMonitorRepairHistory
+			if repositoryMonitorManagedWorkflow(monitor) {
+				item.RepairState, history, err = r.repositoryMonitorRepairHistoryForHead(ctx, monitor, pr.Number, pr.HeadSHA, now)
+				if err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
-			if run.CommandEventID == "" && r.repositoryMonitorRepairPushAheadOfPullRequest(ctx, monitor, owner+"/"+repository, token, pr, history, now) {
+			repo := owner + "/" + repository
+			previous := repositoryMonitorRecentReviewHead(monitor, run, repo, pr, existing, now)
+			if run.CommandEventID == "" && r.repositoryMonitorPullRequestHeadBehind(ctx, monitor, repo, token, pr, history, previous, now) {
 				skipped++
 				continue
 			}
-			item.RepairState = state
 		}
 		var inventories [][]repositoryMonitorPullRequest
 		if run.TargetNumber == 0 {
@@ -936,6 +941,30 @@ func repositoryMonitorReviewTemporarilyHeld(reason string) bool {
 	return reason == repositoryMonitorSkipReasonDraft || reason == repositoryMonitorSkipReasonBlockedLabel
 }
 
+func repositoryMonitorRecentReviewHead(monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, repo string, pr repositoryMonitorPullRequest, existing *store.MonitorItem, now time.Time) string {
+	if run.CommandEventID != "" || strings.HasPrefix(run.ID, repositoryMonitorExhaustiveRunPrefix) || (run.Trigger != repositoryMonitorRunTriggerSchedule && run.Trigger != repositoryMonitorRunTriggerWorkflow) ||
+		existing == nil || existing.LastReviewID == "" || existing.HeadSHA == "" || pr.HeadSHA == "" || existing.HeadSHA == pr.HeadSHA {
+		return ""
+	}
+	if existing.MonitorNamespace != monitor.Namespace || existing.MonitorName != monitor.Name || existing.Number != pr.Number ||
+		existing.Kind != repositoryMonitorPullRequestKind || !strings.EqualFold(pr.HeadRepo, repo) ||
+		pr.HeadBranch == "" || pr.HeadBranch != existing.HeadBranch || pr.BaseBranch == "" || pr.BaseBranch != existing.BaseBranch ||
+		pr.BaseSHA == "" || pr.BaseSHA != existing.BaseSHA {
+		return ""
+	}
+	if existing.LastVerdict != repositoryMonitorRunPhaseQueued &&
+		(existing.LastReviewedHeadSHA != existing.HeadSHA || !repositoryMonitorReviewVerdictMarksHeadFresh(existing.LastVerdict)) {
+		return ""
+	}
+	if age := now.Sub(existing.UpdatedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+		return ""
+	}
+	if !existing.GitHubUpdatedAt.IsZero() && !existing.GitHubUpdatedAt.Equal(existing.UpdatedAt) && pr.UpdatedAt.After(existing.GitHubUpdatedAt) {
+		return ""
+	}
+	return existing.HeadSHA
+}
+
 func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {
 	return existing != nil &&
 		existing.LastVerdict == repositoryMonitorRunPhaseQueued &&
@@ -1663,6 +1692,7 @@ func repositoryMonitorItemFromPullRequest(monitor *corev1alpha1.RepositoryMonito
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		Kind:             repositoryMonitorPullRequestKind,
+		GitHubUpdatedAt:  pr.UpdatedAt,
 		ItemKey:          fmt.Sprintf("%d", pr.Number),
 		Number:           pr.Number,
 		Title:            pr.Title,
@@ -1827,16 +1857,17 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorBranchHead(ctx conte
 }
 
 type repositoryMonitorPullRequestResponse struct {
-	Number              int64  `json:"number"`
-	Title               string `json:"title"`
-	Body                string `json:"body"`
-	State               string `json:"state"`
-	Draft               bool   `json:"draft"`
-	MergeableState      string `json:"mergeable_state"`
-	Merged              bool   `json:"merged"`
-	MergeCommitSHA      string `json:"merge_commit_sha"`
-	ChangedFiles        int    `json:"changed_files"`
-	MaintainerCanModify bool   `json:"maintainer_can_modify"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	Number              int64     `json:"number"`
+	Title               string    `json:"title"`
+	Body                string    `json:"body"`
+	State               string    `json:"state"`
+	Draft               bool      `json:"draft"`
+	MergeableState      string    `json:"mergeable_state"`
+	Merged              bool      `json:"merged"`
+	MergeCommitSHA      string    `json:"merge_commit_sha"`
+	ChangedFiles        int       `json:"changed_files"`
+	MaintainerCanModify bool      `json:"maintainer_can_modify"`
 	User                struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -1875,6 +1906,7 @@ func repositoryMonitorPullRequestFromGitHub(pr repositoryMonitorPullRequestRespo
 		labelNames = append(labelNames, label.Name)
 	}
 	return repositoryMonitorPullRequest{
+		UpdatedAt:           pr.UpdatedAt,
 		Number:              pr.Number,
 		Title:               pr.Title,
 		Body:                pr.Body,

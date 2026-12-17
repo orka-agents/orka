@@ -23,6 +23,7 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 		change      func(*store.RepairJob)
 		ref         string
 		tip         string
+		previous    string
 		objectType  string
 		status      int
 		wantReads   int32
@@ -37,6 +38,7 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 		{name: "incomplete job", change: func(job *store.RepairJob) { job.CompletedAt = nil }},
 		{name: "no push", change: func(job *store.RepairJob) { job.PushedSHA = "" }},
 		{name: "same head validation", change: func(job *store.RepairJob) { job.PushedSHA = job.HeadSHA }},
+		{name: "delivery before item reset", previous: "earlier", change: func(job *store.RepairJob) { job.HeadSHA = "earlier"; job.PushedSHA = "source" }},
 		{name: "current delivery", change: func(job *store.RepairJob) { job.HeadSHA = "earlier"; job.PushedSHA = "source" }},
 		{name: "old receipt", change: func(job *store.RepairJob) { job.CompletedAt = &expired }},
 		{name: "future receipt", change: func(job *store.RepairJob) { job.CompletedAt = &future }},
@@ -75,9 +77,16 @@ func TestRepositoryMonitorChecksTheRepairBranchBeforeDeferring(t *testing.T) {
 			t.Cleanup(server.Close)
 			r := &RepositoryMonitorReconciler{GitHubAPIBaseURL: server.URL}
 			history := &repositoryMonitorRepairHistory{latest: job, pushes: []*store.RepairJob{job}}
-			got := r.repositoryMonitorRepairPushAheadOfPullRequest(t.Context(), monitor, repo, "", pr, history, now)
+			got := r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, repo, "", pr, history, tc.previous, now)
 			if got != tc.deferReview || reads.Load() != tc.wantReads {
 				t.Fatalf("defer=%v reads=%d, want %v and %d", got, reads.Load(), tc.deferReview, tc.wantReads)
+			}
+			if tc.change == nil {
+				reads.Store(0)
+				got = r.repositoryMonitorPullRequestHeadBehind(t.Context(), monitor, repo, "", pr, nil, "delivered", now)
+				if got != tc.deferReview || reads.Load() != 1 {
+					t.Fatalf("without repair history got defer=%v reads=%d, want %v and 1", got, reads.Load(), tc.deferReview)
+				}
 			}
 		})
 	}
