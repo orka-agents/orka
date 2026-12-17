@@ -130,6 +130,7 @@ func newAttentionFixture(t *testing.T, objects []client.Object, options ...atten
 		option(&cfg)
 	}
 	f.h = NewHandlers(cfg)
+	f.h.attentionApprovalReads = nil
 	f.user = &UserInfo{Username: "alice", AuthType: AuthTypeOIDC, Issuer: "https://issuer.example", Subject: "alice"}
 	f.app = fiber.New()
 	f.app.Use(func(c fiber.Ctx) error {
@@ -1039,4 +1040,311 @@ func TestAttentionOutcomeUnknownUsesLatestExecutionTransition(t *testing.T) {
 	f := newAttentionFixture(t, []client.Object{recent, stale})
 	response := f.list("/api/v1/attention?namespace=default")
 	require.Equal(t, []string{"outcomeUnknown/recent-unknown"}, attentionKinds(response.Items))
+}
+
+func (f *attentionFixture) keepApprovalReads() *time.Time {
+	now := time.Now()
+	reads := newAttentionApprovalReadCache()
+	reads.now = func() time.Time { return now }
+	f.h.attentionApprovalReads = reads
+	return &now
+}
+
+func TestAttentionApprovalReadsAreReusedUntilTheTaskChanges(t *testing.T) {
+	t.Parallel()
+	f := newAttentionFixture(t, []client.Object{attentionWaitingTask("decided"), attentionWaitingTask("expired"), attentionWaitingTask("waiting")})
+	clock := f.keepApprovalReads()
+	for _, name := range []string{"decided", "expired", "waiting"} {
+		f.appendApproval(name, map[string]any{"approvalID": "approval-" + name, "action": "write"})
+	}
+	all := []string{"approval/decided", "approval/expired", "approval/waiting"}
+
+	require.Equal(t, all, attentionKinds(f.list("/api/v1/approvals?namespace=default").Items))
+	require.Equal(t, map[string]int{"decided": 1, "expired": 1, "waiting": 1}, f.events.readStreams())
+	require.Equal(t, all, attentionKinds(f.list("/api/v1/attention?namespace=default").Items))
+	require.Equal(t, all[:2], attentionKinds(f.list("/api/v1/approvals?namespace=default&limit=2").Items))
+	require.Equal(t, map[string]int{"decided": 1, "expired": 1, "waiting": 1}, f.events.readStreams(),
+		"later pages and the other list reuse the first read")
+
+	decide := fiber.New()
+	decide.Use(func(c fiber.Ctx) error {
+		c.Locals(UserInfoContextKey, f.user)
+		return c.Next()
+	})
+	decide.Post("/api/v1/tasks/:id/approvals/:approvalID/decision", f.h.DecideTaskApproval)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/tasks/decided/approvals/approval-decided/decision?namespace=default",
+		strings.NewReader(`{"decision":"decline"}`))
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := decide.Test(request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, map[string]int{"decided": 2, "expired": 1, "waiting": 1}, f.events.readStreams(), "the decision reads its own stream")
+	require.Equal(t, all[1:], attentionKinds(f.list("/api/v1/approvals?namespace=default").Items),
+		"a decision changes the Task, so its stream is read again at once")
+	require.Equal(t, map[string]int{"decided": 3, "expired": 1, "waiting": 1}, f.events.readStreams())
+
+	f.appendDecision("expired", "approval-expired", events.ExecutionEventTypeApprovalExpired)
+	require.Equal(t, all[1:], attentionKinds(f.list("/api/v1/approvals?namespace=default").Items),
+		"a change that leaves the Task untouched shows once the read is too old")
+	*clock = clock.Add(attentionApprovalReadTTL)
+	require.Equal(t, all[2:], attentionKinds(f.list("/api/v1/approvals?namespace=default").Items))
+	require.Equal(t, map[string]int{"decided": 4, "expired": 2, "waiting": 2}, f.events.readStreams())
+}
+
+func TestAttentionApprovalReadsStayBehindEachCallersChecks(t *testing.T) {
+	t.Parallel()
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", UID: "ns-uid"}}
+	gateway := &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "chat", UID: "gw-uid"}}
+	owned := attentionWaitingTask("owned")
+	owned.Spec.RequestedBy = &corev1alpha1.RequestedBy{Issuer: "gateway.orka.ai/default/ns-uid/chat/gw-uid", Subject: "user"}
+	authz, err := NewContextTokenAuthorizationConfig(ContextTokenAuthorizationConfigOptions{Mode: ContextTokenAuthorizationModeEnforce})
+	require.NoError(t, err)
+	f := newAttentionFixture(t, []client.Object{namespace, gateway, owned, attentionWaitingTask("mine"), attentionWaitingTask("theirs")},
+		func(cfg *HandlersConfig) { cfg.ContextTokenAuthorization = authz })
+	for _, name := range []string{"owned", "mine", "theirs"} {
+		f.appendApproval(name, map[string]any{"approvalID": "approval-" + name, "action": "write"})
+	}
+	admin := f.user
+	scoped := &UserInfo{AuthType: AuthTypeContextToken, Issuer: "https://tts.example", Subject: "agent", ContextToken: &ContextToken{
+		Scopes: []string{ContextTokenScopeTaskList, ContextTokenScopeTaskGet}, TransactionContext: map[string]any{"namespace": "default", "taskName": "mine"},
+	}}
+	listOnly := &UserInfo{AuthType: AuthTypeContextToken, Issuer: "https://tts.example", Subject: "agent", ContextToken: &ContextToken{
+		Scopes: []string{ContextTokenScopeTaskList}, TransactionContext: map[string]any{"namespace": "default"},
+	}}
+	noGateway := &UserInfo{Username: "system:serviceaccount:default:ops", AuthType: AuthTypeTokenReview}
+	f.sar = func(attrs authorizationv1.ResourceAttributes) (bool, error) { return attrs.Resource != "gateways", nil }
+	callers := []*UserInfo{scoped, listOnly, noGateway}
+	answer := func(user *UserInfo) AttentionResponse {
+		f.user = user
+		response := f.list("/api/v1/attention?namespace=default")
+		response.GeneratedAt, response.Since = time.Time{}, nil
+		return response
+	}
+
+	cold := make([]AttentionResponse, 0, len(callers))
+	for _, caller := range callers {
+		cold = append(cold, answer(caller))
+	}
+	require.Equal(t, []string{"approval/mine"}, attentionKinds(cold[0].Items))
+	require.Empty(t, cold[1].Items)
+	require.Equal(t, attentionSourcePartial, cold[1].Sources.Approvals)
+	require.Equal(t, []string{"approval/mine", "approval/theirs"}, attentionKinds(cold[2].Items))
+
+	f.keepApprovalReads()
+	require.Equal(t, []string{"approval/owned", "approval/mine", "approval/theirs"}, attentionKinds(answer(admin).Items))
+	warmed := f.events.readStreams()
+	for i, caller := range callers {
+		require.Equal(t, cold[i], answer(caller), "a caller sees what it saw before another caller's reads were kept")
+	}
+	require.Equal(t, warmed, f.events.readStreams(), "kept reads serve only the Tasks each caller passed its checks for")
+}
+
+func TestAttentionFailedApprovalReadsAreNotKept(t *testing.T) {
+	t.Parallel()
+	f, names := attentionWaitingFixture(t, 4)
+	f.keepApprovalReads()
+	var failing atomic.Value
+	failing.Store("error")
+	reads := &attentionStreamReadStore{attentionCountingEventStore: f.events}
+	reads.read = func(stream string) error {
+		if stream != names[2] {
+			return nil
+		}
+		switch failing.Load() {
+		case "error":
+			return store.ErrUnavailable
+		case "panic":
+			panic("approval stream read panicked")
+		}
+		return nil
+	}
+	f.h.executionEventStore = reads
+	app := fiber.New()
+	app.Use(recover.New())
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals(UserInfoContextKey, f.user)
+		return c.Next()
+	})
+	app.Get("/api/v1/approvals", f.h.ListPendingApprovals)
+	answer := func() (int, int) {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/approvals?namespace=default", nil))
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		var response AttentionResponse
+		_ = json.NewDecoder(resp.Body).Decode(&response)
+		return resp.StatusCode, len(response.Items)
+	}
+
+	status, _ := answer()
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	failing.Store("panic")
+	status, _ = answer()
+	require.Equal(t, http.StatusInternalServerError, status)
+	require.Zero(t, f.events.readStreams()[names[2]])
+	failing.Store("")
+	status, items := answer()
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, len(names), items, "the stream that failed is read again, not answered from a kept failure")
+	settled := f.events.readStreams()
+	require.Equal(t, 1, settled[names[2]])
+	status, items = answer()
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, len(names), items)
+	require.Equal(t, settled, f.events.readStreams())
+
+	cancelled := fiber.New()
+	cancelled.Use(func(c fiber.Ctx) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.SetContext(ctx)
+		c.Locals(UserInfoContextKey, f.user)
+		return c.Next()
+	})
+	cancelled.Get("/api/v1/approvals", f.h.ListPendingApprovals)
+	resp, err := cancelled.Test(httptest.NewRequest(http.MethodGet, "/api/v1/approvals?namespace=default", nil))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.NotEqual(t, http.StatusOK, resp.StatusCode, "a cancelled request is not answered from kept reads")
+}
+
+func TestAttentionApprovalReadCacheIsBounded(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	reads := newAttentionApprovalReadCache()
+	reads.now = func() time.Time { return now }
+	reads.maxEntries = 2
+	key := func(name string) attentionApprovalReadKey {
+		return attentionApprovalReadKey{namespace: "default", name: name, uid: "uid-" + name, resourceVersion: "1", maxEvents: 10}
+	}
+	stream := func(content string) []store.ExecutionEvent {
+		return []store.ExecutionEvent{{ID: content, Content: json.RawMessage(content)}}
+	}
+	kept := func(k attentionApprovalReadKey) bool {
+		_, _, _, ok := reads.get(k)
+		return ok
+	}
+
+	for _, name := range []string{"a", "b", "c"} {
+		reads.put(key(name), stream(name), true, 0)
+	}
+	require.False(t, kept(key("a")), "the oldest read gives way to the entry bound")
+	require.True(t, kept(key("b")))
+	listed, complete, _, ok := reads.get(key("c"))
+	require.True(t, ok)
+	require.True(t, complete)
+	require.Equal(t, stream("c"), listed)
+
+	reads.put(key("c"), nil, false, 0)
+	_, complete, _, ok = reads.get(key("c"))
+	require.True(t, ok)
+	require.False(t, complete, "a stream past its event budget is kept as incomplete")
+	require.Len(t, reads.entries, 2)
+
+	changed := key("c")
+	changed.resourceVersion = "2"
+	require.False(t, kept(changed), "a changed Task misses")
+	wider := key("c")
+	wider.maxEvents = 20
+	require.False(t, kept(wider), "another event budget misses")
+	unversioned := key("d")
+	unversioned.resourceVersion = ""
+	reads.put(unversioned, stream("d"), true, 0)
+	require.False(t, kept(unversioned), "a Task without a resource version is not kept")
+
+	reads.maxEntries = 10
+	reads.maxBytes = reads.bytes + attentionApprovalReadBytes(stream("e"))
+	reads.put(key("e"), stream("e"), true, 0)
+	require.True(t, kept(key("b")))
+	reads.put(key("f"), stream("f"), true, 0)
+	require.False(t, kept(key("b")), "the oldest reads give way to the byte bound")
+	require.True(t, kept(key("f")))
+	require.LessOrEqual(t, reads.bytes, reads.maxBytes)
+	reads.put(key("g"), stream(strings.Repeat("g", reads.maxBytes)), true, 0)
+	require.False(t, kept(key("g")), "a read larger than the whole budget is not kept")
+	require.True(t, kept(key("f")))
+
+	now = now.Add(attentionApprovalReadTTL)
+	require.False(t, kept(key("f")), "a read expires")
+	require.Empty(t, reads.entries)
+	require.Zero(t, reads.order.Len())
+	require.Zero(t, reads.bytes)
+
+	var off *attentionApprovalReadCache
+	off.put(key("a"), stream("a"), true, 0)
+	_, _, _, ok = off.get(key("a"))
+	off.forget("default", "a")
+	require.False(t, ok)
+}
+
+func TestAttentionConcurrentRefreshesShareApprovalReads(t *testing.T) {
+	t.Parallel()
+	f, names := attentionWaitingFixture(t, 3*attentionApprovalFetchWorkers)
+	f.keepApprovalReads()
+	reference := f.list("/api/v1/approvals?namespace=default")
+	require.Len(t, reference.Items, len(names))
+
+	const callers = 8
+	failures := make(chan string, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Go(func() {
+			for _, path := range []string{"/api/v1/approvals?namespace=default", "/api/v1/attention?namespace=default&board=true"} {
+				resp, err := f.app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+				if err != nil {
+					failures <- err.Error()
+					return
+				}
+				var response AttentionResponse
+				err = json.NewDecoder(resp.Body).Decode(&response)
+				_ = resp.Body.Close()
+				if err != nil || resp.StatusCode != http.StatusOK || len(response.Items) != len(names) {
+					failures <- fmt.Sprintf("%s: status %d, %d items, %v", path, resp.StatusCode, len(response.Items), err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(failures)
+	for failure := range failures {
+		t.Error(failure)
+	}
+	for _, name := range names {
+		require.Equal(t, 1, f.events.readStreams()[name], "%s is read once inside the window", name)
+	}
+}
+
+func TestAttentionApprovalReadsAreForgottenWhenADecisionLands(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	reads := newAttentionApprovalReadCache()
+	reads.now = func() time.Time { return now }
+	key := func(namespace, name string) attentionApprovalReadKey {
+		return attentionApprovalReadKey{namespace: namespace, name: name, uid: "uid-" + name, resourceVersion: "1", maxEvents: 10}
+	}
+	stream := []store.ExecutionEvent{{ID: "requested"}}
+	_, _, generation, ok := reads.get(key("default", "decided"))
+	require.False(t, ok)
+	for _, k := range []attentionApprovalReadKey{key("default", "decided"), key("default", "other"), key("elsewhere", "decided")} {
+		reads.put(k, stream, true, generation)
+	}
+
+	_, _, inFlight, ok := reads.get(key("default", "late"))
+	require.False(t, ok)
+	reads.forget("default", "decided")
+	_, _, _, ok = reads.get(key("default", "decided"))
+	require.False(t, ok, "a decided Task is read again even while the cache still holds its old resource version")
+	_, _, _, ok = reads.get(key("default", "other"))
+	require.True(t, ok)
+	_, _, _, ok = reads.get(key("elsewhere", "decided"))
+	require.True(t, ok, "a Task of the same name in another namespace is kept")
+
+	reads.put(key("default", "late"), stream, true, inFlight)
+	_, _, _, ok = reads.get(key("default", "late"))
+	require.False(t, ok, "a read that started before the decision is not kept")
+	_, _, current, _ := reads.get(key("default", "decided"))
+	reads.put(key("default", "decided"), stream, true, current)
+	_, _, _, ok = reads.get(key("default", "decided"))
+	require.True(t, ok, "a read that started after the decision is kept")
 }

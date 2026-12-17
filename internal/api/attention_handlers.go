@@ -9,6 +9,7 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -88,6 +89,11 @@ const (
 	attentionApprovalFetchWorkers = 8
 
 	attentionBoardLimit = 2000
+
+	attentionApprovalReadTTL           = 3 * time.Second
+	attentionApprovalReadMaxEntries    = 2048
+	attentionApprovalReadMaxBytes      = 32 << 20
+	attentionApprovalReadOverheadBytes = 512
 )
 
 type attentionBounds struct {
@@ -695,7 +701,7 @@ func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alp
 	if h.executionEventStore == nil {
 		return nil, true, nil
 	}
-	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
+	listed, complete, err := h.readAttentionApprovalEvents(ctx, task, maxEvents)
 	if err != nil {
 		return nil, false, storageFailure(err, "failed to list approval events")
 	}
@@ -711,6 +717,146 @@ func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alp
 		entries = append(entries, attentionApprovalEntry(task, approval, source))
 	}
 	return entries, true, nil
+}
+
+func (h *Handlers) readAttentionApprovalEvents(ctx context.Context, task *corev1alpha1.Task, maxEvents int) ([]store.ExecutionEvent, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	key := attentionApprovalReadKey{
+		namespace: task.Namespace, name: task.Name, uid: string(task.UID),
+		resourceVersion: task.ResourceVersion, maxEvents: maxEvents,
+	}
+	listed, complete, generation, ok := h.attentionApprovalReads.get(key)
+	if ok {
+		return listed, complete, nil
+	}
+	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
+	if err != nil {
+		return nil, false, err
+	}
+	h.attentionApprovalReads.put(key, listed, complete, generation)
+	return listed, complete, nil
+}
+
+type attentionApprovalReadKey struct {
+	namespace       string
+	name            string
+	uid             string
+	resourceVersion string
+	maxEvents       int
+}
+
+type attentionApprovalRead struct {
+	key      attentionApprovalReadKey
+	events   []store.ExecutionEvent
+	complete bool
+	bytes    int
+	expires  time.Time
+}
+
+type attentionApprovalReadCache struct {
+	ttl        time.Duration
+	maxEntries int
+	maxBytes   int
+	now        func() time.Time
+
+	mu         sync.Mutex
+	entries    map[attentionApprovalReadKey]*list.Element
+	order      *list.List
+	bytes      int
+	generation uint64
+}
+
+func newAttentionApprovalReadCache() *attentionApprovalReadCache {
+	return &attentionApprovalReadCache{
+		ttl: attentionApprovalReadTTL, maxEntries: attentionApprovalReadMaxEntries, maxBytes: attentionApprovalReadMaxBytes,
+		now: time.Now, entries: map[attentionApprovalReadKey]*list.Element{}, order: list.New(),
+	}
+}
+
+func (c *attentionApprovalReadCache) keeps(key attentionApprovalReadKey) bool {
+	return c != nil && c.ttl > 0 && key.resourceVersion != ""
+}
+
+func (c *attentionApprovalReadCache) get(key attentionApprovalReadKey) ([]store.ExecutionEvent, bool, uint64, bool) {
+	if !c.keeps(key) {
+		return nil, false, 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropExpired(c.now())
+	element, ok := c.entries[key]
+	if !ok {
+		return nil, false, c.generation, false
+	}
+	read := element.Value.(*attentionApprovalRead)
+	return read.events, read.complete, c.generation, true
+}
+
+func (c *attentionApprovalReadCache) put(key attentionApprovalReadKey, listed []store.ExecutionEvent, complete bool, generation uint64) {
+	if !c.keeps(key) {
+		return
+	}
+	read := &attentionApprovalRead{key: key, events: listed, complete: complete, bytes: attentionApprovalReadBytes(listed)}
+	if read.bytes > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
+	now := c.now()
+	read.expires = now.Add(c.ttl)
+	c.dropExpired(now)
+	if element, ok := c.entries[key]; ok {
+		c.drop(element)
+	}
+	c.entries[key] = c.order.PushBack(read)
+	c.bytes += read.bytes
+	for len(c.entries) > c.maxEntries || c.bytes > c.maxBytes {
+		c.drop(c.order.Front())
+	}
+}
+
+func (c *attentionApprovalReadCache) forget(namespace, name string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	for element := c.order.Front(); element != nil; {
+		next := element.Next()
+		if key := element.Value.(*attentionApprovalRead).key; key.namespace == namespace && key.name == name {
+			c.drop(element)
+		}
+		element = next
+	}
+}
+
+func (c *attentionApprovalReadCache) dropExpired(now time.Time) {
+	for element := c.order.Front(); element != nil; element = c.order.Front() {
+		if element.Value.(*attentionApprovalRead).expires.After(now) {
+			return
+		}
+		c.drop(element)
+	}
+}
+
+func (c *attentionApprovalReadCache) drop(element *list.Element) {
+	read := c.order.Remove(element).(*attentionApprovalRead)
+	delete(c.entries, read.key)
+	c.bytes -= read.bytes
+}
+
+func attentionApprovalReadBytes(listed []store.ExecutionEvent) int {
+	size := attentionApprovalReadOverheadBytes
+	for i := range listed {
+		size += attentionApprovalReadOverheadBytes + len(listed[i].Summary) + len(listed[i].Content) + len(listed[i].ContentText)
+	}
+	return size
 }
 
 func (h *Handlers) listBoundedTaskApprovalEvents(ctx context.Context, namespace, taskName string, maxEvents int) ([]store.ExecutionEvent, bool, error) {

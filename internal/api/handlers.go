@@ -143,6 +143,7 @@ type Handlers struct {
 	substrateMCPRouter        *workerexecutor.SubstrateMCPRouter
 	chatTurns                 chatTurnStopper
 	attentionBounds           attentionBounds
+	attentionApprovalReads    *attentionApprovalReadCache
 	agentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	clusterCapabilities       k8scaps.Capabilities
 
@@ -232,6 +233,7 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		oidcAudience:              cfg.OIDCAudience,
 		oidcScopes:                cfg.OIDCScopes,
 		ahp:                       cfg.AHP,
+		attentionApprovalReads:    newAttentionApprovalReadCache(),
 		substrateMCPRouter:        cfg.SubstrateMCPProxy.Router,
 		completionLocks:           newCompletionLocks(),
 		agentIdentityAudit:        cfg.AgentIdentityAudit,
