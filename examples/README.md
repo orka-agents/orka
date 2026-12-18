@@ -22,6 +22,9 @@ credentials, repository settings, and controller configuration in its README.
 Each subdirectory has its own README with the exact apply commands and the Secrets it
 needs.
 
+For a standalone client that coordinates Tasks through the REST API, try the
+[workflow runner](../contrib/workflow) with synthetic dependency-update and release examples.
+
 ## Configure before applying
 
 **Apply into the controller's watched namespace.** The static harness-v2 controller
