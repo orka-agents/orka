@@ -140,6 +140,7 @@ type Handlers struct {
 	oidcScopes                []string
 	ahp                       *ahphost.Host
 	completionLocks           *completionLocks
+	usageReports              *usageReportCache
 	substrateMCPRouter        *workerexecutor.SubstrateMCPRouter
 	chatTurns                 chatTurnStopper
 	attentionBounds           attentionBounds
@@ -234,6 +235,7 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		ahp:                       cfg.AHP,
 		substrateMCPRouter:        cfg.SubstrateMCPProxy.Router,
 		completionLocks:           newCompletionLocks(),
+		usageReports:              newUsageReportCache(),
 		agentIdentityAudit:        cfg.AgentIdentityAudit,
 		clusterCapabilities:       cfg.ClusterCapabilities,
 
