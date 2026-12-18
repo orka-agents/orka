@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/json"
+	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -16,31 +18,64 @@ import (
 
 var workflowKind = schema.GroupVersionKind{Group: "workflow.orka.ai", Version: "v1alpha1", Kind: "Workflow"}
 
-func workflowObject() *unstructured.Unstructured {
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(workflowKind)
-	return obj
+type workflow struct {
+	meta.PartialObjectMetadata `json:",inline"`
+	Spec                       templateRef        `json:"spec"`
+	Status                     *runner.Checkpoint `json:"status,omitempty"`
+}
+
+type workflowList struct {
+	meta.TypeMeta `json:",inline"`
+	meta.ListMeta `json:"metadata"`
+	Items         []workflow `json:"items"`
+}
+
+func init() { registerWorkflows(scheme.Scheme) }
+
+func registerWorkflows(s *runtime.Scheme) {
+	meta.AddToGroupVersion(s, workflowKind.GroupVersion())
+	s.AddKnownTypeWithName(workflowKind, &workflow{})
+	s.AddKnownTypeWithName(workflowKind.GroupVersion().WithKind("WorkflowList"), &workflowList{})
+}
+
+func (w *workflow) DeepCopy() *workflow {
+	out := *w
+	w.DeepCopyInto(&out.PartialObjectMetadata)
+	if w.Status != nil {
+		out.Status = new(*w.Status)
+		out.Status.Steps = maps.Clone(w.Status.Steps)
+		for k, p := range w.Status.Steps {
+			if p != nil {
+				out.Status.Steps[k] = new(*p)
+			}
+		}
+	}
+	return &out
+}
+
+func (w *workflow) DeepCopyObject() runtime.Object { return w.DeepCopy() }
+
+func (l *workflowList) DeepCopyObject() runtime.Object {
+	out := *l
+	l.DeepCopyInto(&out.ListMeta)
+	out.Items = make([]workflow, len(l.Items))
+	for i := range l.Items {
+		out.Items[i] = *l.Items[i].DeepCopy()
+	}
+	return &out
 }
 
 type statusStore struct {
 	client client.Client
-	object *unstructured.Unstructured
+	object *workflow
 }
 
 func (s statusStore) Load() (runner.Checkpoint, error) {
-	id := string(s.object.GetUID())
-	status, ok := s.object.Object["status"]
-	if !ok {
+	id := string(s.object.UID)
+	if s.object.Status == nil {
 		return runner.Checkpoint{ID: id}, nil
 	}
-	data, err := json.Marshal(status)
-	if err != nil {
-		return runner.Checkpoint{}, err
-	}
-	var state runner.Checkpoint
-	if err = json.Unmarshal(data, &state); err != nil {
-		return runner.Checkpoint{}, err
-	}
+	state := *s.object.Status
 	if state.ID != id || state.Digest == "" {
 		return runner.Checkpoint{}, errors.New("status does not belong to this Workflow")
 	}
@@ -48,20 +83,12 @@ func (s statusStore) Load() (runner.Checkpoint, error) {
 }
 
 func (s statusStore) Save(ctx context.Context, state runner.Checkpoint) error {
-	if s.object.GetResourceVersion() == "" || s.object.GetDeletionTimestamp() != nil ||
-		string(s.object.GetUID()) != state.ID {
+	obj := s.object
+	if obj.ResourceVersion == "" || obj.DeletionTimestamp != nil || string(obj.UID) != state.ID {
 		return errors.New("invalid Workflow version")
 	}
-	data, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	var status map[string]any
-	if err = json.Unmarshal(data, &status); err != nil {
-		return err
-	}
-	s.object.Object["status"] = status
-	return s.client.Status().Update(ctx, s.object)
+	obj.Status = &state
+	return s.client.Status().Update(ctx, obj)
 }
 
 type workflowController struct {
@@ -72,31 +99,28 @@ type workflowController struct {
 
 var errUnavailable = errors.New("workflow template is not loaded at the requested digest")
 
-func (c workflowController) open(ctx context.Context, obj *unstructured.Unstructured) (*runner.Run, error) {
-	if obj.GetNamespace() != c.api.Namespace || obj.GetDeletionTimestamp() != nil {
+func (c workflowController) open(obj *workflow) (*runner.Run, error) {
+	if obj.Namespace != c.api.Namespace || obj.DeletionTimestamp != nil {
 		return nil, errors.New("invalid Workflow target")
 	}
-	name, _, _ := unstructured.NestedString(obj.Object, "spec", "template")
-	digest, _, _ := unstructured.NestedString(obj.Object, "spec", "digest")
-	data, ok := c.templates[templateRef{name, digest}]
+	template, ok := c.templates[obj.Spec]
 	if !ok {
 		return nil, errUnavailable
 	}
-	return runner.Open(ctx, data, c.api, statusStore{client: c.client, object: obj})
+	return template.Open(statusStore{client: c.client, object: obj})
 }
 
 func (c workflowController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	obj := workflowObject()
+	obj := &workflow{}
 	if err := c.client.Get(ctx, req.NamespacedName, obj); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
-	if obj.GetDeletionTimestamp() != nil || phase == "Rejected" {
+	if obj.DeletionTimestamp != nil || (obj.Status != nil && obj.Status.Phase == "Rejected") {
 		return ctrl.Result{}, nil
 	}
-	r, err := c.open(ctx, obj)
-	if errors.Is(err, errUnavailable) && obj.Object["status"] == nil {
-		obj.Object["status"] = map[string]any{"phase": "Rejected", "reason": "TemplateNotLoaded"}
+	r, err := c.open(obj)
+	if errors.Is(err, errUnavailable) && obj.Status == nil {
+		obj.Status = &runner.Checkpoint{Phase: "Rejected", Reason: "TemplateNotLoaded"}
 		return ctrl.Result{}, c.client.Status().Update(ctx, obj)
 	}
 	if err != nil {

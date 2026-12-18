@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +13,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-type definition struct {
-	Steps []step `yaml:"steps"`
+type Template struct {
+	api    Client
+	digest string
+	order  []step
 }
 
 type step struct {
@@ -63,18 +66,19 @@ func (t taskSpec) validate() error {
 	return nil
 }
 
-func (s step) validate() error {
+func (s *step) prepare() error {
 	switch {
-	case s.Task != nil && s.Approval == "" && s.Wait == nil:
+	case s.Task != nil && s.Wait == nil && s.Approval == "":
 		return s.Task.validate()
-	case s.Task == nil && strings.TrimSpace(s.Approval) != "" && s.Wait == nil:
+	case s.Task == nil && s.Wait == nil && strings.TrimSpace(s.Approval) != "":
 		return nil
-	case s.Task == nil && s.Approval == "" && s.Wait != nil:
+	case s.Wait != nil && s.Task == nil && s.Approval == "":
 		w := s.Wait
 		if w.Interval <= 0 || w.Timeout <= 0 || strings.TrimSpace(w.Subject) == "" || w.Probe.Type != "container" {
 			return errors.New("waitUntil requires a subject, positive interval and timeout, and a container probe")
 		}
-		return w.Probe.validate()
+		s.Task = &w.Probe
+		return s.Task.validate()
 	default:
 		return errors.New("specify exactly one of task, approval or waitUntil")
 	}
@@ -82,8 +86,10 @@ func (s step) validate() error {
 
 var stepName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,22}$`)
 
-func parse(data []byte) ([]step, error) {
-	var d definition
+func (a Client) Compile(data []byte) (*Template, error) {
+	var d struct {
+		Steps []step `yaml:"steps"`
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&d); err != nil {
@@ -92,17 +98,17 @@ func parse(data []byte) ([]step, error) {
 	if decoder.Decode(new(any)) != io.EOF || len(d.Steps) == 0 || len(d.Steps) > 32 {
 		return nil, errors.New("expected one workflow with 1–32 steps")
 	}
-	steps := map[string]step{}
+	steps := make(map[string]step, len(d.Steps))
 	for _, s := range d.Steps {
 		if !stepName.MatchString(s.Name) || steps[s.Name].Name != "" {
 			return nil, fmt.Errorf("invalid or duplicate step name %q", s.Name)
 		}
-		if err := s.validate(); err != nil {
+		if err := s.prepare(); err != nil {
 			return nil, fmt.Errorf("step %s: %w", s.Name, err)
 		}
 		steps[s.Name] = s
 	}
-	var ordered []step
+	ordered := make([]step, 0, len(d.Steps))
 	visited := map[string]bool{}
 	var visit func(string) error
 	visit = func(name string) error {
@@ -131,5 +137,6 @@ func parse(data []byte) ([]step, error) {
 			return nil, err
 		}
 	}
-	return ordered, nil
+	sum := sha256.Sum256([]byte(a.Server + "\x00" + a.Namespace + "\x00" + string(data)))
+	return &Template{api: a, digest: fmt.Sprintf("%x", sum), order: ordered}, nil
 }

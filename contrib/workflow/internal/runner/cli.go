@@ -16,6 +16,7 @@ import (
 
 const stateFile = "run.json"
 const startCommand = "start"
+const approveCommand = "approve"
 const statusCommand = "status"
 
 type fileStore struct {
@@ -35,10 +36,7 @@ func (f fileStore) Save(_ context.Context, state Checkpoint) error {
 	if err == nil {
 		err = file.Sync()
 	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
+	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
 	if err = os.Rename(file.Name(), filepath.Join(f.dir.Name(), stateFile)); err != nil {
@@ -72,31 +70,24 @@ func (r *Run) summary() string {
 	var out strings.Builder
 	for _, s := range r.order {
 		p := r.Steps[s.Name]
-		fmt.Fprintf(&out, "%-23s %-17s", s.Name, p.Phase)
-		if p.Task.Name != "" {
-			fmt.Fprint(&out, p.Task.Name)
+		detail := p.Task.Name
+		switch p.Phase {
+		case approval:
+			detail = s.Approval
+		case waiting:
+			detail += " next: " + p.Next.Format(time.RFC3339)
 		}
-		if p.Phase == approval {
-			fmt.Fprint(&out, s.Approval)
-		}
-		if p.Phase == waiting {
-			fmt.Fprintf(&out, " next: %s", p.Next.Format(time.RFC3339))
-		}
-		out.WriteByte('\n')
+		fmt.Fprintf(&out, "%-23s %-17s%s\n", s.Name, p.Phase, detail)
 	}
-	phase, _ := r.Status()
-	fmt.Fprintln(&out, "Workflow:", phase)
+	fmt.Fprintln(&out, "Workflow:", r.Phase)
 	return out.String()
 }
 
 func (r *Run) drive(ctx context.Context, once bool) error {
 	previous := ""
 	for {
-		phase, _ := r.Status()
-		if !stopped(phase) {
-			if err := r.Advance(ctx); err != nil {
-				return err
-			}
+		if err := r.Advance(ctx); err != nil {
+			return err
 		}
 		if output := r.summary(); output != previous {
 			fmt.Print(output)
@@ -120,22 +111,11 @@ func (r *Run) drive(ctx context.Context, once bool) error {
 const Usage = "usage: workflow [-once] start|resume|status|approve|decline FILE RUN_DIR [STEP]"
 
 func Execute(ctx context.Context, a Client, args []string, once bool) error {
-	if len(args) < 3 {
+	arity := map[string]int{startCommand: 3, "resume": 3, statusCommand: 3, approveCommand: 4, "decline": 4}
+	if len(args) == 0 || arity[args[0]] != len(args) {
 		return errors.New(Usage)
 	}
 	op, file, path := args[0], args[1], args[2]
-	switch op {
-	case "approve", "decline":
-		if len(args) != 4 {
-			return errors.New(Usage)
-		}
-	case startCommand, "resume", statusCommand:
-		if len(args) != 3 {
-			return errors.New(Usage)
-		}
-	default:
-		return errors.New(Usage)
-	}
 	if err := a.Validate(); err != nil {
 		return err
 	}
@@ -143,7 +123,7 @@ func Execute(ctx context.Context, a Client, args []string, once bool) error {
 	if err != nil {
 		return err
 	}
-	order, err := parse(data)
+	template, err := a.Compile(data)
 	if err != nil {
 		return err
 	}
@@ -162,18 +142,21 @@ func Execute(ctx context.Context, a Client, args []string, once bool) error {
 			return fmt.Errorf("lock run directory: %w", err)
 		}
 	}
-	r := Run{order: order, api: a, store: fileStore{dir: dir, start: op == startCommand}, now: time.Now}
-	if err = r.load(ctx, data); err != nil {
+	r, err := template.Open(fileStore{dir: dir, start: op == startCommand})
+	if err != nil {
 		return err
 	}
-	if op == statusCommand {
+	switch op {
+	case statusCommand:
 		fmt.Print(r.summary())
 		return nil
+	case startCommand:
+		err = r.save(ctx)
+	case approveCommand, "decline":
+		err = r.Decide(ctx, args[3], op == approveCommand, fmt.Sprintf("uid:%d", os.Getuid()))
 	}
-	if len(args) == 4 {
-		if err = r.Decide(ctx, args[3], op == "approve", fmt.Sprintf("uid:%d", os.Getuid())); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
 	return r.drive(ctx, once)
 }

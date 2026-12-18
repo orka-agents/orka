@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"net"
 	"os"
 	"sync/atomic"
@@ -16,9 +15,7 @@ import (
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -85,6 +82,7 @@ func newTrial(t *testing.T) *trial {
 	sc := runtime.NewScheme()
 	require.NoError(t, scheme.AddToScheme(sc))
 	require.NoError(t, v1.AddToScheme(sc))
+	registerWorkflows(sc)
 	admin, err := client.New(cfg, client.Options{Scheme: sc})
 	require.NoError(t, err)
 	cs, err := kubernetes.NewForConfig(cfg)
@@ -104,15 +102,13 @@ func newTrial(t *testing.T) *trial {
 		rbac.PolicyRule{APIGroups: []string{workflowKind.Group}, Resources: []string{"workflows/status"},
 			Verbs: []string{"update"}},
 	)
-	reviewer, err := kubernetes.NewForConfig(observer)
-	require.NoError(t, err)
-	self, err := reviewer.AuthenticationV1().SelfSubjectReviews().Create(t.Context(), &authn.SelfSubjectReview{},
-		meta.CreateOptions{})
-	require.NoError(t, err)
-	f := &trial{config: observer, authorConfig: author, operator: self.Status.UserInfo.Username}
+	f := &trial{config: observer, authorConfig: author}
 	f.templates = catalog{}
 	f.client, err = client.New(observer, client.Options{})
 	require.NoError(t, err)
+	self := &authn.SelfSubjectReview{}
+	require.NoError(t, f.client.Create(t.Context(), self))
+	f.operator = self.Status.UserInfo.Username
 	f.author, err = client.New(author, client.Options{})
 	require.NoError(t, err)
 	db, err := sqlite.NewDB(":memory:")
@@ -155,46 +151,39 @@ func (f *trial) serve(t *testing.T, cs kubernetes.Interface) string {
 
 func (f *trial) create(t *testing.T, name, definition string) ctrl.Request {
 	t.Helper()
-	ref, err := f.templates.register(name, []byte(definition))
+	ref, err := f.register(name, []byte(definition))
 	require.NoError(t, err)
 	key := client.ObjectKey{Namespace: testNamespace, Name: name}
 	require.NoError(t, submit(t.Context(), f.author, key, ref))
 	return ctrl.Request{NamespacedName: key}
 }
 
-func (f *trial) read(t *testing.T, req ctrl.Request) *unstructured.Unstructured {
+func (f *trial) read(t *testing.T, req ctrl.Request) *workflow {
 	t.Helper()
-	o := workflowObject()
+	o := &workflow{}
 	require.NoError(t, f.client.Get(t.Context(), req.NamespacedName, o))
 	return o
 }
 
 func (f *trial) state(t *testing.T, req ctrl.Request) runner.Checkpoint {
 	t.Helper()
-	cp, err := (statusStore{client: f.client, object: f.read(t, req)}).Load()
-	require.NoError(t, err)
-	return cp
-}
-
-func (f *trial) step(t *testing.T, req ctrl.Request, name, phase string) *runner.Progress {
-	t.Helper()
-	return f.awaitStep(t, req, name, func(p *runner.Progress) bool {
-		return p.Phase == phase && (phase != "Running" || p.Task.UID != "")
-	})
-}
-
-func (f *trial) awaitStep(
-	t *testing.T, req ctrl.Request, name string, ready func(*runner.Progress) bool,
-) *runner.Progress {
-	t.Helper()
-	var p *runner.Progress
-	check := func(context.Context) (bool, error) {
-		p = f.state(t, req).Steps[name]
-		return p != nil && ready(p), nil
+	if state := f.read(t, req).Status; state != nil {
+		return *state
 	}
-	err := wait.PollUntilContextTimeout(t.Context(), 50*time.Millisecond, 15*time.Second, true, check)
-	require.NoError(t, err, "waiting for %s; last state: %+v", name, p)
-	return p
+	return runner.Checkpoint{}
+}
+
+func (f *trial) step(t *testing.T, req ctrl.Request, name, phase string, attempt ...int64) *runner.Progress {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		p := f.state(t, req).Steps[name]
+		if p != nil && p.Phase == phase && (phase != "Running" || p.Task.UID != "") &&
+			(len(attempt) == 0 || p.Attempt == attempt[0]) {
+			return p
+		}
+	}
+	t.Fatalf("waiting for %s to reach %s; last state: %+v", name, phase, f.state(t, req).Steps[name])
+	return nil
 }
 
 func (f *trial) finish(t *testing.T, p *runner.Progress, result string) {

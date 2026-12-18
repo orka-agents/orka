@@ -6,12 +6,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	configapi "k8s.io/client-go/tools/clientcmd/api"
@@ -48,16 +49,11 @@ func (b binary) start(t *testing.T, files ...string) func() {
 	var logs bytes.Buffer
 	cmd.Stderr = &logs
 	require.NoError(t, cmd.Start())
-	stopped := false
-	stop := func() {
-		if stopped {
-			return
-		}
-		stopped = true
+	stop := sync.OnceFunc(func() {
 		_ = cmd.Process.Signal(os.Interrupt)
 		err := cmd.Wait()
 		require.NoError(t, err, logs.String())
-	}
+	})
 	t.Cleanup(stop)
 	return stop
 }
@@ -100,7 +96,7 @@ func TestStandaloneController(t *testing.T) {
 	require.EqualValues(t, 2, b.creates.Load())
 
 	changed := b.read(t, req)
-	require.NoError(t, unstructured.SetNestedField(changed.Object, "other.yaml", "spec", "template"))
+	changed.Spec.Name = "other.yaml"
 	require.True(t, apierrors.IsInvalid(b.tasks.Update(t.Context(), changed)))
 	other := filepath.Join(t.TempDir(), filepath.Base(file))
 	modified := strings.Replace(example(t, "dependabot"), "demo-revision-2", "other-revision", 1)
@@ -109,12 +105,11 @@ func TestStandaloneController(t *testing.T) {
 	out, err = b.command(t, b.authorConfig, "submit", other, req.Name).CombinedOutput()
 	require.NoError(t, err, string(out))
 	require.Eventually(t, func() bool {
-		obj := workflowObject()
+		obj := &workflow{}
 		if b.client.Get(t.Context(), req.NamespacedName, obj) != nil {
 			return false
 		}
-		phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
-		return phase == "Rejected"
+		return obj.Status != nil && obj.Status.Phase == "Rejected"
 	}, 10*time.Second, 50*time.Millisecond)
 	require.EqualValues(t, 2, b.creates.Load())
 	for _, op := range []string{"decline", "approve"} {

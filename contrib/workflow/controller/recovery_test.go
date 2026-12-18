@@ -43,11 +43,11 @@ func (f *trial) testReplay(t *testing.T) {
 	f.reconcile(t, req)
 	before := f.read(t, req)
 	require.True(t, apierrors.IsForbidden(f.author.Status().Update(ctx, before.DeepCopy())))
-	staleDecision, err := f.open(ctx, before.DeepCopy())
+	staleDecision, err := f.open(before.DeepCopy())
 	require.NoError(t, err)
 	f.decision(t, req, "plan", true)
 	require.True(t, apierrors.IsConflict(staleDecision.Decide(ctx, "plan", false, "other")))
-	stale, err := f.open(ctx, f.read(t, req))
+	stale, err := f.open(f.read(t, req))
 	require.NoError(t, err)
 	start := f.creates.Load()
 	f.reconcile(t, req)
@@ -57,7 +57,7 @@ func (f *trial) testReplay(t *testing.T) {
 	require.True(t, apierrors.IsConflict(stale.Advance(ctx)))
 	require.Equal(t, posts, f.posts.Load(), "a stale snapshot must stop before POST")
 	current := f.read(t, req)
-	current.Object["status"] = before.Object["status"]
+	current.Status = before.Status
 	require.NoError(t, f.client.Status().Update(ctx, current))
 	f.decision(t, req, "plan", true)
 	f.reconcile(t, req)
@@ -128,10 +128,12 @@ func TestCrashProcess(t *testing.T) {
 	kube, err := client.New(cfg, client.Options{})
 	require.NoError(t, err)
 	a := runner.Client{Namespace: testNamespace, Server: in.Server, Token: in.Author}
-	obj := workflowObject()
+	obj := &workflow{}
 	require.NoError(t, kube.Get(t.Context(), in.Request.NamespacedName, obj))
 	store := crashStore{statusStore{client: kube, object: obj}, in.Point}
-	r, err := runner.Open(t.Context(), []byte(example(t, "msrc")), a, store)
+	tpl, err := a.Compile([]byte(example(t, "msrc")))
+	require.NoError(t, err)
+	r, err := tpl.Open(store)
 	require.NoError(t, err)
 	require.NoError(t, r.Advance(t.Context()))
 	t.Fatal("crash point not reached")
@@ -157,11 +159,7 @@ func (f *trial) interrupt(t *testing.T, req ctrl.Request, name string, attempt i
 		p := f.state(t, req).Steps[name]
 		require.Equal(t, attempt, p.Attempt)
 		require.NotEmpty(t, p.Task.Name)
-		if boundary == afterBind {
-			require.NotEmpty(t, p.Task.UID)
-		} else {
-			require.Empty(t, p.Task.UID)
-		}
+		require.Equal(t, boundary == afterBind, p.Task.UID != "", "only the final crash should leave the UID committed")
 		if boundary == beforeBind {
 			before++
 		}

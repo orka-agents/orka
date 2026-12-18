@@ -11,13 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
-
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	"github.com/orka-agents/orka/contrib/workflow/internal/runner"
 )
 
 type firstReadBarrier struct {
@@ -52,10 +48,8 @@ func (f *trial) startManagers(t *testing.T, id string) *atomic.Int32 {
 	for i := range 2 {
 		mgr, err := manager(f.config, testNamespace)
 		require.NoError(t, err)
-		reader, err := client.New(f.config, client.Options{})
-		require.NoError(t, err)
 		c := workflowController{api: f.api, templates: maps.Clone(f.templates),
-			client: firstReadBarrier{reader, &joined, ready}}
+			client: firstReadBarrier{mgr.GetClient(), &joined, ready}}
 		selected := predicate.NewPredicateFuncs(func(o client.Object) bool { return strings.HasPrefix(o.GetName(), "race-") })
 		worker := reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 			result, err := c.Reconcile(ctx, req)
@@ -64,7 +58,7 @@ func (f *trial) startManagers(t *testing.T, id string) *atomic.Int32 {
 			}
 			return result, err
 		})
-		err = ctrl.NewControllerManagedBy(mgr).For(workflowObject()).Named(fmt.Sprintf("trial-%s-%d", id, i)).
+		err = ctrl.NewControllerManagedBy(mgr).For(&workflow{}).Named(fmt.Sprintf("trial-%s-%d", id, i)).
 			WithEventFilter(selected).Complete(worker)
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -78,11 +72,9 @@ func (f *trial) startManagers(t *testing.T, id string) *atomic.Int32 {
 func (f *trial) testManagers(t *testing.T) {
 	before := f.creates.Load()
 	req := f.create(t, "race-response", example(t, "msrc"))
-	initial, err := f.open(t.Context(), f.read(t, req))
+	_, err := f.register("race-update", []byte(example(t, "dependabot")))
 	require.NoError(t, err)
-	_, err = f.templates.register("race-update", []byte(example(t, "dependabot")))
-	require.NoError(t, err)
-	conflicts := f.startManagers(t, initial.ID)
+	conflicts := f.startManagers(t, string(f.read(t, req).UID))
 	f.finish(t, f.step(t, req, "triage", "Running"), "ok")
 	f.step(t, req, "accept-plan", "AwaitingApproval")
 	require.Positive(t, conflicts.Load(), "both managers must compete for the initial intent")
@@ -96,9 +88,7 @@ func (f *trial) testManagers(t *testing.T) {
 	f.finish(t, release, "ok")
 	probe := f.step(t, req, "global-rollout", "Running")
 	f.finish(t, probe, `{"subject":"demo-v2","verdict":"Pending"}`)
-	next := f.awaitStep(t, req, "global-rollout", func(p *runner.Progress) bool {
-		return p.Attempt == 2 && p.Task.UID != ""
-	})
+	next := f.step(t, req, "global-rollout", "Running", 2)
 	require.NotEqual(t, probe.Task.UID, next.Task.UID)
 	require.Equal(t, "Pending", f.state(t, req).Steps["closeout"].Phase)
 	f.finish(t, next, `{"subject":"demo-v2","verdict":"Complete"}`)
@@ -111,12 +101,8 @@ func (f *trial) testManagers(t *testing.T) {
 	f.finish(t, f.step(t, update, "required-checks", "Running"), `{"subject":"demo-revision-2","verdict":"Complete"}`)
 	f.step(t, update, "review", "AwaitingApproval")
 	f.decision(t, update, "review", true)
-	for _, key := range []ctrl.Request{req, update} {
-		r, err := f.open(t.Context(), f.read(t, key))
-		require.NoError(t, err)
-		phase, _ := r.Status()
-		require.Equal(t, "Succeeded", phase)
-	}
+	require.Equal(t, "Succeeded", f.state(t, req).Phase)
+	require.Equal(t, "Succeeded", f.state(t, update).Phase)
 	require.Equal(t, before+7, f.creates.Load())
 	t.Logf("two active managers, %d status conflicts, 5 response and 2 dependency Tasks", conflicts.Load())
 }

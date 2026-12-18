@@ -47,10 +47,11 @@ func (p Progress) valid(s step) bool {
 }
 
 type Checkpoint struct {
-	ID     string               `json:"id"`
+	ID     string               `json:"id,omitempty"`
 	Phase  string               `json:"phase"`
-	Digest string               `json:"digest"`
-	Steps  map[string]*Progress `json:"steps"`
+	Reason string               `json:"reason,omitempty"`
+	Digest string               `json:"digest,omitempty"`
+	Steps  map[string]*Progress `json:"steps,omitempty"`
 }
 
 type Store interface {
@@ -60,63 +61,41 @@ type Store interface {
 
 type Run struct {
 	Checkpoint
-	order []step
-	api   Client
+	*Template
 	store Store
 	now   func() time.Time
 }
 
-func Open(ctx context.Context, data []byte, api Client, store Store) (*Run, error) {
-	if err := api.Validate(); err != nil {
+func (t *Template) Open(store Store) (*Run, error) {
+	if err := t.api.Validate(); err != nil {
 		return nil, err
 	}
-	order, err := parse(data)
+	state, err := store.Load()
 	if err != nil {
 		return nil, err
-	}
-	r := &Run{order: order, api: api, store: store, now: time.Now}
-	if err := r.load(ctx, data); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-func Validate(data []byte) error {
-	_, err := parse(data)
-	return err
-}
-
-func (r *Run) load(ctx context.Context, data []byte) error {
-	state, err := r.store.Load()
-	if err != nil {
-		return err
 	}
 	if state.ID == "" {
-		return errors.New("missing workflow identity")
+		return nil, errors.New("missing workflow identity")
 	}
-	r.Checkpoint = state
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", r.api.Server, r.api.Namespace)
-	_, _ = h.Write(data)
-	digest := fmt.Sprintf("%x", h.Sum(nil))
+	r := &Run{Checkpoint: state, Template: t, store: store, now: time.Now}
 	if r.Digest == "" && r.Steps == nil {
-		r.Digest = digest
-		r.Steps = make(map[string]*Progress, len(r.order))
-		for _, s := range r.order {
+		r.Digest = t.digest
+		r.Steps = make(map[string]*Progress, len(t.order))
+		for _, s := range t.order {
 			r.Steps[s.Name] = &Progress{Phase: pending}
 		}
-		return r.save(ctx)
+		return r, nil
 	}
-	if r.Digest != digest {
-		return errors.New("workflow, controller or namespace changed; refusing to resume")
+	if r.Digest != t.digest {
+		return nil, errors.New("workflow, controller or namespace changed; refusing to resume")
 	}
-	for _, s := range r.order {
-		p := r.Steps[s.Name]
-		if p == nil || !p.valid(s) {
-			return errors.New("invalid run state")
+	for _, s := range t.order {
+		if p := r.Steps[s.Name]; p == nil || !p.valid(s) {
+			return nil, errors.New("invalid run state")
 		}
 	}
-	return nil
+	r.Phase, _ = r.Status()
+	return r, nil
 }
 
 func (r *Run) save(ctx context.Context) error {
@@ -126,8 +105,7 @@ func (r *Run) save(ctx context.Context) error {
 
 func (r *Run) Decide(ctx context.Context, name string, accept bool, actor string) error {
 	p := r.Steps[name]
-	phase, _ := r.Status()
-	if phase != approval || p == nil || p.Phase != approval || actor == "" {
+	if r.Phase != approval || p == nil || p.Phase != approval || actor == "" {
 		return fmt.Errorf("step %q is not awaiting a decision from this actor", name)
 	}
 	p.Phase = declined
@@ -147,9 +125,7 @@ func (r *Run) reference(name string, attempt int64) taskRef {
 
 func (r *Run) ready(s step) bool {
 	for _, name := range s.Needs {
-		switch r.Steps[name].Phase {
-		case succeeded, approved:
-		default:
+		if phase := r.Steps[name].Phase; phase != succeeded && phase != approved {
 			return false
 		}
 	}
@@ -166,12 +142,8 @@ func (r *Run) check(ctx context.Context, s step, p *Progress) error {
 		p.Phase = approval
 		return nil
 	}
-	spec := s.Task
-	if s.Wait != nil {
-		spec = &s.Wait.Probe
-		if p.Deadline.IsZero() {
-			p.Deadline = now.Add(s.Wait.Timeout)
-		}
+	if s.Wait != nil && p.Deadline.IsZero() {
+		p.Deadline = now.Add(s.Wait.Timeout)
 	}
 	if p.Phase == pending || p.Phase == waiting {
 		p.Next = time.Time{}
@@ -184,42 +156,32 @@ func (r *Run) check(ctx context.Context, s step, p *Progress) error {
 			return err
 		}
 	}
-	phase, err := r.api.task(ctx, &p.Task, *spec)
+	phase, err := r.api.task(ctx, &p.Task, *s.Task)
 	if err != nil {
 		return err
 	}
 	switch phase {
 	case "", pending, running, "Finalizing":
 		return nil
-	case failed, "Cancelled", unknown:
-		p.Phase = phase
-	case succeeded:
-		if s.Wait == nil {
-			p.Phase = succeeded
+	case failed, "Cancelled", unknown, succeeded:
+		if phase != succeeded || s.Wait == nil {
+			p.Phase = phase
 			return nil
 		}
-		return r.probe(ctx, s.Wait, p)
 	default:
 		return errors.New("unexpected Task phase")
 	}
-	return nil
-}
-
-func (r *Run) probe(ctx context.Context, w *waitSpec, p *Progress) error {
-	verdict, err := r.api.verdict(ctx, &p.Task, w.Subject)
+	verdict, err := r.api.verdict(ctx, &p.Task, s.Wait.Subject)
 	if err != nil {
 		return err
 	}
-	now := r.now()
+	now = r.now()
 	switch {
 	case !now.Before(p.Deadline):
 		p.Phase = timedOut
 	case verdict == pending:
 		p.Phase = waiting
-		p.Next = now.Add(w.Interval)
-		if p.Next.After(p.Deadline) {
-			p.Next = p.Deadline
-		}
+		p.Next = now.Add(min(s.Wait.Interval, p.Deadline.Sub(now)))
 	default:
 		p.Phase = verdict
 	}
@@ -227,15 +189,20 @@ func (r *Run) probe(ctx context.Context, w *waitSpec, p *Progress) error {
 }
 
 func (r *Run) Advance(ctx context.Context) error {
-	if phase, _ := r.Status(); stopped(phase) {
+	if stopped(r.Phase) {
 		return nil
+	}
+	now := r.now()
+	for _, s := range r.order {
+		p := r.Steps[s.Name]
+		if (p.Phase == running || p.Phase == waiting) && !p.Deadline.IsZero() && !now.Before(p.Deadline) {
+			p.Phase = timedOut
+			return r.save(ctx)
+		}
 	}
 	for _, s := range r.order {
 		p := r.Steps[s.Name]
-		if p.Phase != pending && p.Phase != running && p.Phase != waiting {
-			continue
-		}
-		if !r.ready(s) || r.now().Before(p.Next) {
+		if (p.Phase != pending && p.Phase != running && p.Phase != waiting) || !r.ready(s) || r.now().Before(p.Next) {
 			continue
 		}
 		before := *p
@@ -265,6 +232,7 @@ func stopped(phase string) bool {
 
 func (r *Run) Status() (string, time.Time) {
 	phase := succeeded
+	now := r.now()
 	var next time.Time
 	for _, s := range r.order {
 		p := r.Steps[s.Name]
@@ -278,13 +246,13 @@ func (r *Run) Status() (string, time.Time) {
 		case waiting:
 			due = p.Next
 		case running:
-			due = r.now().Add(2 * time.Second)
+			due = now.Add(2 * time.Second)
 			if !p.Deadline.IsZero() && due.After(p.Deadline) {
 				due = p.Deadline
 			}
 		case pending:
 			if r.ready(s) {
-				due = r.now()
+				due = now
 			}
 		}
 		if !due.IsZero() && (next.IsZero() || due.Before(next)) {

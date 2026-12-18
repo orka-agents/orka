@@ -10,14 +10,12 @@ import (
 	"regexp"
 
 	authn "k8s.io/api/authentication/v1"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -30,46 +28,47 @@ const usage = `usage: workflow-controller serve FILE...
        workflow-controller submit FILE NAME
        workflow-controller approve|decline FILE NAME STEP RESOURCE_VERSION`
 
-type templateRef struct{ name, digest string }
-type catalog map[templateRef][]byte
+type templateRef struct {
+	Name   string `json:"template"`
+	Digest string `json:"digest"`
+}
+type catalog map[templateRef]*runner.Template
 
 var templateName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,252}$`)
 
-func (templates catalog) register(name string, data []byte) (templateRef, error) {
+func (c workflowController) register(name string, data []byte) (templateRef, error) {
 	if !templateName.MatchString(name) {
 		return templateRef{}, errors.New("invalid template filename")
 	}
-	if err := runner.Validate(data); err != nil {
+	template, err := c.api.Compile(data)
+	if err != nil {
 		return templateRef{}, fmt.Errorf("invalid workflow template %q", name)
 	}
 	ref := templateRef{name, fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
-	templates[ref] = data
+	c.templates[ref] = template
 	return ref, nil
 }
 
 func submit(ctx context.Context, kube client.Client, key client.ObjectKey, ref templateRef) error {
-	obj := workflowObject()
-	obj.SetName(key.Name)
-	obj.SetNamespace(key.Namespace)
-	obj.Object["spec"] = map[string]any{"template": ref.name, "digest": ref.digest}
+	obj := &workflow{Spec: ref}
+	obj.Name, obj.Namespace = key.Name, key.Namespace
 	return kube.Create(ctx, obj)
 }
 
 func (c workflowController) decide(
 	ctx context.Context, key client.ObjectKey, step, version, actor string, accept bool,
 ) error {
-	obj := workflowObject()
+	obj := &workflow{}
 	if err := c.client.Get(ctx, key, obj); err != nil {
 		return err
 	}
 	if obj.GetResourceVersion() != version {
 		return errors.New("workflow changed; review the current resource version")
 	}
-	phase, _, _ := unstructured.NestedString(obj.Object, "status", "steps", step, "phase")
-	if phase != "AwaitingApproval" {
+	if obj.Status == nil || obj.Status.Steps[step] == nil || obj.Status.Steps[step].Phase != "AwaitingApproval" {
 		return errors.New("step is not awaiting approval")
 	}
-	r, err := c.open(ctx, obj)
+	r, err := c.open(obj)
 	if err != nil {
 		return err
 	}
@@ -78,8 +77,9 @@ func (c workflowController) decide(
 
 func manager(cfg *rest.Config, namespace string) (ctrl.Manager, error) {
 	return ctrl.NewManager(cfg, ctrl.Options{
-		Cache:   cache.Options{DefaultNamespaces: map[string]cache.Config{namespace: {}}},
-		Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
+		Controller: config.Controller{MaxConcurrentReconciles: 16},
+		Cache:      cache.Options{DefaultNamespaces: map[string]cache.Config{namespace: {}}},
+		Metrics:    metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
 	})
 }
 
@@ -88,7 +88,8 @@ func (c workflowController) serve(ctx context.Context, cfg *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	if err := ctrl.NewControllerManagedBy(mgr).For(workflowObject()).Named("workflow").Complete(c); err != nil {
+	c.client = mgr.GetClient()
+	if err := ctrl.NewControllerManagedBy(mgr).For(&workflow{}).Named("workflow").Complete(c); err != nil {
 		return err
 	}
 	return mgr.Start(ctx)
@@ -103,8 +104,9 @@ func execute(ctx context.Context, args []string) error {
 	if len(validation.IsDNS1123Label(api.Namespace)) != 0 {
 		return errors.New("set ORKA_NAMESPACE to one namespace")
 	}
-	switch op {
-	case serveCommand:
+	paths := args[1:2]
+	if op == serveCommand {
+		paths = args[1:]
 		api.Token = os.Getenv("ORKA_TOKEN")
 		if api.Token == "" {
 			return errors.New("set ORKA_TOKEN for the trusted Task submitter")
@@ -112,29 +114,17 @@ func execute(ctx context.Context, args []string) error {
 		if err := api.Validate(); err != nil {
 			return err
 		}
-	case "submit":
-		if len(args) != 3 {
-			return errors.New(usage)
-		}
-	case "approve", "decline":
-		if len(args) != 5 {
-			return errors.New(usage)
-		}
-	default:
+	} else if len(args) != map[string]int{"submit": 3, "approve": 5, "decline": 5}[op] {
 		return errors.New(usage)
 	}
-	paths := args[1:2]
-	if op == serveCommand {
-		paths = args[1:]
-	}
-	templates := catalog{}
+	c := workflowController{api: api, templates: catalog{}}
 	var ref templateRef
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		ref, err = templates.register(filepath.Base(path), data)
+		ref, err = c.register(filepath.Base(path), data)
 		if err != nil {
 			return err
 		}
@@ -143,24 +133,20 @@ func execute(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if op == serveCommand {
+		return c.serve(ctx, cfg)
+	}
 	kube, err := client.New(cfg, client.Options{})
 	if err != nil {
 		return err
 	}
-	c := workflowController{client: kube, api: api, templates: templates}
-	if op == serveCommand {
-		return c.serve(ctx, cfg)
-	}
+	c.client = kube
 	key := client.ObjectKey{Namespace: api.Namespace, Name: args[2]}
 	if op == "submit" {
 		return submit(ctx, kube, key, ref)
 	}
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	who, err := cs.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authn.SelfSubjectReview{}, meta.CreateOptions{})
-	if err != nil {
+	who := &authn.SelfSubjectReview{}
+	if err := kube.Create(ctx, who); err != nil {
 		return err
 	}
 	return c.decide(ctx, key, args[3], args[4], who.Status.UserInfo.Username, op == "approve")
