@@ -76,7 +76,12 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 	if observed.Absent || observed.OID != request.BaselineOID {
 		return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", fmt.Sprintf("expected %s, observed %s", request.BaselineOID, formatRemoteRef(observed)), nil)
 	}
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--", request.Source.URL, request.SourceRef+":refs/orka/source"); err != nil {
+	fetch := []string{mergeFetchCommand, "--no-tags", "--no-recurse-submodules", "--", request.Source.URL, request.SourceRef + ":refs/orka/source"}
+	if request.Merge != nil {
+		if _, err := p.mergeRunner(ctx, box, repositoryPath)(fetch...); err != nil {
+			return PreparedPublication{}, fmt.Errorf("fetch merge head: %w", err)
+		}
+	} else if _, err := p.runGit(ctx, box, box.root, nil, nil, append([]string{"--git-dir=" + repositoryPath}, fetch...)...); err != nil {
 		return PreparedPublication{}, operationError(ErrSourceMoved, "fetch exact source baseline", "", err)
 	}
 	fetched, err := p.revParse(ctx, box, repositoryPath, "refs/orka/source^{commit}")

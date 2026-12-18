@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orka-agents/orka/internal/workspacedelta"
 )
@@ -254,6 +255,14 @@ func TestBaseMergeChecksResolvedAndDeclaredFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("indented markers", func(t *testing.T) {
+		for _, marker := range []string{"   <<<<<<< HEAD", "\t>>>>>>> base", " \t||||||| ancestor"} {
+			mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), marker+"\n", 0644)
+			if err := check(); err == nil || !strings.Contains(err.Error(), "unresolved") {
+				t.Fatalf("accepted indented marker: %v", err)
+			}
+		}
+	})
 	t.Run("relocated markers", func(t *testing.T) {
 		if err := os.Remove(filepath.Join(f.seed, "keep.txt")); err != nil {
 			t.Fatal(err)
@@ -276,5 +285,89 @@ func TestBaseMergeFetchInterruptionIsNotMovement(t *testing.T) {
 	failure := func(...string) (string, error) { return "", context.DeadlineExceeded }
 	if err := base.Fetch(failure, ""); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourceMoved) {
 		t.Fatalf("interrupted fetch: %v", err)
+	}
+}
+
+func TestBaseMergeAncestryInterruption(t *testing.T) {
+	base := BaseMerge{Ref: "refs/heads/main", OID: strings.Repeat("b", 40)}
+	run := func(args ...string) (string, error) {
+		if args[0] == "merge-base" {
+			return "", context.DeadlineExceeded
+		}
+		return base.OID, nil
+	}
+	if err := base.Fetch(run, ""); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("failed ancestry lookup became a branch movement: %v", err)
+	}
+}
+
+func TestBaseMergeMultipleCommonAncestors(t *testing.T) {
+	f := newRepositoryFixture(t, false)
+	repo := filepath.Join(f.seed, ".git")
+	tree := strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD^{tree}"))
+	commit := func(message string, parents ...string) string {
+		t.Helper()
+		args := make([]string, 0, 4+2*len(parents))
+		args = append(args, "commit-tree", tree, "-m", message)
+		for _, parent := range parents {
+			args = append(args, "-p", parent)
+		}
+		return strings.TrimSpace(runTestGit(t, f.seed, fixedCommitEnvironment(), args...))
+	}
+	a, b := commit("left", f.baselineOID), commit("right", f.baselineOID)
+	head, base := commit("one", a, b), commit("two", b, a)
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("cross")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	run := p.mergeRunner(t.Context(), box, repo)
+	m := BaseMerge{Ref: "refs/heads/cross", OID: base}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, base+":"+m.Ref)
+	got, conflicts, err := m.Tree(run, f.source.URL, head)
+	if err != nil || got != tree || len(conflicts) != 0 {
+		t.Fatalf("crossed parents: %s %v %v", got, conflicts, err)
+	}
+	if _, _, err := m.Tree(run, f.source.URL, commit("unrelated")); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unrelated history: %v", err)
+	}
+}
+
+func TestBaseMergeRepositoryBudget(t *testing.T) {
+	for _, test := range []string{"fits", "before", "during", "after"} {
+		t.Run(test, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			repo := t.TempDir()
+			dir := filepath.Join(repo, "objects", "pack")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteFile(t, filepath.Join(dir, "head.pack"), "head", 0600)
+			write := func() { mustWriteFile(t, filepath.Join(dir, "tmp_pack"), "base", 0600) }
+			if test == "before" {
+				write()
+			}
+			called := false
+			got, err := runWithMergeLimit(ctx, repo, 7, func(run context.Context) (string, error) {
+				called = true
+				if test == "after" || test == "during" {
+					write()
+				}
+				if test == "during" {
+					<-run.Done()
+					return "", run.Err()
+				}
+				return "ok", nil
+			})
+			if test == "fits" {
+				if err != nil || got != "ok" {
+					t.Fatalf("valid budget: %v", err)
+				}
+			} else if !errors.Is(err, ErrInvalidRequest) || got != "" || called == (test == "before") {
+				t.Fatalf("budget failed: %q called %t error %v", got, called, err)
+			}
+		})
 	}
 }

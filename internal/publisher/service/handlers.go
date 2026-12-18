@@ -176,20 +176,21 @@ func (s *Server) handleWorkspacePrepare(writer http.ResponseWriter, request *htt
 		})
 }
 
-func (s *Server) uploadMergeWorkspace(ctx context.Context, runner *gitRunner, box *gitSandbox, repo string, request WorkspacePrepareRequest, sourceRef, digest string, limits WorkspaceLimits) (*harnessv2.WorkspaceMerge, error) {
-	run := func(args ...string) (string, error) {
-		result, err := runner.run(ctx, box, box.root, 0, append([]string{"--git-dir=" + repo}, args...)...)
-		if failure, ok := errors.AsType[*operationError](err); ok && failure.code == "scm_output_limit" {
-			return "", err
-		}
-		return string(result.stdout), err
+func mergeWorkspaceFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
+	if !errors.Is(err, publisher.ErrSourceMoved) && (errors.Is(err, ErrSCMTransport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return err
+	}
+	return invalidRequest("base merge workspace could not be prepared", err)
+}
+
+func (s *Server) uploadMergeWorkspace(ctx context.Context, runner *gitRunner, box *gitSandbox, repo string, request WorkspacePrepareRequest, sourceRef, digest string, limits WorkspaceLimits) (*harnessv2.WorkspaceMerge, error) {
+	run := runner.mergeRunner(ctx, box, repo)
 	tree, conflicts, err := request.Merge.Tree(run, request.Source.URL, request.BaselineOID)
 	if err != nil {
-		if !errors.Is(err, publisher.ErrSourceMoved) && (errors.Is(err, ErrSCMTransport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return nil, err
-		}
-		return nil, invalidRequest("base merge workspace could not be prepared", err)
+		return nil, mergeWorkspaceFailure(ctx, err)
 	}
 	archive, err := archiveWorkspaceTree(ctx, runner, box, repo, request.Source.ID, sourceRef, request.BaselineOID, tree, limits)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,5 +208,46 @@ func TestBaseMergeRefusesDisallowedConflictsBeforeSession(t *testing.T) {
 	w.AllowedPaths = append(w.AllowedPaths, "docs/*.md")
 	if _, err := d.prepareRuntimeWorkspace(context.Background(), task, fence, nil, now, true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBaseMergeProbeOnlyAtAdmissionAndDispatch(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{Protocol: publisherservice.ProtocolVersion, BaseMerge: true})
+	}))
+	t.Cleanup(server.Close)
+	pub, err := publisherservice.NewClient(publisherservice.ClientConfig{BaseURL: server.URL, BearerToken: bytes.Repeat([]byte("a"), 32), CapabilitySecret: bytes.Repeat([]byte("b"), publisherservice.MinSecretBytes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: publicationCapabilityTestWorkspace()}}
+	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
+	frozen := task.DeepCopy()
+	queue := &TaskReconciler{Publisher: pub}
+	check := func() {
+		t.Helper()
+		if reason, err := queue.unavailableACPPublicationCapability(t.Context(), frozen, task); err != nil || reason != "" {
+			t.Fatalf("preflight: %s %v", reason, err)
+		}
+	}
+	check()
+	for _, state := range []corev1alpha1.TaskExecutionState{corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved} {
+		task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: state}
+		for range 12 {
+			check()
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("queue made %d requests", calls.Load())
+	}
+	task.Spec.Workspace.MergeSHA = strings.Repeat("3", 40)
+	if reason, err := queue.unavailableACPPublicationCapability(t.Context(), frozen, task); err != nil || reason == "" {
+		t.Fatal("changed merge pin accepted")
+	}
+	d := &ACPDispatcher{Publisher: pub}
+	if ok, err := d.workspaceMergeAvailable(t.Context(), &harnessv2.CapabilitiesResponse{SupportsWorkspaceMerge: true}); err != nil || !ok || calls.Load() != 2 {
+		t.Fatal("missing dispatch recheck")
 	}
 }

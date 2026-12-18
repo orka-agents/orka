@@ -2,9 +2,14 @@ package workspacedelta
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"maps"
 	"slices"
+)
+
+var (
+	ErrIgnoredMergePath         = errors.New("merge would drop an ignored base path")
+	ErrUnsupportedMergeConflict = errors.New("unsupported merge conflict")
 )
 
 type mergeSnapshot struct {
@@ -27,13 +32,13 @@ func (s *Snapshot) CaptureMerge(ctx context.Context, root string, conflicts []st
 		for _, path := range slices.Sorted(maps.Keys(merged.entries)) {
 			current := merged.entries[path]
 			if !current.protected && filter.skip(path, current.kind == EntryDirectory) {
-				return fmt.Errorf("merge would drop an ignored base path")
+				return ErrIgnoredMergePath
 			}
 		}
 	}
 	for _, path := range conflicts {
 		if merged.entries[path].kind != EntryFile || ProtectedMergePath(path) {
-			return fmt.Errorf("unsupported merge conflict")
+			return ErrUnsupportedMergeConflict
 		}
 	}
 	s.merge = &mergeSnapshot{entries: merged.entries, conflicts: slices.Clone(conflicts)}
@@ -47,10 +52,14 @@ func (m *mergeSnapshot) edits(ctx context.Context, post *Snapshot) ([]string, er
 	}
 	edits := slices.Clone(m.conflicts)
 	for _, change := range changes {
-		edits = append(edits, change.Path)
+		if change.Kind != EntryDirectory {
+			edits = append(edits, change.Path)
+		}
 	}
 	for _, deletion := range deletions {
-		edits = append(edits, deletion.Path)
+		if deletion.Kind != EntryDirectory {
+			edits = append(edits, deletion.Path)
+		}
 	}
 	slices.Sort(edits)
 	return slices.Compact(edits), nil

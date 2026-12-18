@@ -90,3 +90,24 @@ func TestBaseMergeNegotiatesRuntimeCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestBaseMergeCaptureFailures(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, os.ErrPermission, os.ErrNotExist} {
+		err := mergeCaptureFailure(t.Context(), cause)
+		creation, ok := errors.AsType[*sessionCreationError](err)
+		if !ok || creation.rejectedMessage != "" || !errors.Is(err, cause) {
+			t.Fatalf("operational failure rejected: %v", err)
+		}
+	}
+	for _, cause := range []error{workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrExcludedPathModified} {
+		err := mergeCaptureFailure(t.Context(), &workspacedelta.PathError{Path: "private-path", Err: cause})
+		creation, ok := errors.AsType[*sessionCreationError](err)
+		if !ok || creation.rejectedMessage == "" {
+			t.Fatalf("policy failure accepted: %v", err)
+		}
+		rejected, ok := errors.AsType[*workspaceRejectedError](err)
+		if !ok || rejected.detail != cause.Error() {
+			t.Fatal("lost the rejection category or exposed a path")
+		}
+	}
+}

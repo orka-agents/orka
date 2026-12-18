@@ -160,7 +160,10 @@ for ordinary single-parent publication. The publisher advertises `baseMerge` at
 requeues the Task before inference. This option applies to explicit agent Tasks.
 Ordinary RepositoryMonitor repairs continue to publish single-parent commits.
 
-The publisher computes the merge in a clean Git repository. The runtime gets the merged
+The publisher computes the merge in a clean Git repository with complete history. It checks
+the combined size of Git objects during both fetches and merge computation and rejects
+a repository exceeding 512 MiB. A transfer can exceed this threshold between samples.
+Keep the publisher temporary volume bounded. The runtime gets the merged
 files with text conflict markers and uses a separate copy of the head as the delta baseline.
 It receives neither Git history nor repository credentials. Use a fresh workspace.
 Ignored base files, protected changes and unsupported conflicts stop publication.

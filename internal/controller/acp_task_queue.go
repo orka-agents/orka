@@ -1414,8 +1414,10 @@ func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context
 	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
 		return "workspace.mergeSHA differs from the frozen Task", nil
 	}
-	var mergeSupported bool
-	if merge != nil {
+	admitted := live.Status.Execution != nil && (live.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		live.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved)
+	mergeSupported := merge != nil && admitted
+	if merge != nil && !admitted {
 		supported, err := r.Publisher.SupportsBaseMerge(ctx)
 		if err != nil {
 			return "", err

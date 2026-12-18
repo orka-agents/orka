@@ -68,3 +68,13 @@ func TestBaseMergeWorkspaceAndCapability(t *testing.T) {
 	_, err = fixture.client.PrepareWorkspace(ctx, request)
 	assertClientCode(t, err, "invalid_request")
 }
+
+func TestBaseMergeWorkspaceCancellationIsRetryable(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := mergeWorkspaceFailure(ctx, publisher.ErrSourceMoved)
+	_, response, cache := errorResponse(classifyPublisherError(err), OperationMetadata{}, "")
+	if !errors.Is(err, context.Canceled) || cache || !response.Retryable {
+		t.Fatalf("cancelled merge became a permanent response: %v", err)
+	}
+}
