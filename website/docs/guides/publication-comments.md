@@ -81,9 +81,14 @@ on a different head.
 
 Orka checks the stored result against the prompt receipt, applies status
 redaction, neutralizes embedded markers and mentions, and truncates at a
-UTF-8 boundary. `maxBytes` includes the marker and defaults to 65,536. If
-there is no room for text and the marker, Orka skips the comment. Redaction
-does not guarantee that arbitrary private business information is safe to post.
+UTF-8 boundary. For a Session run with `NoChange`, Orka adds the first 12
+characters of the checked head SHA and states that it pushed no changes.
+The text below that heading comes from the Task. Check the delivery receipt
+before acting on any claim about a push.
+
+`maxBytes` defaults to 65,536 and includes the marker and any heading.
+Orka skips the comment if the remaining space cannot fit any result text.
+Redaction does not guarantee that private business information is safe to post.
 
 ## Check delivery
 

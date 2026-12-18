@@ -200,13 +200,19 @@ func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.T
 	if err != nil {
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: corev1alpha1.TaskDeliveryReasonCommentTargetMismatch}
 	}
-	if q.TextLimit() < 1 {
+	heading := ""
+	if q.SessionUID != "" && status.State == corev1alpha1.TaskDeliveryStateNoChange {
+		heading = fmt.Sprintf("**Orka** · Head `%.12s` · No changes pushed.\n\n", q.ExpectedHeadOID)
+	}
+	limit := q.TextLimit() - len(heading)
+	if limit < 1 {
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentLimitTooSmall"}
 	}
-	q.Body = commentText(d.commentSource(ctx, task), q.TextLimit())
+	q.Body = commentText(d.commentSource(ctx, task), limit)
 	if q.Body == "" {
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}
 	}
+	q.Body = heading + q.Body
 	if d.Publisher == nil || !task.DeletionTimestamp.IsZero() || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}
 	}

@@ -124,6 +124,33 @@ func TestPublicationCommentBody(t *testing.T) {
 	}
 }
 
+const testNoChangeHeading = "**Orka** · Head `111111111111` · No changes pushed.\n\n"
+
+func TestPublicationCommentNoChangeReservesHeading(t *testing.T) {
+	t.Parallel()
+	task := commentTestTask()
+	status := task.Status.Delivery
+	q, err := commentRequest(task, status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := task.Spec.Workspace.Publication.Comment.MaxBytes
+	*limit = int32(q.MaxBytes - q.TextLimit() + len(testNoChangeHeading))
+	d := &ACPDispatcher{}
+	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != "CommentLimitTooSmall" {
+		t.Fatalf("no room for the result: %+v", got)
+	}
+	*limit++
+	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
+		t.Fatalf("heading alone is not a result: %+v", got)
+	}
+	*limit--
+	task.Spec.SessionRef = nil
+	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
+		t.Fatalf("standalone comments should retain their text budget: %+v", got)
+	}
+}
+
 func testCommentReplayClient(t *testing.T, calls *atomic.Int32) *publisherservice.Client {
 	t.Helper()
 	return commentTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +162,7 @@ func testCommentReplayClient(t *testing.T, calls *atomic.Int32) *publisherservic
 		}
 		if q.CredentialRef.Role != publisherservice.CredentialRoleForge || q.CredentialRef.Name != "forge" || q.PullRequestNumber != 42 || q.SessionUID != "session" ||
 			q.ExpectedHeadOID != strings.Repeat("1", 40) || q.HeadRef != "refs/heads/feature" || q.MaxBytes != 256 || len(q.Body) > q.TextLimit() ||
-			!strings.HasPrefix(q.Body, "Review brief") || len(q.Body) < q.TextLimit()-1 || !utf8.ValidString(q.Body) {
+			!strings.HasPrefix(q.Body, testNoChangeHeading+"Review brief") || len(q.Body) < q.TextLimit()-1 || !utf8.ValidString(q.Body) {
 			t.Error("wrong comment request")
 		}
 		data, err := json.Marshal(q)
