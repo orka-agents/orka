@@ -101,12 +101,12 @@ func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: publicationCapabilityTestWorkspace()}}
 	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
 	queue := &TaskReconciler{Publisher: pub}
-	if reason := queue.unavailableACPPublicationCapability(ctx, task, task); reason != "" {
+	if reason, err := queue.unavailableACPPublicationCapability(ctx, task, task); reason != "" || err != nil {
 		t.Fatal(reason)
 	}
 	modified := task.DeepCopy()
 	modified.Spec.Workspace.MergeSHA = strings.Repeat("3", 40)
-	if queue.unavailableACPPublicationCapability(ctx, task, modified) == "" {
+	if reason, err := queue.unavailableACPPublicationCapability(ctx, task, modified); reason == "" || err != nil {
 		t.Fatal("changed merge parent accepted")
 	}
 	modified.Spec.Workspace.PublicationGitRepo = "https://github.com/example/fork.git"

@@ -45,6 +45,37 @@ func commentTestClient(t *testing.T, handler http.HandlerFunc) *publisherservice
 	return client
 }
 
+func TestPublicationCommentPreflightRetriesPublisherOutage(t *testing.T) {
+	t.Parallel()
+	task := commentTestTask()
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusForbidden, http.StatusOK} {
+		var calls atomic.Int32
+		r := &TaskReconciler{Publisher: commentTestClient(t, func(w http.ResponseWriter, req *http.Request) {
+			calls.Add(1)
+			if req.Method != http.MethodGet || req.URL.Path != publisherservice.CapabilitiesPath {
+				t.Error("unexpected operation during preflight")
+			}
+			w.WriteHeader(status)
+			if status == http.StatusOK {
+				_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{Protocol: publisherservice.ProtocolVersion})
+			}
+		})}
+		msg, err := r.unavailableACPPublicationCapability(t.Context(), task, task)
+		transient := status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+		if (err != nil) != transient || (msg == "") != transient {
+			t.Fatalf("status %d returned reason %q and error %v", status, msg, err)
+		}
+		ordinary := task.DeepCopy()
+		ordinary.Spec.Workspace.Publication = nil
+		if msg, err := r.unavailableACPPublicationCapability(t.Context(), ordinary, ordinary); msg != "" || err != nil {
+			t.Fatal("unrequested comments gated a regular task")
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("got %d capability requests, want one for the brief and none for the ordinary task", got)
+		}
+	}
+}
+
 func TestPublicationCommentPreflight(t *testing.T) {
 	t.Parallel()
 	task := commentTestTask()
@@ -54,12 +85,12 @@ func TestPublicationCommentPreflight(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{Protocol: publisherservice.ProtocolVersion, Operations: []publisherservice.Operation{publisherservice.OperationPullRequestComment}})
 	})}
-	if msg := r.unavailableACPPublicationCapability(t.Context(), task, task.DeepCopy()); msg != "" {
+	if msg, err := r.unavailableACPPublicationCapability(t.Context(), task, task.DeepCopy()); msg != "" || err != nil {
 		t.Fatal(msg)
 	}
 	changed := task.DeepCopy()
 	changed.Spec.Workspace.Publication.Comment.PullRequestNumber++
-	if r.unavailableACPPublicationCapability(t.Context(), task, changed) == "" {
+	if msg, err := r.unavailableACPPublicationCapability(t.Context(), task, changed); msg == "" || err != nil {
 		t.Fatal("changed target admitted")
 	}
 	for _, edit := range []func(*corev1alpha1.WorkspaceConfig){

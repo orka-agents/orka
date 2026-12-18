@@ -46,12 +46,19 @@ func validateCommentSpec(task *corev1alpha1.Task) error {
 	return nil
 }
 
-func publisherSupportsComment(ctx context.Context, client *publisherservice.Client) bool {
+func publisherSupportsComment(ctx context.Context, client *publisherservice.Client) (bool, error) {
 	if client == nil {
-		return false
+		return false, nil
 	}
 	caps, err := client.Capabilities(ctx)
-	return err == nil && caps.Protocol == publisherservice.ProtocolVersion && slices.Contains(caps.Operations, publisherservice.OperationPullRequestComment)
+	if err != nil {
+		_, serviceError := errors.AsType[*publisherservice.ClientError](err)
+		if publisherservice.TransportCause(err) != nil || (serviceError && retryableACPExternalEffectError(err)) {
+			return false, errors.New("publisher comment capability lookup temporarily unavailable")
+		}
+		return false, nil
+	}
+	return caps.Protocol == publisherservice.ProtocolVersion && slices.Contains(caps.Operations, publisherservice.OperationPullRequestComment), nil
 }
 
 func commentDeliveryEligible(state corev1alpha1.TaskDeliveryState) bool {

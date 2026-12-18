@@ -124,7 +124,9 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
 	}
-	if message := r.unavailableACPPublicationCapability(ctx, frozenTask, task); message != "" {
+	if message, capabilityErr := r.unavailableACPPublicationCapability(ctx, frozenTask, task); capabilityErr != nil {
+		return ctrl.Result{}, capabilityErr
+	} else if message != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message)
 	}
 	if workspaceBaseMerge(frozenTask.Spec.Workspace) != nil {
@@ -1406,22 +1408,29 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	return nil
 }
 
-func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) string {
+func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) (string, error) {
 	merge := workspaceBaseMerge(frozen.Spec.Workspace)
 	current := workspaceBaseMerge(live.Spec.Workspace)
 	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
-		return "workspace.mergeSHA differs from the frozen Task"
+		return "workspace.mergeSHA differs from the frozen Task", nil
 	}
 	spec := publicationComment(frozen)
 	if !reflect.DeepEqual(spec, publicationComment(live)) {
-		return "workspace.publication.comment differs from the frozen Task"
+		return "workspace.publication.comment differs from the frozen Task", nil
 	}
 	mergeSupported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
-	commentSupported := spec != nil && publisherSupportsComment(ctx, r.Publisher)
-	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
-		return reason
+	var commentSupported bool
+	if spec != nil {
+		supported, err := publisherSupportsComment(ctx, r.Publisher)
+		if err != nil {
+			return "", err
+		}
+		commentSupported = supported
 	}
-	return missingPublicationCapability(live, mergeSupported, commentSupported)
+	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
+		return reason, nil
+	}
+	return missingPublicationCapability(live, mergeSupported, commentSupported), nil
 }
 
 func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
