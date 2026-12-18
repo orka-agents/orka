@@ -662,8 +662,12 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 	defer cancel()
 	var body io.Reader
 	if input != nil {
+		limit := maxGitHubRequestBytes
+		if _, ok := input.(githubCommentBody); ok {
+			limit = 6*MaxCommentBytes + int64(len(`{"body":""}`))
+		}
 		encoded, err := json.Marshal(input)
-		if err != nil || int64(len(encoded)) > maxGitHubRequestBytes {
+		if err != nil || int64(len(encoded)) > limit {
 			return nil, &githubAPIRequestError{}
 		}
 		body = bytes.NewReader(encoded)

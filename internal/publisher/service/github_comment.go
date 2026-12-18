@@ -107,7 +107,10 @@ func (s *Server) handlePullRequestComment(writer http.ResponseWriter, request *h
 			if err != nil {
 				return 0, nil, err
 			}
-			result := reconciler.comment(ctx, q)
+			result, err := reconciler.comment(ctx, q)
+			if err != nil {
+				return 0, nil, err
+			}
 			result.OperationID, result.RequestDigest = metadata.OperationID, digest
 			return http.StatusOK, result, nil
 		})
@@ -198,37 +201,51 @@ func (c githubComment) matches(base githubRepositoryIntent, number, actor int64)
 	return c.ID > 0 && c.User.ID == actor && strings.EqualFold(c.HTMLURL, expected)
 }
 
-func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRequest) PullRequestCommentResponse {
+type githubCommentBody struct {
+	Body string `json:"body"`
+}
+
+func commentLookupError(err error) error {
+	if failure, ok := errors.AsType[*githubAPIRequestError](err); ok && failure.retryable {
+		return translateGitHubAPIError(err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRequest) (PullRequestCommentResponse, error) {
 	result := PullRequestCommentResponse{State: "Refused"}
 	base, number, err := r.commentTarget(ctx, q)
 	if err != nil {
 		if errors.Is(err, publisher.ErrIdempotencyConflict) {
 			result.State = "TargetMismatch"
 		}
-		return result
+		return result, commentLookupError(err)
 	}
 	result.PullRequestNumber = number
 	var actor githubCommentActor
 	if err = r.doJSON(ctx, http.MethodGet, r.endpoint("/user", nil), nil, &actor, http.StatusOK); err != nil || actor.ID <= 0 {
-		return result
+		return result, commentLookupError(err)
 	}
 	path := "/repos/" + base.fullName + "/issues/" + strconv.FormatInt(number, 10) + "/comments"
 	marker := q.marker(number)
 	found, err := r.findComment(ctx, path, marker, actor.ID)
 	if err != nil || (found.ID != 0 && !found.matches(base, number, actor.ID)) {
-		return result
+		return result, commentLookupError(err)
 	}
 	body := q.Body + "\n\n" + marker
 	if found.Body == body {
 		result.State, result.CommentID = "Unchanged", found.ID
-		return result
+		return result, nil
 	}
 	q.PullRequestNumber = number
 	if _, _, err := r.commentTarget(ctx, q); err != nil {
 		if errors.Is(err, publisher.ErrIdempotencyConflict) {
 			result.State = "TargetMismatch"
 		}
-		return result
+		return result, commentLookupError(err)
 	}
 	writePath := path
 	method, status, success := http.MethodPost, http.StatusCreated, "Posted"
@@ -237,25 +254,25 @@ func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRe
 		writePath = "/repos/" + base.fullName + "/issues/comments/" + strconv.FormatInt(found.ID, 10)
 	}
 	var written githubComment
-	err = r.doJSON(ctx, method, r.endpoint(writePath, nil), map[string]string{"body": body}, &written, status)
+	err = r.doJSON(ctx, method, r.endpoint(writePath, nil), githubCommentBody{Body: body}, &written, status)
 	if err != nil {
 		if ctx.Err() != nil {
 			result.State = commentOutcomeUnknown
-			return result
+			return result, nil
 		}
 		if !githubCreateMayHaveSucceeded(err) {
-			return result
+			return result, nil
 		}
 		written, err = r.findComment(ctx, path, marker, actor.ID)
 		if err != nil {
 			result.State = commentOutcomeUnknown
-			return result
+			return result, nil
 		}
 	}
 	if !written.matches(base, number, actor.ID) || strings.ReplaceAll(written.Body, "\r\n", "\n") != body || (found.ID != 0 && written.ID != found.ID) {
 		result.State = commentOutcomeUnknown
-		return result
+		return result, nil
 	}
 	result.State, result.CommentID = success, written.ID
-	return result
+	return result, nil
 }

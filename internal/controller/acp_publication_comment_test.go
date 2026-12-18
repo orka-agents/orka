@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,9 +13,11 @@ import (
 	"unicode/utf8"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func commentTestTask() *corev1alpha1.Task {
@@ -137,16 +141,16 @@ func TestPublicationCommentNoChangeReservesHeading(t *testing.T) {
 	limit := task.Spec.Workspace.Publication.Comment.MaxBytes
 	*limit = int32(q.MaxBytes - q.TextLimit() + len(testNoChangeHeading))
 	d := &ACPDispatcher{}
-	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != "CommentLimitTooSmall" {
+	if got, err := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); err != nil || got.Reason != "CommentLimitTooSmall" {
 		t.Fatalf("no room for the result: %+v", got)
 	}
 	*limit++
-	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
+	if got, err := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); err != nil || got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
 		t.Fatalf("heading alone is not a result: %+v", got)
 	}
 	*limit--
 	task.Spec.SessionRef = nil
-	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
+	if got, err := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); err != nil || got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
 		t.Fatalf("standalone comments should retain their text budget: %+v", got)
 	}
 }
@@ -179,11 +183,11 @@ func testCommentReplayClient(t *testing.T, calls *atomic.Int32) *publisherservic
 	})
 }
 
-func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testing.T) {
-	t.Parallel()
+func setupCommentDelivery(t *testing.T) (*controlTestStore, store.ControllerEpochFence, *corev1alpha1.Task) {
+	t.Helper()
 	ctx := t.Context()
 	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "comment.db"))
-	defer closeStore()
+	t.Cleanup(closeStore)
 	task := commentTestTask()
 	if err := control.kube.Create(ctx, task.DeepCopy()); err != nil {
 		t.Fatal(err)
@@ -205,9 +209,20 @@ func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testi
 	if err := control.SaveResult(ctx, task.Namespace, task.Name, result); err != nil {
 		t.Fatal(err)
 	}
+	return control, fence, task
+}
+
+func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	control, fence, task := setupCommentDelivery(t)
 	var calls atomic.Int32
 	client := testCommentReplayClient(t, &calls)
 	d := &ACPDispatcher{Client: control.kube, Store: control, ResultStore: control, Publisher: client}
+	id, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		t.Fatal(err)
+	}
 	attempt := &store.PromptAttempt{ID: id, ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryNoChange}
 	for range 2 {
 		recovered := task.DeepCopy()
@@ -226,7 +241,7 @@ func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testi
 	if err := control.SaveResult(ctx, task.Namespace, task.Name, []byte("changed")); err != nil {
 		t.Fatal(err)
 	}
-	if d.commentSource(ctx, task) != "" {
+	if value, err := d.commentSource(ctx, task); err != nil || value != "" {
 		t.Fatal("stored result differs from prompt receipt")
 	}
 }
@@ -263,11 +278,11 @@ func TestPublicationCommentPreservesBranchOutcome(t *testing.T) {
 		}
 	}
 	d := &ACPDispatcher{}
-	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
+	if got, err := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); err != nil || got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable {
 		t.Fatal("missing result was not skipped")
 	}
 	*workspace.Publication.Comment.MaxBytes = 4
-	if got := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); got.Reason != "CommentLimitTooSmall" {
+	if got, err := d.publishComment(t.Context(), task, store.ControllerEpochFence{}, status); err != nil || got.Reason != "CommentLimitTooSmall" {
 		t.Fatal("impossible byte budget accepted")
 	}
 	task.Status.Execution.RuntimeSessionUID = ""
@@ -277,5 +292,132 @@ func TestPublicationCommentPreservesBranchOutcome(t *testing.T) {
 	task.Spec.SessionRef = nil
 	if standalone, err := commentRequest(task, status); err != nil || standalone.Identity(45) == q.Identity(45) {
 		t.Fatal("standalone identity was not isolated")
+	}
+}
+
+type commentReadFailure struct {
+	*controlTestStore
+	receipt bool
+}
+
+func (s commentReadFailure) GetPromptResultReceipt(ctx context.Context, id string) (*store.PromptResultReceipt, error) {
+	if s.receipt {
+		return nil, store.ErrNotReady
+	}
+	return s.controlTestStore.GetPromptResultReceipt(ctx, id)
+}
+
+func (s commentReadFailure) GetResult(context.Context, string, string) ([]byte, error) {
+	return nil, store.ErrNotReady
+}
+
+func TestPublicationCommentStoreFailuresDoNotFinalize(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	var calls atomic.Int32
+	d := &ACPDispatcher{Client: control.kube, APIReader: control.kube, Store: control, Publisher: testCommentReplayClient(t, &calls)}
+	for _, receipt := range []bool{true, false} {
+		d.ResultStore = commentReadFailure{control, receipt}
+		if err := d.deliverPublicationComment(t.Context(), task, fence, task.Status.Delivery); !errors.Is(err, store.ErrNotReady) || task.Status.Delivery.Comment != nil || calls.Load() != 0 {
+			t.Fatalf("failed read recorded a permanent outcome: %v", err)
+		}
+	}
+	d.ResultStore = control
+	if err := d.deliverPublicationComment(t.Context(), task, fence, task.Status.Delivery); err != nil || calls.Load() != 1 {
+		t.Fatalf("recovered read: %v", err)
+	}
+}
+
+type unavailableCommentReader struct{ client.Reader }
+
+func (unavailableCommentReader) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
+	return store.ErrNotReady
+}
+
+func TestPublicationCommentChecksLiveCancellation(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	var calls atomic.Int32
+	d := &ACPDispatcher{Client: control.kube, APIReader: unavailableCommentReader{control.kube}, Store: control, ResultStore: control, Publisher: testCommentReplayClient(t, &calls)}
+	if err := d.deliverPublicationComment(t.Context(), task, fence, task.Status.Delivery); err == nil || calls.Load() != 0 || task.Status.Delivery.Comment != nil {
+		t.Fatal("lookup failure authorized a comment or ended delivery")
+	}
+	live := &corev1alpha1.Task{}
+	if err := control.kube.Get(t.Context(), client.ObjectKeyFromObject(task), live); err != nil {
+		t.Fatal(err)
+	}
+	live.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
+	if err := control.kube.Update(t.Context(), live); err != nil {
+		t.Fatal(err)
+	}
+	d.APIReader = control.kube
+	if err := d.deliverPublicationComment(t.Context(), task, fence, task.Status.Delivery); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 || task.Status.Delivery.Comment == nil || task.Status.Delivery.Comment.State != corev1alpha1.TaskPublicationCommentStateSkipped {
+		t.Fatal("cancellation did not prevent a no-change comment")
+	}
+}
+
+func TestPublicationCommentBeforeRecoveredFinalization(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	var calls atomic.Int32
+	d := &ACPDispatcher{Client: control.kube, APIReader: control.kube, Store: control, ResultStore: control, Publisher: testCommentReplayClient(t, &calls)}
+	e := task.Status.Execution
+	e.RuntimeInstanceID = "runtime"
+	e.RuntimeSessionGeneration = 1
+	digest, err := taskScopedRuntimeSessionCleanupDigest(task.UID, e.Attempt, e.RuntimeInstanceID, e.RuntimeSessionUID, e.RuntimeSessionGeneration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.RuntimeSessionCleanupDigest = digest
+	id, err := promptAttemptIDFromTask(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := &store.PromptAttempt{ID: id, ExecutionState: store.PromptExecutionSucceeded, DeliveryState: store.PromptDeliveryNoChange}
+	for range 2 {
+		if err := d.finalizeRecoveredTerminalSession(t.Context(), task, attempt, fence); err != nil {
+			t.Fatal(err)
+		}
+		if task.Status.Delivery.Comment == nil || task.Status.Delivery.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted || calls.Load() != 1 {
+			t.Fatal("terminal settlement bypassed or repeated the brief")
+		}
+	}
+}
+
+func TestPublicationCommentRetriesInFlight(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	var calls atomic.Int32
+	pub := commentTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var q publisherservice.PullRequestCommentRequest
+		if json.NewDecoder(r.Body).Decode(&q) != nil || q.Metadata.OperationID != publicationOperationID(ACPCommentOperation, task) {
+			t.Error("comment operation identity changed")
+			return
+		}
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		data, err := json.Marshal(q)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		digest, err := publisherservice.RequestDigest(http.MethodPost, r.URL.Path, data)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(publisherservice.PullRequestCommentResponse{OperationID: q.Metadata.OperationID, RequestDigest: digest, State: "Posted", CommentID: 99, PullRequestNumber: 42})
+	})
+	d := &ACPDispatcher{Client: control.kube, APIReader: control.kube, Store: control, ResultStore: control, Publisher: pub}
+	if err := d.deliverPublicationComment(t.Context(), task, fence, task.Status.Delivery); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || task.Status.Delivery.Comment == nil || task.Status.Delivery.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted {
+		t.Fatalf("retryable publisher lookup finalized early: %v", task.Status.Delivery.Comment)
 	}
 }

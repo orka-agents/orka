@@ -78,8 +78,11 @@ func (d *ACPDispatcher) recoverPublicationComment(ctx context.Context, task *cor
 		effect, lookupErr := d.Store.GetExternalEffectByIdentity(ctx, store.ExternalEffectIdentity{
 			Kind: "workspace.resolve", Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: "workspace-resolve-" + attempt.Key.PromptID,
 		})
+		if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
+			return lookupErr
+		}
 		var resolved publisherservice.WorkspaceResolveResponse
-		if lookupErr == nil && effect.State == store.ExternalEffectSucceeded && json.Unmarshal(effect.Response, &resolved) == nil {
+		if lookupErr == nil && effect != nil && effect.State == store.ExternalEffectSucceeded && json.Unmarshal(effect.Response, &resolved) == nil {
 			status.StartingSHA = resolved.BaselineOID
 		}
 	}
@@ -93,40 +96,52 @@ func (d *ACPDispatcher) deliverPublicationComment(ctx context.Context, task *cor
 	if publicationComment(task) == nil || !commentDeliveryEligible(status.State) || status.Comment != nil {
 		return nil
 	}
-	status.Comment = d.publishComment(ctx, task, fence, status)
-	if err := d.patchDeliveryStatus(ctx, task, *status); err != nil {
+	comment, err := d.publishComment(ctx, task, fence, status)
+	if err != nil {
 		return err
 	}
-	task.Status.Delivery = status.DeepCopy()
+	updated := status.DeepCopy()
+	updated.Comment = comment
+	if err := d.patchDeliveryStatus(ctx, task, *updated); err != nil {
+		return err
+	}
+	status.Comment = comment
+	task.Status.Delivery = updated
 	return nil
 }
 
-func (d *ACPDispatcher) commentSource(ctx context.Context, task *corev1alpha1.Task) string {
+func (d *ACPDispatcher) commentSource(ctx context.Context, task *corev1alpha1.Task) (string, error) {
 	receipts, ok := d.ResultStore.(store.PromptResultReceiptStore)
 	if !ok {
-		return ""
+		return "", nil
 	}
 	id, err := promptAttemptIDFromTask(task)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	receipt, err := receipts.GetPromptResultReceipt(ctx, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
 	if err != nil || receipt == nil || receipt.AttemptID != id || receipt.TaskName != task.Name || receipt.Namespace != task.Namespace {
-		return ""
+		return "", nil
 	}
 	version, ok := acpSettlingOperationVersion(receipt.OperationID)
 	if !ok {
-		return ""
+		return "", nil
 	}
 	digest, err := acpSettlingTransitionDigest(id, version, receipt.Data)
 	if err != nil || digest != receipt.OperationDigest {
-		return ""
+		return "", nil
 	}
 	result, err := d.ResultStore.GetResult(ctx, task.Namespace, task.Name)
-	if err != nil || !bytes.Equal(result, receipt.Data) {
-		return ""
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
 	}
-	return string(result)
+	if err != nil || !bytes.Equal(result, receipt.Data) {
+		return "", nil
+	}
+	return string(result), nil
 }
 
 func commentText(result string, limit int) string {
@@ -195,10 +210,10 @@ func commentRequest(task *corev1alpha1.Task, status *corev1alpha1.TaskDeliverySt
 	return q, nil
 }
 
-func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence, status *corev1alpha1.TaskDeliveryStatus) *corev1alpha1.TaskPublicationCommentStatus {
+func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence, status *corev1alpha1.TaskDeliveryStatus) (*corev1alpha1.TaskPublicationCommentStatus, error) {
 	q, err := commentRequest(task, status)
 	if err != nil {
-		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: corev1alpha1.TaskDeliveryReasonCommentTargetMismatch}
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: corev1alpha1.TaskDeliveryReasonCommentTargetMismatch}, nil
 	}
 	heading := ""
 	if q.SessionUID != "" && status.State == corev1alpha1.TaskDeliveryStateNoChange {
@@ -206,28 +221,51 @@ func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.T
 	}
 	limit := q.TextLimit() - len(heading)
 	if limit < 1 {
-		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentLimitTooSmall"}
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentLimitTooSmall"}, nil
 	}
-	q.Body = commentText(d.commentSource(ctx, task), limit)
+	source, err := d.commentSource(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	q.Body = commentText(source, limit)
 	if q.Body == "" {
-		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}, nil
 	}
 	q.Body = heading + q.Body
-	if d.Publisher == nil || !task.DeletionTimestamp.IsZero() || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
-		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}
+	if d.Publisher == nil || commentCancelled(task) || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}, nil
+	}
+	reader := uncachedReader(d.APIReader, d.Client)
+	if reader == nil {
+		return nil, store.ErrNotReady
+	}
+	latest := &corev1alpha1.Task{}
+	if err := reader.Get(ctx, clientObjectKey(task), latest); err != nil {
+		return nil, err
+	}
+	if latest.UID != task.UID {
+		return nil, store.ErrConflict
+	}
+	if commentCancelled(latest) {
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}, nil
 	}
 	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
-	response, err := runACPExternalEffect(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
+	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
 		return d.Publisher.CommentPullRequest(callCtx, q)
 	})
 	if err != nil {
 		_ = settleACPExternalEffectError(ctx, d, fence, identity, err)
-		if e, ok := errors.AsType[*publisherservice.ClientError](err); ok && !e.Response.Retryable && e.StatusCode < 500 {
-			return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}
+		if !retryableACPExternalEffectError(err) {
+			return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}, nil
 		}
-		return commentUnknown()
+		return commentUnknown(), nil
 	}
-	return commentReceipt(q, response)
+	return commentReceipt(q, response), nil
+}
+
+func commentCancelled(task *corev1alpha1.Task) bool {
+	return !task.DeletionTimestamp.IsZero() || task.Status.Phase.IsTerminal() || acpTaskCancelRequested(task) ||
+		(task.Status.Delivery != nil && task.Status.Delivery.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish)
 }
 
 func commentUnknown() *corev1alpha1.TaskPublicationCommentStatus {

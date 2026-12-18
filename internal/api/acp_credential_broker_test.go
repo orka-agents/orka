@@ -19,6 +19,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
+	"github.com/orka-agents/orka/internal/labels"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 )
 
@@ -182,6 +183,13 @@ func TestPublisherCredentialBrokerPermitsForgeOnlyForDeliveredComment(t *testing
 			v.Status.Delivery.Outcome = corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
 		},
 		func(v *corev1alpha1.Task) { v.Status.Delivery.Comment = &corev1alpha1.TaskPublicationCommentStatus{} },
+		func(v *corev1alpha1.Task) { v.Status.Phase = corev1alpha1.TaskPhaseCancelled },
+		func(v *corev1alpha1.Task) {
+			v.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
+		},
+		func(v *corev1alpha1.Task) {
+			v.Status.Delivery.Reason = corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish
+		},
 		func(v *corev1alpha1.Task) { v.Spec.Workspace.Publication = nil },
 		func(v *corev1alpha1.Task) { v.Spec.Workspace.Intent = corev1alpha1.WorkspaceIntentRead },
 		func(v *corev1alpha1.Task) { v.Spec.Type = corev1alpha1.TaskTypeContainer },

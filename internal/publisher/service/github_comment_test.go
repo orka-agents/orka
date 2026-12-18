@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,13 +26,16 @@ func testCommentRequest() PullRequestCommentRequest {
 }
 
 type commentForge struct {
-	mu        sync.Mutex
-	pr        githubPullRequest
-	comments  []githubComment
-	lostReply bool
-	moveHead  bool
-	writes    []string
-	status    int
+	mu         sync.Mutex
+	pr         githubPullRequest
+	comments   []githubComment
+	lostReply  bool
+	moveHead   bool
+	writes     []string
+	status     int
+	failRead   int
+	readStatus int
+	reads      int
 }
 
 func newCommentForge(t *testing.T) *commentForge {
@@ -48,6 +52,13 @@ func (f *commentForge) client(t *testing.T) *Client {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if r.Method == http.MethodGet {
+			f.reads++
+			if f.reads == f.failRead {
+				w.WriteHeader(f.readStatus)
+				return
+			}
+		}
 		const path = "/repos/acme/base"
 		actor := githubCommentActor{ID: 7}
 		switch r.Method + " " + r.URL.Path {
@@ -257,5 +268,69 @@ func TestPublicationCommentIdentityAndInputValidation(t *testing.T) {
 		if _, _, err = server.decodeComment(data); err == nil {
 			t.Fatal("invalid comment accepted")
 		}
+	}
+}
+
+func TestPublicationCommentRetriesLookupWithSameOperation(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		for lookup := 1; lookup <= 5; lookup++ {
+			f := newCommentForge(t)
+			f.failRead, f.readStatus = lookup, status
+			q := testCommentRequest()
+			c := f.client(t)
+			_, err := c.CommentPullRequest(t.Context(), q)
+			if failure, ok := errors.AsType[*ClientError](err); !ok || !failure.Response.Retryable {
+				t.Fatalf("lookup %d HTTP %d must be retryable: %v", lookup, status, err)
+			}
+			for range 2 {
+				got, err := c.CommentPullRequest(t.Context(), q)
+				if err != nil || got.State != "Posted" || got.CommentID != 99 {
+					t.Fatalf("lookup %d replay: %v, %v", lookup, got, err)
+				}
+			}
+			f.mu.Lock()
+			one := slices.Equal(f.writes, []string{http.MethodPost})
+			f.mu.Unlock()
+			if !one {
+				t.Fatal("lookup retry duplicated a comment")
+			}
+		}
+	}
+}
+
+func TestPublicationCommentPermanentLookupRefusal(t *testing.T) {
+	t.Parallel()
+	f := newCommentForge(t)
+	f.failRead, f.readStatus = 2, http.StatusForbidden
+	c := f.client(t)
+	for range 2 {
+		got, err := c.CommentPullRequest(t.Context(), testCommentRequest())
+		if err != nil || got.State != "Refused" {
+			t.Fatalf("permanent refusal: %v, %v", got, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.writes) != 0 || f.reads != 2 {
+		t.Fatal("permanent refusal was not journaled")
+	}
+}
+
+func TestPublicationCommentAllowsEscapedBodyAtLimit(t *testing.T) {
+	t.Parallel()
+	f := newCommentForge(t)
+	q := testCommentRequest()
+	q.MaxBytes = MaxCommentBytes
+	q.Body = strings.Repeat("&", q.TextLimit())
+	c := f.client(t)
+	got, err := c.CommentPullRequest(t.Context(), q)
+	if err != nil || got.State != "Posted" {
+		t.Fatalf("bounded escaped body rejected: %v, %v", got, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.comments) != 1 || f.comments[0].Body != q.Body+"\n\n"+q.marker(42) || len(f.comments[0].Body) != MaxCommentBytes {
+		t.Fatal("comment or marker changed during encoding")
 	}
 }
