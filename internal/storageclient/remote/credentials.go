@@ -35,28 +35,31 @@ func (t StaticToken) GoString() string { return t.String() }
 type FileToken string
 
 func (path FileToken) Token() ([]byte, error) {
-	token, _, err := path.read()
-	return token, err
-}
-
-func (path FileToken) read() ([]byte, os.FileInfo, error) {
-	file, err := os.Open(string(path)) // #nosec G304 -- operator-configured token path.
+	file, err := path.open()
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the storage adapter token: %w", err)
+		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
+	return readTokenFile(file)
+}
+
+func (path FileToken) open() (*os.File, error) {
+	file, err := os.Open(string(path)) // #nosec G304 -- operator-configured token path.
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the storage adapter token %s: %w", path, err)
+		return nil, fmt.Errorf("read the storage adapter token: %w", err)
 	}
+	return file, nil
+}
+
+func readTokenFile(file *os.File) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, maxTokenBytes+1))
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the storage adapter token %s: %w", path, err)
+		return nil, fmt.Errorf("read the storage adapter token %s: %w", file.Name(), err)
 	}
 	if len(data) > maxTokenBytes {
-		return nil, nil, fmt.Errorf("storage adapter token %s exceeds %d bytes", path, maxTokenBytes)
+		return nil, fmt.Errorf("storage adapter token %s exceeds %d bytes", file.Name(), maxTokenBytes)
 	}
-	return bytes.TrimSpace(data), info, nil
+	return bytes.TrimSpace(data), nil
 }
 
 const (
@@ -83,6 +86,9 @@ func (c *bearerCredentials) GetRequestMetadata(context.Context, ...string) (map[
 	header, err := c.header()
 	c.mu.Lock()
 	c.failure = err
+	if err != nil {
+		c.file = nil
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "the storage adapter credential is unavailable")
@@ -106,36 +112,63 @@ func (c *bearerCredentials) header() (string, error) {
 	if c.now != nil {
 		now = c.now()
 	}
-	if kept := c.keptFileHeader(path, now); kept != "" {
+	file, err := path.open()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read the storage adapter token %s: %w", path, err)
+	}
+	if kept := c.keptFileHeader(info, now); kept != "" {
 		return kept, nil
 	}
-	token, info, err := path.read()
-	if err == nil {
-		err = validateToken(token)
+	token, err := readStableTokenFile(file, info)
+	if err != nil {
+		return "", err
 	}
+	if err := validateToken(token); err != nil {
+		return "", err
+	}
+	header := "Bearer " + string(token)
 	var keep *tokenFileHeader
-	header := ""
-	if err == nil {
-		header = "Bearer " + string(token)
-		if now.Sub(info.ModTime()) >= tokenFileSettle {
-			keep = &tokenFileHeader{info: info, readAt: now, value: header}
-		}
+	if info.Mode().IsRegular() && info.Size() > 0 && now.Sub(info.ModTime()) >= tokenFileSettle {
+		keep = &tokenFileHeader{info: info, readAt: now, value: header}
 	}
 	c.mu.Lock()
 	c.file = keep
 	c.mu.Unlock()
-	return header, err
+	return header, nil
 }
 
-func (c *bearerCredentials) keptFileHeader(path FileToken, now time.Time) string {
+func sameTokenFile(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+}
+
+func readStableTokenFile(file *os.File, before os.FileInfo) ([]byte, error) {
+	token, err := readTokenFile(file)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("check the storage adapter token file: %w", err)
+	}
+	if !sameTokenFile(before, after) {
+		return nil, errors.New("the storage adapter token file changed during the read")
+	}
+	return token, nil
+}
+
+func (c *bearerCredentials) keptFileHeader(info os.FileInfo, now time.Time) string {
 	c.mu.Lock()
 	kept := c.file
 	c.mu.Unlock()
 	if kept == nil || now.Before(kept.readAt) || now.Sub(kept.readAt) >= tokenFileMaxAge {
 		return ""
 	}
-	info, err := os.Stat(string(path))
-	if err != nil || !os.SameFile(kept.info, info) || !kept.info.ModTime().Equal(info.ModTime()) || kept.info.Size() != info.Size() {
+	if !sameTokenFile(kept.info, info) {
 		return ""
 	}
 	return kept.value

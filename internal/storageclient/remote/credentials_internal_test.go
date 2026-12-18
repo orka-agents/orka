@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,4 +110,59 @@ func TestBearerCredentialsDoNotKeepAFailedTokenRead(t *testing.T) {
 
 	f.write(f.path, tokenOf("a"), f.settled)
 	require.Equal(t, "Bearer "+tokenOf("a"), f.header())
+}
+
+func TestBearerCredentialsRejectRevokedReadAccess(t *testing.T) {
+	t.Parallel()
+	f := newTokenFileFixture(t)
+	f.write(f.path, tokenOf("a"), f.settled)
+	if f.header() == "" {
+		t.Fatal("empty initial metadata")
+	}
+	if err := os.Chmod(f.path, 0); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(f.path)
+	if err == nil {
+		_ = file.Close()
+		t.Skip("process can read a file with no permissions")
+	}
+	if !os.IsPermission(err) {
+		t.Fatal("unexpected open error")
+	}
+	if metadata, err := f.bearer.GetRequestMetadata(t.Context()); err == nil || metadata != nil || f.bearer.lastFailure() == nil {
+		t.Fatal("returned cached metadata after the file became unreadable")
+	}
+	if err := os.Chmod(f.path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.path, tokenOf("b"), f.settled)
+	if f.header() != "Bearer "+tokenOf("b") {
+		t.Fatal("failed read did not clear cached metadata")
+	}
+}
+
+func TestBearerCredentialsDiscardAnUnstableRead(t *testing.T) {
+	t.Parallel()
+	f := newTokenFileFixture(t)
+	f.write(f.path, tokenOf("a"), f.settled)
+	file, err := os.Open(f.path)
+	require.NoError(t, err)
+	defer func() { _ = file.Close() }()
+	before, err := file.Stat()
+	require.NoError(t, err)
+	f.write(f.path, tokenOf("b"), f.settled.Add(time.Second))
+	if data, err := readStableTokenFile(file, before); err == nil || data != nil {
+		t.Fatal("returned data for a changed token file")
+	}
+	var calls sync.WaitGroup
+	for range 16 {
+		calls.Go(func() {
+			m, err := f.bearer.GetRequestMetadata(t.Context())
+			if err != nil || m["authorization"] != "Bearer "+tokenOf("b") {
+				t.Error("concurrent request missed stable contents")
+			}
+		})
+	}
+	calls.Wait()
 }
