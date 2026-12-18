@@ -97,6 +97,14 @@ publication fails afterwards.
 | [0014](0014-task-outcome-and-workspace-finalization.md) | Separate immutable Task outcome from workspace finalization | Accepted |
 | [0015](0015-provider-versioning-draining-pools-and-services.md) | Pin provider/class revisions; model draining generically | Accepted |
 
+### External agent runtimes
+
+The contract an agent runtime implements to run Orka sessions, and how Orka publishes and checks it.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0080](0080-agent-runtime-interface-v1alpha1.md) | Orka Agent Runtime Interface v1alpha1: a published spec and conformance kit for external runtimes | Proposed |
+
 ### Gateways
 
 How Orka accepts work from and returns work to external systems exactly once. See
