@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func New(config Config) (*Server, error) {
 			return nil, fmt.Errorf("credential root is missing or unsafe")
 		}
 	}
-	journal, err := newJournalStore(normalized.JournalRoot, normalized.MaxJournalBytes, normalized.Now)
+	journal, err := newJournalStore(normalized.JournalRoot, filepath.Join(normalized.ArtifactRoot, ".comment-journal"), normalized.MaxJournalBytes, normalized.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -123,6 +124,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST "+PublicationVerifyPath, s.handlePublicationVerify)
 	mux.HandleFunc("POST "+PublicationReclaimPath, s.handlePublicationReclaim)
 	mux.HandleFunc("POST "+PullRequestReconcilePath, s.handlePullRequestReconcile)
+	mux.HandleFunc("POST "+PullRequestCommentPath, s.handlePullRequestComment)
+	mux.HandleFunc("POST "+PullRequestCommentReceiptPath, s.handlePullRequestCommentReceipt)
 	mux.HandleFunc("POST "+BranchRebasePath, s.handleBranchRebase)
 	return securityHeaders(mux)
 }
@@ -148,6 +151,9 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 	credentialKinds := []CredentialKind{CredentialHTTPExtraHeader, CredentialSSHSigningKey}
 	if s.config.PRFactory != nil {
 		operations = append(operations, OperationPullRequestReconcile)
+		if _, ok := s.config.PRFactory.(*GitHubPRReconcilerFactory); ok {
+			operations = append(operations, OperationPullRequestComment)
+		}
 		credentialKinds = append(credentialKinds, CredentialForgeToken)
 	}
 	response := CapabilitiesResponse{
@@ -178,7 +184,7 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 type operationDecoder func([]byte) (OperationMetadata, any, error)
 type operationExecutor func(context.Context, OperationMetadata, string, journalRecord, any) (int, any, error)
 
-func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, execute operationExecutor) {
+func (s *Server) withOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, run func(OperationMetadata, string, any)) {
 	if !s.authenticateBearer(request) {
 		response := ErrorResponse{Code: "unauthorized", Message: "authorization failed", Retryable: false}
 		s.logOperationFailure(operation, OperationMetadata{}, http.StatusUnauthorized, response)
@@ -227,6 +233,16 @@ func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Reques
 	lock := s.operationLock(metadata.OperationID)
 	lock.Lock()
 	defer lock.Unlock()
+	run(metadata, requestDigest, value)
+}
+
+func (s *Server) serveOperation(writer http.ResponseWriter, request *http.Request, operation Operation, decode operationDecoder, execute operationExecutor) {
+	s.withOperation(writer, request, operation, decode, func(metadata OperationMetadata, requestDigest string, value any) {
+		s.executeJournaledOperation(writer, request, operation, execute, metadata, requestDigest, value)
+	})
+}
+
+func (s *Server) executeJournaledOperation(writer http.ResponseWriter, request *http.Request, operation Operation, execute operationExecutor, metadata OperationMetadata, requestDigest string, value any) {
 	record, _, err := s.journal.begin(request.Context(), operation, metadata, requestDigest)
 	if err != nil {
 		s.writeOperationError(writer, operation, metadata, requestDigest, err)

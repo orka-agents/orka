@@ -779,6 +779,9 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		}
 	}
 	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) && store.IsTerminalPromptDeliveryState(attempt.DeliveryState) {
+		if err := d.recoverPublicationComment(ctx, task, attempt, fence); err != nil {
+			return err
+		}
 		if continuitySession {
 			if archived, err := d.recoverArchivedTerminalSession(ctx, task, attempt, fence); err != nil || archived {
 				return err
@@ -2595,6 +2598,9 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 	if !prepared {
 		return fmt.Errorf("%w: RuntimeSession publication finalization is not ready for Session settlement", store.ErrNotReady)
 	}
+	if err := d.recoverPublicationComment(ctx, task, attempt, fence); err != nil {
+		return err
+	}
 	session, err := d.recoveredTaskSession(ctx, task, attempt)
 	if err != nil || session == nil {
 		return err
@@ -2855,6 +2861,9 @@ func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task
 			if err := d.patchDeliveryStatus(ctx, task, result.Status); err != nil {
 				return err
 			}
+			if err := d.deliverPublicationComment(ctx, task, fence, &result.Status); err != nil {
+				return err
+			}
 			attempt, err = d.Store.GetPromptAttempt(ctx, attempt.ID)
 			if err != nil {
 				return err
@@ -2922,6 +2931,9 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 			PublicationSafe: true, NoFollowVerified: true,
 		}
 		status := publicationTaskDeliveryStatus(task.Spec.Workspace, delta.VerifiedBaseline, delta, publication, strings.TrimPrefix(publication.TargetRef, "refs/heads/"))
+		if task.Status.Delivery != nil {
+			status.Comment = task.Status.Delivery.Comment.DeepCopy()
+		}
 		if task.Status.Delivery != nil && task.Status.Delivery.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
 			status.Reason = task.Status.Delivery.Reason
 			status.Message = task.Status.Delivery.Message

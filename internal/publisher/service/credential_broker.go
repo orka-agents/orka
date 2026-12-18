@@ -35,7 +35,9 @@ func (r CredentialMaterialRequest) Validate() error {
 	}
 	expected := CredentialHTTPExtraHeader
 	switch r.ParentOperation {
-	case OperationPullRequestReconcile:
+	case OperationPullRequestCommentReceipt:
+		return fmt.Errorf("comment receipt lookup does not use a credential")
+	case OperationPullRequestReconcile, OperationPullRequestComment:
 		expected = CredentialForgeToken
 	case OperationPublicationPrepare, OperationBranchRebase:
 		if r.Reference.Kind == CredentialSSHSigningKey || r.Reference.Role == CredentialRoleCommitSign {
@@ -47,7 +49,7 @@ func (r CredentialMaterialRequest) Validate() error {
 	if err := validateCredentialReference(&r.Reference, expected); err != nil {
 		return err
 	}
-	if r.Reference.Role == "" {
+	if r.Reference.Role == "" && r.ParentOperation != OperationPullRequestComment {
 		return nil
 	}
 	allowed := false
@@ -70,9 +72,9 @@ func (r CredentialMaterialRequest) Validate() error {
 		} else {
 			allowed = r.Reference.Role == CredentialRoleTargetWrite
 		}
-	case OperationPullRequestReconcile:
+	case OperationPullRequestReconcile, OperationPullRequestComment:
 		allowed = r.Reference.Role == CredentialRoleForge
-	case OperationPublicationReclaim:
+	case OperationPublicationReclaim, OperationPullRequestCommentReceipt:
 	}
 	if !allowed {
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference role is invalid for the parent operation", 400, false, nil)

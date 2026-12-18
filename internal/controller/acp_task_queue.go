@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -1329,6 +1330,9 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	if err := validateTaskPullRequestText(task); err != nil {
 		return err
 	}
+	if err := validateCommentSpec(task); err != nil {
+		return err
+	}
 	if strings.TrimSpace(workspace.GitRepo) == "" {
 		switch {
 		case strings.TrimSpace(workspace.Branch) != "":
@@ -1414,27 +1418,30 @@ func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context
 	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
 		return "workspace.mergeSHA differs from the frozen Task", nil
 	}
+	spec := publicationComment(frozen)
+	if !reflect.DeepEqual(spec, publicationComment(live)) {
+		return "workspace.publication.comment differs from the frozen Task", nil
+	}
 	admitted := live.Status.Execution != nil && (live.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
 		live.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved)
-	mergeSupported := merge != nil && admitted
-	if merge != nil && !admitted {
-		supported, err := r.Publisher.SupportsBaseMerge(ctx)
-		if err != nil {
-			return "", err
-		}
-		mergeSupported = supported
+	if admitted || merge == nil && spec == nil {
+		return "", nil
 	}
-	if reason := missingPublicationCapability(frozen, mergeSupported); reason != "" {
+	mergeSupported, commentSupported, err := r.Publisher.PublicationSupport(ctx)
+	if err != nil {
+		return "", err
+	}
+	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
 		return reason, nil
 	}
-	return missingPublicationCapability(live, mergeSupported), nil
+	return missingPublicationCapability(live, mergeSupported, commentSupported), nil
 }
 
 func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {
-	return missingPublicationCapability(task, false)
+	return missingPublicationCapability(task, false, false)
 }
 
-func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported bool) string {
+func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported, commentSupported bool) string {
 	if task == nil || task.Spec.Workspace == nil {
 		return ""
 	}
@@ -1442,8 +1449,8 @@ func missingPublicationCapability(task *corev1alpha1.Task, mergeSupported bool) 
 	if !mergeSupported && workspace.MergeSHA != "" {
 		return "workspace.mergeSHA requires publisher support for base merges"
 	}
-	if workspace.Publication != nil && workspace.Publication.Comment != nil {
-		return "workspace.publication.comment requires publication comments, which the publisher does not support yet"
+	if !commentSupported && publicationComment(task) != nil {
+		return "workspace.publication.comment requires publisher support for pull request comments"
 	}
 	return ""
 }

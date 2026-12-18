@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +39,7 @@ type Client struct {
 }
 
 type ClientError struct {
+	RetryAfter time.Duration
 	StatusCode int
 	Response   ErrorResponse
 }
@@ -118,17 +121,25 @@ func (c *Client) Capabilities(ctx context.Context) (CapabilitiesResponse, error)
 }
 
 func (c *Client) SupportsBaseMerge(ctx context.Context) (bool, error) {
+	merge, _, err := c.PublicationSupport(ctx)
+	return merge, err
+}
+
+func (c *Client) PublicationSupport(ctx context.Context) (merge, comment bool, err error) {
 	if c == nil {
-		return false, nil
+		return false, false, nil
 	}
 	response, err := c.Capabilities(ctx)
 	if err != nil {
 		if refusal, ok := errors.AsType[*ClientError](err); ok && !refusal.Response.Retryable && refusal.StatusCode != http.StatusTooManyRequests && refusal.StatusCode < 500 {
-			return false, nil
+			return false, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
-	return response.Protocol == ProtocolVersion && response.BaseMerge, nil
+	if response.Protocol != ProtocolVersion {
+		return false, false, nil
+	}
+	return response.BaseMerge, slices.Contains(response.Operations, OperationPullRequestComment), nil
 }
 
 func (c *Client) ResolveWorkspace(ctx context.Context, request WorkspaceResolveRequest) (WorkspaceResolveResponse, error) {
@@ -261,7 +272,16 @@ func (c *Client) post(ctx context.Context, operation Operation, metadata Operati
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.ContentLength = int64(len(body))
-	return c.do(request, target)
+	if err := c.do(request, target); err != nil {
+		return err
+	}
+	if lookup, ok := value.(commentReceiptRequest); ok {
+		requestDigest = lookup.RequestDigest
+	}
+	if comment, ok := target.(*PullRequestCommentResponse); ok && (comment.OperationID != metadata.OperationID || comment.RequestDigest != requestDigest) {
+		return fmt.Errorf("publisher comment receipt is not bound to this operation")
+	}
+	return nil
 }
 
 func (c *Client) do(request *http.Request, target any) error {
@@ -295,7 +315,13 @@ func (c *Client) do(request *http.Request, target any) error {
 		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
 			envelope.Stage = ""
 		}
-		return &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		failure := &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		if response.StatusCode == http.StatusTooManyRequests {
+			if delay, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 32); err == nil && delay > 0 {
+				failure.RetryAfter = time.Duration(delay) * time.Second
+			}
+		}
+		return failure
 	}
 	if err := decodeStrict(data, target); err != nil {
 		return fmt.Errorf("workspace publisher response is invalid")
