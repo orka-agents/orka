@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -221,6 +222,12 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 	if d.Client == nil || d.ArtifactReservations == nil {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
 	}
+	reader := uncachedReader(d.APIReader, d.Client)
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(check.child), &corev1alpha1.Task{}); err == nil {
+		return "", publicationCheckFailure(prePushValidationConflictReason)
+	} else if !apierrors.IsNotFound(err) {
+		return "", publicationCheckFailure(publicationCheckUnavailable)
+	}
 	checkout, err := d.publicationCheckCheckout(ctx, parent)
 	if err != nil {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
@@ -255,7 +262,7 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 	tick := time.NewTicker(prePushDeltaPollInterval)
 	defer tick.Stop()
 	for {
-		proof, err := check.read(wait, uncachedReader(d.APIReader, d.Client), child.UID)
+		proof, err := check.read(wait, reader, child.UID)
 		if err != nil || proof != "" {
 			return proof, err
 		}

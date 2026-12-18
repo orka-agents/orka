@@ -19,7 +19,7 @@ import (
 )
 
 func TestPublicationCheckAtPublish(t *testing.T) {
-	for _, scenario := range []string{"intact", "gate removed during prepare"} {
+	for _, scenario := range []string{"intact", "gate removed during prepare", "child replaced during prepare"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newACPRecoveryFixture(t, store.PromptExecutionSucceeded)
 			defer f.close(t)
@@ -47,7 +47,24 @@ func TestPublicationCheckAtPublish(t *testing.T) {
 			var published atomic.Bool
 			server := newDispatcherPublisherServer(t, strings.Repeat("2", 40), strings.Repeat("3", 40), artifactcap.DigestBytes([]byte("bundle")), dispatcherPublisherServerOptions{
 				inspectPrepare: func(publisherservice.PublicationPrepareRequest) {
-					if scenario != "intact" {
+					if scenario == "child replaced during prepare" {
+						key := client.ObjectKeyFromObject(check.child)
+						child := &corev1alpha1.Task{}
+						if err := cl.Get(ctx, key, child); err != nil {
+							t.Errorf("get child: %v", err)
+							return
+						}
+						if err := cl.Delete(ctx, child); err != nil {
+							t.Errorf("remove child: %v", err)
+							return
+						}
+						child.UID = "replacement"
+						child.ResourceVersion = ""
+						if err := cl.Client.Create(ctx, child); err != nil {
+							t.Errorf("replace child: %v", err)
+						}
+					}
+					if scenario == "gate removed during prepare" {
 						if err := cl.Delete(ctx, repositoryMonitorValidationGateConfigMap(check.child)); err != nil {
 							t.Errorf("remove gate during prepare: %v", err)
 						}

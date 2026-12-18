@@ -191,6 +191,29 @@ func (cl *publicationCheckClient) Create(ctx context.Context, obj client.Object,
 	return cl.Client.Create(ctx, result, opts...)
 }
 
+func TestPublicationCheckDoesNotReissueForExistingChild(t *testing.T) {
+	parent, delta := publicationCheckFixture()
+	parent.Spec.Workspace.ReadCredentialRef = nil
+	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes)
+	require.NoError(t, err)
+	prior := check.child.DeepCopy()
+	prior.UID = "previous"
+	prior.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	cl := fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(parent, prior).Build()
+	recorder := &stubArtifactReservationRecorder{}
+	d := &ACPDispatcher{Client: cl, APIReader: cl, ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)), ArtifactReservations: recorder}
+	proof, err := d.validatePublicationDelta(t.Context(), parent, delta.VerifiedBaseline, delta)
+	require.Error(t, err)
+	require.Empty(t, proof)
+	require.Zero(t, len(recorder.reserved))
+	secrets := &corev1.SecretList{}
+	require.NoError(t, cl.List(t.Context(), secrets))
+	require.Zero(t, len(secrets.Items))
+	current := &corev1alpha1.Task{}
+	require.NoError(t, cl.Get(t.Context(), client.ObjectKeyFromObject(prior), current))
+	require.Equal(t, prior.UID, current.UID)
+}
+
 func TestPublicationCheckGate(t *testing.T) {
 	parent, delta := publicationCheckFixture()
 	parent.Spec.Workspace.ReadCredentialRef = nil
@@ -255,7 +278,7 @@ func TestPublicationCheckGate(t *testing.T) {
 			require.Equal(t, delta.Artifact.Digest, recorder.reserved[0].ObjectDigest)
 			secrets := &corev1.SecretList{}
 			require.NoError(t, cl.List(t.Context(), secrets))
-			require.Empty(t, secrets.Items)
+			require.Zero(t, len(secrets.Items))
 		})
 	}
 }

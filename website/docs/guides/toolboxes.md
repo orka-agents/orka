@@ -296,4 +296,8 @@ missing evidence, changed check or unavailable isolation blocks the push.
 Inspect `status.delivery.reason` and the child Task owned by the write Task.
 A passing result is bound to the exact head, patch, image, command and
 validation run. The remote branch must still match `expectedRemoteSHA`.
+If a restart interrupts validation before Orka records a publication, Orka
+stops the write. Inspect the branch and start a fresh Task if needed. Recovery
+of a recorded publication checks the original validation evidence again before
+a push. A matching child name alone cannot authorize publication.
 A Task that produces no change has nothing to validate or push.
