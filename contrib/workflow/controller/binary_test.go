@@ -58,10 +58,16 @@ func (b binary) start(t *testing.T, files ...string) func() {
 	return stop
 }
 
-func TestStandaloneController(t *testing.T) {
-	b := binary{trial: newTrial(t), path: filepath.Join(t.TempDir(), "workflow-controller")}
+func buildController(t *testing.T, f *trial) binary {
+	t.Helper()
+	b := binary{trial: f, path: filepath.Join(t.TempDir(), "workflow-controller")}
 	out, err := exec.CommandContext(t.Context(), "go", "build", "-o", b.path, ".").CombinedOutput()
 	require.NoError(t, err, string(out))
+	return b
+}
+
+func TestStandaloneController(t *testing.T) {
+	b := buildController(t, newTrial(t))
 	const file = "../examples/dependabot.yaml"
 	gate := filepath.Join(t.TempDir(), "gate.yaml")
 	require.NoError(t, os.WriteFile(gate, []byte(`steps:
@@ -72,13 +78,13 @@ func TestStandaloneController(t *testing.T) {
     task: {type: container, image: fixture}`), 0600))
 	req := ctrl.Request{NamespacedName: client.ObjectKey{Namespace: testNamespace, Name: "demo"}}
 	stop := b.start(t, file)
-	out, err = b.command(t, b.authorConfig, "submit", file, req.Name).CombinedOutput()
+	out, err := b.command(t, b.authorConfig, "submit", file, req.Name).CombinedOutput()
 	require.NoError(t, err, string(out))
 	p := b.step(t, req, "inspect-update", "Running")
 	old := b.read(t, req)
 	stop()
 	b.finish(t, p, "ok")
-	stop = b.start(t, file, gate)
+	stop = b.start(t, "--watch-tasks", file, gate)
 	b.finish(t, b.step(t, req, "required-checks", "Running"), `{"subject":"demo-revision-2","verdict":"Complete"}`)
 	b.step(t, req, "review", "AwaitingApproval")
 	version := b.read(t, req).GetResourceVersion()

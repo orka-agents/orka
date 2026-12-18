@@ -16,6 +16,8 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/orka-agents/orka/contrib/workflow/internal/runner"
 )
@@ -205,4 +207,27 @@ func (f *trial) testCrash(t *testing.T) {
 	require.Equal(t, "Approved", f.state(t, req).Steps["closeout"].Phase)
 	require.Equal(t, initial+5, f.creates.Load(), "fifteen process interruptions must still create only five Tasks")
 	t.Log("five submissions recovered in fresh processes at three interruption boundaries each")
+}
+
+func TestStatusResponseKeepsRunnerProgress(t *testing.T) {
+	obj := &workflow{}
+	obj.UID = "run"
+	obj.ResourceVersion = "1"
+	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		SubResourceUpdate: func(_ context.Context, _ client.Client, sub string, body client.Object,
+			_ ...client.SubResourceUpdateOption) error {
+			require.Equal(t, "status", sub)
+			body.SetResourceVersion("2")
+			response, err := json.Marshal(body)
+			require.NoError(t, err)
+			return json.Unmarshal(response, body)
+		},
+	}).Build()
+	step := &runner.Progress{Phase: "Running"}
+	state := runner.Checkpoint{ID: "run", Steps: map[string]*runner.Progress{"check": step}}
+	store := statusStore{client: kube, object: obj}
+	require.NoError(t, store.Save(t.Context(), state))
+	step.Task.UID = "accepted"
+	require.Equal(t, "accepted", state.Steps["check"].Task.UID)
+	require.Equal(t, "2", obj.ResourceVersion)
 }

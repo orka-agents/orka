@@ -23,8 +23,9 @@ import (
 )
 
 const serveCommand = "serve"
+const watchFlag = "--watch-tasks"
 
-const usage = `usage: workflow-controller serve FILE...
+const usage = `usage: workflow-controller serve [--watch-tasks] FILE...
        workflow-controller submit FILE NAME
        workflow-controller approve|decline FILE NAME STEP RESOURCE_VERSION`
 
@@ -83,13 +84,22 @@ func manager(cfg *rest.Config, namespace string) (ctrl.Manager, error) {
 	})
 }
 
-func (c workflowController) serve(ctx context.Context, cfg *rest.Config) error {
+func (c workflowController) serve(ctx context.Context, cfg *rest.Config, watchTasks bool) error {
 	mgr, err := manager(cfg, c.api.Namespace)
 	if err != nil {
 		return err
 	}
 	c.client = mgr.GetClient()
-	if err := ctrl.NewControllerManagedBy(mgr).For(&workflow{}).Named("workflow").Complete(c); err != nil {
+	builder := ctrl.NewControllerManagedBy(mgr).For(&workflow{}).Named("workflow")
+	if watchTasks {
+		events, err := c.taskEvents(ctx, mgr)
+		if err != nil {
+			return err
+		}
+		c.taskWatchSynced = events.Informer.HasSynced
+		builder.WatchesRawSource(events)
+	}
+	if err := builder.Complete(c); err != nil {
 		return err
 	}
 	return mgr.Start(ctx)
@@ -105,8 +115,16 @@ func execute(ctx context.Context, args []string) error {
 		return errors.New("set ORKA_NAMESPACE to one namespace")
 	}
 	paths := args[1:2]
+	watchTasks := false
 	if op == serveCommand {
 		paths = args[1:]
+		watchTasks = args[1] == watchFlag
+		if watchTasks {
+			paths = args[2:]
+		}
+		if len(paths) == 0 {
+			return errors.New(usage)
+		}
 		api.Token = os.Getenv("ORKA_TOKEN")
 		if api.Token == "" {
 			return errors.New("set ORKA_TOKEN for the trusted Task submitter")
@@ -134,7 +152,7 @@ func execute(ctx context.Context, args []string) error {
 		return err
 	}
 	if op == serveCommand {
-		return c.serve(ctx, cfg)
+		return c.serve(ctx, cfg, watchTasks)
 	}
 	kube, err := client.New(cfg, client.Options{})
 	if err != nil {

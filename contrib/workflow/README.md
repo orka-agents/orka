@@ -82,6 +82,27 @@ Use identical files on all replicas and restart to change files or credentials. 
 16 distinct runs reconcile concurrently. Reads use the namespace watch cache; status
 writes check `resourceVersion`, so stale writers must retry before submitting work.
 
+### Wake on Task changes (optional)
+
+When Orka Tasks are in the **same Kubernetes cluster and namespace** as the Workflows,
+start the controller with the watch instead of the polling-only command above:
+
+```sh
+bin/workflow-controller serve --watch-tasks contrib/workflow/examples/dependabot.yaml \
+  contrib/workflow/examples/msrc.yaml
+```
+
+The controller's Kubernetes identity needs `list` and `watch` on `tasks.core.orka.ai`
+in that namespace. These grants permit reading full Tasks; the controller requests only
+metadata filtered by the `workflow.orka.ai/run-id` label. Do not grant them across trust
+boundaries. The local CLI and polling-only controller need no extra permissions.
+
+A change wakes only a run whose active Task matches the name, UID and submission marker.
+The authenticated Orka API still determines completion and supplies results. Running
+Tasks are polled every two seconds by default and until the optional informer syncs,
+then every 30 seconds as a fallback for lost notifications or older, unlabeled Tasks.
+Approval gates, probe intervals and deadlines are unchanged.
+
 ### Submit and decide
 
 In another shell, submit the same file under a new run name. Templates are not Kubernetes
@@ -144,3 +165,8 @@ The [binary test](controller/binary_test.go) covers restart, template pinning an
 Two managers race without leader election; stale writes and replay must not duplicate work.
 Fifteen process interruptions across five submissions must yield five Tasks. Orka creates
 Jobs; worker outcomes and probe results are simulated.
+
+`TestTaskHandoff` logs the time from a terminal Task status write being acknowledged
+to receipt of the next successful Task POST. It runs the same four-step chain through
+the compiled binary with and without `--watch-tasks`. Use `-run '^TestTaskHandoff$'`
+with `-v -count=3` for nine samples per mode. This measures handoff, not worker time.

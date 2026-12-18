@@ -62,8 +62,9 @@ type Store interface {
 type Run struct {
 	Checkpoint
 	*Template
-	store Store
-	now   func() time.Time
+	store        Store
+	now          func() time.Time
+	PollInterval time.Duration
 }
 
 func (t *Template) Open(store Store) (*Run, error) {
@@ -77,7 +78,7 @@ func (t *Template) Open(store Store) (*Run, error) {
 	if state.ID == "" {
 		return nil, errors.New("missing workflow identity")
 	}
-	r := &Run{Checkpoint: state, Template: t, store: store, now: time.Now}
+	r := &Run{Checkpoint: state, Template: t, store: store, now: time.Now, PollInterval: 2 * time.Second}
 	if r.Digest == "" && r.Steps == nil {
 		r.Digest = t.digest
 		r.Steps = make(map[string]*Progress, len(t.order))
@@ -156,7 +157,7 @@ func (r *Run) check(ctx context.Context, s step, p *Progress) error {
 			return err
 		}
 	}
-	phase, err := r.api.task(ctx, &p.Task, *s.Task)
+	phase, err := r.api.task(ctx, r.ID, &p.Task, *s.Task)
 	if err != nil {
 		return err
 	}
@@ -246,7 +247,7 @@ func (r *Run) Status() (string, time.Time) {
 		case waiting:
 			due = p.Next
 		case running:
-			due = now.Add(2 * time.Second)
+			due = now.Add(r.PollInterval)
 			if !p.Deadline.IsZero() && due.After(p.Deadline) {
 				due = p.Deadline
 			}

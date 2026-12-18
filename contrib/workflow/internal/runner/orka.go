@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const submissionKey = "workflow.orka.ai/submission"
+const (
+	RunLabel      = "workflow.orka.ai/run-id"
+	SubmissionKey = "workflow.orka.ai/submission"
+)
 
 type Client struct {
 	Server, Namespace, Token string
@@ -89,12 +92,13 @@ func (a Client) request(ctx context.Context, method, suffix string, body []byte,
 	return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
 }
 
-func (a Client) task(ctx context.Context, ref *taskRef, spec taskSpec) (string, error) {
+func (a Client) task(ctx context.Context, runID string, ref *taskRef, spec taskSpec) (string, error) {
 	var task remoteTask
 	if ref.UID == "" {
 		body, err := json.Marshal(map[string]any{
 			"name": ref.Name, "namespace": a.Namespace, "spec": spec,
-			"annotations": map[string]string{submissionKey: ref.Submission},
+			"annotations": map[string]string{SubmissionKey: ref.Submission},
+			"metadata":    map[string]any{"labels": map[string]string{RunLabel: runID}},
 		})
 		if err != nil {
 			return "", err
@@ -112,7 +116,7 @@ func (a Client) task(ctx context.Context, ref *taskRef, spec taskSpec) (string, 
 	}
 	m := task.Metadata
 	if !spec.matches(task.Spec) || m.Name != ref.Name || m.Namespace != a.Namespace ||
-		m.Annotations[submissionKey] != ref.Submission || m.UID == "" || (ref.UID != "" && m.UID != ref.UID) {
+		m.Annotations[SubmissionKey] != ref.Submission || m.UID == "" || (ref.UID != "" && m.UID != ref.UID) {
 		return "", errors.New("refusing a Task with different identity")
 	}
 	ref.UID = m.UID

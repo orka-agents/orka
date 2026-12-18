@@ -88,13 +88,19 @@ func (s statusStore) Save(ctx context.Context, state runner.Checkpoint) error {
 		return errors.New("invalid Workflow version")
 	}
 	obj.Status = &state
-	return s.client.Status().Update(ctx, obj)
+	update := obj.DeepCopy()
+	if err := s.client.Status().Update(ctx, update); err != nil {
+		return err
+	}
+	obj.ResourceVersion = update.ResourceVersion
+	return nil
 }
 
 type workflowController struct {
-	client    client.Client
-	api       runner.Client
-	templates catalog
+	client          client.Client
+	api             runner.Client
+	templates       catalog
+	taskWatchSynced func() bool
 }
 
 var errUnavailable = errors.New("workflow template is not loaded at the requested digest")
@@ -125,6 +131,9 @@ func (c workflowController) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 	if err != nil {
 		return ctrl.Result{}, err
+	}
+	if c.taskWatchSynced != nil && c.taskWatchSynced() {
+		r.PollInterval = 30 * time.Second
 	}
 	if err := r.Advance(ctx); err != nil {
 		return ctrl.Result{}, err

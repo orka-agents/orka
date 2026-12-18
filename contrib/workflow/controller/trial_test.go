@@ -40,6 +40,7 @@ type trial struct {
 	author       client.Client
 	tasks        *controller.TaskReconciler
 	posts        atomic.Int32
+	lastPost     atomic.Pointer[time.Time]
 	creates      atomic.Int32
 	operator     string
 }
@@ -67,7 +68,7 @@ func principal(
 	return out
 }
 
-func newTrial(t *testing.T) *trial {
+func newTrial(t *testing.T, extra ...rbac.PolicyRule) *trial {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("set KUBEBUILDER_ASSETS for the diskless workflow trial")
@@ -83,7 +84,7 @@ func newTrial(t *testing.T) *trial {
 	require.NoError(t, scheme.AddToScheme(sc))
 	require.NoError(t, v1.AddToScheme(sc))
 	registerWorkflows(sc)
-	admin, err := client.New(cfg, client.Options{Scheme: sc})
+	admin, err := client.NewWithWatch(cfg, client.Options{Scheme: sc})
 	require.NoError(t, err)
 	cs, err := kubernetes.NewForConfig(cfg)
 	require.NoError(t, err)
@@ -96,12 +97,13 @@ func newTrial(t *testing.T) *trial {
 			ResourceNames: []string{"allowed"},
 			Verbs:         []string{"use"}},
 	)
-	observer := principal(t, cfg, cs, "observer",
+	observerRules := append(extra,
 		rbac.PolicyRule{APIGroups: []string{workflowKind.Group}, Resources: []string{"workflows"},
 			Verbs: []string{"get", "list", "watch"}},
 		rbac.PolicyRule{APIGroups: []string{workflowKind.Group}, Resources: []string{"workflows/status"},
 			Verbs: []string{"update"}},
 	)
+	observer := principal(t, cfg, cs, "observer", observerRules...)
 	f := &trial{config: observer, authorConfig: author}
 	f.templates = catalog{}
 	f.client, err = client.New(observer, client.Options{})
@@ -132,9 +134,11 @@ func (f *trial) serve(t *testing.T, cs kubernetes.Interface) string {
 	app := fiber.New()
 	app.Use(orka.NewAuthMiddleware(admin))
 	app.Post("/api/v1/tasks", func(c fiber.Ctx) error {
+		started := time.Now()
 		f.posts.Add(1)
 		err := h.CreateTask(c)
 		if err == nil {
+			f.lastPost.Store(&started)
 			f.creates.Add(1)
 		}
 		return err
@@ -219,6 +223,7 @@ func (f *trial) finish(t *testing.T, p *runner.Progress, result string) {
 func TestDisklessWorkflow(t *testing.T) {
 	f := newTrial(t)
 	t.Run("agent-use", f.testAgentUse)
+	t.Run("missed-task-event", f.testFallback)
 	t.Run("two-managers", f.testManagers)
 	t.Run("rollback-and-stale-reader", f.testReplay)
 	t.Run("crash-at-each-submission", f.testCrash)

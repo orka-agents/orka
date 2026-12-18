@@ -71,7 +71,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			Spec            taskSpec
 		}
 		if json.NewDecoder(req.Body).Decode(&submission) != nil || submission.Namespace != "testing" ||
-			submission.Annotations[submissionKey] == "" || submission.Spec.validate() != nil {
+			submission.Annotations[SubmissionKey] == "" || submission.Spec.validate() != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -284,7 +284,7 @@ func TestRefuseForeignTaskOnConflict(t *testing.T) {
 	require.Empty(t, f.state().Steps["triage"].Task.UID)
 	f.Lock()
 	f.tasks[ref.Name].Spec.Image = image
-	delete(f.tasks[ref.Name].Metadata.Annotations, submissionKey)
+	delete(f.tasks[ref.Name].Metadata.Annotations, SubmissionKey)
 	f.Unlock()
 	require.ErrorContains(t, f.cmd("resume"), "different identity")
 }
