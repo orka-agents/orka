@@ -22,8 +22,8 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
-	ctx := context.Background()
+func mergeCapableTestPublisher(t *testing.T) *publisherservice.Client {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(r.URL.Query()["features"], publisherservice.BaseMergeFeature) {
 			http.Error(w, "bad feature", http.StatusBadRequest)
@@ -31,11 +31,73 @@ func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{Protocol: publisherservice.ProtocolVersion, BaseMerge: true})
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	pub, err := publisherservice.NewClient(publisherservice.ClientConfig{BaseURL: server.URL, BearerToken: bytes.Repeat([]byte("a"), 32), CapabilitySecret: bytes.Repeat([]byte("b"), publisherservice.MinSecretBytes)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pub
+}
+
+func TestMonitorBaseMergeActivatesPoolBeforeTask(t *testing.T) {
+	ctx := context.Background()
+	task := bindingTestTask()
+	task.Spec.Workspace = publicationCapabilityTestWorkspace()
+	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
+	r, _ := newBindingTestReconciler(t, bindingTestAgent(), bindingTestNamespace())
+	d := &ACPDispatcher{}
+	probe := r.MonitorWorkspaceMergeProbe(d)
+	pools := func(want int) []corev1alpha1.RuntimePool {
+		t.Helper()
+		list := &corev1alpha1.RuntimePoolList{}
+		if err := r.List(ctx, list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Items) != want {
+			t.Fatalf("got %d runtime pools, want %d", len(list.Items), want)
+		}
+		return list.Items
+	}
+	if probe(ctx, task) {
+		t.Fatal("missing publisher accepted")
+	}
+	pools(0)
+	d.Publisher = mergeCapableTestPublisher(t)
+	r.ACPAdmissionGate = &ACPAdmissionGate{}
+	r.ACPAdmissionGate.Close("draining", time.Now())
+	if probe(ctx, task) {
+		t.Fatal("merge accepted during drain")
+	}
+	pools(0)
+	r.ACPAdmissionGate = nil
+	if probe(ctx, task) {
+		t.Fatal("cold pool accepted without a runtime capability")
+	}
+	pool := pools(1)[0]
+	if pool.Spec.DesiredReplicas != 1 {
+		t.Fatal("first repair did not request a runtime")
+	}
+	pool.Spec.DesiredReplicas = 0
+	if err := r.Update(ctx, &pool); err != nil {
+		t.Fatal(err)
+	}
+	r.ACPAdmissionGate = &ACPAdmissionGate{}
+	r.ACPAdmissionGate.Close("draining", time.Now())
+	if probe(ctx, task) || pools(1)[0].Spec.DesiredReplicas != 0 {
+		t.Fatal("runtime pool woke up during drain")
+	}
+	r.ACPAdmissionGate = nil
+	if probe(ctx, task) {
+		t.Fatal("idle pool accepted without a runtime capability")
+	}
+	if got := pools(1)[0]; got.Name != pool.Name || got.Spec.DesiredReplicas != 1 {
+		t.Fatal("idle pool was not reactivated")
+	}
+}
+
+func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
+	ctx := context.Background()
+	pub := mergeCapableTestPublisher(t)
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: publicationCapabilityTestWorkspace()}}
 	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
 	queue := &TaskReconciler{Publisher: pub}

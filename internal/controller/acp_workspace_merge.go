@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -29,7 +30,7 @@ func (d *ACPDispatcher) workspaceMergeAvailable(ctx context.Context, caps *harne
 
 func (r *TaskReconciler) MonitorWorkspaceMergeProbe(d *ACPDispatcher) func(context.Context, *corev1alpha1.Task) bool {
 	return func(ctx context.Context, task *corev1alpha1.Task) bool {
-		if taskRequestsExecutionWorkspace(task) {
+		if d == nil || r.ACPAdmissionGate.Check() != nil || taskRequestsExecutionWorkspace(task) || validateACPWorkspacePreflight(task) != nil {
 			return false
 		}
 		agent, err := r.resolveAgent(ctx, task)
@@ -37,24 +38,35 @@ func (r *TaskReconciler) MonitorWorkspaceMergeProbe(d *ACPDispatcher) func(conte
 			return false
 		}
 		agent = withEffectiveBuiltInContract(agent, r.Mode)
+		if r.checkBuiltInRuntimeServedByProviderProxy(agent, agentExecutionPathACP) != nil {
+			return false
+		}
 		reader := uncachedReader(r.APIReader, r.Client)
 		config, err := resolveACPAgentSessionConfiguration(ctx, reader, task, agent)
 		if err != nil {
 			return false
 		}
 		plan, err := PlanACPRuntimeWithConfiguration(task, agent, r.ACPRuntimeImages, config)
-		if err != nil {
+		if err != nil || plan.Workspace != nil || !d.Publisher.SupportsBaseMerge(ctx) {
 			return false
 		}
 		pool := &corev1alpha1.RuntimePool{}
-		if err := reader.Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: plan.PoolName}, pool); err != nil {
+		key := client.ObjectKey{Namespace: task.Namespace, Name: plan.PoolName}
+		err = reader.Get(ctx, key, pool)
+		if apierrors.IsNotFound(err) || (err == nil && pool.DeletionTimestamp.IsZero() && pool.Spec.DesiredReplicas == 0) {
+			if _, _, err := r.ensureACPRuntimePool(ctx, task.Namespace, plan); err != nil {
+				return false
+			}
+			err = reader.Get(ctx, key, pool)
+		}
+		if err != nil || !pool.DeletionTimestamp.IsZero() || pool.Spec.DesiredReplicas == 0 {
 			return false
 		}
 		if _, err := acpRuntimeDeliveryPlanForSelectedPool(plan, pool); err != nil {
 			return false
 		}
 		_, _, _, _, caps, err := d.runtimePoolClientWithCapabilities(ctx, pool, true)
-		return err == nil && d.workspaceMergeAvailable(ctx, caps)
+		return err == nil && caps != nil && caps.SupportsWorkspaceMerge
 	}
 }
 
