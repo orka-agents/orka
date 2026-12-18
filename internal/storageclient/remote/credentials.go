@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -34,40 +35,143 @@ func (t StaticToken) GoString() string { return t.String() }
 type FileToken string
 
 func (path FileToken) Token() ([]byte, error) {
+	file, err := path.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return readTokenFile(file)
+}
+
+func (path FileToken) open() (*os.File, error) {
 	file, err := os.Open(string(path)) // #nosec G304 -- operator-configured token path.
 	if err != nil {
 		return nil, fmt.Errorf("read the storage adapter token: %w", err)
 	}
-	defer func() { _ = file.Close() }()
+	return file, nil
+}
+
+func readTokenFile(file *os.File) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, maxTokenBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read the storage adapter token %s: %w", path, err)
+		return nil, fmt.Errorf("read the storage adapter token %s: %w", file.Name(), err)
 	}
 	if len(data) > maxTokenBytes {
-		return nil, fmt.Errorf("storage adapter token %s exceeds %d bytes", path, maxTokenBytes)
+		return nil, fmt.Errorf("storage adapter token %s exceeds %d bytes", file.Name(), maxTokenBytes)
 	}
 	return bytes.TrimSpace(data), nil
 }
 
+const (
+	tokenFileMaxAge = 30 * time.Second
+	tokenFileSettle = 2 * time.Second
+)
+
+type tokenFileHeader struct {
+	info   os.FileInfo
+	readAt time.Time
+	value  string
+}
+
 type bearerCredentials struct {
 	source TokenSource
+	now    func() time.Time
 
 	mu      sync.Mutex
 	failure error
+	file    *tokenFileHeader
 }
 
 func (c *bearerCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
-	token, err := c.source.Token()
-	if err == nil {
-		err = validateToken(token)
-	}
+	header, err := c.header()
 	c.mu.Lock()
 	c.failure = err
+	if err != nil {
+		c.file = nil
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "the storage adapter credential is unavailable")
 	}
-	return map[string]string{"authorization": "Bearer " + string(token)}, nil
+	return map[string]string{"authorization": header}, nil
+}
+
+func (c *bearerCredentials) header() (string, error) {
+	path, fromFile := c.source.(FileToken)
+	if !fromFile {
+		token, err := c.source.Token()
+		if err == nil {
+			err = validateToken(token)
+		}
+		if err != nil {
+			return "", err
+		}
+		return "Bearer " + string(token), nil
+	}
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
+	file, err := path.open()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read the storage adapter token %s: %w", path, err)
+	}
+	if kept := c.keptFileHeader(info, now); kept != "" {
+		return kept, nil
+	}
+	token, err := readStableTokenFile(file, info)
+	if err != nil {
+		return "", err
+	}
+	if err := validateToken(token); err != nil {
+		return "", err
+	}
+	header := "Bearer " + string(token)
+	var keep *tokenFileHeader
+	if info.Mode().IsRegular() && info.Size() > 0 && now.Sub(info.ModTime()) >= tokenFileSettle {
+		keep = &tokenFileHeader{info: info, readAt: now, value: header}
+	}
+	c.mu.Lock()
+	c.file = keep
+	c.mu.Unlock()
+	return header, nil
+}
+
+func sameTokenFile(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+}
+
+func readStableTokenFile(file *os.File, before os.FileInfo) ([]byte, error) {
+	token, err := readTokenFile(file)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("check the storage adapter token file: %w", err)
+	}
+	if !sameTokenFile(before, after) {
+		return nil, errors.New("the storage adapter token file changed during the read")
+	}
+	return token, nil
+}
+
+func (c *bearerCredentials) keptFileHeader(info os.FileInfo, now time.Time) string {
+	c.mu.Lock()
+	kept := c.file
+	c.mu.Unlock()
+	if kept == nil || now.Before(kept.readAt) || now.Sub(kept.readAt) >= tokenFileMaxAge {
+		return ""
+	}
+	if !sameTokenFile(kept.info, info) {
+		return ""
+	}
+	return kept.value
 }
 
 func (*bearerCredentials) RequireTransportSecurity() bool { return true }
