@@ -606,7 +606,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		addAIOutputWorkspace(job)
 	}
 
-	if taskNeedsWorkspaceInitContainer(task) && !isPublicationCheck(task) {
+	if taskNeedsWorkspaceInitContainer(task) {
 		b.addWorkspaceInitContainer(job, task, confinedTask)
 	}
 	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
@@ -2414,7 +2414,7 @@ func unsupportedContainerWorkspacePolicyField(workspace *corev1alpha1.WorkspaceC
 
 func taskNeedsWorkspaceInitContainer(task *corev1alpha1.Task) bool {
 	workspace := effectiveWorkspace(task)
-	if workspace == nil {
+	if workspace == nil || isPublicationCheck(task) {
 		return false
 	}
 	if taskUsesWorkspaceInitContainer(task) {

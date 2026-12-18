@@ -215,6 +215,22 @@ func (e *workspaceRejectedError) Error() string {
 	return e.publicMessage + ": " + e.detail
 }
 
+func mergeCaptureFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return sessionCreationFailed("merge workspace capture", ctx.Err())
+	}
+	for _, reason := range []error{
+		workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrPathTraversal,
+		workspacedelta.ErrReservedPath, workspacedelta.ErrExcludedPathModified, workspacedelta.ErrUnsafeFileType,
+		workspacedelta.ErrHardlinkAmbiguous, workspacedelta.ErrUnsafeSymlink, workspacedelta.ErrLimitExceeded,
+	} {
+		if errors.Is(err, reason) {
+			return sessionCreationRejected(&workspaceRejectedError{publicMessage: acp.WorkspaceValidationFailedMessage, detail: reason.Error()})
+		}
+	}
+	return sessionCreationFailed("merge workspace capture", err)
+}
+
 func sessionCreationRejected(err error) error {
 	if err == nil {
 		return nil
@@ -1167,7 +1183,7 @@ func (s *Server) createSession(
 	}
 	if merge := request.Workspace.Merge; merge != nil {
 		if err = baseline.CaptureMerge(ctx, paths.Workspace, merge.Conflicts); err != nil {
-			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationRejected(err)
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, mergeCaptureFailure(ctx, err)
 		}
 	}
 	timings.mark("baselineCapture")

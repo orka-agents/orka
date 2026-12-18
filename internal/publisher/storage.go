@@ -283,7 +283,7 @@ func (p *Publisher) RestorePrepared(ctx context.Context, prepared PreparedPublic
 	if err := os.WriteFile(candidate, bundle, 0o600); err != nil {
 		return err
 	}
-	if err := p.verifyBundle(ctx, box, candidate, prepared.CommitOID, prepared.BundleRef); err != nil {
+	if err := p.verifyBundle(ctx, box, candidate, prepared.CommitOID, prepared.BundleRef, prepared.Merge); err != nil {
 		return operationError(ErrPreparedArtifactCorrupt, "restore prepared publication", "controller-durable bundle verification failed", err)
 	}
 	if err := writeDurableFile(prepared.BundlePath, bundle, 0o600); err != nil {

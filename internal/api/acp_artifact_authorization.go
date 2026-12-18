@@ -817,7 +817,7 @@ func (s *Server) authorizePublisherArtifactRequest(ctx context.Context, request 
 		return s.authorizePublisherBundleDownload(ctx, request)
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationPublicationPreflight,
 		publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment,
-		publisherservice.OperationBranchRebase:
+		publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return fmt.Errorf("unsupported publisher artifact operation")
 }
@@ -987,7 +987,7 @@ func (s *Server) authorizePublisherParentEffect(
 		kind, aggregateID = controller.ACPCommentEffectKind, metadata.TaskID
 	case publisherservice.OperationBranchRebase:
 		kind = "publisher.branch-rebase"
-	case publisherservice.OperationPublicationReclaim:
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestCommentReceipt:
 		fallthrough
 	default:
 		return fmt.Errorf("unsupported Publisher parent operation")

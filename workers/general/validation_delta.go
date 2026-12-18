@@ -43,6 +43,18 @@ var (
 	}
 )
 
+func validationArtifactMediaType(relativeRoot string) (string, bool, error) {
+	mediaType := os.Getenv(applyDeltaMediaTypeEnv)
+	if mediaType == "" {
+		return artifactcap.MediaTypeWorkspaceDelta, false, nil
+	}
+	if mediaType != artifactcap.MediaTypeWorkspaceDelta &&
+		(mediaType != artifactcap.MediaTypeWorkspaceTar || relativeRoot != "") {
+		return "", false, fmt.Errorf("%w: invalid validation artifact type", errValidationDeltaUnavailable)
+	}
+	return mediaType, true, nil
+}
+
 func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	targetRoot := workspaceDir
 	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
@@ -62,14 +74,9 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	if err != nil || contentLength < 0 {
 		return fmt.Errorf("%w: workspace delta content length %q is invalid", errValidationDeltaUnavailable, lengthText)
 	}
-	mediaType := os.Getenv(applyDeltaMediaTypeEnv)
-	projected := mediaType != ""
-	if mediaType == "" {
-		mediaType = artifactcap.MediaTypeWorkspaceDelta
-	}
-	if mediaType != artifactcap.MediaTypeWorkspaceDelta &&
-		(mediaType != artifactcap.MediaTypeWorkspaceTar || relativeRoot != "") {
-		return fmt.Errorf("%w: invalid validation artifact type", errValidationDeltaUnavailable)
+	mediaType, projected, err := validationArtifactMediaType(relativeRoot)
+	if err != nil {
+		return err
 	}
 	maxBytes := max(artifactcap.DefaultWorkspaceArtifactMaxBytes, contentLength)
 	capabilityBytes, err := os.ReadFile(capabilityFile)

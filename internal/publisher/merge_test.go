@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orka-agents/orka/internal/workspacedelta"
 )
@@ -204,4 +206,246 @@ func TestBaseMergePreservesAnEmptyPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPreparedCommit(t, prepared, r.BaselineOID+" "+r.Merge.OID, r.CommitMessage, r.CommitTimestamp)
+}
+
+func TestBaseMergeProtectsRenamedDestination(t *testing.T) {
+	f, r := mergeFixture(t, false)
+	runTestGit(t, f.seed, nil, "checkout", "-b", "renamed", r.BaselineOID)
+	if err := os.MkdirAll(filepath.Join(f.seed, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "mv", "keep.txt", ".github/workflows/build.yml")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "-m", "rename in head")
+	head := strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD"))
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("renamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	run := p.mergeRunner(t.Context(), box, filepath.Join(f.seed, ".git"))
+	if _, _, err := r.Merge.Tree(run, r.Source.URL, head); err == nil || !strings.Contains(err.Error(), "protected") {
+		t.Fatalf("base change followed a rename into a workflow: %v", err)
+	}
+}
+
+func TestBaseMergeChecksResolvedAndDeclaredFiles(t *testing.T) {
+	f, r := mergeFixture(t, true)
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("markers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	repo := filepath.Join(f.seed, ".git")
+	check := func() error {
+		t.Helper()
+		runTestGit(t, f.seed, nil, "add", "--all")
+		tree := strings.TrimSpace(runTestGit(t, f.seed, nil, "write-tree"))
+		return p.checkMergeTree(t.Context(), box, repo, r, tree)
+	}
+	t.Run("heading", func(t *testing.T) {
+		mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), "Installation\n============\n", 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("large resolution", func(t *testing.T) {
+		mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), strings.Repeat("resolved\n", 140000), 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("indented markers", func(t *testing.T) {
+		for _, marker := range []string{"   <<<<<<< HEAD", "\t>>>>>>> base", " \t||||||| ancestor"} {
+			mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), marker+"\n", 0644)
+			if err := check(); err == nil || !strings.Contains(err.Error(), "unresolved") {
+				t.Fatalf("accepted indented marker: %v", err)
+			}
+		}
+	})
+	t.Run("relocated markers", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(f.seed, "keep.txt")); err != nil {
+			t.Fatal(err)
+		}
+		r.DeliberateEdits = []string{"moved[1].txt"}
+		file := filepath.Join(f.seed, r.DeliberateEdits[0])
+		mustWriteFile(t, file, strings.Repeat("text\n", 220000)+"<<<<<<< head\nleft\n=======\nright\n>>>>>>> base\n", 0o644)
+		if err := check(); err == nil || !strings.Contains(err.Error(), "unresolved") {
+			t.Fatalf("moved markers: %v", err)
+		}
+		mustWriteFile(t, file, "resolved\n", 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestBaseMergeFetchInterruptionIsNotMovement(t *testing.T) {
+	base := &BaseMerge{Ref: "refs/heads/main", OID: strings.Repeat("a", 40)}
+	failure := func(...string) (string, error) { return "", context.DeadlineExceeded }
+	if err := base.Fetch(failure, ""); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("interrupted fetch: %v", err)
+	}
+}
+
+func TestBaseMergeAncestryInterruption(t *testing.T) {
+	base := BaseMerge{Ref: "refs/heads/main", OID: strings.Repeat("b", 40)}
+	run := func(args ...string) (string, error) {
+		if args[0] == "merge-base" {
+			return "", context.DeadlineExceeded
+		}
+		return base.OID, nil
+	}
+	if err := base.Fetch(run, ""); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("failed ancestry lookup became a branch movement: %v", err)
+	}
+}
+
+func TestBaseMergeMultipleCommonAncestors(t *testing.T) {
+	f := newRepositoryFixture(t, false)
+	repo := filepath.Join(f.seed, ".git")
+	tree := strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD^{tree}"))
+	commit := func(message string, parents ...string) string {
+		t.Helper()
+		args := make([]string, 0, 4+2*len(parents))
+		args = append(args, "commit-tree", tree, "-m", message)
+		for _, parent := range parents {
+			args = append(args, "-p", parent)
+		}
+		return strings.TrimSpace(runTestGit(t, f.seed, fixedCommitEnvironment(), args...))
+	}
+	a, b := commit("left", f.baselineOID), commit("right", f.baselineOID)
+	head, base := commit("one", a, b), commit("two", b, a)
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("cross")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	run := p.mergeRunner(t.Context(), box, repo)
+	m := BaseMerge{Ref: "refs/heads/cross", OID: base}
+	runTestGit(t, f.seed, nil, "push", f.source.URL, base+":"+m.Ref)
+	got, conflicts, err := m.Tree(run, f.source.URL, head)
+	if err != nil || got != tree || len(conflicts) != 0 {
+		t.Fatalf("crossed parents: %s %v %v", got, conflicts, err)
+	}
+	if _, _, err := m.Tree(run, f.source.URL, commit("unrelated")); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unrelated history: %v", err)
+	}
+}
+
+func TestBaseMergeRepositoryBudget(t *testing.T) {
+	for _, test := range []string{"fits", "before", "during", "after"} {
+		t.Run(test, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			repo := t.TempDir()
+			dir := filepath.Join(repo, "objects", "pack")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteFile(t, filepath.Join(dir, "head.pack"), "head", 0600)
+			write := func() { mustWriteFile(t, filepath.Join(dir, "tmp_pack"), "base", 0600) }
+			if test == "before" {
+				write()
+			}
+			called := false
+			got, err := runWithMergeLimit(ctx, repo, 7, func(run context.Context) (string, error) {
+				called = true
+				if test == "after" || test == "during" {
+					write()
+				}
+				if test == "during" {
+					<-run.Done()
+					return "", run.Err()
+				}
+				return "ok", nil
+			})
+			if test == "fits" {
+				if err != nil || got != "ok" {
+					t.Fatalf("valid budget: %v", err)
+				}
+			} else if !errors.Is(err, ErrInvalidRequest) || got != "" || called == (test == "before") {
+				t.Fatalf("budget failed: %q called %t error %v", got, called, err)
+			}
+		})
+	}
+}
+
+func TestBaseMergeBoundedFetches(t *testing.T) {
+	f, req := mergeFixture(t, false)
+	p := newTestPublisher(t)
+	var commands [][]string
+	p.commandRecord = func(args []string) { commands = append(commands, args) }
+	prepared, err := p.Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := branchClaim(f.target, req.RemoteBefore)
+	if _, err := p.Publish(t.Context(), publishRequest(prepared, "publish-checked", claim)); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "fetch", f.source.URL, testPublicationRef)
+	runTestGit(t, f.seed, nil, "checkout", "--detach", "FETCH_HEAD")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "--allow-empty", "-m", "followup")
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:"+testPublicationRef)
+	got, err := p.Verify(t.Context(), verifyRequest(prepared, "verify-checked", claim))
+	if err != nil || got.Outcome != DeliveredSuperseded {
+		t.Fatalf("verify moved head: %v, %s", err, got.Outcome)
+	}
+	headFetches := 0
+	for _, cmd := range commands {
+		if !slices.Contains(cmd, "fetch") {
+			continue
+		}
+		if slices.Contains(cmd, req.SourceRef+":refs/orka/source") {
+			headFetches++
+		}
+		if !slices.Contains(cmd, "fetch.unpackLimit=1") || slices.Contains(cmd, "--depth=1") {
+			t.Errorf("unguarded merge fetch for %s", cmd[len(cmd)-1])
+		}
+	}
+	if headFetches != 1 {
+		t.Errorf("head fetched %d times during preparation, want one", headFetches)
+	}
+}
+
+func TestBaseMergePrepareInterruption(t *testing.T) {
+	_, request := mergeFixture(t, true)
+	for _, tc := range []struct {
+		name, command string
+		occurrence    int
+	}{
+		{"head-fsck", "fsck", 1},
+		{"base-fsck", "fsck", 2},
+		{"conflict-check", "grep", 1},
+		{"resolved-entry", "ls-tree", 1},
+		{"resolution-check", "grep", 2},
+		{"publication-diff", "diff", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPublisher(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			count := 0
+			p.commandRecord = func(args []string) {
+				if !slices.Contains(args, tc.command) || (tc.command == "ls-tree" && !slices.Contains(args, ":(literal)keep.txt")) {
+					return
+				}
+				count++
+				if count == tc.occurrence {
+					cancel()
+				}
+			}
+			_, err := p.Prepare(ctx, request)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrSourceMoved) || errors.Is(err, ErrPreparedArtifactCorrupt) {
+				t.Fatalf("interrupted after %d matching calls: %v", count, err)
+			}
+			p.commandRecord = nil
+			if _, err := p.Prepare(t.Context(), request); err != nil {
+				t.Fatalf("retry interrupted preparation: %v", err)
+			}
+		})
+	}
 }

@@ -554,11 +554,14 @@ func (r *gitRunner) prepareWorkspaceRepository(ctx context.Context, repositoryUR
 	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, "init", "--bare", "--object-format="+format, "--", repositoryPath); err != nil {
 		return nil, "", "", err
 	}
-	args := []string{"--git-dir=" + repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules"}
+	args := []string{"fetch", "--no-tags", "--no-recurse-submodules"}
 	if shallow {
-		args = append(args, "--depth=1")
+		args = append(args, "--depth=1", "--", repositoryURL, ref+":refs/orka/source")
+		_, err = r.run(ctx, box, box.root, r.maxCommandOutput, append([]string{"--git-dir=" + repositoryPath}, args...)...)
+	} else {
+		_, err = r.mergeRunner(ctx, box, repositoryPath)(append(args, "--", repositoryURL, ref+":refs/orka/source")...)
 	}
-	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, append(args, "--", repositoryURL, ref+":refs/orka/source")...); err != nil {
+	if err != nil {
 		return nil, "", "", err
 	}
 	resolved, err := r.run(ctx, box, box.root, 256, "--git-dir="+repositoryPath, "rev-parse", "--verify", "refs/orka/source^{commit}")
@@ -569,6 +572,12 @@ func (r *gitRunner) prepareWorkspaceRepository(ctx context.Context, repositoryUR
 		return nil, "", "", apiError(ErrSCMTransport, "source_moved", "fetched source ref did not match the persisted baseline", 409, false, nil)
 	}
 	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, "--git-dir="+repositoryPath, "fsck", "--strict", "--no-reflogs", "--no-progress", baselineOID); err != nil {
+		if ctx.Err() != nil {
+			return nil, "", "", ctx.Err()
+		}
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() < 1 {
+			return nil, "", "", err
+		}
 		return nil, "", "", apiError(ErrSCMTransport, "source_corrupt", "fetched source objects failed strict validation", 502, false, err)
 	}
 	tree, err := r.run(ctx, box, box.root, 256, "--git-dir="+repositoryPath, "rev-parse", "--verify", baselineOID+"^{tree}")
@@ -688,3 +697,16 @@ func (b *limitedBuffer) Write(value []byte) (int, error) {
 
 func (b *limitedBuffer) Bytes() []byte  { return append([]byte(nil), b.buffer.Bytes()...) }
 func (b *limitedBuffer) String() string { return b.buffer.String() }
+
+func (runner *gitRunner) mergeRunner(ctx context.Context, box *gitSandbox, repo string) publisher.MergeGit {
+	return publisher.LimitMergeGit(ctx, repo, func(ctx context.Context, args ...string) (string, error) {
+		result, err := runner.run(ctx, box, box.root, 0, append([]string{"--git-dir=" + repo}, args...)...)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if failure, ok := errors.AsType[*operationError](err); ok && failure.code == "scm_output_limit" {
+			return "", err
+		}
+		return string(result.stdout), err
+	})
+}

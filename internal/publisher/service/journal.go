@@ -28,6 +28,7 @@ const (
 )
 
 type journalRecord struct {
+	replay        bool
 	Version       string                    `json:"version"`
 	Operation     Operation                 `json:"operation"`
 	Metadata      OperationMetadata         `json:"metadata"`
@@ -43,13 +44,17 @@ type journalRecord struct {
 
 type journalStore struct {
 	root     string
+	comments string
 	objects  string
 	maxBytes int64
 	now      func() time.Time
 	mu       sync.Mutex
 }
 
-func newJournalStore(root string, maxBytes int64, now func() time.Time) (*journalStore, error) {
+func newJournalStore(root, comments string, maxBytes int64, now func() time.Time) (*journalStore, error) {
+	if root == comments || strings.HasPrefix(comments, root+string(filepath.Separator)) || strings.HasPrefix(root, comments+string(filepath.Separator)) {
+		return nil, fmt.Errorf("publisher journal directories must be disjoint")
+	}
 	if err := ensurePrivateDirectory(root); err != nil {
 		return nil, fmt.Errorf("prepare journal root: %w", err)
 	}
@@ -57,7 +62,10 @@ func newJournalStore(root string, maxBytes int64, now func() time.Time) (*journa
 	if err := ensurePrivateDirectory(objects); err != nil {
 		return nil, fmt.Errorf("prepare workspace object root: %w", err)
 	}
-	store := &journalStore{root: root, objects: objects, maxBytes: maxBytes, now: now}
+	if err := ensurePrivateDirectory(comments); err != nil {
+		return nil, fmt.Errorf("prepare publication comment journal: %w", err)
+	}
+	store := &journalStore{root: root, comments: comments, objects: objects, maxBytes: maxBytes, now: now}
 	if err := store.reclaimLocked("", ""); err != nil {
 		return nil, err
 	}
@@ -84,6 +92,7 @@ func (s *journalStore) begin(ctx context.Context, operation Operation, metadata 
 		if record.Operation != operation || record.Metadata != metadata || !constantEqual(record.RequestDigest, requestDigest) {
 			return journalRecord{}, false, apiError(ErrOperationConflict, "operation_conflict", "operation ID was reused with different content", 409, false, nil)
 		}
+		record.replay = true
 		return record, true, nil
 	}
 	now := s.now().UTC()
@@ -281,23 +290,46 @@ func (s *journalStore) openWorkspaceObject(digest string, size int64) (*os.File,
 	return os.Open(path)
 }
 
-func (s *journalStore) readLocked(operationID string) (journalRecord, bool, error) {
-	path := s.recordPath(operationID)
-	data, err := readRegularFile(path, 4<<20)
-	if errors.Is(err, os.ErrNotExist) {
+func (s *journalStore) commentReceipt(metadata OperationMetadata, digest string) (journalRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, found, err := s.readLocked(metadata.OperationID)
+	if err != nil || !found {
+		return journalRecord{}, false, err
+	}
+	if record.Operation != OperationPullRequestComment || record.Metadata != metadata || !constantEqual(record.RequestDigest, digest) {
+		return journalRecord{}, false, apiError(ErrOperationConflict, "operation_conflict", "comment receipt does not match the request", 409, false, nil)
+	}
+	if record.State != journalCompleted || record.StatusCode != 200 {
 		return journalRecord{}, false, nil
 	}
-	if err != nil {
-		return journalRecord{}, false, err
-	}
-	var record journalRecord
-	if err := decodeStrict(data, &record); err != nil {
-		return journalRecord{}, false, fmt.Errorf("decode durable operation journal: %w", err)
-	}
-	if err := validateJournalRecord(record, operationID); err != nil {
-		return journalRecord{}, false, err
-	}
 	return record, true, nil
+}
+
+func (s *journalStore) readLocked(operationID string) (journalRecord, bool, error) {
+	var record journalRecord
+	found := false
+	for _, root := range []string{s.root, s.comments} {
+		path := journalPath(root, operationID)
+		data, err := readRegularFile(path, 4<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return journalRecord{}, false, err
+		}
+		if found {
+			return journalRecord{}, false, ErrOperationConflict
+		}
+		if err := decodeStrict(data, &record); err != nil {
+			return journalRecord{}, false, fmt.Errorf("decode durable operation journal: %w", err)
+		}
+		if err := validateJournalRecord(record, operationID); err != nil || s.recordPath(record.Operation, operationID) != path {
+			return journalRecord{}, false, fmt.Errorf("durable operation journal is corrupt")
+		}
+		found = true
+	}
+	return record, found, nil
 }
 
 func (s *journalStore) writeLocked(record journalRecord) error {
@@ -309,7 +341,7 @@ func (s *journalStore) writeLocked(record journalRecord) error {
 		return err
 	}
 	data = append(data, '\n')
-	path := s.recordPath(record.Metadata.OperationID)
+	path := s.recordPath(record.Operation, record.Metadata.OperationID)
 	var oldSize int64
 	if info, statErr := os.Lstat(path); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
@@ -380,7 +412,7 @@ func (s *journalStore) reclaimJournalRecordsLocked(
 	protectedOperationID string,
 	replayCutoff time.Time,
 ) error {
-	rootChanged := false
+	changed := make(map[string]bool)
 	for _, entry := range records {
 		record := entry.record
 		if record.Metadata.OperationID == protectedOperationID || record.State == journalStarted {
@@ -395,10 +427,12 @@ func (s *journalStore) reclaimJournalRecordsLocked(
 		if err := os.Remove(entry.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		rootChanged = true
+		changed[filepath.Dir(entry.path)] = true
 	}
-	if rootChanged {
-		return syncDirectory(s.root)
+	for root := range changed {
+		if err := syncDirectory(root); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -444,13 +478,25 @@ func (s *journalStore) reclaimWorkspaceObjectsLocked(liveWorkspaceObjects map[st
 }
 
 func (s *journalStore) journalRecordsLocked() ([]journalDiskRecord, error) {
-	entries, err := os.ReadDir(s.root)
+	records, err := s.recordsInLocked(s.root)
+	if err != nil {
+		return nil, err
+	}
+	comments, err := s.recordsInLocked(s.comments)
+	if err != nil {
+		return nil, err
+	}
+	return append(records, comments...), nil
+}
+
+func (s *journalStore) recordsInLocked(root string) ([]journalDiskRecord, error) {
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
 	records := make([]journalDiskRecord, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Name() == filepath.Base(s.objects) {
+		if root == s.root && entry.Name() == filepath.Base(s.objects) {
 			if !entry.IsDir() {
 				return nil, fmt.Errorf("workspace object root is not a directory")
 			}
@@ -461,7 +507,7 @@ func (s *journalStore) journalRecordsLocked() ([]journalDiskRecord, error) {
 			return nil, infoErr
 		}
 		if info.Mode().IsRegular() && strings.HasPrefix(entry.Name(), ".orka-publisher-") && strings.HasSuffix(entry.Name(), ".tmp") {
-			if err := os.Remove(filepath.Join(s.root, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.Remove(filepath.Join(root, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
 			continue
@@ -469,7 +515,7 @@ func (s *journalStore) journalRecordsLocked() ([]journalDiskRecord, error) {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			return nil, fmt.Errorf("durable publisher volume contains an unsafe journal entry")
 		}
-		path := filepath.Join(s.root, entry.Name())
+		path := filepath.Join(root, entry.Name())
 		data, readErr := readRegularFile(path, 4<<20)
 		if readErr != nil {
 			return nil, readErr
@@ -478,7 +524,7 @@ func (s *journalStore) journalRecordsLocked() ([]journalDiskRecord, error) {
 		if decodeErr := decodeStrict(data, &record); decodeErr != nil {
 			return nil, fmt.Errorf("decode durable operation journal: %w", decodeErr)
 		}
-		if validateErr := validateJournalRecord(record, record.Metadata.OperationID); validateErr != nil || s.recordPath(record.Metadata.OperationID) != path {
+		if validateErr := validateJournalRecord(record, record.Metadata.OperationID); validateErr != nil || s.recordPath(record.Operation, record.Metadata.OperationID) != path {
 			return nil, fmt.Errorf("durable operation journal is corrupt")
 		}
 		records = append(records, journalDiskRecord{path: path, record: record})
@@ -528,7 +574,7 @@ func journalOperationRank(operation Operation) int {
 		return 5
 	case OperationPublicationReclaim:
 		return 6
-	case OperationBranchRebase:
+	case OperationBranchRebase, OperationPullRequestCommentReceipt:
 	}
 	return 0
 }
@@ -544,7 +590,7 @@ func syncDirectory(path string) error {
 
 func (s *journalStore) totalBytes() (int64, error) {
 	var total int64
-	err := filepath.WalkDir(s.root, func(path string, entry os.DirEntry, walkErr error) error {
+	visit := func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -562,12 +608,24 @@ func (s *journalStore) totalBytes() (int64, error) {
 			total += info.Size()
 		}
 		return nil
-	})
-	return total, err
+	}
+	for _, root := range []string{s.root, s.comments} {
+		if err := filepath.WalkDir(root, visit); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
 }
 
-func (s *journalStore) recordPath(operationID string) string {
-	return filepath.Join(s.root, hashID("operation", operationID)+".json")
+func (s *journalStore) recordPath(operation Operation, operationID string) string {
+	if operation == OperationPullRequestComment {
+		return journalPath(s.comments, operationID)
+	}
+	return journalPath(s.root, operationID)
+}
+
+func journalPath(root, operationID string) string {
+	return filepath.Join(root, hashID("operation", operationID)+".json")
 }
 
 func validateJournalRecord(record journalRecord, operationID string) error {

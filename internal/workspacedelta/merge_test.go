@@ -66,3 +66,41 @@ func TestBaseMergeCanRecordAnUnchangedTree(t *testing.T) {
 		t.Fatalf("merge without content changes: %v, %s", err, result.Classification)
 	}
 }
+
+func TestBaseMergeEditsExcludeDirectories(t *testing.T) {
+	head := t.TempDir()
+	add := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(head, "src", dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(head, "src", dir, "a.go"), []byte("package a\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(dir string) {
+		t.Helper()
+		if err := os.RemoveAll(filepath.Join(head, "src", dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("restored")
+	base, err := Capture(head, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove("restored")
+	add("deleted")
+	if err := base.CaptureMerge(t.Context(), head, nil); err != nil {
+		t.Fatal(err)
+	}
+	remove("deleted")
+	add("restored")
+	delta, err := BuildWithLimits(base, head, IntentWrite, BuildLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(delta.MergeEdits, []string{"src/deleted/a.go", "src/restored/a.go"}) {
+		t.Fatalf("Git paths: %v", delta.MergeEdits)
+	}
+}

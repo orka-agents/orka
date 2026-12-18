@@ -2598,6 +2598,9 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 	if !prepared {
 		return fmt.Errorf("%w: RuntimeSession publication finalization is not ready for Session settlement", store.ErrNotReady)
 	}
+	if err := d.recoverPublicationComment(ctx, task, attempt, fence); err != nil {
+		return err
+	}
 	session, err := d.recoveredTaskSession(ctx, task, attempt)
 	if err != nil || session == nil {
 		return err

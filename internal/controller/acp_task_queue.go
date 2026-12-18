@@ -1319,7 +1319,11 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		if err != nil {
 			return err
 		}
-		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || strings.TrimPrefix(workspace.PushBranch, "refs/heads/") == strings.TrimPrefix(merge.Ref, "refs/heads/") {
+		head, err := canonicalWorkspaceBranchRef(workspace.PushBranch)
+		if err != nil || strings.TrimSpace(workspace.PushBranch) == "" {
+			return fmt.Errorf("workspace.mergeSHA requires an explicit pushBranch")
+		}
+		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || head == merge.Ref {
 			return fmt.Errorf("workspace.mergeSHA requires a same-repository root write workspace and distinct head and base branches")
 		}
 	}
@@ -1424,14 +1428,14 @@ func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context
 	if !reflect.DeepEqual(spec, publicationComment(live)) {
 		return "workspace.publication.comment differs from the frozen Task", nil
 	}
-	mergeSupported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
-	var commentSupported bool
-	if spec != nil {
-		supported, err := publisherSupportsComment(ctx, r.Publisher)
-		if err != nil {
-			return "", err
-		}
-		commentSupported = supported
+	admitted := live.Status.Execution != nil && (live.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		live.Status.Execution.State == corev1alpha1.TaskExecutionStateReserved)
+	if admitted || merge == nil && spec == nil {
+		return "", nil
+	}
+	mergeSupported, commentSupported, err := r.Publisher.PublicationSupport(ctx)
+	if err != nil {
+		return "", err
 	}
 	if reason := missingPublicationCapability(frozen, mergeSupported, commentSupported); reason != "" {
 		return reason, nil

@@ -15,6 +15,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/controller"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/operatoraccess"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -307,7 +308,7 @@ func publicationCredentialBinding(
 	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
-		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return nil, ""
 }
@@ -348,10 +349,14 @@ func commentCredentialAllowed(task *corev1alpha1.Task, role publisherservice.Cre
 	if role != publisherservice.CredentialRoleForge || task == nil || !task.DeletionTimestamp.IsZero() || task.Spec.Type != corev1alpha1.TaskTypeAgent {
 		return false
 	}
+	if _, cancelled := task.Annotations[labels.AnnotationCancelRequested]; cancelled || task.Status.Phase.IsTerminal() {
+		return false
+	}
 	workspace, delivery := task.Spec.Workspace, task.Status.Delivery
 	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite || workspace.Publication == nil ||
 		workspace.Publication.Comment == nil || workspace.Publication.Comment.Source != corev1alpha1.TaskPublicationCommentSourceTaskResult ||
-		delivery == nil || delivery.Comment != nil || string(delivery.State) != string(delivery.Outcome) {
+		delivery == nil || delivery.Comment != nil || delivery.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish ||
+		string(delivery.State) != string(delivery.Outcome) {
 		return false
 	}
 	return delivery.State == corev1alpha1.TaskDeliveryStateVerifiedExact || delivery.State == corev1alpha1.TaskDeliveryStateDeliveredSuperseded ||
@@ -373,7 +378,7 @@ func publicationCredentialOperation(operation publisherservice.Operation) (strin
 	case publisherservice.OperationPullRequestReconcile:
 		return "pr-reconcile", store.PublicationVerifying, publisherservice.CredentialForgeToken
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
-		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return "", "", ""
 }
@@ -395,7 +400,7 @@ func promptCredentialRoleForOperation(operation publisherservice.Operation) stri
 		return string(store.PromptCredentialTargetWrite)
 	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return string(store.PromptCredentialForge)
-	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return ""
 }

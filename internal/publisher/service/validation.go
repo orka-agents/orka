@@ -32,7 +32,7 @@ func (m OperationMetadata) validateFor(operation Operation) error {
 		return err
 	}
 	switch operation {
-	case OperationWorkspaceResolve, OperationWorkspacePrepare, OperationPullRequestComment:
+	case OperationWorkspaceResolve, OperationWorkspacePrepare, OperationPullRequestComment, OperationPullRequestCommentReceipt:
 		if m.TaskID == "" || m.PublicationID != "" {
 			return invalidRequest("workspace operation requires exactly one Task identity", nil)
 		}

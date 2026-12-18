@@ -157,11 +157,17 @@ Set `ref` and `expectedRemoteSHA` to the full head commit ID, `pushBranch` to th
 for ordinary single-parent publication. The publisher advertises `baseMerge` at
 `/v1/capabilities?features=base-merge.v1`. The built-in runtime must also advertise
 `supportsWorkspaceMerge`. A missing capability fails the Task before its prompt with
-`PublicationCapabilityUnavailable`. For a monitor repair, the controller checks the publisher,
-starts the built-in runtime pool if it is absent or idle, and waits for the runtime to
-advertise merge support before creating the Task.
+`PublicationCapabilityUnavailable`. A temporary failure to check publisher capabilities
+requeues the Task before inference. This option applies to explicit agent Tasks.
+Ordinary RepositoryMonitor repairs continue to publish single-parent commits.
 
-The publisher computes the merge in a clean Git repository. The runtime gets the merged
+The publisher computes the merge in a clean Git repository with complete history.
+For an exact head ID, the publisher verifies the pinned commit during the full fetch
+without downloading a shallow copy first. Named refs still require resolution.
+The publisher checks the combined size of Git objects in each temporary repository during
+fetches, bundle imports and merge computation and rejects a repository exceeding 512 MiB.
+A transfer can exceed this threshold between samples. Keep the publisher temporary
+volume bounded and allow for concurrent requests. The runtime gets the merged
 files with text conflict markers and uses a separate copy of the head as the delta baseline.
 It receives neither Git history nor repository credentials. Use a fresh workspace.
 Ignored base files, protected changes and unsupported conflicts stop publication.

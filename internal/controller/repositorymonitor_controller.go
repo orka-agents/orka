@@ -83,7 +83,6 @@ const (
 )
 
 type RepositoryMonitorReconciler struct {
-	MergeAvailable func(context.Context, *corev1alpha1.Task) bool
 	client.Client
 	APIReader                 client.Reader
 	Scheme                    *runtime.Scheme
