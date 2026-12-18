@@ -33,6 +33,57 @@ func TestACPDispatcherWakeCoalesces(t *testing.T) {
 	}
 }
 
+func TestACPDispatcherWakesWhenAWantedSlotFrees(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		wanted      bool
+		freeAlready bool
+		held        time.Duration
+		want        bool
+	}{
+		{name: "Tasks were left waiting for a slot", wanted: true, held: time.Minute, want: true},
+		{name: "no Task needed the slot", held: time.Minute},
+		{name: "slot freed while the scan gave up", wanted: true, freeAlready: true, want: true},
+		{name: "execution that failed at once keeps the periodic retry", wanted: true, held: time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &ACPDispatcher{Interval: time.Second, sem: make(chan struct{}, 1)}
+			if !tc.freeAlready {
+				d.sem <- struct{}{}
+			}
+			if tc.wanted {
+				d.wakeWhenSlotFrees()
+			}
+			if !tc.freeAlready {
+				if len(d.wakeChannel()) != 0 {
+					t.Fatal("the dispatcher woke before the slot was free")
+				}
+				d.releaseDispatchSlot(tc.held)
+			}
+			if woke := len(d.wakeChannel()) != 0; woke != tc.want {
+				t.Fatalf("woke = %v, want %v", woke, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPDispatcherScanAsksForASlotOnlyWhenTasksWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	saturated := newPickupLoadFixture(t, ctx, 2, 1, 0)
+	saturated.scan(t, ctx)
+	if !saturated.dispatcher.slotsWanted.Load() {
+		t.Fatal("a scan that ran out of worker slots must ask to be woken")
+	}
+	idle := newPickupLoadFixture(t, ctx, 2, 1, 4)
+	idle.dispatcher.slotsWanted.Store(true)
+	idle.scan(t, ctx)
+	if idle.dispatcher.slotsWanted.Load() {
+		t.Fatal("a scan with free worker slots must not ask to be woken")
+	}
+}
+
 func TestWaitForNextDispatchScan(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

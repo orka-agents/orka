@@ -426,7 +426,24 @@ func (d *ACPDispatcher) reconcileExpiredExternalEffects(ctx context.Context, tas
 			approvalEffects[effect.Spec.ID] = candidate
 		}
 	}
-	return d.reconcileMCPApprovalExecutions(ctx, fence, tasks, approvalEffects)
+	return d.reconcileMCPApprovalExecutions(ctx, fence, mcpApprovalEffectOwnerTasks(tasks, approvalEffects), approvalEffects)
+}
+
+func mcpApprovalEffectOwnerTasks(tasks []corev1alpha1.Task, effects map[string]acpMCPApprovalEffect) []corev1alpha1.Task {
+	if len(effects) == 0 {
+		return nil
+	}
+	owners := make(map[acpMCPApprovalTaskKey]struct{}, len(effects))
+	for _, effect := range effects {
+		owners[acpMCPApprovalTaskKey{namespace: effect.Identity.Namespace, uid: effect.taskUID}] = struct{}{}
+	}
+	owned := make([]corev1alpha1.Task, 0, len(owners))
+	for i := range tasks {
+		if _, owns := owners[acpMCPApprovalTaskKey{namespace: tasks[i].Namespace, uid: tasks[i].UID}]; owns {
+			owned = append(owned, *tasks[i].DeepCopy())
+		}
+	}
+	return owned
 }
 
 func RunExternalEffectWithReplayCallTimeout[T any](

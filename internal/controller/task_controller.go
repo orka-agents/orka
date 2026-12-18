@@ -391,6 +391,7 @@ func (r *TaskReconciler) admitNewTask(ctx context.Context, req ctrl.Request, tas
 }
 
 func (r *TaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	ctx = withValidatedAgentExecutionSnapshotPass(ctx)
 	log := logf.FromContext(ctx)
 
 	task := &corev1alpha1.Task{}
@@ -2068,7 +2069,7 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		if err := r.syncACPWaitingForApproval(ctx, task); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		return acpBackgroundRecheck(time.Second), nil
 	}
 
 	if task.Spec.Timeout != nil && task.Status.StartTime != nil {
