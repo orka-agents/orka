@@ -1272,11 +1272,24 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		findings = []store.Finding{}
 	}
 
+	scanRuns := map[string]*store.ScanRun{}
 	for i := range findings {
-		if findings[i].ScanRunID == "" {
+		id := findings[i].ScanRunID
+		if id == "" {
 			continue
 		}
-		if run, err := h.securityStore.GetScanRun(c.Context(), namespace, findings[i].ScanRunID); err == nil {
+		run, loaded := scanRuns[id]
+		if !loaded {
+			found, runErr := h.securityStore.GetScanRun(c.Context(), namespace, id)
+			if runErr != nil && !errors.Is(runErr, store.ErrNotFound) {
+				continue
+			}
+			if runErr == nil {
+				run = found
+			}
+			scanRuns[id] = run
+		}
+		if run != nil {
 			findings[i].ScanTaskName = run.TaskName
 		}
 	}
