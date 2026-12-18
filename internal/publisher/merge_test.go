@@ -205,3 +205,76 @@ func TestBaseMergePreservesAnEmptyPatch(t *testing.T) {
 	}
 	assertPreparedCommit(t, prepared, r.BaselineOID+" "+r.Merge.OID, r.CommitMessage, r.CommitTimestamp)
 }
+
+func TestBaseMergeProtectsRenamedDestination(t *testing.T) {
+	f, r := mergeFixture(t, false)
+	runTestGit(t, f.seed, nil, "checkout", "-b", "renamed", r.BaselineOID)
+	if err := os.MkdirAll(filepath.Join(f.seed, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "mv", "keep.txt", ".github/workflows/build.yml")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "-m", "rename in head")
+	head := strings.TrimSpace(runTestGit(t, f.seed, nil, "rev-parse", "HEAD"))
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("renamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	run := p.mergeRunner(t.Context(), box, filepath.Join(f.seed, ".git"))
+	if _, _, err := r.Merge.Tree(run, r.Source.URL, head); err == nil || !strings.Contains(err.Error(), "protected") {
+		t.Fatalf("base change followed a rename into a workflow: %v", err)
+	}
+}
+
+func TestBaseMergeChecksResolvedAndDeclaredFiles(t *testing.T) {
+	f, r := mergeFixture(t, true)
+	p := newTestPublisher(t)
+	box, err := p.newSandbox("markers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = box.Close() }()
+	repo := filepath.Join(f.seed, ".git")
+	check := func() error {
+		t.Helper()
+		runTestGit(t, f.seed, nil, "add", "--all")
+		tree := strings.TrimSpace(runTestGit(t, f.seed, nil, "write-tree"))
+		return p.checkMergeTree(t.Context(), box, repo, r, tree)
+	}
+	t.Run("heading", func(t *testing.T) {
+		mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), "Installation\n============\n", 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("large resolution", func(t *testing.T) {
+		mustWriteFile(t, filepath.Join(f.seed, "keep.txt"), strings.Repeat("resolved\n", 140000), 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("relocated markers", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(f.seed, "keep.txt")); err != nil {
+			t.Fatal(err)
+		}
+		r.DeliberateEdits = []string{"moved[1].txt"}
+		file := filepath.Join(f.seed, r.DeliberateEdits[0])
+		mustWriteFile(t, file, strings.Repeat("text\n", 220000)+"<<<<<<< head\nleft\n=======\nright\n>>>>>>> base\n", 0o644)
+		if err := check(); err == nil || !strings.Contains(err.Error(), "unresolved") {
+			t.Fatalf("moved markers: %v", err)
+		}
+		mustWriteFile(t, file, "resolved\n", 0o644)
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestBaseMergeFetchInterruptionIsNotMovement(t *testing.T) {
+	base := &BaseMerge{Ref: "refs/heads/main", OID: strings.Repeat("a", 40)}
+	failure := func(...string) (string, error) { return "", context.DeadlineExceeded }
+	if err := base.Fetch(failure, ""); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrSourceMoved) {
+		t.Fatalf("interrupted fetch: %v", err)
+	}
+}

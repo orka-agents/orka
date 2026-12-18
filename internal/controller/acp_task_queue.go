@@ -123,7 +123,9 @@ func (r *TaskReconciler) queueACPRuntimeTask(ctx context.Context, task *corev1al
 	if err := validateACPWorkspacePreflight(frozenTask); err != nil {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReason("InvalidWorkspace"), err.Error())
 	}
-	if message := r.unavailableACPPublicationCapability(ctx, frozenTask, task); message != "" {
+	if message, capabilityErr := r.unavailableACPPublicationCapability(ctx, frozenTask, task); capabilityErr != nil {
+		return ctrl.Result{}, capabilityErr
+	} else if message != "" {
 		return r.failACPPlanningTask(ctx, task, corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable, message)
 	}
 	if workspaceBaseMerge(frozenTask.Spec.Workspace) != nil {
@@ -1316,7 +1318,11 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 		if err != nil {
 			return err
 		}
-		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || strings.TrimPrefix(workspace.PushBranch, "refs/heads/") == strings.TrimPrefix(merge.Ref, "refs/heads/") {
+		head, err := canonicalWorkspaceBranchRef(workspace.PushBranch)
+		if err != nil || strings.TrimSpace(workspace.PushBranch) == "" {
+			return fmt.Errorf("workspace.mergeSHA requires an explicit pushBranch")
+		}
+		if source != target || intent != corev1alpha1.WorkspaceIntentWrite || (workspace.SubPath != "" && workspace.SubPath != ".") || head == merge.Ref {
 			return fmt.Errorf("workspace.mergeSHA requires a same-repository root write workspace and distinct head and base branches")
 		}
 	}
@@ -1402,17 +1408,24 @@ func validateACPWorkspacePreflight(task *corev1alpha1.Task) error {
 	return nil
 }
 
-func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) string {
+func (r *TaskReconciler) unavailableACPPublicationCapability(ctx context.Context, frozen, live *corev1alpha1.Task) (string, error) {
 	merge := workspaceBaseMerge(frozen.Spec.Workspace)
 	current := workspaceBaseMerge(live.Spec.Workspace)
 	if (current == nil) != (merge == nil) || merge != nil && *merge != *current {
-		return "workspace.mergeSHA differs from the frozen Task"
+		return "workspace.mergeSHA differs from the frozen Task", nil
 	}
-	supported := merge != nil && r.Publisher.SupportsBaseMerge(ctx)
-	if reason := missingPublicationCapability(frozen, supported); reason != "" {
-		return reason
+	var mergeSupported bool
+	if merge != nil {
+		supported, err := r.Publisher.SupportsBaseMerge(ctx)
+		if err != nil {
+			return "", err
+		}
+		mergeSupported = supported
 	}
-	return missingPublicationCapability(live, supported)
+	if reason := missingPublicationCapability(frozen, mergeSupported); reason != "" {
+		return reason, nil
+	}
+	return missingPublicationCapability(live, mergeSupported), nil
 }
 
 func unavailableACPPublicationCapability(task *corev1alpha1.Task) string {

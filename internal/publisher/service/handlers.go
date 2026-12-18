@@ -186,6 +186,9 @@ func (s *Server) uploadMergeWorkspace(ctx context.Context, runner *gitRunner, bo
 	}
 	tree, conflicts, err := request.Merge.Tree(run, request.Source.URL, request.BaselineOID)
 	if err != nil {
+		if !errors.Is(err, publisher.ErrSourceMoved) && (errors.Is(err, ErrSCMTransport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return nil, err
+		}
 		return nil, invalidRequest("base merge workspace could not be prepared", err)
 	}
 	archive, err := archiveWorkspaceTree(ctx, runner, box, repo, request.Source.ID, sourceRef, request.BaselineOID, tree, limits)

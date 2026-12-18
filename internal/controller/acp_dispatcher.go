@@ -1113,13 +1113,22 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		}
 		return d.requeueReservedTask(ctx, task, acpReservedRetryRuntimeClient, authErr)
 	}
-	if workspaceBaseMerge(task.Spec.Workspace) != nil && !d.workspaceMergeAvailable(runtimeCtx, poolCapabilities) {
-		reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
-		const message = "workspace.mergeSHA requires publisher and runtime support for base merges"
-		if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "base-merge-unavailable", reason, message); err != nil {
-			return err
+	if workspaceBaseMerge(task.Spec.Workspace) != nil {
+		available, err := d.workspaceMergeAvailable(runtimeCtx, poolCapabilities)
+		if err != nil {
+			if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+				return deadlineErr
+			}
+			return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
 		}
-		return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+		if !available {
+			reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+			const message = "workspace.mergeSHA requires publisher and runtime support for base merges"
+			if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "base-merge-unavailable", reason, message); err != nil {
+				return err
+			}
+			return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+		}
 	}
 	nativeSessionsSupported := false
 	nativePermissionAskSupported := false

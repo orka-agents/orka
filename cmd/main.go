@@ -2583,7 +2583,6 @@ func main() {
 		branchRebaser = publisherClient
 	}
 	if err := (&controller.RepositoryMonitorReconciler{
-		MergeAvailable:            taskReconciler.MonitorWorkspaceMergeProbe(acpDispatcher),
 		Client:                    mgr.GetClient(),
 		Scheme:                    mgr.GetScheme(),
 		Store:                     appStorage,

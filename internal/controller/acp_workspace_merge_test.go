@@ -24,9 +24,18 @@ import (
 
 func mergeCapableTestPublisher(t *testing.T) *publisherservice.Client {
 	t.Helper()
+	return mergeTestPublisherStatus(t, http.StatusOK)
+}
+
+func mergeTestPublisherStatus(t *testing.T, status int) *publisherservice.Client {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(r.URL.Query()["features"], publisherservice.BaseMergeFeature) {
 			http.Error(w, "bad feature", http.StatusBadRequest)
+			return
+		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{Protocol: publisherservice.ProtocolVersion, BaseMerge: true})
@@ -39,59 +48,25 @@ func mergeCapableTestPublisher(t *testing.T) *publisherservice.Client {
 	return pub
 }
 
-func TestMonitorBaseMergeActivatesPoolBeforeTask(t *testing.T) {
-	ctx := context.Background()
-	task := bindingTestTask()
-	task.Spec.Workspace = publicationCapabilityTestWorkspace()
+func TestBaseMergeCapabilityLookupFailures(t *testing.T) {
+	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: publicationCapabilityTestWorkspace()}}
 	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
-	r, _ := newBindingTestReconciler(t, bindingTestAgent(), bindingTestNamespace())
-	d := &ACPDispatcher{}
-	probe := r.MonitorWorkspaceMergeProbe(d)
-	pools := func(want int) []corev1alpha1.RuntimePool {
-		t.Helper()
-		list := &corev1alpha1.RuntimePoolList{}
-		if err := r.List(ctx, list); err != nil {
-			t.Fatal(err)
+	caps := &harnessv2.CapabilitiesResponse{SupportsWorkspaceMerge: true}
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusForbidden} {
+		pub := mergeTestPublisherStatus(t, status)
+		queue := &TaskReconciler{Publisher: pub}
+		d := &ACPDispatcher{Publisher: pub}
+		message, queueErr := queue.unavailableACPPublicationCapability(t.Context(), task, task)
+		available, dispatchErr := d.workspaceMergeAvailable(t.Context(), caps)
+		retry := status != http.StatusForbidden
+		if available || (queueErr != nil) != retry || (dispatchErr != nil) != retry || (message == "") != retry {
+			t.Fatalf("wrong capability decision for HTTP %d", status)
 		}
-		if len(list.Items) != want {
-			t.Fatalf("got %d runtime pools, want %d", len(list.Items), want)
+		regular := task.DeepCopy()
+		regular.Spec.Workspace.MergeSHA = ""
+		if reason, err := queue.unavailableACPPublicationCapability(t.Context(), regular, regular); err != nil || reason != "" {
+			t.Fatal("ordinary task depended on merge capability discovery")
 		}
-		return list.Items
-	}
-	if probe(ctx, task) {
-		t.Fatal("missing publisher accepted")
-	}
-	pools(0)
-	d.Publisher = mergeCapableTestPublisher(t)
-	r.ACPAdmissionGate = &ACPAdmissionGate{}
-	r.ACPAdmissionGate.Close("draining", time.Now())
-	if probe(ctx, task) {
-		t.Fatal("merge accepted during drain")
-	}
-	pools(0)
-	r.ACPAdmissionGate = nil
-	if probe(ctx, task) {
-		t.Fatal("cold pool accepted without a runtime capability")
-	}
-	pool := pools(1)[0]
-	if pool.Spec.DesiredReplicas != 1 {
-		t.Fatal("first repair did not request a runtime")
-	}
-	pool.Spec.DesiredReplicas = 0
-	if err := r.Update(ctx, &pool); err != nil {
-		t.Fatal(err)
-	}
-	r.ACPAdmissionGate = &ACPAdmissionGate{}
-	r.ACPAdmissionGate.Close("draining", time.Now())
-	if probe(ctx, task) || pools(1)[0].Spec.DesiredReplicas != 0 {
-		t.Fatal("runtime pool woke up during drain")
-	}
-	r.ACPAdmissionGate = nil
-	if probe(ctx, task) {
-		t.Fatal("idle pool accepted without a runtime capability")
-	}
-	if got := pools(1)[0]; got.Name != pool.Name || got.Spec.DesiredReplicas != 1 {
-		t.Fatal("idle pool was not reactivated")
 	}
 }
 
@@ -101,14 +76,19 @@ func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
 	task := &corev1alpha1.Task{Spec: corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: publicationCapabilityTestWorkspace()}}
 	task.Spec.Workspace.MergeSHA = strings.Repeat("2", 40)
 	queue := &TaskReconciler{Publisher: pub}
-	if reason := queue.unavailableACPPublicationCapability(ctx, task, task); reason != "" {
+	if reason, err := queue.unavailableACPPublicationCapability(ctx, task, task); err != nil || reason != "" {
 		t.Fatal(reason)
 	}
 	modified := task.DeepCopy()
 	modified.Spec.Workspace.MergeSHA = strings.Repeat("3", 40)
-	if queue.unavailableACPPublicationCapability(ctx, task, modified) == "" {
+	if reason, err := queue.unavailableACPPublicationCapability(ctx, task, modified); err != nil || reason == "" {
 		t.Fatal("changed merge parent accepted")
 	}
+	modified.Spec.Workspace.PushBranch = ""
+	if validateACPWorkspacePreflight(modified) == nil {
+		t.Fatal("implicit merge target accepted")
+	}
+	modified.Spec.Workspace.PushBranch = "feature"
 	modified.Spec.Workspace.PublicationGitRepo = "https://github.com/example/fork.git"
 	if validateACPWorkspacePreflight(modified) == nil {
 		t.Fatal("fork merge accepted")
@@ -120,16 +100,18 @@ func TestBaseMergeRequiresBothCapabilities(t *testing.T) {
 	}
 	d := &ACPDispatcher{Publisher: pub}
 	caps := &harnessv2.CapabilitiesResponse{SupportsWorkspaceMerge: true}
-	if d.workspaceMergeAvailable(ctx, nil) || d.workspaceMergeAvailable(ctx, &harnessv2.CapabilitiesResponse{}) || !d.workspaceMergeAvailable(ctx, caps) {
-		t.Fatal("runtime or publisher merge capability ignored")
+	if ok, err := d.workspaceMergeAvailable(ctx, nil); err == nil || ok {
+		t.Fatal("missing capabilities were not retried")
+	}
+	if ok, err := d.workspaceMergeAvailable(ctx, &harnessv2.CapabilitiesResponse{}); err != nil || ok {
+		t.Fatal("runtime capability ignored")
+	}
+	if ok, err := d.workspaceMergeAvailable(ctx, caps); err != nil || !ok {
+		t.Fatal("merge-capable runtime and publisher rejected")
 	}
 	d.Publisher = nil
-	if d.workspaceMergeAvailable(ctx, caps) {
+	if ok, err := d.workspaceMergeAvailable(ctx, caps); err != nil || ok {
 		t.Fatal("publisher capability missing")
-	}
-	monitor := &RepositoryMonitorReconciler{}
-	if _, err := monitor.createOrRecoverRepositoryMonitorRepairTask(ctx, nil, nil, &store.GitHubMutationRecord{}, task); err == nil {
-		t.Fatal("monitor created a merge Task without confirming capabilities")
 	}
 }
 

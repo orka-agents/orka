@@ -1547,9 +1547,6 @@ func (r *RepositoryMonitorReconciler) awaitRepositoryMonitorRepairBranchClaim(ct
 func (r *RepositoryMonitorReconciler) createOrRecoverRepositoryMonitorRepairTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, job *store.RepairJob, mutation *store.GitHubMutationRecord, task *corev1alpha1.Task) (int, error) {
 	created := 0
 	if mutation.RequestDigest == "" {
-		if workspaceBaseMerge(task.Spec.Workspace) != nil && (r.MergeAvailable == nil || !r.MergeAvailable(ctx, task)) {
-			return 0, fmt.Errorf("cannot create repair Task before publisher and runtime support workspace.mergeSHA")
-		}
 		err := r.Create(ctx, task)
 		if err == nil {
 			created = 1

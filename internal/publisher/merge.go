@@ -3,8 +3,8 @@ package publisher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
-	"regexp"
 	"strings"
 
 	"github.com/orka-agents/orka/internal/workspacedelta"
@@ -75,7 +75,7 @@ func (m *BaseMerge) recheckBase(run MergeGit, url string) error {
 
 func (m BaseMerge) Fetch(run MergeGit, url string) error {
 	if _, err := run("fetch", "--no-tags", "--no-recurse-submodules", "--", url, m.Ref+":refs/orka/merge-base"); err != nil {
-		return operationError(ErrSourceMoved, "fetch merge base", "cannot establish the current base branch", err)
+		return fmt.Errorf("fetch merge base: %w", err)
 	}
 	commit, err := run("rev-parse", "--verify", m.OID+"^{commit}")
 	if err != nil || strings.TrimSpace(commit) != m.OID {
@@ -97,20 +97,8 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 	if _, err := run("fsck", "--strict", "--no-reflogs", "--no-progress", m.OID); err != nil {
 		return "", nil, operationError(ErrSourceMoved, "verify base objects", "strict fsck failed", err)
 	}
-	paths, err := run("diff", "--no-ext-diff", "--no-textconv", "-z", "--no-renames", "--name-only", "--merge-base", head, m.OID)
-	if err != nil {
-		return "", nil, operationError(ErrSourceMoved, "inspect base paths", "cannot establish the merge base", err)
-	}
-	for path := range strings.SplitSeq(strings.TrimSuffix(paths, "\x00"), "\x00") {
-		if path == "" {
-			continue
-		}
-		if err := validateWorkspacePath(path); err != nil {
-			return "", nil, err
-		}
-		if workspacedelta.ProtectedMergePath(path) {
-			return "", nil, invalid("base merge", "base changed a protected path")
-		}
+	if err := checkMergePaths(run, "--merge-base", head, m.OID); err != nil {
+		return "", nil, err
 	}
 	out, err := run("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", head, m.OID)
 	if err != nil {
@@ -123,6 +111,9 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 	if !strings.HasSuffix(out, "\x00") || validateObjectID("merge tree", parts[0]) != nil || len(parts[0]) != len(head) || (len(parts) > 1) != (err != nil) {
 		return "", nil, invalid("base merge", "incomplete merge result")
 	}
+	if err := checkMergePaths(run, head, parts[0]); err != nil {
+		return "", nil, err
+	}
 	for _, path := range parts[1:] {
 		if err := validateWorkspacePath(path); err != nil {
 			return "", nil, err
@@ -130,15 +121,59 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 		if workspacedelta.ProtectedMergePath(path) {
 			return "", nil, invalid("base merge", "conflict on a protected path")
 		}
-		original, err := run("cat-file", "blob", parts[0]+":"+path)
-		if err != nil || !mergeMarker.MatchString(original) {
+		marked, err := mergeFileHasMarkers(run, parts[0], path)
+		if err != nil || !marked {
 			return "", nil, invalid("base merge", "only text conflicts with explicit markers can be resolved")
 		}
 	}
 	return parts[0], parts[1:], nil
 }
 
-var mergeMarker = regexp.MustCompile(`(?m)^(<{7,}|>{7,}|={7,}|\|{7,})( |$|\r)`)
+func checkMergePaths(run MergeGit, revisions ...string) error {
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "-z", "--no-renames", "--name-only"}
+	paths, err := run(append(args, revisions...)...)
+	if err != nil {
+		return fmt.Errorf("inspect merge paths: %w", err)
+	}
+	for path := range strings.SplitSeq(strings.TrimSuffix(paths, "\x00"), "\x00") {
+		if path == "" {
+			continue
+		}
+		if err := validateWorkspacePath(path); err != nil {
+			return err
+		}
+		if workspacedelta.ProtectedMergePath(path) {
+			return invalid("base merge", "base changed a protected path")
+		}
+	}
+	return nil
+}
+
+func mergeFileHasMarkers(run MergeGit, tree, path string) (bool, error) {
+	_, err := run("grep", "--threads=1", "--no-textconv", "-a", "-E", "-q", "-e", "^(<{7,}|>{7,}|[|]{7,})([ \t\r]|$)", tree, "--", ":(literal)"+path)
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func checkMergeResolution(run MergeGit, tree, path string, conflict bool) error {
+	entry, err := run("ls-tree", "-z", tree, "--", ":(literal)"+path)
+	if err != nil {
+		return invalid("base merge", "cannot verify resolved path")
+	}
+	if entry == "" || (!conflict && strings.HasPrefix(entry, "120000 blob ")) {
+		return nil
+	}
+	if !strings.HasPrefix(entry, "100644 blob ") && !strings.HasPrefix(entry, "100755 blob ") {
+		return invalid("base merge", "resolution must be a regular file or a deletion")
+	}
+	marked, err := mergeFileHasMarkers(run, tree, path)
+	if err != nil || marked {
+		return invalid("base merge", "unresolved conflict markers")
+	}
+	return nil
+}
 
 func (p *Publisher) checkMergeTree(ctx context.Context, box *sandbox, repo string, r PrepareRequest, tree string) error {
 	run := p.mergeRunner(ctx, box, repo)
@@ -148,23 +183,12 @@ func (p *Publisher) checkMergeTree(ctx context.Context, box *sandbox, repo strin
 	}
 	allowed := make(map[string]bool, len(r.DeliberateEdits)+len(conflicts))
 	for _, path := range r.DeliberateEdits {
-		allowed[path] = true
+		allowed[path] = false
 	}
 	for _, path := range conflicts {
 		allowed[path] = true
-		entry, err := run("ls-tree", "-z", tree, "--", ":(literal)"+path)
-		if err != nil {
-			return invalid("base merge", "cannot verify resolved path")
-		}
-		if entry == "" {
-			continue
-		}
-		if !strings.HasPrefix(entry, "100644 blob ") && !strings.HasPrefix(entry, "100755 blob ") {
-			return invalid("base merge", "resolution must be a regular file or a deletion")
-		}
-		resolved, err := run("cat-file", "blob", tree+":"+path)
-		if err != nil || mergeMarker.MatchString(resolved) {
-			return invalid("base merge", "unresolved conflict markers")
+		if err := checkMergeResolution(run, tree, path, true); err != nil {
+			return err
 		}
 	}
 	diff, err := run("diff", "--no-ext-diff", "--no-textconv", "-z", "--no-renames", "--name-only", merged, tree)
@@ -172,8 +196,17 @@ func (p *Publisher) checkMergeTree(ctx context.Context, box *sandbox, repo strin
 		return invalid("base merge", "cannot verify the publication tree")
 	}
 	for path := range strings.SplitSeq(strings.TrimSuffix(diff, "\x00"), "\x00") {
-		if path != "" && (!allowed[path] || workspacedelta.ProtectedMergePath(path)) {
+		if path == "" {
+			continue
+		}
+		conflict, ok := allowed[path]
+		if !ok || workspacedelta.ProtectedMergePath(path) {
 			return invalid("base merge", "undeclared or protected edit to merged tree")
+		}
+		if !conflict {
+			if err := checkMergeResolution(run, tree, path, false); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
