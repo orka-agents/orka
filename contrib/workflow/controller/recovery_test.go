@@ -16,6 +16,8 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/orka-agents/orka/contrib/workflow/internal/runner"
 )
 
 func (f *trial) reconcile(t *testing.T, req ctrl.Request) {
@@ -26,9 +28,8 @@ func (f *trial) reconcile(t *testing.T, req ctrl.Request) {
 
 func (f *trial) decision(t *testing.T, req ctrl.Request, name string, accept bool) {
 	t.Helper()
-	r, err := f.open(t.Context(), f.read(t, req))
-	require.NoError(t, err)
-	require.NoError(t, r.decide(t.Context(), name, accept, f.operator))
+	version := f.read(t, req).GetResourceVersion()
+	require.NoError(t, f.decide(t.Context(), req.NamespacedName, name, version, f.operator, accept))
 }
 
 func (f *trial) testReplay(t *testing.T) {
@@ -45,7 +46,7 @@ func (f *trial) testReplay(t *testing.T) {
 	staleDecision, err := f.open(ctx, before.DeepCopy())
 	require.NoError(t, err)
 	f.decision(t, req, "plan", true)
-	require.True(t, apierrors.IsConflict(staleDecision.decide(ctx, "plan", false, "other")))
+	require.True(t, apierrors.IsConflict(staleDecision.Decide(ctx, "plan", false, "other")))
 	stale, err := f.open(ctx, f.read(t, req))
 	require.NoError(t, err)
 	start := f.creates.Load()
@@ -53,7 +54,7 @@ func (f *trial) testReplay(t *testing.T) {
 	original := f.state(t, req).Steps["inspect"].Task
 	require.NotEmpty(t, original.UID)
 	posts := f.posts.Load()
-	require.True(t, apierrors.IsConflict(stale.advance(ctx)))
+	require.True(t, apierrors.IsConflict(stale.Advance(ctx)))
 	require.Equal(t, posts, f.posts.Load(), "a stale snapshot must stop before POST")
 	current := f.read(t, req)
 	current.Object["status"] = before.Object["status"]
@@ -69,7 +70,7 @@ func (f *trial) testReplay(t *testing.T) {
 	f.decision(t, decline, "plan", false)
 	f.reconcile(t, decline)
 	p := f.state(t, decline).Steps["plan"]
-	require.Equal(t, declined, p.Phase)
+	require.Equal(t, "Declined", p.Phase)
 	require.Equal(t, f.operator, p.DecidedBy)
 	require.NotZero(t, p.DecidedAt)
 }
@@ -88,19 +89,19 @@ type crashPoint struct {
 }
 
 type crashStore struct {
-	stateStore
+	runner.Store
 	crashPoint
 }
 
-func (s crashStore) save(ctx context.Context, state checkpoint) error {
+func (s crashStore) Save(ctx context.Context, state runner.Checkpoint) error {
 	p := state.Steps[s.Step]
-	if p.Phase != running || p.Attempt != s.Attempt {
-		return s.stateStore.save(ctx, state)
+	if p.Phase != "Running" || p.Attempt != s.Attempt {
+		return s.Store.Save(ctx, state)
 	}
 	if s.Boundary == beforeBind && p.Task.UID != "" {
 		os.Exit(crashCode)
 	}
-	if err := s.stateStore.save(ctx, state); err != nil {
+	if err := s.Store.Save(ctx, state); err != nil {
 		return err
 	}
 	if (s.Boundary == beforePost && p.Task.UID == "") || (s.Boundary == afterBind && p.Task.UID != "") {
@@ -126,13 +127,13 @@ func TestCrashProcess(t *testing.T) {
 	cfg := &rest.Config{Host: in.Host, BearerToken: in.Observer, TLSClientConfig: rest.TLSClientConfig{CAData: in.CA}}
 	kube, err := client.New(cfg, client.Options{})
 	require.NoError(t, err)
-	c := workflowController{client: kube, api: api{namespace: testNamespace, server: in.Server, token: in.Author}}
+	a := runner.Client{Namespace: testNamespace, Server: in.Server, Token: in.Author}
 	obj := workflowObject()
 	require.NoError(t, kube.Get(t.Context(), in.Request.NamespacedName, obj))
-	r, err := c.open(t.Context(), obj)
+	store := crashStore{statusStore{client: kube, object: obj}, in.Point}
+	r, err := runner.Open(t.Context(), []byte(example(t, "msrc")), a, store)
 	require.NoError(t, err)
-	r.store = crashStore{r.store, in.Point}
-	require.NoError(t, r.advance(t.Context()))
+	require.NoError(t, r.Advance(t.Context()))
 	t.Fatal("crash point not reached")
 }
 
@@ -142,8 +143,8 @@ func (f *trial) interrupt(t *testing.T, req ctrl.Request, name string, attempt i
 	require.NoError(t, err)
 	before := f.creates.Load()
 	for _, boundary := range []string{beforePost, beforeBind, afterBind} {
-		in := crashInput{Host: f.config.Host, CA: f.config.CAData, Observer: f.config.BearerToken, Server: f.api.server,
-			Author: f.api.token, Request: req, Point: crashPoint{name, attempt, boundary}}
+		in := crashInput{Host: f.config.Host, CA: f.config.CAData, Observer: f.config.BearerToken, Server: f.api.Server,
+			Author: f.api.Token, Request: req, Point: crashPoint{name, attempt, boundary}}
 		data, err := json.Marshal(in)
 		require.NoError(t, err)
 		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestCrashProcess$")
@@ -170,7 +171,7 @@ func (f *trial) interrupt(t *testing.T, req ctrl.Request, name string, attempt i
 
 func example(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile("examples/" + name + ".yaml")
+	data, err := os.ReadFile("../examples/" + name + ".yaml")
 	require.NoError(t, err)
 	return strings.Replace(string(data), "interval: 30m", "interval: 100ms", 1)
 }
@@ -189,21 +190,21 @@ func (f *trial) testCrash(t *testing.T) {
 	for _, step := range []string{"upstream-release", "downstream-handoff"} {
 		f.finish(t, f.state(t, req).Steps[step], "ok")
 	}
-	for i, verdict := range []string{pending, "Complete"} {
+	for i, verdict := range []string{"Pending", "Complete"} {
 		f.interrupt(t, req, "global-rollout", int64(i+1))
 		f.reconcile(t, req)
 		p := f.state(t, req).Steps["global-rollout"]
 		f.finish(t, p, fmt.Sprintf(`{"subject":"demo-v2","verdict":%q}`, verdict))
 		f.reconcile(t, req)
 		state := f.state(t, req)
-		if verdict == pending {
-			require.Equal(t, pending, state.Steps["closeout"].Phase)
-			require.Equal(t, waiting, state.Steps["global-rollout"].Phase)
+		if verdict == "Pending" {
+			require.Equal(t, "Pending", state.Steps["closeout"].Phase)
+			require.Equal(t, "Waiting", state.Steps["global-rollout"].Phase)
 			time.Sleep(time.Until(state.Steps["global-rollout"].Next))
 		}
 	}
 	f.decision(t, req, "closeout", true)
-	require.Equal(t, approved, f.state(t, req).Steps["closeout"].Phase)
+	require.Equal(t, "Approved", f.state(t, req).Steps["closeout"].Phase)
 	require.Equal(t, initial+5, f.creates.Load(), "fifteen process interruptions must still create only five Tasks")
 	t.Log("five submissions recovered in fresh processes at three interruption boundaries each")
 }

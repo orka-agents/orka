@@ -1,11 +1,12 @@
 # Standalone workflow runner
 
 Run a small dependency graph against Orka's [public Task API](../../website/docs/reference/api-reference.md#tasks).
-The CLI is a single-operator prototype. A [test-only Kubernetes controller](#diskless-controller-experiment)
-exercises the same runner without local storage. Neither requires installing anything in
-Orka. The example files are CLI input, not manifests for `kubectl apply`.
+Choose the local CLI for a single operator or the [standalone Kubernetes controller](#kubernetes-controller)
+for continuous reconciliation. Both use the [same engine](internal/runner/run.go) and
+the same definition files. Neither changes Orka core. The examples are workflow templates,
+not Kubernetes manifests.
 
-## Try it
+## Local CLI
 
 Build from the repository root on Linux or macOS. Point `ORKA_SERVER` at your controller
 (HTTPS, or HTTP on loopback), set `ORKA_NAMESPACE` to its watched namespace and supply
@@ -39,7 +40,7 @@ after the first probe. To exercise the complete path, change the fixture's `cach
 to `demo-v2` in a copy **before starting a new run**. Neither example calls IcM, Teams,
 GitHub or a release system.
 
-## Execution and recovery
+## Local execution and recovery
 
 - `start FILE RUN_DIR` requires a new directory. Keep it on a private, persistent local
   filesystem. `resume FILE RUN_DIR` continues the same run. `status` reads the last saved
@@ -62,6 +63,79 @@ GitHub or a release system.
 - A failed, cancelled or uncertain Task, a declined decision or a timeout stops scheduling.
   Already submitted Tasks are not undone or deleted. Interrupting the CLI also leaves
   Tasks intact. After transport errors, use `resume`, not a new `start`.
+
+## Kubernetes controller
+
+This prototype runs as a separate process watching **one trusted namespace**. Each
+`workflow.orka.ai/v1alpha1` Workflow represents one run. Its immutable `spec` pins a
+filename and SHA-256 digest, not a command, prompt or path to open. Only templates
+explicitly loaded by the operator at startup may run. The [controller](controller/kubernetes.go)
+uses the Workflow UID as the run ID and stores the entire checkpoint in `status`.
+Each write checks the Kubernetes `resourceVersion`. Conflicting reconciles reread
+state instead of overwriting another writer. No run directory or persistent volume
+is needed.
+
+### Start the controller
+
+Build from the repository root. As a cluster administrator, install the separate
+[CRD](controller/crd.yaml) once in a test cluster. It is not in the Orka chart.
+
+```sh
+go build -o bin/workflow-controller ./contrib/workflow/controller
+kubectl apply -f contrib/workflow/controller/crd.yaml
+kubectl wait --for=condition=Established crd/workflows.workflow.orka.ai
+```
+
+Use the intended Kubernetes context (`KUBECONFIG` or in-cluster configuration).
+Set `ORKA_NAMESPACE` to the Orka namespace and `ORKA_SERVER` to the same API URL in
+both shells. Supply `ORKA_TOKEN` through the environment **only to `serve`**.
+
+```sh
+bin/workflow-controller serve contrib/workflow/examples/dependabot.yaml \
+  contrib/workflow/examples/msrc.yaml
+```
+
+### Submit and decide
+
+In another shell, submit the exact same file. Use a different run name for each
+execution. Inspect `status.steps` and the referenced Orka Tasks before deciding.
+
+```sh
+file=contrib/workflow/examples/dependabot.yaml
+bin/workflow-controller submit "$file" update-demo
+kubectl -n "$ORKA_NAMESPACE" get workflows.workflow.orka.ai
+kubectl -n "$ORKA_NAMESPACE" get workflows.workflow.orka.ai update-demo -o yaml
+```
+
+When `review` reaches `AwaitingApproval`, pass the `metadata.resourceVersion` from
+**the snapshot you reviewed**. Replace `approve` with `decline` to stop the run.
+A changed version or template requires a fresh review. The decision records the
+Kubernetes username from `SelfSubjectReview` and a timestamp.
+
+```sh
+bin/workflow-controller approve "$file" update-demo review '<resourceVersion>'
+```
+
+A successful `submit` only means Kubernetes accepted the object. An unregistered
+filename or digest results in `Rejected` with reason `TemplateNotLoaded` and no Task.
+For active runs retain the original files, endpoint, namespace, identity and Tasks.
+Use identical template sets on all replicas. The process reads files and the token
+at startup; restart it to change them. Stopping the controller does not cancel
+submitted Tasks. Deleting a Workflow does not delete its Tasks.
+
+### Trust boundary
+
+- The controller needs `get`, `list`, `watch` on `workflows` and `update` on
+  `workflows/status` in the watched namespace. Its Orka identity needs Task create,
+  Task and result read, and permission to use any referenced Agents.
+- Submitters need `create` on `workflows` and `get` to inspect a run. **Any submitter
+  can trigger every loaded template under the controller's Orka identity.** Do not
+  load privileged templates or grant access across trust levels. There is no
+  per-submitter identity delegation.
+- Reviewers need `get` on `workflows`, `update` on `workflows/status`, and `create`
+  on `selfsubjectreviews.authentication.k8s.io`. Status writers can change the entire
+  checkpoint. Restrict this permission to trusted operators. Decisions are workflow
+  checkpoints, not authorization to publish or deploy.
 
 ## Write another workflow
 
@@ -93,27 +167,24 @@ has no domain-specific code. To exercise both scenarios without a controller:
 
 ```sh
 make ensure-ui-embed
-go test -race ./contrib/workflow
+go test -race ./contrib/workflow/internal/runner
 ```
 
-## Diskless controller experiment
+## Verify the standalone controller
 
-From the repository root, run the integration test on a disposable local Kubernetes API
-server and etcd. It skips when `KUBEBUILDER_ASSETS` is unset. No existing cluster,
+From the repository root, run the integration tests on a disposable local Kubernetes API
+server and etcd. They skip when `KUBEBUILDER_ASSETS` is unset. No existing cluster,
 Docker daemon, credentials or external services are needed.
 
 ```sh
 make ensure-ui-embed setup-envtest
 KUBEBUILDER_ASSETS="$(bin/setup-envtest use -i --bin-dir "$PWD/bin" -p path)" \
-  go test -race -count=1 -v -run '^TestDisklessWorkflow$' ./contrib/workflow
+  go test -race -count=1 -v ./contrib/workflow/...
 ```
 
-The [test controller](kubernetes_test.go) uses the Workflow UID as the run ID. It reads
-the immutable definition from `spec` and the entire run checkpoint from `status`.
-Each decision, submission intent and observed result is saved through the status
-subresource using the version just read. A write conflict stops that pass. The next pass
-reads fresh state. No CLI subprocess, run directory or persistent volume is needed.
-
+- The [binary test](controller/binary_test.go) builds and restarts the actual process,
+  verifies template pinning, and exercises submit, approve and decline under separate
+  Kubernetes identities.
 - Two managers without leader election start from the same version. They must hit a
   write conflict and finish the response and dependency workflows with five and two
   Tasks respectively. A partial rollout requires a second probe before closeout.
@@ -130,5 +201,4 @@ identity can update status and record decisions; the author cannot. This does **
 solve identity delegation across different authors or confer release authority.
 
 The harness invokes Orka's Task reconciler to create Jobs and supplies simulated Job
-outcomes and probe results. It does not run worker pods. The trial CRD and controllers
-exist only in the test binary; no installable API or multi-tenant service is shipped.
+outcomes and probe results. It does not run worker pods or contact live services.

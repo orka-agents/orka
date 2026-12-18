@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"context"
@@ -21,7 +21,7 @@ const (
 	timedOut  = "TimedOut"
 )
 
-type progress struct {
+type Progress struct {
 	Phase     string    `json:"phase"`
 	Attempt   int64     `json:"attempt,omitempty"`
 	Task      taskRef   `json:"task,omitzero"`
@@ -31,7 +31,7 @@ type progress struct {
 	DecidedBy string    `json:"decidedBy,omitempty"`
 }
 
-func (p progress) valid(s step) bool {
+func (p Progress) valid(s step) bool {
 	switch p.Phase {
 	case pending:
 		return p.Task.Name == ""
@@ -46,43 +46,64 @@ func (p progress) valid(s step) bool {
 	}
 }
 
-type checkpoint struct {
+type Checkpoint struct {
 	ID     string               `json:"id"`
+	Phase  string               `json:"phase"`
 	Digest string               `json:"digest"`
-	Steps  map[string]*progress `json:"steps"`
+	Steps  map[string]*Progress `json:"steps"`
 }
 
-type stateStore interface {
-	load() (checkpoint, error)
-	save(context.Context, checkpoint) error
+type Store interface {
+	Load() (Checkpoint, error)
+	Save(context.Context, Checkpoint) error
 }
 
-type run struct {
-	checkpoint
+type Run struct {
+	Checkpoint
 	order []step
-	api   api
-	store stateStore
+	api   Client
+	store Store
 	now   func() time.Time
 }
 
-func (r *run) load(ctx context.Context, data []byte) error {
-	state, err := r.store.load()
+func Open(ctx context.Context, data []byte, api Client, store Store) (*Run, error) {
+	if err := api.Validate(); err != nil {
+		return nil, err
+	}
+	order, err := parse(data)
+	if err != nil {
+		return nil, err
+	}
+	r := &Run{order: order, api: api, store: store, now: time.Now}
+	if err := r.load(ctx, data); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func Validate(data []byte) error {
+	_, err := parse(data)
+	return err
+}
+
+func (r *Run) load(ctx context.Context, data []byte) error {
+	state, err := r.store.Load()
 	if err != nil {
 		return err
 	}
 	if state.ID == "" {
 		return errors.New("missing workflow identity")
 	}
-	r.checkpoint = state
+	r.Checkpoint = state
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", r.api.server, r.api.namespace)
+	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", r.api.Server, r.api.Namespace)
 	_, _ = h.Write(data)
 	digest := fmt.Sprintf("%x", h.Sum(nil))
 	if r.Digest == "" && r.Steps == nil {
 		r.Digest = digest
-		r.Steps = make(map[string]*progress, len(r.order))
+		r.Steps = make(map[string]*Progress, len(r.order))
 		for _, s := range r.order {
-			r.Steps[s.Name] = &progress{Phase: pending}
+			r.Steps[s.Name] = &Progress{Phase: pending}
 		}
 		return r.save(ctx)
 	}
@@ -98,11 +119,14 @@ func (r *run) load(ctx context.Context, data []byte) error {
 	return nil
 }
 
-func (r *run) save(ctx context.Context) error { return r.store.save(ctx, r.checkpoint) }
+func (r *Run) save(ctx context.Context) error {
+	r.Phase, _ = r.Status()
+	return r.store.Save(ctx, r.Checkpoint)
+}
 
-func (r *run) decide(ctx context.Context, name string, accept bool, actor string) error {
+func (r *Run) Decide(ctx context.Context, name string, accept bool, actor string) error {
 	p := r.Steps[name]
-	phase, _ := r.status()
+	phase, _ := r.Status()
 	if phase != approval || p == nil || p.Phase != approval || actor == "" {
 		return fmt.Errorf("step %q is not awaiting a decision from this actor", name)
 	}
@@ -115,13 +139,13 @@ func (r *run) decide(ctx context.Context, name string, accept bool, actor string
 	return r.save(ctx)
 }
 
-func (r *run) reference(name string, attempt int64) taskRef {
+func (r *Run) reference(name string, attempt int64) taskRef {
 	key := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d", r.ID, name, attempt))
 	submission := sha256.Sum256(append(key[:], r.Digest...))
 	return taskRef{Name: fmt.Sprintf("wf-%s-%x", name, key[:16]), Submission: fmt.Sprintf("%x", submission)}
 }
 
-func (r *run) ready(s step) bool {
+func (r *Run) ready(s step) bool {
 	for _, name := range s.Needs {
 		switch r.Steps[name].Phase {
 		case succeeded, approved:
@@ -132,7 +156,7 @@ func (r *run) ready(s step) bool {
 	return true
 }
 
-func (r *run) check(ctx context.Context, s step, p *progress) error {
+func (r *Run) check(ctx context.Context, s step, p *Progress) error {
 	now := r.now()
 	if !p.Deadline.IsZero() && !now.Before(p.Deadline) {
 		p.Phase = timedOut
@@ -181,7 +205,7 @@ func (r *run) check(ctx context.Context, s step, p *progress) error {
 	return nil
 }
 
-func (r *run) probe(ctx context.Context, w *waitSpec, p *progress) error {
+func (r *Run) probe(ctx context.Context, w *waitSpec, p *Progress) error {
 	verdict, err := r.api.verdict(ctx, &p.Task, w.Subject)
 	if err != nil {
 		return err
@@ -202,8 +226,8 @@ func (r *run) probe(ctx context.Context, w *waitSpec, p *progress) error {
 	return nil
 }
 
-func (r *run) advance(ctx context.Context) error {
-	if phase, _ := r.status(); stopped(phase) {
+func (r *Run) Advance(ctx context.Context) error {
+	if phase, _ := r.Status(); stopped(phase) {
 		return nil
 	}
 	for _, s := range r.order {
@@ -239,7 +263,7 @@ func stopped(phase string) bool {
 	return false
 }
 
-func (r *run) status() (string, time.Time) {
+func (r *Run) Status() (string, time.Time) {
 	phase := succeeded
 	var next time.Time
 	for _, s := range r.order {

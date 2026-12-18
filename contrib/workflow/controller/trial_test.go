@@ -15,7 +15,6 @@ import (
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
-	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -29,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	v1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/contrib/workflow/internal/runner"
 	orka "github.com/orka-agents/orka/internal/api"
 	"github.com/orka-agents/orka/internal/controller"
 	"github.com/orka-agents/orka/internal/store/sqlite"
@@ -36,34 +36,15 @@ import (
 
 const testNamespace = "default"
 
-func trialCRD() *ext.CustomResourceDefinition {
-	schema := &ext.JSONSchemaProps{Type: "object", Properties: map[string]ext.JSONSchemaProps{
-		"spec": {Type: "object", Required: []string{"definition"}, Properties: map[string]ext.JSONSchemaProps{
-			"definition": {Type: "string", XValidations: ext.ValidationRules{{Rule: "self == oldSelf"}}},
-		}},
-		"status": {Type: "object", XPreserveUnknownFields: new(true)},
-	}, Required: []string{"spec"}}
-	return &ext.CustomResourceDefinition{
-		ObjectMeta: meta.ObjectMeta{Name: "workflows." + workflowKind.Group},
-		Spec: ext.CustomResourceDefinitionSpec{
-			Group: workflowKind.Group, Scope: ext.NamespaceScoped,
-			Names: ext.CustomResourceDefinitionNames{Kind: workflowKind.Kind, Plural: "workflows", Singular: "workflow"},
-			Versions: []ext.CustomResourceDefinitionVersion{{Name: workflowKind.Version, Served: true, Storage: true,
-				Subresources: &ext.CustomResourceSubresources{Status: &ext.CustomResourceSubresourceStatus{}},
-				Schema:       &ext.CustomResourceValidation{OpenAPIV3Schema: schema},
-			}},
-		},
-	}
-}
-
 type trial struct {
 	workflowController
-	config   *rest.Config
-	author   client.Client
-	tasks    *controller.TaskReconciler
-	posts    atomic.Int32
-	creates  atomic.Int32
-	operator string
+	config       *rest.Config
+	authorConfig *rest.Config
+	author       client.Client
+	tasks        *controller.TaskReconciler
+	posts        atomic.Int32
+	creates      atomic.Int32
+	operator     string
 }
 
 func principal(
@@ -95,8 +76,9 @@ func newTrial(t *testing.T) *trial {
 		t.Skip("set KUBEBUILDER_ASSETS for the diskless workflow trial")
 	}
 	ctrl.SetLogger(logr.Discard())
-	e := &envtest.Environment{UseExistingCluster: new(false), CRDs: []*ext.CustomResourceDefinition{trialCRD()},
-		CRDDirectoryPaths: []string{"../../config/crd/bases/core.orka.ai_tasks.yaml"}, ErrorIfCRDPathMissing: true}
+	e := &envtest.Environment{UseExistingCluster: new(false),
+		CRDDirectoryPaths:     []string{"crd.yaml", "../../../config/crd/bases/core.orka.ai_tasks.yaml"},
+		ErrorIfCRDPathMissing: true}
 	cfg, err := e.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, e.Stop()) })
@@ -127,7 +109,8 @@ func newTrial(t *testing.T) *trial {
 	self, err := reviewer.AuthenticationV1().SelfSubjectReviews().Create(t.Context(), &authn.SelfSubjectReview{},
 		meta.CreateOptions{})
 	require.NoError(t, err)
-	f := &trial{config: observer, operator: self.Status.UserInfo.Username}
+	f := &trial{config: observer, authorConfig: author, operator: self.Status.UserInfo.Username}
+	f.templates = catalog{}
 	f.client, err = client.New(observer, client.Options{})
 	require.NoError(t, err)
 	f.author, err = client.New(author, client.Options{})
@@ -139,7 +122,7 @@ func newTrial(t *testing.T) *trial {
 	f.tasks = &controller.TaskReconciler{Client: admin, Scheme: sc, JobBuilder: controller.NewJobBuilder(admin),
 		SessionManager: controller.NewSessionManager(results), WebhookNotifier: controller.NewWebhookNotifier(),
 		Recorder: record.NewFakeRecorder(256), ResultStore: results, PlanStore: results, ControllerNamespace: testNamespace}
-	f.api = api{namespace: testNamespace, token: author.BearerToken, server: f.serve(t, cs)}
+	f.api = runner.Client{Namespace: testNamespace, Token: author.BearerToken, Server: f.serve(t, cs)}
 	return f
 }
 
@@ -172,12 +155,11 @@ func (f *trial) serve(t *testing.T, cs kubernetes.Interface) string {
 
 func (f *trial) create(t *testing.T, name, definition string) ctrl.Request {
 	t.Helper()
-	o := workflowObject()
-	o.SetName(name)
-	o.SetNamespace(testNamespace)
-	o.Object["spec"] = map[string]any{"definition": definition}
-	require.NoError(t, f.author.Create(t.Context(), o))
-	return ctrl.Request{NamespacedName: client.ObjectKeyFromObject(o)}
+	ref, err := f.templates.register(name, []byte(definition))
+	require.NoError(t, err)
+	key := client.ObjectKey{Namespace: testNamespace, Name: name}
+	require.NoError(t, submit(t.Context(), f.author, key, ref))
+	return ctrl.Request{NamespacedName: key}
 }
 
 func (f *trial) read(t *testing.T, req ctrl.Request) *unstructured.Unstructured {
@@ -187,23 +169,25 @@ func (f *trial) read(t *testing.T, req ctrl.Request) *unstructured.Unstructured 
 	return o
 }
 
-func (f *trial) state(t *testing.T, req ctrl.Request) checkpoint {
+func (f *trial) state(t *testing.T, req ctrl.Request) runner.Checkpoint {
 	t.Helper()
-	cp, err := (statusStore{client: f.client, object: f.read(t, req)}).load()
+	cp, err := (statusStore{client: f.client, object: f.read(t, req)}).Load()
 	require.NoError(t, err)
 	return cp
 }
 
-func (f *trial) step(t *testing.T, req ctrl.Request, name, phase string) *progress {
+func (f *trial) step(t *testing.T, req ctrl.Request, name, phase string) *runner.Progress {
 	t.Helper()
-	return f.awaitStep(t, req, name, func(p *progress) bool {
-		return p.Phase == phase && (phase != running || p.Task.UID != "")
+	return f.awaitStep(t, req, name, func(p *runner.Progress) bool {
+		return p.Phase == phase && (phase != "Running" || p.Task.UID != "")
 	})
 }
 
-func (f *trial) awaitStep(t *testing.T, req ctrl.Request, name string, ready func(*progress) bool) *progress {
+func (f *trial) awaitStep(
+	t *testing.T, req ctrl.Request, name string, ready func(*runner.Progress) bool,
+) *runner.Progress {
 	t.Helper()
-	var p *progress
+	var p *runner.Progress
 	check := func(context.Context) (bool, error) {
 		p = f.state(t, req).Steps[name]
 		return p != nil && ready(p), nil
@@ -213,7 +197,7 @@ func (f *trial) awaitStep(t *testing.T, req ctrl.Request, name string, ready fun
 	return p
 }
 
-func (f *trial) finish(t *testing.T, p *progress, result string) {
+func (f *trial) finish(t *testing.T, p *runner.Progress, result string) {
 	t.Helper()
 	ctx := t.Context()
 	r := f.tasks

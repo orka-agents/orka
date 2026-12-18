@@ -1,4 +1,4 @@
-package main
+package runner
 
 import (
 	"encoding/json"
@@ -43,7 +43,7 @@ func TestDefinition(t *testing.T) {
 
 type fixture struct {
 	sync.Mutex
-	api          api
+	api          Client
 	tasks        map[string]*remoteTask
 	loseResponse bool
 	result       string
@@ -54,7 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{tasks: map[string]*remoteTask{}}
 	server := httptest.NewServer(f)
 	t.Cleanup(server.Close)
-	f.api = api{server: server.URL, namespace: "testing"}
+	f.api = Client{Server: server.URL, Namespace: "testing"}
 	return f
 }
 
@@ -128,9 +128,9 @@ func (f *fixture) count() int {
 	return len(f.tasks)
 }
 
-func readRun(t *testing.T, path string) run {
+func readRun(t *testing.T, path string) Run {
 	t.Helper()
-	var r run
+	var r Run
 	data, err := os.ReadFile(filepath.Join(path, stateFile))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &r))
@@ -142,7 +142,7 @@ func TestMSRCParallelJoinAndPartialRollout(t *testing.T) {
 	f.result = `{"subject":"demo-v2","verdict":"Pending"}`
 	path := filepath.Join(t.TempDir(), "run")
 	cmd := func(action string, step ...string) error {
-		return execute(t.Context(), f.api, append([]string{action, "examples/msrc.yaml", path}, step...), true)
+		return Execute(t.Context(), f.api, append([]string{action, "../../examples/msrc.yaml", path}, step...), true)
 	}
 	require.NoError(t, cmd("start"))
 	require.Error(t, cmd("start"))
@@ -175,7 +175,7 @@ func TestDependabotApproval(t *testing.T) {
 			f.result = `{"subject":"demo-revision-2","verdict":"Complete"}`
 			path := filepath.Join(t.TempDir(), "run")
 			cmd := func(op string, step ...string) error {
-				return execute(t.Context(), f.api, append([]string{op, "examples/dependabot.yaml", path}, step...), true)
+				return Execute(t.Context(), f.api, append([]string{op, "../../examples/dependabot.yaml", path}, step...), true)
 			}
 			require.NoError(t, cmd("start"))
 			f.finish(t, "inspect-update")
@@ -203,7 +203,7 @@ func TestRecoverCreateAndVerifyIdentity(t *testing.T) {
 	f.loseResponse = true
 	path := filepath.Join(t.TempDir(), "run")
 	cmd := func(op string) error {
-		return execute(t.Context(), f.api, []string{op, "examples/dependabot.yaml", path}, true)
+		return Execute(t.Context(), f.api, []string{op, "../../examples/dependabot.yaml", path}, true)
 	}
 	require.ErrorContains(t, cmd("start"), "502")
 	require.NoError(t, cmd("resume"))
@@ -214,7 +214,7 @@ func TestRecoverCreateAndVerifyIdentity(t *testing.T) {
 	f.tasks[ref.Name].Metadata.UID = "different"
 	f.Unlock()
 	require.ErrorContains(t, cmd("resume"), "different identity")
-	f.api.namespace = "elsewhere"
+	f.api.Namespace = "elsewhere"
 	require.ErrorContains(t, cmd("resume"), "changed")
 }
 
@@ -233,25 +233,25 @@ func TestProbeCoalescesAndExpires(t *testing.T) {
       probe: {type: container, image: fixture}`)
 	steps, err := parse(data)
 	require.NoError(t, err)
-	advance := func(start bool) *progress {
-		r := run{order: steps, api: f.api, store: fileStore{dir: dir, start: start}, now: func() time.Time { return tick }}
+	Advance := func(start bool) *Progress {
+		r := Run{order: steps, api: f.api, store: fileStore{dir: dir, start: start}, now: func() time.Time { return tick }}
 		require.NoError(t, r.load(t.Context(), data))
-		require.NoError(t, r.advance(t.Context()))
+		require.NoError(t, r.Advance(t.Context()))
 		return r.Steps["verify"]
 	}
-	deadline := advance(true).Deadline
+	deadline := Advance(true).Deadline
 	for i, result := range []string{`{"subject":"old","verdict":"Complete"}`, "not evidence"} {
 		f.Lock()
 		f.result = result
 		f.Unlock()
 		f.finish(t, "verify")
-		require.Equal(t, waiting, advance(false).Phase)
+		require.Equal(t, waiting, Advance(false).Phase)
 		tick = tick.Add(6 * time.Hour)
-		require.Equal(t, running, advance(false).Phase)
+		require.Equal(t, running, Advance(false).Phase)
 		require.Equal(t, i+2, f.count())
 	}
 	tick = deadline
-	require.Equal(t, timedOut, advance(false).Phase)
+	require.Equal(t, timedOut, Advance(false).Phase)
 	require.Equal(t, 3, f.count())
 }
 
@@ -259,7 +259,7 @@ func TestUncertainTaskNeverAdvancesOrRetries(t *testing.T) {
 	f := newFixture(t)
 	path := filepath.Join(t.TempDir(), "run")
 	cmd := func(op string) error {
-		return execute(t.Context(), f.api, []string{op, "examples/dependabot.yaml", path}, true)
+		return Execute(t.Context(), f.api, []string{op, "../../examples/dependabot.yaml", path}, true)
 	}
 	require.NoError(t, cmd("start"))
 	ref := readRun(t, path).Steps["inspect-update"].Task
@@ -278,19 +278,19 @@ func TestRefuseForeignTaskOnConflict(t *testing.T) {
 	f := newFixture(t)
 	f.loseResponse = true
 	path := filepath.Join(t.TempDir(), "run")
-	args := []string{"start", "examples/msrc.yaml", path}
-	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "502")
+	args := []string{"start", "../../examples/msrc.yaml", path}
+	require.ErrorContains(t, Execute(t.Context(), f.api, args, true), "502")
 	ref := readRun(t, path).Steps["triage"].Task
 	f.Lock()
 	image := f.tasks[ref.Name].Spec.Image
 	f.tasks[ref.Name].Spec.Image = "unexpected"
 	f.Unlock()
 	args[0] = "resume"
-	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "different identity")
+	require.ErrorContains(t, Execute(t.Context(), f.api, args, true), "different identity")
 	require.Empty(t, readRun(t, path).Steps["triage"].Task.UID)
 	f.Lock()
 	f.tasks[ref.Name].Spec.Image = image
 	delete(f.tasks[ref.Name].Metadata.Annotations, submissionKey)
 	f.Unlock()
-	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "different identity")
+	require.ErrorContains(t, Execute(t.Context(), f.api, args, true), "different identity")
 }
