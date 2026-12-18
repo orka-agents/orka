@@ -46,21 +46,16 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 			original := tasks.Items[0].DeepCopy()
 			if tc.finish {
 				original.Annotations[acpExternalRuntimeTaskAnnotation] = "external"
-			} else {
-				original.Labels[acpRuntimeTaskPoolLabel] = "review-pool"
-			}
-			original.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
-			require.NoError(t, r.Update(ctx, original))
-			if tc.finish {
 				original.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 				original.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
 				if err := db.SaveResult(ctx, original.Namespace, original.Name, repositoryMonitorReviewResultEnvelope(t, 7, "head7", repositoryMonitorReviewVerdictPassed)); err != nil {
 					t.Fatal(err)
 				}
-				if err := r.Update(ctx, original); err != nil {
-					t.Fatal(err)
-				}
+			} else {
+				original.Labels[acpRuntimeTaskPoolLabel] = "review-pool"
 			}
+			original.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+			require.NoError(t, r.Update(ctx, original))
 			r.Store = db
 			retry := &store.MonitorRun{ID: "retry", TargetSHA: tc.retryTarget}
 			selected, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, retry, "orka-agents", "orka")
