@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Task } from '@/schemas/task'
-import { groupTasks, taskGroup, taskReason } from './task-groups'
+import { taskGroup, taskReason } from './task-groups'
 
 function task(name: string, status?: Task['status']): Task {
   return { metadata: { name }, spec: { type: 'container' }, status } as Task
@@ -14,10 +14,8 @@ describe('task groups', () => {
   })
 
   it('splits the rest by terminal phase and treats a missing status as in progress', () => {
-    const groups = groupTasks([task('p', { phase: 'Pending' }), task('s', { phase: 'Succeeded' }), task('x', { phase: 'Cancelled' }), task('n')])
-    expect(groups.inProgress.map((t) => t.metadata.name)).toEqual(['p', 'n'])
-    expect(groups.finished.map((t) => t.metadata.name)).toEqual(['s', 'x'])
-    expect(groups.needsYou).toEqual([])
+    expect(['Pending', undefined].map((phase) => taskGroup(task('a', phase ? { phase } as Task['status'] : undefined)))).toEqual(['inProgress', 'inProgress'])
+    expect(['Succeeded', 'Cancelled'].map((phase) => taskGroup(task('b', { phase } as Task['status'])))).toEqual(['finished', 'finished'])
   })
 
   it('returns a reason only when the status has a message', () => {

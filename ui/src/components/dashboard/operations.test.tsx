@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { render } from '@/test/test-utils'
 import { useAttention } from '@/hooks/use-attention'
-import { useTaskListAll } from '@/hooks/use-tasks'
+import type { Task } from '@/schemas/task'
+import { taskHooksOver } from '@/test/mocks/task-hooks'
 import { OperationsOverview } from './operations'
 
-vi.mock('@/hooks/use-tasks', () => ({ useTaskListAll: vi.fn() }))
+const taskHooks = vi.hoisted(() => ({ current: {} as Record<string, (...args: unknown[]) => unknown> }))
+vi.mock('@/hooks/use-tasks', () => Object.fromEntries(
+  ['useTaskPage', 'useNeedsYouTasks', 'useChartedTasks', 'useTaskCounts'].map((name) => [name, (...args: unknown[]) => taskHooks.current[name](...args)]),
+))
 vi.mock('@/hooks/use-attention', () => ({ useAttention: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, params, search, children, ...props }: any) => (
@@ -15,20 +20,19 @@ vi.mock('@tanstack/react-router', () => ({
 const now = Date.parse('2026-12-14T03:00:00Z')
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString()
 
-const taskQuery = {
-  dataUpdatedAt: now,
-  data: {
-    items: [
-      {
-        metadata: { name: 'review', uid: 'a' }, spec: { type: 'ai' },
-        status: { phase: 'Running', startTime: ago(20), conditions: [{ type: 'WaitingForApproval', status: 'True', message: 'Deploy revision 5' }] },
-      },
-      {
-        metadata: { name: 'migration', uid: 'b' }, spec: { type: 'container' },
-        status: { phase: 'Failed', startTime: ago(16), completionTime: ago(12), message: 'Column already exists' },
-      },
-    ],
+const taskItems = [
+  {
+    metadata: { name: 'review', uid: 'a' }, spec: { type: 'ai' },
+    status: { phase: 'Running', startTime: ago(20), conditions: [{ type: 'WaitingForApproval', status: 'True', message: 'Deploy revision 5' }] },
   },
+  {
+    metadata: { name: 'migration', uid: 'b' }, spec: { type: 'container' },
+    status: { phase: 'Failed', startTime: ago(16), completionTime: ago(12), message: 'Column already exists' },
+  },
+]
+
+function showTasks(items: unknown[], at: number) {
+  taskHooks.current = taskHooksOver(items as Task[], at) as unknown as typeof taskHooks.current
 }
 
 const attentionQuery = {
@@ -43,7 +47,7 @@ const attentionQuery = {
 
 describe('OperationsOverview', () => {
   beforeEach(() => {
-    vi.mocked(useTaskListAll).mockReturnValue(taskQuery as ReturnType<typeof useTaskListAll>)
+    showTasks(taskItems, now)
     vi.mocked(useAttention).mockReturnValue(attentionQuery as ReturnType<typeof useAttention>)
   })
 
@@ -70,7 +74,7 @@ describe('OperationsOverview', () => {
       metadata: { name: String(i), uid: String(i) }, spec: { type: 'container' },
       status: { phase: 'Succeeded', startTime: ago(start), completionTime: ago(end) },
     }))
-    vi.mocked(useTaskListAll).mockReturnValue({ ...taskQuery, data: { items } } as ReturnType<typeof useTaskListAll>)
+    showTasks(items, now)
     render(<OperationsOverview />)
     expect(screen.getByText('Peak 2')).toBeInTheDocument()
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '0 active now')
@@ -80,7 +84,7 @@ describe('OperationsOverview', () => {
     const items = ['Pending', 'Scheduled', undefined, 'Finalizing'].map((phase, i) => ({
       metadata: { name: 'run-' + i }, spec: { type: 'ai' }, status: { phase, startTime: ago(5) },
     }))
-    vi.mocked(useTaskListAll).mockReturnValue({ ...taskQuery, data: { items } } as ReturnType<typeof useTaskListAll>)
+    showTasks(items, now)
     render(<OperationsOverview />)
     expect(screen.getByText('Peak 1')).toBeInTheDocument()
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '1 active now')
@@ -97,7 +101,7 @@ describe('OperationsOverview', () => {
       metadata: { name: 'job-' + i, creationTimestamp: ago(i) }, spec: { type: 'container' },
       status: { phase: i < 9 ? 'Running' : 'Succeeded' },
     }))
-    vi.mocked(useTaskListAll).mockReturnValue({ ...taskQuery, data: { items } } as ReturnType<typeof useTaskListAll>)
+    showTasks(items, now)
     render(<OperationsOverview />)
     const log = within(screen.getByRole('region', { name: 'Task activity log' }))
     expect(log.queryByText('job-8')).not.toBeInTheDocument()
