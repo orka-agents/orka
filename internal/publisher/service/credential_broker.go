@@ -35,6 +35,8 @@ func (r CredentialMaterialRequest) Validate() error {
 	}
 	expected := CredentialHTTPExtraHeader
 	switch r.ParentOperation {
+	case OperationPullRequestCommentReceipt:
+		return fmt.Errorf("comment receipt lookup does not use a credential")
 	case OperationPullRequestReconcile, OperationPullRequestComment:
 		expected = CredentialForgeToken
 	case OperationPublicationPrepare, OperationBranchRebase:
@@ -72,7 +74,7 @@ func (r CredentialMaterialRequest) Validate() error {
 		}
 	case OperationPullRequestReconcile, OperationPullRequestComment:
 		allowed = r.Reference.Role == CredentialRoleForge
-	case OperationPublicationReclaim:
+	case OperationPublicationReclaim, OperationPullRequestCommentReceipt:
 	}
 	if !allowed {
 		return apiError(ErrCredential, "invalid_credential_ref", "credential reference role is invalid for the parent operation", 400, false, nil)

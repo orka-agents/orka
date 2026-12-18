@@ -308,7 +308,7 @@ func publicationCredentialBinding(
 	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
-		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return nil, ""
 }
@@ -378,7 +378,7 @@ func publicationCredentialOperation(operation publisherservice.Operation) (strin
 	case publisherservice.OperationPullRequestReconcile:
 		return "pr-reconcile", store.PublicationVerifying, publisherservice.CredentialForgeToken
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationWorkspacePrepare,
-		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return "", "", ""
 }
@@ -400,7 +400,7 @@ func promptCredentialRoleForOperation(operation publisherservice.Operation) stri
 		return string(store.PromptCredentialTargetWrite)
 	case publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment:
 		return string(store.PromptCredentialForge)
-	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase:
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return ""
 }

@@ -271,11 +271,12 @@ func commentRequestError(err error) error {
 
 func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRequest, replay bool) (PullRequestCommentResponse, error) {
 	result := PullRequestCommentResponse{State: "Refused"}
+	if replay {
+		result.State = commentOutcomeUnknown
+	}
 	base, number, targetErr := r.commentTarget(ctx, q)
 	if targetErr != nil {
-		if replay {
-			result.State = commentOutcomeUnknown
-		} else if errors.Is(targetErr, publisher.ErrIdempotencyConflict) {
+		if !replay && errors.Is(targetErr, publisher.ErrIdempotencyConflict) {
 			result.State = "TargetMismatch"
 		}
 		if !replay || number == 0 {
@@ -303,7 +304,7 @@ func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRe
 	}
 	q.PullRequestNumber = number
 	if _, _, err := r.commentTarget(ctx, q); err != nil {
-		if errors.Is(err, publisher.ErrIdempotencyConflict) {
+		if !replay && errors.Is(err, publisher.ErrIdempotencyConflict) {
 			result.State = "TargetMismatch"
 		}
 		return result, commentRequestError(err)

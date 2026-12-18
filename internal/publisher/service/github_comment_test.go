@@ -254,6 +254,19 @@ func TestPublicationCommentReplayAfterTargetChange(t *testing.T) {
 			f.pr.Head.SHA = strings.Repeat("c", 40)
 		}, "Unchanged"},
 		{"closed", func(f *commentForge) { f.pr.State = "closed" }, "Unchanged"},
+		{"author unavailable", func(f *commentForge) {
+			f.pr.State = githubPullRequestStateOpen
+			f.failRead, f.readStatus = 2, http.StatusNotFound
+		}, commentOutcomeUnknown},
+		{"comments unavailable", func(f *commentForge) {
+			f.pr.State = githubPullRequestStateOpen
+			f.failRead, f.readStatus = 3, http.StatusNotFound
+		}, commentOutcomeUnknown},
+		{"moved during replay", func(f *commentForge) {
+			f.pr.State = githubPullRequestStateOpen
+			f.comments = nil
+			f.moveHead = true
+		}, commentOutcomeUnknown},
 		{"other author", func(f *commentForge) { f.comments[0].User.ID++ }, commentOutcomeUnknown},
 		{"later edit", func(f *commentForge) { f.comments[0].Body = "changed " + f.comments[0].Body }, commentOutcomeUnknown},
 		{"different URL", func(f *commentForge) { f.comments[0].HTMLURL = f.pr.HTMLURL + "#issuecomment-1" }, commentOutcomeUnknown},
