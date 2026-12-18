@@ -180,10 +180,10 @@ func mergeWorkspaceFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !errors.Is(err, publisher.ErrSourceMoved) && (errors.Is(err, ErrSCMTransport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		return err
+	if errors.Is(err, publisher.ErrSourceMoved) || errors.Is(err, publisher.ErrInvalidRequest) {
+		return invalidRequest("base merge workspace could not be prepared", err)
 	}
-	return invalidRequest("base merge workspace could not be prepared", err)
+	return err
 }
 
 func (s *Server) uploadMergeWorkspace(ctx context.Context, runner *gitRunner, box *gitSandbox, repo string, request WorkspacePrepareRequest, sourceRef, digest string, limits WorkspaceLimits) (*harnessv2.WorkspaceMerge, error) {

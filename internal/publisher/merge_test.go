@@ -410,3 +410,42 @@ func TestBaseMergeBoundedFetches(t *testing.T) {
 		t.Errorf("head fetched %d times during preparation, want one", headFetches)
 	}
 }
+
+func TestBaseMergePrepareInterruption(t *testing.T) {
+	_, request := mergeFixture(t, true)
+	for _, tc := range []struct {
+		name, command string
+		occurrence    int
+	}{
+		{"head-fsck", "fsck", 1},
+		{"base-fsck", "fsck", 2},
+		{"conflict-check", "grep", 1},
+		{"resolved-entry", "ls-tree", 1},
+		{"resolution-check", "grep", 2},
+		{"publication-diff", "diff", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestPublisher(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			count := 0
+			p.commandRecord = func(args []string) {
+				if !slices.Contains(args, tc.command) || (tc.command == "ls-tree" && !slices.Contains(args, ":(literal)keep.txt")) {
+					return
+				}
+				count++
+				if count == tc.occurrence {
+					cancel()
+				}
+			}
+			_, err := p.Prepare(ctx, request)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrSourceMoved) || errors.Is(err, ErrPreparedArtifactCorrupt) {
+				t.Fatalf("interrupted after %d matching calls: %v", count, err)
+			}
+			p.commandRecord = nil
+			if _, err := p.Prepare(t.Context(), request); err != nil {
+				t.Fatalf("retry interrupted preparation: %v", err)
+			}
+		})
+	}
+}

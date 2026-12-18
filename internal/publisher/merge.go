@@ -76,21 +76,27 @@ func (m *BaseMerge) recheckBase(run MergeGit, url string) error {
 	return m.Fetch(run, url)
 }
 
+func gitExitCode(err error) int {
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return -1
+	}
+	return exit.ExitCode()
+}
+
 func (m BaseMerge) Fetch(run MergeGit, url string) error {
 	if _, err := run("fetch", "--no-tags", "--no-recurse-submodules", "--", url, m.Ref+":refs/orka/merge-base"); err != nil {
 		return fmt.Errorf("fetch merge base: %w", err)
 	}
 	commit, err := run("rev-parse", "--verify", m.OID+"^{commit}")
-	if err != nil {
-		if _, failed := errors.AsType[*exec.ExitError](err); !failed || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("verify merge parent: %w", err)
-		}
+	if err != nil && gitExitCode(err) < 1 {
+		return fmt.Errorf("verify merge parent: %w", err)
 	}
 	if err != nil || strings.TrimSpace(commit) != m.OID {
 		return operationError(ErrSourceMoved, "verify base commit", "the merge parent is not a commit", err)
 	}
 	if _, err := run("merge-base", "--is-ancestor", m.OID, "refs/orka/merge-base"); err != nil {
-		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 {
+		if gitExitCode(err) != 1 {
 			return fmt.Errorf("verify base reachability: %w", err)
 		}
 		return operationError(ErrSourceMoved, "verify base commit", "the merge parent is not reachable from the base branch", err)
@@ -113,17 +119,17 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 		return "", nil, invalid("base merge", "complete history is required")
 	}
 	if _, err := run("fsck", "--strict", "--no-reflogs", "--no-progress", m.OID); err != nil {
+		if gitExitCode(err) < 1 {
+			return "", nil, fmt.Errorf("verify base objects: %w", err)
+		}
 		return "", nil, operationError(ErrSourceMoved, "verify base objects", "strict fsck failed", err)
 	}
 	if err := checkIncomingMergePaths(run, head, m.OID); err != nil {
 		return "", nil, err
 	}
 	out, err := run("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", head, m.OID)
-	if err != nil {
-		exit, ok := errors.AsType[*exec.ExitError](err)
-		if !ok || exit.ExitCode() != 1 {
-			return "", nil, fmt.Errorf("compute base merge: %w", err)
-		}
+	if err != nil && gitExitCode(err) != 1 {
+		return "", nil, fmt.Errorf("compute base merge: %w", err)
 	}
 	parts := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	if !strings.HasSuffix(out, "\x00") || validateObjectID("merge tree", parts[0]) != nil || len(parts[0]) != len(head) || (len(parts) > 1) != (err != nil) {
@@ -140,7 +146,10 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 			return "", nil, invalid("base merge", "conflict on a protected path")
 		}
 		marked, err := mergeFileHasMarkers(run, parts[0], path)
-		if err != nil || !marked {
+		if err != nil {
+			return "", nil, fmt.Errorf("inspect merge conflict: %w", err)
+		}
+		if !marked {
 			return "", nil, invalid("base merge", "only text conflicts with explicit markers can be resolved")
 		}
 	}
@@ -150,7 +159,7 @@ func (m BaseMerge) Tree(run MergeGit, url, head string) (string, []string, error
 func checkIncomingMergePaths(run MergeGit, head, base string) error {
 	output, err := run("merge-base", "--all", head, base)
 	if err != nil {
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+		if gitExitCode(err) == 1 {
 			return invalid("base merge", "the histories have no common ancestor")
 		}
 		return fmt.Errorf("find merge bases: %w", err)
@@ -192,7 +201,7 @@ func checkMergePaths(run MergeGit, revisions ...string) error {
 
 func mergeFileHasMarkers(run MergeGit, tree, path string) (bool, error) {
 	_, err := run("grep", "--threads=1", "--no-textconv", "-a", "-E", "-q", "-e", "^[ \t]*(<{7,}|>{7,}|[|]{7,})([ \t\r]|$)", tree, "--", ":(literal)"+path)
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+	if gitExitCode(err) == 1 {
 		return false, nil
 	}
 	return err == nil, err
@@ -201,7 +210,7 @@ func mergeFileHasMarkers(run MergeGit, tree, path string) (bool, error) {
 func checkMergeResolution(run MergeGit, tree, path string, conflict bool) error {
 	entry, err := run("ls-tree", "-z", tree, "--", ":(literal)"+path)
 	if err != nil {
-		return invalid("base merge", "cannot verify resolved path")
+		return fmt.Errorf("verify resolved path: %w", err)
 	}
 	if entry == "" || (!conflict && strings.HasPrefix(entry, "120000 blob ")) {
 		return nil
@@ -210,7 +219,10 @@ func checkMergeResolution(run MergeGit, tree, path string, conflict bool) error 
 		return invalid("base merge", "resolution must be a regular file or a deletion")
 	}
 	marked, err := mergeFileHasMarkers(run, tree, path)
-	if err != nil || marked {
+	if err != nil {
+		return fmt.Errorf("inspect conflict markers: %w", err)
+	}
+	if marked {
 		return invalid("base merge", "unresolved conflict markers")
 	}
 	return nil
@@ -234,7 +246,7 @@ func (p *Publisher) checkMergeTree(ctx context.Context, box *sandbox, repo strin
 	}
 	diff, err := run("diff", "--no-ext-diff", "--no-textconv", "-z", "--no-renames", "--name-only", merged, tree)
 	if err != nil {
-		return invalid("base merge", "cannot verify the publication tree")
+		return fmt.Errorf("verify publication tree: %w", err)
 	}
 	for path := range strings.SplitSeq(strings.TrimSuffix(diff, "\x00"), "\x00") {
 		if path == "" {

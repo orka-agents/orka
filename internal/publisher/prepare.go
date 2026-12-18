@@ -92,6 +92,12 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 		return PreparedPublication{}, operationError(ErrSourceMoved, "verify fetched source baseline", fmt.Sprintf("expected %s, fetched %s", request.BaselineOID, fetched), err)
 	}
 	if err := p.fsckCommit(ctx, box, repositoryPath, request.BaselineOID); err != nil {
+		if ctx.Err() != nil {
+			return PreparedPublication{}, ctx.Err()
+		}
+		if gitExitCode(err) < 1 {
+			return PreparedPublication{}, fmt.Errorf("verify fetched source objects: %w", err)
+		}
 		return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "verify fetched source objects", "strict fsck failed", err)
 	}
 	baselineTreeOID, err := p.revParse(ctx, box, repositoryPath, request.BaselineOID+"^{tree}")

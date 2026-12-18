@@ -572,6 +572,12 @@ func (r *gitRunner) prepareWorkspaceRepository(ctx context.Context, repositoryUR
 		return nil, "", "", apiError(ErrSCMTransport, "source_moved", "fetched source ref did not match the persisted baseline", 409, false, nil)
 	}
 	if _, err := r.run(ctx, box, box.root, r.maxCommandOutput, "--git-dir="+repositoryPath, "fsck", "--strict", "--no-reflogs", "--no-progress", baselineOID); err != nil {
+		if ctx.Err() != nil {
+			return nil, "", "", ctx.Err()
+		}
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() < 1 {
+			return nil, "", "", err
+		}
 		return nil, "", "", apiError(ErrSCMTransport, "source_corrupt", "fetched source objects failed strict validation", 502, false, err)
 	}
 	tree, err := r.run(ctx, box, box.root, 256, "--git-dir="+repositoryPath, "rev-parse", "--verify", baselineOID+"^{tree}")

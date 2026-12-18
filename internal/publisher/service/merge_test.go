@@ -78,3 +78,42 @@ func TestBaseMergeWorkspaceCancellationIsRetryable(t *testing.T) {
 		t.Fatalf("cancelled merge became a permanent response: %v", err)
 	}
 }
+
+func TestBaseMergeWorkspaceErrorClassification(t *testing.T) {
+	base := publisher.BaseMerge{Ref: "refs/heads/main", OID: strings.Repeat("a", 40)}
+	start := apiError(ErrSCMTransport, "scm_unavailable", "Git operation could not be started", 503, true, nil)
+	_, _, failed := base.Tree(func(args ...string) (string, error) {
+		switch args[0] {
+		case "fsck":
+			return "", start
+		case "rev-parse":
+			if args[1] == "--is-shallow-repository" {
+				return "false", nil
+			}
+		}
+		return base.OID, nil
+	}, "", strings.Repeat("b", 40))
+	scan := base.Fetch(publisher.LimitMergeGit(t.Context(), t.TempDir(), func(context.Context, ...string) (string, error) {
+		t.Fatal("Git ran without its object directory")
+		return "", nil
+	}), "")
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		retry  bool
+	}{
+		{"start", failed, 503, true},
+		{"scan", scan, 502, true},
+		{"moved", publisher.ErrSourceMoved, 400, false},
+		{"invalid", publisher.ErrInvalidRequest, 400, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := mergeWorkspaceFailure(t.Context(), tc.err)
+			status, response, cache := errorResponse(classifyPublisherError(err), OperationMetadata{}, "")
+			if status != tc.status || cache == tc.retry || response.Retryable != tc.retry {
+				t.Fatalf("status %d, code %s, retry %v, cache %v", status, response.Code, response.Retryable, cache)
+			}
+		})
+	}
+}
