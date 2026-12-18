@@ -73,7 +73,9 @@ type StateProvider interface {
 	MemoryProposalStore
 	MemoryConsolidationStore
 
-	SecurityStore
+	ScanIngestionStore
+	SecurityScanStore
+	SecurityFindingStore
 	RepositoryMonitorStore
 	UsageStore
 	TaskUsageObservationReader

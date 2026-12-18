@@ -1,0 +1,353 @@
+syntax = "proto3";
+
+package orka.storage.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orka/storage/v1/common.proto";
+import "orka/storage/v1/options.proto";
+
+option go_package = "github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb;storagepb";
+
+// SecurityScans serves the scan half of the security store: scan Task
+// ingestion receipts, scan runs and their cancellation, review slices and
+// threat models. The findings, patch proposals and dropped findings, and the
+// grouped ingestion that applies them, are served on their own.
+//
+// ListScanRuns, ListActiveScanRuns, ListScanRunsPendingCancellation and
+// ListReviewSlices return lists the contract does not bound: a limit is not
+// capped, and ListActiveScanRuns and ListScanRunsPendingCancellation take no
+// limit. So they stream them, and a provider's own limit still decides how
+// many records the list holds.
+service SecurityScans {
+  option (go_interface) = "SecurityScanStore";
+
+  rpc GetScanTaskIngestion(GetScanTaskIngestionRequest) returns (GetScanTaskIngestionResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc CompleteScanTaskIngestion(CompleteScanTaskIngestionRequest) returns (CompleteScanTaskIngestionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc CreateScanRun(CreateScanRunRequest) returns (CreateScanRunResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc UpdateScanRun(UpdateScanRunRequest) returns (UpdateScanRunResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc GetScanRun(GetScanRunRequest) returns (GetScanRunResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc ListScanRuns(ListScanRunsRequest) returns (stream ListScanRunsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc ListActiveScanRuns(ListActiveScanRunsRequest) returns (stream ListActiveScanRunsResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc ListScanRunsPendingCancellation(ListScanRunsPendingCancellationRequest) returns (stream ListScanRunsPendingCancellationResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc RequestScanRunCancellation(RequestScanRunCancellationRequest) returns (RequestScanRunCancellationResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc CompleteScanRunCancellation(CompleteScanRunCancellationRequest) returns (CompleteScanRunCancellationResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc UpsertReviewSlice(UpsertReviewSliceRequest) returns (UpsertReviewSliceResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc ListReviewSlices(ListReviewSlicesRequest) returns (stream ListReviewSlicesResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc GetReviewSlice(GetReviewSliceRequest) returns (GetReviewSliceResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc UpdateReviewSliceStatus(UpdateReviewSliceStatusRequest) returns (UpdateReviewSliceStatusResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc GetLatestThreatModel(GetLatestThreatModelRequest) returns (GetLatestThreatModelResponse) {
+    option (kind) = METHOD_KIND_READ;
+    option (rpc_since) = 14;
+  }
+  rpc SaveThreatModel(SaveThreatModelRequest) returns (SaveThreatModelResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+  rpc SaveThreatModelIfVersion(SaveThreatModelIfVersionRequest) returns (SaveThreatModelIfVersionResponse) {
+    option (kind) = METHOD_KIND_WRITE;
+    option (rpc_since) = 14;
+  }
+}
+
+message ScanTaskIdentity {
+  string namespace = 1;
+  string repository_scan = 2;
+  string scan_run_id = 3;
+  string task_name = 4;
+  string task_uid = 5;
+  string stage = 6;
+  string slice_id = 7;
+}
+
+message ScanTaskIngestion {
+  ScanTaskIdentity scan_task_identity = 1;
+  repeated string finding_ids = 2 [(go_name) = "FindingIDs"];
+  string dropped_findings_json = 3;
+  bool completed = 4;
+  google.protobuf.Timestamp ingested_at = 5;
+}
+
+message ScanRun {
+  string id = 1;
+  string namespace = 2;
+  string repository_scan = 3;
+  string task_name = 4;
+  string mode = 5;
+  string phase = 6;
+  google.protobuf.Timestamp started_at = 7;
+  NullableTime completed_at = 8;
+  string base_commit = 9;
+  string head_commit = 10;
+  int64 commit_count = 11;
+  int64 slice_count = 12;
+  int64 reviewed_slice_count = 13;
+  int64 skipped_slice_count = 14;
+  int64 accepted_findings = 15;
+  int64 dropped_findings = 16;
+  string scanner_policy_version = 17;
+  string policy_digest = 18;
+  string idempotency_key = 19;
+  string summary = 20;
+  string error_message = 21;
+  string repository_scan_uid = 22;
+  int64 repository_scan_generation = 23;
+  int64 cancellation_version = 24;
+  bool cancellation_pending = 25;
+}
+
+message ThreatModel {
+  string namespace = 1;
+  string repository_scan = 2;
+  int64 version = 3;
+  string content = 4;
+  string source = 5;
+  string generated_by_scan = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+message ChangedLineRange {
+  string path = 1;
+  int64 start_line = 2;
+  int64 end_line = 3;
+}
+
+message ReviewSliceFile {
+  string path = 1;
+  string reason = 2;
+  string symbol = 3;
+  string route = 4;
+  string command = 5;
+}
+
+message ReviewSliceTest {
+  string path = 1;
+  string command = 2;
+}
+
+message ReviewSlice {
+  int64 schema_version = 1;
+  string id = 2;
+  string namespace = 3;
+  string repository_scan = 4;
+  string source = 5;
+  string title = 6;
+  string summary = 7;
+  string kind = 8;
+  repeated ReviewSliceFile entrypoints = 9;
+  repeated ReviewSliceFile owned_files = 10;
+  repeated ReviewSliceFile context_files = 11;
+  repeated ReviewSliceTest tests = 12;
+  repeated string changed_files = 13;
+  repeated ChangedLineRange changed_line_ranges = 14;
+  string review_context_json = 15;
+  string review_context_hash = 16;
+  repeated string tags = 17;
+  repeated string trust_boundaries = 18;
+  string confidence = 19;
+  string status = 20;
+  string last_scan_run_id = 21;
+  NullableTime last_reviewed_at = 22;
+  google.protobuf.Timestamp created_at = 23;
+  google.protobuf.Timestamp updated_at = 24;
+}
+
+message ReviewSliceFilter {
+  string namespace = 1;
+  string repository_scan = 2;
+  string status = 3;
+  string last_scan_run_id = 4;
+  int64 limit = 5;
+  string cursor = 6;
+}
+
+message GetScanTaskIngestionRequest {
+  ScanTaskIdentity task = 1;
+}
+
+message GetScanTaskIngestionResponse {
+  ScanTaskIngestion ingestion = 1;
+}
+
+message CompleteScanTaskIngestionRequest {
+  ScanTaskIdentity task = 1;
+}
+
+message CompleteScanTaskIngestionResponse {}
+
+message CreateScanRunRequest {
+  ScanRun run = 1;
+}
+
+message CreateScanRunResponse {
+  ScanRun run = 1 [(write_back) = true];
+}
+
+message UpdateScanRunRequest {
+  ScanRun run = 1;
+}
+
+message UpdateScanRunResponse {
+  ScanRun run = 1 [(write_back) = true];
+}
+
+message GetScanRunRequest {
+  string namespace = 1;
+  string id = 2;
+}
+
+message GetScanRunResponse {
+  ScanRun run = 1;
+}
+
+message ListScanRunsRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+  int64 limit = 3;
+  string cursor = 4;
+}
+
+message ListScanRunsResponse {
+  repeated ScanRun runs = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message ListActiveScanRunsRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+}
+
+message ListActiveScanRunsResponse {
+  repeated ScanRun runs = 1 [(list) = true];
+}
+
+message ListScanRunsPendingCancellationRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+}
+
+message ListScanRunsPendingCancellationResponse {
+  repeated ScanRun runs = 1 [(list) = true];
+}
+
+message RequestScanRunCancellationRequest {
+  ScanRun run = 1;
+  string reason = 2;
+}
+
+message RequestScanRunCancellationResponse {
+  ScanRun run = 1 [(write_back) = true];
+}
+
+message CompleteScanRunCancellationRequest {
+  ScanRun run = 1;
+}
+
+message CompleteScanRunCancellationResponse {
+  ScanRun run = 1 [(write_back) = true];
+}
+
+message UpsertReviewSliceRequest {
+  ReviewSlice slice = 1;
+}
+
+message UpsertReviewSliceResponse {
+  ReviewSlice slice = 1 [(write_back) = true];
+}
+
+message ListReviewSlicesRequest {
+  ReviewSliceFilter filter = 1;
+}
+
+message ListReviewSlicesResponse {
+  repeated ReviewSlice slices = 1 [(list) = true];
+  string next_cursor = 2;
+}
+
+message GetReviewSliceRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+  string id = 3;
+}
+
+message GetReviewSliceResponse {
+  ReviewSlice slice = 1;
+}
+
+message UpdateReviewSliceStatusRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+  string id = 3;
+  string last_scan_run_id = 4;
+  string status = 5;
+}
+
+message UpdateReviewSliceStatusResponse {}
+
+message GetLatestThreatModelRequest {
+  string namespace = 1;
+  string repository_scan = 2;
+}
+
+message GetLatestThreatModelResponse {
+  ThreatModel model = 1;
+}
+
+message SaveThreatModelRequest {
+  ThreatModel model = 1;
+}
+
+message SaveThreatModelResponse {
+  ThreatModel model = 1 [(write_back) = true];
+}
+
+message SaveThreatModelIfVersionRequest {
+  ThreatModel model = 1;
+  int64 expected_version = 2;
+}
+
+message SaveThreatModelIfVersionResponse {
+  ThreatModel model = 1 [(write_back) = true];
+}

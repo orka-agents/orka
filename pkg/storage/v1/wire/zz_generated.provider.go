@@ -16,9 +16,10 @@ var unservedFamilies = []string{
 	"MemoryConsolidationStore",
 	"MemoryProposalStore",
 	"MemoryStore",
+	"ScanIngestionStore",
 	"SealedConnectorConsentStore",
 	"SealedConnectorCustodyStore",
-	"SecurityStore",
+	"SecurityFindingStore",
 }
 
 // familyRevisions gives, for every contract family whose methods all have
@@ -59,6 +60,7 @@ var familyRevisions = map[string]int{
 	"GatewayTaskCleanupReceiptStore":            12,
 	"GatewayTaskCleanupReceiptMaintenanceStore": 12,
 	"GatewaySessionCleanupCandidateStore":       12,
+	"SecurityScanStore":                         14,
 	"RepositoryMonitorStore":                    11,
 	"UsageStore":                                9,
 	"TaskUsageObservationReader":                9,
@@ -81,7 +83,7 @@ func (unserved) BeginMemoryConsolidationRun(context.Context, *storagev1.MemoryCo
 }
 
 func (unserved) BindPatchProposalPublicationEvidence(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityStore", "BindPatchProposalPublicationEvidence")
+	return unservedFamily("SecurityFindingStore", "BindPatchProposalPublicationEvidence")
 }
 
 func (unserved) CommitMemoryProposalApplication(context.Context, storagev1.MemoryProposalApplication) (*storagev1.Memory, error) {
@@ -89,7 +91,7 @@ func (unserved) CommitMemoryProposalApplication(context.Context, storagev1.Memor
 }
 
 func (unserved) CommitScanTaskIngestion(context.Context, storagev1.ScanTaskIngestionCommit) (bool, error) {
-	return false, unservedFamily("SecurityStore", "CommitScanTaskIngestion")
+	return false, unservedFamily("ScanIngestionStore", "CommitScanTaskIngestion")
 }
 
 func (unserved) CommitSealedConnectorCompletion(context.Context, storagev1.CommitSealedConnectorCompletionRequest) (*storagev1.SealedConnectorCredential, error) {
@@ -98,14 +100,6 @@ func (unserved) CommitSealedConnectorCompletion(context.Context, storagev1.Commi
 
 func (unserved) CompleteMemoryConsolidationRun(context.Context, storagev1.MemoryConsolidationCompletion) (*storagev1.MemoryConsolidationRun, error) {
 	return nil, unservedFamily("MemoryConsolidationStore", "CompleteMemoryConsolidationRun")
-}
-
-func (unserved) CompleteScanRunCancellation(context.Context, *storagev1.ScanRun) error {
-	return unservedFamily("SecurityStore", "CompleteScanRunCancellation")
-}
-
-func (unserved) CompleteScanTaskIngestion(context.Context, storagev1.ScanTaskIdentity) error {
-	return unservedFamily("SecurityStore", "CompleteScanTaskIngestion")
 }
 
 func (unserved) ConsumeSealedConnectorCompletion(context.Context, string) (*storagev1.SealedConnectorCompletion, error) {
@@ -125,7 +119,7 @@ func (unserved) CreateAuthSession(context.Context, storagev1.AuthSession) error 
 }
 
 func (unserved) CreateDroppedFinding(context.Context, *storagev1.DroppedFinding) error {
-	return unservedFamily("SecurityStore", "CreateDroppedFinding")
+	return unservedFamily("SecurityFindingStore", "CreateDroppedFinding")
 }
 
 func (unserved) CreateMemory(context.Context, *storagev1.Memory) error {
@@ -137,11 +131,7 @@ func (unserved) CreateMemoryProposal(context.Context, *storagev1.MemoryProposal)
 }
 
 func (unserved) CreatePatchProposal(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityStore", "CreatePatchProposal")
-}
-
-func (unserved) CreateScanRun(context.Context, *storagev1.ScanRun) error {
-	return unservedFamily("SecurityStore", "CreateScanRun")
+	return unservedFamily("SecurityFindingStore", "CreatePatchProposal")
 }
 
 func (unserved) CreateSealedConnectorCompletion(context.Context, storagev1.CreateSealedConnectorCompletionRequest) error {
@@ -213,15 +203,11 @@ func (unserved) GetAuthSessionByHash(context.Context, string) (storagev1.AuthSes
 }
 
 func (unserved) GetFinding(context.Context, string, string) (*storagev1.Finding, error) {
-	return nil, unservedFamily("SecurityStore", "GetFinding")
+	return nil, unservedFamily("SecurityFindingStore", "GetFinding")
 }
 
 func (unserved) GetFindingCounts(context.Context, string, string) (storagev1.FindingCounts, error) {
-	return storagev1.FindingCounts{}, unservedFamily("SecurityStore", "GetFindingCounts")
-}
-
-func (unserved) GetLatestThreatModel(context.Context, string, string) (*storagev1.ThreatModel, error) {
-	return nil, unservedFamily("SecurityStore", "GetLatestThreatModel")
+	return storagev1.FindingCounts{}, unservedFamily("SecurityFindingStore", "GetFindingCounts")
 }
 
 func (unserved) GetMemory(context.Context, string, string) (*storagev1.Memory, error) {
@@ -238,18 +224,6 @@ func (unserved) GetMemoryConsolidationRun(context.Context, string, string) (*sto
 
 func (unserved) GetMemoryProposal(context.Context, string, string) (*storagev1.MemoryProposal, error) {
 	return nil, unservedFamily("MemoryProposalStore", "GetMemoryProposal")
-}
-
-func (unserved) GetReviewSlice(context.Context, string, string, string) (*storagev1.ReviewSlice, error) {
-	return nil, unservedFamily("SecurityStore", "GetReviewSlice")
-}
-
-func (unserved) GetScanRun(context.Context, string, string) (*storagev1.ScanRun, error) {
-	return nil, unservedFamily("SecurityStore", "GetScanRun")
-}
-
-func (unserved) GetScanTaskIngestion(context.Context, storagev1.ScanTaskIdentity) (*storagev1.ScanTaskIngestion, error) {
-	return nil, unservedFamily("SecurityStore", "GetScanTaskIngestion")
 }
 
 func (unserved) GetSealedConnectorCompletion(context.Context, string) (*storagev1.SealedConnectorCompletion, error) {
@@ -276,16 +250,12 @@ func (unserved) ListAHPTokens(context.Context, string) ([]storagev1.AHPToken, er
 	return nil, unservedFamily("AHPStore", "ListAHPTokens")
 }
 
-func (unserved) ListActiveScanRuns(context.Context, string, string) ([]storagev1.ScanRun, error) {
-	return nil, unservedFamily("SecurityStore", "ListActiveScanRuns")
-}
-
 func (unserved) ListDroppedFindings(context.Context, storagev1.DroppedFindingFilter) ([]storagev1.DroppedFinding, string, error) {
-	return nil, "", unservedFamily("SecurityStore", "ListDroppedFindings")
+	return nil, "", unservedFamily("SecurityFindingStore", "ListDroppedFindings")
 }
 
 func (unserved) ListFindings(context.Context, storagev1.FindingFilter) ([]storagev1.Finding, string, error) {
-	return nil, "", unservedFamily("SecurityStore", "ListFindings")
+	return nil, "", unservedFamily("SecurityFindingStore", "ListFindings")
 }
 
 func (unserved) ListMemories(context.Context, storagev1.MemoryFilter) ([]storagev1.Memory, error) {
@@ -301,19 +271,7 @@ func (unserved) ListMemoryProposals(context.Context, storagev1.MemoryProposalFil
 }
 
 func (unserved) ListPatchProposals(context.Context, string, string) ([]storagev1.PatchProposal, error) {
-	return nil, unservedFamily("SecurityStore", "ListPatchProposals")
-}
-
-func (unserved) ListReviewSlices(context.Context, storagev1.ReviewSliceFilter) ([]storagev1.ReviewSlice, string, error) {
-	return nil, "", unservedFamily("SecurityStore", "ListReviewSlices")
-}
-
-func (unserved) ListScanRuns(context.Context, string, string, int, string) ([]storagev1.ScanRun, string, error) {
-	return nil, "", unservedFamily("SecurityStore", "ListScanRuns")
-}
-
-func (unserved) ListScanRunsPendingCancellation(context.Context, string, string) ([]storagev1.ScanRun, error) {
-	return nil, unservedFamily("SecurityStore", "ListScanRunsPendingCancellation")
+	return nil, unservedFamily("SecurityFindingStore", "ListPatchProposals")
 }
 
 func (unserved) ListSealedConnectorCompletions(context.Context, string, int) (*storagev1.SealedConnectorCompletionPage, error) {
@@ -333,11 +291,11 @@ func (unserved) ListSealedRetiredConnectorCredentials(context.Context, string, i
 }
 
 func (unserved) MarkFindingDuplicate(context.Context, string, string, string) error {
-	return unservedFamily("SecurityStore", "MarkFindingDuplicate")
+	return unservedFamily("SecurityFindingStore", "MarkFindingDuplicate")
 }
 
 func (unserved) PreviewScanTaskIngestion(context.Context, storagev1.ScanIngestionPreview) ([]storagev1.ScanIngestionReadResult, error) {
-	return nil, unservedFamily("SecurityStore", "PreviewScanTaskIngestion")
+	return nil, unservedFamily("ScanIngestionStore", "PreviewScanTaskIngestion")
 }
 
 func (unserved) PutAHPClient(context.Context, storagev1.AHPClient) error {
@@ -380,12 +338,8 @@ func (unserved) ReplaceSealedConnectorCredential(context.Context, storagev1.Repl
 	return nil, unservedFamily("SealedConnectorCustodyStore", "ReplaceSealedConnectorCredential")
 }
 
-func (unserved) RequestScanRunCancellation(context.Context, *storagev1.ScanRun, string) error {
-	return unservedFamily("SecurityStore", "RequestScanRunCancellation")
-}
-
 func (unserved) ResolveFindingIfCurrent(context.Context, string, string, string, int) (bool, error) {
-	return false, unservedFamily("SecurityStore", "ResolveFindingIfCurrent")
+	return false, unservedFamily("SecurityFindingStore", "ResolveFindingIfCurrent")
 }
 
 func (unserved) ResolveMemoryProposalApplication(context.Context, string, string) (storagev1.MemoryProposalApplyTarget, error) {
@@ -408,14 +362,6 @@ func (unserved) RevokeAuthSession(context.Context, string, time.Time) error {
 	return unservedFamily("AuthSessionStore", "RevokeAuthSession")
 }
 
-func (unserved) SaveThreatModel(context.Context, *storagev1.ThreatModel) error {
-	return unservedFamily("SecurityStore", "SaveThreatModel")
-}
-
-func (unserved) SaveThreatModelIfVersion(context.Context, *storagev1.ThreatModel, int64) error {
-	return unservedFamily("SecurityStore", "SaveThreatModelIfVersion")
-}
-
 func (unserved) SetMemoryDisabled(context.Context, string, string, bool) error {
 	return unservedFamily("MemoryStore", "SetMemoryDisabled")
 }
@@ -429,7 +375,7 @@ func (unserved) TombstoneConnectorCustody(context.Context, string) error {
 }
 
 func (unserved) UpdateFindingState(context.Context, string, string, string) error {
-	return unservedFamily("SecurityStore", "UpdateFindingState")
+	return unservedFamily("SecurityFindingStore", "UpdateFindingState")
 }
 
 func (unserved) UpdateMemory(context.Context, *storagev1.Memory) error {
@@ -437,25 +383,13 @@ func (unserved) UpdateMemory(context.Context, *storagev1.Memory) error {
 }
 
 func (unserved) UpdatePatchProposal(context.Context, *storagev1.PatchProposal) error {
-	return unservedFamily("SecurityStore", "UpdatePatchProposal")
-}
-
-func (unserved) UpdateReviewSliceStatus(context.Context, string, string, string, string, string) error {
-	return unservedFamily("SecurityStore", "UpdateReviewSliceStatus")
-}
-
-func (unserved) UpdateScanRun(context.Context, *storagev1.ScanRun) error {
-	return unservedFamily("SecurityStore", "UpdateScanRun")
+	return unservedFamily("SecurityFindingStore", "UpdatePatchProposal")
 }
 
 func (unserved) UpsertFinding(context.Context, *storagev1.Finding) error {
-	return unservedFamily("SecurityStore", "UpsertFinding")
+	return unservedFamily("SecurityFindingStore", "UpsertFinding")
 }
 
 func (unserved) UpsertObservedFinding(context.Context, *storagev1.Finding) error {
-	return unservedFamily("SecurityStore", "UpsertObservedFinding")
-}
-
-func (unserved) UpsertReviewSlice(context.Context, *storagev1.ReviewSlice) error {
-	return unservedFamily("SecurityStore", "UpsertReviewSlice")
+	return unservedFamily("SecurityFindingStore", "UpsertObservedFinding")
 }
