@@ -129,7 +129,7 @@ func (d *ACPDispatcher) commentSource(ctx context.Context, task *corev1alpha1.Ta
 }
 
 func commentText(result string, limit int) (string, bool) {
-	text := sanitizeStatusValue(result, len(result)*3)
+	text := sanitizeStatusValue(strings.ReplaceAll(result, "\x00", "\uFFFD"), len(result)*3)
 	if security.LooksLikeSecret(strings.NewReplacer("\r", "", "\n", "").Replace(text)) {
 		text = "[REDACTED]"
 	}
@@ -195,6 +195,17 @@ func commentRequest(task *corev1alpha1.Task, status *corev1alpha1.TaskDeliverySt
 	return q, nil
 }
 
+type publicationCommentResult struct {
+	publisherservice.PullRequestCommentResponse
+	TargetDigest string `json:"targetDigest,omitempty"`
+	Truncated    bool   `json:"truncated,omitempty"`
+}
+
+func commentTargetDigest(q publisherservice.PullRequestCommentRequest, requestDigest string) (string, error) {
+	q.Body = ""
+	return acpDomainDigest("publication-comment-receipt", map[string]any{targetField: q, "effectRequestDigest": requestDigest})
+}
+
 func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence, status *corev1alpha1.TaskDeliveryStatus) (*corev1alpha1.TaskPublicationCommentStatus, error) {
 	q, err := commentRequest(task, status)
 	if err != nil {
@@ -212,13 +223,19 @@ func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.T
 	if err != nil {
 		return nil, err
 	}
+	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
 	var truncated bool
 	q.Body, truncated = commentText(source, limit)
 	if q.Body == "" {
+		if d.Store != nil {
+			receipt, lookupErr := d.storedComment(ctx, identity, q, false)
+			if lookupErr != nil || receipt != nil {
+				return receipt, lookupErr
+			}
+		}
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}, nil
 	}
 	q.Body = heading + q.Body
-	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
 	available, err := d.commentAvailable(ctx, task, status)
 	if err != nil {
 		return nil, err
@@ -230,14 +247,28 @@ func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.T
 		}
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}, nil
 	}
+	requestDigest, err := ExternalEffectRequestDigest(identity, q)
+	if err != nil {
+		return nil, err
+	}
+	targetDigest, err := commentTargetDigest(q, requestDigest)
+	if err != nil {
+		return nil, err
+	}
 	var publisherErr error
-	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
+	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, q, func(callCtx context.Context) (publicationCommentResult, error) {
 		result, callErr := d.Publisher.CommentPullRequest(callCtx, q)
 		publisherErr = callErr
-		return result, callErr
+		return publicationCommentResult{PullRequestCommentResponse: result, TargetDigest: targetDigest, Truncated: truncated}, callErr
 	})
 	if err == nil {
-		return commentReceipt(q, response, truncated), nil
+		if response.TargetDigest != "" {
+			if response.TargetDigest != targetDigest {
+				return nil, store.ConflictErrorf("committed comment target mismatch")
+			}
+			truncated = response.Truncated
+		}
+		return commentReceipt(q, response.PullRequestCommentResponse, truncated), nil
 	}
 	if publisherErr != nil {
 		if settleErr := settleACPExternalEffectError(ctx, d, fence, identity, err); settleErr != nil {
@@ -280,16 +311,21 @@ func (d *ACPDispatcher) storedComment(ctx context.Context, identity store.Extern
 	if err != nil {
 		return nil, err
 	}
-	digest, err := ExternalEffectRequestDigest(identity, q)
-	if err != nil {
-		return nil, err
+	if effect == nil || effect.Identity != identity {
+		return nil, store.ConflictErrorf("comment identity does not match stored effect")
 	}
-	if effect == nil || effect.Identity != identity || effect.RequestDigest != digest {
-		return nil, store.ConflictErrorf("comment request does not match stored effect")
+	if q.Body != "" {
+		digest, err := ExternalEffectRequestDigest(identity, q)
+		if err != nil {
+			return nil, err
+		}
+		if effect.RequestDigest != digest {
+			return nil, store.ConflictErrorf("comment request does not match stored effect")
+		}
 	}
 	switch effect.State {
 	case store.ExternalEffectSucceeded:
-		var response publisherservice.PullRequestCommentResponse
+		var response publicationCommentResult
 		if json.Unmarshal(effect.Response, &response) != nil {
 			return nil, store.ConflictErrorf("invalid committed comment response")
 		}
@@ -297,10 +333,28 @@ func (d *ACPDispatcher) storedComment(ctx context.Context, identity store.Extern
 		if err != nil || effect.ResponseDigest != store.CanonicalBytesDigest(encoded) {
 			return nil, store.ConflictErrorf("committed comment response digest mismatch")
 		}
-		return commentReceipt(q, response, truncated), nil
+		if response.TargetDigest != "" {
+			targetDigest, err := commentTargetDigest(q, effect.RequestDigest)
+			if err != nil || response.TargetDigest != targetDigest {
+				return nil, store.ConflictErrorf("committed comment target mismatch")
+			}
+			truncated = response.Truncated
+		} else if q.Body == "" {
+			return commentUnknown(), nil
+		}
+		return commentReceipt(q, response.PullRequestCommentResponse, truncated), nil
 	case store.ExternalEffectFailed:
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}, nil
 	case store.ExternalEffectOutcomeUnknown:
+		if q.Body != "" && d.Publisher != nil {
+			response, lookupErr := d.Publisher.LookupCommentReceipt(ctx, q)
+			if lookupErr == nil {
+				return commentReceipt(q, response, truncated), nil
+			}
+			if retryableACPExternalEffectError(lookupErr) {
+				return nil, lookupErr
+			}
+		}
 		return commentUnknown(), nil
 	case store.ExternalEffectPending:
 		return nil, nil

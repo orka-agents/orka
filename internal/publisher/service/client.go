@@ -275,6 +275,9 @@ func (c *Client) post(ctx context.Context, operation Operation, metadata Operati
 	if err := c.do(request, target); err != nil {
 		return err
 	}
+	if lookup, ok := value.(commentReceiptRequest); ok {
+		requestDigest = lookup.RequestDigest
+	}
 	if comment, ok := target.(*PullRequestCommentResponse); ok && (comment.OperationID != metadata.OperationID || comment.RequestDigest != requestDigest) {
 		return fmt.Errorf("publisher comment receipt is not bound to this operation")
 	}

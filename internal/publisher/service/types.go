@@ -18,36 +18,38 @@ const (
 	BaseMergeFeature               = "base-merge.v1"
 	PullRequestPresentationFeature = "pull-request-presentation.v1"
 
-	HealthPath                   = "/v1/health"
-	CapabilitiesPath             = "/v1/capabilities"
-	WorkspaceResolvePath         = "/v1/workspaces/resolve"
-	WorkspacePreparePath         = "/v1/workspaces/prepare"
-	PublicationPreflightPath     = "/v1/publications/preflight"
-	PublicationPreparePath       = "/v1/publications/prepare"
-	PublicationPublishPath       = "/v1/publications/publish"
-	PublicationVerifyPath        = "/v1/publications/verify"
-	PublicationReclaimPath       = "/v1/publications/reclaim"
-	PullRequestCommentPath       = "/v1/pull-requests/comment"
-	PullRequestReconcilePath     = "/v1/pull-requests/reconcile"
-	BranchRebasePath             = "/v1/branches/rebase"
-	OperationCapabilityHeader    = "X-Orka-Publisher-Operation-Capability"
-	OperationRequestDigestHeader = "X-Orka-Publisher-Request-Digest"
-	DeltaRejectionStageHeader    = "X-Orka-Publisher-Delta-Rejection-Stage"
+	HealthPath                    = "/v1/health"
+	CapabilitiesPath              = "/v1/capabilities"
+	WorkspaceResolvePath          = "/v1/workspaces/resolve"
+	WorkspacePreparePath          = "/v1/workspaces/prepare"
+	PublicationPreflightPath      = "/v1/publications/preflight"
+	PublicationPreparePath        = "/v1/publications/prepare"
+	PublicationPublishPath        = "/v1/publications/publish"
+	PublicationVerifyPath         = "/v1/publications/verify"
+	PublicationReclaimPath        = "/v1/publications/reclaim"
+	PullRequestCommentPath        = "/v1/pull-requests/comment"
+	PullRequestCommentReceiptPath = "/v1/pull-requests/comment/receipt"
+	PullRequestReconcilePath      = "/v1/pull-requests/reconcile"
+	BranchRebasePath              = "/v1/branches/rebase"
+	OperationCapabilityHeader     = "X-Orka-Publisher-Operation-Capability"
+	OperationRequestDigestHeader  = "X-Orka-Publisher-Request-Digest"
+	DeltaRejectionStageHeader     = "X-Orka-Publisher-Delta-Rejection-Stage"
 )
 
 type Operation string
 
 const (
-	OperationWorkspaceResolve     Operation = "workspace.resolve"
-	OperationWorkspacePrepare     Operation = "workspace.prepare"
-	OperationPublicationPreflight Operation = "publication.preflight"
-	OperationPublicationPrepare   Operation = "publication.prepare"
-	OperationPublicationPublish   Operation = "publication.publish"
-	OperationPublicationVerify    Operation = "publication.verify"
-	OperationPublicationReclaim   Operation = "publication.reclaim"
-	OperationPullRequestComment   Operation = "pull-request.comment"
-	OperationPullRequestReconcile Operation = "pull-request.reconcile"
-	OperationBranchRebase         Operation = "branch.rebase"
+	OperationWorkspaceResolve          Operation = "workspace.resolve"
+	OperationWorkspacePrepare          Operation = "workspace.prepare"
+	OperationPublicationPreflight      Operation = "publication.preflight"
+	OperationPublicationPrepare        Operation = "publication.prepare"
+	OperationPublicationPublish        Operation = "publication.publish"
+	OperationPublicationVerify         Operation = "publication.verify"
+	OperationPublicationReclaim        Operation = "publication.reclaim"
+	OperationPullRequestComment        Operation = "pull-request.comment"
+	OperationPullRequestCommentReceipt Operation = "pull-request.comment-receipt"
+	OperationPullRequestReconcile      Operation = "pull-request.reconcile"
+	OperationBranchRebase              Operation = "branch.rebase"
 )
 
 func (o Operation) Path() string {
@@ -68,6 +70,8 @@ func (o Operation) Path() string {
 		return PublicationReclaimPath
 	case OperationPullRequestComment:
 		return PullRequestCommentPath
+	case OperationPullRequestCommentReceipt:
+		return PullRequestCommentReceiptPath
 	case OperationPullRequestReconcile:
 		return PullRequestReconcilePath
 	case OperationBranchRebase:

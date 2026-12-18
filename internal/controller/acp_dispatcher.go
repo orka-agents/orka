@@ -1090,6 +1090,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	}
 	if publicationComment(task) != nil {
 		_, supported, err := d.Publisher.PublicationSupport(runtimeCtx)
+		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+			return deadlineErr
+		}
 		if err != nil {
 			return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
 		}

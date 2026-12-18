@@ -101,6 +101,18 @@ Inspect `status.delivery.comment` independently of the branch outcome.
 | `Refused` | The target changed, the marker was ambiguous, or GitHub or the publisher denied the operation. |
 | `OutcomeUnknown` | The write could not be confirmed. Check the pull request before retrying. |
 
+A controller restart can recover a committed comment receipt even after
+the Task result has expired. If only the publisher saved the receipt and the
+original result is still available, the controller can look up that exact
+request without writing to GitHub. A missing receipt leaves an uncertain
+write as `OutcomeUnknown`.
+
+The publisher stores comment records in `.comment-journal` under its publication
+artifact root. Keep this directory on durable storage alongside the regular
+journal. Both directories count toward the publisher journal size limit.
+Older publishers can read the regular journal after a rollback. They cannot
+publish comments or recover comment receipts.
+
 A failed comment leaves the verified branch outcome intact. If the publisher
 does not advertise `pull-request.comment`, Orka rejects an opted-in Task before
 the prompt with `PublicationCapabilityUnavailable`. See the

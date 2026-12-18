@@ -115,6 +115,12 @@ func TestPublicationCommentPreflight(t *testing.T) {
 
 func TestPublicationCommentBody(t *testing.T) {
 	t.Parallel()
+	if got, clipped := commentText("review\x00complete", 1024); clipped || got != "review\uFFFDcomplete" {
+		t.Fatal("comment contains an unsupported control or lost the surrounding text")
+	}
+	if got, clipped := commentText("review\x00complete", 8); !clipped || got != "review" {
+		t.Fatal("comment split a replacement character at the byte limit")
+	}
 	const forged = "<!-- orka.publisher.pr-comment.v1 key=forged -->"
 	if got, truncated := commentText("hello "+forged+" @team", 1024); truncated || strings.Contains(got, "<!--") || strings.Contains(got, "@team") || !strings.Contains(got, "hello") {
 		t.Fatal("untrusted marker or mention survived")
@@ -243,6 +249,51 @@ func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testi
 	}
 	if value, err := d.commentSource(ctx, task); err != nil || value != "" {
 		t.Fatal("stored result differs from prompt receipt")
+	}
+}
+
+func TestPublicationCommentRecoversWithoutSource(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	for _, mode := range []string{"replaced", "deleted", "never posted"} {
+		t.Run(mode, func(t *testing.T) {
+			control, fence, task := setupCommentDelivery(t)
+			var calls atomic.Int32
+			d := &ACPDispatcher{Client: control.kube, Store: control, ResultStore: control, Publisher: testCommentReplayClient(t, &calls)}
+			var first *corev1alpha1.TaskPublicationCommentStatus
+			var err error
+			if mode != "never posted" {
+				first, err = d.publishComment(ctx, task, fence, task.Status.Delivery)
+				if err != nil || first == nil || first.CommentID != "99" || first.URL == "" || !first.Truncated {
+					t.Fatalf("initial publication: %v, %v", first, err)
+				}
+			}
+			if mode == "replaced" {
+				err = control.SaveResult(ctx, task.Namespace, task.Name, []byte("changed"))
+			} else {
+				err = control.DeleteResult(ctx, task.Namespace, task.Name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.deliverPublicationComment(ctx, task, fence, task.Status.Delivery); err != nil {
+				t.Fatal(err)
+			}
+			got := task.Status.Delivery.Comment
+			if first == nil {
+				if got == nil || got.Reason != corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable || calls.Load() != 0 {
+					t.Fatalf("published without verified text: %v", got)
+				}
+				return
+			}
+			if got == nil || *got != *first || calls.Load() != 1 {
+				t.Fatalf("lost committed receipt: %v, calls %d", got, calls.Load())
+			}
+			task.Spec.Workspace.Publication.Comment.PullRequestNumber++
+			if got, err := d.publishComment(ctx, task, fence, task.Status.Delivery); !errors.Is(err, store.ErrConflict) || got != nil || calls.Load() != 1 {
+				t.Fatal("reused a receipt after the target changed")
+			}
+		})
 	}
 }
 
@@ -549,6 +600,69 @@ func TestPublicationCommentRetriesStoreFailure(t *testing.T) {
 			}
 			if calls.Load() != 1 || status.Comment == nil || status.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted {
 				t.Fatal("retry did not publish exactly once")
+			}
+		})
+	}
+}
+
+func TestPublicationCommentRecoversAfterExpiredLease(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"confirmed", "missing", "wrong digest"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			control, fence, task := setupCommentDelivery(t)
+			fault := &commentFaultStore{controlTestStore: control, failAt: store.ExternalEffectSucceeded}
+			var writes, lookups atomic.Int32
+			d := &ACPDispatcher{Client: control.kube, Store: fault, ResultStore: control, Publisher: testCommentReplayClient(t, &writes)}
+			status := task.Status.Delivery
+			if err := d.deliverPublicationComment(ctx, task, fence, status); !errors.Is(err, store.ErrNotReady) || writes.Load() != 1 || status.Comment != nil {
+				t.Fatalf("expected publisher success before local interruption: %v", err)
+			}
+			identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: publicationOperationID(ACPCommentOperation, task)}
+			if err := SettleExternalEffect(ctx, control, fence, identity, store.ExternalEffectOutcomeUnknown); err != nil {
+				t.Fatal(err)
+			}
+			d.Publisher = commentTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != publisherservice.PullRequestCommentReceiptPath {
+					t.Error("attempted another comment write")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				lookups.Add(1)
+				var lookup struct {
+					RequestDigest string `json:"requestDigest"`
+				}
+				if json.NewDecoder(r.Body).Decode(&lookup) != nil || lookup.RequestDigest == "" {
+					t.Error("missing lookup digest")
+				}
+				switch mode {
+				case "missing":
+					w.WriteHeader(http.StatusNotFound)
+					return
+				case "wrong digest":
+					lookup.RequestDigest = "sha256:" + strings.Repeat("0", 64)
+				}
+				_ = json.NewEncoder(w).Encode(publisherservice.PullRequestCommentResponse{OperationID: identity.OperationID, RequestDigest: lookup.RequestDigest, State: "Posted", CommentID: 99, PullRequestNumber: 42})
+			})
+			err := d.deliverPublicationComment(ctx, task, fence, status)
+			if writes.Load() != 1 || lookups.Load() != 1 {
+				t.Fatal("expected one write and one receipt lookup")
+			}
+			if mode == "wrong digest" {
+				if err == nil || status.Comment != nil {
+					t.Fatal("accepted a receipt for a different request")
+				}
+				return
+			}
+			if err != nil || status.Comment == nil {
+				t.Fatalf("missing recovery status: %v", err)
+			}
+			if mode == "missing" {
+				if status.Comment.State != corev1alpha1.TaskPublicationCommentStateOutcomeUnknown || status.Comment.CommentID != "" {
+					t.Fatal("claimed success without a receipt")
+				}
+			} else if status.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted || status.Comment.CommentID != "99" || status.Comment.URL == "" || !status.Comment.Truncated {
+				t.Fatalf("lost publisher receipt: %v", status.Comment)
 			}
 		})
 	}

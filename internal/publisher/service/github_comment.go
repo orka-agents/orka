@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -63,6 +64,50 @@ func (c *Client) CommentPullRequest(ctx context.Context, request PullRequestComm
 	return response, err
 }
 
+type commentReceiptRequest struct {
+	Metadata      OperationMetadata `json:"metadata"`
+	RequestDigest string            `json:"requestDigest"`
+}
+
+func (c *Client) LookupCommentReceipt(ctx context.Context, request PullRequestCommentRequest) (PullRequestCommentResponse, error) {
+	var response PullRequestCommentResponse
+	body, err := json.Marshal(request)
+	if err != nil {
+		return response, err
+	}
+	digest, err := RequestDigest(http.MethodPost, PullRequestCommentPath, body)
+	if err != nil {
+		return response, err
+	}
+	lookup := commentReceiptRequest{Metadata: request.Metadata, RequestDigest: digest}
+	err = c.post(ctx, OperationPullRequestCommentReceipt, request.Metadata, lookup, &response)
+	return response, err
+}
+
+func decodeCommentReceipt(body []byte) (OperationMetadata, any, error) {
+	var lookup commentReceiptRequest
+	if err := decodeStrict(body, &lookup); err != nil || !isDigest(lookup.RequestDigest) {
+		return lookup.Metadata, nil, invalidRequest("comment receipt lookup is invalid", err)
+	}
+	return lookup.Metadata, lookup, nil
+}
+
+func (s *Server) handlePullRequestCommentReceipt(writer http.ResponseWriter, request *http.Request) {
+	const operation = OperationPullRequestCommentReceipt
+	s.withOperation(writer, request, operation, decodeCommentReceipt, func(metadata OperationMetadata, digest string, value any) {
+		record, found, err := s.journal.commentReceipt(metadata, value.(commentReceiptRequest).RequestDigest)
+		if err != nil {
+			s.writeOperationError(writer, operation, metadata, digest, err)
+			return
+		}
+		if !found {
+			s.writePublicJSON(writer, http.StatusNotFound, ErrorResponse{Code: "receipt_unavailable", Message: "no confirmed comment receipt"})
+			return
+		}
+		s.writeBytes(writer, record.StatusCode, record.Response)
+	})
+}
+
 func (s *Server) decodeComment(body []byte) (OperationMetadata, any, error) {
 	var q PullRequestCommentRequest
 	if err := decodeStrict(body, &q); err != nil {
@@ -92,7 +137,7 @@ func (s *Server) decodeComment(body []byte) (OperationMetadata, any, error) {
 
 func (s *Server) handlePullRequestComment(writer http.ResponseWriter, request *http.Request) {
 	s.serveOperation(writer, request, OperationPullRequestComment, s.decodeComment,
-		func(ctx context.Context, metadata OperationMetadata, digest string, _ journalRecord, value any) (int, any, error) {
+		func(ctx context.Context, metadata OperationMetadata, digest string, record journalRecord, value any) (int, any, error) {
 			factory, ok := s.config.PRFactory.(*GitHubPRReconcilerFactory)
 			if !ok {
 				return 0, nil, apiError(ErrNotConfigured, "pr_comment_unavailable", "pull request comments are unavailable", http.StatusNotImplemented, false, nil)
@@ -107,7 +152,7 @@ func (s *Server) handlePullRequestComment(writer http.ResponseWriter, request *h
 			if err != nil {
 				return 0, nil, err
 			}
-			result, err := reconciler.comment(ctx, q)
+			result, err := reconciler.comment(ctx, q, record.replay)
 			if err != nil {
 				if failure, ok := errors.AsType[*githubAPIRequestError](err); ok && failure.retryAfterSeconds > 0 {
 					writer.Header().Set("Retry-After", strconv.FormatInt(failure.retryAfterSeconds, 10))
@@ -160,12 +205,15 @@ func (r *githubPRReconciler) commentTarget(ctx context.Context, q PullRequestCom
 		candidate = candidates[0]
 		number = candidate.Number
 	}
-	if number <= 0 || candidate.Number != number || candidate.State != githubPullRequestStateOpen || candidate.MergedAt != nil ||
+	if number <= 0 || candidate.Number != number ||
 		!strings.EqualFold(candidate.HTMLURL, base.htmlURL+"/pull/"+strconv.FormatInt(number, 10)) ||
 		verifyGitHubRepository(base, candidate.Base.Repo) != nil || verifyGitHubRepository(head, candidate.Head.Repo) != nil ||
 		(q.BaseRef != "" && "refs/heads/"+candidate.Base.Ref != q.BaseRef) ||
-		candidate.Head.Ref != head.branch || candidate.Head.SHA != q.ExpectedHeadOID {
+		candidate.Head.Ref != head.branch {
 		return base, 0, githubConflict("pull request does not match the published branch")
+	}
+	if candidate.State != githubPullRequestStateOpen || candidate.MergedAt != nil || candidate.Head.SHA != q.ExpectedHeadOID {
+		return base, q.PullRequestNumber, githubConflict("pull request is no longer open at the published head")
 	}
 	return base, number, nil
 }
@@ -221,18 +269,22 @@ func commentRequestError(err error) error {
 	return nil
 }
 
-func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRequest) (PullRequestCommentResponse, error) {
+func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRequest, replay bool) (PullRequestCommentResponse, error) {
 	result := PullRequestCommentResponse{State: "Refused"}
-	base, number, err := r.commentTarget(ctx, q)
-	if err != nil {
-		if errors.Is(err, publisher.ErrIdempotencyConflict) {
+	base, number, targetErr := r.commentTarget(ctx, q)
+	if targetErr != nil {
+		if replay {
+			result.State = commentOutcomeUnknown
+		} else if errors.Is(targetErr, publisher.ErrIdempotencyConflict) {
 			result.State = "TargetMismatch"
 		}
-		return result, commentRequestError(err)
+		if !replay || number == 0 {
+			return result, commentRequestError(targetErr)
+		}
 	}
 	result.PullRequestNumber = number
 	var actor githubCommentActor
-	if err = r.doJSON(ctx, http.MethodGet, r.endpoint("/user", nil), nil, &actor, http.StatusOK); err != nil || actor.ID <= 0 {
+	if err := r.doJSON(ctx, http.MethodGet, r.endpoint("/user", nil), nil, &actor, http.StatusOK); err != nil || actor.ID <= 0 {
 		return result, commentRequestError(err)
 	}
 	path := "/repos/" + base.fullName + "/issues/" + strconv.FormatInt(number, 10) + "/comments"
@@ -241,9 +293,12 @@ func (r *githubPRReconciler) comment(ctx context.Context, q PullRequestCommentRe
 	if err != nil || (found.ID != 0 && !found.matches(base, number, actor.ID)) {
 		return result, commentRequestError(err)
 	}
-	body := q.Body + "\n\n" + marker
+	body := strings.ReplaceAll(q.Body, "\r\n", "\n") + "\n\n" + marker
 	if found.Body == body {
 		result.State, result.CommentID = "Unchanged", found.ID
+		return result, nil
+	}
+	if targetErr != nil {
 		return result, nil
 	}
 	q.PullRequestNumber = number

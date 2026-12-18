@@ -48,6 +48,11 @@ func newCommentForge(t *testing.T) *commentForge {
 
 func (f *commentForge) client(t *testing.T) *Client {
 	t.Helper()
+	return f.fixture(t).client
+}
+
+func (f *commentForge) fixture(t *testing.T) *serviceFixture {
+	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+githubTestAuthorization {
 			t.Error("unexpected authorization")
@@ -123,7 +128,7 @@ func (f *commentForge) client(t *testing.T) *Client {
 	if err := os.WriteFile(filepath.Join(root, "forge"), []byte(githubTestAuthorization), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return newServiceFixtureWithOptions(t, factory, func(cfg *Config) { cfg.CredentialRoot = root }).client
+	return newServiceFixtureWithOptions(t, factory, func(cfg *Config) { cfg.CredentialRoot = root })
 }
 
 func TestPublicationCommentFindsAcceptedWriteAfterLostReply(t *testing.T) {
@@ -156,6 +161,7 @@ func TestPublicationCommentFakeForgeRoundTrip(t *testing.T) {
 		t.Fatal("missing comment capability", err)
 	}
 	q := testCommentRequest()
+	q.Body = "First\r\nSecond"
 	check := func(want string) {
 		t.Helper()
 		result, err := c.CommentPullRequest(t.Context(), q)
@@ -177,6 +183,116 @@ func TestPublicationCommentFakeForgeRoundTrip(t *testing.T) {
 	defer f.mu.Unlock()
 	if !slices.Equal(f.writes, []string{"POST", "PATCH"}) || len(f.comments) != 1 || f.comments[0].Body != q.Body+"\n\n"+q.marker(42) {
 		t.Fatalf("unexpected forge writes %v", f.writes)
+	}
+}
+
+func TestPublicationCommentReadOnlyReceipt(t *testing.T) {
+	t.Parallel()
+	f := newCommentForge(t)
+	fixture := f.fixture(t)
+	ctx := t.Context()
+	q := testCommentRequest()
+	checkUnavailable := func(status int) {
+		t.Helper()
+		_, err := fixture.client.LookupCommentReceipt(ctx, q)
+		if failure, ok := errors.AsType[*ClientError](err); !ok || failure.StatusCode != status {
+			t.Fatalf("expected HTTP %d, got %v", status, err)
+		}
+	}
+	checkUnavailable(http.StatusNotFound)
+	if _, found, err := fixture.server.journal.readLocked(q.Metadata.OperationID); err != nil || found {
+		t.Fatalf("lookup created a journal entry: %v", err)
+	}
+	body, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := RequestDigest(http.MethodPost, PullRequestCommentPath, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fixture.server.journal.begin(ctx, OperationPullRequestComment, q.Metadata, digest); err != nil {
+		t.Fatal(err)
+	}
+	checkUnavailable(http.StatusNotFound)
+	f.mu.Lock()
+	if f.reads != 0 || len(f.writes) != 0 {
+		t.Error("lookup touched the forge")
+	}
+	f.mu.Unlock()
+	first, err := fixture.client.CommentPullRequest(ctx, q)
+	if err != nil || first.State != "Posted" {
+		t.Fatalf("comment did not commit: %v", err)
+	}
+	f.mu.Lock()
+	reads := f.reads
+	f.mu.Unlock()
+	got, err := fixture.client.LookupCommentReceipt(ctx, q)
+	if err != nil || got != first {
+		t.Fatalf("lost receipt: %v", err)
+	}
+	q.Body += " changed"
+	checkUnavailable(http.StatusConflict)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reads != reads || len(f.writes) != 1 {
+		t.Fatal("receipt lookup attempted another forge operation")
+	}
+}
+
+func TestPublicationCommentReplayAfterTargetChange(t *testing.T) {
+	t.Parallel()
+	q := testCommentRequest()
+	match := githubComment{ID: 99, User: githubCommentActor{ID: 7}, Body: q.Body + "\n\n" + q.marker(42)}
+	for _, tc := range []struct {
+		name string
+		edit func(*commentForge)
+		want string
+	}{
+		{"head moved", func(f *commentForge) {
+			f.pr.State = githubPullRequestStateOpen
+			f.pr.Head.SHA = strings.Repeat("c", 40)
+		}, "Unchanged"},
+		{"closed", func(f *commentForge) { f.pr.State = "closed" }, "Unchanged"},
+		{"other author", func(f *commentForge) { f.comments[0].User.ID++ }, commentOutcomeUnknown},
+		{"later edit", func(f *commentForge) { f.comments[0].Body = "changed " + f.comments[0].Body }, commentOutcomeUnknown},
+		{"different URL", func(f *commentForge) { f.comments[0].HTMLURL = f.pr.HTMLURL + "#issuecomment-1" }, commentOutcomeUnknown},
+		{"duplicate", func(f *commentForge) { f.comments = append(f.comments, f.comments[0]) }, commentOutcomeUnknown},
+		{"wrong repository", func(f *commentForge) { f.pr.Base.Repo = f.pr.Head.Repo }, commentOutcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCommentForge(t)
+			f.pr.State = "closed"
+			f.comments = []githubComment{match}
+			f.comments[0].HTMLURL = f.pr.HTMLURL + "#issuecomment-99"
+			tc.edit(f)
+			fixture := f.fixture(t)
+			data, err := json.Marshal(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := RequestDigest(http.MethodPost, PullRequestCommentPath, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := fixture.server.journal.begin(t.Context(), OperationPullRequestComment, q.Metadata, digest); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				got, err := fixture.client.CommentPullRequest(t.Context(), q)
+				if err != nil || got.State != tc.want {
+					t.Fatalf("comment state = %q, error = %v, want %s", got.State, err, tc.want)
+				}
+				if tc.want == "Unchanged" && (got.CommentID != 99 || got.PullRequestNumber != 42) || tc.want == commentOutcomeUnknown && got.CommentID != 0 {
+					t.Fatal("incorrect comment identity")
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.writes) != 0 {
+				t.Fatal("retry wrote to a changed pull request")
+			}
+		})
 	}
 }
 
@@ -435,7 +551,7 @@ func TestPublicationCommentRechecksAfterRateLimit(t *testing.T) {
 		expected := "Unchanged"
 		if moved {
 			f.pr.Head.SHA = strings.Repeat("c", 40)
-			expected = "TargetMismatch"
+			expected = commentOutcomeUnknown
 		} else {
 			f.comments = []githubComment{{ID: 99, User: githubCommentActor{ID: 7}, Body: q.Body + "\n\n" + q.marker(42), HTMLURL: f.pr.HTMLURL + "#issuecomment-99"}}
 		}
