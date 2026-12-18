@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -369,5 +370,43 @@ func TestBaseMergeRepositoryBudget(t *testing.T) {
 				t.Fatalf("budget failed: %q called %t error %v", got, called, err)
 			}
 		})
+	}
+}
+
+func TestBaseMergeBoundedFetches(t *testing.T) {
+	f, req := mergeFixture(t, false)
+	p := newTestPublisher(t)
+	var commands [][]string
+	p.commandRecord = func(args []string) { commands = append(commands, args) }
+	prepared, err := p.Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := branchClaim(f.target, req.RemoteBefore)
+	if _, err := p.Publish(t.Context(), publishRequest(prepared, "publish-checked", claim)); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, f.seed, nil, "fetch", f.source.URL, testPublicationRef)
+	runTestGit(t, f.seed, nil, "checkout", "--detach", "FETCH_HEAD")
+	runTestGit(t, f.seed, fixedCommitEnvironment(), "commit", "--allow-empty", "-m", "followup")
+	runTestGit(t, f.seed, nil, "push", f.source.URL, "HEAD:"+testPublicationRef)
+	got, err := p.Verify(t.Context(), verifyRequest(prepared, "verify-checked", claim))
+	if err != nil || got.Outcome != DeliveredSuperseded {
+		t.Fatalf("verify moved head: %v, %s", err, got.Outcome)
+	}
+	headFetches := 0
+	for _, cmd := range commands {
+		if !slices.Contains(cmd, "fetch") {
+			continue
+		}
+		if slices.Contains(cmd, req.SourceRef+":refs/orka/source") {
+			headFetches++
+		}
+		if !slices.Contains(cmd, "fetch.unpackLimit=1") || slices.Contains(cmd, "--depth=1") {
+			t.Errorf("unguarded merge fetch for %s", cmd[len(cmd)-1])
+		}
+	}
+	if headFetches != 1 {
+		t.Errorf("head fetched %d times during preparation, want one", headFetches)
 	}
 }

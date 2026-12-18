@@ -251,3 +251,74 @@ func TestBaseMergeProbeOnlyAtAdmissionAndDispatch(t *testing.T) {
 		t.Fatal("missing dispatch recheck")
 	}
 }
+
+func TestBaseMergeResolveOnlyMutableReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name, ref       string
+		merge, mismatch bool
+		want            int32
+	}{
+		{"pinned", strings.Repeat("1", 40), true, false, 0},
+		{"pinned-sha256", strings.Repeat("1", 64), true, false, 0},
+		{"branch", "refs/heads/feature", true, false, 1},
+		{"incorrect-pin", strings.Repeat("3", 40), true, true, 0},
+		{"ordinary", strings.Repeat("1", 40), false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := publicationCapabilityTestWorkspace()
+			w.Ref, w.Branch = tc.ref, ""
+			if len(tc.ref) == 64 {
+				w.ExpectedRemoteSHA = strings.Repeat("1", 64)
+			}
+			var calls atomic.Int32
+			options := dispatcherPublisherServerOptions{resolvedBaselineOID: func() string { calls.Add(1); return w.ExpectedRemoteSHA }}
+			if tc.merge {
+				w.MergeSHA = strings.Repeat("2", len(w.ExpectedRemoteSHA))
+				options.workspaceMerge = &harnessv2.WorkspaceMerge{Revision: w.MergeSHA, Artifact: harnessv2.ArtifactReference{Digest: testControlDigestForDispatcher("merge"), SizeBytes: 64, MediaType: artifactcap.MediaTypeWorkspaceTar}}
+			}
+			srv := newDispatcherPublisherServer(t, "", "", testControlDigestForDispatcher("bundle"), options)
+			defer srv.Close()
+			client, err := publisherservice.NewClient(publisherservice.ClientConfig{
+				BaseURL: srv.URL, BearerToken: bytes.Repeat([]byte("a"), 32), CapabilitySecret: bytes.Repeat([]byte("b"), publisherservice.MinSecretBytes),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "resolve.db"))
+			defer closeStore()
+			d := &ACPDispatcher{Store: control, Publisher: client, ArtifactCapabilitySecret: bytes.Repeat([]byte("a"), artifactcap.MinSecretBytes)}
+			task := &corev1alpha1.Task{
+				ObjectMeta: metav1.ObjectMeta{Name: "pin", Namespace: "default", UID: "pin-task"},
+				Spec:       corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, Workspace: w},
+				Status:     corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{PromptID: "pin-prompt"}},
+			}
+			for range 2 {
+				prepared, err := d.prepareRuntimeWorkspace(t.Context(), task, fence, nil, time.Now().UTC(), true)
+				if tc.mismatch {
+					if _, ok := errors.AsType[*sessionBaselineMovedError](err); !ok {
+						t.Errorf("wrong pin did not fail: %v", err)
+					}
+				} else if err != nil || prepared.baseline.Revision != w.ExpectedRemoteSHA || prepared.baseline.MergeRevision != w.MergeSHA {
+					t.Fatalf("baseline after prepare: %v", err)
+				}
+			}
+			effectID, err := (store.ExternalEffectIdentity{
+				Kind: "workspace.prepare", Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: "workspace-prepare-pin-prompt",
+			}).CanonicalID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			effect, err := control.GetExternalEffect(t.Context(), effectID)
+			if tc.mismatch {
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatal("incorrect head reached workspace preparation")
+				}
+			} else if err != nil || effect == nil || effect.State != store.ExternalEffectSucceeded || effect.Attempts != 1 {
+				t.Fatalf("expected one committed preparation on replay: %v", err)
+			}
+			if calls.Load() != tc.want {
+				t.Errorf("resolve requests including replay = %d, want %d", calls.Load(), tc.want)
+			}
+		})
+	}
+}
