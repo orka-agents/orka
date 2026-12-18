@@ -151,6 +151,7 @@ How monitors review and repair pull requests.
 | [0071](0071-repository-monitor-review-requesters.md) | Gate repository monitor review requests on code owners or named teams | Accepted |
 | [0073](0073-opt-in-validation-output-tail.md) | Keep repository monitor validation output only on opt-in | Proposed |
 | [0082](0082-owned-pull-request-loop.md) | Keep a labelled pull request moving until it merges: one loop, one memory per role | Proposed |
+| [0092](0092-review-thread-tools.md) | Let monitor agents reply to and resolve review threads within an opt-in scope | Proposed |
 
 ### Repository security scans
 
