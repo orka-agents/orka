@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Human approval | Orka</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://orka-agents.github.io/orka/docs/guides/human-approval-v2"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Human approval | Orka"><meta data-rh="true" name="description" content="Hold a consequential tool call for a person&#x27;s decision, then run exactly the action they approved."><meta data-rh="true" property="og:description" content="Hold a consequential tool call for a person&#x27;s decision, then run exactly the action they approved."><link data-rh="true" rel="canonical" href="https://orka-agents.github.io/orka/docs/guides/human-approval-v2"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/human-approval-v2" hreflang="en"><link data-rh="true" rel="alternate" href="https://orka-agents.github.io/orka/docs/guides/human-approval-v2" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Human approval","item":"https://orka-agents.github.io/orka/docs/guides/human-approval-v2"}]}</script><link rel="icon" type="image/png" sizes="32x32" href="/orka/img/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/orka/img/favicon.svg"><link rel="stylesheet" href="/orka/assets/css/styles.823ff57d.css">
-<script src="/orka/assets/js/runtime~main.0c05c88a.js" defer="defer"></script>
+<script src="/orka/assets/js/runtime~main.5628afb9.js" defer="defer"></script>
 <script src="/orka/assets/js/main.9882163e.js" defer="defer"></script>
 </head>
 <body>
@@ -99,11 +99,17 @@ cause of both.</p>
 <p>The per-Task list answers one Task. To find every request waiting on a person
 in a namespace, read the approvals inbox or the wider attention view:</p>
 <div class="language-http codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#9CDCFE;--prism-background-color:#1E1E1E"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-http codeBlock_bY9V thin-scrollbar" style="color:#9CDCFE;background-color:#1E1E1E"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#9CDCFE"><span class="token plain">GET /api/v1/approvals?namespace=&lt;ns&gt;&amp;status=pending</span><br></div><div class="token-line" style="color:#9CDCFE"><span class="token plain">GET /api/v1/attention?namespace=&lt;ns&gt;&amp;since=24h</span><br></div></code></pre></div></div>
-<p>Both are computed on each read and need only <code>list</code> on <code>core.orka.ai/tasks</code>.
+<p>Both are computed on each read from the controller&#x27;s cached Tasks and need
+only <code>list</code> on <code>core.orka.ai/tasks</code>.
 Every Task then passes the same context-token and Gateway read filters as
 <code>GET /api/v1/tasks</code>, and only Tasks that report a pending approval (a
 <code>WaitingForApproval</code> condition, or a parked approval wait that still takes a
-decision) have their approval history read. The inbox lists brokered, worker
+decision) have their approval history read. A Task&#x27;s approval history is
+reused for up to three seconds while the Task is unchanged, so a request or
+an expiry recorded without a Task change can show a few seconds late. A
+decision made through the API changes the Task, so it shows as soon as the
+controller&#x27;s cache has seen that change, and within three seconds at most.
+The inbox lists brokered, worker
 and parked approvals that can still be decided, soonest deadline first;
 expired and already decided requests drop out. The attention view adds Tasks
 with an unknown outcome, failed Tasks and Tasks whose Pod cannot start inside
@@ -124,7 +130,10 @@ could not be settled cheaply, for example past the first 20 Tasks of a page
 for a ServiceAccount caller. The decision endpoint remains the only
 enforcement point.</p>
 <p>Results are ranked and paged with an opaque <code>continue</code> token that also fixes
-the <code>since</code> window. Scans are bounded; when a bound is hit the response sets
+the <code>since</code> window. <code>GET /api/v1/attention?board=true</code> returns up to 2,000
+ranked items in one response for a client that shows the whole ranking; it
+cannot be combined with <code>limit</code>, and <code>metadata.continue</code> is set when more
+items exist. Scans are bounded; when a bound is hit the response sets
 <code>incomplete: true</code> and names it in <code>incompleteReasons</code>, and the ranking must
 not be read as complete. <code>sources.approvals</code> and <code>sources.monitors</code> report
 whether approval history and monitor items were included, unavailable, or
