@@ -69,21 +69,35 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 	if err := p.initBare(ctx, box, repositoryPath, request.BaselineOID); err != nil {
 		return PreparedPublication{}, fmt.Errorf("initialize fresh source clone: %w", err)
 	}
-	observed, err := p.observeSource(ctx, box, request.Source, request.SourceRef)
-	if err != nil {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", "remote baseline could not be established", err)
+	if request.Merge == nil || request.SourceRef != request.BaselineOID {
+		observed, err := p.observeSource(ctx, box, request.Source, request.SourceRef)
+		if err != nil {
+			return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", "remote baseline could not be established", err)
+		}
+		if observed.Absent || observed.OID != request.BaselineOID {
+			return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", fmt.Sprintf("expected %s, observed %s", request.BaselineOID, formatRemoteRef(observed)), nil)
+		}
 	}
-	if observed.Absent || observed.OID != request.BaselineOID {
-		return PreparedPublication{}, operationError(ErrSourceMoved, "observe source ref", fmt.Sprintf("expected %s, observed %s", request.BaselineOID, formatRemoteRef(observed)), nil)
-	}
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--", request.Source.URL, request.SourceRef+":refs/orka/source"); err != nil {
+	if err := p.fetchRepository(ctx, box, repositoryPath, request.Merge, request.Source.URL, request.SourceRef+":refs/orka/source"); err != nil {
+		if request.Merge != nil {
+			return PreparedPublication{}, fmt.Errorf("fetch merge head: %w", err)
+		}
 		return PreparedPublication{}, operationError(ErrSourceMoved, "fetch exact source baseline", "", err)
 	}
 	fetched, err := p.revParse(ctx, box, repositoryPath, "refs/orka/source^{commit}")
+	if request.Merge != nil && err != nil {
+		return PreparedPublication{}, fmt.Errorf("verify fetched merge head: %w", err)
+	}
 	if err != nil || fetched != request.BaselineOID {
 		return PreparedPublication{}, operationError(ErrSourceMoved, "verify fetched source baseline", fmt.Sprintf("expected %s, fetched %s", request.BaselineOID, fetched), err)
 	}
 	if err := p.fsckCommit(ctx, box, repositoryPath, request.BaselineOID); err != nil {
+		if ctx.Err() != nil {
+			return PreparedPublication{}, ctx.Err()
+		}
+		if gitExitCode(err) < 1 {
+			return PreparedPublication{}, fmt.Errorf("verify fetched source objects: %w", err)
+		}
 		return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "verify fetched source objects", "strict fsck failed", err)
 	}
 	baselineTreeOID, err := p.revParse(ctx, box, repositoryPath, request.BaselineOID+"^{tree}")
@@ -185,7 +199,7 @@ func (p *Publisher) Prepare(ctx context.Context, request PrepareRequest) (Prepar
 	if err != nil {
 		return PreparedPublication{}, operationError(ErrPreparedArtifactCorrupt, "read prepared Git bundle", "", err)
 	}
-	if err := p.verifyBundle(ctx, box, temporaryBundle, commitOID, bundleRef); err != nil {
+	if err := p.verifyBundle(ctx, box, temporaryBundle, commitOID, bundleRef, request.Merge); err != nil {
 		return PreparedPublication{}, err
 	}
 	bundlePath := filepath.Join(publicationDirectory, bundleFileName)
@@ -498,7 +512,7 @@ func (p *Publisher) verifyPreparedCommit(ctx context.Context, box *sandbox, repo
 	return nil
 }
 
-func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, commitOID, bundleRef string) error {
+func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, commitOID, bundleRef string, merge *BaseMerge) error {
 	verifyRepository := filepath.Join(box.root, "verify.git")
 	if err := p.initBare(ctx, box, verifyRepository, commitOID); err != nil {
 		return err
@@ -506,7 +520,7 @@ func (p *Publisher) verifyBundle(ctx context.Context, box *sandbox, bundlePath, 
 	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+verifyRepository, "bundle", "verify", bundlePath); err != nil {
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared Git bundle", "bundle verification failed", err)
 	}
-	if _, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+verifyRepository, "fetch", "--no-tags", "--no-recurse-submodules", "--", bundlePath, bundleRef+":refs/orka/verified"); err != nil {
+	if err := p.fetchRepository(ctx, box, verifyRepository, merge, bundlePath, bundleRef+":refs/orka/verified"); err != nil {
 		return operationError(ErrPreparedArtifactCorrupt, "verify prepared Git bundle", "bundle import failed", err)
 	}
 	resolved, err := p.revParse(ctx, box, verifyRepository, "refs/orka/verified^{commit}")

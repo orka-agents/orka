@@ -40,13 +40,13 @@ func commentTestClient(t *testing.T, handler http.HandlerFunc) *publisherservice
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	client, err := publisherservice.NewClient(publisherservice.ClientConfig{
+	publisherClient, err := publisherservice.NewClient(publisherservice.ClientConfig{
 		BaseURL: server.URL, HTTPClient: server.Client(), BearerToken: []byte(strings.Repeat("a", 32)), CapabilitySecret: []byte(strings.Repeat("b", 32)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client
+	return publisherClient
 }
 
 func TestPublicationCommentPreflightRetriesPublisherOutage(t *testing.T) {
@@ -217,8 +217,8 @@ func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testi
 	ctx := t.Context()
 	control, fence, task := setupCommentDelivery(t)
 	var calls atomic.Int32
-	client := testCommentReplayClient(t, &calls)
-	d := &ACPDispatcher{Client: control.kube, Store: control, ResultStore: control, Publisher: client}
+	publisherClient := testCommentReplayClient(t, &calls)
+	d := &ACPDispatcher{Client: control.kube, Store: control, ResultStore: control, Publisher: publisherClient}
 	id, err := promptAttemptIDFromTask(task)
 	if err != nil {
 		t.Fatal(err)
@@ -419,5 +419,48 @@ func TestPublicationCommentRetriesInFlight(t *testing.T) {
 	}
 	if calls.Load() != 2 || task.Status.Delivery.Comment == nil || task.Status.Delivery.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted {
 		t.Fatalf("retryable publisher lookup finalized early: %v", task.Status.Delivery.Comment)
+	}
+}
+
+func TestPublicationCommentAdmissionSharesProbeWithMerge(t *testing.T) {
+	for _, base := range []string{"", strings.Repeat("2", 40)} {
+		task := commentTestTask()
+		task.Spec.Workspace.Ref = task.Spec.Workspace.ExpectedRemoteSHA
+		task.Spec.Workspace.MergeSHA = base
+		task.Status = corev1alpha1.TaskStatus{}
+		if err := validateACPWorkspacePreflight(task); err != nil {
+			t.Fatal(err)
+		}
+		frozen := task.DeepCopy()
+		var calls atomic.Int32
+		queue := &TaskReconciler{Publisher: commentTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{
+				Protocol: publisherservice.ProtocolVersion, BaseMerge: true,
+				Operations: []publisherservice.Operation{publisherservice.OperationPullRequestComment},
+			})
+		})}
+		check := func() {
+			t.Helper()
+			if reason, err := queue.unavailableACPPublicationCapability(t.Context(), frozen, task); err != nil || reason != "" {
+				t.Fatalf("brief preflight: %s %v", reason, err)
+			}
+		}
+		check()
+		for _, state := range []corev1alpha1.TaskExecutionState{
+			corev1alpha1.TaskExecutionStateQueued, corev1alpha1.TaskExecutionStateReserved,
+		} {
+			task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: state}
+			for range 12 {
+				check()
+			}
+		}
+		task.Spec.Workspace.Publication.Comment.PullRequestNumber++
+		if reason, err := queue.unavailableACPPublicationCapability(t.Context(), frozen, task); err != nil || reason == "" {
+			t.Fatal("changed brief target was admitted")
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("merge=%t made %d capability requests, want one", base != "", got)
+		}
 	}
 }

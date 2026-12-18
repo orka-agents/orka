@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -44,21 +43,6 @@ func validateCommentSpec(task *corev1alpha1.Task) error {
 		return fmt.Errorf("publication.comment.maxBytes is outside the permitted range")
 	}
 	return nil
-}
-
-func publisherSupportsComment(ctx context.Context, client *publisherservice.Client) (bool, error) {
-	if client == nil {
-		return false, nil
-	}
-	caps, err := client.Capabilities(ctx)
-	if err != nil {
-		_, serviceError := errors.AsType[*publisherservice.ClientError](err)
-		if publisherservice.TransportCause(err) != nil || (serviceError && retryableACPExternalEffectError(err)) {
-			return false, errors.New("publisher comment capability lookup temporarily unavailable")
-		}
-		return false, nil
-	}
-	return caps.Protocol == publisherservice.ProtocolVersion && slices.Contains(caps.Operations, publisherservice.OperationPullRequestComment), nil
 }
 
 func commentDeliveryEligible(state corev1alpha1.TaskDeliveryState) bool {

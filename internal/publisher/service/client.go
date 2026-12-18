@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,12 +118,26 @@ func (c *Client) Capabilities(ctx context.Context) (CapabilitiesResponse, error)
 	return response, err
 }
 
-func (c *Client) SupportsBaseMerge(ctx context.Context) bool {
+func (c *Client) SupportsBaseMerge(ctx context.Context) (bool, error) {
+	merge, _, err := c.PublicationSupport(ctx)
+	return merge, err
+}
+
+func (c *Client) PublicationSupport(ctx context.Context) (merge, comment bool, err error) {
 	if c == nil {
-		return false
+		return false, false, nil
 	}
 	response, err := c.Capabilities(ctx)
-	return err == nil && response.Protocol == ProtocolVersion && response.BaseMerge
+	if err != nil {
+		if refusal, ok := errors.AsType[*ClientError](err); ok && !refusal.Response.Retryable && refusal.StatusCode != http.StatusTooManyRequests && refusal.StatusCode < 500 {
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	if response.Protocol != ProtocolVersion {
+		return false, false, nil
+	}
+	return response.BaseMerge, slices.Contains(response.Operations, OperationPullRequestComment), nil
 }
 
 func (c *Client) ResolveWorkspace(ctx context.Context, request WorkspaceResolveRequest) (WorkspaceResolveResponse, error) {
@@ -277,9 +292,11 @@ func (c *Client) do(request *http.Request, target any) error {
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
 	_, capabilities := target.(*CapabilitiesResponse)
 	if err != nil && capabilities && request.Method == http.MethodGet &&
-		response.StatusCode >= 200 && response.StatusCode < 300 &&
-		errors.Is(request.Context().Err(), context.DeadlineExceeded) {
-		return &transportError{cause: context.DeadlineExceeded}
+		(response.StatusCode >= 200 && response.StatusCode < 300 || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500) {
+		if request.Context().Err() != nil {
+			return &transportError{cause: request.Context().Err()}
+		}
+		return &transportError{cause: err}
 	}
 	if err != nil || int64(len(data)) > c.maxResponseBytes {
 		return fmt.Errorf("workspace publisher response is invalid")

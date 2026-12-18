@@ -209,36 +209,40 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	metadata := publisherservice.OperationMetadata{
 		Namespace: task.Namespace, TaskID: string(task.UID), OperationID: "workspace-resolve-" + task.Status.Execution.PromptID,
 	}
-	resolveRequest := publisherservice.WorkspaceResolveRequest{
-		Metadata: metadata, Source: repository, SourceRef: sourceRef, CredentialRef: credential,
-	}
-	resolveIdentity := store.ExternalEffectIdentity{
-		Kind: "workspace.resolve", Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: metadata.OperationID,
-	}
-	resolved, err := runACPExternalEffectWithRetry(ctx, d, fence, resolveIdentity, resolveRequest, func(callCtx context.Context) (publisherservice.WorkspaceResolveResponse, error) {
-		return d.Publisher.ResolveWorkspace(callCtx, resolveRequest)
-	})
-	if err != nil {
-		if settleErr := settleACPExternalEffectError(ctx, d, fence, resolveIdentity, err); settleErr != nil {
-			return preparedACPRuntimeWorkspace{}, fmt.Errorf("settle failed workspace resolve effect: %w", settleErr)
+	merge := workspaceBaseMerge(workspace)
+	baselineOID := sourceRef
+	if merge == nil || store.ValidateGitObjectID("workspace source ref", sourceRef) != nil {
+		resolveRequest := publisherservice.WorkspaceResolveRequest{
+			Metadata: metadata, Source: repository, SourceRef: sourceRef, CredentialRef: credential,
 		}
-		return preparedACPRuntimeWorkspace{}, fmt.Errorf("resolve source workspace: %w", err)
+		resolveIdentity := store.ExternalEffectIdentity{
+			Kind: "workspace.resolve", Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: metadata.OperationID,
+		}
+		resolved, err := runACPExternalEffectWithRetry(ctx, d, fence, resolveIdentity, resolveRequest, func(callCtx context.Context) (publisherservice.WorkspaceResolveResponse, error) {
+			return d.Publisher.ResolveWorkspace(callCtx, resolveRequest)
+		})
+		if err != nil {
+			if settleErr := settleACPExternalEffectError(ctx, d, fence, resolveIdentity, err); settleErr != nil {
+				return preparedACPRuntimeWorkspace{}, fmt.Errorf("settle failed workspace resolve effect: %w", settleErr)
+			}
+			return preparedACPRuntimeWorkspace{}, fmt.Errorf("resolve source workspace: %w", err)
+		}
+		sourceRef, baselineOID = resolved.SourceRef, resolved.BaselineOID
 	}
 	if session != nil && session.VerifiedBaseline != nil {
-		if resolved.BaselineOID != session.VerifiedBaseline.SHA {
+		if baselineOID != session.VerifiedBaseline.SHA {
 			return preparedACPRuntimeWorkspace{}, &sessionBaselineMovedError{
-				message: fmt.Sprintf("session workspace baseline moved from %s to %s", session.VerifiedBaseline.SHA, resolved.BaselineOID),
+				message: fmt.Sprintf("session workspace baseline moved from %s to %s", session.VerifiedBaseline.SHA, baselineOID),
 			}
 		}
 	}
-	merge := workspaceBaseMerge(workspace)
-	if merge != nil && resolved.BaselineOID != workspace.ExpectedRemoteSHA {
+	if merge != nil && baselineOID != workspace.ExpectedRemoteSHA {
 		return preparedACPRuntimeWorkspace{}, &sessionBaselineMovedError{message: "workspace.mergeSHA requires the expected head baseline"}
 	}
 	metadata.OperationID = "workspace-prepare-" + task.Status.Execution.PromptID
 	prepareRequest := publisherservice.WorkspacePrepareRequest{
 		Merge:    merge,
-		Metadata: metadata, Source: repository, SourceRef: resolved.SourceRef, BaselineOID: resolved.BaselineOID,
+		Metadata: metadata, Source: repository, SourceRef: sourceRef, BaselineOID: baselineOID,
 		CredentialRef: credential,
 	}
 	prepareIdentity := store.ExternalEffectIdentity{
@@ -261,7 +265,7 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	if prepareCommittedAt.After(createIssuedAt) {
 		createIssuedAt = prepareCommittedAt
 	}
-	if (merge == nil) != (prepared.Merge == nil) || merge != nil && (prepared.Merge.Revision != merge.OID || prepared.BaselineOID != resolved.BaselineOID) {
+	if (merge == nil) != (prepared.Merge == nil) || merge != nil && (prepared.Merge.Revision != merge.OID || prepared.BaselineOID != baselineOID) {
 		return preparedACPRuntimeWorkspace{}, fmt.Errorf("publisher did not prepare the requested merge workspace")
 	}
 	if prepared.Merge != nil {
@@ -273,14 +277,14 @@ func (d *ACPDispatcher) prepareRuntimeWorkspace(
 	}
 	baseline := harnessv2.WorkspaceBaseline{
 		MergeRevision:      workspace.MergeSHA,
-		RepositoryIdentity: repository.ID, Revision: resolved.BaselineOID,
+		RepositoryIdentity: repository.ID, Revision: baselineOID,
 		TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact,
 	}
 	spec := harnessv2.WorkspaceSpec{
 		Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(task)), Baseline: baseline, Merge: prepared.Merge,
 		RelativeRoot: strings.TrimSpace(workspace.SubPath),
 	}
-	bindingDigest, err := acpRuntimeWorkspaceBindingDigest(resolved.SourceRef, spec)
+	bindingDigest, err := acpRuntimeWorkspaceBindingDigest(sourceRef, spec)
 	if err != nil {
 		return preparedACPRuntimeWorkspace{}, err
 	}
