@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -357,14 +359,15 @@ func TestPublicationCheckRenewal(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrNotReady)
 		require.NotErrorIs(t, err, errRepositoryMonitorValidationConfinement)
 	}
-	_, err = check.renew(t.Context(), d, cl, "replacement", secret, now)
+	renewal := &publicationGrantRenewal{secret: secret}
+	_, err = check.renew(t.Context(), d, cl, "replacement", renewal, now)
 	require.Error(t, err)
 	replaced := secret.DeepCopy()
 	replaced.UID = "replacement"
-	_, err = check.renew(t.Context(), d, cl, child.UID, replaced, now)
+	_, err = check.renew(t.Context(), d, cl, child.UID, &publicationGrantRenewal{secret: replaced}, now)
 	require.Error(t, err)
 	require.Len(t, recorder.reserved, 2)
-	done, err := check.renew(t.Context(), d, cl, child.UID, secret, now)
+	done, err := check.renew(t.Context(), d, cl, child.UID, renewal, now)
 	require.NoError(t, err)
 	require.False(t, done)
 	require.Len(t, recorder.reserved, 4)
@@ -374,7 +377,7 @@ func TestPublicationCheckRenewal(t *testing.T) {
 	gate := repositoryMonitorValidationGateConfigMap(child)
 	gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGateReady
 	require.NoError(t, cl.Create(t.Context(), gate))
-	done, err = check.renew(t.Context(), d, cl, child.UID, secret, now.Add(time.Minute))
+	done, err = check.renew(t.Context(), d, cl, child.UID, renewal, now.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, done)
 	require.Len(t, recorder.reserved, 4)
@@ -411,4 +414,104 @@ func verifyPublicationCheckRecovery(t *testing.T, d *ACPDispatcher, parent *core
 	pub.ArtifactDigest = delta.Artifact.Digest
 	pub.RequestDigest = artifactcap.DigestBytes([]byte("wrong proof"))
 	require.False(t, d.publicationCheckStillValid(t.Context(), pub, recovery))
+}
+
+type interruptedPublicationUpdate struct {
+	client.Client
+	mode   string
+	writes int
+	first  *corev1.Secret
+}
+
+func (c *interruptedPublicationUpdate) Update(ctx context.Context, obj client.Object, options ...client.UpdateOption) error {
+	c.writes++
+	if c.writes == 1 {
+		c.first = obj.(*corev1.Secret).DeepCopy()
+		if c.mode == "late" || c.mode == "dropped" || c.mode == "expired" {
+			return context.DeadlineExceeded
+		}
+		if c.mode == "foreign" {
+			c.first.Data[publicationCheckBaselineKey][0] ^= 1
+		}
+		if err := c.Client.Update(ctx, c.first, options...); err != nil {
+			return err
+		}
+		return context.DeadlineExceeded
+	}
+	if c.mode == "late" && c.writes == 2 {
+		if err := c.Client.Update(ctx, c.first, options...); err != nil {
+			return err
+		}
+	}
+	return c.Client.Update(ctx, obj, options...)
+}
+
+func TestPublicationCheckRenewalLostResponse(t *testing.T) {
+	for _, mode := range []string{"committed", "late", "dropped", "foreign", "overdue", "expired"} {
+		t.Run(mode, func(t *testing.T) {
+			parent, delta := publicationCheckFixture()
+			check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, delta.VerifiedBaseline.Artifact)
+			require.NoError(t, err)
+			child := check.child.DeepCopy()
+			child.UID = "child"
+			recorder := &stubArtifactReservationRecorder{}
+			d := &ACPDispatcher{ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)), ArtifactReservations: recorder}
+			now := time.Now().UTC()
+			data, err := check.grants(t.Context(), d, now.Add(-publicationCheckRenewInterval))
+			require.NoError(t, err)
+			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: parent.Namespace, Name: child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret], UID: "initial", OwnerReferences: child.OwnerReferences}, Type: corev1.SecretTypeOpaque, Data: data}
+			reader := fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(parent, child, secret).Build()
+			writer := &interruptedPublicationUpdate{Client: reader, mode: mode}
+			d.Client, d.APIReader = writer, reader
+			renewal := &publicationGrantRenewal{secret: secret}
+			_, err = check.renew(t.Context(), d, reader, child.UID, renewal, now)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.True(t, renewal.due(now.Add(prePushDeltaPollInterval)))
+			retry := now.Add(prePushDeltaPollInterval)
+			if mode == "late" {
+				_, err = check.renew(t.Context(), d, reader, child.UID, renewal, retry)
+				require.True(t, apierrors.IsConflict(err))
+				retry = retry.Add(prePushDeltaPollInterval)
+			}
+			if mode == "overdue" {
+				retry = now.Add(2 * publicationCheckRenewInterval)
+			}
+			if mode == "expired" {
+				retry = now.Add(prePushDeltaCapabilityTTL)
+			}
+			ready, err := check.renew(t.Context(), d, reader, child.UID, renewal, retry)
+			if mode == "foreign" {
+				var conflict *acpDeliveryError
+				require.ErrorAs(t, err, &conflict)
+				require.Equal(t, prePushValidationConflictReason, string(conflict.reason))
+				require.Equal(t, 1, writer.writes)
+				require.True(t, reflect.DeepEqual(secret.Data, data))
+				return
+			}
+			require.NoError(t, err)
+			require.False(t, ready)
+			require.False(t, renewal.due(retry))
+			live := &corev1.Secret{}
+			require.NoError(t, reader.Get(t.Context(), client.ObjectKeyFromObject(secret), live))
+			require.True(t, reflect.DeepEqual(live.Data, secret.Data))
+			require.Equal(t, live.ResourceVersion, secret.ResourceVersion)
+			require.False(t, reflect.DeepEqual(live.Data, data))
+			if mode == "overdue" || mode == "expired" {
+				require.False(t, reflect.DeepEqual(live.Data, writer.first.Data))
+				require.Equal(t, 2, writer.writes)
+				require.Len(t, recorder.reserved, 6)
+				require.True(t, renewal.due(retry.Add(publicationCheckRenewInterval)))
+				return
+			}
+			require.True(t, renewal.due(now.Add(publicationCheckRenewInterval)))
+			require.Len(t, recorder.reserved, 4)
+			require.NoError(t, verifyPublicationCheckOwner(t.Context(), reader, child, d.ArtifactCapabilitySecret))
+			require.True(t, reflect.DeepEqual(live.Data, writer.first.Data))
+			if mode == "committed" {
+				require.Equal(t, 1, writer.writes)
+			} else {
+				require.Equal(t, 2, writer.writes)
+			}
+		})
+	}
 }

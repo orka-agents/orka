@@ -257,7 +257,17 @@ func (check *publicationCheck) grants(ctx context.Context, d *ACPDispatcher, now
 	return data, nil
 }
 
-func (check *publicationCheck) renew(ctx context.Context, d *ACPDispatcher, reader client.Reader, childUID types.UID, secret *corev1.Secret, now time.Time) (bool, error) {
+type publicationGrantRenewal struct {
+	secret   *corev1.Secret
+	pending  map[string][]byte
+	issuedAt time.Time
+}
+
+func (r *publicationGrantRenewal) due(now time.Time) bool {
+	return r.pending != nil || !now.Before(r.issuedAt.Add(publicationCheckRenewInterval))
+}
+
+func (check *publicationCheck) renew(ctx context.Context, d *ACPDispatcher, reader client.Reader, childUID types.UID, renewal *publicationGrantRenewal, now time.Time) (bool, error) {
 	key := client.ObjectKeyFromObject(check.child)
 	current := &corev1alpha1.Task{}
 	if err := reader.Get(ctx, key, current); err != nil {
@@ -292,23 +302,47 @@ func (check *publicationCheck) renew(ctx context.Context, d *ACPDispatcher, read
 	if err != nil || !expected.matches(current) {
 		return false, publicationCheckFailure(prePushValidationConflictReason)
 	}
+	return false, check.refreshGrants(ctx, d, reader, renewal, now)
+}
+
+func (check *publicationCheck) refreshGrants(ctx context.Context, d *ACPDispatcher, reader client.Reader, renewal *publicationGrantRenewal, now time.Time) error {
+	secret := renewal.secret
 	live := &corev1.Secret{}
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(secret), live); err != nil {
-		return false, err
+		return err
 	}
-	if live.UID != secret.UID || !check.ownsSecret(live) || !reflect.DeepEqual(live.Data, secret.Data) {
-		return false, publicationCheckFailure(prePushValidationConflictReason)
+	if live.UID != secret.UID || !check.ownsSecret(live) {
+		return publicationCheckFailure(prePushValidationConflictReason)
 	}
-	data, err := check.grants(ctx, d, now)
-	if err != nil {
-		return false, err
+	if !reflect.DeepEqual(live.Data, secret.Data) {
+		if !reflect.DeepEqual(live.Data, renewal.pending) {
+			return publicationCheckFailure(prePushValidationConflictReason)
+		}
+		*secret = *live
+		renewal.pending = nil
+		if !renewal.due(now) {
+			return nil
+		}
 	}
-	live.Data = data
-	if err := d.Client.Update(ctx, live); err != nil {
-		return false, err
+	if renewal.pending == nil || !now.Before(renewal.issuedAt.Add(prePushDeltaCapabilityTTL)) {
+		data, err := check.grants(ctx, d, now)
+		if err != nil {
+			return err
+		}
+		renewal.pending = data
+		renewal.issuedAt = now
 	}
-	*secret = *live
-	return false, nil
+	live.Data = renewal.pending
+	update := live.DeepCopy()
+	if err := d.Client.Update(ctx, update); err != nil {
+		return err
+	}
+	if update.UID != secret.UID || !check.ownsSecret(update) || !reflect.DeepEqual(update.Data, renewal.pending) {
+		return publicationCheckFailure(prePushValidationConflictReason)
+	}
+	*secret = *update
+	renewal.pending = nil
+	return nil
 }
 
 func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *corev1alpha1.Task, baseline harnessv2.WorkspaceBaseline, delta harnessv2.WorkspaceDeltaDescriptor) (string, error) {
@@ -357,7 +391,7 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 	defer cancel()
 	tick := time.NewTicker(prePushDeltaPollInterval)
 	defer tick.Stop()
-	nextRenewal := now.Add(publicationCheckRenewInterval)
+	renewal := &publicationGrantRenewal{secret: secret, issuedAt: now}
 	ready := false
 	for {
 		proof, err := check.read(wait, reader, child.UID)
@@ -365,11 +399,8 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 			return proof, nil
 		}
 		now = time.Now().UTC()
-		if err == nil && !ready && !now.Before(nextRenewal) {
-			ready, err = check.renew(wait, d, reader, child.UID, secret, now)
-			if err == nil {
-				nextRenewal = now.Add(publicationCheckRenewInterval)
-			}
+		if err == nil && !ready && renewal.due(now) {
+			ready, err = check.renew(wait, d, reader, child.UID, renewal, now)
 		}
 		if _, permanent := errors.AsType[*acpDeliveryError](err); permanent {
 			return "", err
