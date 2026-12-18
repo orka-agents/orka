@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,7 +39,13 @@ type taskRef struct {
 	UID        string `json:"uid,omitempty"`
 }
 
+func (t taskSpec) matches(other taskSpec) bool {
+	return t.Type == other.Type && t.Image == other.Image && slices.Equal(t.Command, other.Command) &&
+		slices.Equal(t.Args, other.Args) && reflect.DeepEqual(t.AgentRef, other.AgentRef) && t.Prompt == other.Prompt
+}
+
 type remoteTask struct {
+	Spec     taskSpec `json:"spec"`
 	Metadata struct {
 		Name        string            `json:"name"`
 		Namespace   string            `json:"namespace"`
@@ -103,8 +111,8 @@ func (a api) task(ctx context.Context, ref *taskRef, spec taskSpec) (string, err
 		}
 	}
 	m := task.Metadata
-	if m.Name != ref.Name || m.Namespace != a.namespace || m.Annotations[submissionKey] != ref.Submission ||
-		m.UID == "" || (ref.UID != "" && m.UID != ref.UID) {
+	if !spec.matches(task.Spec) || m.Name != ref.Name || m.Namespace != a.namespace ||
+		m.Annotations[submissionKey] != ref.Submission || m.UID == "" || (ref.UID != "" && m.UID != ref.UID) {
 		return "", errors.New("refusing a Task with different identity")
 	}
 	ref.UID = m.UID

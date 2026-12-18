@@ -77,7 +77,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
-		r := &remoteTask{}
+		r := &remoteTask{Spec: submission.Spec}
 		r.Metadata.Name, r.Metadata.Namespace = submission.Name, submission.Namespace
 		r.Metadata.Annotations = submission.Annotations
 		r.Metadata.UID = fmt.Sprint(len(f.tasks) + 1)
@@ -234,8 +234,8 @@ func TestProbeCoalescesAndExpires(t *testing.T) {
 	steps, err := parse(data)
 	require.NoError(t, err)
 	advance := func(start bool) *progress {
-		r := run{order: steps, api: f.api, dir: dir, now: func() time.Time { return tick }}
-		require.NoError(t, r.load(data, start))
+		r := run{order: steps, api: f.api, store: fileStore{dir: dir, start: start}, now: func() time.Time { return tick }}
+		require.NoError(t, r.load(t.Context(), data))
 		require.NoError(t, r.advance(t.Context()))
 		return r.Steps["verify"]
 	}
@@ -282,9 +282,15 @@ func TestRefuseForeignTaskOnConflict(t *testing.T) {
 	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "502")
 	ref := readRun(t, path).Steps["triage"].Task
 	f.Lock()
-	delete(f.tasks[ref.Name].Metadata.Annotations, submissionKey)
+	image := f.tasks[ref.Name].Spec.Image
+	f.tasks[ref.Name].Spec.Image = "unexpected"
 	f.Unlock()
 	args[0] = "resume"
 	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "different identity")
 	require.Empty(t, readRun(t, path).Steps["triage"].Task.UID)
+	f.Lock()
+	f.tasks[ref.Name].Spec.Image = image
+	delete(f.tasks[ref.Name].Metadata.Annotations, submissionKey)
+	f.Unlock()
+	require.ErrorContains(t, execute(t.Context(), f.api, args, true), "different identity")
 }

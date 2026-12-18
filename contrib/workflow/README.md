@@ -1,8 +1,9 @@
 # Standalone workflow runner
 
 Run a small dependency graph against Orka's [public Task API](../../website/docs/reference/api-reference.md#tasks).
-This is a local, single-operator prototype, not a controller or a Kubernetes resource.
-Do not `kubectl apply` the files here. No Orka installation changes are necessary.
+The CLI is a single-operator prototype. A [test-only Kubernetes controller](#diskless-controller-experiment)
+exercises the same runner without local storage. Neither requires installing anything in
+Orka. The example files are CLI input, not manifests for `kubectl apply`.
 
 ## Try it
 
@@ -51,10 +52,13 @@ GitHub or a release system.
   exact workflow bytes, server and namespace, and keeps only step state, Task identifiers,
   deadlines and local decisions, not the bearer credential, prompts or Task outputs.
   Keep the same identity and target when resuming. Do not edit or share the run directory.
-- Submission intent is saved before POST. On a lost reply the same name is retried;
-  conflicts must match the saved submission annotation. Once bound, the Task UID must
-  match, including on probe result reads. Retain Tasks until the runner observes them.
-  This is not an exactly-once guarantee for external effects.
+- Each new run gets a stable ID. The runner derives a Task name from that ID, the step
+  name and the attempt number, then saves the intent before POST. Retrying a submission
+  reuses the name. Each new probe advances the attempt. A matching name alone is not
+  enough: the namespace, submission annotation and requested Task fields must match.
+  Once recorded, the Task UID must match too, including on probe result reads.
+- Retain Tasks throughout the recovery window. If both the saved UID and the Task are
+  lost, a name can be reused. This is not exactly-once execution of external effects.
 - A failed, cancelled or uncertain Task, a declined decision or a timeout stops scheduling.
   Already submitted Tasks are not undone or deleted. Interrupting the CLI also leaves
   Tasks intact. After transport errors, use `resume`, not a new `start`.
@@ -88,5 +92,43 @@ For a live integration replace the fixture command with a read-only adapter; the
 has no domain-specific code. To exercise both scenarios without a controller:
 
 ```sh
+make ensure-ui-embed
 go test -race ./contrib/workflow
 ```
+
+## Diskless controller experiment
+
+From the repository root, run the integration test on a disposable local Kubernetes API
+server and etcd. It skips when `KUBEBUILDER_ASSETS` is unset. No existing cluster,
+Docker daemon, credentials or external services are needed.
+
+```sh
+make ensure-ui-embed setup-envtest
+KUBEBUILDER_ASSETS="$(bin/setup-envtest use -i --bin-dir "$PWD/bin" -p path)" \
+  go test -race -count=1 -v -run '^TestDisklessWorkflow$' ./contrib/workflow
+```
+
+The [test controller](kubernetes_test.go) uses the Workflow UID as the run ID. It reads
+the immutable definition from `spec` and the entire run checkpoint from `status`.
+Each decision, submission intent and observed result is saved through the status
+subresource using the version just read. A write conflict stops that pass. The next pass
+reads fresh state. No CLI subprocess, run directory or persistent volume is needed.
+
+- Two managers without leader election start from the same version. They must hit a
+  write conflict and finish the response and dependency workflows with five and two
+  Tasks respectively. A partial rollout requires a second probe before closeout.
+- A stale decision and a stale dispatch are refused. Deliberately restoring the status
+  from before approval and replaying the decision recovers the **same** retained Task.
+- For every response submission, fresh processes exit after reserving the intent,
+  before saving the returned Task UID and just after saving it. Fifteen interruptions
+  must still yield five Tasks.
+
+The trial uses Orka's authenticated HTTP handlers, Kubernetes TokenReview and real
+permission checks. A single author identity creates the Workflows and submits Tasks;
+its permitted Agent is accepted and a different Agent is denied. A separate test
+identity can update status and record decisions; the author cannot. This does **not**
+solve identity delegation across different authors or confer release authority.
+
+The harness invokes Orka's Task reconciler to create Jobs and supplies simulated Job
+outcomes and probe results. It does not run worker pods. The trial CRD and controllers
+exist only in the test binary; no installable API or multi-tenant service is shipped.

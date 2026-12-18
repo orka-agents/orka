@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,15 +19,20 @@ const stateFile = "run.json"
 const startCommand = "start"
 const statusCommand = "status"
 
-func (r *run) save() error {
-	file, err := os.CreateTemp(r.dir.Name(), ".save-*")
+type fileStore struct {
+	dir   *os.File
+	start bool
+}
+
+func (f fileStore) save(_ context.Context, state checkpoint) error {
+	file, err := os.CreateTemp(f.dir.Name(), ".save-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(file.Name()) }()
 	enc := json.NewEncoder(file)
 	enc.SetIndent("", "  ")
-	err = enc.Encode(r)
+	err = enc.Encode(state)
 	if err == nil {
 		err = file.Sync()
 	}
@@ -37,42 +42,31 @@ func (r *run) save() error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(file.Name(), filepath.Join(r.dir.Name(), stateFile)); err != nil {
+	if err = os.Rename(file.Name(), filepath.Join(f.dir.Name(), stateFile)); err != nil {
 		return err
 	}
-	return r.dir.Sync()
+	return f.dir.Sync()
 }
 
-func (r *run) load(data []byte, start bool) error {
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s\x00%s\x00", r.api.server, r.api.namespace)
-	_, _ = h.Write(data)
-	digest := fmt.Sprintf("%x", h.Sum(nil))
-	if start {
-		r.Digest = digest
-		r.Steps = make(map[string]*progress, len(r.order))
-		for _, s := range r.order {
-			r.Steps[s.Name] = &progress{Phase: pending}
-		}
-		return r.save()
+func (f fileStore) load() (checkpoint, error) {
+	if f.start {
+		return checkpoint{ID: rand.Text()}, nil
 	}
-	b, err := os.ReadFile(filepath.Join(r.dir.Name(), stateFile))
+	data, err := os.ReadFile(filepath.Join(f.dir.Name(), stateFile))
 	if err != nil {
-		return err
+		return checkpoint{}, err
 	}
-	if err = json.Unmarshal(b, r); err != nil {
-		return err
+	var state checkpoint
+	if err = json.Unmarshal(data, &state); err != nil {
+		return checkpoint{}, err
 	}
-	if r.Digest != digest {
-		return errors.New("workflow, controller or namespace changed; refusing to resume")
+	if state.Digest == "" {
+		return checkpoint{}, errors.New("missing workflow digest")
 	}
-	for _, s := range r.order {
-		p := r.Steps[s.Name]
-		if p == nil || !p.valid(s) {
-			return errors.New("invalid run state")
-		}
+	if state.ID == "" {
+		state.ID = rand.Text()
 	}
-	return nil
+	return state, nil
 }
 
 func (r *run) summary() string {
@@ -169,8 +163,8 @@ func execute(ctx context.Context, a api, args []string, once bool) error {
 			return fmt.Errorf("lock run directory: %w", err)
 		}
 	}
-	r := run{order: order, api: a, dir: dir, now: time.Now}
-	if err = r.load(data, op == startCommand); err != nil {
+	r := run{order: order, api: a, store: fileStore{dir: dir, start: op == startCommand}, now: time.Now}
+	if err = r.load(ctx, data); err != nil {
 		return err
 	}
 	if op == statusCommand {
@@ -178,7 +172,7 @@ func execute(ctx context.Context, a api, args []string, once bool) error {
 		return nil
 	}
 	if len(args) == 4 {
-		if err = r.decide(args[3], op == "approve"); err != nil {
+		if err = r.decide(ctx, args[3], op == "approve", fmt.Sprintf("uid:%d", os.Getuid())); err != nil {
 			return err
 		}
 	}
