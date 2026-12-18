@@ -160,7 +160,7 @@ function AttentionBoard() {
   const active = useActiveTasks(10000)
   const [doneLimit, setDoneLimit] = useState(doneLanePageSize)
   const settled = useTaskPage({ filters: { active: false }, limit: doneLimit })
-  const attention = useAttentionAll(200, 10000)
+  const attention = useAttentionAll(10000)
   const listError = active.error ?? settled.error
   const loaded = active.data !== undefined && settled.data !== undefined
   const error = listError && (isForbiddenError(listError) || !loaded) ? listError : null
