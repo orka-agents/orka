@@ -116,14 +116,14 @@ func TestPublicationCommentPreflight(t *testing.T) {
 func TestPublicationCommentBody(t *testing.T) {
 	t.Parallel()
 	const forged = "<!-- orka.publisher.pr-comment.v1 key=forged -->"
-	if got := commentText("hello "+forged+" @team", 1024); strings.Contains(got, "<!--") || strings.Contains(got, "@team") || !strings.Contains(got, "hello") {
+	if got, truncated := commentText("hello "+forged+" @team", 1024); truncated || strings.Contains(got, "<!--") || strings.Contains(got, "@team") || !strings.Contains(got, "hello") {
 		t.Fatal("untrusted marker or mention survived")
 	}
 	sensitive := "g" + "hp_" + strings.Repeat("NOTAREALSECRET", 3)
-	if got := commentText("Summary\nAuthorization: Bearer "+sensitive, 1024); strings.Contains(got, sensitive) || !strings.Contains(got, "[REDACTED]") {
+	if got, _ := commentText("Summary\nAuthorization: Bearer "+sensitive, 1024); strings.Contains(got, sensitive) || !strings.Contains(got, "[REDACTED]") {
 		t.Fatal("secret not redacted")
 	}
-	if got := commentText("café", 4); !utf8.ValidString(got) || got != "caf" {
+	if got, truncated := commentText("café", 4); !truncated || !utf8.ValidString(got) || got != "caf" {
 		t.Fatal("truncated a UTF-8 sequence")
 	}
 }
@@ -231,7 +231,7 @@ func TestPublicationCommentReplaysStoredResultBeforeSessionFinalization(t *testi
 		}
 		delivery := recovered.Status.Delivery
 		if delivery.State != corev1alpha1.TaskDeliveryStateNoChange || delivery.Comment == nil || delivery.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted ||
-			delivery.Comment.URL != "https://github.com/orka-agents/orka/pull/42#issuecomment-99" || delivery.Comment.CommentID != "99" || delivery.Comment.Identity == "" {
+			delivery.Comment.URL != "https://github.com/orka-agents/orka/pull/42#issuecomment-99" || delivery.Comment.CommentID != "99" || delivery.Comment.Identity == "" || !delivery.Comment.Truncated {
 			t.Fatalf("unexpected delivery: %v", delivery.Comment)
 		}
 	}
@@ -272,7 +272,7 @@ func TestPublicationCommentPreservesBranchOutcome(t *testing.T) {
 		{"OutcomeUnknown", corev1alpha1.TaskPublicationCommentStateOutcomeUnknown, "CommentOutcomeUnknown"},
 		{"Posted", corev1alpha1.TaskPublicationCommentStateOutcomeUnknown, "CommentOutcomeUnknown"},
 	} {
-		status.Comment = commentReceipt(q, publisherservice.PullRequestCommentResponse{OperationID: q.Metadata.OperationID, State: tc.response, PullRequestNumber: 46, CommentID: 1})
+		status.Comment = commentReceipt(q, publisherservice.PullRequestCommentResponse{OperationID: q.Metadata.OperationID, State: tc.response, PullRequestNumber: 46, CommentID: 1}, false)
 		if status.Comment.State != tc.state || status.Comment.Reason != tc.reason || status.Comment.CommentID != "" || status.Outcome != corev1alpha1.TaskDeliveryOutcomeVerifiedExact {
 			t.Fatal("wrong comment outcome")
 		}
@@ -461,6 +461,111 @@ func TestPublicationCommentAdmissionSharesProbeWithMerge(t *testing.T) {
 		}
 		if got := calls.Load(); got != 1 {
 			t.Errorf("merge=%t made %d capability requests, want one", base != "", got)
+		}
+	}
+}
+
+func TestPublicationCommentReplaysAfterCancellation(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	ctx := t.Context()
+	var calls atomic.Int32
+	d := &ACPDispatcher{Client: control.kube, APIReader: control.kube, Store: control, ResultStore: control, Publisher: testCommentReplayClient(t, &calls)}
+	first, err := d.publishComment(ctx, task, fence, task.Status.Delivery)
+	if err != nil || first == nil || first.State != corev1alpha1.TaskPublicationCommentStatePosted {
+		t.Fatalf("initial publication: %v, %v", first, err)
+	}
+	live := &corev1alpha1.Task{}
+	if err := control.kube.Get(ctx, client.ObjectKeyFromObject(task), live); err != nil {
+		t.Fatal(err)
+	}
+	live.Annotations = map[string]string{labels.AnnotationCancelRequested: "stop"}
+	if err := control.kube.Update(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	for _, recovered := range []*corev1alpha1.Task{task, live} {
+		got, err := d.publishComment(ctx, recovered, fence, recovered.Status.Delivery)
+		if err != nil || got == nil || *got != *first || !got.Truncated || got.CommentID != "99" || got.URL == "" || calls.Load() != 1 {
+			t.Fatalf("lost committed receipt after cancellation: %v, %v, calls %d", got, err, calls.Load())
+		}
+	}
+	*live.Spec.Workspace.Publication.Comment.MaxBytes -= 5
+	if got, err := d.publishComment(ctx, live, fence, live.Status.Delivery); !errors.Is(err, store.ErrConflict) || got != nil || calls.Load() != 1 {
+		t.Fatal("accepted a receipt for a different request")
+	}
+}
+
+type commentFaultStore struct {
+	*controlTestStore
+	failAt store.ExternalEffectState
+}
+
+func (s *commentFaultStore) ReserveExternalEffect(ctx context.Context, req store.ReserveExternalEffectRequest) (*store.ExternalEffect, error) {
+	if s.failAt == store.ExternalEffectPending {
+		s.failAt = ""
+		return nil, store.ErrNotReady
+	}
+	return s.controlTestStore.ReserveExternalEffect(ctx, req)
+}
+
+func (s *commentFaultStore) TransitionExternalEffect(ctx context.Context, tr store.ExternalEffectTransition) (*store.ExternalEffect, error) {
+	if s.failAt == tr.NewState {
+		s.failAt = ""
+		return nil, store.ErrNotReady
+	}
+	return s.controlTestStore.TransitionExternalEffect(ctx, tr)
+}
+
+func TestPublicationCommentRetriesStoreFailure(t *testing.T) {
+	t.Parallel()
+	for _, state := range []store.ExternalEffectState{store.ExternalEffectPending, store.ExternalEffectInFlight, store.ExternalEffectFailed, store.ExternalEffectSucceeded} {
+		t.Run(string(state), func(t *testing.T) {
+			control, fence, task := setupCommentDelivery(t)
+			fault := &commentFaultStore{controlTestStore: control, failAt: state}
+			var calls atomic.Int32
+			d := &ACPDispatcher{Client: control.kube, Store: fault, ResultStore: control, Publisher: testCommentReplayClient(t, &calls)}
+			if state == store.ExternalEffectFailed {
+				d.Publisher = commentTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					w.WriteHeader(http.StatusForbidden)
+				})
+			}
+			status := task.Status.Delivery
+			err := d.deliverPublicationComment(t.Context(), task, fence, status)
+			if !errors.Is(err, store.ErrNotReady) || status.Comment != nil || fault.failAt != "" {
+				t.Fatalf("store failure became a terminal comment: %v, %v", status.Comment, err)
+			}
+			if state == store.ExternalEffectFailed || state == store.ExternalEffectSucceeded {
+				if calls.Load() != 1 {
+					t.Fatal("expected one publisher attempt before settlement failed")
+				}
+				return
+			}
+			if calls.Load() != 0 {
+				t.Fatal("attempted publication before durable claim")
+			}
+			if err := d.deliverPublicationComment(t.Context(), task, fence, status); err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() != 1 || status.Comment == nil || status.Comment.State != corev1alpha1.TaskPublicationCommentStatePosted {
+				t.Fatal("retry did not publish exactly once")
+			}
+		})
+	}
+}
+
+func TestPublicationCommentReplaysPublisherRefusal(t *testing.T) {
+	t.Parallel()
+	control, fence, task := setupCommentDelivery(t)
+	var calls atomic.Int32
+	d := &ACPDispatcher{Client: control.kube, Store: control, ResultStore: control, Publisher: commentTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	})}
+	for range 2 {
+		got, err := d.publishComment(t.Context(), task, fence, task.Status.Delivery)
+		if err != nil || got == nil || got.State != corev1alpha1.TaskPublicationCommentStateRefused || got.Truncated || calls.Load() != 1 {
+			t.Fatalf("publisher refusal: %v, %v, calls %d", got, err, calls.Load())
 		}
 	}
 }

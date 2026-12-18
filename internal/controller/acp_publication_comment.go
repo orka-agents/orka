@@ -128,14 +128,15 @@ func (d *ACPDispatcher) commentSource(ctx context.Context, task *corev1alpha1.Ta
 	return string(result), nil
 }
 
-func commentText(result string, limit int) string {
+func commentText(result string, limit int) (string, bool) {
 	text := sanitizeStatusValue(result, len(result)*3)
 	if security.LooksLikeSecret(strings.NewReplacer("\r", "", "\n", "").Replace(text)) {
 		text = "[REDACTED]"
 	}
 	text = security.NeutralizeMarkdownEmbeds(neutralizeRepositoryMonitorActiveText(text))
 	text = strings.ReplaceAll(text, "@", "@\u200b")
-	return strings.TrimSpace(truncateUTF8(text, limit))
+	cut := truncateUTF8(text, limit)
+	return strings.TrimSpace(cut), len(cut) < len(text)
 }
 
 func commentRequest(task *corev1alpha1.Task, status *corev1alpha1.TaskDeliveryStatus) (publisherservice.PullRequestCommentRequest, error) {
@@ -211,40 +212,102 @@ func (d *ACPDispatcher) publishComment(ctx context.Context, task *corev1alpha1.T
 	if err != nil {
 		return nil, err
 	}
-	q.Body = commentText(source, limit)
+	var truncated bool
+	q.Body, truncated = commentText(source, limit)
 	if q.Body == "" {
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: corev1alpha1.TaskDeliveryReasonCommentSourceUnavailable}, nil
 	}
 	q.Body = heading + q.Body
-	if d.Publisher == nil || commentCancelled(task) || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
+	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
+	available, err := d.commentAvailable(ctx, task, status)
+	if err != nil {
+		return nil, err
+	}
+	if !available {
+		receipt, err := d.storedComment(ctx, identity, q, truncated)
+		if err != nil || receipt != nil {
+			return receipt, err
+		}
 		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}, nil
+	}
+	var publisherErr error
+	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
+		result, callErr := d.Publisher.CommentPullRequest(callCtx, q)
+		publisherErr = callErr
+		return result, callErr
+	})
+	if err == nil {
+		return commentReceipt(q, response, truncated), nil
+	}
+	if publisherErr != nil {
+		if settleErr := settleACPExternalEffectError(ctx, d, fence, identity, err); settleErr != nil {
+			return nil, settleErr
+		}
+	}
+	receipt, lookupErr := d.storedComment(ctx, identity, q, truncated)
+	if receipt != nil {
+		return receipt, nil
+	}
+	return nil, errors.Join(err, lookupErr)
+}
+
+func (d *ACPDispatcher) commentAvailable(ctx context.Context, task *corev1alpha1.Task, status *corev1alpha1.TaskDeliveryStatus) (bool, error) {
+	if d.Publisher == nil || commentCancelled(task) || status.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
+		return false, nil
 	}
 	reader := uncachedReader(d.APIReader, d.Client)
 	if reader == nil {
-		return nil, store.ErrNotReady
+		return false, store.ErrNotReady
 	}
 	latest := &corev1alpha1.Task{}
 	if err := reader.Get(ctx, clientObjectKey(task), latest); err != nil {
-		return nil, err
+		return false, err
 	}
 	if latest.UID != task.UID {
-		return nil, store.ErrConflict
+		return false, store.ErrConflict
 	}
-	if commentCancelled(latest) {
-		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateSkipped, Reason: "CommentPublicationUnavailable"}, nil
+	return !commentCancelled(latest), nil
+}
+
+func (d *ACPDispatcher) storedComment(ctx context.Context, identity store.ExternalEffectIdentity, q publisherservice.PullRequestCommentRequest, truncated bool) (*corev1alpha1.TaskPublicationCommentStatus, error) {
+	if d.Store == nil {
+		return nil, store.ErrNotReady
 	}
-	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: task.Namespace, AggregateID: string(task.UID), OperationID: q.Metadata.OperationID}
-	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, q, func(callCtx context.Context) (publisherservice.PullRequestCommentResponse, error) {
-		return d.Publisher.CommentPullRequest(callCtx, q)
-	})
+	effect, err := d.Store.GetExternalEffectByIdentity(ctx, identity)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		_ = settleACPExternalEffectError(ctx, d, fence, identity, err)
-		if !retryableACPExternalEffectError(err) {
-			return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}, nil
-		}
-		return commentUnknown(), nil
+		return nil, err
 	}
-	return commentReceipt(q, response), nil
+	digest, err := ExternalEffectRequestDigest(identity, q)
+	if err != nil {
+		return nil, err
+	}
+	if effect == nil || effect.Identity != identity || effect.RequestDigest != digest {
+		return nil, store.ConflictErrorf("comment request does not match stored effect")
+	}
+	switch effect.State {
+	case store.ExternalEffectSucceeded:
+		var response publisherservice.PullRequestCommentResponse
+		if json.Unmarshal(effect.Response, &response) != nil {
+			return nil, store.ConflictErrorf("invalid committed comment response")
+		}
+		encoded, err := json.Marshal(response)
+		if err != nil || effect.ResponseDigest != store.CanonicalBytesDigest(encoded) {
+			return nil, store.ConflictErrorf("committed comment response digest mismatch")
+		}
+		return commentReceipt(q, response, truncated), nil
+	case store.ExternalEffectFailed:
+		return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateRefused, Reason: "CommentPublisherRefused"}, nil
+	case store.ExternalEffectOutcomeUnknown:
+		return commentUnknown(), nil
+	case store.ExternalEffectPending:
+		return nil, nil
+	case store.ExternalEffectInFlight:
+		return nil, errExternalEffectAlreadyStarted
+	}
+	return nil, store.ErrConflict
 }
 
 func commentCancelled(task *corev1alpha1.Task) bool {
@@ -256,7 +319,7 @@ func commentUnknown() *corev1alpha1.TaskPublicationCommentStatus {
 	return &corev1alpha1.TaskPublicationCommentStatus{State: corev1alpha1.TaskPublicationCommentStateOutcomeUnknown, Reason: "CommentOutcomeUnknown"}
 }
 
-func commentReceipt(q publisherservice.PullRequestCommentRequest, response publisherservice.PullRequestCommentResponse) *corev1alpha1.TaskPublicationCommentStatus {
+func commentReceipt(q publisherservice.PullRequestCommentRequest, response publisherservice.PullRequestCommentResponse, truncated bool) *corev1alpha1.TaskPublicationCommentStatus {
 	if response.OperationID != q.Metadata.OperationID {
 		return commentUnknown()
 	}
@@ -273,7 +336,7 @@ func commentReceipt(q publisherservice.PullRequestCommentRequest, response publi
 		id := strconv.FormatInt(response.CommentID, 10)
 		url := strings.TrimSuffix(q.BaseRepository.URL, ".git") + "/pull/" + strconv.FormatInt(number, 10) + "#issuecomment-" + id
 		return &corev1alpha1.TaskPublicationCommentStatus{
-			State: corev1alpha1.TaskPublicationCommentState(response.State), Identity: q.Identity(number), PullRequestNumber: number, CommentID: id, URL: url,
+			State: corev1alpha1.TaskPublicationCommentState(response.State), Identity: q.Identity(number), PullRequestNumber: number, CommentID: id, URL: url, Truncated: truncated,
 		}
 	default:
 		return commentUnknown()
