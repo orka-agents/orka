@@ -806,6 +806,19 @@ func repositoryMonitorReviewTaskAuthorization(monitor *corev1alpha1.RepositoryMo
 	}
 }
 
+func repositoryMonitorReviewTaskMetadata(task *corev1alpha1.Task) (map[string]string, map[string]string) {
+	taskLabels := maps.Clone(task.Labels)
+	delete(taskLabels, acpRuntimeTaskPoolLabel)
+	delete(taskLabels, acpExecutionWorkspaceLinkLabel)
+	annotations := maps.Clone(task.Annotations)
+	delete(annotations, acpRuntimeQueuedAtAnnotation)
+	delete(annotations, acpExternalRuntimeTaskAnnotation)
+	delete(annotations, acpExecutionWorkspaceUIDAnnotation)
+	delete(annotations, acpTaskAttachmentEpochAnnotation)
+	delete(annotations, acpTaskWorkspaceSettledAnnotation)
+	return taskLabels, annotations
+}
+
 func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) error {
 	if existing == nil || expected == nil {
 		return fmt.Errorf("repository monitor review task is required")
@@ -817,11 +830,11 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	if existing.Name != expected.Name || existing.Namespace != expected.Namespace {
 		return fmt.Errorf("existing review task %s/%s does not match expected task %s/%s", existing.Namespace, existing.Name, expected.Namespace, expected.Name)
 	}
-	if !reflect.DeepEqual(existing.Labels, expected.Labels) {
+	existingLabels, existingAnnotations := repositoryMonitorReviewTaskMetadata(existing)
+	expectedLabels, expectedAnnotations := repositoryMonitorReviewTaskMetadata(expected)
+	if !reflect.DeepEqual(existingLabels, expectedLabels) {
 		return fmt.Errorf("existing review task %s/%s labels do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
-	existingAnnotations := maps.Clone(existing.Annotations)
-	expectedAnnotations := maps.Clone(expected.Annotations)
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
 	if !maps.Equal(existingAnnotations, expectedAnnotations) {

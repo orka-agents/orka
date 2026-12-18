@@ -21,15 +21,18 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 	for _, tc := range []struct {
 		name                       string
 		initialTarget, retryTarget string
-		finish                     bool
+		finish, receipt            bool
 	}{
-		{name: "poll then targeted", retryTarget: "head7"},
+		{name: "poll then targeted", retryTarget: "head7", receipt: true},
 		{name: "targeted then poll", initialTarget: "head7"},
-		{name: "finished before retry", finish: true},
+		{name: "finished before retry", finish: true, receipt: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "dispatch")
+			if tc.receipt {
+				r.Client = withRepositoryMonitorTaskUIDs(r.Client.(client.WithWatch))
+			}
 			r.Store = &repositoryMonitorQueuedUpsertFailingStore{RepositoryMonitorStore: db, failures: 1}
 			first := &store.MonitorRun{ID: "first", TargetSHA: tc.initialTarget}
 			_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, first, "orka-agents", "orka")
@@ -41,6 +44,13 @@ func TestRepositoryMonitorReviewDispatchSurvivesQueuedItemWriteFailure(t *testin
 				t.Fatalf("initial task count=%d err=%v", len(tasks.Items), err)
 			}
 			original := tasks.Items[0].DeepCopy()
+			if tc.finish {
+				original.Annotations[acpExternalRuntimeTaskAnnotation] = "external"
+			} else {
+				original.Labels[acpRuntimeTaskPoolLabel] = "review-pool"
+			}
+			original.Annotations[acpRuntimeQueuedAtAnnotation] = time.Now().UTC().Format(time.RFC3339Nano)
+			require.NoError(t, r.Update(ctx, original))
 			if tc.finish {
 				original.Status.Phase = corev1alpha1.TaskPhaseSucceeded
 				original.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
@@ -585,5 +595,35 @@ func TestRepositoryMonitorDispatchRejectsUnverifiedTaskBeforeCarry(t *testing.T)
 			require.NoError(t, f.r.List(f.ctx, &tasks))
 			require.Len(t, tasks.Items, 2)
 		})
+	}
+}
+
+func TestRepositoryMonitorReviewDigestKeepsReviewMetadata(t *testing.T) {
+	t.Parallel()
+	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+		UID: "original", Labels: map[string]string{"review": "one"}, Annotations: map[string]string{"policy": "one"},
+	}}
+	before, err := repositoryMonitorReviewTaskDigest(task)
+	require.NoError(t, err)
+	task.Labels[acpExecutionWorkspaceLinkLabel] = "workspace"
+	task.Annotations[acpExecutionWorkspaceUIDAnnotation] = "uid"
+	task.Annotations[acpTaskAttachmentEpochAnnotation] = "1"
+	task.Annotations[acpTaskWorkspaceSettledAnnotation] = "true"
+	saved := task.DeepCopy()
+	after, err := repositoryMonitorReviewTaskDigest(task)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Equal(t, saved, task)
+	for _, edit := range []func(*corev1alpha1.Task){
+		func(v *corev1alpha1.Task) { v.Labels["review"] = "two" },
+		func(v *corev1alpha1.Task) { v.Annotations["policy"] = "two" },
+		func(v *corev1alpha1.Task) { v.UID = "replacement" },
+		func(v *corev1alpha1.Task) { v.Spec.Prompt = "changed" },
+	} {
+		changed := task.DeepCopy()
+		edit(changed)
+		digest, err := repositoryMonitorReviewTaskDigest(changed)
+		require.NoError(t, err)
+		require.NotEqual(t, before, digest)
 	}
 }

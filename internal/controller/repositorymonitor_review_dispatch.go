@@ -214,7 +214,8 @@ func repositoryMonitorReviewTaskDigest(task *corev1alpha1.Task) (string, error) 
 	if task == nil || task.UID == "" {
 		return "", nil
 	}
-	encoded, err := json.Marshal([]any{task.UID, task.Name, task.Namespace, task.OwnerReferences, task.Labels, task.Annotations, task.Spec})
+	taskLabels, annotations := repositoryMonitorReviewTaskMetadata(task)
+	encoded, err := json.Marshal([]any{task.UID, task.Name, task.Namespace, task.OwnerReferences, taskLabels, annotations, task.Spec})
 	if err != nil {
 		return "", err
 	}
