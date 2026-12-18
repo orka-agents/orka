@@ -1756,18 +1756,43 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorPullRequestPage(ctx 
 	return repositoryMonitorPullRequestsFromGitHub(response), nil
 }
 
+func (r *RepositoryMonitorReconciler) ReadPullRequestHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (string, error) {
+	owner, repository, err := repositoryMonitorOwnerRepository(monitor)
+	if err != nil {
+		return "", err
+	}
+	token, err := r.repositoryMonitorCredentialToken(ctx, monitor, "GitHub read credential Secret", repositoryMonitorReadCredentialRef(monitor))
+	if err != nil {
+		return "", err
+	}
+	response, err := r.readRepositoryMonitorPullRequest(ctx, owner, repository, token, number)
+	if err != nil {
+		return "", err
+	}
+	if response.Number != number || !strings.EqualFold(response.Base.Repo.FullName, owner+"/"+repository) {
+		return "", errors.New("GitHub pull request response does not match the monitor binding")
+	}
+	return response.Head.SHA, nil
+}
+
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorPullRequest(ctx context.Context, owner, repository, token string, number int64) (*repositoryMonitorPullRequest, error) {
+	response, err := r.readRepositoryMonitorPullRequest(ctx, owner, repository, token, number)
+	if err != nil {
+		return nil, err
+	}
+	pr := repositoryMonitorPullRequestFromGitHub(response)
+	return &pr, nil
+}
+
+func (r *RepositoryMonitorReconciler) readRepositoryMonitorPullRequest(ctx context.Context, owner, repository, token string, number int64) (repositoryMonitorPullRequestResponse, error) {
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), number)
 	var response repositoryMonitorPullRequestResponse
-	if err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorPullRequestRead, &response); err != nil {
-		return nil, err
-	}
-	pr := repositoryMonitorPullRequestFromGitHub(response)
-	return &pr, nil
+	err := r.fetchRepositoryMonitorGitHubJSON(ctx, endpoint, token, repositoryMonitorPullRequestRead, &response)
+	return response, err
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorBranchHead(ctx context.Context, owner, repository, token, branch string) (string, error) {

@@ -2681,6 +2681,30 @@ func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
 	}
 }
 
+func TestRepositoryMonitorReviewSkipsDequeuedStaleHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("dequeued-review")
+	task := repositoryMonitorReviewIngestTestTask("stale-task", monitor.Name, 3, "old-head")
+	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	task.Status.ResultRef = nil
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateCancelled, Reason: acpPullRequestHeadChangedReason}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		ItemKey: "3", Number: 3, HeadSHA: "old-head", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued}
+	if err := db.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	r := &RepositoryMonitorReconciler{Store: db}
+	if ingested, err := r.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !ingested {
+		t.Fatalf("ingested=%t err=%v", ingested, err)
+	}
+	record, got := assertRepositoryMonitorRejectedReview(t, ctx, db, monitor.Name, item.ItemKey)
+	if record.Verdict != repositoryMonitorReviewVerdictStale || got.SkipReason != repositoryMonitorReviewSkipReasonStaleHead || got.LastReviewedHeadSHA != "" {
+		t.Fatalf("unexpected stale review settlement: record=%+v item=%+v", record, got)
+	}
+}
+
 func TestRepositoryMonitorReconcileRejectsReviewTaskBindingMismatch(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

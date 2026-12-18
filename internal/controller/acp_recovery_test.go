@@ -507,6 +507,12 @@ func TestACPDispatcherPatchRecoveredTerminalExecutionPreservesTerminalClassifica
 			wantReason: corev1alpha1.TaskExecutionReason("Cancelled"), wantMessage: acpRecoveryPromptCancelledMessage,
 		},
 		{
+			name: "durable stale PR cancellation before projection", attemptState: store.PromptExecutionCancelled,
+			attemptReason: acpPullRequestHeadChangedReason, attemptMessage: acpPullRequestHeadChangedMessage,
+			taskState:  corev1alpha1.TaskExecutionStateQueued,
+			wantReason: acpPullRequestHeadChangedReason, wantMessage: acpPullRequestHeadChangedMessage,
+		},
+		{
 			name: "legacy failure uses terminal default", attemptState: store.PromptExecutionFailed,
 			taskState: corev1alpha1.TaskExecutionStateFailed, taskOutcome: corev1alpha1.TaskExecutionOutcomeFailed,
 			wantReason: corev1alpha1.TaskExecutionReason("PromptFailed"), wantMessage: acpRecoveryPromptFailedMessage,

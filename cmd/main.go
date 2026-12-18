@@ -2273,6 +2273,9 @@ func main() {
 		os.Exit(1)
 	}
 	acpDispatcher := &controller.ACPDispatcher{
+		MonitorPullRequestHead: (&controller.RepositoryMonitorReconciler{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(),
+		}).ReadPullRequestHead,
 		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
 		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 
