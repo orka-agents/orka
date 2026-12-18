@@ -462,3 +462,20 @@ func TestRunExternalEffectOnceNeverRunsAStartedEffectAgain(t *testing.T) {
 	}
 	assertInFlightExternalEffectWithOneLease(t, controlStore, identity)
 }
+
+func TestRunACPExternalEffectWithRetryHonorsPublisherDelayWithinBudget(t *testing.T) {
+	t.Parallel()
+	control, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "comment-retry.db"))
+	defer closeStore()
+	d := &ACPDispatcher{Store: control}
+	identity := store.ExternalEffectIdentity{Kind: ACPCommentEffectKind, Namespace: "default", AggregateID: "brief", OperationID: "limited"}
+	calls := 0
+	_, err := runACPExternalEffectWithRetryPolicy(t.Context(), d, fence, identity, "request", time.Millisecond, 50*time.Millisecond, func(context.Context) (string, error) {
+		calls++
+		return "", &publisherservice.ClientError{StatusCode: http.StatusTooManyRequests, RetryAfter: time.Hour}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+		t.Fatalf("retry budget: calls=%d err=%v", calls, err)
+	}
+	assertInFlightExternalEffectWithOneLease(t, control, identity)
+}

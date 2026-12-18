@@ -258,7 +258,11 @@ func runACPExternalEffectWithRetryPolicy[T any](
 			if !retryableACPExternalEffectError(err) {
 				return zero, err
 			}
-			timer := time.NewTimer(retryDelay)
+			delay := retryDelay
+			if failure, ok := errors.AsType[*publisherservice.ClientError](err); ok {
+				delay = max(delay, failure.RetryAfter)
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-retryCtx.Done():
 				timer.Stop()

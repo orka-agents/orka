@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orka-agents/orka/internal/publisher"
 )
@@ -26,6 +27,7 @@ func testCommentRequest() PullRequestCommentRequest {
 }
 
 type commentForge struct {
+	limit      http.Header
 	mu         sync.Mutex
 	pr         githubPullRequest
 	comments   []githubComment
@@ -84,6 +86,9 @@ func (f *commentForge) client(t *testing.T) *Client {
 		case "POST " + path + "/issues/42/comments", "PATCH " + path + "/issues/comments/99":
 			f.writes = append(f.writes, r.Method)
 			if f.status != 0 {
+				for k := range f.limit {
+					w.Header().Set(k, f.limit.Get(k))
+				}
 				writeGitHubTestJSON(t, w, f.status, map[string]string{"message": "private forge error"})
 				return
 			}
@@ -332,5 +337,115 @@ func TestPublicationCommentAllowsEscapedBodyAtLimit(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.comments) != 1 || f.comments[0].Body != q.Body+"\n\n"+q.marker(42) || len(f.comments[0].Body) != MaxCommentBytes {
 		t.Fatal("comment or marker changed during encoding")
+	}
+}
+
+func TestPublicationCommentRateLimitedWrites(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		status     int
+		key, value string
+	}{
+		{"retry after", http.StatusForbidden, "Retry-After", "7"},
+		{"quota", http.StatusForbidden, "X-RateLimit-Remaining", "0"},
+		{"rate limit", http.StatusTooManyRequests, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodPost, http.MethodPatch} {
+				f := newCommentForge(t)
+				q := testCommentRequest()
+				f.status = tc.status
+				if tc.key != "" {
+					f.limit = http.Header{}
+					f.limit.Set(tc.key, tc.value)
+				}
+				want := "Posted"
+				if method == http.MethodPatch {
+					f.comments = []githubComment{{ID: 99, User: githubCommentActor{ID: 7}, Body: "previous\n\n" + q.marker(42), HTMLURL: f.pr.HTMLURL + "#issuecomment-99"}}
+					want = "Updated"
+				}
+				c := f.client(t)
+				result, err := c.CommentPullRequest(t.Context(), q)
+				failure, ok := errors.AsType[*ClientError](err)
+				if !ok || !failure.Response.Retryable || failure.StatusCode != http.StatusTooManyRequests {
+					t.Errorf("%s rate limit became terminal: state=%s err=%v", method, result.State, err)
+					continue
+				}
+				expected := time.Minute
+				if tc.key == "Retry-After" {
+					expected = 7 * time.Second
+				}
+				if failure.RetryAfter != expected {
+					t.Fatalf("got delay %v, want %v", failure.RetryAfter, expected)
+				}
+				f.mu.Lock()
+				f.status = 0
+				f.limit = nil
+				f.mu.Unlock()
+				for range 2 {
+					got, err := c.CommentPullRequest(t.Context(), q)
+					if err != nil || got.State != want || got.CommentID != 99 {
+						t.Fatalf("%s retry: %s, %v", method, got.State, err)
+					}
+				}
+				f.mu.Lock()
+				matched := slices.Equal(f.writes, []string{method, method})
+				f.mu.Unlock()
+				if !matched {
+					t.Fatal("unexpected writes after retry and replay")
+				}
+			}
+		})
+	}
+}
+
+func TestPublicationCommentRateLimitReset(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	h := http.Header{}
+	h.Set("X-RateLimit-Remaining", "0")
+	h.Set("X-RateLimit-Reset", "1120")
+	h.Set("Retry-After", "30")
+	if got := githubRateLimitSeconds(http.StatusForbidden, h, now); got != 120 {
+		t.Fatalf("reset wait %d", got)
+	}
+	h.Del("Retry-After")
+	h.Set("X-RateLimit-Reset", "bad")
+	if got := githubRateLimitSeconds(http.StatusForbidden, h, now); got != 60 {
+		t.Fatalf("fallback wait %d", got)
+	}
+	if got := githubRateLimitSeconds(http.StatusInternalServerError, h, now); got != 0 {
+		t.Fatal("ambiguous response treated as rate limit")
+	}
+}
+
+func TestPublicationCommentRechecksAfterRateLimit(t *testing.T) {
+	t.Parallel()
+	for _, moved := range []bool{false, true} {
+		f := newCommentForge(t)
+		q := testCommentRequest()
+		f.status = http.StatusTooManyRequests
+		c := f.client(t)
+		if _, err := c.CommentPullRequest(t.Context(), q); err == nil {
+			t.Fatal("limit recorded as terminal")
+		}
+		f.mu.Lock()
+		f.status = 0
+		expected := "Unchanged"
+		if moved {
+			f.pr.Head.SHA = strings.Repeat("c", 40)
+			expected = "TargetMismatch"
+		} else {
+			f.comments = []githubComment{{ID: 99, User: githubCommentActor{ID: 7}, Body: q.Body + "\n\n" + q.marker(42), HTMLURL: f.pr.HTMLURL + "#issuecomment-99"}}
+		}
+		f.mu.Unlock()
+		got, err := c.CommentPullRequest(t.Context(), q)
+		f.mu.Lock()
+		count := len(f.writes)
+		f.mu.Unlock()
+		if err != nil || got.State != expected || count != 1 {
+			t.Fatalf("after throttle: %s %v writes %d", got.State, err, count)
+		}
 	}
 }

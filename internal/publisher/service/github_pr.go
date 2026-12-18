@@ -608,8 +608,9 @@ func githubPullRequestBody(intent publisher.PullRequestIntent, intentKey, sessio
 }
 
 type githubAPIRequestError struct {
-	retryable        bool
-	mayHaveSucceeded bool
+	retryAfterSeconds int64
+	retryable         bool
+	mayHaveSucceeded  bool
 }
 
 func (e *githubAPIRequestError) Error() string { return "GitHub REST API request failed" }
@@ -700,11 +701,11 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 	if response.StatusCode != expectedStatus {
 		mayHaveSucceeded := mutation && (response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity ||
 			response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError)
-		rateLimited := response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden &&
-			(response.Header.Get("Retry-After") != "" || response.Header.Get("X-RateLimit-Remaining") == "0"))
+		retryAfter := githubRateLimitSeconds(response.StatusCode, response.Header, time.Now())
 		return nil, &githubAPIRequestError{
-			retryable:        rateLimited || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
-			mayHaveSucceeded: mayHaveSucceeded,
+			retryAfterSeconds: retryAfter,
+			retryable:         retryAfter > 0 || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
+			mayHaveSucceeded:  mayHaveSucceeded,
 		}
 	}
 	mediaType, _, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
@@ -723,6 +724,27 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 		return nil, &githubAPIRequestError{retryable: mutation, mayHaveSucceeded: mutation}
 	}
 	return response.Header.Clone(), nil
+}
+
+func githubRateLimitSeconds(status int, header http.Header, now time.Time) int64 {
+	exhausted := header.Get("X-RateLimit-Remaining") == "0"
+	after := strings.TrimSpace(header.Get("Retry-After"))
+	if status != http.StatusTooManyRequests && (status != http.StatusForbidden || (!exhausted && after == "")) {
+		return 0
+	}
+	seconds, err := strconv.ParseInt(after, 10, 32)
+	if err != nil {
+		seconds = 0
+	}
+	if exhausted {
+		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
+			seconds = max(seconds, reset-now.Unix())
+		}
+	}
+	if seconds <= 0 {
+		return 60
+	}
+	return min(seconds, 1<<31-1)
 }
 
 func hasGitHubNextPage(link string) bool {

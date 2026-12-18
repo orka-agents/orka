@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ type Client struct {
 }
 
 type ClientError struct {
+	RetryAfter time.Duration
 	StatusCode int
 	Response   ErrorResponse
 }
@@ -310,7 +312,13 @@ func (c *Client) do(request *http.Request, target any) error {
 		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
 			envelope.Stage = ""
 		}
-		return &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		failure := &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		if response.StatusCode == http.StatusTooManyRequests {
+			if delay, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 32); err == nil && delay > 0 {
+				failure.RetryAfter = time.Duration(delay) * time.Second
+			}
+		}
+		return failure
 	}
 	if err := decodeStrict(data, target); err != nil {
 		return fmt.Errorf("workspace publisher response is invalid")
