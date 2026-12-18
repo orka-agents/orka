@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 
@@ -155,7 +156,8 @@ func (s *Server) handleCapabilities(writer http.ResponseWriter, request *http.Re
 		CredentialKinds: append([]CredentialKind(nil), credentialKinds...),
 		SCMSchemes:      []string{schemeHTTPS}, GitVersion: s.gitVersion, RedirectsAllowed: false,
 		ProviderOrMCPAccess: false, PullRequestReconciliation: s.config.PRFactory != nil,
-		PullRequestPresentation: s.config.PRFactory != nil && request.URL.Query().Get("features") == PullRequestPresentationFeature,
+		BaseMerge:               slices.Contains(request.URL.Query()["features"], BaseMergeFeature),
+		PullRequestPresentation: s.config.PRFactory != nil && slices.Contains(request.URL.Query()["features"], PullRequestPresentationFeature),
 		Limits: CapabilityLimits{
 			MaxConcurrentOperations: s.config.MaxConcurrentOperations,
 			MaxRequestBytes:         s.config.MaxRequestBytes, MaxResponseBytes: s.config.MaxResponseBytes,

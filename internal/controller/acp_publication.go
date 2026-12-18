@@ -110,6 +110,13 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		}
 	}
 
+	edits, err := d.mergeDeliberateEdits(ctx, task, attemptID)
+	if err != nil {
+		return acpPublicationResult{}, err
+	}
+	if baseline.MergeRevision != workspace.MergeSHA {
+		return acpPublicationResult{}, fmt.Errorf("merge baseline differs from the Task workspace")
+	}
 	source, err := workspaceRepository(workspace)
 	if err != nil {
 		return acpPublicationResult{}, err
@@ -229,6 +236,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		SigningCredentialRef: publisherCommitSigningCredentialReference(workspace.CommitSigningCredentialRef),
 		DeltaArtifact:        *delta.Artifact,
 		Request: publisher.PrepareRequest{
+			Merge: workspaceBaseMerge(workspace), DeliberateEdits: edits,
 			PublicationID: publication.ID, PublicationGeneration: publication.Generation, OperationID: prepareOperation,
 			Source: source, SourceRef: sourceRef, Target: target, TargetRef: targetRef,
 			BranchClaimGeneration: claim.Generation, BaselineOID: baseline.Revision,
@@ -364,7 +372,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		Target: target, TargetRef: targetRef, Claim: publisherBranchClaim(*claim), RemoteBefore: publisherRemoteRef(claim.LastVerified),
 		ExpectedCommitOID: prepared.CommitSHA, BundleDigest: prepared.BundleDigest,
 	}
-	preparedTransport := publisherPreparedFromPublication(publication, source, target)
+	preparedTransport := publisherPreparedFromPublication(publication, source, target, workspace)
 	publishServiceRequest := publisherservice.PublicationPublishRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publication.ID, OperationID: publishOperation},
 		CredentialRef: writeCredential, Prepared: preparedTransport, Request: publishRequest,
@@ -1394,12 +1402,13 @@ func preparedReceiptFromPublisher(value publisherservice.PreparedPublication) (*
 	}, nil
 }
 
-func publisherPreparedFromPublication(publication *store.Publication, source, target publisher.Repository) publisherservice.PreparedPublication {
+func publisherPreparedFromPublication(publication *store.Publication, source, target publisher.Repository, workspace *corev1alpha1.WorkspaceConfig) publisherservice.PreparedPublication {
 	if publication == nil || publication.PreparedReceipt == nil {
 		return publisherservice.PreparedPublication{}
 	}
 	prepared := publication.PreparedReceipt
 	return publisherservice.PreparedPublication{
+		Merge:         workspaceBaseMerge(workspace),
 		PublicationID: publication.ID, PublicationGeneration: publication.Generation,
 		OperationID: prepared.OperationID, RequestDigest: prepared.RequestDigest,
 		Source: source, SourceRef: publication.SourceRef, Target: target, TargetRef: publication.TargetRef,

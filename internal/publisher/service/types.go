@@ -15,6 +15,7 @@ import (
 const (
 	ProtocolVersion = "orka.workspace-publisher.v1"
 
+	BaseMergeFeature               = "base-merge.v1"
 	PullRequestPresentationFeature = "pull-request-presentation.v1"
 
 	HealthPath                   = "/v1/health"
@@ -125,6 +126,7 @@ type WorkspaceResolveResponse struct {
 }
 
 type WorkspacePrepareRequest struct {
+	Merge         *publisher.BaseMerge `json:"merge,omitempty"`
 	Metadata      OperationMetadata    `json:"metadata"`
 	Source        publisher.Repository `json:"source"`
 	SourceRef     string               `json:"sourceRef"`
@@ -134,6 +136,7 @@ type WorkspacePrepareRequest struct {
 }
 
 type WorkspacePrepareResponse struct {
+	Merge          *harnessv2.WorkspaceMerge   `json:"merge,omitempty"`
 	OperationID    string                      `json:"operationId"`
 	RequestDigest  string                      `json:"requestDigest"`
 	RepositoryID   string                      `json:"repositoryId"`
@@ -167,6 +170,7 @@ type PublicationPrepareRequest struct {
 }
 
 type PreparedPublication struct {
+	Merge                 *publisher.BaseMerge        `json:"merge,omitempty"`
 	PublicationID         string                      `json:"publicationId"`
 	PublicationGeneration int64                       `json:"publicationGeneration"`
 	OperationID           string                      `json:"operationId"`
@@ -287,6 +291,7 @@ type CapabilityLimits struct {
 }
 
 type CapabilitiesResponse struct {
+	BaseMerge                 bool             `json:"baseMerge,omitempty"`
 	Protocol                  string           `json:"protocol"`
 	NetworkIdentity           string           `json:"networkIdentity"`
 	Operations                []Operation      `json:"operations"`

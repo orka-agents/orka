@@ -3417,6 +3417,7 @@ func (acceptingArtifactReservations) Reserve(context.Context, artifactcap.Operat
 }
 
 type dispatcherPublisherServerOptions struct {
+	workspaceMerge        *harnessv2.WorkspaceMerge
 	disablePRPresentation bool
 	resolvedBaselineOID   func() string
 	inspectPrepare        func(publisherservice.PublicationPrepareRequest)
@@ -3479,7 +3480,12 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			var merge *harnessv2.WorkspaceMerge
+			if len(options) != 0 {
+				merge = options[0].workspaceMerge
+			}
 			writeDispatcherJSON(w, publisherservice.WorkspacePrepareResponse{
+				Merge:       merge,
 				OperationID: request.Metadata.OperationID, RequestDigest: testControlDigestForDispatcher("workspace-prepare"),
 				RepositoryID: request.Source.ID, SourceRef: request.SourceRef, BaselineOID: request.BaselineOID,
 				TreeOID: strings.Repeat("a", 40), ManifestDigest: "sha256:" + strings.Repeat("8", 64),

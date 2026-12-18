@@ -1578,68 +1578,11 @@ func workspaceDeltaChangedPaths(result workspacedelta.Result) []string {
 	return resultPaths
 }
 
-func workspaceDeltaPathAllowed(changedPath string, patterns []string) bool {
-	if len(patterns) == 0 {
-		return true
-	}
-	for _, patternValue := range patterns {
-		patternValue = strings.TrimPrefix(strings.TrimSpace(patternValue), "./")
-		if strings.HasSuffix(patternValue, "/**") && strings.HasPrefix(changedPath, strings.TrimSuffix(patternValue, "**")) {
-			return true
-		}
-		if workspaceDeltaPatternMatches(patternValue, changedPath) {
-			return true
-		}
-		if strings.TrimSuffix(patternValue, "/") == strings.TrimSuffix(changedPath, "/") {
-			return true
-		}
-	}
-	return false
-}
-
-func workspaceDeltaPatternMatches(patternValue, changedPath string) bool {
-	if !strings.Contains(patternValue, "**") {
-		matched, err := path.Match(patternValue, changedPath)
-		return err == nil && matched
-	}
-	return workspaceDeltaSegmentsMatch(strings.Split(patternValue, "/"), strings.Split(changedPath, "/"))
-}
-
-func workspaceDeltaSegmentsMatch(patternSegments, pathSegments []string) bool {
-	patternIndex, pathIndex := 0, 0
-	starPattern, starPath := -1, 0
-	for pathIndex < len(pathSegments) {
-		switch {
-		case patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**":
-			starPattern, starPath = patternIndex, pathIndex
-			patternIndex++
-		case patternIndex < len(patternSegments) && workspaceDeltaSegmentMatches(patternSegments[patternIndex], pathSegments[pathIndex]):
-			patternIndex++
-			pathIndex++
-		case starPattern >= 0:
-			starPath++
-			pathIndex = starPath
-			patternIndex = starPattern + 1
-		default:
-			return false
-		}
-	}
-	for patternIndex < len(patternSegments) && patternSegments[patternIndex] == "**" {
-		patternIndex++
-	}
-	return patternIndex == len(patternSegments)
-}
-
-func workspaceDeltaSegmentMatches(pattern, segment string) bool {
-	matched, err := path.Match(pattern, segment)
-	return err == nil && matched
-}
-
 func workspaceDeltaPathViolation(workspaceRelativeRoot, changedPath string, limits harnessv2.WorkspaceDeltaLimits) string {
 	if limits.DenyRepositoryControlPaths && workspaceDeltaRepositoryControlPathForWorkspace(workspaceRelativeRoot, changedPath) {
 		return harnessv2.WorkspaceDeltaRepositoryControlPathMessage
 	}
-	if !workspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
+	if !harnessv2.WorkspaceDeltaPathAllowed(changedPath, limits.AllowedPaths) {
 		return harnessv2.WorkspaceDeltaDisallowedPathMessage
 	}
 	return ""
@@ -1952,7 +1895,11 @@ func (s *Server) handleWorkspaceDelta(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, "workspace delta exceeds changed-file limit", nil, false)
 		return
 	}
-	for _, changedPath := range changedPaths {
+	policyPaths := changedPaths
+	if request.VerifiedBaseline.MergeRevision != "" {
+		policyPaths = result.MergeEdits
+	}
+	for _, changedPath := range policyPaths {
 		if message := workspaceDeltaPathViolation(state.workspaceRelativeRoot, changedPath, request.Limits); message != "" {
 			s.poisonSession(state, message)
 			writeError(w, http.StatusConflict, harnessv2.ErrorCodeSessionPoisoned, message, nil, false)

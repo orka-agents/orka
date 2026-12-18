@@ -1113,6 +1113,23 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		}
 		return d.requeueReservedTask(ctx, task, acpReservedRetryRuntimeClient, authErr)
 	}
+	if workspaceBaseMerge(task.Spec.Workspace) != nil {
+		available, err := d.workspaceMergeAvailable(runtimeCtx, poolCapabilities)
+		if err != nil {
+			if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+				return deadlineErr
+			}
+			return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
+		}
+		if !available {
+			reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+			const message = "workspace.mergeSHA requires publisher and runtime support for base merges"
+			if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "base-merge-unavailable", reason, message); err != nil {
+				return err
+			}
+			return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+		}
+	}
 	nativeSessionsSupported := false
 	nativePermissionAskSupported := false
 	if target.pool != nil {
@@ -1364,6 +1381,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
 			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
+		if errors.Is(err, errWorkspaceMergeConflictDenied) {
+			return d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, err.Error())
+		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
 		}
@@ -1494,7 +1514,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		Metadata:         mutationMetadata(runtimeFence, task, createOperation, false, createExpiresAt),
 		RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)),
 		Profile:          profile, AgentConfiguration: agentConfigurationRef, MCPConfiguration: mcpConfiguration,
-		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization,
+		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization, MergeArtifactAuthorization: preparedWorkspace.mergeAuthorization,
 	}
 	nativeRestore, nativeRestoreErr := nativeRestoreForTask(sessionExecution, createRequest, nativeSessionsSupported)
 	if nativeRestoreErr != nil {
@@ -6557,6 +6577,9 @@ func (d *ACPDispatcher) handlePrePromptClientError(ctx context.Context, task *co
 		"diagnostic", diagnostic,
 		"serverMessage", boundedRuntimeSessionServerMessage(err),
 	)
+	if code == harnessv2.ErrorCodeInvalidRequest && diagnostic == acp.WorkspaceValidationFailedMessage && workspaceBaseMerge(task.Spec.Workspace) != nil {
+		return false, d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, diagnostic)
+	}
 	if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "runtime-session-start-failed"); transitionErr != nil {
 		return false, transitionErr
 	}
@@ -7374,6 +7397,14 @@ func acpAdmissionRetryMessage(cause error) string {
 func nowMeta() *metav1.Time {
 	now := metav1.Now()
 	return &now
+}
+
+func (d *ACPDispatcher) failWorkspaceMergeRejected(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, message string) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonWorkspaceMergeRejected)
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "workspace-merge-rejected", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
 }
 
 func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {

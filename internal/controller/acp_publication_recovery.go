@@ -171,12 +171,17 @@ func (d *ACPDispatcher) recoverPublicationPreparing(
 	if err != nil {
 		return nil, err
 	}
+	edits, err := d.mergeDeliberateEdits(ctx, recovery.task, recovery.attemptID)
+	if err != nil {
+		return nil, err
+	}
 	request := publisherservice.PublicationPrepareRequest{
 		Metadata:             publisherservice.OperationMetadata{Namespace: recovery.task.Namespace, PublicationID: publication.ID, OperationID: operation},
 		SourceCredentialRef:  recovery.sourceCredential,
 		SigningCredentialRef: recovery.signingCredential,
 		DeltaArtifact:        recovery.artifact,
 		Request: publisher.PrepareRequest{
+			Merge: workspaceBaseMerge(recovery.workspace), DeliberateEdits: edits,
 			PublicationID: publication.ID, PublicationGeneration: publication.Generation, OperationID: operation,
 			Source: recovery.source, SourceRef: publication.SourceRef, Target: recovery.target, TargetRef: publication.TargetRef,
 			BranchClaimGeneration: publication.BranchClaimGeneration, BaselineOID: publication.SourceBaselineSHA,
@@ -289,7 +294,7 @@ func (d *ACPDispatcher) recoverPublicationPublishing(
 	serviceRequest := publisherservice.PublicationPublishRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: recovery.task.Namespace, PublicationID: publication.ID, OperationID: operation},
 		CredentialRef: recovery.writeCredential,
-		Prepared:      publisherPreparedFromPublication(publication, recovery.source, recovery.target),
+		Prepared:      publisherPreparedFromPublication(publication, recovery.source, recovery.target, recovery.workspace),
 		Request:       publishRequest,
 	}
 	response, callErr := runACPExternalEffect(ctx, d, recovery.fence, store.ExternalEffectIdentity{
@@ -325,7 +330,7 @@ func (d *ACPDispatcher) recoverPublicationVerifying(
 	verifyRequest := publisherservice.PublicationVerifyRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: recovery.task.Namespace, PublicationID: publication.ID, OperationID: operation},
 		CredentialRef: recovery.targetReadCredential,
-		Prepared:      publisherPreparedFromPublication(publication, recovery.source, recovery.target),
+		Prepared:      publisherPreparedFromPublication(publication, recovery.source, recovery.target, recovery.workspace),
 		Request: publisher.VerifyRequest{
 			PublicationID: publication.ID, PublicationGeneration: publication.Generation, OperationID: operation,
 			Target: recovery.target, TargetRef: publication.TargetRef, Claim: publisherBranchClaim(*recovery.claim),

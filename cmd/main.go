@@ -2184,6 +2184,9 @@ func main() {
 		os.Exit(1)
 	}
 	taskReconciler := &controller.TaskReconciler{
+		Publisher: publisherClient,
+
+		MonitorStore: appStorage,
 		ACPRuntimePoolCapacity: corev1alpha1.RuntimePoolCapacitySpec{
 			MaxRunningPrompts:   int32(acpRuntimePoolMaxRunningPrompts),
 			MaxResidentSessions: int32(acpRuntimePoolMaxResidentSessions),
