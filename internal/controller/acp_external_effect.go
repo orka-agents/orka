@@ -269,8 +269,22 @@ func runACPExternalEffectWithRetryPolicy[T any](
 				return zero, fmt.Errorf("bounded external-effect reconciliation expired: %w", errors.Join(retryCtx.Err(), err))
 			case <-timer.C:
 			}
+			if err := requireExternalEffectRetryFence(retryCtx, d.Store, fence); err != nil {
+				return zero, err
+			}
 		}
 	})
+}
+
+func requireExternalEffectRetryFence(ctx context.Context, control store.ControllerEpochStore, fence store.ControllerEpochFence) error {
+	current, err := control.GetControllerEpoch(ctx, fence.Name)
+	if err != nil {
+		return fmt.Errorf("read controller epoch before external effect retry: %w", err)
+	}
+	if current == nil || current.Name != fence.Name || current.Epoch != fence.Epoch || current.HolderID != fence.HolderID {
+		return store.ConflictErrorf("controller lost authority before external effect retry")
+	}
+	return externalEffectContextExpired(ctx)
 }
 
 func externalEffectContextExpired(ctx context.Context) error {
