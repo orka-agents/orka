@@ -1187,6 +1187,7 @@ func (in AgentRuntimeSpec) MarshalJSON() ([]byte, error) {
 // +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || (has(self.intent) && self.intent == 'write')",message="publication.comment requires write workspace intent"
 // +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || (has(self.createPR) && self.createPR) != has(self.publication.comment.pullRequestNumber)",message="publication.comment requires exactly one pull request target: createPR or pullRequestNumber"
 // +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || has(self.forgeCredentialRef)",message="publication.comment requires forgeCredentialRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.validation) || (has(self.intent) && self.intent == 'write' && has(self.ref) && has(self.expectedRemoteSHA) && self.ref == self.expectedRemoteSHA && !has(self.publicationCredentialRef) && !has(self.publication.comment) && !has(self.subPath) && !has(self.branch))",message="publication.validation requires a write workspace at expectedRemoteSHA without branch, subPath, comment or a separate publicationCredentialRef"
 type WorkspaceConfig struct {
 	// Intent declares whether the verified workspace must remain unchanged or may
 	// produce a publication artifact. It is immutable for the lifetime of the Task.
@@ -1388,6 +1389,8 @@ type WorkspaceConfig struct {
 
 // TaskPublicationSpec configures optional publisher effects after branch delivery.
 type TaskPublicationSpec struct {
+	Validation *TaskPublicationValidationSpec `json:"validation,omitempty"`
+
 	// Comment opts the publication into one pull request comment whose body comes
 	// from a declared Task result field.
 	// +optional
@@ -1428,6 +1431,26 @@ type TaskPublicationCommentSpec struct {
 	// +kubebuilder:validation:Maximum=65536
 	// +optional
 	MaxBytes *int32 `json:"maxBytes,omitempty"`
+}
+
+type TaskPublicationValidationSpec struct {
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
+	Image                    string                       `json:"image"`
+	PublicationCredentialRef WorkspaceCredentialReference `json:"publicationCredentialRef"`
+}
+
+func (w *WorkspaceConfig) PublicationWriteCredential() *WorkspaceCredentialReference {
+	if w == nil {
+		return nil
+	}
+	if w.Publication != nil && w.Publication.Validation != nil {
+		if w.PublicationCredentialRef != nil {
+			return nil
+		}
+		return &w.Publication.Validation.PublicationCredentialRef
+	}
+	return w.PublicationCredentialRef
 }
 
 func init() {

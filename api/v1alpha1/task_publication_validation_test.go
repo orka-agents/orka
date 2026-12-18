@@ -301,3 +301,38 @@ func TestTaskWorkspacePublicationFieldsRoundTrip(t *testing.T) {
 	*copied.Publication.Comment.MaxBytes = 1
 	require.Equal(t, int32(4096), *original.Publication.Comment.MaxBytes)
 }
+
+func TestTaskPublicationValidationGate(t *testing.T) {
+	validator := newTaskSchemaValidator(t, "spec", "workspace")
+	for _, tc := range []string{"valid", "old ref", "branch", "tag", "no push credential", "other head", "read", "comment", "subpath"} {
+		t.Run(tc, func(t *testing.T) {
+			gate := map[string]any{"image": "registry.example/repo@sha256:" + strings.Repeat("a", 64), "publicationCredentialRef": map[string]any{"name": "push"}}
+			publication := map[string]any{"validation": gate}
+			w := publicationTestWorkspace(map[string]any{"ref": publicationTestHeadSHA, "publicationCredentialRef": nil, "publication": publication})
+			switch tc {
+			case "old ref":
+				w["publicationCredentialRef"] = map[string]any{"name": "push"}
+			case "branch":
+				w["branch"] = "main"
+			case "tag":
+				gate["image"] = "registry.example/repo:latest"
+			case "no push credential":
+				delete(gate, "publicationCredentialRef")
+			case "other head":
+				w["ref"] = publicationTestBaseSHA
+			case "read":
+				w["intent"] = "read"
+			case "comment":
+				publication["comment"] = map[string]any{"source": "TaskResult", "pullRequestNumber": int64(7)}
+			case "subpath":
+				w["subPath"] = "pkg"
+			}
+			errs := validator.errors(t, w)
+			if tc == "valid" {
+				require.Empty(t, errs)
+			} else {
+				require.NotEmpty(t, errs)
+			}
+		})
+	}
+}

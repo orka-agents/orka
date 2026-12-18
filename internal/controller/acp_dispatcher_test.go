@@ -3425,6 +3425,7 @@ type dispatcherPublisherServerOptions struct {
 	inspectPullRequest    func(publisher.PullRequestIntent)
 	publishRefusalCode    string
 	refusedPublishLanded  bool
+	inspectPreflight      func()
 	preflightUnavailable  *atomic.Int32
 }
 
@@ -3501,6 +3502,9 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				t.Errorf("decode preflight: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			if len(options) > 0 && options[0].inspectPreflight != nil {
+				options[0].inspectPreflight()
 			}
 			if len(options) > 0 && options[0].preflightUnavailable != nil && options[0].preflightUnavailable.Add(-1) >= 0 {
 				w.Header().Set("Content-Type", "application/json")

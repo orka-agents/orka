@@ -81,7 +81,7 @@ func (d *ACPDispatcher) loadPersistedPublicationRecovery(
 		claim = nil
 	}
 	workspace := task.Spec.Workspace
-	if workspace == nil || workspace.PublicationCredentialRef == nil {
+	if workspace == nil || workspace.PublicationWriteCredential() == nil {
 		return nil, persistedPublicationRecoveryContext{}, fmt.Errorf("persisted publication workspace credentials are unavailable")
 	}
 	source, err := workspaceRepository(workspace)
@@ -125,7 +125,7 @@ func (d *ACPDispatcher) loadPersistedPublicationRecovery(
 		source: source, pullRequestBase: pullRequestBase, target: target,
 		sourceCredential:     sourceCredential,
 		targetReadCredential: publisherCredentialReference(workspace.PublicationReadCredentialRef, publisherservice.CredentialRoleTargetRead),
-		writeCredential:      publisherCredentialReference(workspace.PublicationCredentialRef, publisherservice.CredentialRoleTargetWrite),
+		writeCredential:      publisherCredentialReference(workspace.PublicationWriteCredential(), publisherservice.CredentialRoleTargetWrite),
 		forgeCredential:      publisherForgeCredentialReference(workspace.ForgeCredentialRef),
 		signingCredential:    publisherCommitSigningCredentialReference(workspace.CommitSigningCredentialRef),
 		claim:                claim,
@@ -255,6 +255,9 @@ func (d *ACPDispatcher) recoverPublicationPrepared(
 	if err != nil {
 		return nil, err
 	}
+	if !cancelled && !d.publicationCheckStillValid(ctx, publication, recovery) {
+		cancelled, refusal = true, "repository validation evidence changed before publication"
+	}
 	if !cancelled {
 		if _, err := d.pullRequestPresentationCapability(ctx, recovery.task); err != nil {
 			return nil, err
@@ -300,6 +303,9 @@ func (d *ACPDispatcher) recoverPublicationPublishing(
 	response, callErr := runACPExternalEffect(ctx, d, recovery.fence, store.ExternalEffectIdentity{
 		Kind: publisherPublishOperation, Namespace: recovery.task.Namespace, AggregateID: publication.ID, OperationID: operation,
 	}, serviceRequest, func(callCtx context.Context) (publisherservice.PublicationPublishResponse, error) {
+		if !d.publicationCheckStillValid(callCtx, publication, recovery) {
+			return publisherservice.PublicationPublishResponse{}, publicationCheckFailure(prePushValidationConflictReason)
+		}
 		return d.Publisher.Publish(callCtx, serviceRequest)
 	})
 	receipt := &store.PublishOperationReceipt{

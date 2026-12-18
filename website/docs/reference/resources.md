@@ -127,7 +127,8 @@ workspace:
 | `publicationGitRepo` | string | empty | Credential-free publication repository URL. |
 | `publicationRepository` | object | empty | Optional canonical provider/ID publication identity. |
 | `publicationReadCredentialRef.name` | string | empty | Target-read Secret used only for publication preflight and independent verification. |
-| `publicationCredentialRef.name` | string | empty | Target-write Secret used only for the exact branch compare-and-swap push. |
+| `publicationCredentialRef.name` | string | empty | Target-write Secret for a branch push. When validation is enabled, put the reference only under `publication.validation`. |
+| `publication.validation` | object | empty | Require an [isolated check](../guides/toolboxes.md#require-a-repository-check-before-pushing) of the exact head plus the captured delta. Set `image` to a digest-pinned image and `publicationCredentialRef` to the target-write Secret reference. Requires a standalone agent write Task, an HTTPS repository and `ref` equal to `expectedRemoteSHA`. |
 | `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation and the publication comment; required when `createPR` is true or `publication.comment` is set. |
 | `subPath` | string | empty | Repository subdirectory exposed as the workspace root. |
 | `pushBranch` | string | generated for write Tasks | Publication branch. Orka-generated names use full Task or Session identity entropy. |

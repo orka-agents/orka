@@ -2237,6 +2237,7 @@ func main() {
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
 		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
+		ArtifactCapabilitySecret:              artifactCapabilitySecret,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,

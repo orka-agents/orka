@@ -1991,6 +1991,41 @@ spec:
                         required:
                         - source
                         type: object
+                      validation:
+                        properties:
+                          image:
+                            maxLength: 512
+                            pattern: ^[^\s@]+@sha256:[a-f0-9]{64}$
+                            type: string
+                          publicationCredentialRef:
+                            description: |-
+                              WorkspaceCredentialReference references a Secret in the Task namespace. The
+                              controller freezes the Secret resourceVersion when it reserves an attempt;
+                              Secret contents are never copied to Task status.
+                            properties:
+                              key:
+                                default: token
+                                description: |-
+                                  Key is the Secret data key containing one bearer token or one complete
+                                  Authorization header. It defaults to "token" when omitted.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[A-Za-z0-9._-]+$
+                                type: string
+                              name:
+                                description: Name is the name of the Secret in the
+                                  Task namespace.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                type: string
+                            required:
+                            - name
+                            type: object
+                        required:
+                        - image
+                        - publicationCredentialRef
+                        type: object
                     type: object
                   publicationCredentialRef:
                     description: |-
@@ -2185,6 +2220,13 @@ spec:
                 - message: publication.comment requires forgeCredentialRef
                   rule: '!has(self.publication) || !has(self.publication.comment)
                     || has(self.forgeCredentialRef)'
+                - message: publication.validation requires a write workspace at expectedRemoteSHA
+                    without branch, subPath, comment or a separate publicationCredentialRef
+                  rule: '!has(self.publication) || !has(self.publication.validation)
+                    || (has(self.intent) && self.intent == ''write'' && has(self.ref)
+                    && has(self.expectedRemoteSHA) && self.ref == self.expectedRemoteSHA
+                    && !has(self.publicationCredentialRef) && !has(self.publication.comment)
+                    && !has(self.subPath) && !has(self.branch))'
             required:
             - type
             type: object
