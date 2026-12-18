@@ -37,9 +37,11 @@ func publicationCheckFixture() (*corev1alpha1.Task, harnessv2.WorkspaceDeltaDesc
 		Status: corev1alpha1.TaskStatus{Execution: &corev1alpha1.TaskExecutionStatus{Attempt: 1, PromptID: "prompt"}},
 	}
 	return parent, harnessv2.WorkspaceDeltaDescriptor{
-		VerifiedBaseline: harnessv2.WorkspaceBaseline{Revision: head},
-		Artifact:         &harnessv2.ArtifactReference{ArtifactID: "delta", Digest: artifactcap.DigestBytes([]byte("delta")), SizeBytes: 256, MediaType: artifactcap.MediaTypeWorkspaceDelta},
-		PublicationSafe:  true, NoFollowVerified: true,
+		VerifiedBaseline: harnessv2.WorkspaceBaseline{Revision: head, Artifact: &harnessv2.ArtifactReference{
+			ArtifactID: "head", Digest: artifactcap.DigestBytes([]byte("baseline")), SizeBytes: 1024, MediaType: artifactcap.MediaTypeWorkspaceTar,
+		}},
+		Artifact:        &harnessv2.ArtifactReference{ArtifactID: "delta", Digest: artifactcap.DigestBytes([]byte("delta")), SizeBytes: 256, MediaType: artifactcap.MediaTypeWorkspaceDelta},
+		PublicationSafe: true, NoFollowVerified: true,
 	}
 }
 
@@ -104,7 +106,7 @@ func publicationCheckScheme(t *testing.T) *runtime.Scheme {
 
 func TestPublicationCheckConfinement(t *testing.T) {
 	parent, delta := publicationCheckFixture()
-	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes)
+	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, delta.VerifiedBaseline.Artifact)
 	require.NoError(t, err)
 	child := check.child.DeepCopy()
 	child.UID = "child"
@@ -114,11 +116,12 @@ func TestPublicationCheckConfinement(t *testing.T) {
 	require.True(t, metav1.IsControlledBy(child, parent))
 	require.Equal(t, parent.Name, labels.ParentTaskName(child.Labels, child.Annotations))
 	require.Error(t, verifyPublicationCheckOwner(t.Context(), cl, child, signingKey))
-	auth, err := artifactcap.Issue(signingKey, check.download, time.Now().UTC(), prePushDeltaCapabilityTTL)
+	d := &ACPDispatcher{ArtifactCapabilitySecret: signingKey, ArtifactReservations: &stubArtifactReservationRecorder{}}
+	auth, err := check.grants(t.Context(), d, time.Now().UTC())
 	require.NoError(t, err)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: parent.Namespace, Name: child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret], UID: "authorization", OwnerReferences: child.OwnerReferences},
-		Immutable:  new(true), Data: map[string][]byte{repositoryMonitorValidationDeltaCapabilityKey: []byte(auth.Capability)},
+		Type:       corev1.SecretTypeOpaque, Data: auth,
 	}
 	require.NoError(t, cl.Create(t.Context(), secret))
 	require.Error(t, verifyPublicationCheckOwner(t.Context(), cl, child, []byte(strings.Repeat("x", artifactcap.MinSecretBytes))))
@@ -126,6 +129,10 @@ func TestPublicationCheckConfinement(t *testing.T) {
 	require.True(t, isConfinedVerificationTask(child, false))
 	require.Equal(t, corev1alpha1.WorkspaceIntentRead, child.Spec.Workspace.Intent)
 	require.Nil(t, child.Spec.Workspace.PublicationWriteCredential())
+	require.Nil(t, child.Spec.Workspace.ReadCredentialRef)
+	require.Len(t, secret.Data, 2)
+	require.Contains(t, secret.Data, publicationCheckBaselineKey)
+	require.Contains(t, secret.Data, repositoryMonitorValidationDeltaCapabilityKey)
 	job, err := setupJobBuilder().Build(t.Context(), child, nil, nil)
 	require.NoError(t, err)
 	pod := job.Spec.Template.Spec
@@ -133,6 +140,18 @@ func TestPublicationCheckConfinement(t *testing.T) {
 	assertAutomountServiceAccountToken(t, pod.AutomountServiceAccountToken, false)
 	require.Len(t, pod.InitContainers, 4)
 	require.Equal(t, workspacePreparationInitContainerName, pod.InitContainers[0].Name)
+	require.Equal(t, []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath}, pod.InitContainers[0].Args)
+	for i, ref := range []*harnessv2.ArtifactReference{delta.VerifiedBaseline.Artifact, delta.Artifact} {
+		init := pod.InitContainers[i]
+		require.True(t, slices.ContainsFunc(init.Env, func(v corev1.EnvVar) bool { return v.Name == "ORKA_DELTA_MEDIA_TYPE" && v.Value == ref.MediaType }))
+		require.True(t, slices.ContainsFunc(init.Env, func(v corev1.EnvVar) bool { return v.Value == ref.Digest }))
+		for _, v := range init.Env {
+			require.Nil(t, v.ValueFrom)
+		}
+		for _, v := range init.VolumeMounts {
+			require.Empty(t, v.SubPath)
+		}
+	}
 	require.Equal(t, repositoryMonitorValidationDeltaApplyContainer, pod.InitContainers[1].Name)
 	require.Equal(t, repositoryMonitorValidationNetworkProbeContainer, pod.InitContainers[2].Name)
 	require.Equal(t, repositoryMonitorValidationNetworkGateContainer, pod.InitContainers[3].Name)
@@ -147,6 +166,11 @@ func TestPublicationCheckConfinement(t *testing.T) {
 			require.False(t, ok)
 			require.Equal(t, child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret], v.Secret.SecretName)
 			require.Len(t, v.Secret.Items, 1)
+			for i := range pod.InitContainers {
+				_, mounted := findVolumeMount(pod.InitContainers[i].VolumeMounts, v.Name)
+				want := i == 0 && v.Secret.Items[0].Key == publicationCheckBaselineKey || i == 1 && v.Secret.Items[0].Key == repositoryMonitorValidationDeltaCapabilityKey
+				require.Equal(t, want, mounted)
+			}
 		}
 	}
 	for _, env := range worker.Env {
@@ -154,7 +178,9 @@ func TestPublicationCheckConfinement(t *testing.T) {
 	}
 	mount, ok := findVolumeMount(worker.VolumeMounts, taskWorkspaceVolume)
 	require.True(t, ok && mount.ReadOnly)
-	require.True(t, slices.ContainsFunc(pod.InitContainers[1].Env, func(v corev1.EnvVar) bool { return v.Value == delta.Artifact.Digest }))
+	tampered := child.DeepCopy()
+	tampered.Annotations[labels.AnnotationValidationBaselineDigest] = artifactcap.DigestBytes([]byte("other"))
+	require.Error(t, verifyPublicationCheckOwner(t.Context(), cl, tampered, signingKey))
 	child.Spec.Args[3] = "true"
 	require.Error(t, verifyPublicationCheckOwner(t.Context(), cl, child, signingKey))
 	delete(child.Annotations, labels.AnnotationValidationDeltaDigest)
@@ -194,7 +220,7 @@ func (cl *publicationCheckClient) Create(ctx context.Context, obj client.Object,
 func TestPublicationCheckDoesNotReissueForExistingChild(t *testing.T) {
 	parent, delta := publicationCheckFixture()
 	parent.Spec.Workspace.ReadCredentialRef = nil
-	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes)
+	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, delta.VerifiedBaseline.Artifact)
 	require.NoError(t, err)
 	prior := check.child.DeepCopy()
 	prior.UID = "previous"
@@ -217,7 +243,7 @@ func TestPublicationCheckDoesNotReissueForExistingChild(t *testing.T) {
 func TestPublicationCheckGate(t *testing.T) {
 	parent, delta := publicationCheckFixture()
 	parent.Spec.Workspace.ReadCredentialRef = nil
-	for _, test := range []string{"success", "failed", "exit", "stale", "replaced", "owner", "command", "image", "annotation image", "head", "delta", "size", "redirect", "policy", "gate", "cancel", "missing receipt", "job", "approval"} {
+	for _, test := range []string{"success", "failed", "exit", "stale", "replaced", "owner", "command", "image", "annotation image", "head", "delta", "baseline", "baseline size", "baseline authorization", "checkout", "size", "redirect", "policy", "gate", "cancel", "missing receipt", "job", "approval"} {
 		t.Run(test, func(t *testing.T) {
 			cl := &publicationCheckClient{Client: fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(parent).Build()}
 			cl.change = func(child *corev1alpha1.Task, gate *corev1.ConfigMap, policy *networkingv1.NetworkPolicy) {
@@ -241,6 +267,14 @@ func TestPublicationCheckGate(t *testing.T) {
 					child.Spec.Image = "different"
 				case "head":
 					child.Spec.Workspace.Ref = strings.Repeat("b", 40)
+				case "baseline":
+					child.Annotations[labels.AnnotationValidationBaselineDigest] = artifactcap.DigestBytes([]byte("different"))
+				case "baseline size":
+					child.Annotations[labels.AnnotationValidationBaselineSize] = "200"
+				case "baseline authorization":
+					child.Annotations[labels.AnnotationValidationBaselineRequestDigest] = artifactcap.DigestBytes([]byte("replacement"))
+				case "checkout":
+					child.Spec.Workspace.ReadCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: "source"}
 				case "delta":
 					child.Annotations[labels.AnnotationValidationDeltaDigest] = artifactcap.DigestBytes(nil)
 				case "size":
@@ -273,7 +307,9 @@ func TestPublicationCheckGate(t *testing.T) {
 				require.NotContains(t, err.Error(), "untrusted output")
 				require.Empty(t, proof)
 			}
-			require.Len(t, recorder.reserved, 1)
+			require.Len(t, recorder.reserved, 2)
+			require.Equal(t, delta.VerifiedBaseline.Artifact.Digest, recorder.reserved[1].ObjectDigest)
+			require.Equal(t, artifactcap.MediaTypeWorkspaceTar, recorder.reserved[1].MediaType)
 			require.Equal(t, artifactcap.OperationDownload, recorder.reserved[0].Operation)
 			require.Equal(t, delta.Artifact.Digest, recorder.reserved[0].ObjectDigest)
 			secrets := &corev1.SecretList{}
@@ -285,32 +321,74 @@ func TestPublicationCheckGate(t *testing.T) {
 
 type publicationCheckStore struct {
 	store.DurableControlStore
-	attempt *store.PromptAttempt
 }
 
-func (s *publicationCheckStore) GetPromptAttempt(context.Context, string) (*store.PromptAttempt, error) {
-	return s.attempt, nil
+type unavailableCheckReader struct {
+	client.Reader
+	secret bool
 }
 
-func TestPublicationCheckFrozenCheckout(t *testing.T) {
-	parent, _ := publicationCheckFixture()
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "checkout", Namespace: parent.Namespace, UID: "source"}, Data: map[string][]byte{defaultACPWorkspaceCredentialKey: []byte("fixture")}}
-	cl := fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(secret).Build()
-	st := &publicationCheckStore{attempt: &store.PromptAttempt{}}
-	d := &ACPDispatcher{Client: cl, Store: st, WorkspaceCredentialFingerprintKey: []byte(strings.Repeat("k", 32))}
-	_, err := d.publicationCheckCheckout(t.Context(), parent)
+func (r unavailableCheckReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	_, secret := obj.(*corev1.Secret)
+	if secret == r.secret {
+		return store.ErrNotReady
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+func TestPublicationCheckRenewal(t *testing.T) {
+	parent, delta := publicationCheckFixture()
+	check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, delta.VerifiedBaseline.Artifact)
+	require.NoError(t, err)
+	child := check.child.DeepCopy()
+	child.UID = "child"
+	signingKey := []byte(strings.Repeat("k", artifactcap.MinSecretBytes))
+	recorder := &stubArtifactReservationRecorder{}
+	d := &ACPDispatcher{ArtifactCapabilitySecret: signingKey, ArtifactReservations: recorder}
+	now := time.Now().UTC()
+	data, err := check.grants(t.Context(), d, now.Add(-6*time.Minute))
+	require.NoError(t, err)
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: parent.Namespace, Name: child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret], UID: "auth", OwnerReferences: child.OwnerReferences}, Type: corev1.SecretTypeOpaque, Data: data}
+	cl := fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(parent, child, secret).Build()
+	d.Client, d.APIReader = cl, cl
+	require.Error(t, verifyPublicationCheckOwner(t.Context(), cl, child, signingKey))
+	for _, failSecret := range []bool{false, true} {
+		err := verifyPublicationCheckOwner(t.Context(), unavailableCheckReader{cl, failSecret}, child, signingKey)
+		require.ErrorIs(t, err, store.ErrNotReady)
+		require.NotErrorIs(t, err, errRepositoryMonitorValidationConfinement)
+	}
+	_, err = check.renew(t.Context(), d, cl, "replacement", secret, now)
 	require.Error(t, err)
-	source := parent.DeepCopy()
-	source.Spec.Workspace.Publication = nil
-	st.attempt.CredentialBindings, _, err = resolvePromptCredentialBindings(t.Context(), cl, source, d.WorkspaceCredentialFingerprintKey)
+	replaced := secret.DeepCopy()
+	replaced.UID = "replacement"
+	_, err = check.renew(t.Context(), d, cl, child.UID, replaced, now)
+	require.Error(t, err)
+	require.Len(t, recorder.reserved, 2)
+	done, err := check.renew(t.Context(), d, cl, child.UID, secret, now)
 	require.NoError(t, err)
-	value, err := d.publicationCheckCheckout(t.Context(), parent)
+	require.False(t, done)
+	require.Len(t, recorder.reserved, 4)
+	require.Equal(t, recorder.reserved[:2], recorder.reserved[2:])
+	require.NoError(t, verifyPublicationCheckOwner(t.Context(), cl, child, signingKey))
+	require.NotEqual(t, data[publicationCheckBaselineKey], secret.Data[publicationCheckBaselineKey])
+	gate := repositoryMonitorValidationGateConfigMap(child)
+	gate.Data[repositoryMonitorValidationNetworkGateKey] = repositoryMonitorValidationNetworkGateReady
+	require.NoError(t, cl.Create(t.Context(), gate))
+	done, err = check.renew(t.Context(), d, cl, child.UID, secret, now.Add(time.Minute))
 	require.NoError(t, err)
-	require.True(t, len(value) > 0)
-	require.NoError(t, cl.Get(t.Context(), client.ObjectKeyFromObject(secret), secret))
-	secret.Data[defaultACPWorkspaceCredentialKey] = []byte("changed")
-	require.NoError(t, cl.Update(t.Context(), secret))
-	_, err = d.publicationCheckCheckout(t.Context(), parent)
+	require.True(t, done)
+	require.Len(t, recorder.reserved, 4)
+}
+
+func TestPublicationCheckRequiresExactBaseline(t *testing.T) {
+	parent, delta := publicationCheckFixture()
+	d := &ACPDispatcher{}
+	baseline := delta.VerifiedBaseline
+	baseline.Artifact = nil
+	_, err := d.validatePublicationDelta(t.Context(), parent, baseline, delta)
+	require.Error(t, err)
+	delta.VerifiedBaseline = baseline
+	_, err = d.validatePublicationDelta(t.Context(), parent, baseline, delta)
 	require.Error(t, err)
 }
 

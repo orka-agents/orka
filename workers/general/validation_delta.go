@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,10 +19,12 @@ import (
 	"time"
 
 	"github.com/orka-agents/orka/internal/artifactcap"
+	"github.com/orka-agents/orka/internal/workspacearchive"
 	"github.com/orka-agents/orka/internal/workspacedelta"
 )
 
 const (
+	applyDeltaMediaTypeEnv      = "ORKA_DELTA_MEDIA_TYPE"
 	applyDeltaCapabilityFileEnv = "ORKA_DELTA_CAPABILITY_FILE"
 	applyDeltaRequestDigestEnv  = "ORKA_DELTA_REQUEST_DIGEST"
 	applyDeltaObjectDigestEnv   = "ORKA_DELTA_OBJECT_DIGEST"
@@ -58,6 +62,15 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	if err != nil || contentLength < 0 {
 		return fmt.Errorf("%w: workspace delta content length %q is invalid", errValidationDeltaUnavailable, lengthText)
 	}
+	mediaType := os.Getenv(applyDeltaMediaTypeEnv)
+	projected := mediaType != ""
+	if mediaType == "" {
+		mediaType = artifactcap.MediaTypeWorkspaceDelta
+	}
+	if mediaType != artifactcap.MediaTypeWorkspaceDelta &&
+		(mediaType != artifactcap.MediaTypeWorkspaceTar || relativeRoot != "") {
+		return fmt.Errorf("%w: invalid validation artifact type", errValidationDeltaUnavailable)
+	}
 	maxBytes := max(artifactcap.DefaultWorkspaceArtifactMaxBytes, contentLength)
 	capabilityBytes, err := os.ReadFile(capabilityFile)
 	if err != nil {
@@ -88,9 +101,9 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	req.Header.Set(artifactcap.CapabilityHeader, capability)
 	req.Header.Set(artifactcap.RequestDigestHeader, requestDigest)
 	req.Header.Set(artifactcap.ContentLengthHeader, strconv.FormatInt(contentLength, 10))
-	req.Header.Set(artifactcap.MediaTypeHeader, artifactcap.MediaTypeWorkspaceDelta)
+	req.Header.Set(artifactcap.MediaTypeHeader, mediaType)
 
-	resp, err := deltaHTTPClient.Do(req)
+	resp, err := validationArtifactResponse(req, capabilityFile, projected)
 	if err != nil {
 		return fmt.Errorf("%w: download workspace delta: %w", errValidationDeltaUnavailable, err)
 	}
@@ -106,6 +119,9 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: workspace delta header digest mismatch", errValidationDeltaUnavailable)
 	}
 
+	if mediaType == artifactcap.MediaTypeWorkspaceTar {
+		return extractValidationBaseline(resp.Body, targetRoot, objectDigest, contentLength)
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, contentLength+1))
 	if err != nil {
 		return fmt.Errorf("%w: read workspace delta body: %w", errValidationDeltaUnavailable, err)
@@ -128,6 +144,56 @@ func applyWorkspaceDeltaInit(ctx context.Context, args []string) error {
 	}
 	if err := refreshWorkspaceGitIndex(ctx, targetRoot, relativeRoot, applied); err != nil {
 		return fmt.Errorf("%w: refresh workspace git index: %w", errValidationDeltaUnavailable, err)
+	}
+	return nil
+}
+
+func validationArtifactResponse(req *http.Request, file string, projected bool) (*http.Response, error) {
+	response, err := deltaHTTPClient.Do(req)
+	if err != nil || !projected ||
+		(response.StatusCode != http.StatusUnauthorized && response.StatusCode != http.StatusForbidden) {
+		return response, err
+	}
+	_ = response.Body.Close()
+	wait, cancel := context.WithTimeout(req.Context(), 90*time.Second)
+	defer cancel()
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		b, readErr := os.ReadFile(file)
+		if readErr != nil {
+			return nil, errValidationDeltaUnavailable
+		}
+		auth := strings.TrimSpace(string(b))
+		if auth != "" && auth != req.Header.Get(artifactcap.CapabilityHeader) {
+			retry := req.Clone(req.Context())
+			retry.Header.Set(artifactcap.CapabilityHeader, auth)
+			return deltaHTTPClient.Do(retry)
+		}
+		select {
+		case <-wait.Done():
+			return nil, wait.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+func extractValidationBaseline(body io.Reader, root, digest string, size int64) error {
+	if size <= 0 || artifactcap.ValidateObjectDigest(digest) != nil {
+		return errValidationDeltaUnavailable
+	}
+	limited := &io.LimitedReader{R: body, N: size}
+	hash := sha256.New()
+	if err := workspacearchive.Extract(io.TeeReader(limited, hash), root, workspacearchive.DefaultLimits()); err != nil {
+		return fmt.Errorf("%w: extract baseline: %w", errValidationDeltaUnavailable, err)
+	}
+	var trailing [1]byte
+	n, err := body.Read(trailing[:])
+	if n != 0 || !errors.Is(err, io.EOF) || limited.N != 0 || "sha256:"+hex.EncodeToString(hash.Sum(nil)) != digest {
+		return fmt.Errorf("%w: invalid baseline content", errValidationDeltaUnavailable)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".git")); !errors.Is(err, os.ErrNotExist) {
+		return errValidationDeltaUnavailable
 	}
 	return nil
 }

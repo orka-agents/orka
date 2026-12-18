@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -24,11 +25,12 @@ import (
 )
 
 const (
-	publicationCheckReadKey     = "checkout"
-	publicationCheckCreator     = "publication-validator"
-	publicationCheckStage       = "publication-check"
-	publicationCheckCommand     = "exec /usr/local/bin/orka-check >/dev/null 2>&1"
-	publicationCheckUnavailable = "PublicationValidationUnavailable"
+	publicationCheckBaselineKey   = "baseline"
+	publicationCheckRenewInterval = 90 * time.Second
+	publicationCheckCreator       = "publication-validator"
+	publicationCheckStage         = "publication-check"
+	publicationCheckCommand       = "exec /usr/local/bin/orka-check >/dev/null 2>&1"
+	publicationCheckUnavailable   = "PublicationValidationUnavailable"
 )
 
 func publicationValidation(task *corev1alpha1.Task) *corev1alpha1.TaskPublicationValidationSpec {
@@ -67,25 +69,48 @@ func isPublicationCheck(task *corev1alpha1.Task) bool {
 type publicationCheck struct {
 	child    *corev1alpha1.Task
 	download artifactcap.OperationRequest
+	baseline artifactcap.OperationRequest
 }
 
-func newPublicationCheck(parent *corev1alpha1.Task, revision, digest string, size int64) (*publicationCheck, error) {
+func publicationCheckName(parent *corev1alpha1.Task, revision, digest string) string {
+	return prePushDeltaValidationTaskName("check", string(parent.UID), "patched", revision, strings.TrimSpace(parent.Spec.Workspace.GitRepo), "", digest, publicationValidation(parent).Image, publicationCheckCommand)
+}
+
+func validationBaseline(child *corev1alpha1.Task) *harnessv2.ArtifactReference {
+	size, err := strconv.ParseInt(child.Annotations[labels.AnnotationValidationBaselineSize], 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &harnessv2.ArtifactReference{Digest: child.Annotations[labels.AnnotationValidationBaselineDigest], SizeBytes: size, MediaType: artifactcap.MediaTypeWorkspaceTar}
+}
+
+func newPublicationCheck(parent *corev1alpha1.Task, revision, digest string, size int64, baseline *harnessv2.ArtifactReference) (*publicationCheck, error) {
 	spec := publicationValidation(parent)
 	if spec == nil || parent.UID == "" || validatePublicationCheck(parent) != nil ||
-		revision != parent.Spec.Workspace.Ref || size <= 0 || artifactcap.ValidateObjectDigest(digest) != nil {
+		revision != parent.Spec.Workspace.Ref || size <= 0 || artifactcap.ValidateObjectDigest(digest) != nil ||
+		baseline == nil || baseline.MediaType != artifactcap.MediaTypeWorkspaceTar || baseline.SizeBytes <= 0 || artifactcap.ValidateObjectDigest(baseline.Digest) != nil {
 		return nil, publicationCheckFailure(prePushValidationConflictReason)
 	}
 	workspace := prePushDeltaValidationWorkspace(parent, nil, revision)
-	name := prePushDeltaValidationTaskName("check", string(parent.UID), "patched", revision, workspace.GitRepo, "", digest, spec.Image, publicationCheckCommand)
-	if workspace.ReadCredentialRef != nil {
-		workspace.ReadCredentialRef = &corev1alpha1.WorkspaceCredentialReference{Name: name + "-delta-cap", Key: publicationCheckReadKey}
+	if workspace == nil {
+		return nil, publicationCheckFailure(prePushValidationConflictReason)
 	}
+	workspace.ReadCredentialRef = nil
+	name := publicationCheckName(parent, revision, digest)
 	download := artifactcap.OperationRequest{
 		Operation: artifactcap.OperationDownload, ObjectDigest: digest,
 		Identity:      artifactcap.Identity{Namespace: parent.Namespace, TaskID: string(parent.UID)},
 		ContentLength: size, MediaType: artifactcap.MediaTypeWorkspaceDelta, OperationID: "prepush-validate-" + name,
 	}
 	requestDigest, err := artifactcap.RequestDigest(download)
+	if err != nil {
+		return nil, publicationCheckFailure(prePushValidationConflictReason)
+	}
+	head := artifactcap.OperationRequest{
+		Operation: artifactcap.OperationDownload, ObjectDigest: baseline.Digest, Identity: download.Identity,
+		ContentLength: baseline.SizeBytes, MediaType: artifactcap.MediaTypeWorkspaceTar, OperationID: "prepush-baseline-" + name,
+	}
+	headDigest, err := artifactcap.RequestDigest(head)
 	if err != nil {
 		return nil, publicationCheckFailure(prePushValidationConflictReason)
 	}
@@ -104,6 +129,9 @@ func newPublicationCheck(parent *corev1alpha1.Task, revision, digest string, siz
 				labels.AnnotationParentTaskNamespace:             parent.Namespace,
 				labels.AnnotationRepositoryValidationImage:       spec.Image,
 				labels.AnnotationWorkspaceInitContainer:          scheduledRunLabelValue,
+				labels.AnnotationValidationBaselineDigest:        baseline.Digest,
+				labels.AnnotationValidationBaselineSize:          strconv.FormatInt(baseline.SizeBytes, 10),
+				labels.AnnotationValidationBaselineRequestDigest: headDigest,
 				labels.AnnotationValidationDeltaDigest:           digest,
 				labels.AnnotationValidationDeltaSize:             strconv.FormatInt(size, 10),
 				labels.AnnotationValidationDeltaRequestDigest:    requestDigest,
@@ -117,7 +145,7 @@ func newPublicationCheck(parent *corev1alpha1.Task, revision, digest string, siz
 			Timeout: &metav1.Duration{Duration: patchVerifyTimeout}, Priority: new(int32(745)),
 		},
 	}
-	return &publicationCheck{child: child, download: download}, nil
+	return &publicationCheck{child: child, download: download, baseline: head}, nil
 }
 
 func publicationCheckFailure(reason string) *acpDeliveryError {
@@ -166,7 +194,7 @@ func verifyPublicationCheckOwner(ctx context.Context, reader client.Reader, chil
 	if err != nil || cancelled || parent.UID != owner.UID || parent.DeletionTimestamp != nil || parent.Status.Phase.IsTerminal() || parent.Spec.Workspace == nil {
 		return repositoryMonitorValidationConfinementErrorf("invalid publication check parent or artifact")
 	}
-	check, err := newPublicationCheck(parent, parent.Spec.Workspace.Ref, child.Annotations[labels.AnnotationValidationDeltaDigest], size)
+	check, err := newPublicationCheck(parent, parent.Spec.Workspace.Ref, child.Annotations[labels.AnnotationValidationDeltaDigest], size, validationBaseline(child))
 	if err != nil || !check.matches(child) {
 		return repositoryMonitorValidationConfinementErrorf("publication check does not match its parent")
 	}
@@ -176,35 +204,111 @@ func verifyPublicationCheckOwner(ctx context.Context, reader client.Reader, chil
 func (check *publicationCheck) verifyCapability(ctx context.Context, reader client.Reader, signingKey []byte) error {
 	secret := &corev1.Secret{}
 	key := client.ObjectKey{Namespace: check.child.Namespace, Name: check.child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret]}
-	if err := reader.Get(ctx, key, secret); err != nil || secret.UID == "" || secret.DeletionTimestamp != nil ||
-		secret.Immutable == nil || !*secret.Immutable || !reflect.DeepEqual(secret.OwnerReferences, check.child.OwnerReferences) {
-		return repositoryMonitorValidationConfinementErrorf("missing or untrusted publication check authorization")
+	if err := reader.Get(ctx, key, secret); err != nil {
+		return err
 	}
-	op := check.download
-	_, err := artifactcap.Verify(signingKey, string(secret.Data[repositoryMonitorValidationDeltaCapabilityKey]), artifactcap.PresentedRequest{
-		Method: op.Method(), Path: op.Path(), ObjectDigest: op.ObjectDigest, ContentLength: op.ContentLength,
-		MediaType: op.MediaType, RequestDigest: check.child.Annotations[labels.AnnotationValidationDeltaRequestDigest],
-	}, time.Now().UTC())
-	if err != nil {
-		return repositoryMonitorValidationConfinementErrorf("invalid publication check authorization")
+	if !check.ownsSecret(secret) {
+		return repositoryMonitorValidationConfinementErrorf("untrusted publication check authorization")
+	}
+	for _, grant := range check.downloads() {
+		op := grant.request
+		_, err := artifactcap.Verify(signingKey, string(secret.Data[grant.key]), artifactcap.PresentedRequest{
+			Method: op.Method(), Path: op.Path(), ObjectDigest: op.ObjectDigest, ContentLength: op.ContentLength,
+			MediaType: op.MediaType, RequestDigest: grant.digest,
+		}, time.Now().UTC())
+		if err != nil {
+			return repositoryMonitorValidationConfinementErrorf("invalid publication check authorization")
+		}
 	}
 	return nil
 }
 
-func (d *ACPDispatcher) publicationCheckCheckout(ctx context.Context, parent *corev1alpha1.Task) ([]byte, error) {
-	if parent.Spec.Workspace.ReadCredentialRef == nil {
-		return nil, nil
+type checkDownload struct {
+	key     string
+	request artifactcap.OperationRequest
+	digest  string
+}
+
+func (check *publicationCheck) downloads() [2]checkDownload {
+	return [2]checkDownload{
+		{repositoryMonitorValidationDeltaCapabilityKey, check.download, check.child.Annotations[labels.AnnotationValidationDeltaRequestDigest]},
+		{publicationCheckBaselineKey, check.baseline, check.child.Annotations[labels.AnnotationValidationBaselineRequestDigest]},
 	}
-	attemptID, err := promptAttemptIDFromTask(parent)
-	if err != nil || d.Store == nil {
-		return nil, publicationCheckFailure(publicationCheckUnavailable)
+}
+
+func (check *publicationCheck) ownsSecret(secret *corev1.Secret) bool {
+	return secret.UID != "" && secret.DeletionTimestamp == nil && secret.Type == corev1.SecretTypeOpaque &&
+		(secret.Immutable == nil || !*secret.Immutable) && len(secret.Data) == len(check.downloads()) &&
+		reflect.DeepEqual(secret.OwnerReferences, check.child.OwnerReferences)
+}
+
+func (check *publicationCheck) grants(ctx context.Context, d *ACPDispatcher, now time.Time) (map[string][]byte, error) {
+	data := make(map[string][]byte, 2)
+	for _, grant := range check.downloads() {
+		auth, err := artifactcap.Issue(d.ArtifactCapabilitySecret, grant.request, now, prePushDeltaCapabilityTTL)
+		if err != nil || auth.RequestDigest != grant.digest {
+			return nil, publicationCheckFailure(publicationCheckUnavailable)
+		}
+		if err := d.ArtifactReservations.Reserve(ctx, grant.request, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)); err != nil {
+			return nil, err
+		}
+		data[grant.key] = []byte(auth.Capability)
 	}
-	attempt, err := d.Store.GetPromptAttempt(ctx, attemptID)
-	binding := promptAttemptCredentialBinding(attempt, store.PromptCredentialSourceRead)
-	if err != nil || binding == nil || binding.Scheme != store.PromptCredentialBindingSchemeV1 {
-		return nil, publicationCheckFailure(publicationCheckUnavailable)
+	return data, nil
+}
+
+func (check *publicationCheck) renew(ctx context.Context, d *ACPDispatcher, reader client.Reader, childUID types.UID, secret *corev1.Secret, now time.Time) (bool, error) {
+	key := client.ObjectKeyFromObject(check.child)
+	current := &corev1alpha1.Task{}
+	if err := reader.Get(ctx, key, current); err != nil {
+		return false, err
 	}
-	return d.verifiedWorkspaceCredential(ctx, parent, parent.Spec.Workspace.ReadCredentialRef, *binding, "validation checkout")
+	if !check.matches(current) || current.UID != childUID {
+		return false, publicationCheckFailure(prePushValidationConflictReason)
+	}
+	if current.Status.Phase.IsTerminal() {
+		return true, nil
+	}
+	gate := &corev1.ConfigMap{}
+	if err := reader.Get(ctx, key, gate); err == nil {
+		if gate.DeletionTimestamp != nil || validateRepositoryMonitorValidationGateConfigMap(current, gate) != nil {
+			return false, publicationCheckFailure(prePushValidationConflictReason)
+		}
+		if gate.Data[repositoryMonitorValidationNetworkGateKey] == repositoryMonitorValidationNetworkGateReady {
+			return true, nil
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	owner := metav1.GetControllerOf(current)
+	parent := &corev1alpha1.Task{}
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: owner.Name}, parent); err != nil {
+		return false, err
+	}
+	if parent.UID != owner.UID || !parent.DeletionTimestamp.IsZero() || parent.Status.Phase.IsTerminal() || acpTaskCancelRequested(parent) {
+		return false, publicationCheckFailure(prePushValidationConflictReason)
+	}
+	expected, err := newPublicationCheck(parent, check.child.Spec.Workspace.Ref, check.download.ObjectDigest, check.download.ContentLength, validationBaseline(current))
+	if err != nil || !expected.matches(current) {
+		return false, publicationCheckFailure(prePushValidationConflictReason)
+	}
+	live := &corev1.Secret{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(secret), live); err != nil {
+		return false, err
+	}
+	if live.UID != secret.UID || !check.ownsSecret(live) || !reflect.DeepEqual(live.Data, secret.Data) {
+		return false, publicationCheckFailure(prePushValidationConflictReason)
+	}
+	data, err := check.grants(ctx, d, now)
+	if err != nil {
+		return false, err
+	}
+	live.Data = data
+	if err := d.Client.Update(ctx, live); err != nil {
+		return false, err
+	}
+	*secret = *live
+	return false, nil
 }
 
 func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *corev1alpha1.Task, baseline harnessv2.WorkspaceBaseline, delta harnessv2.WorkspaceDeltaDescriptor) (string, error) {
@@ -212,10 +316,10 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 		return "", nil
 	}
 	if delta.Artifact == nil || delta.Artifact.MediaType != artifactcap.MediaTypeWorkspaceDelta ||
-		delta.VerifiedBaseline.Revision != baseline.Revision || delta.RelativeRoot != "" {
+		!reflect.DeepEqual(delta.VerifiedBaseline, baseline) || delta.RelativeRoot != "" {
 		return "", publicationCheckFailure(prePushValidationConflictReason)
 	}
-	check, err := newPublicationCheck(parent, baseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes)
+	check, err := newPublicationCheck(parent, baseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, baseline.Artifact)
 	if err != nil {
 		return "", err
 	}
@@ -228,22 +332,14 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 	} else if !apierrors.IsNotFound(err) {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
 	}
-	checkout, err := d.publicationCheckCheckout(ctx, parent)
-	if err != nil {
-		return "", publicationCheckFailure(publicationCheckUnavailable)
-	}
 	now := time.Now().UTC()
-	auth, err := artifactcap.Issue(d.ArtifactCapabilitySecret, check.download, now, prePushDeltaCapabilityTTL)
-	if err != nil || d.ArtifactReservations.Reserve(ctx, check.download, now.Add(prePushDeltaCapabilityTTL+artifactcap.MaxClockSkew)) != nil {
+	data, err := check.grants(ctx, d, now)
+	if err != nil {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: parent.Namespace, Name: check.child.Annotations[labels.AnnotationValidationDeltaCapabilitySecret], OwnerReferences: check.child.OwnerReferences},
-		Type:       corev1.SecretTypeOpaque, Immutable: new(true),
-		Data: map[string][]byte{repositoryMonitorValidationDeltaCapabilityKey: []byte(auth.Capability)},
-	}
-	if checkout != nil {
-		secret.Data[publicationCheckReadKey] = checkout
+		Type:       corev1.SecretTypeOpaque, Data: data,
 	}
 	if err := d.Client.Create(ctx, secret); err != nil || secret.UID == "" {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
@@ -261,10 +357,25 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 	defer cancel()
 	tick := time.NewTicker(prePushDeltaPollInterval)
 	defer tick.Stop()
+	nextRenewal := now.Add(publicationCheckRenewInterval)
+	ready := false
 	for {
 		proof, err := check.read(wait, reader, child.UID)
-		if err != nil || proof != "" {
-			return proof, err
+		if err == nil && proof != "" {
+			return proof, nil
+		}
+		now = time.Now().UTC()
+		if err == nil && !ready && !now.Before(nextRenewal) {
+			ready, err = check.renew(wait, d, reader, child.UID, secret, now)
+			if err == nil {
+				nextRenewal = now.Add(publicationCheckRenewInterval)
+			}
+		}
+		if _, permanent := errors.AsType[*acpDeliveryError](err); permanent {
+			return "", err
+		}
+		if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+			return "", publicationCheckFailure(publicationCheckUnavailable)
 		}
 		select {
 		case <-wait.Done():
@@ -277,7 +388,15 @@ func (d *ACPDispatcher) validatePublicationDelta(ctx context.Context, parent *co
 func (check *publicationCheck) read(ctx context.Context, reader client.Reader, expectedUID types.UID) (string, error) {
 	current := &corev1alpha1.Task{}
 	key := client.ObjectKeyFromObject(check.child)
-	if err := reader.Get(ctx, key, current); err != nil || !check.matches(current) || (expectedUID != "" && current.UID != expectedUID) {
+	if err := reader.Get(ctx, key, current); err != nil {
+		return "", err
+	}
+	return check.proof(ctx, reader, current, expectedUID)
+}
+
+func (check *publicationCheck) proof(ctx context.Context, reader client.Reader, current *corev1alpha1.Task, expectedUID types.UID) (string, error) {
+	key := client.ObjectKeyFromObject(check.child)
+	if !check.matches(current) || (expectedUID != "" && current.UID != expectedUID) {
 		return "", publicationCheckFailure(prePushValidationConflictReason)
 	}
 	if !current.Status.Phase.IsTerminal() {
@@ -291,14 +410,20 @@ func (check *publicationCheck) read(ctx context.Context, reader client.Reader, e
 	}
 	gate := &corev1.ConfigMap{}
 	policy := &networkingv1.NetworkPolicy{}
-	if reader.Get(ctx, key, gate) != nil || gate.DeletionTimestamp != nil || validateRepositoryMonitorValidationGateConfigMap(current, gate) != nil ||
+	if err := reader.Get(ctx, key, gate); err != nil {
+		return "", err
+	}
+	if err := reader.Get(ctx, key, policy); err != nil {
+		return "", err
+	}
+	if gate.DeletionTimestamp != nil || validateRepositoryMonitorValidationGateConfigMap(current, gate) != nil ||
 		gate.Data[repositoryMonitorValidationNetworkGateKey] != repositoryMonitorValidationNetworkGateReady ||
-		reader.Get(ctx, key, policy) != nil || policy.DeletionTimestamp != nil || validateRepositoryMonitorValidationNetworkPolicy(current, policy) != nil {
+		policy.DeletionTimestamp != nil || validateRepositoryMonitorValidationNetworkPolicy(current, policy) != nil {
 		return "", publicationCheckFailure(publicationCheckUnavailable)
 	}
 	return mustACPDomainDigest("publication-check", []string{
 		string(current.UID), current.Status.JobUID, current.Annotations[labels.AnnotationRepositoryValidationImage], publicationCheckCommand,
-		current.Spec.Workspace.Ref, current.Annotations[labels.AnnotationValidationDeltaRequestDigest],
+		current.Spec.Workspace.Ref, current.Annotations[labels.AnnotationValidationDeltaRequestDigest], current.Annotations[labels.AnnotationValidationBaselineRequestDigest],
 	}), nil
 }
 
@@ -306,11 +431,17 @@ func (d *ACPDispatcher) publicationCheckStillValid(ctx context.Context, publicat
 	if publicationValidation(recovery.task) == nil {
 		return true
 	}
-	check, err := newPublicationCheck(recovery.task, publication.SourceBaselineSHA, publication.ArtifactDigest, publication.ArtifactSizeBytes)
+	reader := uncachedReader(d.APIReader, d.Client)
+	key := client.ObjectKey{Namespace: recovery.task.Namespace, Name: publicationCheckName(recovery.task, publication.SourceBaselineSHA, publication.ArtifactDigest)}
+	child := &corev1alpha1.Task{}
+	if err := reader.Get(ctx, key, child); err != nil {
+		return false
+	}
+	check, err := newPublicationCheck(recovery.task, publication.SourceBaselineSHA, publication.ArtifactDigest, publication.ArtifactSizeBytes, validationBaseline(child))
 	if err != nil || publication.ArtifactMediaType != artifactcap.MediaTypeWorkspaceDelta {
 		return false
 	}
-	proof, err := check.read(ctx, uncachedReader(d.APIReader, d.Client), "")
+	proof, err := check.proof(ctx, reader, child, "")
 	if err != nil || proof == "" {
 		return false
 	}

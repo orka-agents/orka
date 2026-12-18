@@ -37,6 +37,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/aitools"
+	"github.com/orka-agents/orka/internal/artifactcap"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/executionmode"
 	"github.com/orka-agents/orka/internal/k8scaps"
@@ -605,7 +606,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 		addAIOutputWorkspace(job)
 	}
 
-	if taskNeedsWorkspaceInitContainer(task) {
+	if taskNeedsWorkspaceInitContainer(task) && !isPublicationCheck(task) {
 		b.addWorkspaceInitContainer(job, task, confinedTask)
 	}
 	if err := b.applyRepositoryValidationJobHardening(job, task, validationTask, patchVerifyTask); err != nil {
@@ -2492,20 +2493,48 @@ func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *cor
 	if strings.TrimSpace(b.ControllerURL) == "" {
 		return fmt.Errorf("controller URL is required to download validation workspace delta")
 	}
+	delta := validationArtifactInit{
+		name: repositoryMonitorValidationDeltaApplyContainer, volume: repositoryMonitorValidationDeltaCapabilityVolume,
+		secret: capabilitySecret, key: repositoryMonitorValidationDeltaCapabilityKey,
+		digest: deltaDigest, size: deltaSize, requestDigest: requestDigest, root: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot]),
+	}
+	if isPublicationCheck(task) {
+		baseline := validationBaseline(task)
+		request := task.Annotations[labels.AnnotationValidationBaselineRequestDigest]
+		if baseline == nil || baseline.SizeBytes <= 0 || artifactcap.ValidateObjectDigest(baseline.Digest) != nil || !artifactcap.IsRequestDigest(request) || delta.root != "" {
+			return fmt.Errorf("invalid validation baseline")
+		}
+		b.addValidationArtifactInit(job, validationArtifactInit{
+			name: workspacePreparationInitContainerName, volume: "validation-baseline-capability",
+			secret: capabilitySecret, key: publicationCheckBaselineKey,
+			digest: baseline.Digest, size: strconv.FormatInt(baseline.SizeBytes, 10), requestDigest: request, mediaType: baseline.MediaType,
+		})
+		delta.mediaType = artifactcap.MediaTypeWorkspaceDelta
+	}
+	b.addValidationArtifactInit(job, delta)
+	return nil
+}
+
+type validationArtifactInit struct {
+	name, volume, secret, key                    string
+	digest, size, requestDigest, root, mediaType string
+}
+
+func (b *JobBuilder) addValidationArtifactInit(job *batchv1.Job, input validationArtifactInit) {
 	mode := int32(0o400)
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
-		Name: repositoryMonitorValidationDeltaCapabilityVolume,
+		Name: input.volume,
 		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-			SecretName:  capabilitySecret,
+			SecretName:  input.secret,
 			DefaultMode: &mode,
 			Items: []corev1.KeyToPath{{
-				Key:  repositoryMonitorValidationDeltaCapabilityKey,
+				Key:  input.key,
 				Path: repositoryMonitorValidationDeltaCapabilityKey,
 			}},
 		}},
 	})
-	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
-		Name:            repositoryMonitorValidationDeltaApplyContainer,
+	init := corev1.Container{
+		Name:            input.name,
 		Image:           b.GeneralWorkerImage,
 		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
 		SecurityContext: b.buildContainerSecurityContext(),
@@ -2513,18 +2542,21 @@ func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *cor
 		Args:            []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath},
 		Env: []corev1.EnvVar{
 			{Name: "ORKA_DELTA_ARTIFACT_API_URL", Value: b.ControllerURL},
-			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: deltaDigest},
-			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: deltaSize},
-			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: requestDigest},
-			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot])},
+			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: input.digest},
+			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: input.size},
+			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: input.requestDigest},
+			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: input.root},
 			{Name: "ORKA_DELTA_CAPABILITY_FILE", Value: path.Join(repositoryMonitorValidationDeltaCapabilityMount, repositoryMonitorValidationDeltaCapabilityKey)},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: taskWorkspaceVolume, MountPath: workspaceRootPath},
-			{Name: repositoryMonitorValidationDeltaCapabilityVolume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
+			{Name: input.volume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
 		},
-	})
-	return nil
+	}
+	if input.mediaType != "" {
+		init.Env = append(init.Env, corev1.EnvVar{Name: "ORKA_DELTA_MEDIA_TYPE", Value: input.mediaType})
+	}
+	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, init)
 }
 
 func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job, task *corev1alpha1.Task) error {

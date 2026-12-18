@@ -282,8 +282,12 @@ controller that ignores the field from obtaining a push credential. The same
 target-write role and frozen credential checks apply. Use matching CRDs,
 controller and general worker images with artifact downloads enabled.
 
-After the agent finishes, trusted init containers check out that commit and
-apply the captured delta by digest. A separate, non-root container runs the
+After the agent finishes, trusted init containers restore the publisher's
+original file bytes from the pinned head artifact and apply the captured
+delta. Both downloads are verified by digest. Neither needs a repository
+credential. Checkout filters and line-ending conversions do not run, and the
+workspace has no Git history. Orka renews the short-lived download grants
+while waiting for initialization. A separate, non-root container runs the
 image's check in the read-only repository root with writable scratch space.
 It has no Git credentials, artifact capability or service account token.
 Orka requires both the deny-all network policy and the worker's network

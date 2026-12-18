@@ -396,7 +396,7 @@ func materializerForArchive(t *testing.T, archive []byte) (WorkspaceMaterializer
 	if err != nil {
 		t.Fatal(err)
 	}
-	materializer, err := newRemoteWorkspaceMaterializerWithLimits(client, workspaceMaterializerLimits{MaxEntries: 100, MaxExpandedBytes: 1 << 20, MaxPathBytes: workspaceMaterializerMaxPathBytes})
+	materializer, err := newRemoteWorkspaceMaterializerWithLimits(client, workspaceMaterializerLimits{MaxEntries: 100, MaxExpandedBytes: 1 << 20, MaxPathBytes: defaultWorkspaceMaterializerLimits.MaxPathBytes})
 	if err != nil {
 		t.Fatal(err)
 	}

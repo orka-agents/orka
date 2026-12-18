@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,7 @@ import (
 )
 
 func TestPublicationCheckAtPublish(t *testing.T) {
-	for _, scenario := range []string{"intact", "gate removed during prepare", "child replaced during prepare"} {
+	for _, scenario := range []string{"intact", "deadline during preflight", "detached settlement", "gate removed during prepare", "child replaced during prepare"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newACPRecoveryFixture(t, store.PromptExecutionSucceeded)
 			defer f.close(t)
@@ -35,7 +36,7 @@ func TestPublicationCheckAtPublish(t *testing.T) {
 			id, err := artifactcap.ArtifactIDForDigest(delta.Artifact.Digest)
 			require.NoError(t, err)
 			delta.Artifact.ArtifactID = harnessv2.ArtifactID(id)
-			check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes)
+			check, err := newPublicationCheck(parent, delta.VerifiedBaseline.Revision, delta.Artifact.Digest, delta.Artifact.SizeBytes, delta.VerifiedBaseline.Artifact)
 			require.NoError(t, err)
 			cl := &publicationCheckClient{
 				Client: fake.NewClientBuilder().WithScheme(publicationCheckScheme(t)).WithObjects(parent).Build(),
@@ -44,9 +45,21 @@ func TestPublicationCheckAtPublish(t *testing.T) {
 			d.Client, d.APIReader = cl, cl
 			d.ArtifactCapabilitySecret = []byte(strings.Repeat("k", artifactcap.MinSecretBytes))
 			d.ArtifactReservations = &stubArtifactReservationRecorder{}
+			run, expire := context.WithCancelCause(ctx)
+			defer expire(nil)
 			var published atomic.Bool
+			var prepared atomic.Bool
 			server := newDispatcherPublisherServer(t, strings.Repeat("2", 40), strings.Repeat("3", 40), artifactcap.DigestBytes([]byte("bundle")), dispatcherPublisherServerOptions{
+				inspectPreflight: func() {
+					if scenario == "deadline during preflight" {
+						expire(context.DeadlineExceeded)
+					}
+				},
 				inspectPrepare: func(publisherservice.PublicationPrepareRequest) {
+					prepared.Store(true)
+					if scenario == "detached settlement" {
+						expire(context.Canceled)
+					}
 					if scenario == "child replaced during prepare" {
 						key := client.ObjectKeyFromObject(check.child)
 						child := &corev1alpha1.Task{}
@@ -77,8 +90,17 @@ func TestPublicationCheckAtPublish(t *testing.T) {
 				BaseURL: server.URL, HTTPClient: server.Client(), BearerToken: []byte(strings.Repeat("b", 32)), CapabilitySecret: d.ArtifactCapabilitySecret,
 			})
 			require.NoError(t, err)
-			result, err := d.publishWorkspaceDelta(ctx, parent, f.attemptID, f.fence, delta.VerifiedBaseline, delta, nil)
-			if scenario == "intact" {
+			result, err := d.publishWorkspaceDelta(run, parent, f.attemptID, f.fence, delta.VerifiedBaseline, delta, nil)
+			if scenario == "deadline during preflight" {
+				require.ErrorIs(t, context.Cause(run), context.DeadlineExceeded)
+				require.False(t, prepared.Load())
+				require.False(t, published.Load())
+				require.Error(t, err)
+				_, lookupErr := d.Store.GetPublication(ctx, publicationID(parent))
+				require.ErrorIs(t, lookupErr, store.ErrNotFound)
+				return
+			}
+			if scenario == "intact" || scenario == "detached settlement" {
 				require.NoError(t, err)
 				require.True(t, published.Load())
 				require.Equal(t, corev1alpha1.TaskDeliveryStateVerifiedExact, result.Status.State)

@@ -1824,7 +1824,10 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 	jobTask := task
 	if isPublicationCheck(latest) || isPublicationCheck(task) {
 		if err := verifyPublicationCheckOwner(ctx, reader, latest, r.ArtifactCapabilitySecret); err != nil {
-			return r.failTask(ctx, task, "publication check owner or validation inputs changed")
+			if apierrors.IsNotFound(err) || errors.Is(err, errRepositoryMonitorValidationConfinement) {
+				return r.failTask(ctx, task, "publication check owner or validation inputs changed")
+			}
+			return ctrl.Result{}, err
 		}
 		jobTask = latest
 	}
