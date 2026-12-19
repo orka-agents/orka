@@ -194,11 +194,7 @@ func TestMutationBatchMixedRecords(t *testing.T) {
 			_, err = successor.CompareAndSwapControllerEpoch(ctx, store.ControllerEpochCAS{
 				ExpectedEpoch: 1, ExpectedVersion: 1, NewEpoch: 2, HolderID: "successor", RequestDigest: testDigest("takeover"),
 			})
-			if fault == "acquire" {
-				require.ErrorIs(t, err, store.ErrConflict)
-			} else {
-				require.NoError(t, err)
-			}
+			require.NoError(t, err)
 			for i, control := range sessions {
 				got, err := s.GetSessionControl(ctx, control.Namespace, control.SessionName)
 				require.NoError(t, err)

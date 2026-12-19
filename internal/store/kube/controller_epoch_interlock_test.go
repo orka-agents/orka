@@ -251,3 +251,63 @@ func TestInterlockCancelledParticipantDisablesReuse(t *testing.T) {
 		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
 	})
 }
+
+func TestSingleMutationDeadlineWithoutReuse(t *testing.T) {
+	f := newInterlockFixture(t)
+	f.s.interlock.enabled = false
+	f.step(t)
+	require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+}
+
+func TestInterlockLostAcquisitionResponse(t *testing.T) {
+	for _, outcome := range []string{"applied", "replaced", "unapplied", "late", "during-release"} {
+		t.Run(outcome, func(t *testing.T) {
+			f := newInterlockFixture(t)
+			original := f.lease(t)
+			var attempted bool
+			var delayed *coordinationv1.Lease
+			f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					l, ok := obj.(*coordinationv1.Lease)
+					if ok && attempted && outcome == "during-release" && l.Annotations[annotationMutationToken] == "" {
+						replacement := l.DeepCopy()
+						replacement.Annotations[annotationMutationToken] = "another-writer"
+						require.NoError(t, c.Update(ctx, replacement, opts...))
+					}
+					if !ok || attempted || l.Annotations[annotationMutationToken] == "" {
+						return c.Update(ctx, obj, opts...)
+					}
+					attempted = true
+					if outcome == "late" {
+						delayed = l.DeepCopy()
+					} else if outcome != "unapplied" {
+						server := l.DeepCopy()
+						require.NoError(t, c.Update(ctx, server, opts...))
+						if outcome == "replaced" {
+							server.Annotations[annotationMutationToken] = "another-writer"
+							require.NoError(t, c.Update(ctx, server, opts...))
+						}
+					}
+					return context.DeadlineExceeded
+				},
+			})
+			_, _, err := f.s.requireRecordMutation(t.Context(), f.fence, mutationRecord{promptAttemptNamePrefix, "a"})
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.True(t, attempted)
+			current := f.lease(t)
+			if outcome == "replaced" || outcome == "during-release" {
+				require.Equal(t, "another-writer", current.Annotations[annotationMutationToken])
+				return
+			}
+			if outcome == "unapplied" {
+				require.Equal(t, original.ResourceVersion, current.ResourceVersion)
+			}
+			require.Empty(t, current.Annotations[annotationMutationToken])
+			if delayed != nil {
+				require.NoError(t, f.raw.Update(t.Context(), delayed))
+			}
+			f.step(t)
+			require.NoError(t, f.s.ReleaseHeldControllerEpochInterlock(t.Context()))
+		})
+	}
+}

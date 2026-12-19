@@ -204,11 +204,16 @@ Kubernetes objects and waits for ownership.
   recovery never initiate a pause, though they can queue behind a
   batch already waiting locally. This gives a competing controller a
   chance to acquire the Lease without bounding takeover latency.
-* The 30-second local wait limit remains. Multi-member batches receive a
-  common 20-second work deadline. Cancellation stops admission, and a live
+* The 30-second local wait limit remains. Every batch has a 20-second work
+  deadline, including a single writer. Cancellation stops admission, and a live
   follower can retry if the leader was canceled. The deadline bounds
   cooperative work. An HTTP timeout cannot revoke a request already
   accepted by the server.
+* If the acquisition response is lost, the batch fails without starting
+  its writes. The store checks the live Lease and removes only the token
+  it attempted to acquire. If the read fails or sees the original version,
+  the next writer can recognize the most recent late acquisition. A crash
+  or another lost response can still require waiting for expiry.
 * A named Task lookup still verifies the UID, owner state and deletion
   markers before and after creation. Callers with only a UID retain the
   namespace scan. The Task name stays out of stored records and digests.

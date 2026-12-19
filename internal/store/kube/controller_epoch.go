@@ -996,6 +996,20 @@ func (s *Store) tryMutation(ctx context.Context, fence store.ControllerEpochFenc
 	if err != nil {
 		return epochSnapshot{}, err
 	}
+	if s.epochMutations != nil && s.interlock.uncertain != nil {
+		lost := s.interlock.uncertain
+		if lease.UID == lost.MutationLease.UID && lease.Annotations[annotationMutationToken] == lost.MutationToken {
+			lost.MutationLease = lease
+			s.interlock.uncertain = nil
+			if err := s.removeOrRetry(ctx, *lost, 0); err != nil {
+				return epochSnapshot{}, err
+			}
+			return epochSnapshot{}, mutationContention(store.ConflictErrorf("refresh the reconciled controller epoch Lease"))
+		}
+		if time.Since(lost.writtenAt) >= interlockLifetime || lease.ResourceVersion != lost.MutationLease.ResourceVersion {
+			s.interlock.uncertain = nil
+		}
+	}
 	waiting := false
 	if mode != recoveryEpochMutation && s.epochMutations != nil {
 		waiting, err = s.requestWaiting(ctx, fence.Name, lease)
@@ -1040,6 +1054,7 @@ func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.
 	if err := s.client.Update(ctx, updated); err != nil {
 		mapped := mapKubernetesError("acquire controller epoch mutation fence", err)
 		if !apierrors.IsConflict(err) {
+			s.reconcileFailedAcquisition(lease, current, id, written)
 			return epochSnapshot{}, mapped
 		}
 		if mode == recoveryEpochMutation {
@@ -1059,6 +1074,25 @@ func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.
 		return epochSnapshot{}, context.DeadlineExceeded
 	}
 	return snapshot, nil
+}
+
+func (s *Store) reconcileFailedAcquisition(lease *coordinationv1.Lease, current store.ControllerEpoch, id string, written time.Time) {
+	lost := epochSnapshot{Epoch: current.Epoch, HolderID: current.HolderID,
+		MutationLease: lease, MutationToken: id, LocalMutationSlot: s.epochMutations != nil, writtenAt: written}
+	ctx, cancel := context.WithTimeout(context.Background(), interlockReleaseTimeout)
+	defer cancel()
+	observed := &coordinationv1.Lease{}
+	err := s.readClient().Get(ctx, types.NamespacedName{Namespace: lease.Namespace, Name: lease.Name}, observed)
+	if err != nil || observed.ResourceVersion == lease.ResourceVersion {
+		if lost.LocalMutationSlot {
+			s.interlock.uncertain = &lost
+		}
+		return
+	}
+	if observed.UID == lease.UID && observed.Annotations[annotationMutationToken] == id {
+		lost.MutationLease = observed
+		_ = s.removeOrRetry(ctx, lost, 0)
+	}
 }
 
 func controllerEpochMutationLock(lease *coordinationv1.Lease) (bool, time.Time, error) {

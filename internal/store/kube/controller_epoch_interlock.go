@@ -25,9 +25,10 @@ func WithControllerEpochInterlockHold(enabled bool) Option {
 }
 
 type epochInterlock struct {
-	parked   *parkedMutation
-	stopping atomic.Bool
-	enabled  bool
+	parked    *parkedMutation
+	uncertain *epochSnapshot
+	stopping  atomic.Bool
+	enabled   bool
 }
 
 type parkedMutation struct {

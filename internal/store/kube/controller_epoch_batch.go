@@ -94,30 +94,36 @@ func (b *epochMutationBatches) seal(group *epochMutationBatch) {
 		b.pending = nil
 	}
 	b.mu.Unlock()
-	if group.err == nil && (group.remaining.Load() > 1 || group.snapshot.reusable) {
+	if group.err == nil {
 		group.deadline = time.Now().Add(epochMutationWorkTimeout)
 		if written := group.snapshot.writtenAt; !written.IsZero() && group.deadline.After(written.Add(interlockWorkLimit)) {
 			group.deadline = written.Add(interlockWorkLimit)
 		}
-		if group.remaining.Load() > maxConcurrentMutations {
-			group.permits = make(chan struct{}, maxConcurrentMutations)
-		}
-		for key := range group.keys {
-			switch key.kind {
-			case runtimeSessionNamePrefix:
-				if group.sessions.done == nil {
-					group.sessions.done = make(chan struct{})
-				}
-			case promptAttemptNamePrefix:
-				group.prompts.add(key.id)
-			case publicationNamePrefix:
-				group.publications.add(key.id)
-			case externalEffectNamePrefix:
-				group.effects.add(key.id)
-			}
-		}
+	}
+	if group.err == nil && group.remaining.Load() > 1 {
+		group.prepareReads()
 	}
 	close(group.ready)
+}
+
+func (group *epochMutationBatch) prepareReads() {
+	if group.remaining.Load() > maxConcurrentMutations {
+		group.permits = make(chan struct{}, maxConcurrentMutations)
+	}
+	for key := range group.keys {
+		switch key.kind {
+		case runtimeSessionNamePrefix:
+			if group.sessions.done == nil {
+				group.sessions.done = make(chan struct{})
+			}
+		case promptAttemptNamePrefix:
+			group.prompts.add(key.id)
+		case publicationNamePrefix:
+			group.publications.add(key.id)
+		case externalEffectNamePrefix:
+			group.effects.add(key.id)
+		}
+	}
 }
 
 func (s *Store) requireRecordMutation(ctx context.Context, fence store.ControllerEpochFence, key mutationRecord) (context.Context, epochSnapshot, error) {
@@ -165,9 +171,6 @@ func (s *Store) requireMutationBatch(ctx context.Context, fence store.Controller
 func (s *Store) admitMutation(ctx, wait context.Context, group *epochMutationBatch) (context.Context, epochSnapshot, error) {
 	snapshot := group.snapshot
 	snapshot.batch = group
-	if group.deadline.IsZero() {
-		return ctx, snapshot, nil
-	}
 	active, cancel := context.WithDeadline(ctx, group.deadline)
 	if group.permits != nil {
 		select {
