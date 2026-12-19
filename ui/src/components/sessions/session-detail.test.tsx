@@ -13,7 +13,9 @@ vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
     ...actual,
-    Link: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
+    Link: ({ children, to, search, ...props }: any) => (
+      <a href={search ? `${to}?${new URLSearchParams(search)}` : to} {...props}>{children}</a>
+    ),
     useNavigate: () => mockNavigate,
     useSearch: () => mockSearch.current,
     useLocation: () => ({ pathname: '/sessions/test-session' }),
@@ -209,6 +211,27 @@ describe('SessionDetail', () => {
     await waitFor(() => {
       expect(screen.getByText('Delete')).toBeInTheDocument()
     })
+    expect(screen.queryByRole('link', { name: /Continue chat/ })).not.toBeInTheDocument()
+  })
+
+  it('links a chat session back into the chat page', async () => {
+    server.use(
+      http.get('/api/v1/sessions/:id', () => HttpResponse.json({ name: 'chat-23fabd3d', namespace: 'default' })),
+    )
+    render(<SessionDetail sessionId="chat-23fabd3d" />)
+    const link = await screen.findByRole('link', { name: /Continue chat/ })
+    expect(link).toHaveAttribute('href', '/chat?session=chat-23fabd3d')
+  })
+
+  it('does not offer to continue a session that runs through an agent Task', async () => {
+    server.use(
+      http.get('/api/v1/sessions/:id', () => HttpResponse.json({
+        name: 'chat-task', namespace: 'default', executionControl: { sessionUID: 'u1' },
+      })),
+    )
+    render(<SessionDetail sessionId="chat-task" />)
+    await screen.findByText('Delete')
+    expect(screen.queryByRole('link', { name: /Continue chat/ })).not.toBeInTheDocument()
   })
 
   it('delete button removes a confirmed session and navigates', async () => {

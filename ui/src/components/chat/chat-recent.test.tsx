@@ -6,8 +6,8 @@ vi.mock('@/hooks/use-sessions', () => ({
   useSessionListAll: () => ({ data: sessions.current }),
 }))
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ to, params, children, ...rest }: any) => (
-    <a href={String(to).replace('$sessionId', params?.sessionId)} {...rest}>{children}</a>
+  Link: ({ to, search, children, ...rest }: any) => (
+    <a href={search ? `${to}?${new URLSearchParams(search)}` : to} {...rest}>{children}</a>
   ),
 }))
 
@@ -25,7 +25,7 @@ describe('ChatRecent', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('lists only chat sessions, newest first, linking to the session page', () => {
+  it('lists only chat sessions, newest first, linking to continue them in chat', () => {
     sessions.current = {
       items: [
         { name: 'github-pr-1479-a3e8d2', namespace: 'default', updatedAt: '2026-12-10T10:00:00Z' },
@@ -35,7 +35,7 @@ describe('ChatRecent', () => {
     }
     render(<ChatRecent onNewChat={vi.fn()} />)
     const links = screen.getAllByRole('link')
-    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/sessions/chat-new', '/sessions/chat-old'])
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/chat?session=chat-new', '/chat?session=chat-old'])
     expect(screen.getByText(/6 messages/)).toBeInTheDocument()
     expect(screen.getByText(/1 message ·/)).toBeInTheDocument()
     expect(screen.getByText('Task running')).toBeInTheDocument()
