@@ -207,7 +207,7 @@ func TestExternalToolExecutorResourcePermissions(t *testing.T) {
 		{"list_agents", `{"namespace":"tool-target"}`, "list", "agents", "", false},
 		{"list_tools", `{"namespace":"tool-target"}`, "list", "tools", "", false},
 		{"create_ai_task", `{"name":"new-task","prompt":"do work","namespace":"tool-target"}`, "create", "tasks", "", true},
-		{"cancel_task", `{"name":"task","namespace":"tool-target"}`, "delete", "tasks", "task", true},
+		{"cancel_task", `{"name":"task","namespace":"tool-target"}`, "update", "tasks/cancel", "task", true},
 		{"create_agent", `{"name":"new-agent","namespace":"tool-target"}`, "create", "agents", "", true},
 		{"update_agent", `{"name":"agent","namespace":"tool-target","systemPrompt":"updated"}`, "update", "agents", "agent", true},
 		{"delete_agent", `{"name":"agent","namespace":"tool-target"}`, "delete", "agents", "agent", true},
@@ -218,14 +218,19 @@ func TestExternalToolExecutorResourcePermissions(t *testing.T) {
 	for _, test := range tests {
 		for _, allowed := range []bool{false, true} {
 			t.Run(test.tool+"/allowed="+boolString(allowed), func(t *testing.T) {
+				resource, subresource, _ := strings.Cut(test.resource, "/")
 				clientset, reviews := externalToolReviews(t, func(spec authorizationv1.SubjectAccessReviewSpec) (runtime.Object, error) {
 					a := spec.ResourceAttributes
-					isTarget := a.Verb == test.verb && a.Resource == test.resource
-					prerequisite := test.mutation && a.Verb == "get" && a.Resource == test.resource
+					isTarget := a.Verb == test.verb && a.Resource == resource && a.Subresource == subresource
+					prerequisite := test.mutation && a.Verb == "get" && a.Resource == resource && a.Subresource == ""
 					return externalToolReview((isTarget && allowed) || prerequisite), nil
 				})
+				phase := corev1alpha1.TaskPhaseSucceeded
+				if test.tool == "cancel_task" {
+					phase = corev1alpha1.TaskPhaseRunning
+				}
 				executor, backend, results, sessions := newExternalToolExecutor(clientset,
-					&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: externalToolNamespace, UID: "task-uid"}, Status: corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseSucceeded, ResultRef: &corev1alpha1.ResultReference{Available: true}}},
+					&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: externalToolNamespace, UID: "task-uid"}, Status: corev1alpha1.TaskStatus{Phase: phase, ResultRef: &corev1alpha1.ResultReference{Available: true}}},
 					&corev1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: externalToolNamespace}},
 					&corev1alpha1.Tool{ObjectMeta: metav1.ObjectMeta{Name: "tool", Namespace: externalToolNamespace}},
 				)
@@ -233,7 +238,7 @@ func TestExternalToolExecutorResourcePermissions(t *testing.T) {
 				if result.Success != allowed {
 					t.Fatalf("success = %v, allowed = %v, error = %s", result.Success, allowed, result.Error)
 				}
-				want := authorizationv1.ResourceAttributes{Namespace: externalToolNamespace, Verb: test.verb, Group: corev1alpha1.GroupVersion.Group, Resource: test.resource, Name: test.name}
+				want := authorizationv1.ResourceAttributes{Namespace: externalToolNamespace, Verb: test.verb, Group: corev1alpha1.GroupVersion.Group, Resource: resource, Subresource: subresource, Name: test.name}
 				found := false
 				for _, review := range *reviews {
 					if reflect.DeepEqual(*review.ResourceAttributes, want) {
@@ -751,6 +756,7 @@ func newExternalToolExecutor(clientset kubernetes.Interface, objects ...client.O
 	sessions := &fakeSessionStore{}
 	executor := NewToolExecutor(backend, controller.NewSessionManager(sessions), "caller", "chat-session", "", false, 5, time.Second, results, clientset)
 	executor.userInfo = externalToolUser()
+	executor.SetTaskCanceller(toolTaskCanceller(backend, backend, executor.userInfo, func(context.Context, *corev1alpha1.Task) error { return nil }))
 	return executor, backend, results, sessions
 }
 
@@ -796,6 +802,11 @@ func (c *externalToolCountingClient) Update(ctx context.Context, obj client.Obje
 func (c *externalToolCountingClient) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
 	c.writes++
 	return c.Client.Delete(ctx, obj, opts...)
+}
+
+func (c *externalToolCountingClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	c.writes++
+	return c.Client.Patch(ctx, obj, patch, opts...)
 }
 
 type externalToolCountingResults struct {

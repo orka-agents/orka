@@ -19,18 +19,12 @@ import (
 
 const testAuthorizationFailedErrorType = "authorization_failed"
 
-func TestChatCancelTaskTool_Execute_AuthorizesBeforeDelete(t *testing.T) {
+func TestChatCancelTaskTool_Execute_RefusesWithoutCanceller(t *testing.T) {
 	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{Name: testMyTaskName, Namespace: defaultNamespace},
 	}
 	fc := newFakeClient(task)
-	ctx := WithToolContext(context.Background(), &ToolContext{
-		Client:    fc,
-		Namespace: defaultNamespace,
-		AuthorizeTaskDelete: func(context.Context, *corev1alpha1.Task) *ChatToolError {
-			return &ChatToolError{Type: testAuthorizationFailedErrorType, Message: "task delete denied"}
-		},
-	})
+	ctx := WithToolContext(context.Background(), &ToolContext{Client: fc, Namespace: defaultNamespace})
 
 	result, err := (&ChatCancelTaskTool{}).Execute(ctx, json.RawMessage(`{"name":"`+testMyTaskName+`"}`))
 	if err != nil {
@@ -41,6 +35,31 @@ func TestChatCancelTaskTool_Execute_AuthorizesBeforeDelete(t *testing.T) {
 	var remaining corev1alpha1.Task
 	if err := fc.Get(context.Background(), client.ObjectKey{Name: testMyTaskName, Namespace: defaultNamespace}, &remaining); err != nil {
 		t.Fatalf("task should not have been deleted: %v", err)
+	}
+}
+
+func TestChatCancelTaskTool_Execute_PassesCancellationErrors(t *testing.T) {
+	task := &corev1alpha1.Task{
+		ObjectMeta: metav1.ObjectMeta{Name: testMyTaskName, Namespace: defaultNamespace},
+	}
+	fc := newFakeClient(task)
+	var gotReason string
+	ctx := WithToolContext(context.Background(), &ToolContext{
+		Client:    fc,
+		Namespace: defaultNamespace,
+		CancelTask: func(_ context.Context, _ *corev1alpha1.Task, reason string) (TaskCancellation, *ChatToolError) {
+			gotReason = reason
+			return TaskCancellation{}, &ChatToolError{Type: testAuthorizationFailedErrorType, Message: "task cancel denied"}
+		},
+	})
+
+	result, err := (&ChatCancelTaskTool{}).Execute(ctx, json.RawMessage(`{"name":"`+testMyTaskName+`","reason":"stuck"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertChatAuthorizationFailure(t, result)
+	if gotReason != "stuck" {
+		t.Fatalf("reason = %q, want stuck", gotReason)
 	}
 }
 

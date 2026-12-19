@@ -51,6 +51,14 @@ func authorizeExternalToolContext(tc *tools.ToolContext, userInfo *UserInfo, eve
 	if tc.SessionDeleter != nil {
 		tc.SessionDeleter = &externalToolSessionDeleter{deleter: tc.SessionDeleter, authorization: authorization, reader: authorizedClient.Client}
 	}
+	if cancel := tc.CancelTask; cancel != nil {
+		tc.CancelTask = func(ctx context.Context, task *corev1alpha1.Task, reason string) (tools.TaskCancellation, *tools.ChatToolError) {
+			if err := authorizedClient.authorizeTaskCancel(ctx, task); err != nil {
+				return tools.TaskCancellation{}, &tools.ChatToolError{Type: externalToolPermissionDenied, Message: err.Error(), Suggestion: externalToolRBACSuggestion}
+			}
+			return cancel(ctx, task, reason)
+		}
+	}
 	tc.AuthorizePodLogs = func(ctx context.Context, namespace, podName string) error {
 		return authorization.authorize(ctx, namespace, "get", "", "pods/log", podName)
 	}
@@ -256,6 +264,13 @@ func (c *externalToolClient) authorizeTask(ctx context.Context, task *corev1alph
 		return apierrors.NewNotFound(schema.GroupResource{Group: corev1alpha1.GroupVersion.Group, Resource: externalToolTaskResource}, task.Name)
 	}
 	return nil
+}
+
+func (c *externalToolClient) authorizeTaskCancel(ctx context.Context, task *corev1alpha1.Task) error {
+	if err := c.authorization.authorize(ctx, task.Namespace, apiVerbUpdate, corev1alpha1.GroupVersion.Group, "tasks/cancel", task.Name); err != nil {
+		return err
+	}
+	return c.authorizeTask(ctx, task)
 }
 
 func (c *externalToolClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
