@@ -99,6 +99,15 @@ func TestJournalRejectsCacheCountsExceedingInput(t *testing.T) {
 	}
 }
 
+func TestUsageStreamCannotClaimProviderTotals(t *testing.T) {
+	event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+		Kind:  harnessv2.UpdateUsage,
+		Usage: &harnessv2.UsageUpdate{Scope: "attempt", Reported: true, ProviderReported: true},
+	})
+	_, err := mapUpdate(event, testMapContext(), mapUpdateOptions{})
+	require.ErrorContains(t, err, "provider usage requires a terminal event")
+}
+
 func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -111,6 +120,9 @@ func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 		{name: "reported counts", runtimeModel: "gpt-test", usage: harnessv2.UsageUpdate{
 			InputTokens: 100, OutputTokens: 25, Reported: true, Complete: true,
 		}, completeness: "complete", expectedTotal: 125},
+		{name: "provider counts", runtimeModel: "gpt-test", usage: harnessv2.UsageUpdate{
+			InputTokens: 5560, OutputTokens: 363, CachedInputTokens: new(uint64(4274)), Scope: "attempt", ProviderReported: true, Reported: true, Complete: true,
+		}, completeness: "complete", expectedTotal: 5923},
 		{name: "unavailable counts", runtimeModel: "gpt-test", completeness: "unavailable"},
 		{name: "untrusted runtime model", runtimeModel: strings.Repeat("b", 14), usage: harnessv2.UsageUpdate{
 			InputTokens: 100, OutputTokens: 25, Reported: true, Complete: true,
@@ -206,6 +218,12 @@ func TestJournalContinuationRetainsProfileModelForUsage(t *testing.T) {
 			require.Len(t, got.Measurements, 1)
 			require.Equal(t, string(accepted.Identity.TaskUID), got.TaskUID)
 			require.Equal(t, mapCtx.Model, got.Measurements[0].Model)
+			if test.usage.ProviderReported {
+				require.Equal(t, store.UsageSourceProvider, got.Measurements[0].Source)
+				require.Equal(t, int64(4274), got.Totals.CachedInputTokens)
+			} else {
+				require.Equal(t, store.UsageSourceAgent, got.Measurements[0].Source)
+			}
 			require.Equal(t, test.expectedTotal, got.Totals.TotalTokens)
 			require.Equal(t, test.completeness, got.Totals.Completeness)
 		})
@@ -354,4 +372,80 @@ func TestJournalPreservesMissingAndZeroTerminalCounts(t *testing.T) {
 			require.Equal(t, test.cacheWrite, persisted.Observation.CacheWriteInputTokens)
 		})
 	}
+}
+
+func TestJournalPreservesNonSuccessUsageAcrossReplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind   harnessv2.EventType
+		status string
+	}{
+		{harnessv2.EventFailed, store.UsageStatusFailed},
+		{harnessv2.EventCancelled, store.UsageStatusCancelled},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			ctx := t.Context()
+			db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "usage.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			eventStore := orkaEventStore(t, db)
+			mapCtx := testMapContext()
+			now := time.Now().UTC()
+			terminal := testTerminalEvent(3, now.Add(time.Second))
+			terminal.Type = tc.kind
+			counters := &harnessv2.UsageUpdate{Scope: "attempt", Reported: true, InputTokens: 91, OutputTokens: 14, CachedInputTokens: new(uint64(31))}
+			if tc.kind == harnessv2.EventFailed {
+				terminal.Failed = &harnessv2.FailedEvent{StopReason: harnessv2.ACPStopReasonMaxTokens, Code: "limit", Message: "limit exceeded", Usage: counters}
+			} else {
+				terminal.Cancelled = &harnessv2.CancelledEvent{StopReason: harnessv2.ACPStopReasonCancelled, Usage: counters}
+			}
+			work := store.UsageWorkRequest{Namespace: mapCtx.Namespace, MonitorName: "monitor-1", MonitorUID: "monitor-uid-1", Repository: "org/repo", Kind: "issue", Number: 7, StartedAt: now}
+			require.NoError(t, eventStore.RegisterUsageWork(ctx, work))
+			work.ID = store.UsageWorkID(work.Namespace, work.MonitorUID, work.Repository, work.Kind, work.Number)
+			require.NoError(t, eventStore.RegisterUsageTask(ctx, store.UsageTask{Namespace: mapCtx.Namespace, TaskUID: string(terminal.Identity.TaskUID), TaskName: mapCtx.TaskName, WorkID: work.ID, Runtime: "agent", Phase: "Failed", StartedAt: now}))
+			journal := Journal{EventStore: eventStore, MapContext: mapCtx}
+			for _, first := range []bool{true, false} {
+				state, err := journal.Open(ctx)
+				require.NoError(t, err)
+				_, added, err := state.AppendTerminalUsageIfNew(ctx, terminal)
+				require.NoError(t, err)
+				require.Equal(t, first, added)
+				_, added, err = state.AppendPromptLifecycleIfNew(ctx, terminal)
+				require.NoError(t, err)
+				require.Equal(t, first, added)
+			}
+			filter := store.UsageFilter{Namespaces: []string{mapCtx.Namespace}, From: now.Add(-time.Minute), Until: now.Add(time.Minute), AsOf: now.Add(time.Minute)}
+			data, err := eventStore.LoadUsage(ctx, filter)
+			require.NoError(t, err)
+			report, err := usage.Build(data, filter)
+			require.NoError(t, err)
+			require.Len(t, report.Works, 1)
+			require.Len(t, report.Works[0].Tasks, 1)
+			measurements := report.Works[0].Tasks[0].Measurements
+			require.Len(t, measurements, 1)
+			require.Equal(t, tc.status, measurements[0].Status)
+			require.Equal(t, "partial", report.Summary.Completeness)
+			require.Equal(t, int64(105), report.Summary.TotalTokens)
+			require.Equal(t, int64(31), report.Summary.CachedInputTokens)
+		})
+	}
+}
+
+func TestJournalDoesNotInventUsageForOtherTerminals(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	eventStore := storetest.NewFakeExecutionEventStore()
+	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
+	require.NoError(t, err)
+	for _, event := range []harnessv2.Event{
+		{Type: harnessv2.EventOutcomeUnknown, OutcomeUnknown: &harnessv2.OutcomeUnknownEvent{Code: "unknown", Message: "result unavailable"}},
+		{Type: harnessv2.EventFailed, Failed: &harnessv2.FailedEvent{StopReason: harnessv2.ACPStopReasonRefusal, Code: "refused", Message: "prompt refused"}},
+		{Type: harnessv2.EventCancelled, Cancelled: &harnessv2.CancelledEvent{StopReason: harnessv2.ACPStopReasonCancelled}},
+	} {
+		mapped, added, err := state.AppendTerminalUsageIfNew(ctx, event)
+		require.NoError(t, err)
+		require.Nil(t, mapped)
+		require.False(t, added)
+	}
+	require.Empty(t, listJournalEvents(t, ctx, eventStore))
 }

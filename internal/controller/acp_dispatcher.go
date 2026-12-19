@@ -2289,20 +2289,24 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 				assistantOrderSequence = lastAssistantUpdate.Identity.Sequence
 			}
 		}
-		return journalState.AppendBufferedStreamsIfNew(
+		if err := journalState.AppendBufferedStreamsIfNew(
 			ctx, assistantEvent, assistantOrderSequence, transcript, contentOmitted,
-		)
+		); err != nil {
+			return err
+		}
+		_, _, err := journalState.AppendTerminalUsageIfNew(ctx, *terminal)
+		return err
 	}
 	if terminal.Type != harnessv2.EventCompleted {
 		persistableAssistant, assistantContentOmitted := assistantTranscriptForPersistence(
 			assistant.String(), assistantOverflow,
 		)
 		if err := flushTerminalOutput(persistableAssistant, assistantContentOmitted); err != nil {
-			logf.FromContext(ctx).Error(err, "persist terminal ACP buffered streams", "namespace", task.Namespace, "task", task.Name)
+			logf.FromContext(ctx).Error(err, "persist terminal ACP output and usage", "namespace", task.Namespace, "task", task.Name)
 			return recordACPPromptOutcomeIfSettled(
 				ctx, promptTrace, acpPromptOutcomeFailed,
 				d.failPromptForExecutionEventPersistence(
-					ctx, task, attemptID, fence, "terminal buffered stream persistence failed",
+					ctx, task, attemptID, fence, "terminal output or usage persistence failed",
 				),
 			)
 		}
@@ -2352,15 +2356,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		return err
 	}
 	if err := flushTerminalOutput(persistableAssistant, assistantContentOmitted); err != nil {
-		logf.FromContext(ctx).Error(err, "persist terminal ACP buffered streams", "namespace", task.Namespace, "task", task.Name)
+		logf.FromContext(ctx).Error(err, "persist terminal ACP output and usage", "namespace", task.Namespace, "task", task.Name)
 		return d.failPromptForExecutionEventPersistence(
-			ctx, task, attemptID, fence, "terminal buffered stream persistence failed",
-		)
-	}
-	if _, _, err := journalState.AppendTerminalUsageIfNew(ctx, *terminal); err != nil {
-		logf.FromContext(ctx).Error(err, "persist terminal ACP usage", "namespace", task.Namespace, "task", task.Name)
-		return d.failPromptForExecutionEventPersistence(
-			ctx, task, attemptID, fence, "terminal usage persistence failed",
+			ctx, task, attemptID, fence, "terminal output or usage persistence failed",
 		)
 	}
 	if err := d.persistTaskResult(ctx, task, []byte(resultText)); err != nil {

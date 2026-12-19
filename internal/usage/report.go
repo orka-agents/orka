@@ -531,6 +531,10 @@ func observedBy(c *counter, observation store.UsageObservation, taskID string) *
 
 func applyObservation(c *counter, observation store.UsageObservation, taskID string) {
 	m := observedBy(c, observation, taskID)
+	if observation.Scope == store.UsageScopeAttempt && observation.Source == store.UsageSourceProvider &&
+		observation.InputTokens != nil && observation.OutputTokens != nil {
+		m.Source = store.UsageSourceProvider
+	}
 	counts := [4]*int64{observation.InputTokens, observation.OutputTokens, observation.CachedInputTokens, observation.CacheWriteInputTokens}
 	targets := [4]**int64{&m.InputTokens, &m.OutputTokens, &m.CachedInputTokens, &m.CacheWriteInputTokens}
 	for i, count := range counts {

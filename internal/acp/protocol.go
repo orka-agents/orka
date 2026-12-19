@@ -265,6 +265,8 @@ type PromptUsage struct {
 	CachedWriteTokens *int64
 	ThoughtTokens     *int64
 	TotalTokens       *int64
+	ProviderReported  bool `json:"-"`
+	Incomplete        bool `json:"-"`
 }
 
 const maxPromptUsageTokens = 1 << 40

@@ -345,6 +345,7 @@ type promptState struct {
 	toolCallNames            map[string]string
 	live                     bool
 	partialUsage             bool
+	extendedUsage            bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream
