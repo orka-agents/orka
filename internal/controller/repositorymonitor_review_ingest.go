@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	repositoryMonitorReviewSchemaVersion = "orka.prReview.v1"
+	repositoryMonitorReviewSchemaVersion       = "orka.prReview.v1"
+	repositoryMonitorReviewVerdictCoercedEvent = "review_verdict_coerced"
 
 	repositoryMonitorReviewConfidenceLow    = "low"
 	repositoryMonitorReviewConfidenceMedium = "medium"
@@ -74,6 +75,7 @@ type repositoryMonitorReviewResult struct {
 	Confidence       string                                   `json:"confidence"`
 	Repairable       bool                                     `json:"repairable"`
 	Summary          string                                   `json:"summary"`
+	ReviewerConcern  string                                   `json:"reviewerConcern,omitempty"`
 	Findings         []repositoryMonitorReviewFinding         `json:"findings"`
 	Security         repositoryMonitorReviewSecurity          `json:"security"`
 	Tests            repositoryMonitorReviewTestStatus        `json:"tests"`
@@ -306,6 +308,12 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	reviewerVerdict := strings.TrimSpace(review.Verdict)
 	verdict := repositoryMonitorDerivedReviewVerdict(monitor.Spec, reviewerVerdict, ledger)
+	if verdict == repositoryMonitorReviewVerdictNeedsHuman && repositoryMonitorUnsupportedReviewerEscalation(review) {
+		verdict = repositoryMonitorDerivedReviewVerdict(monitor.Spec, repositoryMonitorReviewVerdictPassed, ledger)
+		if err := r.recordRepositoryMonitorReviewVerdictCoercion(ctx, monitor, item.Number, reviewedHead, recordID, verdict); err != nil {
+			return false, err
+		}
+	}
 	securityStatus := strings.TrimSpace(review.Security.Status)
 	if repositoryMonitorLedgerSecuritySensitive(ledger) || repositoryMonitorLedgerSecuritySensitive(plan.Ledger) {
 		securityStatus = repositoryMonitorReviewVerdictSecuritySensitive
@@ -407,6 +415,42 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	r.markRepositoryMonitorFixedFindingThreadsBestEffort(ctx, monitor, item, record)
 	return true, nil
+}
+
+func repositoryMonitorUnsupportedReviewerEscalation(review *repositoryMonitorReviewResult) bool {
+	if review == nil || strings.TrimSpace(review.Verdict) != repositoryMonitorReviewVerdictNeedsHuman || strings.TrimSpace(review.ReviewerConcern) != "" {
+		return false
+	}
+	switch strings.TrimSpace(review.Security.Status) {
+	case repositoryMonitorReviewVerdictNeedsHuman, repositoryMonitorReviewVerdictSecuritySensitive:
+		return false
+	default:
+		return true
+	}
+}
+
+func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewVerdictCoercion(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, headSHA, recordID, verdict string) error {
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID:               store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, number, headSHA, repositoryMonitorReviewVerdictCoercedEvent, recordID),
+		MonitorNamespace: monitor.Namespace,
+		MonitorName:      monitor.Name,
+		ItemKind:         repositoryMonitorPullRequestKind,
+		ItemNumber:       number,
+		ItemSHA:          headSHA,
+		EventType:        repositoryMonitorReviewVerdictCoercedEvent,
+		Actor:            controllerNameValue,
+		Summary:          "Normalized an unsupported reviewer escalation",
+		Metadata: map[string]any{
+			eventReviewIDField: recordID,
+			eventReasonField:   "unsupported_reviewer_escalation",
+			"previousVerdict":  repositoryMonitorReviewVerdictNeedsHuman,
+			eventVerdictField:  verdict,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorApplyValidationToVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, verdict string, repairable bool, summary string) (string, bool, string, error) {
