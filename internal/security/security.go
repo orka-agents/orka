@@ -88,6 +88,84 @@ type ValidationAttackTrace struct {
 	Sink       string               `json:"sink"`
 }
 
+func (t *ValidationAttackTrace) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		EntryPoint json.RawMessage      `json:"entry_point"`
+		Hops       []ValidationTraceHop `json:"hops,omitempty"`
+		Sink       json.RawMessage      `json:"sink"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	entryPoint, err := decodeValidationTraceEndpoint(raw.EntryPoint, "entry_point")
+	if err != nil {
+		return err
+	}
+	sink, err := decodeValidationTraceEndpoint(raw.Sink, "sink")
+	if err != nil {
+		return err
+	}
+	t.EntryPoint = entryPoint
+	t.Hops = raw.Hops
+	t.Sink = sink
+	return nil
+}
+
+func decodeValidationTraceEndpoint(data json.RawMessage, field string) (string, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		return text, nil
+	}
+	var hop ValidationTraceHop
+	if err := json.Unmarshal(trimmed, &hop); err == nil {
+		if err := validateStructuredLocationHop(hop, "validation.attack_trace."+field); err != nil {
+			return "", err
+		}
+		if formatted := formatValidationTraceHopText(hop); formatted != "" {
+			return formatted, nil
+		}
+	}
+	return "", fmt.Errorf("validation.attack_trace.%s must be a string or trace hop object", field)
+}
+
+func validateStructuredLocationHop(hop ValidationTraceHop, field string) error {
+	if hopPath := strings.TrimSpace(hop.Path); hopPath != "" && !SafeRepoPath(hopPath) {
+		return fmt.Errorf("%s.path must be a safe repo-relative path", field)
+	}
+	if hop.Line < 0 {
+		return fmt.Errorf("%s.line must be non-negative", field)
+	}
+	return nil
+}
+
+func formatValidationTraceHopText(hop ValidationTraceHop) string {
+	var parts []string
+	if hopPath := strings.TrimSpace(hop.Path); hopPath != "" {
+		if hop.Line > 0 {
+			parts = append(parts, fmt.Sprintf("%s:%d", hopPath, hop.Line))
+		} else {
+			parts = append(parts, hopPath)
+		}
+	}
+	if sym := strings.TrimSpace(hop.Symbol); sym != "" {
+		parts = append(parts, sym)
+	}
+	if note := strings.TrimSpace(hop.Note); note != "" {
+		parts = append(parts, note)
+	}
+	if len(parts) == 0 {
+		if role := strings.TrimSpace(hop.Role); role != "" {
+			return role
+		}
+		return ""
+	}
+	return strings.Join(parts, " - ")
+}
+
 type ValidationGitHistoryCheck struct {
 	Verdict   string `json:"verdict"`
 	CommitSHA string `json:"commit_sha,omitempty"`
@@ -180,14 +258,15 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	}
 	var counterevidenceChecks []string
 	if trimmed := bytes.TrimSpace(raw.CounterevidenceChecks); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		var items []*string
+		var items []json.RawMessage
 		if err := json.Unmarshal(trimmed, &items); err == nil {
 			counterevidenceChecks = make([]string, 0, len(items))
 			for _, item := range items {
-				if item == nil {
-					return fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+				text, err := decodeCounterevidenceItem(item)
+				if err != nil {
+					return err
 				}
-				counterevidenceChecks = append(counterevidenceChecks, *item)
+				counterevidenceChecks = append(counterevidenceChecks, text)
 			}
 		} else {
 			var single string
@@ -211,6 +290,27 @@ func (a *ValidationArtifact) UnmarshalJSON(data []byte) error {
 	a.Controls = lenientStringList(raw.Controls)
 	a.Blindspots = lenientStringList(raw.Blindspots)
 	return nil
+}
+
+func decodeCounterevidenceItem(data json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", fmt.Errorf("validation.counterevidence_checked must be a list of strings")
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		return text, nil
+	}
+	var hop ValidationTraceHop
+	if err := json.Unmarshal(trimmed, &hop); err == nil {
+		if err := validateStructuredLocationHop(hop, "validation.counterevidence_checked"); err != nil {
+			return "", err
+		}
+		if formatted := formatValidationTraceHopText(hop); formatted != "" {
+			return formatted, nil
+		}
+	}
+	return "", fmt.Errorf("validation.counterevidence_checked must be a list of strings")
 }
 
 type FlexibleText string
@@ -902,7 +1002,7 @@ func BuildValidationResultPrompt(scan *corev1alpha1.RepositoryScan, finding *sto
 	prompt.WriteString("1. Validate only this finding. Do not look for unrelated vulnerabilities.\n")
 	prompt.WriteString("2. Prefer safe, focused reproduction steps. Do not perform destructive actions.\n")
 	prompt.WriteString("3. Validate from source first: establish the attacker, the entry point, the controlled data flow and its transformations, the violated boundary, the broken control, the sensitive operation, the prerequisites, the mitigations that apply, and the strongest counterevidence. Follow the path into other files and components as far as the claim requires. Use a runtime reproduction when it is safe and would resolve real uncertainty.\n")
-	prompt.WriteString("4. Tighten or lower confidence when the code or environment does not support the original claim, and capture a concrete attack-path analysis for how the issue could be exploited, what assumptions it depends on, and which controls already limit it. When status=validated, include a structured validation.attack_trace (entry_point, hops with repo-relative path/line/symbol/note, and sink) and validation.counterevidence_checked listing the callers, middleware, guards, or configs you inspected to try to disprove the claim.\n")
+	prompt.WriteString("4. Tighten or lower confidence when the code or environment does not support the original claim, and capture a concrete attack-path analysis for how the issue could be exploited, what assumptions it depends on, and which controls already limit it. When status=validated, include a structured validation.attack_trace with string entry_point, hops array of {path, line, symbol, note} using repo-relative paths, and string sink, plus validation.counterevidence_checked as a JSON array of strings listing the callers, middleware, guards, or configs you inspected to try to disprove the claim.\n")
 	prompt.WriteString("5. Inspect git history over the affected file(s) when available and record validation.git_history_check (verdict: present, already_fixed, or uncertain, plus commit_sha and summary when relevant). Fail the finding only with concrete counterevidence, or when it is already fixed on the pinned commit, stale, docs-only, test-only, client-only, or lacks an attacker-controlled path to a sensitive operation. Missing runtime reproduction or deployment evidence alone does not fail a source-backed finding; validate it and state the remaining uncertainty.\n")
 	prompt.WriteString("6. Do not edit code, commit, or push during validation.\n")
 	prompt.WriteString("\n")

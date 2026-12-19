@@ -834,7 +834,7 @@ func (s *Store) persistFinding(ctx context.Context, finding *store.Finding, obse
 		       AND excluded.state = 'open'
 		       THEN excluded.validation_status
 		     WHEN ? AND security_findings.scan_run_id != excluded.scan_run_id
-		       AND security_findings.validation_status = 'pending'
+		       AND security_findings.validation_status IN ('pending', 'error')
 		       THEN excluded.validation_status
 		     WHEN security_findings.validation_status = 'validated'
 		       AND excluded.validation_status = 'failed'
@@ -940,7 +940,7 @@ func (s *Store) persistFinding(ctx context.Context, finding *store.Finding, obse
 		       AND excluded.state = 'open'
 		       THEN excluded.validation_json
 		     WHEN ? AND security_findings.scan_run_id != excluded.scan_run_id
-		       AND security_findings.validation_status = 'pending'
+		       AND security_findings.validation_status IN ('pending', 'error')
 		       THEN excluded.validation_json
 		     WHEN security_findings.validation_status = 'validated'
 		       AND excluded.validation_status = 'failed'

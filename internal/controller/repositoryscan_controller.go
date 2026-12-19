@@ -4185,7 +4185,11 @@ func (r *RepositoryScanReconciler) validationTaskCountForScanRun(ctx context.Con
 func (r *RepositoryScanReconciler) enqueueAutoValidationTasks(ctx context.Context, scan *corev1alpha1.RepositoryScan, findings []*store.Finding) error {
 	createdByRun := map[string]int{}
 	for _, finding := range findings {
-		if finding == nil || finding.DuplicateOf != "" || finding.ValidationStatus == findingValidationStatusValidated ||
+		if finding == nil || finding.DuplicateOf != "" ||
+			finding.ValidationStatus == findingValidationStatusValidated ||
+			finding.ValidationStatus == findingValidationStatusFailed ||
+			finding.ValidationStatus == findingValidationStatusSkipped ||
+			finding.ValidationStatus == findingValidationStatusError ||
 			finding.ValidationStatus == findingValidationStatusPending {
 			continue
 		}
@@ -5972,7 +5976,8 @@ func mergeFindingValidationState(target, source *store.Finding) {
 	if target == nil || source == nil {
 		return
 	}
-	if source.ValidationStatus == findingValidationStatusPending &&
+	if (source.ValidationStatus == findingValidationStatusPending ||
+		source.ValidationStatus == findingValidationStatusError) &&
 		strings.TrimSpace(source.ScanRunID) != strings.TrimSpace(target.ScanRunID) {
 		return
 	}
