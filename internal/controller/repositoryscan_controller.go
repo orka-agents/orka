@@ -123,9 +123,64 @@ type RepositoryScanReconciler struct {
 	PublicationStore              store.PublicationStore
 	ACPDispatchMaxConcurrentTasks int
 	createdReviewTasks            *createdTasks
+	reportedValidationRejections  *reportedValidationRejectionLog
 	APIReader                     client.Reader
 	HTTPClient                    *http.Client
 	GitHubAPIBaseURL              string
+}
+
+type reportedValidationRejectionLog struct {
+	mu     sync.Mutex
+	byScan map[types.NamespacedName]map[types.UID]struct{}
+}
+
+func (l *reportedValidationRejectionLog) markReported(scanKey types.NamespacedName, uid types.UID) bool {
+	if uid == "" {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byScan == nil {
+		l.byScan = make(map[types.NamespacedName]map[types.UID]struct{})
+	}
+	seen := l.byScan[scanKey]
+	if seen == nil {
+		seen = make(map[types.UID]struct{})
+		l.byScan[scanKey] = seen
+	}
+	if _, exists := seen[uid]; exists {
+		return false
+	}
+	seen[uid] = struct{}{}
+	return true
+}
+
+func (l *reportedValidationRejectionLog) retainScanTasks(scanKey types.NamespacedName, live map[types.UID]struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := l.byScan[scanKey]
+	if len(seen) == 0 {
+		return
+	}
+	for uid := range seen {
+		if _, ok := live[uid]; !ok {
+			delete(seen, uid)
+		}
+	}
+	if len(seen) == 0 {
+		delete(l.byScan, scanKey)
+	}
+}
+
+func (r *RepositoryScanReconciler) validationRejectionLog() *reportedValidationRejectionLog {
+	if r.reportedValidationRejections == nil {
+		r.reportedValidationRejections = &reportedValidationRejectionLog{}
+	}
+	return r.reportedValidationRejections
+}
+
+func (r *RepositoryScanReconciler) shouldLogRejectedValidation(scan *corev1alpha1.RepositoryScan, uid types.UID) bool {
+	return r.validationRejectionLog().markReported(client.ObjectKeyFromObject(scan), uid)
 }
 
 func validationStatusChanged(previousStatus, previousJSON string, finding *store.Finding) bool {
@@ -185,6 +240,7 @@ func (r *RepositoryScanReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	scan := &corev1alpha1.RepositoryScan{}
 	if err := r.Get(ctx, req.NamespacedName, scan); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.validationRejectionLog().retainScanTasks(req.NamespacedName, nil)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
@@ -2254,6 +2310,13 @@ func (r *RepositoryScanReconciler) ingestOwnedTasks(ctx context.Context, scan *c
 	if err != nil {
 		return err
 	}
+	liveValidationTasks := make(map[types.UID]struct{}, len(tasks.Items))
+	for i := range tasks.Items {
+		if taskSecurityStage(&tasks.Items[i]) == security.StageValidation {
+			liveValidationTasks[tasks.Items[i].UID] = struct{}{}
+		}
+	}
+	r.validationRejectionLog().retainScanTasks(client.ObjectKeyFromObject(scan), liveValidationTasks)
 
 	slices.SortFunc(tasks.Items, compareScanTasksForIngestion)
 
@@ -5831,6 +5894,11 @@ func (r *RepositoryScanReconciler) ingestValidationTask(ctx context.Context, sca
 		}
 		var validationMetricStatus string
 		if validationProblem != "" {
+			if r.shouldLogRejectedValidation(scan, task.UID) {
+				log.FromContext(ctx).Info("Validation result was rejected; a prior validation outcome is kept if the finding has one",
+					"task", task.Name, "finding", finding.ID,
+					"reason", rejectedValidationLogReason(validationProblem))
+			}
 			recordValidationError(finding, validationProblem)
 			validationMetricStatus = findingValidationStatusError
 		} else if artifact != nil {
@@ -5891,6 +5959,48 @@ func applyValidationArtifactOutcome(finding *store.Finding, taskName string, art
 		finding.Evidence = mergeEvidenceRefs(finding.Evidence, ref)
 	}
 	return nil
+}
+
+func rejectedValidationLogReason(problem string) string {
+	trimmed := strings.TrimSpace(problem)
+	switch {
+	case trimmed == "":
+		return "validation_rejected"
+	case strings.HasPrefix(trimmed, "decode security task result:"),
+		strings.HasPrefix(trimmed, "decode trailing security task result:"),
+		trimmed == "security task result contains trailing JSON",
+		trimmed == "security task result is not valid UTF-8",
+		strings.HasPrefix(trimmed, "security task result is empty"),
+		strings.HasPrefix(trimmed, "security task result exceeds "):
+		return "invalid_json_result"
+	case strings.HasPrefix(trimmed, "security result repositoryScan does not match"),
+		strings.HasPrefix(trimmed, "security result scanId does not match"),
+		strings.HasPrefix(trimmed, "security result policyDigest does not match"),
+		strings.HasPrefix(trimmed, "security result contextDigest does not match"),
+		strings.HasPrefix(trimmed, "security validation result findingId does not match"),
+		strings.HasPrefix(trimmed, "validation task "):
+		return "binding_mismatch"
+	case strings.HasPrefix(trimmed, "result store is not configured"),
+		strings.HasPrefix(trimmed, "terminal task result "):
+		return "missing_result"
+	case strings.HasPrefix(trimmed, "unsupported security result schemaVersion"),
+		strings.HasPrefix(trimmed, "security result kind "),
+		strings.HasPrefix(trimmed, "unsupported validation version"):
+		return "unsupported_schema"
+	case strings.HasPrefix(trimmed, "unsupported validation status"):
+		return "unsupported_status"
+	case strings.HasPrefix(trimmed, "validation.poc"):
+		return "invalid_poc"
+	case strings.HasPrefix(trimmed, "validation.attack_trace"):
+		return "invalid_attack_trace"
+	case strings.HasPrefix(trimmed, "validation.git_history_check"),
+		strings.HasPrefix(trimmed, "unsupported validation.git_history_check"):
+		return "invalid_git_history_check"
+	case strings.HasPrefix(trimmed, "validation.evidence"):
+		return "invalid_evidence"
+	default:
+		return "invalid_validation_artifact"
+	}
 }
 
 func validationTaskBindingProblem(task *corev1alpha1.Task, finding *store.Finding) string {
@@ -6531,6 +6641,7 @@ func (r *RepositoryScanReconciler) updateStatusWithRetry(ctx context.Context, sc
 
 func (r *RepositoryScanReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	r.reviewTaskLedger()
+	r.validationRejectionLog()
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&corev1alpha1.RepositoryScan{}).
 		Owns(&corev1alpha1.Task{}).
