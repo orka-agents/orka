@@ -80,6 +80,7 @@ func PlanACPRuntimeWithConfiguration(
 		configuration.MaxTurns != effectiveACPMaxTurns(task, agent) ||
 		configuration.ReasoningEffort != effectiveACPReasoningEffort(agent) ||
 		configuration.ToolOutputTokenLimit != effectiveACPToolOutputTokenLimit(agent) ||
+		configuration.AutoCompactTokenLimit != effectiveACPAutoCompactTokenLimit(agent) ||
 		configuration.AgentUID != string(agent.UID) || configuration.AgentGeneration != agent.Generation {
 		return ACPRuntimePlan{}, fmt.Errorf("resolved ACP Agent session configuration does not match Task and Agent")
 	}

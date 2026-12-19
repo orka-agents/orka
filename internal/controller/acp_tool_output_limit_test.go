@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,7 +111,8 @@ func TestACPDispatcherGatesToolOutputTokenLimitOnSupervisorCapability(t *testing
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			var creates atomic.Int32
+			var createsMu sync.Mutex
+			var creates []harnessv2.CreateRuntimeSessionRequest
 			limit := int32(2048)
 			fixture := newTaskScopedCreateConflictFixtureForAgent(t, ctx, tt.name, tt.taskUID, corev1alpha1.AgentRuntimeCodex,
 				[]func(*corev1alpha1.Agent){func(agent *corev1alpha1.Agent) { agent.Spec.Model.ToolOutputTokenLimit = &limit }},
@@ -119,9 +120,9 @@ func TestACPDispatcherGatesToolOutputTokenLimitOnSupervisorCapability(t *testing
 					return newDispatcherRuntimeServerWithOptions(t, profile, digest, dispatcherRuntimeServerOptions{
 						toolOutputTokenLimit: tt.advertise,
 					}, func(request harnessv2.CreateRuntimeSessionRequest) {
-						creates.Add(1)
-						require.NotNil(t, request.AgentConfiguration)
-						require.Equal(t, limit, request.AgentConfiguration.ToolOutputTokenLimit)
+						createsMu.Lock()
+						creates = append(creates, request)
+						createsMu.Unlock()
 					})
 				})
 			defer fixture.stop()
@@ -132,13 +133,19 @@ func TestACPDispatcherGatesToolOutputTokenLimitOnSupervisorCapability(t *testing
 			_ = fixture.dispatcher.executeReservedTask(ctx, reserved, target)
 
 			current := fixture.currentTask(t, ctx)
+			createsMu.Lock()
+			defer createsMu.Unlock()
 			if tt.advertise {
-				require.GreaterOrEqual(t, creates.Load(), int32(1), "a supervisor that advertises the capability must receive the RuntimeSession")
+				require.NotEmpty(t, creates, "a supervisor that advertises the capability must receive the RuntimeSession")
+				for _, request := range creates {
+					require.NotNil(t, request.AgentConfiguration)
+					require.Equal(t, limit, request.AgentConfiguration.ToolOutputTokenLimit)
+				}
 				return
 			}
 			require.Equal(t, corev1alpha1.TaskExecutionStateReserved, current.Status.Execution.State)
 			require.Contains(t, current.Status.Execution.Message, string(acpReservedRetrySessionConfiguration))
-			require.Zero(t, creates.Load(), "a gated turn must not create a RuntimeSession")
+			require.Empty(t, creates, "a gated turn must not create a RuntimeSession")
 		})
 	}
 }

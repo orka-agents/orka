@@ -45,6 +45,10 @@ func BuiltInRuntimeSupportsToolOutputTokenLimit(provider string) bool {
 	return strings.EqualFold(strings.TrimSpace(provider), "codex")
 }
 
+func BuiltInRuntimeSupportsAutoCompactTokenLimit(provider string) bool {
+	return strings.EqualFold(strings.TrimSpace(provider), "codex")
+}
+
 func BuiltInRuntimeNativeToolNames(provider string) []string {
 	return append([]string(nil), builtInRuntimeNativeTools[strings.ToLower(strings.TrimSpace(provider))]...)
 }
