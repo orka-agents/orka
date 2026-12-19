@@ -4,10 +4,10 @@ import { ChevronDown, Plus } from 'lucide-react'
 import { useSessionListAll } from '@/hooks/use-sessions'
 import { timeAgo } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { isChatSession } from '@/lib/transcript'
 import type { SessionListItem } from '@/schemas/session'
 
 const MAX_RECENT = 8
-const CHAT_SESSION_PREFIX = 'chat-'
 
 function sessionTime(session: SessionListItem): number {
   const ts = Date.parse(session.updatedAt ?? session.createdAt ?? '')
@@ -16,7 +16,7 @@ function sessionTime(session: SessionListItem): number {
 
 function recentChatSessions(sessions: SessionListItem[] | undefined): SessionListItem[] {
   return (sessions ?? [])
-    .filter((s) => s.name.startsWith(CHAT_SESSION_PREFIX))
+    .filter((s) => isChatSession(s.name))
     .sort((a, b) => sessionTime(b) - sessionTime(a))
     .slice(0, MAX_RECENT)
 }
@@ -52,8 +52,8 @@ export function ChatRecent({ onNewChat }: { onNewChat: () => void }) {
           {recent.map((s) => (
             <li key={s.name}>
               <Link
-                to="/sessions/$sessionId"
-                params={{ sessionId: s.name }}
+                to="/chat"
+                search={{ session: s.name }}
                 className="flex flex-col gap-1 rounded-lg px-3.5 py-3 outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
               >
                 <span className="truncate font-mono text-[13px] font-medium">{s.name}</span>

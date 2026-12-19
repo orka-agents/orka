@@ -9,12 +9,13 @@ import { StatStrip, Stat } from '@/components/ui/stat-strip'
 import { SectionHeader } from '@/components/ui/section-header'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
-import { Activity, ArrowLeft, SearchX, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeft, MessageSquare, SearchX, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { TranscriptViewer } from './transcript-viewer'
 import { SessionEventTimeline } from './session-event-timeline'
 import { SessionExecutionRouteLedger } from '@/components/execution/execution-route-ledger'
 import { useSession, useDeleteSession } from '@/hooks/use-sessions'
 import { isForbiddenError, isNotFoundError } from '@/lib/api-client'
+import { isChatSession } from '@/lib/transcript'
 import { toast } from 'sonner'
 
 const SESSION_TABS = new Set(['overview', 'timeline'])
@@ -122,15 +123,22 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
         }
         meta={<span>{session.namespace}</span>}
         action={
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => handleDelete(session.name)}
-            aria-disabled={deleteSession.isPending || undefined}
-            className="aria-disabled:opacity-50"
-          >
-            <Trash2 className="mr-2 h-4 w-4" /> {deleteSession.isPending ? 'Deleting...' : 'Delete'}
-          </Button>
+          <div className="flex items-center gap-2">
+            {isChatSession(session.name) && !session.executionControl && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/chat" search={{ session: session.name }}><MessageSquare className="mr-2 h-4 w-4" /> Continue chat</Link>
+              </Button>
+            )}
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => handleDelete(session.name)}
+              aria-disabled={deleteSession.isPending || undefined}
+              className="aria-disabled:opacity-50"
+            >
+              <Trash2 className="mr-2 h-4 w-4" /> {deleteSession.isPending ? 'Deleting...' : 'Delete'}
+            </Button>
+          </div>
         }
       />
 

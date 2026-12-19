@@ -62,6 +62,7 @@ export const transcriptMessageSchema = z.object({
     argumentsText: z.string().optional(),
   })).optional(),
   timestamp: z.string().optional(),
+  ts: z.string().optional(),
   model: z.string().optional(),
   inputTokens: z.number().optional(),
   outputTokens: z.number().optional(),
