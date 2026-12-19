@@ -50,11 +50,12 @@ func (s *Store) ReserveExternalEffect(ctx context.Context, request store.Reserve
 			return nil, store.ValidationErrorf("external effect Task UID must be a valid discovery label")
 		}
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{externalEffectNamePrefix, id})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	request.CreatedAt = store.NormalizeControlTime(request.CreatedAt)
 
@@ -140,17 +141,18 @@ func (s *Store) TransitionExternalEffect(ctx context.Context, transition store.E
 	if err := store.ValidateControlIdentifier("external effect ID", transition.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, transition.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, transition.Fence, mutationRecord{externalEffectNamePrefix, transition.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	transition.Fence = fence
 	if err := validateExternalEffectTransition(&transition); err != nil {
 		return nil, err
 	}
 
-	object, err := s.findExternalEffectByID(ctx, transition.ID)
+	object, err := s.lookupExternalEffect(ctx, transition.ID, &snapshot.batch.effects)
 	if err != nil {
 		return nil, err
 	}
@@ -236,15 +238,18 @@ func (s *Store) labelApprovalExternalEffect(ctx context.Context, object *corev1a
 }
 
 func (s *Store) findExternalEffectByID(ctx context.Context, id string) (*corev1alpha1.ExternalEffect, error) {
-	list := &corev1alpha1.ExternalEffectList{}
-	if err := s.readClient().List(ctx, list, s.namespacedListOptions(
-		client.MatchingLabels{corev1alpha1.ControlRecordIDHashLabel: dnsDigest(id)},
-	)...); err != nil {
+	return s.lookupExternalEffect(ctx, id, nil)
+}
+
+func (s *Store) lookupExternalEffect(ctx context.Context, id string, batch *mutationList[*corev1alpha1.ExternalEffectList]) (*corev1alpha1.ExternalEffect, error) {
+	list, err := batch.read(ctx, s, id, &corev1alpha1.ExternalEffectList{})
+	if err != nil {
 		return nil, mapKubernetesError("list external effects", err)
 	}
+	hash := dnsDigest(id)
 	var match *corev1alpha1.ExternalEffect
 	for i := range list.Items {
-		if list.Items[i].Spec.ID != id {
+		if list.Items[i].Spec.ID != id || list.Items[i].Labels[corev1alpha1.ControlRecordIDHashLabel] != hash {
 			continue
 		}
 		if match != nil {

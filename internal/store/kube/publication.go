@@ -85,11 +85,12 @@ func (s *Store) SetPublicationPRIntent(ctx context.Context, request store.SetPub
 	if err := store.ValidateControlIdentifier("publication ID", request.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{publicationNamePrefix, request.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if request.ExpectedVersion < 1 || request.ExpectedGeneration < 1 || request.ExpectedState != store.PublicationPrepared && request.ExpectedState != store.PublicationVerifying {
 		return nil, store.ValidationErrorf("PR intent requires an exact Prepared or Verifying publication version/generation")
@@ -106,7 +107,7 @@ func (s *Store) SetPublicationPRIntent(ctx context.Context, request store.SetPub
 	}
 	request.UpdatedAt = store.NormalizeControlTime(request.UpdatedAt)
 
-	object, err := s.findPublicationByID(ctx, request.ID)
+	object, err := s.lookupPublication(ctx, request.ID, &snapshot.batch.publications)
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +143,12 @@ func (s *Store) SetPublicationPRReceipt(ctx context.Context, request store.SetPu
 	if err := store.ValidateControlIdentifier("publication ID", request.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{publicationNamePrefix, request.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if request.ExpectedVersion < 1 || request.ExpectedGeneration < 1 || request.ExpectedState != store.PublicationVerifying {
 		return nil, store.ValidationErrorf("PR receipt requires an exact Verifying publication version/generation")
@@ -163,7 +165,7 @@ func (s *Store) SetPublicationPRReceipt(ctx context.Context, request store.SetPu
 		return nil, err
 	}
 
-	object, err := s.findPublicationByID(ctx, request.ID)
+	object, err := s.lookupPublication(ctx, request.ID, &snapshot.batch.publications)
 	if err != nil {
 		return nil, err
 	}
@@ -196,11 +198,12 @@ func (s *Store) TransitionPublication(ctx context.Context, transition store.Publ
 	if err := store.ValidateControlIdentifier("publication ID", transition.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, transition.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, transition.Fence, mutationRecord{publicationNamePrefix, transition.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	transition.Fence = fence
 	if transition.ExpectedVersion < 1 || transition.ExpectedGeneration < 1 {
 		return nil, store.ValidationErrorf("publication expected version and generation must be at least 1")
@@ -221,7 +224,7 @@ func (s *Store) TransitionPublication(ctx context.Context, transition store.Publ
 	}
 	transition.UpdatedAt = store.NormalizeControlTime(transition.UpdatedAt)
 
-	object, err := s.findPublicationByID(ctx, transition.ID)
+	object, err := s.lookupPublication(ctx, transition.ID, &snapshot.batch.publications)
 	if err != nil {
 		return nil, err
 	}
@@ -297,15 +300,18 @@ func (s *Store) completePublicationCreation(ctx context.Context, object *corev1a
 }
 
 func (s *Store) findPublicationByID(ctx context.Context, id string) (*corev1alpha1.Publication, error) {
-	list := &corev1alpha1.PublicationList{}
-	if err := s.readClient().List(ctx, list, s.namespacedListOptions(
-		client.MatchingLabels{corev1alpha1.ControlRecordIDHashLabel: dnsDigest(id)},
-	)...); err != nil {
+	return s.lookupPublication(ctx, id, nil)
+}
+
+func (s *Store) lookupPublication(ctx context.Context, id string, batch *mutationList[*corev1alpha1.PublicationList]) (*corev1alpha1.Publication, error) {
+	list, err := batch.read(ctx, s, id, &corev1alpha1.PublicationList{})
+	if err != nil {
 		return nil, mapKubernetesError("list publications", err)
 	}
+	hash := dnsDigest(id)
 	var match *corev1alpha1.Publication
 	for i := range list.Items {
-		if list.Items[i].Spec.ID != id {
+		if list.Items[i].Spec.ID != id || list.Items[i].Labels[corev1alpha1.ControlRecordIDHashLabel] != hash {
 			continue
 		}
 		if match != nil {

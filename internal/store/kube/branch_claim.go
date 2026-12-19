@@ -25,7 +25,7 @@ func (s *Store) CreateBranchClaimWithResult(ctx context.Context, claim *store.Br
 	if err != nil {
 		return nil, false, err
 	}
-	_, snapshot, err := s.requireControllerEpoch(ctx, normalizedFence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, normalizedFence, mutationRecord{branchClaimNamePrefix, normalized.ID})
 	if err != nil {
 		return nil, false, err
 	}
@@ -150,11 +150,12 @@ func (s *Store) CompareAndSwapBranchClaim(ctx context.Context, change store.Bran
 	if err := store.ValidateControlIdentifier("branch claim ID", change.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, change.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, change.Fence, mutationRecord{branchClaimNamePrefix, change.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	change.Fence = fence
 	if err := validateBranchClaimCAS(&change); err != nil {
 		return nil, err
