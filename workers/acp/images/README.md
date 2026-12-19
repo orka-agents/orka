@@ -60,7 +60,7 @@ image or passed to the ACP child. Use the explicit
 `docker-build-acp-foundry-runtime` and `docker-push-acp-foundry-runtime` Make
 targets; Foundry is excluded from the aggregate built-in image targets.
 
-## Frozen inputs
+## Build inputs
 
 Base images are immutable multi-platform manifest-list references:
 
@@ -70,7 +70,15 @@ Base images are immutable multi-platform manifest-list references:
 | Go builder | `golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34` |
 | Node adapter builder (build platform only) | `node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070` |
 | Node runtime (Codex, Claude, Copilot final stages and the Claude layout stage) | `node:22.24.0-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1` |
-| Debian OpenCode runtime | `debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd` |
+| Debian OpenCode runtime | `debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0` |
+
+Every built-in final stage then runs `apt-get upgrade` against the current
+Debian archive. It installs no new packages, but it ships the Debian security
+fixes available at build time instead of only those in the pinned base, so
+the OS packages are not frozen: two builds of the same commit can contain
+different Debian package versions. A build that reuses a cached upgrade layer
+keeps that layer's packages until the base digest or the step changes, so
+rebuild without the layer cache to pick up newer Debian fixes.
 
 ## Runtime base
 
@@ -109,6 +117,7 @@ Claude inputs:
 | Claude Agent ACP release | `0.89.1`; npm tar SHA-256 `0df9fa22a5e1ccc39bfba37c0c58f272febed6884fb51a2df970840796ea2acb` |
 | Claude Agent SDK | `0.3.293`; npm tar SHA-256 `395bfbda4294c6334fa18be3706a46ff31851b4f4a6f74ba11ac96c9d97ced9f` |
 | Claude Code | `2.1.293`, carried by the SDK native package |
+| Claude runtime dependency overrides | `cross-spawn` `7.1.2`, `body-parser` `2.4.0`, and `qs` `6.17.2` replace the adapter lockfile's versions in the runtime install; the regenerated `package-lock.json` must have SHA-256 `ad146f8c273bc4fa23ee1cd406768ca5c2fa8170a9cfe6a729e07a55c73eb831` before `npm ci --omit=dev` |
 | Claude native `linux/amd64` | npm tar SHA-256 `bdcb3a8e653e96aace67adb5ce6a50d20753c62093ec45396882fdb327535a76` |
 | Claude native `linux/arm64` | npm tar SHA-256 `7a896de19be15b52b0b0ede2befe58c11ff2321064c3333ccac3f84eadafc36c` |
 
