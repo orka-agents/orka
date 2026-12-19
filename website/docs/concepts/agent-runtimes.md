@@ -273,7 +273,11 @@ others; Orka normalizes those aliases into one governed mutation capability, so
 allowing one exposes the group and disallowing one closes the group. For
 read-intent workspaces, Orka also disables Bash and OpenCode Grep because Grep
 cannot carry the secret-file exclusions applied to OpenCode Read; Read and Glob
-remain available when allowed by policy.
+remain available when allowed by policy. Orka disables OpenCode automatic
+compaction (`compaction.auto: false`) so OpenCode does not append a synthetic
+post-compaction continuation turn that overwrites the Task's final answer; a
+Task that genuinely exceeds the model's context window fails instead of being
+summarized.
 
 The cloned repository is untrusted input, so built-in runtimes do not load
 agent configuration from it that could run commands or change provider
