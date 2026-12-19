@@ -581,6 +581,39 @@ func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 func TestRepositoryMonitorCarriedNeedsChangesRequiresValidation(t *testing.T) {
 	t.Parallel()
 	f, task := newCarryValidationFixture(t, "carry-validation-missing")
+	f.monitor.Spec.Review.BlockingPriority = "P1"
+	for _, test := range []struct {
+		name       string
+		status     string
+		verdict    string
+		repairable bool
+	}{
+		{"environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true},
+		{"unavailable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true},
+		{"non-repairable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, false},
+		{"security-sensitive", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictSecuritySensitive, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
+			plan, err := f.r.repositoryMonitorReviewPlanForTask(f.ctx, f.monitor, item, task)
+			if err != nil || plan.Mode != repositoryMonitorReviewModeCarriedForward {
+				t.Fatalf("plan = %+v err=%v, want carried review", plan, err)
+			}
+			plan.Base.Verdict = repositoryMonitorReviewVerdictNeedsChanges
+			plan.Base.Repairable = test.repairable || test.verdict == repositoryMonitorReviewVerdictSecuritySensitive
+			plan.Ledger = []repositoryMonitorReviewFinding{{Priority: "P1", Title: "Bug", Status: repositoryMonitorFindingStatusOpen}}
+			var reported *repositoryMonitorReviewResult
+			if test.verdict == repositoryMonitorReviewVerdictSecuritySensitive {
+				reported = &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictSecuritySensitive}
+			}
+			validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: test.status, Required: true, Evidence: "Validation could not run."}
+			recordID := "blocking-" + repositoryMonitorShortHash(test.name)
+			if handled, err := f.r.ingestCarriedRepositoryMonitorReview(f.ctx, f.monitor, item, task, plan, reported, validation, recordID); err != nil || !handled {
+				t.Fatalf("ingest = (%v, %v)", handled, err)
+			}
+			assertRepositoryMonitorBlockingValidationRecord(t, f.r, f.monitor, item, test.verdict, test.repairable, test.status, validation.Evidence)
+		})
+	}
 	base := &store.ReviewRecord{Verdict: repositoryMonitorReviewVerdictNeedsChanges, Repairable: true}
 	plan := repositoryMonitorReviewPlan{Base: base, Source: base}
 	for _, status := range []string{repositoryMonitorValidationStatusNotRun, repositoryMonitorValidationStatusRefused, repositoryMonitorValidationStatusUnavailable, repositoryMonitorValidationStatusEnvFailed, repositoryMonitorValidationStatusFailed} {
