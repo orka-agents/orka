@@ -173,7 +173,7 @@ func (s *Store) HoldStorage(ctx context.Context, fence store.ControllerEpochFenc
 
 func (s *Store) waitForControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence) (epochSnapshot, error) {
 	for {
-		_, snapshot, err := s.lockControllerEpochMutation(ctx, fence, true)
+		_, snapshot, err := s.lockControllerEpochMutation(ctx, fence, recoveryEpochMutation)
 		if err == nil {
 			return snapshot, nil
 		}

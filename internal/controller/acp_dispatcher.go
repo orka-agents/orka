@@ -4720,31 +4720,13 @@ type attemptRuntimeBinding struct {
 }
 
 func (d *ACPDispatcher) transitionAttempt(ctx context.Context, id string, fence store.ControllerEpochFence, from, to store.PromptExecutionState, operation string, binding *attemptRuntimeBinding) error {
-	attempt, err := d.Store.GetPromptAttempt(ctx, id)
-	if err != nil {
-		return err
-	}
-	if attempt.ExecutionState == to {
-		return nil
-	}
-	if attempt.ExecutionState != from {
-		return fmt.Errorf("prompt attempt %s state is %s, want %s", id, attempt.ExecutionState, from)
-	}
-	digest, err := acpDomainDigest("attempt-transition", map[string]any{"id": id, transitionFromField: from, "to": to, operationField: operation, versionField: attempt.Version})
-	if err != nil {
-		return err
-	}
-	transition := store.PromptAttemptExecutionTransition{
-		ID: id, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: from, NewState: to,
-		OperationID: operation + "-" + strconv.FormatInt(attempt.Version, 10), OperationDigest: digest, UpdatedAt: time.Now().UTC(),
-	}
+	step := store.PromptAttemptExecutionStep{ID: id, Fence: fence, From: from, To: to, Operation: operation}
 	if binding != nil {
-		transition.RuntimeInstanceID = binding.RuntimeInstanceID
-		transition.SessionUID = binding.SessionUID
-		transition.SessionLeaseGeneration = binding.SessionGeneration
+		step.RuntimeInstanceID = binding.RuntimeInstanceID
+		step.SessionUID = binding.SessionUID
+		step.SessionLeaseGeneration = binding.SessionGeneration
 	}
-	_, err = d.Store.TransitionPromptAttemptExecution(ctx, transition)
-	return err
+	return step.Apply(ctx, d.Store)
 }
 
 func acpPromptResultDigest(result []byte) string {

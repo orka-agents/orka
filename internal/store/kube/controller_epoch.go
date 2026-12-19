@@ -59,6 +59,9 @@ func (s *Store) GetControllerEpoch(ctx context.Context, name string) (*store.Con
 		result = current
 		return nil
 	})
+	if errors.Is(err, errControllerEpochLeaseSnapshotChanged) {
+		return nil, mutationContention(err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +139,13 @@ func (s *Store) CompareAndSwapControllerEpoch(ctx context.Context, change store.
 		return nil, store.ValidationErrorf("controller new epoch must be at least 1")
 	}
 	change.UpdatedAt = store.NormalizeControlTime(change.UpdatedAt)
+	if s.interlock.enabled && s.epochMutations != nil && s.epochMutations.TryAcquire(1) {
+		releaseErr := s.releaseParked(ctx)
+		s.epochMutations.Release(1)
+		if releaseErr != nil {
+			return nil, releaseErr
+		}
+	}
 
 	key := types.NamespacedName{Namespace: s.controlNamespace, Name: controllerEpochLeaseName(change.Name)}
 	lease := &coordinationv1.Lease{}
@@ -175,7 +185,11 @@ func (s *Store) CompareAndSwapControllerEpoch(ctx context.Context, change store.
 	if err != nil {
 		return nil, err
 	}
+	eligible := current.Version == change.ExpectedVersion && current.Epoch == change.ExpectedEpoch && change.NewEpoch == current.Epoch+1
 	if syncErr := s.syncControllerEpochStatus(ctx, current, lease, predecessorDigest); syncErr != nil {
+		if eligible && errors.Is(syncErr, errControllerEpochLeaseSnapshotChanged) {
+			s.requestHandoff(ctx, lease, current, change.HolderID)
+		}
 		return nil, syncErr
 	}
 	if current.Epoch == change.NewEpoch {
@@ -193,7 +207,9 @@ func (s *Store) CompareAndSwapControllerEpoch(ctx context.Context, change store.
 	if active, expiresAt, lockErr := controllerEpochMutationLock(lease); lockErr != nil {
 		return nil, lockErr
 	} else if active && expiresAt.After(time.Now().UTC()) {
-		return nil, store.ConflictErrorf("controller epoch %q has an active control-store mutation until %s", change.Name, expiresAt.Format(time.RFC3339Nano))
+		s.requestHandoff(ctx, lease, current, change.HolderID)
+		conflict := store.ConflictErrorf("controller epoch %q has an active control-store mutation until %s", change.Name, expiresAt.Format(time.RFC3339Nano))
+		return nil, fmt.Errorf("%w: %w", store.ErrControllerEpochMutationContention, conflict)
 	}
 	object, err := s.getControllerEpochObject(ctx, change.Name)
 	if errors.Is(err, store.ErrNotFound) {
@@ -216,8 +232,12 @@ func (s *Store) CompareAndSwapControllerEpoch(ctx context.Context, change store.
 	updated := lease.DeepCopy()
 	setControllerEpochLease(updated, change, current.Version+1, preCASMirrorDigest)
 	if err := s.client.Update(ctx, updated); err != nil {
+		if apierrors.IsConflict(err) {
+			s.requestHandoff(ctx, lease, current, change.HolderID)
+		}
 		return nil, mapKubernetesError("compare-and-swap controller epoch Lease", err)
 	}
+	s.clearHandoff(ctx, lease)
 	result, err := controllerEpochFromLease(change.Name, updated)
 	if err != nil {
 		return nil, err
@@ -883,120 +903,162 @@ func (s *Store) syncControllerEpochStatus(
 }
 
 func (s *Store) requireControllerEpoch(ctx context.Context, fence store.ControllerEpochFence) (store.ControllerEpochFence, epochSnapshot, error) {
-	return s.lockControllerEpochMutation(ctx, fence, false)
+	return s.lockControllerEpochMutation(ctx, fence, exclusiveEpochMutation)
 }
 
-func (s *Store) lockControllerEpochMutation(
-	ctx context.Context, fence store.ControllerEpochFence, allowHeld bool,
-) (store.ControllerEpochFence, epochSnapshot, error) {
+func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (store.ControllerEpochFence, epochSnapshot, error) {
 	normalized, err := store.NormalizeEpochFence(fence)
 	if err != nil {
 		return store.ControllerEpochFence{}, epochSnapshot{}, err
 	}
-	const localQueueTimeout = 30 * time.Second
-	localSlot := false
 	if s.epochMutations != nil {
-		queueCtx, cancel := context.WithTimeout(ctx, localQueueTimeout)
-		err = s.epochMutations.Acquire(queueCtx, 1)
+		wait, cancel := context.WithTimeout(ctx, epochMutationQueueTimeout)
+		err = s.acquireMutationSlot(wait, mode)
 		cancel()
 		if err != nil {
 			return store.ControllerEpochFence{}, epochSnapshot{}, fmt.Errorf("wait for controller epoch mutation slot: %w", err)
 		}
-		localSlot = true
 	}
-	releaseLocalSlot := true
-	defer func() {
-		if releaseLocalSlot && localSlot {
+	snapshot, err := s.awaitMutation(ctx, normalized, mode)
+	if err != nil {
+		if s.epochMutations != nil {
+			_ = s.releaseParked(context.Background())
 			s.epochMutations.Release(1)
 		}
-	}()
-	const (
-		acquireTimeout = 2 * time.Second
-		maxRetryDelay  = 200 * time.Millisecond
-	)
-	deadline := time.Now().Add(acquireTimeout)
-	retryDelay := 10 * time.Millisecond
-	var lastConflict error
-	for {
-		lease := &coordinationv1.Lease{}
-		key := types.NamespacedName{Namespace: s.controlNamespace, Name: controllerEpochLeaseName(normalized.Name)}
-		if err := s.readClient().Get(ctx, key, lease); err != nil {
-			if apierrors.IsNotFound(err) {
-				return store.ControllerEpochFence{}, epochSnapshot{}, store.ConflictErrorf("controller epoch %q does not exist", normalized.Name)
-			}
-			return store.ControllerEpochFence{}, epochSnapshot{}, mapKubernetesError("get controller epoch fence Lease", err)
-		}
-		current, err := controllerEpochFromLease(normalized.Name, lease)
-		if err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, err
-		}
-		if current.Epoch != normalized.Epoch || current.HolderID != normalized.HolderID {
-			return store.ControllerEpochFence{}, epochSnapshot{}, store.ConflictErrorf("controller epoch fence %s/%d/%s does not match current %d/%s", normalized.Name, normalized.Epoch, normalized.HolderID, current.Epoch, current.HolderID)
-		}
-		object, err := s.getControllerEpochObject(ctx, normalized.Name)
-		if errors.Is(err, store.ErrNotFound) {
-			return store.ControllerEpochFence{}, epochSnapshot{}, store.ConflictErrorf(
-				"controller epoch object %q is missing while authoritative Lease %q exists",
-				controllerEpochObjectName(normalized.Name), lease.Name,
-			)
-		}
-		if err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, err
-		}
-		if err := validateControllerEpochObjectLeaseUID(object, lease); err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, err
-		}
-		if err := validateControllerEpochObjectForLease(object, current, lease.Name); err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, err
-		}
-		if hold := storageRecordFromObject(object).Hold; hold != nil && !allowHeld {
-			return store.ControllerEpochFence{}, epochSnapshot{}, &store.StorageHoldError{Hold: *hold}
-		}
-		active, expiresAt, err := controllerEpochMutationLock(lease)
-		if err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, err
-		}
-		now := time.Now().UTC()
-		if active && expiresAt.After(now) {
-			lastConflict = store.ConflictErrorf("controller epoch %q is serializing another control-store mutation until %s", normalized.Name, expiresAt.Format(time.RFC3339Nano))
-		} else {
-			updated := lease.DeepCopy()
-			if updated.Annotations == nil {
-				updated.Annotations = map[string]string{}
-			}
-			token := uuid.NewString()
-			updated.Annotations[annotationMutationToken] = token
-			updated.Annotations[annotationMutationExpiresAt] = formatTime(now.Add(2 * time.Minute))
-			if err := s.client.Update(ctx, updated); err == nil {
-				releaseLocalSlot = false
-				return normalized, epochSnapshot{
-					Name: current.Name, Epoch: current.Epoch, HolderID: current.HolderID,
-					LeaseResourceVersion: updated.ResourceVersion, MutationToken: token, MutationLease: updated.DeepCopy(),
-					LocalMutationSlot: localSlot,
-				}, nil
-			} else if apierrors.IsConflict(err) {
-				lastConflict = mapKubernetesError("acquire controller epoch mutation fence", err)
-			} else {
-				return store.ControllerEpochFence{}, epochSnapshot{}, mapKubernetesError("acquire controller epoch mutation fence", err)
-			}
-		}
+		return store.ControllerEpochFence{}, epochSnapshot{}, err
+	}
+	return normalized, snapshot, nil
+}
 
-		if !time.Now().Before(deadline) {
-			return store.ControllerEpochFence{}, epochSnapshot{}, fmt.Errorf("%w: %w", store.ErrControllerEpochMutationContention, lastConflict)
+func (s *Store) awaitMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (epochSnapshot, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	delay := 10 * time.Millisecond
+	for {
+		snapshot, err := s.tryMutation(ctx, fence, mode)
+		if err == nil || !errors.Is(err, store.ErrControllerEpochMutationContention) || !time.Now().Before(deadline) {
+			return snapshot, err
 		}
-		wait := retryDelay
-		if remaining := time.Until(deadline); wait > remaining {
-			wait = remaining
-		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(min(delay, time.Until(deadline)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return store.ControllerEpochFence{}, epochSnapshot{}, ctx.Err()
+			return epochSnapshot{}, ctx.Err()
 		case <-timer.C:
 		}
-		retryDelay = min(retryDelay*2, maxRetryDelay)
+		delay = min(2*delay, 200*time.Millisecond)
 	}
+}
+
+func (s *Store) readMutationFence(ctx context.Context, normalized store.ControllerEpochFence, mode epochMutationMode) (*coordinationv1.Lease, store.ControllerEpoch, error) {
+	lease := &coordinationv1.Lease{}
+	key := types.NamespacedName{Namespace: s.controlNamespace, Name: controllerEpochLeaseName(normalized.Name)}
+	if err := s.readClient().Get(ctx, key, lease); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, store.ControllerEpoch{}, store.ConflictErrorf("controller epoch %q does not exist", normalized.Name)
+		}
+		return nil, store.ControllerEpoch{}, mapKubernetesError("get controller epoch fence Lease", err)
+	}
+	current, err := controllerEpochFromLease(normalized.Name, lease)
+	if err != nil {
+		return nil, store.ControllerEpoch{}, err
+	}
+	if current.Epoch != normalized.Epoch || current.HolderID != normalized.HolderID {
+		return nil, store.ControllerEpoch{}, store.ConflictErrorf("controller epoch fence %s/%d/%s does not match current %d/%s", normalized.Name, normalized.Epoch, normalized.HolderID, current.Epoch, current.HolderID)
+	}
+	object, err := s.getControllerEpochObject(ctx, normalized.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, store.ControllerEpoch{}, store.ConflictErrorf(
+			"controller epoch object %q is missing while authoritative Lease %q exists",
+			controllerEpochObjectName(normalized.Name), lease.Name,
+		)
+	}
+	if err != nil {
+		return nil, store.ControllerEpoch{}, err
+	}
+	if err := validateControllerEpochObjectLeaseUID(object, lease); err != nil {
+		return nil, store.ControllerEpoch{}, err
+	}
+	if err := validateControllerEpochObjectForLease(object, current, lease.Name); err != nil {
+		return nil, store.ControllerEpoch{}, err
+	}
+	if hold := storageRecordFromObject(object).Hold; hold != nil && mode != recoveryEpochMutation {
+		return nil, store.ControllerEpoch{}, &store.StorageHoldError{Hold: *hold}
+	}
+	return lease, current, nil
+}
+
+func (s *Store) tryMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (epochSnapshot, error) {
+	lease, current, err := s.readMutationFence(ctx, fence, mode)
+	if err != nil {
+		return epochSnapshot{}, err
+	}
+	active, expires, err := controllerEpochMutationLock(lease)
+	if err != nil {
+		return epochSnapshot{}, err
+	}
+	waiting := false
+	if mode != recoveryEpochMutation && s.epochMutations != nil {
+		waiting, err = s.requestWaiting(ctx, fence.Name, lease)
+		if err != nil {
+			return epochSnapshot{}, err
+		}
+	}
+	if p := s.interlock.parked; p != nil {
+		if mode == batchedEpochMutation && !waiting && s.canReuse(p, fence, lease, expires) {
+			return s.takeParked().snapshot, nil
+		}
+		if err := s.releaseParked(ctx); err != nil {
+			return epochSnapshot{}, err
+		}
+		return epochSnapshot{}, mutationContention(store.ConflictErrorf("refresh the released controller epoch Lease"))
+	}
+	if waiting {
+		return epochSnapshot{}, mutationContention(store.ConflictErrorf("controller epoch %q has a waiting successor", fence.Name))
+	}
+	if active && expires.After(time.Now()) {
+		if mode == recoveryEpochMutation {
+			s.requestHandoff(ctx, lease, current, fence.HolderID)
+		}
+		return epochSnapshot{}, mutationContention(store.ConflictErrorf("controller epoch %q is serializing another control-store mutation until %s", fence.Name, expires.Format(time.RFC3339Nano)))
+	}
+	return s.acquireFreshMutation(ctx, lease, current, mode)
+}
+
+func mutationContention(err error) error {
+	return fmt.Errorf("%w: %w", store.ErrControllerEpochMutationContention, err)
+}
+
+func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.Lease, current store.ControllerEpoch, mode epochMutationMode) (epochSnapshot, error) {
+	updated := lease.DeepCopy()
+	if updated.Annotations == nil {
+		updated.Annotations = map[string]string{}
+	}
+	id := uuid.NewString()
+	written := time.Now()
+	updated.Annotations[annotationMutationToken] = id
+	updated.Annotations[annotationMutationExpiresAt] = formatTime(written.Add(interlockLifetime).UTC())
+	if err := s.client.Update(ctx, updated); err != nil {
+		mapped := mapKubernetesError("acquire controller epoch mutation fence", err)
+		if !apierrors.IsConflict(err) {
+			return epochSnapshot{}, mapped
+		}
+		if mode == recoveryEpochMutation {
+			s.requestHandoff(ctx, lease, current, current.HolderID)
+		}
+		return epochSnapshot{}, mutationContention(mapped)
+	}
+	snapshot := epochSnapshot{Name: current.Name, Epoch: current.Epoch, HolderID: current.HolderID,
+		LeaseResourceVersion: updated.ResourceVersion, MutationLease: updated, LocalMutationSlot: s.epochMutations != nil,
+		writtenAt: written, reusable: mode == batchedEpochMutation && s.interlock.enabled}
+	snapshot.MutationToken = id
+	if mode == recoveryEpochMutation {
+		s.clearHandoff(ctx, lease)
+	}
+	if time.Since(written) >= interlockWorkLimit {
+		_ = s.removeOrRetry(context.Background(), snapshot, 0)
+		return epochSnapshot{}, context.DeadlineExceeded
+	}
+	return snapshot, nil
 }
 
 func controllerEpochMutationLock(lease *coordinationv1.Lease) (bool, time.Time, error) {
@@ -1011,17 +1073,33 @@ func controllerEpochMutationLock(lease *coordinationv1.Lease) (bool, time.Time, 
 }
 
 func (s *Store) releaseControllerEpochMutation(snapshot epochSnapshot) {
+	if batch := snapshot.batch; batch != nil {
+		if snapshot.cancel != nil {
+			snapshot.cancel()
+		}
+		if batch.permits != nil {
+			<-batch.permits
+		}
+		s.leaveMutationBatch(batch)
+		return
+	}
 	if snapshot.LocalMutationSlot && s.epochMutations != nil {
-		defer s.epochMutations.Release(1)
+		defer s.releaseMutationSlot()
 	}
 	if snapshot.MutationToken == "" || snapshot.MutationLease == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	if s.canPark(snapshot) {
+		s.park(snapshot, 0)
+		return
+	}
+	_ = s.removeOrRetry(context.Background(), snapshot, 0)
+}
+
+func (s *Store) removeMutationToken(ctx context.Context, snapshot epochSnapshot) error {
 	lease := snapshot.MutationLease.DeepCopy()
-	_ = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		if lease.Annotations[annotationMutationToken] != snapshot.MutationToken || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != snapshot.HolderID {
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		if lease.UID != snapshot.MutationLease.UID || lease.Annotations[annotationMutationToken] != snapshot.MutationToken || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != snapshot.HolderID {
 			return nil
 		}
 		epoch, err := parsePositiveInt64("controller epoch", lease.Annotations[annotationControllerEpoch])

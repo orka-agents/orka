@@ -1,0 +1,253 @@
+package kube
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/store"
+	"github.com/stretchr/testify/require"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+)
+
+type interlockFixture struct {
+	s     *Store
+	raw   client.WithWatch
+	fence store.ControllerEpochFence
+}
+
+func newInterlockFixture(t *testing.T) interlockFixture {
+	t.Helper()
+	_, raw, fence := newTestStoreWithEpoch(t)
+	s, err := New(raw, testControlNamespace, WithAPIReader(raw), WithControllerEpochInterlockHold(true))
+	require.NoError(t, err)
+	return interlockFixture{s: s, raw: raw.(client.WithWatch), fence: fence}
+}
+
+func (f interlockFixture) lease(t *testing.T) *coordinationv1.Lease {
+	t.Helper()
+	l := &coordinationv1.Lease{}
+	require.NoError(t, f.raw.Get(t.Context(), client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochLeaseName(f.fence.Name)}, l))
+	return l
+}
+
+func (f interlockFixture) step(t *testing.T) string {
+	t.Helper()
+	ctx, snapshot, err := f.s.requireRecordMutation(t.Context(), f.fence, mutationRecord{promptAttemptNamePrefix, "a"})
+	require.NoError(t, err)
+	defer f.s.releaseControllerEpochMutation(snapshot)
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok)
+	require.LessOrEqual(t, time.Until(deadline), epochMutationWorkTimeout)
+	require.LessOrEqual(t, deadline.Sub(snapshot.writtenAt), interlockWorkLimit)
+	return snapshot.LeaseResourceVersion
+}
+
+func TestInterlockNeedsExplicitAPIReader(t *testing.T) {
+	_, raw, _ := newTestStoreWithEpoch(t)
+	_, err := New(raw, testControlNamespace, WithControllerEpochInterlockHold(true))
+	require.ErrorContains(t, err, "uncached Kubernetes API reader")
+	_, err = New(raw, testControlNamespace, WithControllerEpochInterlockHold(false))
+	require.NoError(t, err)
+	_, err = New(raw, testControlNamespace, WithControllerEpochInterlockHold(true), WithAPIReader(raw))
+	require.NoError(t, err)
+}
+
+func TestInterlockIdleAndAbsoluteRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		version := f.step(t)
+		for range 12 {
+			time.Sleep(400 * time.Millisecond)
+			require.Equal(t, version, f.step(t))
+		}
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+		next := f.step(t)
+		require.NotEqual(t, version, next)
+		time.Sleep(interlockIdle - time.Millisecond)
+		require.Equal(t, next, f.step(t))
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		require.Equal(t, next, f.lease(t).ResourceVersion)
+		time.Sleep(interlockIdle)
+		synctest.Wait()
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+	})
+}
+
+func TestInterlockRevalidatesAuthorityAndHold(t *testing.T) {
+	for _, tc := range []string{"version", "replacement", "mirror", "hold", "expiry", "exclusive", "shutdown"} {
+		t.Run(tc, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newInterlockFixture(t)
+				ctx := t.Context()
+				previous := f.step(t)
+				l := f.lease(t)
+				object := &corev1alpha1.ControllerEpoch{}
+				require.NoError(t, f.raw.Get(ctx, client.ObjectKey{Namespace: testControlNamespace, Name: controllerEpochObjectName(f.fence.Name)}, object))
+				var want error
+				switch tc {
+				case "version":
+					l.Annotations["core.orka.ai/test"] = "modified"
+					require.NoError(t, f.raw.Update(ctx, l))
+				case "replacement":
+					require.NoError(t, f.raw.Delete(ctx, l))
+					l.ResourceVersion, l.UID = "", ""
+					require.NoError(t, f.raw.Create(ctx, l))
+					want = store.ErrConflict
+				case "mirror":
+					object.Status.HolderID = "changed"
+					require.NoError(t, f.raw.Status().Update(ctx, object))
+					_, _, err := f.s.requireRecordMutation(ctx, f.fence, mutationRecord{promptAttemptNamePrefix, "b"})
+					require.ErrorContains(t, err, "conflicts with authoritative Lease holder")
+					require.NotErrorIs(t, err, store.ErrControllerEpochMutationContention)
+					require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+					return
+				case "hold":
+					_, err := f.s.HoldStorage(ctx, f.fence, testStorageHold("pause"))
+					require.NoError(t, err)
+					want = store.ErrStorageRecoveryRequired
+				case "expiry":
+					f.s.interlock.parked.snapshot.writtenAt = time.Now().Add(-interlockReuseLimit)
+				case "exclusive":
+					require.NoError(t, f.s.WithControllerEpochMutation(ctx, f.fence, func(context.Context) error {
+						require.NotEqual(t, previous, f.lease(t).ResourceVersion)
+						return nil
+					}))
+					require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+				case "shutdown":
+					require.NoError(t, f.s.StopControllerEpochInterlock(ctx))
+					require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+				}
+				if want != nil {
+					_, _, err := f.s.requireRecordMutation(ctx, f.fence, mutationRecord{promptAttemptNamePrefix, "b"})
+					require.ErrorIs(t, err, want)
+					if tc == "replacement" {
+						require.Equal(t, l.ResourceVersion, f.lease(t).ResourceVersion)
+					}
+					return
+				}
+				require.NotEqual(t, previous, f.step(t))
+				if tc == "shutdown" {
+					require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+				}
+				require.NoError(t, f.s.ReleaseHeldControllerEpochInterlock(ctx))
+			})
+		})
+	}
+}
+
+func TestInterlockLostReleaseCannotClearNextLease(t *testing.T) {
+	for _, applied := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newInterlockFixture(t)
+			ctx := t.Context()
+			prior := f.step(t)
+			var uncertain *coordinationv1.Lease
+			f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if l, ok := obj.(*coordinationv1.Lease); ok && l.Annotations[annotationMutationToken] == "" && uncertain == nil {
+						uncertain = l.DeepCopy()
+						if applied {
+							if err := c.Update(ctx, obj, opts...); err != nil {
+								return err
+							}
+						}
+						return context.DeadlineExceeded
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			})
+			require.ErrorIs(t, f.s.ReleaseHeldControllerEpochInterlock(ctx), context.DeadlineExceeded)
+			require.NotNil(t, uncertain)
+			require.Positive(t, f.s.interlock.parked.retry)
+			next := f.step(t)
+			require.NotEqual(t, prior, next)
+			require.True(t, apierrors.IsConflict(f.raw.Update(ctx, uncertain)))
+			time.Sleep(150 * time.Millisecond)
+			synctest.Wait()
+			require.Equal(t, next, f.lease(t).ResourceVersion)
+			require.NoError(t, f.s.ReleaseHeldControllerEpochInterlock(ctx))
+		})
+	}
+}
+
+func TestInterlockBackgroundRemovalAndDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		ctx := t.Context()
+		var failed atomic.Bool
+		f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if l, ok := obj.(*coordinationv1.Lease); ok && l.Annotations[annotationMutationToken] == "" && failed.CompareAndSwap(false, true) {
+					return errors.New("lost connection")
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		})
+		first := f.step(t)
+		time.Sleep(interlockIdle)
+		synctest.Wait()
+		require.True(t, failed.Load())
+		require.Equal(t, first, f.lease(t).ResourceVersion)
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+		_, active, err := f.s.requireRecordMutation(ctx, f.fence, mutationRecord{promptAttemptNamePrefix, "active"})
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- f.s.StopControllerEpochInterlock(ctx) }()
+		synctest.Wait()
+		require.True(t, f.s.interlock.stopping.Load())
+		require.Equal(t, active.LeaseResourceVersion, f.lease(t).ResourceVersion)
+		f.s.releaseControllerEpochMutation(active)
+		require.NoError(t, <-done)
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+	})
+}
+
+func TestInterlockCancelledParticipantDisablesReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		require.NoError(t, f.s.epochMutations.Acquire(t.Context(), 1))
+		participants := make(chan epochSnapshot, 2)
+		failures := make(chan error, 2)
+		for _, id := range []string{"one", "two"} {
+			go func() {
+				call := t.Context()
+				if id == "one" {
+					call = ctx
+				}
+				_, snap, err := f.s.requireRecordMutation(call, f.fence, mutationRecord{promptAttemptNamePrefix, id})
+				if err != nil {
+					failures <- err
+					return
+				}
+				participants <- snap
+			}()
+		}
+		synctest.Wait()
+		f.s.epochMutations.Release(1)
+		synctest.Wait()
+		require.Empty(t, failures)
+		require.Len(t, participants, 2)
+		first, last := <-participants, <-participants
+		require.Equal(t, first.LeaseResourceVersion, last.LeaseResourceVersion)
+		cancel()
+		f.s.releaseControllerEpochMutation(first)
+		require.Equal(t, first.LeaseResourceVersion, f.lease(t).ResourceVersion)
+		f.s.releaseControllerEpochMutation(last)
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+	})
+}
