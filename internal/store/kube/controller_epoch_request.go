@@ -10,18 +10,20 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
-	epochRequestPrefix   = "controller-epoch-takeover-"
-	requestFromEpoch     = "core.orka.ai/epoch-takeover-from-epoch"
-	requestBy            = "core.orka.ai/epoch-takeover-requested-by"
-	requestNonce         = "core.orka.ai/epoch-takeover-nonce"
-	requestProbeInterval = 250 * time.Millisecond
-	requestRenewInterval = 500 * time.Millisecond
-	requestLifetime      = 1750 * time.Millisecond
+	epochRequestPrefix    = "controller-epoch-takeover-"
+	requestFromEpoch      = "core.orka.ai/epoch-takeover-from-epoch"
+	requestBy             = "core.orka.ai/epoch-takeover-requested-by"
+	requestNonce          = "core.orka.ai/epoch-takeover-nonce"
+	requestProbeInterval  = 250 * time.Millisecond
+	requestRenewInterval  = 500 * time.Millisecond
+	requestLifetime       = 1750 * time.Millisecond
+	requestClockAllowance = 30 * time.Second
 )
 
 type epochRequests struct {
@@ -66,6 +68,9 @@ func (s *Store) requestWaiting(ctx context.Context, name string, lease *coordina
 	}
 	r.nextProbe = now.Add(requestProbeInterval)
 	if err != nil || !targetsEpoch(req, lease) {
+		return false, nil
+	}
+	if renewed := req.Spec.RenewTime; renewed != nil && time.Since(renewed.Time) > requestLifetime+requestClockAllowance {
 		return false, nil
 	}
 	seen := &r.observed
@@ -124,6 +129,8 @@ func (s *Store) requestHandoff(ctx context.Context, lease *coordinationv1.Lease,
 	req.Annotations[requestFromEpoch] = strconv.FormatInt(epoch.Epoch, 10)
 	req.Annotations[requestBy] = holder
 	req.Annotations[requestNonce] = uuid.NewString()
+	renewed := metav1.NewMicroTime(time.Now())
+	req.Spec.RenewTime = &renewed
 	if create {
 		err = s.client.Create(ctx, req)
 	} else {

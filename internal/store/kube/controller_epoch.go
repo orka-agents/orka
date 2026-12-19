@@ -996,24 +996,18 @@ func (s *Store) tryMutation(ctx context.Context, fence store.ControllerEpochFenc
 	if err != nil {
 		return epochSnapshot{}, err
 	}
-	if s.epochMutations != nil && s.interlock.uncertain != nil {
-		lost := s.interlock.uncertain
-		if lease.UID == lost.MutationLease.UID && lease.Annotations[annotationMutationToken] == lost.MutationToken {
-			lost.MutationLease = lease
-			s.interlock.uncertain = nil
-			if err := s.removeOrRetry(ctx, *lost, 0); err != nil {
+	if s.epochMutations != nil {
+		if lost, ok := s.interlock.resolveAcquisitions(lease); ok {
+			if err := s.removeOrRetry(ctx, lost, 0); err != nil {
 				return epochSnapshot{}, err
 			}
 			return epochSnapshot{}, mutationContention(store.ConflictErrorf("refresh the reconciled controller epoch Lease"))
-		}
-		if time.Since(lost.writtenAt) >= interlockLifetime || lease.ResourceVersion != lost.MutationLease.ResourceVersion {
-			s.interlock.uncertain = nil
 		}
 	}
 	waiting := false
 	if mode != recoveryEpochMutation && s.epochMutations != nil {
 		waiting, err = s.requestWaiting(ctx, fence.Name, lease)
-		if err != nil {
+		if err != nil && (s.interlock.enabled || s.interlock.parked != nil || ctx.Err() != nil) {
 			return epochSnapshot{}, err
 		}
 	}
@@ -1034,6 +1028,9 @@ func (s *Store) tryMutation(ctx context.Context, fence store.ControllerEpochFenc
 			s.requestHandoff(ctx, lease, current, fence.HolderID)
 		}
 		return epochSnapshot{}, mutationContention(store.ConflictErrorf("controller epoch %q is serializing another control-store mutation until %s", fence.Name, expires.Format(time.RFC3339Nano)))
+	}
+	if s.epochMutations != nil && len(s.interlock.uncertain) >= maxUnresolvedAcquisitions {
+		return epochSnapshot{}, mutationContention(store.ConflictErrorf("controller epoch has too many unresolved acquisitions"))
 	}
 	return s.acquireFreshMutation(ctx, lease, current, mode)
 }
@@ -1085,7 +1082,10 @@ func (s *Store) reconcileFailedAcquisition(lease *coordinationv1.Lease, current 
 	err := s.readClient().Get(ctx, types.NamespacedName{Namespace: lease.Namespace, Name: lease.Name}, observed)
 	if err != nil || observed.ResourceVersion == lease.ResourceVersion {
 		if lost.LocalMutationSlot {
-			s.interlock.uncertain = &lost
+			if s.interlock.uncertain == nil {
+				s.interlock.uncertain = make(map[string]epochSnapshot)
+			}
+			s.interlock.uncertain[id] = lost
 		}
 		return
 	}

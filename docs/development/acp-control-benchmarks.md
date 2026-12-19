@@ -212,8 +212,10 @@ Kubernetes objects and waits for ownership.
 * If the acquisition response is lost, the batch fails without starting
   its writes. The store checks the live Lease and removes only the token
   it attempted to acquire. If the read fails or sees the original version,
-  the next writer can recognize the most recent late acquisition. A crash
-  or another lost response can still require waiting for expiry.
+  the store retains each unresolved acquisition until the Lease changes
+  or the token expires. At 256 unresolved attempts it returns contention
+  instead of issuing more writes. Shutdown checks outstanding attempts
+  and reports an error if it cannot confirm release before its deadline.
 * A named Task lookup still verifies the UID, owner state and deletion
   markers before and after creation. Callers with only a UID retain the
   namespace scan. The Task name stays out of stored records and digests.
@@ -396,6 +398,10 @@ to yield. Only a successful update of the authoritative Lease can confer
 ownership. A busy writer normally probes between groups at 250 ms
 intervals. An observed request revision stops admitting writes for at
 most 1.75 seconds on the writer's local clock. A caller can renew it.
+The writer ignores renewals older than that window plus 30 seconds
+for clock skew. With reuse off and no parked token, a failed advisory
+probe still permits a fresh conditional update of the authoritative Lease.
+A failed probe cannot authorize reuse.
 
 A contender renews at most every 500 ms. If the authoritative revision
 stays unchanged through the five-second reuse window and the 1.75-second

@@ -65,7 +65,8 @@ func (t *controlStoreTransport) RoundTrip(r *http.Request) (*http.Response, erro
 	if strings.HasSuffix(r.URL.Path, "/tasks") && r.Method == http.MethodGet {
 		t.taskLists.Add(1)
 	}
-	if strings.Contains(r.URL.Path, "/leases/"+controllerEpochLeasePrefix) || strings.Contains(r.URL.Path, "/controllerepochs/") {
+	if strings.Contains(r.URL.Path, "/leases/"+controllerEpochLeasePrefix) ||
+		strings.Contains(r.URL.Path, "/leases/"+epochRequestPrefix) || strings.Contains(r.URL.Path, "/controllerepochs/") {
 		t.fenceCalls.Add(1)
 		latency = &t.fenceTime
 	} else if sample, ok := r.Context().Value(mutationTimingKey{}).(*mutationTiming); ok && sample.firstRecord == 0 {
@@ -316,4 +317,21 @@ func reportControlMutations(b *testing.B, counter *controlStoreCounts, samples [
 	if failures > 0 || len(latencies) != len(samples) {
 		b.Fatalf("%d/%d successful, %.1f mutations/s, %.1f ms p95, %d contention errors, %d failures, first error %v", len(latencies), len(samples), count/b.Elapsed().Seconds(), p(latencies, 95), contention, failures, first)
 	}
+}
+
+func TestHandoffProbeCountsAsFence(t *testing.T) {
+	sample := &mutationTiming{start: time.Now().Add(-time.Second)}
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), mutationTimingKey{}, sample))
+	cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/leases/"+epochRequestPrefix+"test", nil)
+	require.NoError(t, err)
+	counter := &controlStoreCounts{delay: time.Hour}
+	transport := controlStoreTransport{controlStoreCounts: counter}
+	response, err := transport.RoundTrip(req)
+	if response != nil {
+		response.Body.Close()
+	}
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, int64(1), counter.fenceCalls.Load())
+	require.Zero(t, sample.firstRecord)
 }

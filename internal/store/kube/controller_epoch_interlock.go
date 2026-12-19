@@ -7,14 +7,17 @@ import (
 
 	"github.com/orka-agents/orka/internal/store"
 	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
-	interlockIdle           = 500 * time.Millisecond
-	interlockReuseLimit     = 5 * time.Second
-	interlockLifetime       = 2 * time.Minute
-	interlockWorkLimit      = interlockLifetime / 2
-	interlockReleaseTimeout = 5 * time.Second
+	maxUnresolvedAcquisitions = 256
+	interlockIdle             = 500 * time.Millisecond
+	interlockReuseLimit       = 5 * time.Second
+	interlockLifetime         = 2 * time.Minute
+	interlockWorkLimit        = interlockLifetime / 2
+	interlockReleaseTimeout   = 5 * time.Second
 )
 
 func WithControllerEpochInterlockHold(enabled bool) Option {
@@ -26,15 +29,16 @@ func WithControllerEpochInterlockHold(enabled bool) Option {
 
 type epochInterlock struct {
 	parked    *parkedMutation
-	uncertain *epochSnapshot
+	uncertain map[string]epochSnapshot
 	stopping  atomic.Bool
 	enabled   bool
 }
 
 type parkedMutation struct {
-	snapshot epochSnapshot
-	timer    *time.Timer
-	retry    time.Duration
+	snapshot  epochSnapshot
+	idleUntil time.Time
+	timer     *time.Timer
+	retry     time.Duration
 }
 
 func (s *Store) canPark(snapshot epochSnapshot) bool {
@@ -44,7 +48,7 @@ func (s *Store) canPark(snapshot epochSnapshot) bool {
 
 func (s *Store) canReuse(held *parkedMutation, fence store.ControllerEpochFence, lease *coordinationv1.Lease, expires time.Time) bool {
 	previous := held.snapshot
-	return held.retry == 0 && s.canPark(previous) && previous.fence() == fence &&
+	return held.retry == 0 && time.Now().Before(held.idleUntil) && s.canPark(previous) && previous.fence() == fence &&
 		previous.MutationLease.UID == lease.UID && previous.LeaseResourceVersion == lease.ResourceVersion &&
 		lease.Annotations[annotationMutationToken] == previous.MutationToken &&
 		expires.After(time.Now().Add(interlockWorkLimit))
@@ -64,6 +68,7 @@ func (s *Store) park(snapshot epochSnapshot, retry time.Duration) {
 	delay := retry
 	if delay == 0 {
 		delay = min(interlockIdle, interlockReuseLimit-time.Since(snapshot.writtenAt))
+		p.idleUntil = time.Now().Add(delay)
 	}
 	s.interlock.parked = p
 	p.timer = time.AfterFunc(delay, func() {
@@ -103,7 +108,13 @@ func (s *Store) ReleaseHeldControllerEpochInterlock(ctx context.Context) error {
 		return err
 	}
 	defer s.epochMutations.Release(1)
-	return s.releaseParked(ctx)
+	if err := s.releaseParked(ctx); err != nil {
+		return err
+	}
+	if s.interlock.stopping.Load() {
+		return s.drainAcquisitions(ctx)
+	}
+	return nil
 }
 
 func (s *Store) StopControllerEpochInterlock(ctx context.Context) error {
@@ -115,8 +126,54 @@ func (s *Store) StopControllerEpochInterlock(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func (i *epochInterlock) resolveAcquisitions(lease *coordinationv1.Lease) (epochSnapshot, bool) {
+	var match epochSnapshot
+	for id, lost := range i.uncertain {
+		if time.Since(lost.writtenAt) >= interlockLifetime {
+			delete(i.uncertain, id)
+			continue
+		}
+		original := lost.MutationLease
+		if original.Name != lease.Name || original.Namespace != lease.Namespace {
+			continue
+		}
+		if lease.UID == original.UID && lease.ResourceVersion == original.ResourceVersion {
+			continue
+		}
+		delete(i.uncertain, id)
+		if lease.UID == original.UID && lease.Annotations[annotationMutationToken] == id {
+			lost.MutationLease = lease
+			match = lost
+		}
+	}
+	return match, match.MutationLease != nil
+}
+
+func (s *Store) drainAcquisitions(ctx context.Context) error {
+	for id, lost := range s.interlock.uncertain {
+		lease := &coordinationv1.Lease{}
+		err := s.readClient().Get(ctx, client.ObjectKeyFromObject(lost.MutationLease), lease)
+		if apierrors.IsNotFound(err) {
+			delete(s.interlock.uncertain, id)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if match, ok := s.interlock.resolveAcquisitions(lease); ok {
+			if err := s.removeOrRetry(ctx, match, 0); err != nil {
+				return err
+			}
+		}
+		if _, pending := s.interlock.uncertain[id]; pending {
+			return store.ErrControllerEpochMutationContention
+		}
+	}
+	return nil
 }

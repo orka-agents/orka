@@ -311,3 +311,69 @@ func TestInterlockLostAcquisitionResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestInterlockLateAcquisitions(t *testing.T) {
+	for _, mode := range []string{"next", "stop", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newInterlockFixture(t)
+				var attempts []*coordinationv1.Lease
+				f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+					Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+						l := obj.(*coordinationv1.Lease)
+						attempts = append(attempts, l.DeepCopy())
+						return context.DeadlineExceeded
+					},
+				})
+				for range 2 {
+					_, _, err := f.s.requireRecordMutation(t.Context(), f.fence, mutationRecord{promptAttemptNamePrefix, "a"})
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+				}
+				require.Len(t, attempts, 2)
+				f.s.client = f.raw
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if mode == "timeout" {
+					require.ErrorIs(t, f.s.StopControllerEpochInterlock(ctx), context.DeadlineExceeded)
+					return
+				}
+				require.NoError(t, f.raw.Update(ctx, attempts[0]))
+				if mode == "next" {
+					f.step(t)
+				}
+				require.NoError(t, f.s.StopControllerEpochInterlock(ctx))
+				require.Empty(t, f.s.interlock.uncertain)
+				require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+			})
+		})
+	}
+}
+
+func TestInterlockIdleDeadlineWhileSlotHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		version := f.step(t)
+		require.NoError(t, f.s.epochMutations.Acquire(t.Context(), 1))
+		time.Sleep(interlockIdle)
+		_, err := f.s.tryMutation(t.Context(), f.fence, batchedEpochMutation)
+		f.s.epochMutations.Release(1)
+		require.ErrorIs(t, err, store.ErrControllerEpochMutationContention)
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+		require.NotEqual(t, version, f.step(t))
+		require.NoError(t, f.s.ReleaseHeldControllerEpochInterlock(t.Context()))
+	})
+}
+
+func TestAdmissionRejectsExpiredQueue(t *testing.T) {
+	ctx := t.Context()
+	wait, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, permits := range []chan struct{}{nil, make(chan struct{}, 1)} {
+		group := &epochMutationBatch{permits: permits, deadline: time.Now().Add(time.Minute)}
+		group.remaining.Store(1)
+		_, _, err := new(Store).admitMutation(ctx, wait, group)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Zero(t, group.remaining.Load())
+		require.Empty(t, permits)
+	}
+}

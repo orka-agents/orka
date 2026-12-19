@@ -210,9 +210,17 @@ func waitForEpochHandoff(b testing.TB, ctx context.Context, successor *Store, ep
 		if time.Since(begin) > handoffBudget {
 			b.Fatalf("no handoff in %s: %v", handoffBudget, err)
 		}
-		observed, readErr := successor.GetControllerEpoch(ctx, fence.Name)
-		require.NoError(b, readErr)
-		require.Equal(b, epoch, observed)
+		for attempt := 1; ; attempt++ {
+			require.Less(b, time.Since(begin), handoffBudget)
+			observed, readErr := successor.GetControllerEpoch(ctx, fence.Name)
+			if !errors.Is(readErr, store.ErrControllerEpochMutationContention) {
+				require.NoError(b, readErr)
+				require.Equal(b, epoch, observed)
+				break
+			}
+			require.NoError(b, ctx.Err())
+			time.Sleep(store.ControllerEpochCASRetryDelay(attempt, true))
+		}
 		contention := mode == "epoch" && errors.Is(err, store.ErrControllerEpochMutationContention)
 		time.Sleep(store.ControllerEpochCASRetryDelay(tries, contention))
 	}

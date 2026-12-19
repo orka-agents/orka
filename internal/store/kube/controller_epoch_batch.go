@@ -191,6 +191,10 @@ func (s *Store) admitMutation(ctx, wait context.Context, group *epochMutationBat
 		}
 		cancel()
 	}
+	if err := wait.Err(); err != nil {
+		s.releaseControllerEpochMutation(snapshot)
+		return ctx, epochSnapshot{}, err
+	}
 	if !time.Now().Before(group.deadline) {
 		s.releaseControllerEpochMutation(snapshot)
 		return ctx, epochSnapshot{}, context.DeadlineExceeded

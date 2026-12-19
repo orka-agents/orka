@@ -249,3 +249,37 @@ func TestEpochRequestResumesAfterDeletionOrProgress(t *testing.T) {
 		require.NotEqual(t, renewed.ResourceVersion, send().ResourceVersion)
 	})
 }
+
+func TestEpochRequestExpiredBeforeFirstProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		c := f.contender(t)
+		l := f.lease(t)
+		ctx := t.Context()
+		c.RequestControllerEpochHandoff(ctx, f.fence.Name, "successor", 1)
+		f.s.requests.nextProbe = time.Now()
+		time.Sleep(time.Hour)
+		waiting, err := f.s.requestWaiting(ctx, f.fence.Name, l)
+		require.NoError(t, err)
+		require.False(t, waiting)
+	})
+}
+
+func TestEpochRequestUnavailableWithoutReuse(t *testing.T) {
+	f := newInterlockFixture(t)
+	f.s.interlock.enabled = false
+	f.s.requests.nextProbe = time.Now()
+	var probed bool
+	f.s.reader = interceptor.NewClient(f.raw, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key == f.s.requestKey(f.fence.Name) {
+				probed = true
+				return errors.New("request read failed")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	f.step(t)
+	require.True(t, probed)
+	require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+}
