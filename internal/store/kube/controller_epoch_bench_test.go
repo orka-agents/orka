@@ -329,7 +329,7 @@ func TestHandoffProbeCountsAsFence(t *testing.T) {
 	transport := controlStoreTransport{controlStoreCounts: counter}
 	response, err := transport.RoundTrip(req)
 	if response != nil {
-		response.Body.Close()
+		require.NoError(t, response.Body.Close())
 	}
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, int64(1), counter.fenceCalls.Load())
