@@ -747,3 +747,66 @@ func TestPatchTaskMatchesCurrentFindingOccurrenceRejectsStaleScanRunAndAcceptsGe
 		t.Fatalf("expected generic 'job failed' message with attested exit code 1 to advance to patched task, got pending=%v problem=%q err=%v", pending, problem, err)
 	}
 }
+
+func TestEvaluatePatchVerificationStepClassifiesBaseBuildFailureAndMissingDeps(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA := strings.Repeat("a", 40)
+	patchedSHA := strings.Repeat("b", 40)
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan-classify", Namespace: "default", UID: types.UID("scan-classify-uid")},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example",
+			Branch:  "main",
+			SubPath: "services/api",
+		},
+	}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch-1", Namespace: "default"}}
+	finding := &store.Finding{ID: "fnd-1", ScanRunID: "run-1"}
+	plan := patchVerificationStep{
+		image:                 testPatchVerificationImage,
+		command:               "go test -json ./...",
+		timeout:               patchVerifyTimeout,
+		requireFailBeforePass: true,
+	}
+
+	t.Run("go test exit code 2 rejected as build_failed", func(t *testing.T) {
+		baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+		baseTask.Status = corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 2 (reason=Error)",
+		}
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+		pending, verification, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+		if err != nil || pending {
+			t.Fatalf("evaluatePatchVerificationStep() = (pending=%v, err=%v), want terminal rejection", pending, err)
+		}
+		if !strings.Contains(problem, security.VerificationFailureClassBuildFailed) {
+			t.Fatalf("problem = %q, want %q", problem, security.VerificationFailureClassBuildFailed)
+		}
+		if verification == nil || verification.Status != patchVerifyStatusFailed || verification.BaseEvidence == nil || verification.BaseEvidence.Classification != security.VerificationFailureClassBuildFailed || verification.SubPath != "services/api" {
+			t.Fatalf("unexpected verification record: %#v", verification)
+		}
+	})
+
+	t.Run("exit code 125 reported as unavailable", func(t *testing.T) {
+		baseTask := buildDesiredPatchVerifyTask(scan, patchTask, finding, patchVerifyPhaseBase, baseSHA, plan.image, plan.command, plan.timeout, false)
+		baseTask.Status = corev1alpha1.TaskStatus{
+			Phase:   corev1alpha1.TaskPhaseFailed,
+			Message: "job failed: container exited with code 125 (reason=Error)",
+		}
+		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan, baseTask).Build()
+		reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme}
+		pending, verification, problem, err := reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, finding, baseSHA, patchedSHA, plan)
+		if err != nil || pending {
+			t.Fatalf("evaluatePatchVerificationStep() = (pending=%v, err=%v), want terminal unavailable", pending, err)
+		}
+		if !strings.Contains(problem, security.VerificationFailureClassUnavailable) {
+			t.Fatalf("problem = %q, want %q", problem, security.VerificationFailureClassUnavailable)
+		}
+		if verification == nil || verification.Status != patchVerifyStatusUnavail || verification.BaseEvidence == nil || verification.BaseEvidence.Classification != security.VerificationFailureClassUnavailable {
+			t.Fatalf("unexpected unavailable verification record: %#v", verification)
+		}
+	})
+}
