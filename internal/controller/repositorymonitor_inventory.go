@@ -1713,7 +1713,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx
 		return len(events) == 1 && events[0].ItemSHA == pr.HeadSHA, err
 	}
 	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, &store.ReviewRecord{MonitorNamespace: monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, TaskName: failure.LastFailureTask, CreatedAt: failure.LastFailureAt})
-	return task != nil && task.Annotations[labels.AnnotationMonitorHeadSHA] == pr.HeadSHA && task.Annotations[labels.AnnotationMonitorReviewLabelRequest] == repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), err
+	if err != nil {
+		return false, err
+	}
+	key := repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy)
+	if task == nil {
+		return r.repositoryMonitorLaunchMatchesLabel(ctx, monitor, pr, failure.LastFailureTask, key)
+	}
+	return task.Annotations[labels.AnnotationMonitorHeadSHA] == pr.HeadSHA && task.Annotations[labels.AnnotationMonitorReviewLabelRequest] == key, nil
 }
 
 func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {

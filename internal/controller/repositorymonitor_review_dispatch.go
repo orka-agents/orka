@@ -247,6 +247,9 @@ func repositoryMonitorReviewTaskDigest(task *corev1alpha1.Task) (string, error) 
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewLaunch(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, name string, created bool, task *corev1alpha1.Task) error {
 	metadata := map[string]any{eventTaskNameField: name, acpSessionOutcomeCreated: created}
+	if task != nil && task.Annotations[labels.AnnotationMonitorReviewLabelRequest] != "" {
+		metadata["labelRequest"] = task.Annotations[labels.AnnotationMonitorReviewLabelRequest]
+	}
 	digest, err := repositoryMonitorReviewTaskDigest(task)
 	if err != nil {
 		return err
@@ -255,6 +258,34 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorReviewLaunch(ctx co
 		metadata["taskDigest"] = digest
 	}
 	return r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, fmt.Sprintf("Pull request #%d review task queued", pr.Number), metadata)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorLaunchMatchesLabel(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, name, key string) (bool, error) {
+	filter := store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewCreatedEvent, Limit: 50}
+	for {
+		events, next, err := r.Store.ListMonitorEvents(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		for i := range events {
+			event := &events[i]
+			if event.ItemSHA != pr.HeadSHA || event.Actor != controllerNameValue || event.RunID == "" || event.ID != store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewCreatedEvent, event.RunID, name) {
+				continue
+			}
+			var receipt struct {
+				TaskName     string `json:"taskName"`
+				LabelRequest string `json:"labelRequest"`
+			}
+			if err := json.Unmarshal([]byte(event.MetadataJSON), &receipt); err != nil {
+				return false, err
+			}
+			return receipt.TaskName == name && receipt.LabelRequest == key, nil
+		}
+		if next == "" {
+			return false, nil
+		}
+		filter.Cursor = next
+	}
 }
 
 func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest) (string, *corev1alpha1.Task, error) {
