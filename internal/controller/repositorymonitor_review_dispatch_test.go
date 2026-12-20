@@ -416,6 +416,11 @@ func TestRepositoryMonitorReviewDispatchRecoversOnlyTheRecordedTask(t *testing.T
 				if err != nil || count != 0 || getErr != nil || item.LastReviewID != task.Name || item.Title != "Updated title" {
 					t.Fatalf("retry created=%d err=%v item=%+v getErr=%v", count, err, item, getErr)
 				}
+			case "reviewer changed":
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(task), task))
+				require.True(t, repositoryMonitorReviewRetired(task.Annotations))
 			case "deleted":
 				if err != nil {
 					t.Fatal(err)
@@ -621,4 +626,38 @@ func TestRepositoryMonitorReviewDigestKeepsReviewMetadata(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEqual(t, before, digest)
 	}
+}
+
+func TestRepositoryMonitorReviewDispatchReplacesStaleValidationSettings(t *testing.T) {
+	ctx := t.Context()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "changed-settings")
+	r.Client = withRepositoryMonitorTaskUIDs(r.Client.(client.WithWatch))
+	monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+	r.Store = &repositoryMonitorQueuedUpsertFailingStore{RepositoryMonitorStore: db, failures: 1}
+	poll := func(id string) (int, error) {
+		_, count, _, err := r.processPullRequestInventoryRun(ctx, monitor, &store.MonitorRun{ID: id}, "orka-agents", "orka")
+		return count, err
+	}
+	count, err := poll("first")
+	require.Error(t, err)
+	require.Equal(t, 1, count)
+	var tasks corev1alpha1.TaskList
+	require.NoError(t, r.List(ctx, &tasks))
+	require.Len(t, tasks.Items, 1)
+	old := tasks.Items[0].DeepCopy()
+	monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: 7 * time.Minute}
+	r.Store = db
+	count, err = poll("retry")
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.NoError(t, r.Get(ctx, client.ObjectKeyFromObject(old), old))
+	require.True(t, repositoryMonitorReviewRetired(old.Annotations))
+	require.Equal(t, string(monitor.UID), old.Labels[repositoryMonitorSupersessionPendingLabel])
+	item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+	require.NoError(t, err)
+	require.NotEmpty(t, item.LastReviewID)
+	require.NotEqual(t, old.Name, item.LastReviewID)
+	count, err = poll("again")
+	require.NoError(t, err)
+	require.Zero(t, count)
 }

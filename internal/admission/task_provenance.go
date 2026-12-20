@@ -73,6 +73,10 @@ var (
 		labels.LabelAHPTurn,
 	}
 
+	controllerManagedReviewLabelKeys = []string{
+		labels.LabelReviewSupersessionPending,
+	}
+
 	controllerManagedSecurityLabelKeys = []string{
 		labels.LabelSecurityMode,
 		labels.LabelSecurityStage,
@@ -83,6 +87,13 @@ var (
 
 	controllerManagedTaskAnnotationKeys = []string{
 		labels.AnnotationCancelRequested,
+		labels.AnnotationMonitorCommandID,
+		labels.AnnotationMonitorReviewCreated,
+		labels.AnnotationMonitorReviewLabelRequest,
+		labels.AnnotationReviewSupersessionHead,
+		labels.AnnotationReviewSupersessionRun,
+		labels.AnnotationReviewSupersessionRecovered,
+		labels.AnnotationReviewSupersessionCleanupWake,
 		labels.AnnotationParentTaskUID,
 		labels.AnnotationParentTaskNamespace,
 		labels.AnnotationRequestedBySource,
@@ -287,7 +298,11 @@ func presentTaskProvenanceFields(task *corev1alpha1.Task, workerTrusted bool) []
 		fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, managedTransactionLabelKeys)...)
 		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, managedTransactionAnnotationKeys)...)
 	}
+	if taskCoordinationOwner(task) == nil {
+		fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
+	}
 	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedSecurityLabelKeys)...)
+	fields = append(fields, presentManagedMapFields(fieldMetadataLabels, task.Labels, controllerManagedReviewLabelKeys)...)
 	fields = append(fields, presentManagedMapFields(fieldMetadataAnnotations, task.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataLabels, task.Labels)...)
 	fields = append(fields, presentManagedPrefixFields(fieldMetadataAnnotations, task.Annotations)...)
@@ -309,11 +324,22 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	}
 	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, controllerManagedTaskAnnotationKeys)...)
 	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedTaskLabelKeys)...)
+	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedReviewLabelKeys)...)
 	fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, controllerManagedSecurityLabelKeys)...)
 	if hasSecurityProvenanceLabel(oldTask.Labels) || hasSecurityProvenanceLabel(newTask.Labels) {
 		fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, []string{labels.LabelCreatedBy})...)
 	}
-	if isPrePushSecurityValidator(oldTask) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
+	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
+	owner := taskAutomationOwner(oldTask)
+	monitorReview := oldTask.Annotations[labels.AnnotationMonitorReviewCreated] != "" || (owner != nil && owner.Kind == "RepositoryMonitor" && oldTask.Annotations[labels.AnnotationMonitorHeadSHA] != "")
+	if monitorReview {
+		fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{
+			labels.AnnotationAgentReadOnly, labels.AnnotationRepositoryMonitorName, labels.AnnotationMonitorItemKind, labels.AnnotationMonitorItemNumber,
+			labels.AnnotationMonitorRunID, labels.AnnotationGitHubRepository,
+			labels.AnnotationRepositoryValidationImage, labels.AnnotationRepositoryValidationSettings,
+		})...)
+	}
+	if (isPrePushSecurityValidator(oldTask) || monitorReview) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
 		fields = append(fields, "spec")
 	}
 	fields = append(fields, changedManagedPrefixFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels)...)

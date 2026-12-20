@@ -31,10 +31,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/metrics"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/security"
@@ -545,6 +548,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to list repository monitor publication Sessions for cleanup")
 	}
 	mutationRetryAfter := r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
+	pendingSupersessions := r.reconcileRepositoryMonitorSupersessions(ctx, monitor)
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor review task")
@@ -573,7 +577,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	}
 
 	requeueAfter := mutationRetryAfter
-	if pendingReviews || publishedReviews || pendingAsks {
+	if pendingSupersessions || pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = minPositiveDuration(requeueAfter, repositoryMonitorValidationRetry)
 	}
 	processedRun, runRetryAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)
@@ -1155,7 +1159,7 @@ func repositoryMonitorRunFailureState(err error) string {
 			return repositoryMonitorRunFailurePermanent
 		}
 	}
-	if errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) || apierrors.IsConflict(err) {
 		return repositoryMonitorRunRetryScheduled
 	}
 	lower := strings.ToLower(err.Error())
@@ -1374,6 +1378,9 @@ func (r *RepositoryMonitorReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.APIReader == nil {
 		r.APIReader = mgr.GetAPIReader()
 	}
+	if err := r.setupRepositoryMonitorValidationWatch(mgr); err != nil {
+		return err
+	}
 	return repositoryMonitorControllerBuilder(mgr).Complete(r)
 }
 
@@ -1384,20 +1391,47 @@ func repositoryMonitorControllerBuilder(mgr ctrl.Manager) *builder.Builder {
 		Named("repositorymonitor")
 }
 
+func (r *RepositoryMonitorReconciler) setupRepositoryMonitorValidationWatch(mgr ctrl.Manager) error {
+	validationCreated := handler.TypedEnqueueRequestsFromMapFunc(repositoryMonitorValidationParentRequests)
+	createOnly := builder.WithPredicates(predicate.Funcs{
+		UpdateFunc:  func(event.UpdateEvent) bool { return false },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	})
+	return builder.TypedControllerManagedBy[repositoryMonitorValidationParent](mgr).
+		Watches(&corev1alpha1.Task{}, validationCreated, createOnly).
+		WatchesMetadata(&corev1.Secret{}, validationCreated, createOnly).
+		Named("repositorymonitor-validation-cleanup").
+		Complete(reconcile.TypedFunc[repositoryMonitorValidationParent](r.reactivateRepositoryMonitorSupersessionCleanup))
+}
+
+func repositoryMonitorValidationParentRequests(_ context.Context, object client.Object) []repositoryMonitorValidationParent {
+	annotations := object.GetAnnotations()
+	monitor := annotations[labels.AnnotationRepositoryMonitorName]
+	parent := metav1.GetControllerOfNoCopy(object)
+	if monitor == "" || object.GetLabels()[labels.LabelPurpose] != repositoryMonitorValidationPurpose || parent == nil ||
+		parent.Kind != taskResourceKind || parent.APIVersion != corev1alpha1.GroupVersion.String() ||
+		string(parent.UID) != annotations[labels.AnnotationParentTaskUID] || parent.Name != annotations[labels.AnnotationParentTaskName] {
+		return nil
+	}
+	return []repositoryMonitorValidationParent{{key: types.NamespacedName{Namespace: object.GetNamespace(), Name: parent.Name}, uid: parent.UID, monitor: monitor}}
+}
+
 func repositoryMonitorOwnedTaskPredicate() predicate.Predicate {
 	return predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldTask, okOld := e.ObjectOld.(*corev1alpha1.Task)
 			newTask, okNew := e.ObjectNew.(*corev1alpha1.Task)
-			if !okOld || !okNew {
-				return true
-			}
-			return newTask.Status.Phase.IsTerminal() ||
-				oldTask.Status.Phase != newTask.Status.Phase ||
-				oldTask.Generation != newTask.Generation ||
-				!oldTask.DeletionTimestamp.Equal(newTask.DeletionTimestamp) ||
-				!maps.Equal(oldTask.Labels, newTask.Labels) ||
-				!maps.Equal(oldTask.Annotations, newTask.Annotations)
+			return !okOld || !okNew || repositoryMonitorOwnedTaskChanged(oldTask, newTask)
 		},
 	}
+}
+
+func repositoryMonitorOwnedTaskChanged(oldTask, newTask *corev1alpha1.Task) bool {
+	return newTask.Status.Phase.IsTerminal() ||
+		oldTask.Status.Phase != newTask.Status.Phase ||
+		oldTask.Generation != newTask.Generation ||
+		!oldTask.DeletionTimestamp.Equal(newTask.DeletionTimestamp) ||
+		!maps.Equal(oldTask.Labels, newTask.Labels) ||
+		!maps.Equal(oldTask.Annotations, newTask.Annotations)
 }

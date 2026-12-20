@@ -2759,6 +2759,7 @@ func (r *TaskReconciler) quarantineFinalizingWorkspace(ctx context.Context, task
 		if err := r.List(ctx, &workspaceList, client.InNamespace(task.Namespace)); err != nil {
 			return err
 		}
+		workspaces = make([]workspacev1alpha1.ExecutionWorkspace, 0, len(workspaceList.Items))
 		for index := range workspaceList.Items {
 			owner := metav1.GetControllerOf(&workspaceList.Items[index])
 			if owner != nil && owner.Kind == "Task" && owner.UID == task.UID {

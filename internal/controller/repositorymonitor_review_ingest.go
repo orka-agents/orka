@@ -127,8 +127,9 @@ type repositoryMonitorValidationResult struct {
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
+	var needsRequeue bool
 	if r.ResultStore == nil {
-		return false, false, nil
+		return false, needsRequeue, nil
 	}
 
 	var items []store.MonitorItem
@@ -153,7 +154,6 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 
 	ingested := false
-	needsRequeue := false
 	for i := range items {
 		item := items[i]
 		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" || repositoryMonitorReviewTemporarilyHeld(item.SkipReason) {
@@ -236,6 +236,9 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	if err := validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, item.Number); err != nil {
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskMismatch, err.Error())
+	}
+	if repositoryMonitorReviewRetired(task.Annotations) {
+		return false, nil
 	}
 	if record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, recordID); err == nil {
 		settled, err := r.cleanupRepositoryMonitorValidationTask(ctx, monitor, task, record)
@@ -610,7 +613,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 	if r == nil || monitor == nil || reviewTask == nil || record == nil {
 		return true, nil
 	}
-	return r.cleanupRepositoryMonitorValidationWithReader(ctx, r.Client, monitor, reviewTask, record)
+	return r.cleanupRepositoryMonitorValidationWithReader(ctx, uncachedReader(r.APIReader, r.Client), monitor, reviewTask, record)
 }
 
 func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationWithReader(ctx context.Context, reader client.Reader, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
@@ -656,6 +659,9 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationWithRead
 		return true, nil
 	}
 	if !validationTask.Status.Phase.IsTerminal() {
+		if repositoryMonitorReviewRetired(reviewTask.Annotations) {
+			return false, nil
+		}
 		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			current := &corev1alpha1.Task{}
 			if err := reader.Get(ctx, key, current); err != nil {

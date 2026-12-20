@@ -134,6 +134,10 @@ kubectl apply -f repository-monitor.yaml
 
 The controller normalizes `provider`, `owner`, `repository`, `branch`, pull request enablement, `maxPerRun`, and `review.event` when omitted. `review.publish.enabled` defaults to `false`; when enabled, V1 rejects publish events other than `COMMENT` and same-head policies other than `skip` or `update`.
 
+### When a new commit arrives
+
+The monitor confirms the live pull request head before requesting cancellation of an obsolete automatic review and its validation Task. A review explicitly requested by command or through an authorized `spec.review.requesters` label event retains its request provenance across retries. Using `includeLabels` alone selects which pull requests the monitor watches. Reviews in that scope remain automatic and can be superseded.
+
 ### Limit the monitor to labelled pull requests
 
 By default a monitor covers every open pull request on its branch. To opt pull requests in one at a time, set `spec.targets.pullRequests.includeLabels`:
@@ -345,6 +349,8 @@ spec:
   validation:
     image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     resources:
+      requests:
+        memory: 2Gi
       limits:
         cpu: "4"
         memory: 8Gi

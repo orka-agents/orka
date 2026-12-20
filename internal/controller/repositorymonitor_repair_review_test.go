@@ -130,6 +130,7 @@ func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 			task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, pr.Number, pr.HeadSHA)
 			task.Annotations[labels.AnnotationMonitorRunID] = run.ID
 			task.UID = "original"
+			task.Annotations[labels.AnnotationAgentReadOnly] = booleanTrueValue
 			auth := repositoryMonitorReviewTaskAuthorization(monitor, "orka-agents", "orka", pr)
 			task.Spec.AgentRef, task.Spec.Workspace = auth.AgentRef, auth.Workspace
 			task.Spec.AgentRuntime = &corev1alpha1.AgentRuntimeSpec{AllowedTools: repositoryMonitorReviewAllowedTools(monitor)}
