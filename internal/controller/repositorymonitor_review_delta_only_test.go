@@ -616,10 +616,21 @@ func TestRepositoryMonitorDeltaOnlyCombinedBudgetRescans(t *testing.T) {
 				Mode: repositoryMonitorReviewModeSameHead, Base: &store.ReviewRecord{ID: "rescan", HeadSHA: pr.HeadSHA},
 				Ledger: []repositoryMonitorReviewFinding{ledgerFinding("f-1", "P2", files[0].Filename, 1, "Open bug")},
 			}
-			next, _ := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, same)
-			repeated, ok := repositoryMonitorReviewPromptContext(next)
-			if !ok || !slices.Equal(repeated.Files, embedded.Files) || repositoryMonitorReviewContextGap(next) != "" {
-				t.Fatal("exhaustive same-head pass lost a required patch")
+			for _, retry := range []struct {
+				exhaustive bool
+				verdict    string
+			}{
+				{true, repositoryMonitorReviewVerdictPassed},
+				{false, repositoryMonitorReviewVerdictPassed},
+				{false, repositoryMonitorReviewVerdictNeedsHuman},
+			} {
+				monitor.Spec.Review.Exhaustive = retry.exhaustive
+				same.Base.Verdict = retry.verdict
+				next, _ := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, same)
+				repeated, ok := repositoryMonitorReviewPromptContext(next)
+				if !ok || !slices.Equal(repeated.Files, embedded.Files) || repositoryMonitorReviewContextGap(next) != "" {
+					t.Fatalf("same-head pass lost a required patch: %+v", retry)
+				}
 			}
 		})
 	}

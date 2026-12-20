@@ -1196,3 +1196,36 @@ func TestRepositoryMonitorReviewTaskAdoptionPreservesUnavailableRescan(t *testin
 		})
 	}
 }
+
+func TestRepositoryMonitorReviewTaskAdoptionMatchesLegacyFullPrompt(t *testing.T) {
+	t.Parallel()
+	f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	name, created, err := f.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %v, %v", created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "ancestor" {
+			t.Fatal("missing current merge base")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.MergeBaseSHA = ""
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if got, created, err := f.create(t); err != nil || created || got != name {
+		t.Fatalf("legacy adoption = %q, %v, %v", got, created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "" {
+			t.Fatal("legacy context was not preserved")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.Files[0].Patch = "@@ -1 +1 @@\n-a\n+edited"
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if _, _, err := f.create(t); err == nil {
+		t.Fatal("adopted altered legacy evidence")
+	}
+}

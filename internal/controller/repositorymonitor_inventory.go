@@ -739,7 +739,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		if requestKey != "" {
 			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
-		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan); err != nil {
+		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan, reviewContext); err != nil {
 			return "", err
 		}
 		if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, existing, authorized); err != nil {
@@ -835,7 +835,7 @@ func repositoryMonitorReviewTaskMetadata(task *corev1alpha1.Task) (map[string]st
 	return taskLabels, annotations
 }
 
-func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) error {
+func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan, current repositoryMonitorReviewContext) error {
 	if existing == nil || expected == nil {
 		return fmt.Errorf("repository monitor review task is required")
 	}
@@ -853,7 +853,7 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	}
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
-	if existing.Spec.Prompt != expected.Spec.Prompt {
+	if existing.Spec.Prompt != expected.Spec.Prompt && !repositoryMonitorLegacyFullReviewMatches(existing.Spec.Prompt, monitor, owner, repository, pr, current, plan) {
 		recovered, ok := repositoryMonitorUnavailableReviewPlan(existing.Spec.Prompt, monitor, owner, repository, pr, plan)
 		if !ok {
 			return fmt.Errorf("existing review task %s/%s spec does not match the controller-rendered repository monitor review prompt for head %s", existing.Namespace, existing.Name, pr.HeadSHA)
@@ -874,6 +874,14 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 		return fmt.Errorf("existing review task %s/%s spec does not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
 	return nil
+}
+
+func repositoryMonitorLegacyFullReviewMatches(prompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) bool {
+	if plan.Mode != repositoryMonitorReviewModeFull || plan.Rescan || current.MergeBaseSHA == "" || current.ContextUnavailable != "" {
+		return false
+	}
+	current.MergeBaseSHA = ""
+	return prompt == buildRepositoryMonitorReviewPrompt(monitor, owner, repository, pr, current, plan)
 }
 
 func repositoryMonitorUnavailableReviewPlan(existingPrompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) (repositoryMonitorReviewPlan, bool) {
@@ -1143,9 +1151,10 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 			followUp = renderRepositoryMonitorFollowUpPrompt(plan, "", false)
 		}
 		reserve := repositoryMonitorReviewPrefixReserveBytes
-		if plan.Rescan || (plan.Mode == repositoryMonitorReviewModeSameHead && monitor.Spec.Review.Exhaustive) {
+		if plan.Rescan || plan.Mode == repositoryMonitorReviewModeSameHead {
 			reserve = len(followUp)
 		}
+		reviewContext.Files = slices.Clone(reviewContext.Files)
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes-reserve)
 	}
 	blockingPriority := strings.TrimSpace(monitor.Spec.Review.BlockingPriority)
