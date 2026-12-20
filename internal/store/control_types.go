@@ -295,6 +295,7 @@ func validPromptCredentialFingerprint(value string) bool {
 }
 
 type PromptAttempt struct {
+	OwnerTaskName          string                    `json:"-"`
 	ID                     string                    `json:"id"`
 	Key                    PromptAttemptKey          `json:"key"`
 	SessionUID             string                    `json:"sessionUid,omitempty"`
