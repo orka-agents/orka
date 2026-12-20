@@ -1041,12 +1041,10 @@ func prepareRepositoryMonitorReviewPlan(monitor *corev1alpha1.RepositoryMonitor,
 	since := pr
 	since.BaseSHA = plan.Base.HeadSHA
 	delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
-	if len(reviewContext.Files) > 0 && repositoryMonitorReviewContextSupportsDelta(reviewContext, false) {
-		if !repositoryMonitorReviewContextSupportsDelta(delta, false) {
-			return repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
-		}
-		if monitor != nil && strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly &&
-			(len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta)) {
+	deltaOnly := monitor != nil && strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly
+	reviewable := len(reviewContext.Files) > 0 && reviewContext.ContextUnavailable == "" && !reviewContext.Truncated.Files
+	if reviewable && (deltaOnly || repositoryMonitorReviewContextSupportsDelta(reviewContext, false)) {
+		if !repositoryMonitorReviewContextSupportsDelta(delta, false) || deltaOnly && (len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta)) {
 			return repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
 		}
 	}

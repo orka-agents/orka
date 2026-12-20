@@ -468,8 +468,12 @@ func deltaOnlyTestContextFileWithPatch(file repositoryMonitorReviewContextFile) 
 
 func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 	t.Parallel()
-	for _, fixed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fixed-%t", fixed), func(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		fixed  bool
+	}{{"modified", false}, {"modified", true}, {"added", true}, {"copied", true}} {
+		t.Run(fmt.Sprintf("%s-fixed-%t", tc.status, tc.fixed), func(t *testing.T) {
+			fixed := tc.fixed
 			f := newFullReviewLedgerFixture(t, "reverted")
 			f.monitor.Spec.Review.IncrementalContext = repositoryMonitorIncrementalContextDeltaOnly
 			f.record("accepted", "old", repositoryMonitorReviewVerdictNeedsChanges, "", `[{"id":"f-open","priority":"P1","file":"pkg/f00.go","line":3,"title":"Unchecked error","status":"open","outsideChanges":true}]`)
@@ -479,8 +483,15 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 			}
 			pr := repositoryMonitorPullRequest{Number: 5, HeadSHA: "new", BaseSHA: "base"}
 			files := deltaOnlyTestFiles(41, 300)
-			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
+			files[0].Status = tc.status
 			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			if tc.status != "modified" {
+				files[0].Patch = ""
+			}
+			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
+			if current.Truncated.Files || tc.status != "modified" && current.Files[0].PatchOmitted == "" {
+				t.Fatal("expected a reviewable current diff")
+			}
 			delta := files[1:]
 			for i := range delta {
 				delta[i].Patch = "@@ -1,300 +0,0 @@\n" + strings.Repeat("-deleted line previously reviewed\n", 300)
@@ -505,6 +516,31 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 			findings := fullReviewLedgerFindings(t, record)
 			if record.Verdict != verdict || len(findings) != 1 || findings[0].ID != "f-open" || findings[0].Status != status || findings[0].OutsideChanges {
 				t.Fatalf("verdict %s with ledger %+v, want %s and %s", record.Verdict, findings, verdict, status)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorDeltaOnlyRetargetWithCheckoutReadableFiles(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"added", "copied"} {
+		t.Run(status, func(t *testing.T) {
+			pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "new-base", HeadSHA: "newer"}
+			files := deltaOnlyTestFiles(4, 40)
+			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:3])
+			files[3].Status, files[3].Patch = status, ""
+			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			if current.Truncated.Files || current.Files[3].PatchOmitted == "" {
+				t.Fatal("expected checkout-readable omission")
+			}
+			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: "old"}, BaseSHA: "old-base", BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), Delta: files[:1], DeltaChangedLines: 40}
+			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
+			rendered, ok := repositoryMonitorReviewPromptPlan(prompt)
+			if !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan || repositoryMonitorReviewContextGap(prompt) != "" {
+				t.Fatalf("wanted reviewable full rescan, got %+v", rendered)
+			}
+			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok {
+				t.Fatal("retarget retained the old comparison")
 			}
 		})
 	}
