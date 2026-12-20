@@ -102,7 +102,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if err != nil || !covered {
 		return full, err
 	}
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.HeadSHA, 1)
+	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, base.HeadSHA, pr.HeadSHA)
 	if err != nil || compare.Status != repositoryMonitorGitHubCompareAhead || len(compare.Files) >= repositoryMonitorGitHubCompareMaxFiles {
 		return full, nil //nolint:nilerr // Without a provable, complete delta, a full review is the safe plan.
 	}

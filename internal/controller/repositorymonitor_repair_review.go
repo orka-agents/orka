@@ -102,16 +102,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewLaunchMatches
 	if err != nil || task == nil || !task.DeletionTimestamp.IsZero() || task.Status.Phase != corev1alpha1.TaskPhaseSucceeded || repositoryMonitorReviewRecordID(task) != record.ID {
 		return false
 	}
-	return repositoryMonitorRepairReviewContextMatches(task, job)
+	return r.repositoryMonitorRepairReviewContextMatches(ctx, task, job)
 }
 
-func repositoryMonitorRepairReviewContextMatches(task *corev1alpha1.Task, job *store.RepairJob) bool {
-	if task.Annotations[repositoryMonitorAnnotationReviewMode] != repositoryMonitorReviewModeIncremental {
-		return false
-	}
+func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewContextMatches(ctx context.Context, task *corev1alpha1.Task, job *store.RepairJob) bool {
 	full, ok := repositoryMonitorReviewPromptContext(task.Spec.Prompt)
 	if !ok || full.BaseSHA != job.BaseSHA || full.HeadSHA != job.PushedSHA || full.PRNumber != job.PRNumber ||
 		!strings.EqualFold(full.Repo, job.Repo) || full.ContextUnavailable != "" || full.Truncated.Files {
+		return false
+	}
+	if task.Annotations[repositoryMonitorAnnotationReviewMode] == repositoryMonitorReviewModeFull {
+		plan, valid := repositoryMonitorReviewPromptPlan(task.Spec.Prompt)
+		if !valid || !plan.Rescan || plan.Mode != repositoryMonitorReviewModeFull || plan.Base != task.Annotations[repositoryMonitorAnnotationReviewBase] ||
+			!repositoryMonitorReviewContextSupportsDelta(full, false) {
+			return false
+		}
+		prior, err := r.Store.GetReviewRecord(ctx, job.MonitorNamespace, plan.Base)
+		return err == nil && prior != nil && prior.MonitorName == job.MonitorName && prior.Kind == repositoryMonitorPullRequestKind &&
+			prior.Number == job.PRNumber && prior.HeadSHA == job.HeadSHA
+	}
+	if task.Annotations[repositoryMonitorAnnotationReviewMode] != repositoryMonitorReviewModeIncremental {
 		return false
 	}
 	delta, ok := repositoryMonitorReviewPromptDelta(task.Spec.Prompt)

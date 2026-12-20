@@ -110,15 +110,15 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewMergeOnlyHead(ctx context.Context, owner, repository, token, previousHead, reviewedBase string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) bool {
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.HeadSHA, 1)
+	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.HeadSHA)
 	if err != nil || !repositoryMonitorReviewBaseMerge(compare, previousHead, pr, current, ledger) {
 		return false
 	}
-	baseHistory, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, reviewedBase, pr.BaseSHA, 1)
+	baseHistory, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, reviewedBase, pr.BaseSHA)
 	if err != nil || baseHistory.Status != repositoryMonitorGitHubCompareAhead {
 		return false
 	}
-	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.BaseSHA, 1)
+	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.BaseSHA)
 	return err == nil && repositoryMonitorReviewFilesDisjoint(baseChanges.Files, repositoryMonitorReviewCarryPaths(current, ledger))
 }
 

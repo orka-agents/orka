@@ -1414,7 +1414,7 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorCompareFiles(ctx cont
 	if baseSHA == "" || headSHA == "" {
 		return repositoryMonitorCompareResponse{}, fmt.Errorf("pull request base and head SHAs are required to bind the review context")
 	}
-	return r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA, 1)
+	return r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA)
 }
 
 type repositoryMonitorCompareCommit struct {
@@ -1431,12 +1431,12 @@ type repositoryMonitorCompareResponse struct {
 	Commits   []repositoryMonitorCompareCommit           `json:"commits"`
 }
 
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) (repositoryMonitorCompareResponse, error) {
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string) (repositoryMonitorCompareResponse, error) {
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s?per_page=%d&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(baseSHA), url.PathEscape(headSHA), repositoryMonitorGitHubPerPage, page)
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s?per_page=%d&page=1", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(baseSHA), url.PathEscape(headSHA), repositoryMonitorGitHubPerPage)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return repositoryMonitorCompareResponse{}, err
