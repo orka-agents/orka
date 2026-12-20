@@ -866,6 +866,20 @@ func TestRepositoryMonitorFollowUpAcceptsFixesOnlyForShownFindings(t *testing.T)
 	if status[listedID] != repositoryMonitorFindingStatusFixed || status[omittedID] != repositoryMonitorFindingStatusOpen {
 		t.Fatalf("listed %s=%q, omitted %s=%q; want only the shown finding fixed", listedID, status[listedID], omittedID, status[omittedID])
 	}
+	for i := range ledger {
+		ledger[i].OutsideChanges = true
+	}
+	base := &store.ReviewRecord{ID: "base", Verdict: repositoryMonitorReviewVerdictNeedsHuman}
+	for _, plan := range []repositoryMonitorReviewPlan{
+		repositoryMonitorDeltaRescan(base, ledger),
+		{Mode: repositoryMonitorReviewModeFull, Base: base, Ledger: ledger},
+		{Mode: repositoryMonitorReviewModeSameHead, Base: base, Ledger: ledger},
+	} {
+		after := repositoryMonitorMergeFindingLedger(plan, &repositoryMonitorReviewResult{}, "newer", "record", nil)
+		if len(after) != len(ledger) || after[0].OutsideChanges || !after[len(after)-1].OutsideChanges {
+			t.Fatalf("mode %s rescan %v: only visible findings should enter scope", plan.Mode, plan.Rescan)
+		}
+	}
 }
 
 func TestRepositoryMonitorFollowUpGateRequiresACompleteDelta(t *testing.T) {

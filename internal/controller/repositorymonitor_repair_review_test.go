@@ -102,7 +102,7 @@ func alterLateReview(mode string, monitor *corev1alpha1.RepositoryMonitor, job *
 func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{
-		"rescan", "rescan wrong head", "rescan truncated", "rescan missing flag", "workflow", "schedule", "manual", "different UID", "reviewer changed", "prompt edited", "wrong owner", "deleted",
+		"rescan", "rescan added", "rescan copied", "rescan modified", "rescan wrong head", "rescan truncated", "rescan missing flag", "workflow", "schedule", "manual", "different UID", "reviewer changed", "prompt edited", "wrong owner", "deleted",
 		"different author", "other comparison", "new generation", "wrong delta", "wrong base at review", "truncated",
 		"cancelled", "missing receipt", "newer repair", "concurrent stop",
 	} {
@@ -136,6 +136,10 @@ func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 			full := newRepositoryMonitorReviewContext("orka-agents", "orka", pr)
 			if mode == "wrong base at review" {
 				full.BaseSHA = job.HeadSHA
+			}
+			switch mode {
+			case "rescan added", "rescan copied", "rescan modified":
+				full = repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, []repositoryMonitorPullRequestFileResponse{{Filename: "file.go", Status: strings.TrimPrefix(mode, "rescan "), Additions: 1}})
 			}
 			full.Truncated.Bytes = mode == "rescan truncated"
 			task.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(full) + "\n"
@@ -206,7 +210,7 @@ func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 			case "newer repair":
 				require.Equal(t, repositoryMonitorRepairPhaseQueued, after.RepairState)
 				require.Equal(t, pr.HeadSHA, after.LastReviewedHeadSHA)
-			case "workflow", "schedule", "rescan":
+			case "workflow", "schedule", "rescan", "rescan added", "rescan copied":
 				require.Equal(t, repositoryMonitorRepairPhaseSucceeded, after.RepairState)
 				require.Equal(t, pr.HeadSHA, after.LastReviewedHeadSHA)
 				require.Equal(t, item.LastReviewID, after.LastReviewID)

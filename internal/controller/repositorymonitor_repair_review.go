@@ -114,7 +114,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewContextMatche
 	if task.Annotations[repositoryMonitorAnnotationReviewMode] == repositoryMonitorReviewModeFull {
 		plan, valid := repositoryMonitorReviewPromptPlan(task.Spec.Prompt)
 		if !valid || !plan.Rescan || plan.Mode != repositoryMonitorReviewModeFull || plan.Base != task.Annotations[repositoryMonitorAnnotationReviewBase] ||
-			!repositoryMonitorReviewContextSupportsDelta(full, false) {
+			!repositoryMonitorCompleteRescan(full) {
 			return false
 		}
 		prior, err := r.Store.GetReviewRecord(ctx, job.MonitorNamespace, plan.Base)
@@ -127,4 +127,16 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewContextMatche
 	delta, ok := repositoryMonitorReviewPromptDelta(task.Spec.Prompt)
 	return ok && delta.BaseSHA == job.HeadSHA && delta.HeadSHA == job.PushedSHA && delta.PRNumber == job.PRNumber &&
 		strings.EqualFold(delta.Repo, job.Repo) && delta.ContextUnavailable == "" && !delta.Truncated.Files
+}
+
+func repositoryMonitorCompleteRescan(full repositoryMonitorReviewContext) bool {
+	if full.ChangedFileCount != len(full.Files) || (full.Truncated.Bytes && len(full.Files) == 0) {
+		return false
+	}
+	for _, file := range full.Files {
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
+			return false
+		}
+	}
+	return !repositoryMonitorReviewContextMarkUnreviewableOmissions(full).Truncated.Files
 }

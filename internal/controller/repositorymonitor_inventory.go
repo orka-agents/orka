@@ -838,14 +838,20 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	}
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
+	if existing.Spec.Prompt != expected.Spec.Prompt {
+		recovered, ok := repositoryMonitorUnavailableReviewPlan(existing.Spec.Prompt, monitor, owner, repository, pr, plan)
+		if !ok {
+			return fmt.Errorf("existing review task %s/%s spec does not match the controller-rendered repository monitor review prompt for head %s", existing.Namespace, existing.Name, pr.HeadSHA)
+		}
+		if recovered.Rescan {
+			expectedAnnotations[repositoryMonitorAnnotationReviewMode] = recovered.Mode
+		}
+	}
 	if !maps.Equal(existingAnnotations, expectedAnnotations) {
 		return fmt.Errorf("existing review task %s/%s annotations do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
 	if !reflect.DeepEqual(existing.OwnerReferences, expected.OwnerReferences) {
 		return fmt.Errorf("existing review task %s/%s owner references do not match the expected repository monitor review task", existing.Namespace, existing.Name)
-	}
-	if !repositoryMonitorReviewPromptMatchesExpected(existing.Spec.Prompt, expected.Spec.Prompt, monitor, owner, repository, pr, plan) {
-		return fmt.Errorf("existing review task %s/%s spec does not match the controller-rendered repository monitor review prompt for head %s", existing.Namespace, existing.Name, pr.HeadSHA)
 	}
 	if !reflect.DeepEqual(repositoryMonitorComparableReviewTaskSpec(existing.Spec), repositoryMonitorComparableReviewTaskSpec(expected.Spec)) {
 		return fmt.Errorf("existing review task %s/%s spec does not match the expected repository monitor review task", existing.Namespace, existing.Name)
@@ -853,20 +859,18 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	return nil
 }
 
-func repositoryMonitorReviewPromptMatchesExpected(existingPrompt, expectedPrompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) bool {
-	if existingPrompt == expectedPrompt {
-		return true
-	}
+func repositoryMonitorUnavailableReviewPlan(existingPrompt string, monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) (repositoryMonitorReviewPlan, bool) {
 	existingContext, ok := repositoryMonitorReviewPromptContext(existingPrompt)
 	if !ok {
-		return false
+		return repositoryMonitorReviewPlan{}, false
 	}
 	unavailable := newRepositoryMonitorReviewContext(owner, repository, pr)
 	if !repositoryMonitorReviewContextIsUnavailableEnvelope(existingContext, unavailable) {
-		return false
+		return repositoryMonitorReviewPlan{}, false
 	}
 	unavailable.ContextUnavailable = existingContext.ContextUnavailable
-	return existingPrompt == buildRepositoryMonitorReviewPrompt(monitor, owner, repository, pr, unavailable, plan)
+	prompt, recovered := repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, unavailable, plan)
+	return recovered, existingPrompt == prompt
 }
 
 func repositoryMonitorComparableReviewTaskSpec(spec corev1alpha1.TaskSpec) corev1alpha1.TaskSpec {
@@ -1079,11 +1083,10 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 		candidate := reviewContext
 		candidate.Files = slices.Clone(reviewContext.Files)
 		candidate, instructions := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, candidate, delta)
-		deltaOnly := strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly
-		coverageLost := deltaOnly && (len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta))
+		coverageLost := len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta)
 		completeList := len(reviewContext.Files) > 0 || (reviewContext.ChangedFileCount == 0 && reviewContext.RawPatches)
 		reviewable := completeList && reviewContext.ContextUnavailable == "" && !reviewContext.Truncated.Files
-		if reviewable && (coverageLost || candidate.Truncated.Files || !repositoryMonitorReviewContextSupportsDelta(delta, false)) {
+		if reviewContext.ContextUnavailable != "" || reviewable && (coverageLost || candidate.Truncated.Files || !repositoryMonitorReviewContextSupportsDelta(delta, false)) {
 			plan = repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
 		} else {
 			incrementalChangedLinesAvailable = delta.ContextUnavailable == "" && !delta.Truncated.Files

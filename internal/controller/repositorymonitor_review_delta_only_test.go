@@ -287,19 +287,21 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 			if scenario.missingAncestor {
 				plan.MergeBaseSHA = ""
 			}
-			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
-			if rendered, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan {
-				t.Fatalf("review scope = %+v", rendered)
-			}
-			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok {
-				t.Fatal("full rescan retained incremental instructions")
-			}
-			embedded, ok := repositoryMonitorReviewPromptContext(prompt)
-			if !ok || len(embedded.Files) != len(files) {
-				t.Fatal("prompt does not carry the complete pull request file list")
-			}
-			if file := embedded.Files[1]; file.Patch != current.Files[1].Patch || file.PatchOmitted != "" {
-				t.Fatalf("prompt did not retain the current patch for %s", file.Path)
+			for _, setting := range []string{"", repositoryMonitorIncrementalContextFull, repositoryMonitorIncrementalContextDeltaOnly} {
+				prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(setting), "orka-agents", "orka", pr, current, plan)
+				if rendered, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan {
+					t.Fatalf("review scope = %+v", rendered)
+				}
+				if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok {
+					t.Fatal("full rescan retained incremental instructions")
+				}
+				embedded, ok := repositoryMonitorReviewPromptContext(prompt)
+				if !ok || len(embedded.Files) != len(files) {
+					t.Fatal("prompt does not carry the complete pull request file list")
+				}
+				if file := embedded.Files[1]; file.Patch != current.Files[1].Patch || file.PatchOmitted != "" {
+					t.Fatalf("prompt did not retain the current patch for %s", file.Path)
+				}
 			}
 		})
 	}

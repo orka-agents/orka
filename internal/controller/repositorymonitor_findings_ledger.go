@@ -379,14 +379,15 @@ func repositoryMonitorOpenFindings(findings []repositoryMonitorReviewFinding) []
 
 func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, review *repositoryMonitorReviewResult, headSHA, recordID string, changed repositoryMonitorChangedLines) []repositoryMonitorReviewFinding {
 	fixed := map[string]bool{}
-	if plan.Mode == repositoryMonitorReviewModeIncremental || plan.Mode == repositoryMonitorReviewModeFull {
+	listed := map[string]bool{}
+	if plan.Mode == repositoryMonitorReviewModeIncremental || plan.Mode == repositoryMonitorReviewModeFull || plan.sameHeadRescan() {
 		shown, _ := repositoryMonitorListOpenFindings(plan.Ledger)
-		listed := make(map[string]bool, len(shown))
+
 		for _, finding := range shown {
 			listed[finding.ID] = true
 		}
 		for _, previous := range review.PreviousFindings {
-			if id := strings.TrimSpace(previous.ID); listed[id] && strings.TrimSpace(previous.Status) == repositoryMonitorFindingStatusFixed {
+			if id := strings.TrimSpace(previous.ID); !plan.sameHeadRescan() && listed[id] && strings.TrimSpace(previous.Status) == repositoryMonitorFindingStatusFixed {
 				fixed[id] = true
 			}
 		}
@@ -401,7 +402,7 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 			continue
 		}
 		if repositoryMonitorFindingOpen(finding) {
-			if fullDiff {
+			if fullDiff && listed[finding.ID] {
 				finding.OutsideChanges = false
 			}
 			finding.Status = repositoryMonitorFindingStatusOpen
