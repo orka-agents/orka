@@ -21,7 +21,7 @@ func (s *Store) CreatePublication(ctx context.Context, publication *store.Public
 	if err != nil {
 		return nil, err
 	}
-	_, snapshot, err := s.requireControllerEpoch(ctx, normalizedFence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalizedFence)
 	if err != nil {
 		return nil, err
 	}

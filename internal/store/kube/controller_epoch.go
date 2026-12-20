@@ -902,21 +902,21 @@ func (s *Store) syncControllerEpochStatus(
 	})
 }
 
-func (s *Store) requireControllerEpoch(ctx context.Context, fence store.ControllerEpochFence) (store.ControllerEpochFence, epochSnapshot, error) {
+func (s *Store) requireControllerEpoch(ctx context.Context, fence store.ControllerEpochFence) (context.Context, epochSnapshot, error) {
 	return s.lockControllerEpochMutation(ctx, fence, exclusiveEpochMutation)
 }
 
-func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (store.ControllerEpochFence, epochSnapshot, error) {
+func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (context.Context, epochSnapshot, error) {
 	normalized, err := store.NormalizeEpochFence(fence)
 	if err != nil {
-		return store.ControllerEpochFence{}, epochSnapshot{}, err
+		return ctx, epochSnapshot{}, err
 	}
 	if s.epochMutations != nil {
 		wait, cancel := context.WithTimeout(ctx, epochMutationQueueTimeout)
 		err = s.acquireMutationSlot(wait, mode)
 		cancel()
 		if err != nil {
-			return store.ControllerEpochFence{}, epochSnapshot{}, fmt.Errorf("wait for controller epoch mutation slot: %w", err)
+			return ctx, epochSnapshot{}, fmt.Errorf("wait for controller epoch mutation slot: %w", err)
 		}
 	}
 	snapshot, err := s.awaitMutation(ctx, normalized, mode)
@@ -925,9 +925,18 @@ func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.Con
 			_ = s.releaseParked(context.Background())
 			s.epochMutations.Release(1)
 		}
-		return store.ControllerEpochFence{}, epochSnapshot{}, err
+		return ctx, epochSnapshot{}, err
 	}
-	return normalized, snapshot, nil
+	if mode == batchedEpochMutation {
+		return ctx, snapshot, nil
+	}
+	work, cancel := context.WithDeadline(ctx, snapshot.writtenAt.Add(interlockWorkLimit))
+	snapshot.cancel = cancel
+	if err := work.Err(); err != nil {
+		s.releaseControllerEpochMutation(snapshot)
+		return ctx, epochSnapshot{}, err
+	}
+	return work, snapshot, nil
 }
 
 func (s *Store) awaitMutation(ctx context.Context, fence store.ControllerEpochFence, mode epochMutationMode) (epochSnapshot, error) {
@@ -1107,10 +1116,10 @@ func controllerEpochMutationLock(lease *coordinationv1.Lease) (bool, time.Time, 
 }
 
 func (s *Store) releaseControllerEpochMutation(snapshot epochSnapshot) {
+	if snapshot.cancel != nil {
+		snapshot.cancel()
+	}
 	if batch := snapshot.batch; batch != nil {
-		if snapshot.cancel != nil {
-			snapshot.cancel()
-		}
 		if batch.permits != nil {
 			<-batch.permits
 		}

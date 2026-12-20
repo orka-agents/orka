@@ -227,11 +227,12 @@ func (s *Store) PreparePromptAttemptReclamation(ctx context.Context, request sto
 	if err != nil {
 		return err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
 	if err != nil {
 		return err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 	_, _, err = s.preparePromptAttemptReclamationLocked(ctx, normalized, fence, snapshot)
 	return err
@@ -245,11 +246,12 @@ func (s *Store) ReclaimPromptAttempts(ctx context.Context, request store.Reclaim
 	if err != nil {
 		return 0, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
 	if err != nil {
 		return 0, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 
 	marker, candidates, err := s.preparePromptAttemptReclamationLocked(ctx, normalized, fence, snapshot)
