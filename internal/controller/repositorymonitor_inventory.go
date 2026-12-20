@@ -61,7 +61,6 @@ const (
 
 	repositoryMonitorReviewTaskStateMissing   = "missing"
 	repositoryMonitorReviewTaskStatePending   = "pending"
-	repositoryMonitorReviewTaskStateSucceeded = "succeeded"
 	repositoryMonitorReviewTaskStateRetryable = "retryable"
 	repositoryMonitorWaitForTasksToolName     = "wait_for_tasks"
 )
@@ -211,6 +210,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			continue
 		}
 		if run.CommandEventID == "" && item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+			if run.Trigger == repositoryMonitorSupersessionTrigger {
+				run.Trigger = repositoryMonitorSupersessionPaused
+			}
 			if monitorItemNeedsUpsert(existing, item, now) {
 				if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 					return selected, createdTasks, skipped, err
@@ -226,24 +228,31 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			createdTasks += created
 			continue
 		}
-		skipReason := repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run)
-		if skipReason == repositoryMonitorSkipReasonPending {
-			taskState, err := r.repositoryMonitorReviewTaskState(ctx, monitor.Namespace, existing.LastReviewID)
-			if err != nil {
-				return selected, createdTasks, skipped, err
-			}
-			if taskState == repositoryMonitorReviewTaskStateMissing ||
-				(taskState == repositoryMonitorReviewTaskStateRetryable && !repositoryMonitorReviewTemporarilyHeld(existing.SkipReason)) {
-				existingWithoutTask := *existing
-				existingWithoutTask.LastReviewID = ""
-				item.LastReviewID = ""
-				skipReason = repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, &existingWithoutTask, includeDrafts, selected, maxPerRun, run)
-			}
+		supersession, err := r.supersedeRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, item)
+		if err != nil {
+			return selected, createdTasks, skipped, err
+		}
+		if supersession == repositoryMonitorSupersessionSkip {
+			skipped++
+			continue
+		}
+		if supersession == repositoryMonitorSupersessionRecorded {
+			snapshot := *item
+			existing = &snapshot
+		}
+		skipReason, err := r.repositoryMonitorInventoryReviewSkipReason(ctx, monitor, run, owner, repository, token, pr, existing, item, includeDrafts, selected, maxPerRun)
+		if err == errRepositoryMonitorHeadChanged {
+			skipped++
+			continue
+		}
+		if err != nil {
+			return selected, createdTasks, skipped, err
 		}
 
 		reviewEligible := selected < maxPerRun && (skipReason == "" || skipReason == repositoryMonitorSkipReasonReviewed)
 		var requestDecision repositoryMonitorReviewRequestDecision
 		requestDecided, requestFresh := false, false
+		labelRequest := ""
 		fullRepair, _, _ := repositoryMonitorPullRequestRepairScope(monitor.Spec, pr)
 		repairWasQueued := item.RepairState == repositoryMonitorRepairPhaseQueued
 		if reviewEligible && strings.TrimSpace(run.CommandEventID) == "" && monitor.Spec.Repair.Enabled && fullRepair && !repairWasQueued {
@@ -252,7 +261,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				return selected, createdTasks, skipped, err
 			}
 			requestDecided = true
-			requestFresh, err = r.repositoryMonitorReviewRequestFresh(ctx, monitor, pr, existing, requestDecision)
+			requestFresh, labelRequest, err = r.repositoryMonitorReviewRequestState(ctx, monitor, pr, existing, requestDecision)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
@@ -274,7 +283,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
-			requestFresh, err = r.repositoryMonitorReviewRequestFresh(ctx, monitor, pr, existing, requestDecision)
+			requestFresh, labelRequest, err = r.repositoryMonitorReviewRequestState(ctx, monitor, pr, existing, requestDecision)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
@@ -299,12 +308,22 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			}
 		}
-		requestRetry := false
-		if skipReason == "" && !requestFresh {
-			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
+		var failureState repositoryMonitorReviewFailureState
+		if (skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit) && !requestFresh {
+			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
+		}
+		requestRetry := false
+		if skipReason == "" && failureState.Failures > 0 {
+			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision, failureState)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+		}
+		if requestRetry && labelRequest == "" && requestDecision.requestedBy.id > 0 {
+			labelRequest = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
 		}
 		if skipReason == "" && !requestFresh && !requestRetry && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
 			earlier, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, pr.Number)
@@ -315,12 +334,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
 			}
 		}
-		var failureState repositoryMonitorReviewFailureState
 		if (skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit) && !requestFresh {
-			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
-			if err != nil {
-				return selected, createdTasks, skipped, err
-			}
 			if failureSkip := repositoryMonitorReviewFailureSkipReason(failureState, time.Now()); failureSkip != "" {
 				skipReason = failureSkip
 			}
@@ -436,7 +450,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		selected++
 		requestKey := ""
 		if requestFresh {
-			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
+			requestKey = labelRequest
 		}
 		ordinaryReview := requestKey == "" && run.CommandEventID == ""
 		var launch repositoryMonitorReviewLaunch
@@ -445,9 +459,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		var carried *store.ReviewRecord
 		if ordinaryReview {
 			allowCarry := !continuation && !requestRetry && failureState.Failures == 0
-			taskName, created, carried, err = r.dispatchRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, requestDecision.watermark, allowCarry)
+			taskName, created, carried, err = r.dispatchRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, labelRequest, requestDecision.watermark, allowCarry)
 		} else {
-			taskName, created, err = r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &launch)
+			taskName, created, err = r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, labelRequest, requestDecision.watermark, &launch)
 		}
 		if created {
 			createdTasks++
@@ -584,16 +598,16 @@ func repositoryMonitorRunCoversFullInventory(run *store.MonitorRun) bool {
 }
 
 func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest) (string, bool, error) {
-	return r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, "", 0, nil)
+	return r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, "", "", 0, nil)
 }
 
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, launch *repositoryMonitorReviewLaunch) (string, bool, error) {
-	taskName, created, _, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, watermark, launch, false)
+func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey, labelRequest string, watermark int64, launch *repositoryMonitorReviewLaunch) (string, bool, error) {
+	taskName, created, _, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, labelRequest, watermark, launch, false)
 	return taskName, created, err
 }
 
 //nolint:gocyclo // Planning, carrying forward and Task adoption stay in one ordered path.
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, launch *repositoryMonitorReviewLaunch, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
+func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey, labelRequest string, watermark int64, launch *repositoryMonitorReviewLaunch, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
 	allowCarry = allowCarry && requestKey == "" && strings.TrimSpace(run.CommandEventID) == ""
 	if allowCarry {
 		record, superseded, err := r.existingRepositoryMonitorCarriedReview(ctx, monitor, pr)
@@ -653,6 +667,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 	annotations := map[string]string{
 		labels.AnnotationRepositoryMonitorName:  monitor.Name,
 		labels.AnnotationMonitorRunID:           run.ID,
+		labels.AnnotationMonitorReviewCreated:   booleanTrueValue,
 		labels.AnnotationMonitorItemKind:        repositoryMonitorPullRequestKind,
 		labels.AnnotationMonitorItemNumber:      prNumber,
 		labels.AnnotationMonitorHeadSHA:         pr.HeadSHA,
@@ -660,8 +675,8 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		labels.AnnotationAgentReadOnly:          booleanTrueValue,
 		labels.AnnotationWorkspaceInitContainer: booleanTrueValue,
 	}
-	if requestKey != "" {
-		annotations[labels.AnnotationMonitorReviewLabelRequest] = requestKey
+	if labelRequest != "" {
+		annotations[labels.AnnotationMonitorReviewLabelRequest] = labelRequest
 	}
 	if watermark > 0 {
 		annotations[repositoryMonitorReviewLabelWatermarkAnnotation] = strconv.FormatInt(watermark, 10)
@@ -837,6 +852,8 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	}
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
+	delete(existingAnnotations, labels.AnnotationMonitorReviewCreated)
+	delete(expectedAnnotations, labels.AnnotationMonitorReviewCreated)
 	if !maps.Equal(existingAnnotations, expectedAnnotations) {
 		return fmt.Errorf("existing review task %s/%s annotations do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
@@ -925,33 +942,61 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 	return nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, includeDrafts bool, selected, maxPerRun int) (string, error) {
+	reason := repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run)
+	if repositoryMonitorReviewTemporarilyHeld(reason) {
+		return reason, nil
+	}
+	if repositoryMonitorItemReferencesReviewTask(existing) {
+		var task corev1alpha1.Task
+		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: existing.LastReviewID}, &task)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return "", err
+		}
+		queued := existing.LastVerdict == repositoryMonitorRunPhaseQueued
+		if err == nil && !repositoryMonitorReviewRetired(task.Annotations) {
+			bound := validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil
+			halted := false
+			if bound {
+				var released bool
+				halted, released, err = r.releaseHaltedRepositoryMonitorReview(ctx, monitor, &task, item)
+				if err != nil {
+					return "", err
+				}
+				if released {
+					snapshot := *existing
+					snapshot.LastReviewID = ""
+					return repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, &snapshot, includeDrafts, selected, maxPerRun, run), nil
+				}
+			}
+			if bound || (repositoryMonitorPendingReviewCandidate(existing, pr) && task.Status.Phase != corev1alpha1.TaskPhaseFailed && task.Status.Phase != corev1alpha1.TaskPhaseCancelled) {
+				item.LastVerdict = repositoryMonitorRunPhaseQueued
+				taskHead := task.Annotations[labels.AnnotationMonitorHeadSHA]
+				if bound && taskHead != "" && (halted || taskHead != pr.HeadSHA) && (run == nil || run.CommandEventID == "") &&
+					repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, nil, includeDrafts, selected, maxPerRun, run) == "" {
+					if err := r.confirmRepositoryMonitorReviewDeferral(ctx, monitor, &task, owner, repository, token, pr); err != nil {
+						return "", err
+					}
+				}
+				return repositoryMonitorSkipReasonPending, nil
+			}
+		}
+		if queued {
+			snapshot := *existing
+			snapshot.LastReviewID = ""
+			existing = &snapshot
+			item.LastReviewID = ""
+		}
+	}
+	return repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run), nil
+}
+
 func (r *RepositoryMonitorReconciler) getRepositoryMonitorReviewTask(ctx context.Context, key types.NamespacedName, task *corev1alpha1.Task) error {
 	err := r.Get(ctx, key, task)
 	if apierrors.IsNotFound(err) && r.APIReader != nil {
 		return r.APIReader.Get(ctx, key, task)
 	}
 	return err
-}
-
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx context.Context, namespace, name string) (string, error) {
-	if strings.TrimSpace(name) == "" {
-		return repositoryMonitorReviewTaskStateMissing, nil
-	}
-	var task corev1alpha1.Task
-	if err := r.getRepositoryMonitorReviewTask(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
-		if apierrors.IsNotFound(err) {
-			return repositoryMonitorReviewTaskStateMissing, nil
-		}
-		return "", err
-	}
-	switch task.Status.Phase {
-	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
-		return repositoryMonitorReviewTaskStatePending, nil
-	case corev1alpha1.TaskPhaseSucceeded:
-		return repositoryMonitorReviewTaskStateSucceeded, nil
-	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
-	}
-	return repositoryMonitorReviewTaskStateRetryable, nil
 }
 
 func repositoryMonitorReviewTemporarilyHeld(reason string) bool {
@@ -1652,16 +1697,30 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 	return false, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision, failure repositoryMonitorReviewFailureState) (bool, error) {
 	if !decision.gated || !decision.admitted {
 		return false, nil
 	}
 	_, requested, err := r.repositoryMonitorRequestedReviewResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
-	if err != nil || !requested {
+	if err != nil || requested || decision.requestedBy.id <= 0 {
+		return requested, err
+	}
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy),
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 1,
+	})
+	if err != nil || len(events) > 0 || failure.LastFailureTask == "" {
+		return len(events) == 1 && events[0].ItemSHA == pr.HeadSHA, err
+	}
+	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, &store.ReviewRecord{MonitorNamespace: monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, TaskName: failure.LastFailureTask, CreatedAt: failure.LastFailureAt})
+	if err != nil {
 		return false, err
 	}
-	state, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
-	return state.Failures > 0, err
+	key := repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy)
+	if task == nil {
+		return r.repositoryMonitorLaunchMatchesLabel(ctx, monitor, pr, failure.LastFailureTask, key)
+	}
+	return task.Annotations[labels.AnnotationMonitorHeadSHA] == pr.HeadSHA && task.Annotations[labels.AnnotationMonitorReviewLabelRequest] == key, nil
 }
 
 func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {
@@ -1979,7 +2038,12 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 }
 
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
+	return r.createMonitorEventWithID(ctx, "", monitor, runID, itemKind, itemNumber, itemSHA, eventType, summary, metadata)
+}
+
+func (r *RepositoryMonitorReconciler) createMonitorEventWithID(ctx context.Context, id string, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
 	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
+		ID:               id,
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,

@@ -186,7 +186,7 @@ func (f *carryTestFixture) pr(head string) repositoryMonitorPullRequest {
 
 func (f *carryTestFixture) createOrCarry(run *store.MonitorRun) (string, bool, *store.ReviewRecord) {
 	f.t.Helper()
-	name, created, carried, err := f.r.createRepositoryMonitorReviewTaskOrCarry(f.ctx, f.monitor, run, "orka-agents", "orka", "token", f.pr(carryTestMergedHead), "", 0, nil, true)
+	name, created, carried, err := f.r.createRepositoryMonitorReviewTaskOrCarry(f.ctx, f.monitor, run, "orka-agents", "orka", "token", f.pr(carryTestMergedHead), "", "", 0, nil, true)
 	if err != nil {
 		f.t.Fatalf("createRepositoryMonitorReviewTaskOrCarry() error = %v", err)
 	}
@@ -433,7 +433,7 @@ func TestRepositoryMonitorTasklessCarryPreservesReviewRequestBaseline(t *testing
 		{start.Add(time.Minute), 12, true},
 	} {
 		decision := repositoryMonitorReviewRequestDecision{gated: true, admitted: true, requestedBy: repositoryMonitorLabelRequest{id: test.id, at: test.at}}
-		fresh, err := f.r.repositoryMonitorReviewRequestFresh(f.ctx, f.monitor, pr, item, decision)
+		fresh, _, err := f.r.repositoryMonitorReviewRequestState(f.ctx, f.monitor, pr, item, decision)
 		if err != nil || fresh != test.fresh {
 			t.Fatalf("request %d freshness = (%v, %v), want %v", test.id, fresh, err, test.fresh)
 		}
