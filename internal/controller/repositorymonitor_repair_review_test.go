@@ -102,7 +102,7 @@ func alterLateReview(mode string, monitor *corev1alpha1.RepositoryMonitor, job *
 func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{
-		"workflow", "schedule", "manual", "different UID", "reviewer changed", "prompt edited", "wrong owner", "deleted",
+		"rescan", "rescan added", "rescan copied", "rescan modified", "rescan wrong head", "rescan truncated", "rescan missing flag", "workflow", "schedule", "manual", "different UID", "reviewer changed", "prompt edited", "wrong owner", "deleted",
 		"different author", "other comparison", "new generation", "wrong delta", "wrong base at review", "truncated",
 		"cancelled", "missing receipt", "newer repair", "concurrent stop",
 	} {
@@ -138,15 +138,31 @@ func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 			if mode == "wrong base at review" {
 				full.BaseSHA = job.HeadSHA
 			}
-			task.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(full) + "\n"
-			setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "prior")
-			delta := newRepositoryMonitorReviewContext("orka-agents", "orka", pr)
-			delta.Truncated.Files = mode == "truncated"
-			delta.BaseSHA = job.HeadSHA
-			if mode == "wrong delta" {
-				delta.BaseSHA = pr.BaseSHA
+			switch mode {
+			case "rescan added", "rescan copied", "rescan modified":
+				full = repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, []repositoryMonitorPullRequestFileResponse{{Filename: "file.go", Status: strings.TrimPrefix(mode, "rescan "), Additions: 1}})
 			}
-			task.Spec.Prompt += "\n" + renderRepositoryMonitorReviewDelta(delta) + "\n"
+			full.Truncated.Bytes = mode == "rescan truncated"
+			task.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(full) + "\n"
+			if strings.HasPrefix(mode, "rescan") {
+				prior := &store.ReviewRecord{ID: "prior", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: job.HeadSHA}
+				if mode == "rescan wrong head" {
+					prior.HeadSHA = pr.BaseSHA
+				}
+				require.NoError(t, r.Store.CreateReviewRecord(ctx, prior))
+				task.Annotations[repositoryMonitorAnnotationReviewMode] = repositoryMonitorReviewModeFull
+				task.Annotations[repositoryMonitorAnnotationReviewBase] = prior.ID
+				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull, Base: prior, Rescan: mode != "rescan missing flag"}) + "\n"
+			} else {
+				setRepositoryMonitorTestReviewPlan(task, repositoryMonitorReviewModeIncremental, "prior")
+				delta := newRepositoryMonitorReviewContext("orka-agents", "orka", pr)
+				delta.Truncated.Files = mode == "truncated"
+				delta.BaseSHA = job.HeadSHA
+				if mode == "wrong delta" {
+					delta.BaseSHA = pr.BaseSHA
+				}
+				task.Spec.Prompt += "\n" + renderRepositoryMonitorReviewDelta(delta) + "\n"
+			}
 			require.NoError(t, r.Create(ctx, task))
 			if mode != "missing receipt" {
 				require.NoError(t, r.recordRepositoryMonitorReviewLaunch(ctx, monitor, run, pr, name, true, task))
@@ -195,7 +211,7 @@ func TestRepositoryMonitorLateRepairRequiresMatchingLaunch(t *testing.T) {
 			case "newer repair":
 				require.Equal(t, repositoryMonitorRepairPhaseQueued, after.RepairState)
 				require.Equal(t, pr.HeadSHA, after.LastReviewedHeadSHA)
-			case "workflow", "schedule":
+			case "workflow", "schedule", "rescan", "rescan added", "rescan copied":
 				require.Equal(t, repositoryMonitorRepairPhaseSucceeded, after.RepairState)
 				require.Equal(t, pr.HeadSHA, after.LastReviewedHeadSHA)
 				require.Equal(t, item.LastReviewID, after.LastReviewID)

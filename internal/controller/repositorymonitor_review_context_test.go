@@ -505,7 +505,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 		}
 		switch r.URL.Path {
 		case reviewContextTestFilesPath:
-			_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(`{"number":7,"state":"open","base":{"ref":"main","sha":"base7","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"feature","sha":"head7","repo":{"full_name":"orka-agents/orka"}}}`))
 		default:
@@ -519,7 +519,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 	if err != nil {
 		t.Fatalf("buildRepositoryMonitorReviewContext() error = %v", err)
 	}
-	if got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
+	if got.MergeBaseSHA != "ancestor" || got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
 		t.Fatalf("context = %#v, want two files and no unavailable marker", got)
 	}
 	if got.Files[0].Patch != "@@ -1 +1 @@\n-a\n+b" || got.Files[0].Deletions != 1 || got.Files[1].PatchOmitted != repositoryMonitorReviewContextPatchUnavailable {
@@ -700,11 +700,13 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/repos/orka-agents/orka/compare/old...head7":
+			_, _ = w.Write([]byte(`{"status":"ahead","files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
 		case reviewContextTestFilesPath:
 			status := int(fixture.filesStatus.Load())
 			w.WriteHeader(status)
 			if status == http.StatusOK {
-				_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
+				_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
@@ -880,7 +882,13 @@ func TestRepositoryMonitorReviewContextRemovedFileWithoutPatchMarksChangeSetInco
 func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 	t.Parallel()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "head"}
-	reviewContext := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, nil)
+	files := []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}}
+	reviewContext := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files)
+	reviewContext.MergeBaseSHA = "ancestor"
+	incremental := repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: "base-sha"}, Delta: files,
+		BaseSHA: pr.BaseSHA, MergeBaseSHA: reviewContext.MergeBaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext),
+	}
 
 	for _, tc := range []struct {
 		name      string
@@ -922,11 +930,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 		{
 			name:      "P2 blocking incremental review",
 			threshold: "P2",
-			plan: repositoryMonitorReviewPlan{
-				Mode:  repositoryMonitorReviewModeIncremental,
-				Base:  &store.ReviewRecord{HeadSHA: "base-sha"},
-				Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}},
-			},
+			plan:      incremental,
 			wantAll: []string{
 				"blocking threshold (P2)",
 				`Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines`,
@@ -945,11 +949,7 @@ func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
 		{
 			name:      "P3 blocking incremental review",
 			threshold: "P3",
-			plan: repositoryMonitorReviewPlan{
-				Mode:  repositoryMonitorReviewModeIncremental,
-				Base:  &store.ReviewRecord{HeadSHA: "base-sha"},
-				Delta: []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}},
-			},
+			plan:      incremental,
 			wantAll: []string{
 				"blocking threshold (P3)",
 				`Do not return verdict "needs_changes" for P2/P3 findings outside changed lines or speculative concerns`,
@@ -1153,5 +1153,79 @@ func BenchmarkRepositoryMonitorReviewContext(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskAdoptionPreservesUnavailableRescan(t *testing.T) {
+	t.Parallel()
+	for _, ancestor := range []string{"ancestor", "different"} {
+		t.Run(ancestor, func(t *testing.T) {
+			f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+			old := f.pr
+			old.HeadSHA = "old"
+			prior := repositoryMonitorReviewIngestTestTask("prior", f.monitor.Name, old.Number, old.HeadSHA)
+			diff := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", old, []repositoryMonitorPullRequestFileResponse{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-p\n+a"}})
+			diff.MergeBaseSHA = ancestor
+			prior.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(diff) + "\n"
+			if err := f.reconciler.Create(t.Context(), prior); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.reconciler.Store.CreateReviewRecord(t.Context(), &store.ReviewRecord{ID: prior.Name, TaskName: prior.Name, MonitorName: f.monitor.Name, MonitorNamespace: f.monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: old.Number, HeadSHA: old.HeadSHA, Verdict: repositoryMonitorReviewVerdictPassed}); err != nil {
+				t.Fatal(err)
+			}
+			f.filesStatus.Store(http.StatusBadGateway)
+			name, created, err := f.create(t)
+			if err != nil || !created {
+				t.Fatalf("create = %v, %v", created, err)
+			}
+			var task corev1alpha1.Task
+			if err := f.reconciler.Get(t.Context(), types.NamespacedName{Namespace: f.monitor.Namespace, Name: name}, &task); err != nil {
+				t.Fatal(err)
+			}
+			if task.Annotations[repositoryMonitorAnnotationReviewMode] != repositoryMonitorReviewModeFull || task.Annotations[repositoryMonitorAnnotationReviewBase] != prior.Name {
+				t.Fatal("missing full rescan binding")
+			}
+			f.filesStatus.Store(http.StatusOK)
+			if got, created, err := f.create(t); err != nil || created || got != name {
+				t.Fatalf("adoption = %q %v %v", got, created, err)
+			}
+			f.rewritePrompt(t, name, func(prompt string) string { return prompt + "edited" })
+			if _, _, err := f.create(t); err == nil {
+				t.Fatal("adopted altered rescan")
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskAdoptionMatchesLegacyFullPrompt(t *testing.T) {
+	t.Parallel()
+	f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	name, created, err := f.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %v, %v", created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "ancestor" {
+			t.Fatal("missing current merge base")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.MergeBaseSHA = ""
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if got, created, err := f.create(t); err != nil || created || got != name {
+		t.Fatalf("legacy adoption = %q, %v, %v", got, created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "" {
+			t.Fatal("legacy context was not preserved")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.Files[0].Patch = "@@ -1 +1 @@\n-a\n+edited"
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if _, _, err := f.create(t); err == nil {
+		t.Fatal("adopted altered legacy evidence")
 	}
 }

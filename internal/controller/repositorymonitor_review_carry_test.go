@@ -805,3 +805,39 @@ func TestRepositoryMonitorCompletedValidationCarryKeepsSavedReviewStart(t *testi
 		t.Fatalf("last review start = (%v, %d, %v), want the saved source start %v and watermark 10", got, watermark, err, start)
 	}
 }
+
+func TestRepositoryMonitorCarryAfterDeltaOnly(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"match", "changed", "sanitized", "invalid", "deleted"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newCarryTestFixture(t, "delta-"+tc, nil)
+			f.seedSource(carryTestReviewedFiles(), func(c *repositoryMonitorReviewContext, _ *store.ReviewRecord) {
+				*c = repositoryMonitorReviewContextDeltaOnly(*c, repositoryMonitorReviewContext{Files: c.Files[:1]})
+				if c.Files[1].PatchOmitted != repositoryMonitorReviewContextPatchIncremental {
+					t.Fatal("fixture did not omit the unchanged patch")
+				}
+				switch tc {
+				case "sanitized":
+					c.RawPatches = false
+				case "invalid":
+					c.Files[1].PatchSHA256 = ""
+				case "deleted":
+					c.Files[1].Deletions = 1
+				}
+			})
+			files := carryTestReviewedFiles()
+			if tc == "changed" {
+				files[1].Patch = strings.Replace(files[1].Patch, "B = 1", "B = 2", 1)
+			}
+			f.github.set(carryTestMergedHead, files, repositoryMonitorGitHubCompareAhead)
+			name, created, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
+			if tc == "match" {
+				if carried == nil || created || name != "" {
+					t.Fatal("unchanged raw patches should carry without a new review Task")
+				}
+			} else if carried != nil || !created || name == "" {
+				t.Fatal("unproven coverage must start a new review")
+			}
+		})
+	}
+}

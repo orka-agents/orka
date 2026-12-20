@@ -13,6 +13,8 @@ import (
 type replayRequest struct {
 	PreviousGap      bool
 	Input            PullRequestReviewEvalInput
+	PreviousBaseSHA  string
+	PreviousFiles    []PullRequestReviewEvalFile
 	PreviousSHA      string
 	Delta            []PullRequestReviewEvalFile
 	Ledger           []repositoryMonitorReviewFinding
@@ -67,18 +69,33 @@ func (r replayRequest) render(t *testing.T) map[string]any {
 		if r.PreviousSHA == pr.HeadSHA {
 			plan.Mode = repositoryMonitorReviewModeSameHead
 		}
+		var priorPaths map[string]struct{}
+		if r.PreviousBaseSHA != "" && full.ContextUnavailable == "" {
+			previous := pr
+			previous.BaseSHA, previous.HeadSHA = r.PreviousBaseSHA, r.PreviousSHA
+			previous.ChangedFiles = len(r.PreviousFiles)
+			before := repositoryMonitorReviewContextFromFiles(in.Owner, in.Repository, previous, replayFiles(r.PreviousFiles))
+			plan.BaseSHA, plan.MergeBaseSHA = previous.BaseSHA, previous.BaseSHA
+			priorPaths = repositoryMonitorReviewContextPaths(before)
+			plan.BaseFiles = repositoryMonitorReviewBaseFiles(monitor, before)
+			plan.BaseRawPatches = before.RawPatches
+			full.MergeBaseSHA = pr.BaseSHA
+		}
 		paths := repositoryMonitorReviewContextPaths(full)
 		for _, file := range replayFiles(r.Delta) {
-			if _, ok := paths[file.Filename]; ok || paths == nil {
+			_, current := paths[file.Filename]
+			_, previous := priorPaths[file.Filename]
+			_, renamed := priorPaths[file.PreviousFilename]
+			if current || previous || renamed || paths == nil {
 				plan.Delta = append(plan.Delta, file)
 			}
 		}
 	}
-	prompt := buildRepositoryMonitorReviewPrompt(monitor, in.Owner, in.Repository, pr, full, plan)
+	prompt, plan := repositoryMonitorReviewTaskPrompt(monitor, in.Owner, in.Repository, pr, full, plan)
 	if r.Fixture && prompt != BuildPullRequestReviewEvalPrompt(in) {
 		t.Fatal("production prompt differed from the evaluation bridge")
 	}
-	out := map[string]any{"mode": plan.Mode, "gap": repositoryMonitorReviewContextGap(prompt) != ""}
+	out := map[string]any{"mode": plan.Mode, "rescan": plan.Rescan, "gap": repositoryMonitorReviewContextGap(prompt) != ""}
 	if r.Result == "" {
 		out["prompt"] = prompt
 		return out

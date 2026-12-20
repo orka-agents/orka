@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/security"
 )
@@ -39,6 +42,7 @@ const (
 	repositoryMonitorReviewContextStatusCopied     = "copied"
 	repositoryMonitorReviewContextPatchUnavailable = "unavailable"
 	repositoryMonitorReviewContextPatchCapped      = "capped"
+	repositoryMonitorReviewContextPatchIncremental = "incremental"
 	repositoryMonitorReviewContextBeginMarker      = "--- BEGIN orka.prReview.context.v1 ---"
 	repositoryMonitorReviewContextEndMarker        = "--- END orka.prReview.context.v1 ---"
 	repositoryMonitorReviewDeltaBeginMarker        = "--- BEGIN orka.prReview.followUpDelta ---"
@@ -62,6 +66,7 @@ type repositoryMonitorReviewContextFile struct {
 	Deletions    int    `json:"deletions"`
 	Patch        string `json:"patch,omitempty"`
 	PatchOmitted string `json:"patchOmitted,omitempty"`
+	PatchSHA256  string `json:"patchSHA256,omitempty"`
 }
 
 type repositoryMonitorReviewContextTruncation struct {
@@ -84,6 +89,7 @@ type repositoryMonitorReviewContext struct {
 	PRNumber           int64                                    `json:"prNumber"`
 	BaseSHA            string                                   `json:"baseSHA"`
 	HeadSHA            string                                   `json:"headSHA"`
+	MergeBaseSHA       string                                   `json:"mergeBaseSHA,omitempty"`
 	ChangedFileCount   int                                      `json:"changedFileCount"`
 	Files              []repositoryMonitorReviewContextFile     `json:"files"`
 	ExistingThreads    []repositoryMonitorReviewContextThread   `json:"existingThreads,omitempty"`
@@ -116,7 +122,7 @@ func newRepositoryMonitorReviewContext(owner, repository string, pr repositoryMo
 
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorReviewContext(ctx context.Context, owner, repository, token string, pr repositoryMonitorPullRequest) (repositoryMonitorReviewContext, error) {
 	logger := log.FromContext(ctx).WithName("repositorymonitor")
-	files, filesErr := r.listRepositoryMonitorCompareFiles(ctx, owner, repository, token, pr.BaseSHA, pr.HeadSHA)
+	comparison, filesErr := r.listRepositoryMonitorCompareFiles(ctx, owner, repository, token, pr.BaseSHA, pr.HeadSHA)
 	current, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, pr.Number)
 	if err != nil {
 		reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
@@ -133,7 +139,9 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorReviewContext(ctx co
 		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "list_files", "errorClass", reviewContext.ContextUnavailable)
 		return reviewContext, nil
 	}
-	return repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFiles(owner, repository, pr, files), len(files), current.ChangedFiles), nil
+	reviewContext := repositoryMonitorReviewContextFromFiles(owner, repository, pr, comparison.Files)
+	reviewContext.MergeBaseSHA = strings.TrimSpace(comparison.MergeBase.SHA)
+	return repositoryMonitorReviewContextBindChangedFileCount(reviewContext, len(comparison.Files), current.ChangedFiles), nil
 }
 
 func repositoryMonitorReviewContextBindChangedFileCount(reviewContext repositoryMonitorReviewContext, listed, total int) repositoryMonitorReviewContext {
@@ -256,6 +264,9 @@ func repositoryMonitorReviewContextMarkUnreviewableOmissions(reviewContext repos
 				reviewContext.Truncated.Files = true
 				return reviewContext
 			}
+			continue
+		}
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
 			continue
 		}
 		if (file.Status == repositoryMonitorReviewContextStatusAdded || file.Status == repositoryMonitorReviewContextStatusCopied) && file.Deletions == 0 {
@@ -694,4 +705,163 @@ func repositoryMonitorReviewContextGap(prompt string) string {
 		return "the changes since the last review were not completely represented"
 	}
 	return ""
+}
+
+const (
+	repositoryMonitorIncrementalContextFull      = "full"
+	repositoryMonitorIncrementalContextDeltaOnly = "deltaOnly"
+	repositoryMonitorDeltaOnlyMaxSharePercent    = 30
+)
+
+func repositoryMonitorReviewContextChangedLines(files []repositoryMonitorReviewContextFile) int {
+	total := 0
+	for _, file := range files {
+		total += file.Additions + file.Deletions
+	}
+	return total
+}
+
+func repositoryMonitorReviewDeltaOnlyApplies(monitor *corev1alpha1.RepositoryMonitor, plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
+	if monitor == nil || strings.TrimSpace(monitor.Spec.Review.IncrementalContext) != repositoryMonitorIncrementalContextDeltaOnly {
+		return false
+	}
+	if plan.Mode != repositoryMonitorReviewModeIncremental || plan.Base == nil {
+		return false
+	}
+	if !repositoryMonitorReviewContextSupportsDelta(reviewContext, false) {
+		return false
+	}
+	if len(delta.Files) == 0 || !repositoryMonitorReviewContextSupportsDelta(delta, false) {
+		return false
+	}
+	if !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta) {
+		return false
+	}
+	total := repositoryMonitorReviewContextChangedLines(reviewContext.Files)
+	if total == 0 {
+		return false
+	}
+	return plan.DeltaChangedLines*100 <= total*repositoryMonitorDeltaOnlyMaxSharePercent
+}
+
+func repositoryMonitorReviewContextSupportsDelta(reviewContext repositoryMonitorReviewContext, allowIncremental bool) bool {
+	if reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes {
+		return false
+	}
+	for _, file := range reviewContext.Files {
+		if file.PatchOmitted == "" && file.Patch != "" {
+			continue
+		}
+		if !allowIncremental || file.PatchOmitted != repositoryMonitorReviewContextPatchIncremental || file.Patch != "" || len(file.PatchSHA256) != sha256.Size*2 {
+			return false
+		}
+		if _, err := hex.DecodeString(file.PatchSHA256); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func repositoryMonitorReviewDeltaPaths(delta repositoryMonitorReviewContext) map[string]struct{} {
+	inDelta := make(map[string]struct{}, len(delta.Files)*2)
+	for _, file := range delta.Files {
+		inDelta[file.Path] = struct{}{}
+		if file.PreviousPath != "" {
+			inDelta[file.PreviousPath] = struct{}{}
+		}
+	}
+	return inDelta
+}
+
+func repositoryMonitorReviewCanOmitPatch(file repositoryMonitorReviewContextFile, inDelta map[string]struct{}) bool {
+	return file.Deletions == 0 && !repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta)
+}
+
+func repositoryMonitorPathInDelta(path, previous string, inDelta map[string]struct{}) bool {
+	_, changed := inDelta[path]
+	_, renamed := inDelta[previous]
+	return changed || previous != "" && renamed
+}
+
+func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
+	inDelta := repositoryMonitorReviewDeltaPaths(delta)
+	files := slices.Clone(reviewContext.Files)
+	for i, file := range files {
+		if file.Patch == "" || file.PatchOmitted != "" || !repositoryMonitorReviewCanOmitPatch(file, inDelta) {
+			continue
+		}
+		files[i].PatchSHA256 = repositoryMonitorReviewedFile(file).PatchSHA256
+		files[i].Patch = ""
+		files[i].PatchOmitted = repositoryMonitorReviewContextPatchIncremental
+	}
+	reviewContext.Files = files
+	return reviewContext
+}
+
+type repositoryMonitorReviewedFileKey struct {
+	Path         string
+	PreviousPath string
+	Status       string
+	Additions    int
+	Deletions    int
+	PatchSHA256  string
+}
+
+func repositoryMonitorReviewedFile(file repositoryMonitorReviewContextFile) repositoryMonitorReviewedFileKey {
+	key := repositoryMonitorReviewedFileKey{
+		Path: file.Path, PreviousPath: file.PreviousPath, Status: file.Status, Additions: file.Additions, Deletions: file.Deletions,
+	}
+	switch {
+	case file.PatchOmitted == "" && file.Patch != "":
+		key.PatchSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(file.Patch)))
+	case file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental:
+		key.PatchSHA256 = file.PatchSHA256
+	}
+	return key
+}
+
+func repositoryMonitorReviewBaseFiles(monitor *corev1alpha1.RepositoryMonitor, reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) != repositoryMonitorIncrementalContextDeltaOnly && repositoryMonitorCompleteRescan(reviewContext) {
+		return repositoryMonitorReviewFileKeys(reviewContext)
+	}
+	return repositoryMonitorReviewContextReviewedFiles(reviewContext)
+}
+
+func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	if !repositoryMonitorReviewContextSupportsDelta(reviewContext, true) {
+		return nil
+	}
+	return repositoryMonitorReviewFileKeys(reviewContext)
+}
+
+func repositoryMonitorReviewFileKeys(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	files := make([]repositoryMonitorReviewedFileKey, 0, len(reviewContext.Files))
+	for _, file := range reviewContext.Files {
+		files = append(files, repositoryMonitorReviewedFile(file))
+	}
+	return files
+}
+
+func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
+	if plan.BaseSHA == "" || plan.BaseSHA != reviewContext.BaseSHA || plan.MergeBaseSHA == "" || plan.MergeBaseSHA != reviewContext.MergeBaseSHA || len(plan.BaseFiles) == 0 {
+		return false
+	}
+	inDelta := repositoryMonitorReviewDeltaPaths(delta)
+	reviewed := make(map[repositoryMonitorReviewedFileKey]struct{}, len(plan.BaseFiles))
+	for _, file := range plan.BaseFiles {
+		if !repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta) {
+			reviewed[file] = struct{}{}
+		}
+	}
+	for _, file := range reviewContext.Files {
+		if repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta) {
+			continue
+		}
+		key := repositoryMonitorReviewedFile(file)
+		if _, ok := reviewed[key]; !ok {
+			return false
+		}
+		delete(reviewed, key)
+	}
+	return len(reviewed) == 0
 }
