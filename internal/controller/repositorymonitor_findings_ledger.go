@@ -377,21 +377,27 @@ func repositoryMonitorOpenFindings(findings []repositoryMonitorReviewFinding) []
 	return open
 }
 
-func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, review *repositoryMonitorReviewResult, headSHA, recordID string, changed repositoryMonitorChangedLines) []repositoryMonitorReviewFinding {
-	fixed := map[string]bool{}
-	listed := map[string]bool{}
-	if plan.Mode == repositoryMonitorReviewModeIncremental || plan.Mode == repositoryMonitorReviewModeFull || plan.sameHeadRescan() {
-		shown, _ := repositoryMonitorListOpenFindings(plan.Ledger)
-
-		for _, finding := range shown {
-			listed[finding.ID] = true
-		}
+func repositoryMonitorReassessedFindings(plan repositoryMonitorReviewPlan, review *repositoryMonitorReviewResult) (map[string]bool, map[string]bool) {
+	listed, fixed := map[string]bool{}, map[string]bool{}
+	if plan.Mode != repositoryMonitorReviewModeIncremental && plan.Mode != repositoryMonitorReviewModeFull && !plan.sameHeadRescan() {
+		return listed, fixed
+	}
+	shown, _ := repositoryMonitorListOpenFindings(plan.Ledger)
+	for _, finding := range shown {
+		listed[finding.ID] = true
+	}
+	if !plan.sameHeadRescan() {
 		for _, previous := range review.PreviousFindings {
-			if id := strings.TrimSpace(previous.ID); !plan.sameHeadRescan() && listed[id] && strings.TrimSpace(previous.Status) == repositoryMonitorFindingStatusFixed {
+			if id := strings.TrimSpace(previous.ID); listed[id] && strings.TrimSpace(previous.Status) == repositoryMonitorFindingStatusFixed {
 				fixed[id] = true
 			}
 		}
 	}
+	return listed, fixed
+}
+
+func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, review *repositoryMonitorReviewResult, headSHA, recordID string, changed repositoryMonitorChangedLines) []repositoryMonitorReviewFinding {
+	listed, fixed := repositoryMonitorReassessedFindings(plan, review)
 	sensitive := strings.TrimSpace(review.Verdict) == repositoryMonitorReviewVerdictSecuritySensitive ||
 		strings.TrimSpace(review.Security.Status) == repositoryMonitorReviewVerdictSecuritySensitive
 	ledger := make([]repositoryMonitorReviewFinding, 0, len(plan.Ledger)+len(review.Findings))

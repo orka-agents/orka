@@ -110,7 +110,7 @@ func (g *cycleForge) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case path == p+"/files":
 		reply = r.Files
 	case path == cycleAPI+"/compare/"+r.Base+"..."+r.Head:
-		reply = map[string]any{"status": "ahead", "files": r.Files}
+		reply = map[string]any{"status": "ahead", "files": r.Files, "merge_base_commit": map[string]string{"sha": r.Base}}
 	case r.previous != "" && path == cycleAPI+"/compare/"+r.previous+"..."+r.Head:
 		commits := max(1, r.commits)
 		reply = map[string]any{"status": "ahead", "files": r.Delta, "ahead_by": commits, "behind_by": 0, "total_commits": commits}

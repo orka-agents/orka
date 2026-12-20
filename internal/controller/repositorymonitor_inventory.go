@@ -1143,7 +1143,7 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 			followUp = renderRepositoryMonitorFollowUpPrompt(plan, "", false)
 		}
 		reserve := repositoryMonitorReviewPrefixReserveBytes
-		if plan.Rescan {
+		if plan.Rescan || (plan.Mode == repositoryMonitorReviewModeSameHead && monitor.Spec.Review.Exhaustive) {
 			reserve = len(followUp)
 		}
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes-reserve)

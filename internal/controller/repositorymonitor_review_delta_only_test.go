@@ -584,18 +584,19 @@ func TestRepositoryMonitorDeltaOnlyCombinedBudgetRescans(t *testing.T) {
 			pr := repositoryMonitorPullRequest{Number: 7, HeadSHA: "new", BaseSHA: "base"}
 			files := deltaOnlyTestFiles(12, 1)
 			for i := range files {
-				files[i].Patch = "@@ -1 +1 @@\n-old\n+" + strings.Repeat("x", 46<<10) + "\n"
+				files[i].Patch = "@@ -1 +1 @@\n-old\n+" + strings.Repeat("x", 54<<10) + "\n"
 				files[i].Deletions = 1
 			}
 			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
 			current.MergeBaseSHA = "ancestor"
-			deltaFiles := files[:4]
+			deltaFiles := files[:3]
 			delta := repositoryMonitorReviewContextFromFilesWithin("orka-agents", "orka", pr, deltaFiles, repositoryMonitorReviewDeltaMaxBytes)
 			if !repositoryMonitorReviewContextSupportsDelta(current, false) || !repositoryMonitorReviewContextSupportsDelta(delta, false) {
 				t.Fatal("each context must fit its own budget")
 			}
 			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "previous", HeadSHA: "old"}, BaseSHA: pr.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), Delta: deltaFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(deltaFiles)}
 			monitor := deltaOnlyTestMonitor(mode)
+			monitor.Spec.Review.Exhaustive = true
 			prompt, selected := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, plan)
 			if selected.Mode != repositoryMonitorReviewModeFull || !selected.Rescan {
 				t.Fatalf("selected mode %q", selected.Mode)
@@ -610,6 +611,15 @@ func TestRepositoryMonitorDeltaOnlyCombinedBudgetRescans(t *testing.T) {
 			}
 			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok {
 				t.Fatal("rescan retained delta")
+			}
+			same := repositoryMonitorReviewPlan{
+				Mode: repositoryMonitorReviewModeSameHead, Base: &store.ReviewRecord{ID: "rescan", HeadSHA: pr.HeadSHA},
+				Ledger: []repositoryMonitorReviewFinding{ledgerFinding("f-1", "P2", files[0].Filename, 1, "Open bug")},
+			}
+			next, _ := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, same)
+			repeated, ok := repositoryMonitorReviewPromptContext(next)
+			if !ok || !slices.Equal(repeated.Files, embedded.Files) || repositoryMonitorReviewContextGap(next) != "" {
+				t.Fatal("exhaustive same-head pass lost a required patch")
 			}
 		})
 	}

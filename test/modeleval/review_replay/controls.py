@@ -125,6 +125,8 @@ def cases():
             request["previousSHA"] = (
                 sha("previous") if previous != head else sha("head")
             )
+            request["previousBaseSHA"] = target["baseSHA"]
+            request["previousFiles"] = changes(base, previous)
             request["delta"] = changes(previous, head)
         if status or previous == head:
             request["ledger"] = [OPEN]

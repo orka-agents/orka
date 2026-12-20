@@ -193,13 +193,16 @@ def comparison(number, head, previous, upstream, render, codec=None):
             "files": files(base, tip),
         }
 
-    prior = render({"input": target(old_bases[0], previous)})
+    previous_input = target(old_bases[0], previous)
+    prior = render({"input": previous_input})
     current = target(bases[0], head)
     delta = files(previous, head)
     rendered = render(
         {
             "input": current,
             "previousSHA": previous,
+            "previousBaseSHA": old_bases[0],
+            "previousFiles": previous_input["files"],
             "previousGap": prior["gap"],
             "delta": delta,
         }
@@ -209,6 +212,8 @@ def comparison(number, head, previous, upstream, render, codec=None):
     reason = projected.reason
     if rendered["mode"] == "full":
         reason = "prior_gap" if prior["gap"] else "compare_limit"
+        if rendered.get("rescan"):
+            reason = "coverage"
     return {
         "pr": number,
         "drift": old_bases != bases,
