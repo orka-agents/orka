@@ -349,6 +349,8 @@ spec:
   validation:
     image: ghcr.io/example/app-validation@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     resources:
+      requests:
+        memory: 2Gi
       limits:
         cpu: "4"
         memory: 8Gi
