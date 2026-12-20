@@ -68,6 +68,9 @@ func (h *Handlers) ListTaskApprovals(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
 	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
 	return c.JSON(ListTaskApprovalsResponse{
 		Namespace:    namespace,
 		TaskName:     taskName,
@@ -263,6 +266,7 @@ func (h *Handlers) decideApproval(
 	if err != nil {
 		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode approval decision: %v", err))
 	}
+	defer h.attentionApprovalReads.forget(namespace, taskName)
 	appended, err := h.executionEventStore.AppendExecutionEvent(ctx, &store.ExecutionEvent{
 		Namespace:   namespace,
 		StreamType:  events.ExecutionEventStreamTypeTask,

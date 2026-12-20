@@ -172,7 +172,7 @@ func (b *ahpBackend) startTurn(ctx context.Context, principal ahphost.Principal,
 	name := fmt.Sprintf("%s-t%d", record.OrkaSession, number)
 	first := record.SessionTurns == 0
 	if !first && b.h.sessionStore != nil {
-		if _, err := b.h.sessionStore.GetSession(ctx, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
+		if _, err := transcriptSessionType(ctx, b.h.sessionStore, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
 			first = true
 		}
 	}
@@ -399,7 +399,7 @@ func (t *ahpTurn) run(sub *liveevents.Subscription) {
 				t.settleWithError("TaskDeleted", "the turn's Task was deleted")
 				return
 			}
-			if err == nil && ahpTaskTerminal(task) {
+			if err == nil && task.Status.Phase.IsTerminal() {
 				t.drain(events)
 				t.settle(task)
 				return
@@ -522,15 +522,6 @@ func (t *ahpTurn) drain(events <-chan liveevents.Event) {
 	}
 }
 
-func ahpTaskTerminal(task *corev1alpha1.Task) bool {
-	switch task.Status.Phase {
-	case corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
-		return true
-	default:
-		return false
-	}
-}
-
 func (t *ahpTurn) handle(event liveevents.Event) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -581,13 +572,14 @@ func (t *ahpTurn) handle(event liveevents.Event) {
 		usage := runtime.Completed.Result.Usage
 		if usage.InputTokens > 0 || usage.OutputTokens > 0 {
 			info := ahptypes.UsageInfo{}
-			input, output := int64(usage.InputTokens), int64(usage.OutputTokens) //nolint:gosec // token counts fit in int64
-			info.InputTokens, info.OutputTokens = &input, &output
+			info.InputTokens, info.OutputTokens = ahpReportedTokenCounts(usage)
 			if model := runtime.Completed.Result.Model; model != "" {
 				info.Model = &model
 			}
 			t.chat(ahptypes.StateAction{Value: &ahptypes.ChatUsageAction{Type: ahptypes.ActionTypeChatUsage, TurnId: t.id, Usage: info}})
 		}
+	case harnessv2.EventAccepted, harnessv2.EventPermissionRequested, harnessv2.EventCancelled,
+		harnessv2.EventOutcomeUnknown:
 	}
 }
 
@@ -773,6 +765,7 @@ func (t *ahpTurn) tool(update *harnessv2.ToolCallUpdate) {
 			content = []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: call.output}}
 		}
 		t.completeTool(update.ToolCallID, call, update.Status == harnessv2.ToolCallStatusCompleted, title, content)
+	case harnessv2.ToolCallStatusPending:
 	}
 }
 
@@ -832,8 +825,8 @@ func (t *ahpTurn) usage(update *harnessv2.UsageUpdate) {
 	if update.InputTokens == 0 && update.OutputTokens == 0 {
 		return
 	}
-	input, output := int64(update.InputTokens), int64(update.OutputTokens) //nolint:gosec // token counts fit in int64
-	info := ahptypes.UsageInfo{InputTokens: &input, OutputTokens: &output}
+	info := ahptypes.UsageInfo{}
+	info.InputTokens, info.OutputTokens = ahpReportedTokenCounts(*update)
 	if update.CachedInputTokens != nil {
 		cached := int64(*update.CachedInputTokens) //nolint:gosec // token counts fit in int64
 		info.CacheReadTokens = &cached
@@ -845,6 +838,18 @@ func (t *ahpTurn) usage(update *harnessv2.UsageUpdate) {
 	t.chat(ahptypes.StateAction{Value: &ahptypes.ChatUsageAction{Type: ahptypes.ActionTypeChatUsage, TurnId: t.id, Usage: info}})
 }
 
+func ahpReportedTokenCounts(update harnessv2.UsageUpdate) (input, output *int64) {
+	if !update.MissingInputTokens {
+		count := int64(update.InputTokens) //nolint:gosec // token counts fit in int64
+		input = &count
+	}
+	if !update.MissingOutputTokens {
+		count := int64(update.OutputTokens) //nolint:gosec // token counts fit in int64
+		output = &count
+	}
+	return input, output
+}
+
 func ahpPlanMarkdown(plan *harnessv2.PlanUpdate) string {
 	var md strings.Builder
 	for _, entry := range plan.Entries {
@@ -854,6 +859,7 @@ func ahpPlanMarkdown(plan *harnessv2.PlanUpdate) string {
 			mark = "x"
 		case harnessv2.PlanEntryInProgress:
 			mark = "~"
+		case harnessv2.PlanEntryPending:
 		}
 		fmt.Fprintf(&md, "- [%s] %s\n", mark, strings.Join(strings.Fields(entry.Content), " "))
 	}
@@ -985,6 +991,8 @@ func (t *ahpTurn) onApprovalFrom(approval *liveevents.Approval, recovered bool) 
 			title = call.title
 		}
 		t.askForConfirmation(id, title, call.input, call.denyOnly)
+	case liveevents.ApprovalResolved, liveevents.ApprovalExpired, liveevents.ApprovalCancelled:
+		fallthrough
 	default:
 		call := t.tools[id]
 		if call == nil {
@@ -1229,6 +1237,9 @@ func (t *ahpTurn) settle(task *corev1alpha1.Task) {
 			break
 		}
 		t.chat(ahptypes.StateAction{Value: &ahptypes.ChatTurnCancelledAction{Type: ahptypes.ActionTypeChatTurnCancelled, TurnId: t.id, Duration: duration}})
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseScheduled:
+		fallthrough
 	default:
 		reason, message := "TaskFailed", strings.TrimSpace(task.Status.Message)
 		if task.Status.Execution != nil && task.Status.Execution.Reason != "" {
@@ -1341,9 +1352,16 @@ func ahpDeliveryNote(task *corev1alpha1.Task) string {
 	switch delivery.State {
 	case corev1alpha1.TaskDeliveryStateVerifiedExact, corev1alpha1.TaskDeliveryStateDeliveredSuperseded:
 		return fmt.Sprintf("\n\nOrka pushed this turn's changes to the branch `%s`.", delivery.Branch)
-	default:
-		return ""
+	case corev1alpha1.TaskDeliveryStateNotRequested, corev1alpha1.TaskDeliveryStateValidating,
+		corev1alpha1.TaskDeliveryStatePreparing, corev1alpha1.TaskDeliveryStatePrepared,
+		corev1alpha1.TaskDeliveryStatePublishing, corev1alpha1.TaskDeliveryStateVerifying,
+		corev1alpha1.TaskDeliveryStateReadValidated, corev1alpha1.TaskDeliveryStateNoChange,
+		corev1alpha1.TaskDeliveryStateCancelledBeforePublish,
+		corev1alpha1.TaskDeliveryStateReadOnlyWorkspaceModified,
+		corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryStateCredentialBlocked,
+		corev1alpha1.TaskDeliveryStatePublicationOutcomeUnknown:
 	}
+	return ""
 }
 
 func (b *ahpBackend) forgetTurn(turn *ahpTurn) {

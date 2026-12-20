@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
@@ -111,4 +112,43 @@ func TestRepositoryMonitorCommandDoesNotAskForARetryOnceTheCommandExists(t *test
 	})
 	require.NoError(t, err)
 	require.Len(t, commands, 1, "the command the failed request recorded stays")
+}
+
+type unavailableMonitorEventCreates struct {
+	store.RepositoryMonitorStore
+}
+
+func (unavailableMonitorEventCreates) CreateMonitorEvent(context.Context, *store.MonitorEvent) error {
+	return fmt.Errorf("create monitor event: %w", store.ErrUnavailable)
+}
+
+func TestRepositoryMonitorCommandSignalsTheMonitorWhenItsReceiptWriteFails(t *testing.T) {
+	app, handlers := setupRepositoryMonitorHandlers(t, ContextTokenConfig{}, ContextTokenAuthorizationModeOff)
+	body := fmt.Sprintf(`{"name":"repo-monitor","namespace":"demo","spec":{"repoURL":%q,"targets":{"pullRequests":{"enabled":false},"issues":{"enabled":true}},"agents":{}}}`, monitorTestRepoURL)
+	createReq := httptest.NewRequest(http.MethodPost, "/monitors/repositories", strings.NewReader(body))
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp, err := app.Test(createReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, createResp.StatusCode)
+	durable := handlers.repositoryMonitorStore
+	require.NoError(t, durable.UpsertMonitorItem(t.Context(), &store.MonitorItem{
+		MonitorNamespace: "demo", MonitorName: "repo-monitor", Kind: repositoryMonitorTargetKindIssue,
+		ItemKey: "9", Number: 9, State: "open", LabelsJSON: `[]`, SnapshotDigest: "sha256:open",
+	}))
+	handlers.repositoryMonitorStore = unavailableMonitorEventCreates{RepositoryMonitorStore: durable}
+
+	req := httptest.NewRequest(http.MethodPost, "/monitors/repositories/repo-monitor/commands?namespace=demo", strings.NewReader(`{"kind":"issue","number":9,"intent":"implement"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	responseBody := readRespBody(t, resp)
+	require.Equal(t, http.StatusAccepted, resp.StatusCode, responseBody)
+	commands, _, err := durable.ListCommandEvents(t.Context(), store.CommandEventFilter{
+		Namespace: "demo", MonitorName: "repo-monitor", Kind: repositoryMonitorTargetKindIssue, Number: 9, Limit: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, commands, 1)
+	monitor := &corev1alpha1.RepositoryMonitor{}
+	require.NoError(t, handlers.client.Get(t.Context(), types.NamespacedName{Namespace: "demo", Name: "repo-monitor"}, monitor))
+	require.Equal(t, repositoryMonitorCommandRunID(&commands[0]), monitor.Annotations[repositoryMonitorRunRequestAnnotation])
 }

@@ -156,6 +156,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	monitor, _ := repositoryMonitorInventoryTestObjects("plan")
 	monitor.Spec.Review.IncrementalContext = repositoryMonitorIncrementalContextDeltaOnly
 	compareStatus, capped := "ahead", false
+	dependencyChanged := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if req.URL.Path != "/repos/orka-agents/orka/compare/reviewed...newer" {
@@ -165,6 +166,9 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		files := []map[string]any{
 			{"filename": "pr.go", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-a\n+b"},
 			{"filename": "guard.go", "status": "modified", "deletions": 1, "patch": "@@ -1 +0,0 @@\n-guard()"},
+		}
+		if dependencyChanged {
+			files = append(files, map[string]any{"filename": "dependency.go", "status": "modified", "additions": 1, "patch": "@@ -0,0 +1 @@\n+dependency()"})
 		}
 		for i := 0; capped && len(files) < repositoryMonitorGitHubCompareMaxFiles; i++ {
 			files = append(files, map[string]any{"filename": fmt.Sprintf("merged-%d.go", i)})
@@ -238,6 +242,11 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 	}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
 	assertRepositoryMonitorRevertedFileDelta(t, monitor, pr, current, got)
+	dependencyChanged = true
+	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
+		t.Fatal("an unaccounted dependency change must force a full review even with the same base tip")
+	}
+	dependencyChanged = false
 	compareStatus = "diverged"
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {
 		t.Fatalf("rewritten history plan = %+v, want full", got)
@@ -409,7 +418,7 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	task := repositoryMonitorReviewIngestTestTask("review-task", monitor.Name, 1, "new1234567")
 	item := &store.MonitorItem{Number: 1}
 	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", findings)
-	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "### Fixed in this commit (1)\n\n- `P1` **Fixed bug**", "### Outside the new changes, not blocking (1)", "Old nit"} {
+	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "<details><summary>Fixed in this commit (1)</summary>\n\n- `P1` **Fixed bug**", "<details><summary>Not blocking (1)</summary>", "Old nit"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
 		}

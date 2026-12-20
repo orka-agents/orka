@@ -226,8 +226,7 @@ func (h *Handlers) hasActiveSecurityScanPipelineTask(ctx context.Context, scan *
 		if stage == security.StagePatch || stage == security.StagePatchVerify || stage == security.StageValidation || stage == security.StagePoCVerify {
 			continue
 		}
-		switch task.Status.Phase {
-		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseScheduled:
+		if task.Status.Phase.IsActiveOrUnset() || task.Status.Phase == corev1alpha1.TaskPhaseScheduled {
 			return true, nil
 		}
 	}
@@ -1273,11 +1272,24 @@ func (h *Handlers) ListSecurityFindings(c fiber.Ctx) error {
 		findings = []store.Finding{}
 	}
 
+	scanRuns := map[string]*store.ScanRun{}
 	for i := range findings {
-		if findings[i].ScanRunID == "" {
+		id := findings[i].ScanRunID
+		if id == "" {
 			continue
 		}
-		if run, err := h.securityStore.GetScanRun(c.Context(), namespace, findings[i].ScanRunID); err == nil {
+		run, loaded := scanRuns[id]
+		if !loaded {
+			found, runErr := h.securityStore.GetScanRun(c.Context(), namespace, id)
+			if runErr != nil && !errors.Is(runErr, store.ErrNotFound) {
+				continue
+			}
+			if runErr == nil {
+				run = found
+			}
+			scanRuns[id] = run
+		}
+		if run != nil {
 			findings[i].ScanTaskName = run.TaskName
 		}
 	}

@@ -69,8 +69,31 @@ func (h *Handlers) handleRepositoryMonitorLabelCommand(c fiber.Ctx, body []byte,
 	for i := range monitors.Items {
 		monitor := &monitors.Items[i]
 		intent, ok := repositoryMonitorCommandIntentForLabel(monitor, target, payload.Label.Name)
-		if !ok || !repositoryMonitorAcceptsLabelCommand(monitor, payload.Repository, target, intent) {
+		if !ok {
 			continue
+		}
+		commandID := repositoryMonitorCommandID(repositoryMonitorCommandDedupeKey(monitor, target, payload.Label.Name, delivery))
+		_, lookupErr := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, commandID)
+		if lookupErr != nil && !errors.Is(lookupErr, store.ErrNotFound) {
+			return result, true, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command: %v", lookupErr))
+		}
+		recorded := lookupErr == nil
+		if !repositoryMonitorAcceptsLabelCommand(monitor, payload.Repository, target, intent) {
+			if !recorded {
+				if err := h.recordRepositoryMonitorOutOfScopeLabelCommand(c, monitor, payload, target, intent, delivery); err != nil {
+					return result, true, err
+				}
+			}
+			continue
+		}
+		if !recorded {
+			rejected, err := h.repositoryMonitorLabelCommandScopeRejected(c.Context(), monitor, target, payload.Label.Name, delivery)
+			if err != nil {
+				return result, true, err
+			}
+			if rejected {
+				continue
+			}
 		}
 		result.Matched++
 		command, duplicate, err := h.recordRepositoryMonitorCommandEvent(c, monitor, payload, target, intent, delivery)
@@ -232,7 +255,7 @@ func (h *Handlers) recordRepositoryMonitorCommand(c fiber.Ctx, monitor *corev1al
 	dedupe := intake.DedupeKey
 	commandID := repositoryMonitorCommandID(dedupe)
 	if existing, err := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, commandID); err == nil {
-		return existing, true, nil
+		return existing, true, h.recordRepositoryMonitorCommandIntakeDecision(c, monitor, existing, target)
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to inspect repository monitor command: %v", err))
 	}
@@ -285,12 +308,19 @@ func (h *Handlers) recordRepositoryMonitorCommand(c fiber.Ctx, monitor *corev1al
 	}
 	if err := h.repositoryMonitorStore.CreateCommandEvent(c.Context(), command); err != nil {
 		if existing, getErr := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, command.ID); getErr == nil {
-			return existing, true, nil
+			return existing, true, h.recordRepositoryMonitorCommandIntakeDecision(c, monitor, existing, target)
 		}
 		return nil, false, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor command: %v", err))
 	}
 	metrics.RecordRepositoryMonitorCommand(command.Intent, command.Status)
-	return command, false, nil
+	return command, false, h.recordRepositoryMonitorCommandIntakeDecision(c, monitor, command, target)
+}
+
+func (h *Handlers) recordRepositoryMonitorCommandIntakeDecision(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, target githubLabelTarget) error {
+	if err := h.recordRepositoryMonitorCommandDecision(c.Context(), monitor, command, target.Labels); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to record repository monitor command decision: %v", err))
+	}
+	return nil
 }
 
 func (h *Handlers) ensureRepositoryMonitorCommandLabelConsumed(c fiber.Ctx, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, payload githubLabelWebhookPayload, target githubLabelTarget) error {
@@ -715,17 +745,17 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 	id := store.RepositoryMonitorWorkActionID(command.ID, desiredAction)
 	if existing, err := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id); err == nil {
 		if repositoryMonitorCommandRecordingWasInterrupted(existing) {
-			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCompleted && existing.Phase == "coalesced" {
 			command.Status = githubCommandStatusCompleted
 			command.Error = store.RepositoryMonitorCoalescedCommandError(existing.DependsOnActionID)
-			return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+			return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 		}
 		if existing.Status == store.RepositoryMonitorWorkActionStatusCancelled && desiredAction != commandIntentStop && desiredAction != commandIntentResume {
 			command.Status = githubCommandStatusCompleted
 			command.Error = "workflow action was cancelled"
-			return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+			return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 		}
 		changed := false
 		if runID != "" && existing.RunID == "" {
@@ -795,7 +825,7 @@ func (h *Handlers) upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx cont
 		if store.IsDuplicateCreate(err) {
 			existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
 			if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
-				return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+				return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 			}
 			if getErr == nil && existing.CommandEventID == command.ID && existing.DedupeKey == dedupe {
 				return nil
@@ -834,7 +864,7 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	if err := h.repositoryMonitorStore.CreateWorkAction(ctx, action); err != nil {
 		existing, getErr := h.repositoryMonitorStore.GetWorkAction(ctx, monitor.Namespace, id)
 		if getErr == nil && repositoryMonitorCommandRecordingWasInterrupted(existing) {
-			return h.rejectInterruptedRepositoryMonitorCommand(ctx, command)
+			return h.rejectInterruptedRepositoryMonitorCommand(ctx, monitor, command)
 		}
 		if getErr != nil || existing.DependsOnActionID != candidate.ID || existing.Status != store.RepositoryMonitorWorkActionStatusCompleted {
 			return err
@@ -843,17 +873,17 @@ func (h *Handlers) persistRepositoryMonitorCoalescedWorkAction(ctx context.Conte
 	metrics.RecordRepositoryMonitorWorkAction(desiredAction, store.RepositoryMonitorWorkActionStatusCompleted)
 	command.Status = githubCommandStatusCompleted
 	command.Error = store.RepositoryMonitorCoalescedCommandError(candidate.ID)
-	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+	return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 }
 
 func repositoryMonitorCommandRecordingWasInterrupted(action *store.WorkAction) bool {
 	return action.Status == store.RepositoryMonitorWorkActionStatusFailed && action.BlockedReason == controller.RepositoryMonitorCommandRecordingInterrupted
 }
 
-func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, command *store.CommandEvent) error {
+func (h *Handlers) rejectInterruptedRepositoryMonitorCommand(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
 	command.Status = githubCommandStatusRejected
 	command.Error = controller.RepositoryMonitorCommandRecordingInterrupted
-	return h.repositoryMonitorStore.UpdateCommandEvent(ctx, command)
+	return h.commitRepositoryMonitorCommentDecision(ctx, monitor, command)
 }
 
 func (h *Handlers) markRepositoryMonitorCommandWorkActionRetryPending(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, runID string, cause error) error {

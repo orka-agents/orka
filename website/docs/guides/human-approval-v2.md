@@ -149,11 +149,17 @@ GET /api/v1/approvals?namespace=<ns>&status=pending
 GET /api/v1/attention?namespace=<ns>&since=24h
 ```
 
-Both are computed on each read and need only `list` on `core.orka.ai/tasks`.
+Both are computed on each read from the controller's cached Tasks and need
+only `list` on `core.orka.ai/tasks`.
 Every Task then passes the same context-token and Gateway read filters as
 `GET /api/v1/tasks`, and only Tasks that report a pending approval (a
 `WaitingForApproval` condition, or a parked approval wait that still takes a
-decision) have their approval history read. The inbox lists brokered, worker
+decision) have their approval history read. A Task's approval history is
+reused for up to three seconds while the Task is unchanged, so a request or
+an expiry recorded without a Task change can show a few seconds late. A
+decision made through the API changes the Task, so it shows as soon as the
+controller's cache has seen that change, and within three seconds at most.
+The inbox lists brokered, worker
 and parked approvals that can still be decided, soonest deadline first;
 expired and already decided requests drop out. The attention view adds Tasks
 with an unknown outcome, failed Tasks and Tasks whose Pod cannot start inside
@@ -176,7 +182,10 @@ for a ServiceAccount caller. The decision endpoint remains the only
 enforcement point.
 
 Results are ranked and paged with an opaque `continue` token that also fixes
-the `since` window. Scans are bounded; when a bound is hit the response sets
+the `since` window. `GET /api/v1/attention?board=true` returns up to 2,000
+ranked items in one response for a client that shows the whole ranking; it
+cannot be combined with `limit`, and `metadata.continue` is set when more
+items exist. Scans are bounded; when a bound is hit the response sets
 `incomplete: true` and names it in `incompleteReasons`, and the ranking must
 not be read as complete. `sources.approvals` and `sources.monitors` report
 whether approval history and monitor items were included, unavailable, or

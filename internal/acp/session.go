@@ -1005,6 +1005,7 @@ func (s *RuntimeSession) finishPrompt(active *activePrompt, result PromptResult)
 			result.Outcome = PromptOutcomeCancelled
 			result.StopReason = StopReasonCancelled
 			result.Err = nil
+		case PromptOutcomeOutcomeUnknown:
 		}
 	}
 	active.settled = true

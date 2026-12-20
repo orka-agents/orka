@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,16 +45,17 @@ const (
 	repositoryMonitorGitHubCompareMaxFiles   = 300
 	repositoryMonitorGitHubResponseLimit     = 10 << 20
 
-	repositoryMonitorItemStateOpen         = "open"
-	repositoryMonitorItemStateOutOfScope   = "out_of_scope"
-	repositoryMonitorVerdictSkipped        = "skipped"
-	repositoryMonitorSkipReasonMissing     = "not_open_or_base_branch_changed"
-	repositoryMonitorSkipReasonNotIncluded = "not_included"
-	repositoryMonitorSkipReasonReviewed    = "already_reviewed"
-	repositoryMonitorSkipReasonPending     = "review_pending"
-	repositoryMonitorSkipReasonOverLimit   = "over_limit"
-	repositoryMonitorSkipReasonCIOnly      = "ci_only"
-	repositoryMonitorReviewTaskTimeout     = 2 * time.Hour
+	repositoryMonitorItemStateOpen               = "open"
+	repositoryMonitorItemStateOutOfScope         = "out_of_scope"
+	repositoryMonitorVerdictSkipped              = "skipped"
+	repositoryMonitorSkipReasonMissing           = "not_open_or_base_branch_changed"
+	repositoryMonitorSkipReasonNotIncluded       = "not_included"
+	repositoryMonitorSkipReasonAuthorNotIncluded = "author_not_included"
+	repositoryMonitorSkipReasonReviewed          = "already_reviewed"
+	repositoryMonitorSkipReasonPending           = "review_pending"
+	repositoryMonitorSkipReasonOverLimit         = "over_limit"
+	repositoryMonitorSkipReasonCIOnly            = "ci_only"
+	repositoryMonitorReviewTaskTimeout           = 2 * time.Hour
 
 	repositoryMonitorTargetReasonAuthorNotIncluded = "target_author_not_included"
 
@@ -67,6 +67,7 @@ const (
 )
 
 type repositoryMonitorPullRequest struct {
+	UpdatedAt           time.Time
 	Number              int64
 	Title               string
 	Body                string
@@ -176,12 +177,19 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			return selected, createdTasks, skipped, err
 		}
 		item := repositoryMonitorItemFromPullRequest(monitor, pr, existing)
-		if repositoryMonitorManagedWorkflow(monitor) && item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
-			state, err := r.repositoryMonitorRepairStateForHead(ctx, monitor, pr.Number, pr.HeadSHA)
-			if err != nil {
-				return selected, createdTasks, skipped, err
+		if item.SkipReason != repositoryMonitorIssueSkipStoppedByCommand {
+			var history *repositoryMonitorRepairHistory
+			if repositoryMonitorManagedWorkflow(monitor) {
+				item.RepairState, history, err = r.repositoryMonitorRepairHistoryForHead(ctx, monitor, pr.Number, pr.HeadSHA, now)
+				if err != nil {
+					return selected, createdTasks, skipped, err
+				}
 			}
-			item.RepairState = state
+			repo := owner + "/" + repository
+			if run.CommandEventID == "" && r.repositoryMonitorPullRequestHeadBehind(ctx, monitor, run, repo, token, pr, history, existing, now) {
+				skipped++
+				continue
+			}
 		}
 		var inventories [][]repositoryMonitorPullRequest
 		if run.TargetNumber == 0 {
@@ -219,13 +227,13 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			continue
 		}
 		skipReason := repositoryMonitorPullRequestSkipReason(monitor.Spec, pr, existing, includeDrafts, selected, maxPerRun, run)
-		if skipReason == repositoryMonitorSkipReasonPending && repositoryMonitorPendingReviewCandidate(existing, pr) {
+		if skipReason == repositoryMonitorSkipReasonPending {
 			taskState, err := r.repositoryMonitorReviewTaskState(ctx, monitor.Namespace, existing.LastReviewID)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
-			switch taskState {
-			case repositoryMonitorReviewTaskStateMissing, repositoryMonitorReviewTaskStateRetryable:
+			if taskState == repositoryMonitorReviewTaskStateMissing ||
+				(taskState == repositoryMonitorReviewTaskStateRetryable && !repositoryMonitorReviewTemporarilyHeld(existing.SkipReason)) {
 				existingWithoutTask := *existing
 				existingWithoutTask.LastReviewID = ""
 				item.LastReviewID = ""
@@ -291,20 +299,20 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			}
 		}
-		if skipReason == "" && !requestFresh && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
+		requestRetry := false
+		if skipReason == "" && !requestFresh {
+			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+		}
+		if skipReason == "" && !requestFresh && !requestRetry && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
 			earlier, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, pr.Number)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
 			if earlier != nil && earlier.HeadSHA != pr.HeadSHA {
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
-				retrying, err := r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
-				if err != nil {
-					return selected, createdTasks, skipped, err
-				}
-				if retrying {
-					skipReason = ""
-				}
 			}
 		}
 		var failureState repositoryMonitorReviewFailureState
@@ -321,7 +329,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 			skipped++
 			switch skipReason {
 			case repositoryMonitorSkipReasonReviewBackoff:
-				item.LastVerdict = repositoryMonitorReviewVerdictFailed
+				item.LastVerdict = failureState.backoffVerdict()
 			case repositoryMonitorSkipReasonReviewFailedRepeatedly:
 				item.LastVerdict = repositoryMonitorReviewVerdictNeedsHuman
 				announced, err := r.repositoryMonitorReviewFailedRepeatedlyAnnounced(ctx, monitor, pr.Number, pr.HeadSHA, failureState.LastFailureAt)
@@ -329,10 +337,11 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 					return selected, createdTasks, skipped, err
 				}
 				if !announced {
-					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failures), map[string]any{
-						eventReasonField:    repositoryMonitorSkipReasonReviewFailedRepeatedly,
-						"failedAttempts":    failureState.Failures,
-						"maxFailedAttempts": failureState.MaxAttempts,
+					if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, repositoryMonitorReviewFailedRepeatedlyEvent, fmt.Sprintf("Pull request #%d needs a human: review failed %d times on this head", pr.Number, failureState.Failed), map[string]any{
+						eventReasonField:                      repositoryMonitorSkipReasonReviewFailedRepeatedly,
+						"failedAttempts":                      failureState.Failed,
+						"maxFailedAttempts":                   failureState.MaxAttempts,
+						repositoryMonitorEventOccurredAtField: failureState.LastFailureAt.UTC().Format(time.RFC3339Nano),
 					}); err != nil {
 						return selected, createdTasks, skipped, err
 					}
@@ -348,6 +357,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			default:
 				item.LastVerdict = repositoryMonitorVerdictSkipped
+				if repositoryMonitorReviewTemporarilyHeld(skipReason) && repositoryMonitorPendingReviewCandidate(existing, pr) {
+					item.LastVerdict = repositoryMonitorRunPhaseQueued
+				}
 			}
 			item.SkipReason = skipReason
 			meaningfullyChanged := monitorItemMeaningfullyChanged(existing, item)
@@ -426,18 +438,38 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		if requestFresh {
 			requestKey = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
 		}
-		var taskCreatedAt time.Time
-		taskName, created, err := r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &taskCreatedAt)
-		if err != nil {
-			return selected, createdTasks, skipped, err
-		}
-		if requestFresh && !taskCreatedAt.IsZero() {
-			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy, taskName, taskCreatedAt); err != nil {
-				return selected, createdTasks, skipped, err
-			}
+		ordinaryReview := requestKey == "" && run.CommandEventID == ""
+		var launch repositoryMonitorReviewLaunch
+		var taskName string
+		var created bool
+		var carried *store.ReviewRecord
+		if ordinaryReview {
+			allowCarry := !continuation && !requestRetry && failureState.Failures == 0
+			taskName, created, carried, err = r.dispatchRepositoryMonitorReview(ctx, monitor, run, owner, repository, token, pr, existing, requestDecision.watermark, allowCarry)
+		} else {
+			taskName, created, err = r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, requestKey, requestDecision.watermark, &launch)
 		}
 		if created {
 			createdTasks++
+		}
+		if err != nil {
+			return selected, createdTasks, skipped, err
+		}
+		if carried != nil {
+			selected--
+			skipped++
+			if err := r.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, carried, ""); err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			if err := r.reconcileRepositoryMonitorReadiness(ctx, monitor, &pr, item, inventories...); err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			continue
+		}
+		if requestFresh && !launch.createdAt.IsZero() {
+			if err := r.resetRepositoryMonitorReviewFailures(ctx, monitor, run.ID, pr, requestDecision.requestedBy, taskName, launch.createdAt); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 		item.LastVerdict = "queued"
 		item.LastReviewID = taskName
@@ -450,19 +482,18 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				return selected, createdTasks, skipped, err
 			}
 		}
-		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "review_task_created", fmt.Sprintf("Pull request #%d review task queued", pr.Number), map[string]any{
-			eventTaskNameField:       taskName,
-			acpSessionOutcomeCreated: created,
-		}); err != nil {
-			return selected, createdTasks, skipped, err
-		}
-		if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "item_selected", fmt.Sprintf("Pull request #%d selected for review", pr.Number), nil); err != nil {
-			return selected, createdTasks, skipped, err
+		if !ordinaryReview {
+			if err := r.recordRepositoryMonitorReviewLaunch(ctx, monitor, run, pr, taskName, created, nil); err != nil {
+				return selected, createdTasks, skipped, err
+			}
+			if err := r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, pr.Number, pr.HeadSHA, "item_selected", fmt.Sprintf("Pull request #%d selected for review", pr.Number), nil); err != nil {
+				return selected, createdTasks, skipped, err
+			}
 		}
 	}
 
 	if repositoryMonitorRunCoversFullInventory(run) {
-		if err := r.retireMissingRepositoryMonitorPullRequests(ctx, monitor, run, readinessInventory); err != nil {
+		if err := r.retireMissingRepositoryMonitorPullRequests(ctx, monitor, run, owner, repository, token, readinessInventory); err != nil {
 			return selected, createdTasks, skipped, err
 		}
 	}
@@ -556,7 +587,21 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTask(ctx cont
 	return r.createRepositoryMonitorReviewTaskForRequest(ctx, monitor, run, owner, repository, token, pr, "", 0, nil)
 }
 
-func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, createdAt *time.Time) (string, bool, error) {
+func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, launch *repositoryMonitorReviewLaunch) (string, bool, error) {
+	taskName, created, _, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, run, owner, repository, token, pr, requestKey, watermark, launch, false)
+	return taskName, created, err
+}
+
+//nolint:gocyclo // Planning, carrying forward and Task adoption stay in one ordered path.
+func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, requestKey string, watermark int64, launch *repositoryMonitorReviewLaunch, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
+	allowCarry = allowCarry && requestKey == "" && strings.TrimSpace(run.CommandEventID) == ""
+	if allowCarry {
+		record, superseded, err := r.existingRepositoryMonitorCarriedReview(ctx, monitor, pr)
+		if err != nil || record != nil {
+			return "", false, record, err
+		}
+		allowCarry = !superseded
+	}
 	taskName := repositoryMonitorReviewTaskName(monitor, run, pr)
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
 	if requestKey != "" {
@@ -566,24 +611,40 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		var existing corev1alpha1.Task
 		err := uncachedReader(r.APIReader, r.Client).Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: taskName}, &existing)
 		if err == nil {
-			repositoryMonitorNoteTaskCreatedAt(createdAt, &existing)
-			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, owner+"/"+repository, pr, requestKey, &existing, authorized)
+			launch.record(&existing, false)
+			return taskName, false, nil, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, owner+"/"+repository, pr, requestKey, &existing, authorized)
 		}
 		if !apierrors.IsNotFound(err) {
-			return "", false, err
+			return "", false, nil, err
 		}
 	}
 	reviewContext, err := r.buildRepositoryMonitorReviewContext(ctx, owner, repository, token, pr)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	if threads, threadErr := r.fetchRepositoryMonitorReviewContextThreads(ctx, monitor, owner, repository, token, pr.Number); threadErr == nil && len(threads) > 0 {
 		reviewContext.ExistingThreads = threads
 		reviewContext = repositoryMonitorReviewContextWithin(reviewContext, repositoryMonitorReviewContextMaxBytes)
 	}
-	plan, err := r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
-	if err != nil {
-		return "", false, err
+	var plan repositoryMonitorReviewPlan
+	carried := false
+	if allowCarry {
+		if plan, carried, err = r.planRepositoryMonitorCarryForward(ctx, monitor, owner, repository, token, pr, reviewContext); err != nil {
+			return "", false, nil, err
+		}
+	}
+	if !carried {
+		if launch != nil && launch.recoverFull {
+			plan, err = r.repositoryMonitorFullReviewPlan(ctx, monitor, pr.Number)
+		} else {
+			plan, err = r.planRepositoryMonitorReview(ctx, monitor, owner, repository, token, pr, repositoryMonitorReviewContextPaths(reviewContext))
+		}
+		if err != nil {
+			return "", false, nil, err
+		}
+	} else if strings.TrimSpace(monitor.Spec.Validation.Image) == "" {
+		record, err := r.createRepositoryMonitorCarriedReview(ctx, monitor, pr, plan)
+		return "", false, record, err
 	}
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := repositoryMonitorReviewTaskPriority(run)
@@ -612,7 +673,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		annotations[labels.AnnotationRepositoryValidationImage] = image
 		settings, settingsErr := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
 		if settingsErr != nil {
-			return "", false, settingsErr
+			return "", false, nil, settingsErr
 		}
 		annotations[labels.AnnotationRepositoryValidationSettings] = settings
 	}
@@ -639,7 +700,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		Spec: corev1alpha1.TaskSpec{
 			Type:     corev1alpha1.TaskTypeAgent,
 			AgentRef: authorized.AgentRef.DeepCopy(),
-			Prompt:   buildRepositoryMonitorReviewPrompt(monitor, owner, repository, pr, reviewContext, plan),
+			Prompt:   repositoryMonitorReviewTaskPrompt(monitor, owner, repository, pr, reviewContext, plan),
 			Timeout:  &timeout,
 			Priority: &priority,
 			AgentRuntime: &corev1alpha1.AgentRuntimeSpec{
@@ -649,62 +710,62 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskForReques
 		},
 	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorPullRequestKind, pr.Number)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	reader := uncachedReader(r.APIReader, r.Client)
 	taskKey := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	adopt := func(existing *corev1alpha1.Task) (string, bool, error) {
+	adopt := func(existing *corev1alpha1.Task) (string, error) {
+		launch.record(existing, false)
 		if requestKey != "" {
-			repositoryMonitorNoteTaskCreatedAt(createdAt, existing)
-			return taskName, false, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
+			return taskName, r.recoverRepositoryMonitorRequestedReviewTask(ctx, monitor, repoFullName, pr, requestKey, existing, authorized)
 		}
 		if err := validateRepositoryMonitorReviewTaskMatchesExpected(existing, task, monitor, run, owner, repository, pr, plan); err != nil {
-			return "", false, err
+			return "", err
 		}
 		if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, existing, authorized); err != nil {
-			return "", false, err
+			return "", err
 		}
-		return taskName, false, r.retainMonitorUsageTask(ctx, existing, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+		return taskName, r.retainMonitorUsageTask(ctx, existing, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
 	}
 	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
 		var existing corev1alpha1.Task
 		if err := reader.Get(ctx, taskKey, &existing); err == nil {
-			return adopt(&existing)
+			adopted, adoptErr := adopt(&existing)
+			return adopted, false, nil, adoptErr
 		} else if !apierrors.IsNotFound(err) {
-			return "", false, err
+			return "", false, nil, err
 		}
 		if err := tools.FreezeRepositoryValidationReviewBinding(ctx, r.Store, task, monitor); err != nil {
-			return "", false, err
+			return "", false, nil, err
 		}
 	}
 	if err := r.Create(ctx, task); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			var existing corev1alpha1.Task
 			if getErr := reader.Get(ctx, taskKey, &existing); getErr != nil {
-				return "", false, getErr
+				return "", false, nil, getErr
 			}
-			return adopt(&existing)
+			adopted, adoptErr := adopt(&existing)
+			return adopted, false, nil, adoptErr
 		}
-		return "", false, err
+		return "", false, nil, err
 	}
 	if err := r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized); err != nil {
-		return taskName, true, err
+		return taskName, true, nil, err
 	}
-	if createdAt != nil {
-		*createdAt = time.Now().UTC()
-		repositoryMonitorNoteTaskCreatedAt(createdAt, task)
-	}
-	return taskName, true, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
+	launch.record(task, true)
+	return taskName, true, nil, r.retainMonitorUsageTask(ctx, task, usageWorkID, repositoryMonitorCommandIntentReview, pr.Number)
 }
 
-func repositoryMonitorNoteTaskCreatedAt(createdAt *time.Time, task *corev1alpha1.Task) {
-	if createdAt != nil && !task.CreationTimestamp.IsZero() {
-		*createdAt = task.CreationTimestamp.UTC()
+func repositoryMonitorReviewTaskPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) string {
+	if plan.Mode == repositoryMonitorReviewModeCarriedForward {
+		return buildRepositoryMonitorCarriedReviewPrompt(monitor, owner, repository, pr, reviewContext, plan)
 	}
+	return buildRepositoryMonitorReviewPrompt(monitor, owner, repository, pr, reviewContext, plan)
 }
 
 func (r *RepositoryMonitorReconciler) recoverRepositoryMonitorRequestedReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, repository string, pr repositoryMonitorPullRequest, requestKey string, task *corev1alpha1.Task, authorized corev1alpha1.TaskSpec) error {
@@ -745,6 +806,19 @@ func repositoryMonitorReviewTaskAuthorization(monitor *corev1alpha1.RepositoryMo
 	}
 }
 
+func repositoryMonitorReviewTaskMetadata(task *corev1alpha1.Task) (map[string]string, map[string]string) {
+	taskLabels := maps.Clone(task.Labels)
+	delete(taskLabels, acpRuntimeTaskPoolLabel)
+	delete(taskLabels, acpExecutionWorkspaceLinkLabel)
+	annotations := maps.Clone(task.Annotations)
+	delete(annotations, acpRuntimeQueuedAtAnnotation)
+	delete(annotations, acpExternalRuntimeTaskAnnotation)
+	delete(annotations, acpExecutionWorkspaceUIDAnnotation)
+	delete(annotations, acpTaskAttachmentEpochAnnotation)
+	delete(annotations, acpTaskWorkspaceSettledAnnotation)
+	return taskLabels, annotations
+}
+
 func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository string, pr repositoryMonitorPullRequest, plan repositoryMonitorReviewPlan) error {
 	if existing == nil || expected == nil {
 		return fmt.Errorf("repository monitor review task is required")
@@ -756,11 +830,11 @@ func validateRepositoryMonitorReviewTaskMatchesExpected(existing, expected *core
 	if existing.Name != expected.Name || existing.Namespace != expected.Namespace {
 		return fmt.Errorf("existing review task %s/%s does not match expected task %s/%s", existing.Namespace, existing.Name, expected.Namespace, expected.Name)
 	}
-	if !reflect.DeepEqual(existing.Labels, expected.Labels) {
+	existingLabels, existingAnnotations := repositoryMonitorReviewTaskMetadata(existing)
+	expectedLabels, expectedAnnotations := repositoryMonitorReviewTaskMetadata(expected)
+	if !reflect.DeepEqual(existingLabels, expectedLabels) {
 		return fmt.Errorf("existing review task %s/%s labels do not match the expected repository monitor review task", existing.Namespace, existing.Name)
 	}
-	existingAnnotations := maps.Clone(existing.Annotations)
-	expectedAnnotations := maps.Clone(expected.Annotations)
 	delete(existingAnnotations, labels.AnnotationRepositoryValidationSettings)
 	delete(expectedAnnotations, labels.AnnotationRepositoryValidationSettings)
 	if !maps.Equal(existingAnnotations, expectedAnnotations) {
@@ -851,12 +925,20 @@ func validateRepositoryMonitorReviewTaskItemBinding(task *corev1alpha1.Task, mon
 	return nil
 }
 
+func (r *RepositoryMonitorReconciler) getRepositoryMonitorReviewTask(ctx context.Context, key types.NamespacedName, task *corev1alpha1.Task) error {
+	err := r.Get(ctx, key, task)
+	if apierrors.IsNotFound(err) && r.APIReader != nil {
+		return r.APIReader.Get(ctx, key, task)
+	}
+	return err
+}
+
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx context.Context, namespace, name string) (string, error) {
 	if strings.TrimSpace(name) == "" {
 		return repositoryMonitorReviewTaskStateMissing, nil
 	}
 	var task corev1alpha1.Task
-	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
+	if err := r.getRepositoryMonitorReviewTask(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &task); err != nil {
 		if apierrors.IsNotFound(err) {
 			return repositoryMonitorReviewTaskStateMissing, nil
 		}
@@ -867,9 +949,42 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewTaskState(ctx conte
 		return repositoryMonitorReviewTaskStatePending, nil
 	case corev1alpha1.TaskPhaseSucceeded:
 		return repositoryMonitorReviewTaskStateSucceeded, nil
-	default:
-		return repositoryMonitorReviewTaskStateRetryable, nil
+	case corev1alpha1.TaskPhaseFailed, corev1alpha1.TaskPhaseCancelled:
 	}
+	return repositoryMonitorReviewTaskStateRetryable, nil
+}
+
+func repositoryMonitorReviewTemporarilyHeld(reason string) bool {
+	return reason == repositoryMonitorSkipReasonDraft || reason == repositoryMonitorSkipReasonBlockedLabel
+}
+
+func repositoryMonitorAutomaticReviewPoll(run *store.MonitorRun) bool {
+	return run != nil && run.CommandEventID == "" && !strings.HasPrefix(run.ID, repositoryMonitorExhaustiveRunPrefix) &&
+		(run.Trigger == repositoryMonitorRunTriggerSchedule || run.Trigger == repositoryMonitorRunTriggerWorkflow)
+}
+
+func repositoryMonitorRecentReviewHead(monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, repo string, pr repositoryMonitorPullRequest, existing *store.MonitorItem, now time.Time) string {
+	if !repositoryMonitorAutomaticReviewPoll(run) ||
+		existing == nil || existing.LastReviewID == "" || existing.HeadSHA == "" || pr.HeadSHA == "" || existing.HeadSHA == pr.HeadSHA {
+		return ""
+	}
+	if existing.MonitorNamespace != monitor.Namespace || existing.MonitorName != monitor.Name || existing.Number != pr.Number ||
+		existing.Kind != repositoryMonitorPullRequestKind || !strings.EqualFold(pr.HeadRepo, repo) ||
+		pr.HeadBranch == "" || pr.HeadBranch != existing.HeadBranch || pr.BaseBranch == "" || pr.BaseBranch != existing.BaseBranch ||
+		pr.BaseSHA == "" || pr.BaseSHA != existing.BaseSHA {
+		return ""
+	}
+	if existing.LastVerdict != repositoryMonitorRunPhaseQueued &&
+		(existing.LastReviewedHeadSHA != existing.HeadSHA || !repositoryMonitorReviewVerdictMarksHeadFresh(existing.LastVerdict)) {
+		return ""
+	}
+	if age := now.Sub(existing.UpdatedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+		return ""
+	}
+	if !existing.GitHubUpdatedAt.IsZero() && !existing.GitHubUpdatedAt.Equal(existing.UpdatedAt) && pr.UpdatedAt.After(existing.GitHubUpdatedAt) {
+		return ""
+	}
+	return existing.HeadSHA
 }
 
 func repositoryMonitorPendingReviewCandidate(existing *store.MonitorItem, pr repositoryMonitorPullRequest) bool {
@@ -943,7 +1058,7 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
 	validationInstructions := `No validation image is configured for this repository. Do not claim that Orka ran tests; return tests.status "not_run".`
 	if strings.TrimSpace(monitor.Spec.Validation.Image) != "" {
-		validationInstructions = fmt.Sprintf(`Validation is required for a passed verdict. Inspect the repository to choose the smallest relevant offline build, test, lint, or configuration checks, then call run_validation once with one shell command. run_validation executes in a separate container with the checkout at /workspace and starts in the configured checkout directory. Write the command relative to that starting directory, for example "npm test"; do not copy your reviewer session's absolute path into the command. Orka fixes the image and exact checkout; the checkout is read-only and the command has no network access, so choose a command whose tools and dependencies are already present. Call wait_for_tasks with only the returned child task name and set timeout to %q. If completed is false, call wait_for_tasks again for the same child until it reaches Succeeded, Failed, or Cancelled. A polling timeout means validation is still pending. Keep waiting for the original child instead of changing the command or calling run_validation again. Report the terminal result in tests. If validation cannot run or fails, the verdict must not be "passed".`, tools.RepositoryValidationWaitTimeout.String())
+		validationInstructions = fmt.Sprintf(`Validation is required for a passed verdict. Inspect the repository to choose the smallest relevant offline build, test, lint, or configuration checks, then call run_validation once with one shell command. run_validation executes in a separate container with the checkout at /workspace and starts in the configured checkout directory. Write the command relative to that starting directory, for example "npm test"; do not copy your reviewer session's absolute path into the command. Orka fixes the image and exact checkout; the checkout is read-only and the command has no network access, so choose a command whose tools and dependencies are already present. Call wait_for_tasks with only the returned child task name and set timeout to %q; the call returns as soon as the child finishes, so one call normally covers the whole validation and you must not poll in short intervals. If completed is false, call wait_for_tasks again for the same child until it reaches Succeeded, Failed, or Cancelled. A polling timeout means validation is still pending. Keep waiting for the original child instead of changing the command or calling run_validation again. Report the terminal result in tests. If validation cannot run or fails, the verdict must not be "passed".`, tools.RepositoryValidationWaitTimeout.String())
 	}
 	followUp := ""
 	incrementalChangedLinesAvailable := false
@@ -1042,7 +1157,7 @@ func repositoryMonitorIncrementalReviewPromptContext(monitor *corev1alpha1.Repos
 		deltaSize := repositoryMonitorReviewContextEncodedSize(deltaOnly) + len(deltaFollowUp)
 		if deltaSize <= repositoryMonitorReviewContextMaxBytes {
 			full := repositoryMonitorReviewContextWithin(reviewContext, fullBudget)
-			if !repositoryMonitorReviewContextHasCompletePatches(full, false) || deltaSize < repositoryMonitorReviewContextEncodedSize(full)+len(fullFollowUp) {
+			if !repositoryMonitorReviewContextSupportsDelta(full, false) || deltaSize < repositoryMonitorReviewContextEncodedSize(full)+len(fullFollowUp) {
 				return deltaOnly, deltaFollowUp
 			}
 			return full, fullFollowUp
@@ -1160,7 +1275,24 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorPullRequestItems(ctx 
 	}
 }
 
-func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, inventory []repositoryMonitorPullRequest) error {
+func (r *RepositoryMonitorReconciler) repositoryMonitorOmittedPRStillUnderReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, item *store.MonitorItem) bool {
+	if !repositoryMonitorAutomaticReviewPoll(run) || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand ||
+		item.State != repositoryMonitorItemStateOpen || item.LastVerdict != repositoryMonitorRunPhaseQueued ||
+		!strings.HasPrefix(item.LastReviewID, "monrev-") || item.HeadSHA == "" || item.HeadBranch == "" || item.BaseSHA == "" ||
+		item.BaseBranch != effectiveRepositoryMonitorBranch(monitor) || repositoryMonitorReviewRequestersConfigured(monitor.Spec) {
+		return false
+	}
+	if age := time.Since(item.UpdatedAt); age < 0 || age >= repositoryMonitorStaleHeadReadWindow {
+		return false
+	}
+	pr, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, item.Number)
+	return err == nil && pr.Number == item.Number && pr.State == repositoryMonitorItemStateOpen && !pr.Merged && !pr.Draft &&
+		pr.HeadSHA == item.HeadSHA && pr.HeadBranch == item.HeadBranch && strings.EqualFold(pr.HeadRepo, owner+"/"+repository) &&
+		pr.BaseSHA == item.BaseSHA && pr.BaseBranch == item.BaseBranch && pr.Author == item.Author &&
+		repositoryMonitorPullRequestReviewed(monitor.Spec, *pr) && repositoryMonitorBlockedLabel(monitor.Spec, pr.Labels) == ""
+}
+
+func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, inventory []repositoryMonitorPullRequest) error {
 	items, err := r.listRepositoryMonitorPullRequestItems(ctx, monitor)
 	if err != nil {
 		return err
@@ -1180,7 +1312,7 @@ func (r *RepositoryMonitorReconciler) retireMissingRepositoryMonitorPullRequests
 				return err
 			}
 		}
-		if item.State == repositoryMonitorItemStateOutOfScope {
+		if item.State == repositoryMonitorItemStateOutOfScope || r.repositoryMonitorOmittedPRStillUnderReview(ctx, monitor, run, owner, repository, token, &item) {
 			continue
 		}
 		item.State = repositoryMonitorItemStateOutOfScope
@@ -1255,11 +1387,13 @@ func (r *RepositoryMonitorReconciler) retireExcludedRepositoryMonitorPullRequest
 		return peers, err
 	}
 	summary := fmt.Sprintf("Pull request #%d no longer has an include label", item.Number)
+	reason := repositoryMonitorSkipReasonNotIncluded
 	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, pr) {
 		summary = fmt.Sprintf("Pull request #%d is not opened by a selected author", item.Number)
+		reason = repositoryMonitorSkipReasonAuthorNotIncluded
 	}
 	return peers, r.createMonitorEvent(ctx, monitor, run.ID, repositoryMonitorPullRequestKind, item.Number, item.HeadSHA, "item_retired", summary, map[string]any{
-		eventReasonField: repositoryMonitorSkipReasonNotIncluded,
+		eventReasonField: reason,
 		stateField:       item.State,
 	})
 }
@@ -1454,7 +1588,7 @@ func filterRepositoryMonitorTargetPullRequests(pullRequests []repositoryMonitorP
 
 func repositoryMonitorPullRequestSkipReason(spec corev1alpha1.RepositoryMonitorSpec, pr repositoryMonitorPullRequest, existing *store.MonitorItem, includeDrafts bool, selected, maxPerRun int, run *store.MonitorRun) string {
 	if !includeDrafts && pr.Draft {
-		return "draft"
+		return repositoryMonitorSkipReasonDraft
 	}
 	if strings.TrimSpace(pr.HeadSHA) == "" {
 		return "missing_head_sha"
@@ -1463,12 +1597,10 @@ func repositoryMonitorPullRequestSkipReason(spec corev1alpha1.RepositoryMonitorS
 		return "head_sha_mismatch"
 	}
 	if blockedLabel := repositoryMonitorBlockedLabel(spec, pr.Labels); blockedLabel != "" {
-		return "blocked_label"
+		return repositoryMonitorSkipReasonBlockedLabel
 	}
-	if existing != nil && existing.HeadSHA != "" && existing.HeadSHA == pr.HeadSHA && existing.LastReviewID != "" {
-		if existing.LastVerdict == repositoryMonitorRunPhaseQueued {
-			return repositoryMonitorSkipReasonPending
-		}
+	if repositoryMonitorPendingReviewCandidate(existing, pr) {
+		return repositoryMonitorSkipReasonPending
 	}
 	if !repositoryMonitorPullRequestReviewed(spec, pr) {
 		return repositoryMonitorSkipReasonCIOnly
@@ -1620,6 +1752,7 @@ func repositoryMonitorItemFromPullRequest(monitor *corev1alpha1.RepositoryMonito
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		Kind:             repositoryMonitorPullRequestKind,
+		GitHubUpdatedAt:  pr.UpdatedAt,
 		ItemKey:          fmt.Sprintf("%d", pr.Number),
 		Number:           pr.Number,
 		Title:            pr.Title,
@@ -1784,16 +1917,17 @@ func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorBranchHead(ctx conte
 }
 
 type repositoryMonitorPullRequestResponse struct {
-	Number              int64  `json:"number"`
-	Title               string `json:"title"`
-	Body                string `json:"body"`
-	State               string `json:"state"`
-	Draft               bool   `json:"draft"`
-	MergeableState      string `json:"mergeable_state"`
-	Merged              bool   `json:"merged"`
-	MergeCommitSHA      string `json:"merge_commit_sha"`
-	ChangedFiles        int    `json:"changed_files"`
-	MaintainerCanModify bool   `json:"maintainer_can_modify"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	Number              int64     `json:"number"`
+	Title               string    `json:"title"`
+	Body                string    `json:"body"`
+	State               string    `json:"state"`
+	Draft               bool      `json:"draft"`
+	MergeableState      string    `json:"mergeable_state"`
+	Merged              bool      `json:"merged"`
+	MergeCommitSHA      string    `json:"merge_commit_sha"`
+	ChangedFiles        int       `json:"changed_files"`
+	MaintainerCanModify bool      `json:"maintainer_can_modify"`
 	User                struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -1832,6 +1966,7 @@ func repositoryMonitorPullRequestFromGitHub(pr repositoryMonitorPullRequestRespo
 		labelNames = append(labelNames, label.Name)
 	}
 	return repositoryMonitorPullRequest{
+		UpdatedAt:           pr.UpdatedAt,
 		Number:              pr.Number,
 		Title:               pr.Title,
 		Body:                pr.Body,
@@ -1865,15 +2000,7 @@ func readRepositoryMonitorGitHubResponse(body io.Reader, limit int64) ([]byte, e
 }
 
 func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID, itemKind string, itemNumber int64, itemSHA, eventType, summary string, metadata map[string]any) error {
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	metadataJSON, err := json.Marshal(metadata)
-	if err != nil {
-		return err
-	}
-	return r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
-		ID:               "mevt-" + uuid.NewString(),
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
 		RunID:            runID,
@@ -1883,6 +2010,11 @@ func (r *RepositoryMonitorReconciler) createMonitorEvent(ctx context.Context, mo
 		EventType:        eventType,
 		Actor:            controllerNameValue,
 		Summary:          summary,
-		MetadataJSON:     string(metadataJSON),
+		Metadata:         metadata,
+		Policy:           repositoryMonitorEventPolicy(monitor, itemKind, metadata),
 	})
+	if err != nil {
+		return err
+	}
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }

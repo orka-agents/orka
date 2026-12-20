@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { act, render, screen, waitFor, fireEvent } from '@/test/test-utils'
+import { act, render, screen, waitFor, fireEvent, within } from '@/test/test-utils'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { useUIStore } from '@/stores/ui'
@@ -44,7 +44,7 @@ describe('ConnectorsPage', () => {
     render(<ConnectorsPage />)
     await waitFor(() => expect(screen.getByText('GitHub')).toBeInTheDocument())
     expect(screen.getAllByText('Linked · read only')).toHaveLength(2)
-    expect(screen.getByText('Unavailable')).toBeInTheDocument()
+    expect(within(screen.getByTestId('connector-jira')).getByText('Unavailable')).toBeInTheDocument()
     expect(screen.getByText(/create_pull_request/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Allow writes' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Disconnect' })).toHaveLength(2)

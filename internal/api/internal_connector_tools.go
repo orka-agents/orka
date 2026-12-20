@@ -721,9 +721,9 @@ func (h *InternalHandlers) reconcileSpentConnectorClaim(ctx context.Context, cla
 			return nil, fiber.NewError(fiber.StatusBadGateway, "the approved action was interrupted and its outcome is unknown; the approval is spent")
 		}
 		return nil, fiber.NewError(fiber.StatusConflict, "the approved action is still executing")
-	default:
-		return nil, fiber.NewError(fiber.StatusBadGateway, "the approved action's outcome is unknown; the approval is spent")
+	case store.ExternalEffectOutcomeUnknown:
 	}
+	return nil, fiber.NewError(fiber.StatusBadGateway, "the approved action's outcome is unknown; the approval is spent")
 }
 
 func (h *InternalHandlers) reclaimConnectorApproval(ctx context.Context, claims store.DeduplicatingExecutionEventStore, run connectorToolRun) (*connectorApprovalClaim, error) {

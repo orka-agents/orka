@@ -232,9 +232,7 @@ func run(transcriptPath string) (err error) {
 			})
 		}
 		if len(fallbacks) > 0 {
-			fp := llm.NewFallbackProvider(llmProvider, fallbacks)
-			fp.SetCooldownTracker(llm.NewCooldownTracker())
-			llmProvider = fp
+			llmProvider = llm.NewFallbackProvider(llmProvider, fallbacks, llm.NewCooldownTracker())
 		}
 	}
 
@@ -1453,13 +1451,8 @@ func executeAgentLoopWithEvents(
 			ToolCalls: resp.ToolCalls,
 		})
 
-		var approvalResult string
-		var done bool
-		var continueLoop bool
-		var approvalErr error
-		messages, approvalResult, done, continueLoop, approvalErr = processApprovalBatch(
+		approvalDecision, approvalErr := processApprovalBatch(
 			stepCtx,
-			messages,
 			resp.ToolCalls,
 			approvalGate,
 			allowedToolCalls,
@@ -1472,13 +1465,18 @@ func executeAgentLoopWithEvents(
 			stepSpan.End()
 			return "", approvalErr
 		}
-		if done {
+		switch approvalDecision := approvalDecision.(type) {
+		case approvalBatchProceed:
+		case approvalBatchParked:
 			stepSpan.End()
-			return approvalResult, nil
-		}
-		if continueLoop {
+			return approvalDecision.result, nil
+		case approvalBatchRejected:
+			messages = append(messages, approvalDecision.toolResults...)
 			stepSpan.End()
 			continue
+		default:
+			stepSpan.End()
+			return "", errors.New("invalid approval batch decision")
 		}
 
 		for _, tc := range resp.ToolCalls {

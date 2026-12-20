@@ -44,6 +44,20 @@ func (d *ACPDispatcher) takeAdmissionWake() bool {
 	return d.admissionWake.Swap(false)
 }
 
+func (d *ACPDispatcher) wakeWhenSlotFrees() {
+	d.slotsWanted.Store(true)
+	if len(d.sem) < cap(d.sem) {
+		d.Wake()
+	}
+}
+
+func (d *ACPDispatcher) releaseDispatchSlot(held time.Duration) {
+	<-d.sem
+	if d.slotsWanted.Load() && held >= d.Interval {
+		d.Wake()
+	}
+}
+
 func waitForNextDispatchScan(ctx context.Context, tick <-chan time.Time, wake <-chan struct{}, lastScan time.Time, immediate func() bool) bool {
 	admission := func() bool { return immediate != nil && immediate() }
 	select {

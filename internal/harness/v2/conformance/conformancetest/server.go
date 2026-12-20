@@ -1053,6 +1053,8 @@ func (s *Server) classifyOperationForScope(
 		s.replayClassifications.Add(1)
 	case harnessv2.RequestClassificationDigestConflict:
 		s.digestConflicts.Add(1)
+	case harnessv2.RequestClassificationFresh, harnessv2.RequestClassificationStaleFence,
+		harnessv2.RequestClassificationExpired:
 	}
 	return classification, nil
 }
@@ -1118,6 +1120,7 @@ func writeClassificationError(w http.ResponseWriter, classification harnessv2.Cl
 		code = harnessv2.ErrorCodeSettled
 	case harnessv2.RequestClassificationDuplicate:
 		status = http.StatusConflict
+	case harnessv2.RequestClassificationFresh:
 	}
 	if status == 0 {
 		status = http.StatusConflict

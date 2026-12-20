@@ -45,7 +45,7 @@ func TestRepositoryMonitorDeltaOnlyContextBoundsFollowUpPrompt(t *testing.T) {
 	t.Parallel()
 	files := deltaOnlyTestFiles(40, 120)
 	changed := files[7]
-	delta := []repositoryMonitorPullRequestFileResponse{{Filename: changed.Filename, Status: "modified", Additions: 2, Deletions: 1, Patch: "@@ -5,3 +5,4 @@\n-a\n+b\n+c\n d"}}
+	delta := []repositoryMonitorPullRequestFileResponse{{Filename: changed.Filename, Status: "modified", Additions: 2, Deletions: 1, Patch: "@@ -5,2 +5,3 @@\n-a\n+b\n+c\n d"}}
 
 	full := deltaOnlyTestPrompt(t, "", files, delta)
 	deltaOnly := deltaOnlyTestPrompt(t, repositoryMonitorIncrementalContextDeltaOnly, files, delta)

@@ -587,6 +587,28 @@ spec:
                     - P2
                     - P3
                     type: string
+                  carryForward:
+                    default: mergeOnly
+                    description: |-
+                      CarryForward controls whether a pull request head that only brings in
+                      base branch changes keeps the last review instead of getting a new one.
+                      mergeOnly carries the last accepted passed or needs_changes review to a
+                      head whose new commit merges the current base tip into the last
+                      reviewed head, when the pull request's own diff matches the reviewed
+                      diff file by file with the same complete patches, hunk line numbers
+                      included, and the base changes touch no file the pull request changes.
+                      A merge that shifts a hunk, resolves a conflict, or changes a file the
+                      pull request touches gets a review.
+                      Security-sensitive or needs_human reviews, reviews that did not see
+                      every change, review commands and admitted review requests, and
+                      monitors with StaleReviewTTL set are never carried. With a validation
+                      image, Orka still validates the new head with a validation-only Task.
+                      CI and readiness apply to a carried head as to any reviewed head. none
+                      reviews every head. Defaults to mergeOnly.
+                    enum:
+                    - none
+                    - mergeOnly
+                    type: string
                   event:
                     default: COMMENT
                     description: |-
@@ -1067,6 +1089,19 @@ spec:
                     - changed
                     - full
                     type: string
+                  outputTailBytes:
+                    description: |-
+                      OutputTailBytes keeps the last N bytes of the validation command's
+                      combined stdout and stderr, redacted inside the validation container and
+                      again by the controller, as untrusted review evidence. The reviewer, the
+                      review record and repair Tasks can read it. 0 (the default) discards all
+                      output. When enabled, the capturing process and its threads count
+                      against the validation process limit, leaving the command a few fewer.
+                      The capturing process reaps orphaned descendants of the command.
+                    format: int32
+                    maximum: 4096
+                    minimum: 0
+                    type: integer
                   resources:
                     description: |-
                       Resources sets CPU and memory for the validation container. Omitted values

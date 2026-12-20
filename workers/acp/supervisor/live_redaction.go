@@ -66,6 +66,54 @@ func (r *credentialRedactor) replace(value string) string {
 	return r.replacer.Replace(value)
 }
 
+func (r *credentialRedactor) withValues(values ...string) *credentialRedactor {
+	if r == nil {
+		return newCredentialRedactor(values...)
+	}
+	return newCredentialRedactor(append(slices.Clone(r.values), values...)...)
+}
+
+func (r *credentialRedactor) replaceOverlapping(value string) string {
+	if r == nil || len(r.values) == 0 || value == "" {
+		return value
+	}
+	covered := make([]bool, len(value))
+	matched := false
+	for _, credential := range r.values {
+		markedUntil := 0
+		for offset := 0; offset+len(credential) <= len(value); {
+			index := strings.Index(value[offset:], credential)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			for i := max(start, markedUntil); i < start+len(credential); i++ {
+				covered[i] = true
+			}
+			markedUntil = start + len(credential)
+			matched = true
+			offset = start + 1
+		}
+	}
+	if !matched {
+		return value
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); {
+		if !covered[i] {
+			out.WriteByte(value[i])
+			i++
+			continue
+		}
+		out.WriteString(executionevents.ExecutionEventRedactedValue)
+		for i < len(value) && covered[i] {
+			i++
+		}
+	}
+	return out.String()
+}
+
 func (r *credentialRedactor) containedIn(data []byte) bool {
 	if r == nil {
 		return false

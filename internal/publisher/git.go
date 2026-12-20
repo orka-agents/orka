@@ -214,6 +214,16 @@ func (p *Publisher) initBare(ctx context.Context, box *sandbox, repositoryPath, 
 	return err
 }
 
+func (p *Publisher) fetchRepository(ctx context.Context, box *sandbox, repositoryPath string, merge *BaseMerge, source, refspec string) error {
+	args := []string{mergeFetchCommand, "--no-tags", "--no-recurse-submodules", "--", source, refspec}
+	if merge != nil {
+		_, err := p.mergeRunner(ctx, box, repositoryPath)(args...)
+		return err
+	}
+	_, err := p.runGit(ctx, box, box.root, nil, nil, append([]string{"--git-dir=" + repositoryPath}, args...)...)
+	return err
+}
+
 func (p *Publisher) observeSource(ctx context.Context, box *sandbox, repository Repository, ref string) (RemoteRef, error) {
 	if validateObjectID("source ref", ref) != nil {
 		return p.observeRef(ctx, box, repository, ref)
@@ -301,17 +311,18 @@ func (p *Publisher) importBundle(ctx context.Context, box *sandbox, prepared Pre
 	if err := p.initBare(ctx, box, repositoryPath, prepared.CommitOID); err != nil {
 		return "", fmt.Errorf("initialize bundle repository: %w", err)
 	}
-	result, err := p.runGit(ctx, box, box.root, nil, nil, "--git-dir="+repositoryPath, "fetch", "--no-tags", "--no-recurse-submodules", "--", prepared.BundlePath, prepared.BundleRef+":refs/orka/prepared")
-	if err != nil {
+	if err := p.fetchRepository(ctx, box, repositoryPath, prepared.Merge, prepared.BundlePath, prepared.BundleRef+":refs/orka/prepared"); err != nil {
 		return "", fmt.Errorf("import durable bundle: %w", err)
 	}
-	_ = result
 	resolved, err := p.revParse(ctx, box, repositoryPath, "refs/orka/prepared^{commit}")
 	if err != nil {
 		return "", err
 	}
 	if resolved != prepared.CommitOID {
 		return "", operationError(ErrPreparedArtifactCorrupt, "import durable bundle", "bundle ref does not resolve to persisted commit", nil)
+	}
+	if err := p.verifyBundleParents(ctx, box, repositoryPath, prepared); err != nil {
+		return "", err
 	}
 	if err := p.fsckCommit(ctx, box, repositoryPath, prepared.CommitOID); err != nil {
 		return "", operationError(ErrPreparedArtifactCorrupt, "import durable bundle", "strict fsck failed", err)

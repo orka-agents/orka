@@ -21,9 +21,10 @@ const (
 	repositoryMonitorFindingStatusOpen  = "open"
 	repositoryMonitorFindingStatusFixed = "fixed"
 
-	repositoryMonitorReviewModeFull        = "full"
-	repositoryMonitorReviewModeIncremental = "incremental"
-	repositoryMonitorReviewModeSameHead    = "same_head"
+	repositoryMonitorReviewModeFull           = "full"
+	repositoryMonitorReviewModeIncremental    = "incremental"
+	repositoryMonitorReviewModeSameHead       = "same_head"
+	repositoryMonitorReviewModeCarriedForward = "carried_forward"
 
 	repositoryMonitorAnnotationReviewMode = "orka.ai/monitor-review-mode"
 	repositoryMonitorAnnotationReviewBase = "orka.ai/monitor-review-base"
@@ -43,12 +44,20 @@ const (
 type repositoryMonitorReviewPlan struct {
 	Mode   string
 	Base   *store.ReviewRecord
+	Source *store.ReviewRecord
 	Ledger []repositoryMonitorReviewFinding
 	Delta  []repositoryMonitorPullRequestFileResponse
 
 	BaseSHA           string
 	BaseFiles         []repositoryMonitorReviewedFileKey
 	DeltaChangedLines int
+}
+
+func (p repositoryMonitorReviewPlan) sourceID() string {
+	if p.Source == nil {
+		return ""
+	}
+	return p.Source.ID
 }
 
 func (p repositoryMonitorReviewPlan) baseID() string {
@@ -69,7 +78,11 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 		return full, err
 	}
 	full = repositoryMonitorFullReviewPlanFromBase(base)
-	if strings.TrimSpace(base.TaskName) == "" {
+	coverage, err := r.repositoryMonitorReviewCoverageRecord(ctx, monitor, base)
+	if err != nil || coverage == nil {
+		return full, err
+	}
+	if strings.TrimSpace(coverage.TaskName) == "" {
 		return full, nil
 	}
 	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
@@ -82,7 +95,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	if strings.TrimSpace(base.Verdict) == repositoryMonitorReviewVerdictNeedsHuman {
 		return full, nil
 	}
-	baseContext, covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, monitor, base)
+	baseContext, covered, err := r.repositoryMonitorReviewSawEveryChange(ctx, monitor, coverage)
 	if err != nil || !covered {
 		return full, err
 	}
@@ -101,6 +114,8 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 			_, renamed := previousPaths[file.PreviousFilename]
 			if current || previous || renamed {
 				delta = append(delta, file)
+			} else if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly {
+				return full, nil
 			}
 		}
 	}
@@ -155,12 +170,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordTask(ctx cont
 }
 
 type repositoryMonitorPromptReviewPlan struct {
-	Mode string `json:"mode"`
-	Base string `json:"base"`
+	Mode   string `json:"mode"`
+	Base   string `json:"base"`
+	Source string `json:"source,omitempty"`
 }
 
 func renderRepositoryMonitorReviewPlanLine(plan repositoryMonitorReviewPlan) string {
-	encoded, _ := json.Marshal(repositoryMonitorPromptReviewPlan{Mode: plan.Mode, Base: plan.baseID()})
+	encoded, _ := json.Marshal(repositoryMonitorPromptReviewPlan{Mode: plan.Mode, Base: plan.baseID(), Source: plan.sourceID()})
 	return repositoryMonitorReviewPlanMarker + " " + string(encoded)
 }
 
@@ -177,6 +193,10 @@ func repositoryMonitorReviewPromptPlan(prompt string) (repositoryMonitorPromptRe
 	}
 	switch plan.Mode {
 	case repositoryMonitorReviewModeIncremental, repositoryMonitorReviewModeSameHead, repositoryMonitorReviewModeFull:
+	case repositoryMonitorReviewModeCarriedForward:
+		if strings.TrimSpace(plan.Source) == "" {
+			return repositoryMonitorPromptReviewPlan{}, false
+		}
 	default:
 		return repositoryMonitorPromptReviewPlan{}, false
 	}
@@ -239,6 +259,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx con
 	}
 	if mode == repositoryMonitorReviewModeFull {
 		return repositoryMonitorFullReviewPlanFromBase(base), nil
+	}
+	if mode == repositoryMonitorReviewModeCarriedForward {
+		return r.repositoryMonitorCarriedReviewPlanForTask(ctx, monitor, base, promptPlan.Source)
 	}
 	ledger, err := repositoryMonitorPlanLedgerFromRecord(base)
 	if err != nil {

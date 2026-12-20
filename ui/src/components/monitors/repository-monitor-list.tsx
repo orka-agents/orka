@@ -1,11 +1,14 @@
 import { Link } from '@tanstack/react-router'
-import { Activity, GitPullRequest, Play, Plus, Wrench } from 'lucide-react'
+import { Play, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState } from '@/components/ui/empty-state'
 import { ListAccessError } from '@/components/ui/list-access-error'
+import { Stat, StatStrip } from '@/components/ui/stat-strip'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useRepositoryMonitors, useRunRepositoryMonitor } from '@/hooks/use-monitors'
 import type { RepositoryMonitor } from '@/schemas/monitor'
@@ -13,66 +16,88 @@ import { statusProblem } from '@/components/common/status-problem'
 import { repositoryMonitorDisplayName } from './repository-monitor-display'
 import { timeAgo } from '@/lib/time'
 
+const columnCount = 8
+
 export function RepositoryMonitorList() {
   const { data, isLoading, error } = useRepositoryMonitors()
   const monitors = error ? [] : (data?.items ?? [])
+  const total = (pick: (monitor: RepositoryMonitor) => number | undefined) =>
+    monitors.reduce((sum, monitor) => sum + (pick(monitor) ?? 0), 0)
+  const ready = monitors.filter((monitor) => monitor.status?.phase === 'Ready').length
 
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader
-        title="Repository Monitors"
-        description="Maintainer automation state for pull requests, repairs, and audit trails"
+        title="Monitors"
+        description="Orka watches these repositories on a schedule, reviews new pull requests and repairs the ones that break."
         action={
           <Link to="/monitors/create/new">
             <Button>
               <Plus className="mr-2 h-4 w-4" />
-              New Monitor
+              New monitor
             </Button>
           </Link>
         }
       />
 
-      {isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <Card key={index}>
-              <CardHeader><Skeleton className="h-6 w-48" /></CardHeader>
-              <CardContent className="space-y-2">
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-2/3" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      ) : error ? (
-        <Card><CardContent><ListAccessError error={error} resource="repository monitors" /></CardContent></Card>
-      ) : monitors.length === 0 ? (
-        <Card>
-          <CardContent className="space-y-4 py-12 text-center">
-            <div className="space-y-1">
-              <p className="font-medium">No repository monitors configured.</p>
-              <p className="text-sm text-muted-foreground">Create a monitor to review GitHub pull requests from the dashboard.</p>
-            </div>
+      {!isLoading && !error && monitors.length > 0 && (
+        <StatStrip>
+          <Stat value={total((m) => m.status?.pendingReviews)} label="Reviews pending" />
+          <Stat value={total((m) => m.status?.activeRepairs)} label="Active repairs" />
+          <Stat value={total((m) => m.status?.openPullRequests)} label="Open pull requests" />
+          <Stat value={`${ready} / ${monitors.length}`} label="Monitors ready" />
+        </StatStrip>
+      )}
+
+      {error && !isLoading ? (
+        <ListAccessError error={error} resource="repository monitors" />
+      ) : !isLoading && monitors.length === 0 ? (
+        <EmptyState
+          headline="No repository monitors configured."
+          hint="Create a monitor to review GitHub pull requests from the dashboard."
+          action={
             <Link to="/monitors/create/new">
               <Button>
                 <Plus className="mr-2 h-4 w-4" />
                 Create repository monitor
               </Button>
             </Link>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {monitors.map((monitor) => (
-            <RepositoryMonitorCard key={monitor.metadata.name} monitor={monitor} />
-          ))}
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Repository</TableHead>
+              <TableHead>Checks</TableHead>
+              <TableHead>Reviews</TableHead>
+              <TableHead>Repairs</TableHead>
+              <TableHead>Open PRs</TableHead>
+              <TableHead>Last run</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading
+              ? Array.from({ length: 4 }).map((_, i) => (
+                  <TableRow key={i}>
+                    {Array.from({ length: columnCount }).map((_, j) => (
+                      <TableCell key={j}><Skeleton className="h-4 w-20" /></TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              : monitors.map((monitor) => (
+                  <RepositoryMonitorRow key={monitor.metadata.name} monitor={monitor} />
+                ))}
+          </TableBody>
+        </Table>
       )}
-    </div>
+    </Page>
   )
 }
 
-function RepositoryMonitorCard({ monitor }: { monitor: RepositoryMonitor }) {
+function RepositoryMonitorRow({ monitor }: { monitor: RepositoryMonitor }) {
   const runMonitor = useRunRepositoryMonitor(monitor.metadata.name)
   const status = monitor.status
   const displayName = repositoryMonitorDisplayName(monitor)
@@ -83,46 +108,43 @@ function RepositoryMonitorCard({ monitor }: { monitor: RepositoryMonitor }) {
   })
 
   return (
-    <Card className="transition-colors hover:border-primary/50">
-      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <Activity className="h-5 w-5 shrink-0 text-primary" />
-            <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }} className="hover:underline">
-              {monitor.metadata.name}
-            </Link>
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">{displayName} · {monitor.spec.branch || 'main'} · {monitor.spec.schedule || 'manual'}</p>
-          {problem && <p className="text-sm font-medium text-status-failed" title={problem.message}>{problem.reason}</p>}
+    <TableRow>
+      <TableCell className="whitespace-normal">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Link
+            to="/monitors/$monitorId"
+            params={{ monitorId: monitor.metadata.name }}
+            className="font-mono text-sm font-semibold [overflow-wrap:anywhere] hover:underline"
+          >
+            {monitor.metadata.name}
+          </Link>
+          <span className="text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{displayName} · {monitor.spec.branch || 'main'}</span>
+          {problem && <span className="text-[13px] font-medium text-status-failed" title={problem.message}>{problem.reason}</span>}
         </div>
+      </TableCell>
+      <TableCell label="Checks" className="font-mono text-[13px] text-muted-foreground">{monitor.spec.schedule || 'manual'}</TableCell>
+      <TableCell label="Reviews" className="font-mono">{status?.pendingReviews ?? 0}</TableCell>
+      <TableCell label="Repairs" className="font-mono">{status?.activeRepairs ?? 0}</TableCell>
+      <TableCell label="Open PRs" className="font-mono">{status?.openPullRequests ?? 0}</TableCell>
+      <TableCell label="Last run" className="font-mono text-[13px] text-muted-foreground">
+        {timeAgo(status?.lastRunTime ?? status?.lastSuccessfulRunTime, { empty: 'Never' })}
+      </TableCell>
+      <TableCell label="Status">
         <Badge variant={status?.phase === 'Ready' ? 'default' : 'secondary'}>
           {status?.phase || 'Pending'}
         </Badge>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="text-sm text-muted-foreground">{monitor.spec.repoURL}</div>
-        <div className="grid gap-2 text-sm md:grid-cols-2">
-          <div className="flex items-center gap-2">
-            <GitPullRequest className="h-4 w-4 text-muted-foreground" />
-            <span>Pending reviews: <span className="font-medium text-foreground">{status?.pendingReviews ?? 0}</span></span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Wrench className="h-4 w-4 text-muted-foreground" />
-            <span>Active repairs: <span className="font-medium text-foreground">{status?.activeRepairs ?? 0}</span></span>
-          </div>
-          <div>Open PRs: <span className="font-medium text-foreground">{status?.openPullRequests ?? 0}</span></div>
-          <div>Last run: <span className="font-medium text-foreground">{timeAgo(status?.lastRunTime ?? status?.lastSuccessfulRunTime, { empty: 'Never' })}</span></div>
-        </div>
-        <div className="flex items-center justify-between">
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-wrap items-center gap-2">
           <Link to="/monitors/$monitorId" params={{ monitorId: monitor.metadata.name }}>
-            <Button variant="outline">Open</Button>
+            <Button variant="outline" size="sm">Open</Button>
           </Link>
-          <Button variant="secondary" onClick={run} disabled={runMonitor.isPending}>
+          <Button variant="secondary" size="sm" onClick={run} disabled={runMonitor.isPending}>
             <Play className="mr-2 h-4 w-4" />
             Run
           </Button>
         </div>
-      </CardContent>
-    </Card>
+      </TableCell>
+    </TableRow>
   )
 }

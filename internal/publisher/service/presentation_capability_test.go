@@ -33,6 +33,11 @@ func TestPullRequestPresentationCapabilityIsOptInForLegacyClients(t *testing.T) 
 	if _, ok := fields["pullRequestPresentation"]; ok {
 		t.Fatal("plain v1 capability responses expose a field unknown to older clients")
 	}
+	var reversed CapabilitiesResponse
+	path := CapabilitiesPath + "?features=" + BaseMergeFeature + "&features=" + PullRequestPresentationFeature
+	if err := fixture.client.get(t.Context(), path, &reversed); err != nil || !reversed.PullRequestPresentation || !reversed.BaseMerge {
+		t.Fatalf("feature order changed negotiated capabilities: %v", err)
+	}
 	capabilities, err := fixture.client.Capabilities(t.Context())
 	if err != nil || !capabilities.PullRequestPresentation {
 		t.Fatalf("new client did not negotiate presentation support: %v", err)
