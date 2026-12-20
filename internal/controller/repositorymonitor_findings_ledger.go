@@ -48,6 +48,8 @@ type repositoryMonitorReviewPlan struct {
 	Ledger []repositoryMonitorReviewFinding
 	Delta  []repositoryMonitorPullRequestFileResponse
 
+	Rescan            bool
+	DeltaContext      *repositoryMonitorReviewContext
 	BaseRawPatches    bool
 	BaseSHA           string
 	BaseFiles         []repositoryMonitorReviewedFileKey
@@ -116,7 +118,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 			if current || previous || renamed {
 				delta = append(delta, file)
 			} else if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly {
-				return full, nil
+				return repositoryMonitorDeltaRescan(base, ledger), nil
 			}
 		}
 	}
@@ -171,13 +173,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordTask(ctx cont
 }
 
 type repositoryMonitorPromptReviewPlan struct {
+	Rescan bool   `json:"rescan,omitempty"`
 	Mode   string `json:"mode"`
 	Base   string `json:"base"`
 	Source string `json:"source,omitempty"`
 }
 
 func renderRepositoryMonitorReviewPlanLine(plan repositoryMonitorReviewPlan) string {
-	encoded, _ := json.Marshal(repositoryMonitorPromptReviewPlan{Mode: plan.Mode, Base: plan.baseID(), Source: plan.sourceID()})
+	encoded, _ := json.Marshal(repositoryMonitorPromptReviewPlan{Rescan: plan.Rescan, Mode: plan.Mode, Base: plan.baseID(), Source: plan.sourceID()})
 	return repositoryMonitorReviewPlanMarker + " " + string(encoded)
 }
 
@@ -258,7 +261,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx con
 	if base.MonitorName != monitor.Name || base.Kind != repositoryMonitorPullRequestKind || base.Number != item.Number {
 		return r.repositoryMonitorFullReviewPlan(ctx, monitor, item.Number)
 	}
-	if mode == repositoryMonitorReviewModeFull {
+	if mode == repositoryMonitorReviewModeFull && !promptPlan.Rescan {
 		return repositoryMonitorFullReviewPlanFromBase(base), nil
 	}
 	if mode == repositoryMonitorReviewModeCarriedForward {
@@ -268,7 +271,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewPlanForTask(ctx con
 	if err != nil {
 		return repositoryMonitorFullReviewPlanFromBase(base), nil
 	}
-	return repositoryMonitorReviewPlan{Mode: mode, Base: base, Ledger: ledger}, nil
+	return repositoryMonitorReviewPlan{Mode: mode, Base: base, Ledger: ledger, Rescan: promptPlan.Rescan}, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorFullReviewPlan(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64) (repositoryMonitorReviewPlan, error) {
@@ -394,7 +397,7 @@ func repositoryMonitorMergeFindingLedger(plan repositoryMonitorReviewPlan, revie
 	fullDiff := plan.Mode == repositoryMonitorReviewModeFull || plan.sameHeadRescan()
 	var open []repositoryMonitorReviewFinding
 	for _, finding := range plan.Ledger {
-		if plan.Mode == repositoryMonitorReviewModeFull && !repositoryMonitorFindingCarriesIntoFullReview(plan.Base, finding) {
+		if plan.Mode == repositoryMonitorReviewModeFull && !plan.Rescan && !repositoryMonitorFindingCarriesIntoFullReview(plan.Base, finding) {
 			continue
 		}
 		if repositoryMonitorFindingOpen(finding) {

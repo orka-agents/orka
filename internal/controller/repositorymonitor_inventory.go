@@ -646,6 +646,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		record, err := r.createRepositoryMonitorCarriedReview(ctx, monitor, pr, plan)
 		return "", false, record, err
 	}
+	plan = prepareRepositoryMonitorReviewPlan(monitor, owner, repository, pr, reviewContext, plan)
 	timeout := metav1.Duration{Duration: repositoryMonitorReviewTaskTimeout}
 	priority := repositoryMonitorReviewTaskPriority(run)
 	repoFullName := owner + "/" + repository
@@ -677,7 +678,7 @@ func (r *RepositoryMonitorReconciler) createRepositoryMonitorReviewTaskOrCarry(c
 		}
 		annotations[labels.AnnotationRepositoryValidationSettings] = settings
 	}
-	if plan.Mode != repositoryMonitorReviewModeFull {
+	if plan.Mode != repositoryMonitorReviewModeFull || plan.Rescan {
 		annotations[repositoryMonitorAnnotationReviewMode] = plan.Mode
 		annotations[repositoryMonitorAnnotationReviewBase] = plan.baseID()
 	}
@@ -1029,7 +1030,32 @@ func repositoryMonitorReviewTaskName(monitor *corev1alpha1.RepositoryMonitor, ru
 	return repositoryMonitorBoundedDNSName(fmt.Sprintf("monrev-%s-%d-%s-%s", monitor.Name, pr.Number, pr.HeadSHA, run.ID), 63)
 }
 
+func repositoryMonitorDeltaRescan(base *store.ReviewRecord, ledger []repositoryMonitorReviewFinding) repositoryMonitorReviewPlan {
+	return repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeFull, Base: base, Ledger: ledger, Rescan: true}
+}
+
+func prepareRepositoryMonitorReviewPlan(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) repositoryMonitorReviewPlan {
+	if plan.Mode != repositoryMonitorReviewModeIncremental || plan.Base == nil || plan.DeltaContext != nil {
+		return plan
+	}
+	since := pr
+	since.BaseSHA = plan.Base.HeadSHA
+	delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
+	if len(reviewContext.Files) > 0 && repositoryMonitorReviewContextSupportsDelta(reviewContext, false) {
+		if !repositoryMonitorReviewContextSupportsDelta(delta, false) {
+			return repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
+		}
+		if monitor != nil && strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly &&
+			(len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta)) {
+			return repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
+		}
+	}
+	plan.DeltaContext = &delta
+	return plan
+}
+
 func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor, owner, repository string, pr repositoryMonitorPullRequest, reviewContext repositoryMonitorReviewContext, plan repositoryMonitorReviewPlan) string {
+	plan = prepareRepositoryMonitorReviewPlan(monitor, owner, repository, pr, reviewContext, plan)
 	payload := map[string]any{
 		schemaVersionField:                  "orka.prReview.input.v1",
 		"repoURL":                           monitor.Spec.RepoURL,
@@ -1063,9 +1089,7 @@ func buildRepositoryMonitorReviewPrompt(monitor *corev1alpha1.RepositoryMonitor,
 	followUp := ""
 	incrementalChangedLinesAvailable := false
 	if plan.Mode == repositoryMonitorReviewModeIncremental && plan.Base != nil {
-		since := pr
-		since.BaseSHA = plan.Base.HeadSHA
-		delta := repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFilesWithin(owner, repository, since, plan.Delta, repositoryMonitorReviewDeltaMaxBytes), len(plan.Delta), 0)
+		delta := *plan.DeltaContext
 		incrementalChangedLinesAvailable = delta.ContextUnavailable == "" && !delta.Truncated.Files
 		reviewContext, followUp = repositoryMonitorIncrementalReviewPromptContext(monitor, plan, reviewContext, delta)
 	} else {

@@ -269,10 +269,16 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 				previous.Files[1].Patch = strings.Replace(previous.Files[1].Patch, "+new line 0", "+different new line 0", 1)
 			}
 			plan := repositoryMonitorReviewPlan{
-				Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: previous.HeadSHA}, Delta: delta,
+				Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: previous.HeadSHA}, Delta: delta,
 				BaseSHA: previous.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
 			}
 			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
+			if rendered, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan {
+				t.Fatalf("review scope = %+v", rendered)
+			}
+			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok {
+				t.Fatal("full rescan retained incremental instructions")
+			}
 			embedded, ok := repositoryMonitorReviewPromptContext(prompt)
 			if !ok || len(embedded.Files) != len(files) {
 				t.Fatal("prompt does not carry the complete pull request file list")
@@ -458,4 +464,48 @@ func deltaOnlyTestContextFileWithPatch(file repositoryMonitorReviewContextFile) 
 	file.PatchOmitted = ""
 	file.Patch = "@@ -1,0 +1,5 @@\n" + strings.Repeat("+b\n", file.Additions)
 	return file
+}
+
+func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
+	t.Parallel()
+	for _, fixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fixed-%t", fixed), func(t *testing.T) {
+			f := newFullReviewLedgerFixture(t, "reverted")
+			f.monitor.Spec.Review.IncrementalContext = repositoryMonitorIncrementalContextDeltaOnly
+			f.record("accepted", "old", repositoryMonitorReviewVerdictNeedsChanges, "", `[{"id":"f-open","priority":"P1","file":"pkg/f00.go","line":3,"title":"Unchecked error","status":"open","outsideChanges":true}]`)
+			base, err := f.db.GetReviewRecord(f.ctx, "default", "accepted")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr := repositoryMonitorPullRequest{Number: 5, HeadSHA: "new", BaseSHA: "base"}
+			files := deltaOnlyTestFiles(41, 300)
+			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
+			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			delta := files[1:]
+			for i := range delta {
+				delta[i].Patch = "@@ -1,300 +0,0 @@\n" + strings.Repeat("-deleted line previously reviewed\n", 300)
+				delta[i].Additions = 0
+				delta[i].Deletions = 300
+			}
+			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: fullReviewLedgerFindings(t, base), Delta: delta, BaseSHA: pr.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta)}
+			prompt := buildRepositoryMonitorReviewPrompt(f.monitor, "orka-agents", "orka", pr, current, plan)
+			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok || !strings.Contains(prompt, "Review the whole pull request") || !strings.Contains(prompt, "f-open") {
+				t.Fatal("rescan must re-evaluate open findings against the current diff")
+			}
+			record, _, _ := f.ingestEdited("reverted-review", "new", repositoryMonitorReviewModeFull, "accepted", func(task *corev1alpha1.Task) { task.Spec.Prompt = prompt }, func(payload map[string]any) {
+				payload["findings"] = []map[string]any{}
+				if fixed {
+					payload["previousFindings"] = []map[string]any{{"id": "f-open", "status": "fixed"}}
+				}
+			})
+			verdict, status := repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorFindingStatusOpen
+			if fixed {
+				verdict, status = repositoryMonitorReviewVerdictPassed, repositoryMonitorFindingStatusFixed
+			}
+			findings := fullReviewLedgerFindings(t, record)
+			if record.Verdict != verdict || len(findings) != 1 || findings[0].ID != "f-open" || findings[0].Status != status || findings[0].OutsideChanges {
+				t.Fatalf("verdict %s with ledger %+v, want %s and %s", record.Verdict, findings, verdict, status)
+			}
+		})
+	}
 }

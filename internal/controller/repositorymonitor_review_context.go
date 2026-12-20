@@ -771,9 +771,13 @@ func repositoryMonitorReviewDeltaPaths(delta repositoryMonitorReviewContext) map
 }
 
 func repositoryMonitorReviewCanOmitPatch(file repositoryMonitorReviewContextFile, inDelta map[string]struct{}) bool {
-	_, changed := inDelta[file.Path]
-	_, renamed := inDelta[file.PreviousPath]
-	return file.Deletions == 0 && !changed && (file.PreviousPath == "" || !renamed)
+	return file.Deletions == 0 && !repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta)
+}
+
+func repositoryMonitorPathInDelta(path, previous string, inDelta map[string]struct{}) bool {
+	_, changed := inDelta[path]
+	_, renamed := inDelta[previous]
+	return changed || previous != "" && renamed
 }
 
 func repositoryMonitorReviewContextDeltaOnly(reviewContext, delta repositoryMonitorReviewContext) repositoryMonitorReviewContext {
@@ -831,15 +835,19 @@ func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan
 	inDelta := repositoryMonitorReviewDeltaPaths(delta)
 	reviewed := make(map[repositoryMonitorReviewedFileKey]struct{}, len(plan.BaseFiles))
 	for _, file := range plan.BaseFiles {
-		reviewed[file] = struct{}{}
+		if !repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta) {
+			reviewed[file] = struct{}{}
+		}
 	}
 	for _, file := range reviewContext.Files {
-		if !repositoryMonitorReviewCanOmitPatch(file, inDelta) {
+		if repositoryMonitorPathInDelta(file.Path, file.PreviousPath, inDelta) {
 			continue
 		}
-		if _, ok := reviewed[repositoryMonitorReviewedFile(file)]; !ok {
+		key := repositoryMonitorReviewedFile(file)
+		if _, ok := reviewed[key]; !ok {
 			return false
 		}
+		delete(reviewed, key)
 	}
-	return true
+	return len(reviewed) == 0
 }
