@@ -1141,3 +1141,40 @@ func TestRepositoryMonitorDeferredReviewRestoresCIHeldTask(t *testing.T) {
 	require.Empty(t, restored.SkipReason)
 	require.Equal(t, repositoryMonitorCINotGreen, restored.CIState)
 }
+
+func TestRepositoryMonitorSupersessionAdoptsLiveHeadAfterTwoInterruptedWrites(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "adopt-live-head", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	env.reconciler.Store = supersedeInterruptedEventStore{RepositoryMonitorStore: env.store}
+	require.ErrorContains(t, env.runInventory(ctx, "initial"), "supersession event interrupted")
+	env.reconciler.Store = env.store
+	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+	runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Phase: repositoryMonitorRunPhaseQueued})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	env.reconciler.Store = supersedeInterruptedItemStore{RepositoryMonitorStore: env.store}
+	_, _, _, err = env.reconciler.processPullRequestInventory(ctx, env.monitor, &runs[0], "orka-agents", "orka")
+	require.ErrorContains(t, err, "replacement item write interrupted")
+	require.Equal(t, supersedeTestOldHead, env.item(t).HeadSHA)
+	env.reconciler.Store = env.store
+	env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor)
+	item := env.item(t)
+	require.Equal(t, supersedeTestNewHead, item.HeadSHA)
+	require.Equal(t, "base1", item.BaseSHA)
+	require.Equal(t, "alice", item.Author)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, item.LastVerdict)
+	var replacement corev1alpha1.Task
+	require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: item.LastReviewID}, &replacement))
+	replacement.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	replacement.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	require.NoError(t, env.client.Status().Update(ctx, &replacement))
+	require.NoError(t, env.reconciler.ResultStore.SaveResult(ctx, env.monitor.Namespace, replacement.Name, repositoryMonitorReviewResultEnvelope(t, 1, supersedeTestNewHead, repositoryMonitorReviewVerdictPassed)))
+	_, _, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+	require.NoError(t, err)
+	record, err := env.store.GetReviewRecord(ctx, env.monitor.Namespace, repositoryMonitorReviewRecordID(&replacement))
+	require.NoError(t, err)
+	require.Equal(t, supersedeTestNewHead, record.HeadSHA)
+	require.Equal(t, repositoryMonitorReviewVerdictPassed, record.Verdict)
+	require.Len(t, env.reviewTasks(t), 2)
+}

@@ -387,9 +387,9 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 	if _, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, repositoryMonitorReviewRecordID(&task)); !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	retired, err := r.finalizeRepositoryMonitorReplacementBinding(ctx, monitor, &task, owner, repository, pr)
-	if err != nil || retired {
-		return retired, err
+	current, err := r.finalizeRepositoryMonitorReplacementBinding(ctx, monitor, &task, owner, repository, pr)
+	if err != nil || current == nil {
+		return err == nil, err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorPullRequestKind, number)
 	if err != nil {
@@ -398,6 +398,7 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 	if err := r.retainMonitorUsageTask(ctx, &task, usageWorkID, repositoryMonitorCommandIntentReview, number); err != nil {
 		return false, err
 	}
+	item = repositoryMonitorItemFromPullRequest(monitor, *current, item)
 	item.LastReviewID = task.Name
 	item.LastVerdict = repositoryMonitorRunPhaseQueued
 	item.SkipReason = ""
@@ -407,35 +408,35 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 	return true, nil
 }
 
-func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBinding(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, owner, repository string, pr repositoryMonitorPullRequest) (bool, error) {
+func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBinding(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, owner, repository string, pr repositoryMonitorPullRequest) (*repositoryMonitorPullRequest, error) {
 	token, err := r.repositoryMonitorGitHubToken(ctx, monitor)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	current, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, pr.Number)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, *current)
 	if current.State == repositoryMonitorItemStateOpen && current.HeadSHA == pr.HeadSHA && repositoryMonitorReviewAuthorizationMatches(task, monitor, authorized) {
 		err = r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized)
 		if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
-			return false, err
+			return current, err
 		}
 	}
-	return r.retireRepositoryMonitorReplacement(ctx, monitor, task, firstNonEmptyString(current.HeadSHA, pr.HeadSHA))
+	return nil, r.retireRepositoryMonitorReplacement(ctx, monitor, task, firstNonEmptyString(current.HeadSHA, pr.HeadSHA))
 }
 
-func (r *RepositoryMonitorReconciler) retireRepositoryMonitorReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) (bool, error) {
+func (r *RepositoryMonitorReconciler) retireRepositoryMonitorReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) error {
 	request := &repositoryMonitorSupersessionRequest{trackCompletion: true, head: head, run: task.Annotations[labels.AnnotationMonitorRunID], monitorUID: string(monitor.UID)}
 	requested, err := r.requestRepositoryMonitorTaskCancellation(ctx, uncachedReader(r.APIReader, r.Client), task, request)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !requested {
-		return false, errRepositoryMonitorHeadChanged
+		return errRepositoryMonitorHeadChanged
 	}
-	return true, nil
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing *store.MonitorItem, pr repositoryMonitorPullRequest) (*corev1alpha1.Task, error) {

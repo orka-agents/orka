@@ -57,7 +57,7 @@ func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx contex
 		}
 		name, recorded, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
 		if errors.Is(err, errRepositoryMonitorReviewPolicyChanged) {
-			if _, err := r.retireRepositoryMonitorReplacement(ctx, monitor, recorded, pr.HeadSHA); err != nil {
+			if err := r.retireRepositoryMonitorReplacement(ctx, monitor, recorded, pr.HeadSHA); err != nil {
 				return "", false, nil, err
 			}
 			continue
