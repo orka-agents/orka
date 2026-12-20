@@ -465,7 +465,7 @@ func (r *RepositoryMonitorReconciler) reactivateRepositoryMonitorSupersessionCle
 		return ctrl.Result{}, crclient.IgnoreNotFound(err)
 	}
 	owner := metav1.GetControllerOfNoCopy(&task)
-	if task.UID != request.uid || owner == nil || owner.Kind != "RepositoryMonitor" || owner.APIVersion != corev1alpha1.GroupVersion.String() ||
+	if task.UID != request.uid || owner == nil || owner.Kind != repositoryMonitorResourceKind || owner.APIVersion != corev1alpha1.GroupVersion.String() ||
 		owner.Name != request.monitor || task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage ||
 		task.Annotations[repositoryMonitorSupersessionHead] == "" || strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) == "" {
 		return ctrl.Result{}, nil
