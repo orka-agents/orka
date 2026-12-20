@@ -49,7 +49,6 @@ type repositoryMonitorReviewPlan struct {
 	Delta  []repositoryMonitorPullRequestFileResponse
 
 	Rescan            bool
-	DeltaContext      *repositoryMonitorReviewContext
 	BaseRawPatches    bool
 	BaseSHA           string
 	BaseFiles         []repositoryMonitorReviewedFileKey

@@ -819,8 +819,11 @@ func TestRepositoryMonitorFollowUpReviewPromptBoundsFindingsAndContext(t *testin
 	if _, ok := repositoryMonitorReviewPromptContext(prompt); !ok {
 		t.Fatal("trimmed pull request context does not parse")
 	}
-	if _, ok := repositoryMonitorReviewPromptDelta(prompt); !ok {
-		t.Fatal("bounded delta does not parse")
+	if plan, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || plan.Mode != repositoryMonitorReviewModeFull || !plan.Rescan {
+		t.Fatal("checkout-readable additions should use a full rescan when the delta is incomplete")
+	}
+	if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok || repositoryMonitorReviewContextGap(prompt) != "" {
+		t.Fatal("a bounded rescan retained incomplete comparison context")
 	}
 }
 
