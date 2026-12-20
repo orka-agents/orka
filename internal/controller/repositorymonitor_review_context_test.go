@@ -505,7 +505,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 		}
 		switch r.URL.Path {
 		case reviewContextTestFilesPath:
-			_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(`{"number":7,"state":"open","base":{"ref":"main","sha":"base7","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"feature","sha":"head7","repo":{"full_name":"orka-agents/orka"}}}`))
 		default:
@@ -519,7 +519,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 	if err != nil {
 		t.Fatalf("buildRepositoryMonitorReviewContext() error = %v", err)
 	}
-	if got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
+	if got.MergeBaseSHA != "ancestor" || got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
 		t.Fatalf("context = %#v, want two files and no unavailable marker", got)
 	}
 	if got.Files[0].Patch != "@@ -1 +1 @@\n-a\n+b" || got.Files[0].Deletions != 1 || got.Files[1].PatchOmitted != repositoryMonitorReviewContextPatchUnavailable {

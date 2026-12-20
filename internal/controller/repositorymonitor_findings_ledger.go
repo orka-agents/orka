@@ -49,6 +49,7 @@ type repositoryMonitorReviewPlan struct {
 	Delta  []repositoryMonitorPullRequestFileResponse
 
 	Rescan            bool
+	MergeBaseSHA      string
 	BaseRawPatches    bool
 	BaseSHA           string
 	BaseFiles         []repositoryMonitorReviewedFileKey
@@ -123,7 +124,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	}
 	return repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta,
-		BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(baseContext), DeltaChangedLines: deltaChangedLines,
+		MergeBaseSHA: baseContext.MergeBaseSHA, BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(baseContext), DeltaChangedLines: deltaChangedLines,
 	}, nil
 }
 

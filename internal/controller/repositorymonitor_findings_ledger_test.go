@@ -228,6 +228,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		Patch: "@@ -0,0 +1 @@\n+guard()",
 	})
 	previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, previousFiles)
+	previous.MergeBaseSHA = "ancestor"
 	reviewTask("accepted-task", reviewPrompt(previous))
 	record("rejected", "newer", repositoryMonitorReviewVerdictFailed)
 	if got := plan("reviewed"); got.Mode != repositoryMonitorReviewModeSameHead || got.baseID() != "accepted" {
@@ -241,6 +242,7 @@ func TestRepositoryMonitorPlanReview(t *testing.T) {
 		t.Fatalf("plan base SHA and changed lines = %q and %d, want %q and 3", got.BaseSHA, got.DeltaChangedLines, pr.BaseSHA)
 	}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	current.MergeBaseSHA = "ancestor"
 	assertRepositoryMonitorRevertedFileDelta(t, monitor, pr, current, got)
 	dependencyChanged = true
 	if got := plan("newer"); got.Mode != repositoryMonitorReviewModeFull {

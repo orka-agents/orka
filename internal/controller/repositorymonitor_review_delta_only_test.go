@@ -33,10 +33,11 @@ func deltaOnlyTestPrompt(t *testing.T, mode string, files, delta []repositoryMon
 	t.Helper()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	reviewContext := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	reviewContext.MergeBaseSHA = "ancestor"
 	plan := repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: "reviewed"},
 		Ledger: []repositoryMonitorReviewFinding{ledgerFinding("f-open", "P1", "pkg/f00.go", 3, "Open bug")}, Delta: delta,
-		BaseRawPatches: reviewContext.RawPatches, BaseSHA: reviewContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
+		BaseRawPatches: reviewContext.RawPatches, BaseSHA: reviewContext.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
 	}
 	return buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(mode), "orka-agents", "orka", pr, reviewContext, plan)
 }
@@ -129,10 +130,11 @@ func TestRepositoryMonitorDeltaOnlyContextFallsBackToFullContext(t *testing.T) {
 		t.Fatal("deltaOnly applies to a truncated context")
 	}
 	reviewContext := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", repositoryMonitorPullRequest{Number: 7, BaseSHA: "base"}, files)
+	reviewContext.MergeBaseSHA = "ancestor"
 	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", repositoryMonitorPullRequest{Number: 7}, small)
 	incremental := repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{},
-		BaseSHA: reviewContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(small),
+		BaseSHA: reviewContext.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(small),
 	}
 	if !repositoryMonitorReviewDeltaOnlyApplies(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), incremental, reviewContext, delta) {
 		t.Fatal("deltaOnly does not apply to a small complete delta")
@@ -177,12 +179,13 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresTheBaseReviewToHaveSeenEveryFi
 	small := []repositoryMonitorPullRequestFileResponse{{Filename: files[0].Filename, Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}}
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	reviewContext := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	reviewContext.MergeBaseSHA = "ancestor"
 	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, small)
 	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
 	plan := func(baseFiles []repositoryMonitorReviewedFileKey) repositoryMonitorReviewPlan {
 		return repositoryMonitorReviewPlan{
 			Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{},
-			BaseSHA: reviewContext.BaseSHA, BaseFiles: baseFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(small),
+			BaseSHA: reviewContext.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: baseFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(small),
 		}
 	}
 	reviewed := repositoryMonitorReviewContextReviewedFiles(reviewContext)
@@ -220,11 +223,12 @@ func TestRepositoryMonitorDeltaOnlyContextChainsAcrossFollowUps(t *testing.T) {
 	baseFiles := repositoryMonitorReviewContextReviewedFiles(embedded)
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newest"}
 	next := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	next.MergeBaseSHA = "ancestor"
 	second := []repositoryMonitorPullRequestFileResponse{{Filename: files[9].Filename, Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}}
 	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, second)
 	plan := repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{},
-		BaseSHA: embedded.BaseSHA, BaseFiles: baseFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(second),
+		BaseSHA: embedded.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: baseFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(second),
 	}
 	if !repositoryMonitorReviewDeltaOnlyApplies(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), plan, next, delta) {
 		t.Fatal("deltaOnly does not apply to a follow-up whose base review was itself deltaOnly")
@@ -250,14 +254,19 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 	delta := []repositoryMonitorPullRequestFileResponse{{Filename: files[0].Filename, Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-a\n+b"}}
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	current.MergeBaseSHA = "ancestor"
 	for _, scenario := range []struct {
-		name        string
-		previousSHA string
-		patchDrift  bool
+		name            string
+		previousSHA     string
+		ancestorMoved   bool
+		missingAncestor bool
+		patchDrift      bool
 	}{
 		{name: "retarget with unchanged line counts", previousSHA: "old-base", patchDrift: true},
 		{name: "different base with identical patch", previousSHA: "old-base"},
 		{name: "missing base"},
+		{name: "same path edited while merge base moves", previousSHA: pr.BaseSHA, ancestorMoved: true},
+		{name: "legacy review without merge base", previousSHA: pr.BaseSHA, missingAncestor: true},
 		{name: "moved merge base with same base tip", previousSHA: pr.BaseSHA, patchDrift: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -270,7 +279,13 @@ func TestRepositoryMonitorDeltaOnlyContextRequiresSameBaseAndPatch(t *testing.T)
 			}
 			plan := repositoryMonitorReviewPlan{
 				Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: previous.HeadSHA}, Delta: delta,
-				BaseSHA: previous.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
+				BaseSHA: previous.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
+			}
+			if scenario.ancestorMoved {
+				plan.MergeBaseSHA = "earlier-ancestor"
+			}
+			if scenario.missingAncestor {
+				plan.MergeBaseSHA = ""
 			}
 			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
 			if rendered, ok := repositoryMonitorReviewPromptPlan(prompt); !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan {
@@ -318,11 +333,12 @@ func TestRepositoryMonitorDeltaOnlyRejectsPerFileOmissions(t *testing.T) {
 	files := deltaOnlyTestFiles(10, 40)
 	files[0].Status, files[1].Status = "added", "copied"
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	current.MergeBaseSHA = "ancestor"
 	delta := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
 	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
 	plan := repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{},
-		BaseSHA: pr.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), DeltaChangedLines: files[0].Additions,
+		BaseSHA: pr.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), DeltaChangedLines: files[0].Additions,
 	}
 	if !repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, delta) {
 		t.Fatal("fixture did not qualify for deltaOnly")
@@ -367,6 +383,7 @@ func deltaOnlyNearBudgetFixture(t *testing.T, headroom, lastPatchPadding int) (r
 	files := deltaOnlyTestFiles(62, 1)
 	deltaFiles := slices.Clone(files[:12])
 	current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+	current.MergeBaseSHA = "ancestor"
 	for index := range 11 {
 		current.Files[index].Patch = "@@ -1,0 +1 @@\n+" + strings.Repeat("x", 60<<10)
 	}
@@ -385,6 +402,7 @@ func deltaOnlyNearBudgetFixture(t *testing.T, headroom, lastPatchPadding int) (r
 		t.Fatalf("fixture cannot fill the remaining budget with one patch: %d bytes", remaining)
 	}
 	current.Files[11].Patch = strings.TrimSuffix(current.Files[11].Patch, "\n") + strings.Repeat("x", remaining) + "\n"
+	plan.MergeBaseSHA = "ancestor"
 	plan.BaseFiles = repositoryMonitorReviewContextReviewedFiles(current)
 	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
 	if !repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, current, delta) {
@@ -447,6 +465,7 @@ func TestRepositoryMonitorDeltaOnlyContextStillGatesOtherOmissions(t *testing.T)
 	t.Parallel()
 	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
 	reviewContext := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, deltaOnlyTestFiles(3, 5))
+	reviewContext.MergeBaseSHA = "ancestor"
 	reviewContext.Files[0].Patch = ""
 	reviewContext.Files[0].PatchOmitted = repositoryMonitorReviewContextPatchIncremental
 	reviewContext.Files[1].Patch = ""
@@ -491,10 +510,12 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 				files[0].Status = tc.status
 			}
 			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			previous.MergeBaseSHA = "ancestor"
 			if remaining > 0 && tc.status != "modified" {
 				files[0].Patch = ""
 			}
 			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:remaining])
+			current.MergeBaseSHA = "ancestor"
 			if current.Truncated.Files || remaining > 0 && tc.status != "modified" && current.Files[0].PatchOmitted == "" {
 				t.Fatal("expected a reviewable current diff")
 			}
@@ -504,7 +525,7 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 				delta[i].Additions = 0
 				delta[i].Deletions = 300
 			}
-			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: fullReviewLedgerFindings(t, base), Delta: delta, BaseSHA: pr.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta)}
+			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: fullReviewLedgerFindings(t, base), Delta: delta, BaseSHA: pr.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta)}
 			prompt := buildRepositoryMonitorReviewPrompt(f.monitor, "orka-agents", "orka", pr, current, plan)
 			if _, ok := repositoryMonitorReviewPromptDelta(prompt); ok || !strings.Contains(prompt, "Review the whole pull request") || !strings.Contains(prompt, "f-open") {
 				t.Fatal("rescan must re-evaluate open findings against the current diff")
@@ -534,12 +555,14 @@ func TestRepositoryMonitorDeltaOnlyRetargetWithCheckoutReadableFiles(t *testing.
 			pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "new-base", HeadSHA: "newer"}
 			files := deltaOnlyTestFiles(4, 40)
 			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:3])
+			previous.MergeBaseSHA = "ancestor"
 			files[3].Status, files[3].Patch = status, ""
 			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			current.MergeBaseSHA = "ancestor"
 			if current.Truncated.Files || current.Files[3].PatchOmitted == "" {
 				t.Fatal("expected checkout-readable omission")
 			}
-			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: "old"}, BaseSHA: "old-base", BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), Delta: files[:1], DeltaChangedLines: 40}
+			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: "old"}, BaseSHA: "old-base", MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(previous), Delta: files[:1], DeltaChangedLines: 40}
 			prompt := buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), "orka-agents", "orka", pr, current, plan)
 			rendered, ok := repositoryMonitorReviewPromptPlan(prompt)
 			if !ok || rendered.Mode != repositoryMonitorReviewModeFull || !rendered.Rescan || repositoryMonitorReviewContextGap(prompt) != "" {
@@ -563,12 +586,13 @@ func TestRepositoryMonitorDeltaOnlyCombinedBudgetRescans(t *testing.T) {
 				files[i].Deletions = 1
 			}
 			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			current.MergeBaseSHA = "ancestor"
 			deltaFiles := files[:4]
 			delta := repositoryMonitorReviewContextFromFilesWithin("orka-agents", "orka", pr, deltaFiles, repositoryMonitorReviewDeltaMaxBytes)
 			if !repositoryMonitorReviewContextSupportsDelta(current, false) || !repositoryMonitorReviewContextSupportsDelta(delta, false) {
 				t.Fatal("each context must fit its own budget")
 			}
-			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "previous", HeadSHA: "old"}, BaseSHA: pr.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), Delta: deltaFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(deltaFiles)}
+			plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "previous", HeadSHA: "old"}, BaseSHA: pr.BaseSHA, MergeBaseSHA: "ancestor", BaseFiles: repositoryMonitorReviewContextReviewedFiles(current), Delta: deltaFiles, DeltaChangedLines: repositoryMonitorCompareChangedLines(deltaFiles)}
 			monitor := deltaOnlyTestMonitor(mode)
 			prompt, selected := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, plan)
 			if selected.Mode != repositoryMonitorReviewModeFull || !selected.Rescan {

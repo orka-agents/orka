@@ -1409,17 +1409,12 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorPullRequestFiles(ctx 
 	return files, nil
 }
 
-func (r *RepositoryMonitorReconciler) listRepositoryMonitorCompareFiles(ctx context.Context, owner, repository, token, baseSHA, headSHA string) ([]repositoryMonitorPullRequestFileResponse, error) {
+func (r *RepositoryMonitorReconciler) listRepositoryMonitorCompareFiles(ctx context.Context, owner, repository, token, baseSHA, headSHA string) (repositoryMonitorCompareResponse, error) {
 	baseSHA, headSHA = strings.TrimSpace(baseSHA), strings.TrimSpace(headSHA)
 	if baseSHA == "" || headSHA == "" {
-		return nil, fmt.Errorf("pull request base and head SHAs are required to bind the review context")
+		return repositoryMonitorCompareResponse{}, fmt.Errorf("pull request base and head SHAs are required to bind the review context")
 	}
-	return r.fetchRepositoryMonitorCompareFilesPage(ctx, owner, repository, token, baseSHA, headSHA, 1)
-}
-
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompareFilesPage(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) ([]repositoryMonitorPullRequestFileResponse, error) {
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA, page)
-	return compare.Files, err
+	return r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA, 1)
 }
 
 type repositoryMonitorCompareCommit struct {
@@ -1430,9 +1425,10 @@ type repositoryMonitorCompareCommit struct {
 }
 
 type repositoryMonitorCompareResponse struct {
-	Status  string                                     `json:"status"`
-	Files   []repositoryMonitorPullRequestFileResponse `json:"files"`
-	Commits []repositoryMonitorCompareCommit           `json:"commits"`
+	MergeBase repositoryMonitorCompareCommit             `json:"merge_base_commit"`
+	Status    string                                     `json:"status"`
+	Files     []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Commits   []repositoryMonitorCompareCommit           `json:"commits"`
 }
 
 func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) (repositoryMonitorCompareResponse, error) {

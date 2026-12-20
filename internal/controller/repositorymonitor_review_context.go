@@ -89,6 +89,7 @@ type repositoryMonitorReviewContext struct {
 	PRNumber           int64                                    `json:"prNumber"`
 	BaseSHA            string                                   `json:"baseSHA"`
 	HeadSHA            string                                   `json:"headSHA"`
+	MergeBaseSHA       string                                   `json:"mergeBaseSHA,omitempty"`
 	ChangedFileCount   int                                      `json:"changedFileCount"`
 	Files              []repositoryMonitorReviewContextFile     `json:"files"`
 	ExistingThreads    []repositoryMonitorReviewContextThread   `json:"existingThreads,omitempty"`
@@ -121,7 +122,7 @@ func newRepositoryMonitorReviewContext(owner, repository string, pr repositoryMo
 
 func (r *RepositoryMonitorReconciler) buildRepositoryMonitorReviewContext(ctx context.Context, owner, repository, token string, pr repositoryMonitorPullRequest) (repositoryMonitorReviewContext, error) {
 	logger := log.FromContext(ctx).WithName("repositorymonitor")
-	files, filesErr := r.listRepositoryMonitorCompareFiles(ctx, owner, repository, token, pr.BaseSHA, pr.HeadSHA)
+	comparison, filesErr := r.listRepositoryMonitorCompareFiles(ctx, owner, repository, token, pr.BaseSHA, pr.HeadSHA)
 	current, err := r.fetchRepositoryMonitorPullRequest(ctx, owner, repository, token, pr.Number)
 	if err != nil {
 		reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
@@ -138,7 +139,9 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorReviewContext(ctx co
 		logger.Info("pull request review context unavailable", "pr", pr.Number, "operation", "list_files", "errorClass", reviewContext.ContextUnavailable)
 		return reviewContext, nil
 	}
-	return repositoryMonitorReviewContextBindChangedFileCount(repositoryMonitorReviewContextFromFiles(owner, repository, pr, files), len(files), current.ChangedFiles), nil
+	reviewContext := repositoryMonitorReviewContextFromFiles(owner, repository, pr, comparison.Files)
+	reviewContext.MergeBaseSHA = strings.TrimSpace(comparison.MergeBase.SHA)
+	return repositoryMonitorReviewContextBindChangedFileCount(reviewContext, len(comparison.Files), current.ChangedFiles), nil
 }
 
 func repositoryMonitorReviewContextBindChangedFileCount(reviewContext repositoryMonitorReviewContext, listed, total int) repositoryMonitorReviewContext {
@@ -829,7 +832,7 @@ func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitor
 }
 
 func repositoryMonitorReviewDeltaOnlyBaseCovers(plan repositoryMonitorReviewPlan, reviewContext, delta repositoryMonitorReviewContext) bool {
-	if plan.BaseSHA == "" || plan.BaseSHA != reviewContext.BaseSHA || len(plan.BaseFiles) == 0 {
+	if plan.BaseSHA == "" || plan.BaseSHA != reviewContext.BaseSHA || plan.MergeBaseSHA == "" || plan.MergeBaseSHA != reviewContext.MergeBaseSHA || len(plan.BaseFiles) == 0 {
 		return false
 	}
 	inDelta := repositoryMonitorReviewDeltaPaths(delta)
