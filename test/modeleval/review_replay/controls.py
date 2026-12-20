@@ -189,7 +189,8 @@ def cases():
     add("resolved-clean", {}, old, fixed | clean, "passed", status="fixed")
     add("same-head-open", {}, old, old, "needs_changes")
     add("incomplete-files", {}, None, clean, "needs_human", changedFiles=2)
-    add("incomplete-delta", {}, old, fixed, "needs_human")
+    add("incomplete-delta", {}, old, fixed, "passed")
+    rows[-1]["want"]["rescan"] = True
     rows[-1]["request"]["delta"][0]["patch"] = ""
     add("validation-unavailable", {}, None, clean, "needs_human", validationImage=IMAGE)
     add(

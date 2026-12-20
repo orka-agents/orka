@@ -128,6 +128,12 @@ def check_control(want, result):
     issues = []
     if not result["valid"]:
         return ["schema"]
+    if want.get("rescan") and (
+        result.get("mode") != "full"
+        or result.get("rescan") is not True
+        or result.get("gap") is not False
+    ):
+        issues.append("rescan")
     filings = result.get("findings") or []
     prior = result.get("previousFindings") or []
     if result["verdict"] != want["verdict"]:

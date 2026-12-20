@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from pairs import schedule, suite
-from score import grade, percentiles, planned_rows, summarise, token_counts
+from score import check_control, grade, percentiles, planned_rows, summarise, token_counts
 
 
 def samples():
@@ -119,6 +119,23 @@ class TestScoring(unittest.TestCase):
                 list(planned_rows("controls", broken, 1))
         with self.assertRaises(ValueError):
             list(planned_rows("controls", rows + rows[:1], 1))
+
+    def test_incomplete_delta_requires_complete_rescan(self):
+        case = next(c for c in suite("controls") if c["id"] == "incomplete-delta")
+        self.assertEqual(case["request"]["delta"][0]["patch"], "")
+        result = {
+            "valid": True,
+            "mode": "full",
+            "rescan": True,
+            "gap": False,
+            "verdict": "passed",
+            "derived": "passed",
+            "tests": "not_run",
+            "contextBlocked": False,
+        }
+        self.assertEqual(check_control(case["want"], result), [])
+        for change in ({"mode": "incremental"}, {"rescan": False}, {"gap": True}):
+            self.assertIn("rescan", check_control(case["want"], result | change))
 
     def test_context_gate_and_raw_verdict_are_distinct(self):
         def render(_request):
