@@ -437,14 +437,34 @@ func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBindin
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReplacementComparisonMatches(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, pr repositoryMonitorPullRequest) (bool, error) {
-	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
-		Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: task.Annotations[labels.AnnotationMonitorRunID], ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewSelectedEvent, Limit: 2,
-	})
-	if err != nil || len(events) != 1 {
-		return false, err
+	filter := store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: task.Annotations[labels.AnnotationMonitorRunID],
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewSelectedEvent, Limit: 50,
 	}
-	run, comparison, err := decodeRepositoryMonitorReviewSelection(monitor, pr, &events[0])
-	return err == nil && repositoryMonitorReviewTaskName(monitor, run, pr) == task.Name && comparison == repositoryMonitorReviewComparison(pr), nil
+	found := false
+	for {
+		events, next, err := r.Store.ListMonitorEvents(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		for i := range events {
+			if events[i].ItemSHA != pr.HeadSHA {
+				continue
+			}
+			run, comparison, err := decodeRepositoryMonitorReviewSelection(monitor, pr, &events[i])
+			if err != nil || repositoryMonitorReviewTaskName(monitor, run, pr) != task.Name {
+				return false, nil
+			}
+			if found || comparison != repositoryMonitorReviewComparison(pr) {
+				return false, nil
+			}
+			found = true
+		}
+		if next == "" {
+			return found, nil
+		}
+		filter.Cursor = next
+	}
 }
 
 func (r *RepositoryMonitorReconciler) retireRepositoryMonitorReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) error {

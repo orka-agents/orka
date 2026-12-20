@@ -735,6 +735,11 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 	t.Parallel()
 	ctx := t.Context()
 	env := newSupersedeTestEnv(t, "supersede-adopt", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	for _, head := range []string{"earlier", supersedeTestOldHead} {
+		_, retry, err := env.reconciler.selectRepositoryMonitorReviewRun(ctx, env.monitor, &store.MonitorRun{ID: "original-run"}, "orka-agents/orka", repositoryMonitorPullRequest{Number: 1, HeadSHA: head}, nil)
+		require.NoError(t, err)
+		require.False(t, retry)
+	}
 	env.reconciler.Store = supersedeInterruptedItemStore{RepositoryMonitorStore: env.store}
 	require.ErrorContains(t, env.runInventory(ctx, "original-run"), "replacement item write interrupted")
 	require.Empty(t, env.item(t).LastReviewID)
