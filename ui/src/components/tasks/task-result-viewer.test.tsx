@@ -223,7 +223,7 @@ describe('TaskResultViewer', () => {
     await waitFor(() => {
       const badge = screen.getByTestId('verdict-badge')
       expect(badge).toHaveTextContent('REQUEST_CHANGES')
-      expect(badge.className).toContain('bg-status-failed-bg')
+      expect(badge.className).toContain('bg-status-failed')
     })
   })
 

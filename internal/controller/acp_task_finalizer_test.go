@@ -253,7 +253,7 @@ func TestACPTaskTimeoutRequiresAuthoritativeAttemptDiscovery(t *testing.T) {
 
 func TestACPNoAttemptReclamationIgnoresUnboundSessionReference(t *testing.T) {
 	t.Parallel()
-	for _, reason := range []string{"InvalidWorkspace", "WorkspaceFailed"} {
+	for _, reason := range []string{"InvalidWorkspace", "WorkspaceFailed", string(corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable)} {
 		t.Run(reason, func(t *testing.T) {
 			task := artifactRetentionTask()
 			task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "never-bound", Create: true, Append: true}

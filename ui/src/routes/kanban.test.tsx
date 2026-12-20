@@ -4,7 +4,7 @@ vi.mock('@tanstack/react-router', async () => {
   const actual = await vi.importActual('@tanstack/react-router')
   return {
     ...actual,
-    createFileRoute: (_path: string) => (opts: any) => ({ ...opts, path: _path }),
+    createFileRoute: (_path: string) => (opts: any) => ({ ...opts, path: _path, useSearch: () => ({ review: 'selected' }) }),
   }
 })
 
@@ -22,8 +22,14 @@ describe('/kanban and /approvals routes', () => {
     expect(validateSearch({})).toEqual({ view: undefined })
   })
 
-  it('mounts the approvals inbox', () => {
+  it('mounts the approvals inbox for the requested review and validates its identifier', () => {
     expect(ApprovalsRoute.path).toBe('/approvals')
-    expect((ApprovalsRoute as any).component).toBe(ApprovalsInbox)
+    const { component, validateSearch } = ApprovalsRoute as any
+    expect(validateSearch({ review: 'approval:one:two' })).toEqual({ review: 'approval:one:two' })
+    expect(validateSearch({ review: '' })).toEqual({})
+    expect(validateSearch({ review: 123 })).toEqual({})
+    const inbox = component()
+    expect(inbox.type).toBe(ApprovalsInbox)
+    expect(inbox.props.review).toBe('selected')
   })
 })

@@ -42,7 +42,7 @@ const config = {
     // Search is built into the static site at build time and runs in the browser, so it needs no
     // hosted index, API key or third-party request. The index exists only in production builds.
     [
-      require.resolve('@easyops-cn/docusaurus-search-local'),
+      '@easyops-cn/docusaurus-search-local',
       /** @type {import('@easyops-cn/docusaurus-search-local').PluginOptions} */
       ({
         hashed: true,
@@ -59,7 +59,7 @@ const config = {
   ],
 
   // Self-hosted Geist and Geist Mono (no runtime font CDN).
-  clientModules: [require.resolve('./src/clientModules/fonts.js')],
+  clientModules: ['./src/clientModules/fonts.js'],
 
   i18n: {
     defaultLocale: 'en',
@@ -74,13 +74,13 @@ const config = {
         docs: {
           path: 'docs',
           routeBasePath: 'docs',
-          sidebarPath: require.resolve('./sidebars.js'),
+          sidebarPath: './sidebars.js',
           editUrl: ({docPath}) =>
             `https://github.com/orka-agents/orka/edit/main/website/docs/${docPath}`,
         },
         blog: false,
         theme: {
-          customCss: require.resolve('./src/css/custom.css'),
+          customCss: './src/css/custom.css',
         },
       }),
     ],

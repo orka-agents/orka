@@ -1,11 +1,14 @@
 name: Repository Monitor Smoke
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
     paths:
       - ".github/workflows/repository-monitor-smoke.yml"
+      - "Makefile"
+      - "test/modeleval/review_replay/**"
       - "api/**"
       - "cmd/**"
       - "config/**"
@@ -17,6 +20,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/repository-monitor-smoke.yml"
+      - "Makefile"
+      - "test/modeleval/review_replay/**"
       - "api/**"
       - "cmd/**"
       - "config/**"
@@ -54,8 +59,12 @@ jobs:
       - name: Run fake-GitHub RepositoryMonitor E2E
         run: bash scripts/repository-monitor-fake-e2e.sh
 
+      - name: Check review and repair Task counts through controller restarts
+        run: make repository-monitor-eval
+
       - name: Run RepositoryMonitor smoke tests
         run: |
+          set -euo pipefail
           go test ./internal/store/sqlite \
             -run 'TestRepositoryMonitorStoreCRUD|TestMonitorStoreRunsItemsReviewsRepairsAndEvents' \
             -count=1 \
@@ -68,10 +77,13 @@ jobs:
             -run 'TestRepositoryMonitor(Reconcile|Status)|TestReadRepositoryMonitorGitHubResponse|TestExtractStdoutTaskResult|TestStdoutResultPodLogOptionsReadsBoundedFullLog' \
             -count=1 \
             -v
+          worker_log="$RUNNER_TEMP/repository-monitor-stdout.log"
           go test ./workers/common \
-            -run 'TestSubmitResult_ResultStdoutWritesMarkerFile' \
+            -run '^TestSubmitResult.*Stdout' \
             -count=1 \
-            -v
+            -v | tee "$worker_log"
+          grep -q '^--- PASS: TestSubmitResult_ResultStdoutPrintsMarker ' "$worker_log"
+          grep -q '^--- PASS: TestSubmitResultContext_PreservesPublishedStdoutMarkerAfterCancellation ' "$worker_log"
           go test ./internal/tools \
             -run 'TestCheckPRReviewMarkerTool|TestContainsPRReviewMarkerRequiresSignedMarker|TestCreatePRMonitorTool' \
             -count=1 \

@@ -4,7 +4,6 @@ import { executionEventApiPath } from '@/lib/execution-events'
 import { pageParams, pollUnlessForbidden, retryUnlessForbidden } from '@/lib/list-api'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
-import { mergeApprovalsSource } from '@/lib/attention-lanes'
 import type { AttentionResponse } from '@/schemas/attention'
 import type { Approval } from '@/schemas/execution-event'
 
@@ -20,46 +19,19 @@ export function useAttention(limit = 50, refetchInterval: number | false = 15000
   })
 }
 
-export const maxAttentionWalkPages = 10
-
 export interface AttentionWalk extends AttentionResponse {
   truncated: boolean
 }
 
-export function useAttentionAll(pageLimit = 200, refetchInterval: number | false = 10000) {
+export function useAttentionAll(refetchInterval: number | false = 10000) {
   const namespace = useUIStore((s) => s.namespace)
   const token = useAuthStore((s) => s.token)
   return useQuery({
-    queryKey: ['attention', 'all', namespace, pageLimit],
+    queryKey: ['attention', 'all', namespace],
     enabled: Boolean(token),
     queryFn: async (): Promise<AttentionWalk> => {
-      let first: AttentionResponse | undefined
-      let sources: AttentionResponse['sources'] | undefined
-      const items = new Map<string, AttentionResponse['items'][number]>()
-      const reasons = new Set<string>()
-      const seen = new Set<string>()
-      let incomplete = false
-      let next: string | undefined
-      let pages = 0
-      do {
-        const page = await api.get<AttentionResponse>('/attention', pageParams({ namespace, limit: String(pageLimit) }, next))
-        first ??= page
-        sources = {
-          approvals: (sources ? mergeApprovalsSource(sources.approvals, page.sources?.approvals) : page.sources?.approvals)!,
-          monitors: sources && sources.monitors !== 'included' ? sources.monitors : page.sources?.monitors,
-        }
-        for (const item of page.items) {
-          items.delete(item.id)
-          items.set(item.id, item)
-        }
-        incomplete ||= page.incomplete
-        for (const reason of page.incompleteReasons ?? []) reasons.add(reason)
-        next = page.metadata?.continue || undefined
-        if (next && seen.has(next)) throw new Error('attention pagination repeated continuation cursor')
-        if (next) seen.add(next)
-        pages += 1
-      } while (next && pages < maxAttentionWalkPages)
-      return { ...first!, sources: sources!, items: [...items.values()], incomplete, incompleteReasons: [...reasons].sort(), metadata: {}, truncated: Boolean(next) }
+      const board = await api.get<AttentionResponse>('/attention', { namespace, board: 'true' })
+      return { ...board, metadata: {}, truncated: Boolean(board.metadata?.continue) }
     },
     retry: retryUnlessForbidden,
     refetchInterval: pollUnlessForbidden(refetchInterval),
@@ -115,9 +87,9 @@ export function useInboxDecision() {
       }
     },
     onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['approvals'] })
-      queryClient.invalidateQueries({ queryKey: ['attention'] })
-      queryClient.invalidateQueries({ queryKey: ['taskApprovals', variables.taskName, namespace] })
+      void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+      void queryClient.invalidateQueries({ queryKey: ['attention'] })
+      void queryClient.invalidateQueries({ queryKey: ['taskApprovals', variables.taskName, namespace] })
     },
   })
 }

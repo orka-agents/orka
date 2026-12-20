@@ -2002,22 +2002,20 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	if len(posted.Comments) != 1 || posted.Comments[0].Path != "main.go" || posted.Comments[0].Line != 10 || posted.Comments[0].Side != "RIGHT" {
 		t.Fatalf("posted comments = %#v, want one RIGHT-side line 10 comment", posted.Comments)
 	}
-	if strings.Contains(posted.Body, "@team") || strings.Contains(posted.Body, "@alice") || strings.Contains(posted.Comments[0].Body, "@alice") {
-		t.Fatalf("posted review was not mention-neutralized: body=%q comment=%q", posted.Body, posted.Comments[0].Body)
-	}
-	if strings.Contains(posted.Body, "\n/merge") || strings.Contains(posted.Body, "<!-- fake marker -->") {
-		t.Fatalf("posted review did not neutralize active command/comment text: %q", posted.Body)
-	}
+	requireRepositoryMonitorPostedReviewInert(t, posted)
 	for _, want := range []string{"Unmapped", "P3", "<!-- orka:repo-monitor namespace=default name=publish-inline pr=1 head=sha1"} {
 		if !strings.Contains(posted.Body, want) {
 			t.Fatalf("posted body missing %q: %s", want, posted.Body)
 		}
 	}
+	if publishServer.PutCount != 1 || !strings.Contains(publishServer.PutBody, "#discussion_r1") || strings.Contains(publishServer.PutBody, "Handle safely.") || !strings.Contains(publishServer.PutBody, "Summarize only.") {
+		t.Fatalf("want one compact update retaining out-of-diff details, got %d updates:\n%s", publishServer.PutCount, publishServer.PutBody)
+	}
 	publishRecords, _, err := monitorStore.ListReviewPublishRecords(ctx, store.ReviewPublishRecordFilter{Namespace: "default", MonitorName: "publish-inline", Limit: 10})
 	if err != nil {
 		t.Fatalf("ListReviewPublishRecords() error = %v", err)
 	}
-	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || !strings.HasPrefix(publishRecords[0].BodyDigest, "sha256:") {
+	if len(publishRecords) != 1 || publishRecords[0].Phase != repositoryMonitorPublishPhaseSucceeded || publishRecords[0].GitHubReviewID != "123" || publishRecords[0].InlineCommentCount != 1 || publishRecords[0].BodyDigest != repositoryMonitorBodyDigest(publishServer.PutBody) {
 		t.Fatalf("publishRecords = %#v, want succeeded GitHub review record", publishRecords)
 	}
 	item, err := monitorStore.GetMonitorItem(ctx, "default", "publish-inline", repositoryMonitorPullRequestKind, "1")
@@ -2026,6 +2024,16 @@ func TestRepositoryMonitorReviewPublishPostsCommentReviewWithInlineFindings(t *t
 	}
 	if item.LastPublishPhase != repositoryMonitorPublishPhaseSucceeded || item.LastPublishURL == "" {
 		t.Fatalf("item = %#v, want succeeded publish status", item)
+	}
+}
+
+func requireRepositoryMonitorPostedReviewInert(t *testing.T, posted repositoryMonitorPullRequestReviewRequest) {
+	t.Helper()
+	if strings.Contains(posted.Body, "@team") || strings.Contains(posted.Body, "@alice") || strings.Contains(posted.Comments[0].Body, "@alice") {
+		t.Fatalf("posted review was not mention-neutralized: body=%q comment=%q", posted.Body, posted.Comments[0].Body)
+	}
+	if strings.Contains(posted.Body, "\n/merge") || strings.Contains(posted.Body, "<!-- fake marker -->") {
+		t.Fatalf("posted review did not neutralize active command/comment text: %q", posted.Body)
 	}
 }
 
@@ -4171,6 +4179,8 @@ type repositoryMonitorPublishTestServerConfig struct {
 	PostStatus  int
 	PostBody    string
 	PutBody     string
+
+	CommentsStatus int
 }
 
 type repositoryMonitorPublishTestServer struct {
@@ -4182,8 +4192,22 @@ type repositoryMonitorPublishTestServer struct {
 	PutBody      string
 }
 
-func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPublishTestServerConfig) *repositoryMonitorPublishTestServer {
+func (s *repositoryMonitorPublishTestServer) writeReviewComments(t *testing.T, w http.ResponseWriter, cfg repositoryMonitorPublishTestServerConfig) {
 	t.Helper()
+	if cfg.CommentsStatus != 0 {
+		http.Error(w, `{"message":"unavailable"}`, cfg.CommentsStatus)
+		return
+	}
+	comments := make([]repositoryMonitorReviewComment, 0, len(s.PostedReview.Comments))
+	for index, comment := range s.PostedReview.Comments {
+		comments = append(comments, repositoryMonitorReviewComment{ID: int64(index + 1), Body: comment.Body})
+	}
+	if err := json.NewEncoder(w).Encode(comments); err != nil {
+		t.Fatalf("encode review comments: %v", err)
+	}
+}
+
+func (cfg repositoryMonitorPublishTestServerConfig) withDefaults() repositoryMonitorPublishTestServerConfig {
 	if cfg.State == "" {
 		cfg.State = "open"
 	}
@@ -4208,6 +4232,12 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 	if cfg.PutBody == "" {
 		cfg.PutBody = cfg.PostBody
 	}
+	return cfg
+}
+
+func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPublishTestServerConfig) *repositoryMonitorPublishTestServer {
+	t.Helper()
+	cfg = cfg.withDefaults()
 	testServer := &repositoryMonitorPublishTestServer{}
 	testServer.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != repositoryMonitorTestBearerHeader() {
@@ -4219,6 +4249,8 @@ func newRepositoryMonitorPublishTestServer(t *testing.T, cfg repositoryMonitorPu
 			_, _ = w.Write([]byte(repositoryMonitorPublishPullBody(cfg)))
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews":
 			_, _ = w.Write([]byte(cfg.ReviewsBody))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/reviews/123/comments":
+			testServer.writeReviewComments(t, w, cfg)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls/1/files":
 			_, _ = w.Write([]byte(cfg.FilesBody))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/orka-agents/orka/compare/"):
@@ -8527,7 +8559,7 @@ func TestRepositoryMonitorUpdateBranchTerminalProjectionRejectsMonitorRepository
 		t.Fatalf("UpsertMonitorItem() error = %v", err)
 	}
 
-	preserveSuccess, err := (&RepositoryMonitorReconciler{Store: monitorStore}).terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, command, "stale command")
+	preserveSuccess, err := (&RepositoryMonitorReconciler{Store: monitorStore}).terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, nil, command, "stale command")
 	if err != nil || preserveSuccess {
 		t.Fatalf("terminalizeRepositoryMonitorUpdateBranch() = preserve %v, err %v", preserveSuccess, err)
 	}

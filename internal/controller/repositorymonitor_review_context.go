@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -87,6 +89,7 @@ type repositoryMonitorReviewContext struct {
 	ExistingThreads    []repositoryMonitorReviewContextThread   `json:"existingThreads,omitempty"`
 	Truncated          repositoryMonitorReviewContextTruncation `json:"truncated"`
 	ContextUnavailable string                                   `json:"contextUnavailable,omitempty"`
+	RawPatches         bool                                     `json:"rawPatches,omitempty"`
 }
 
 type repositoryMonitorReviewContextDriftError struct {
@@ -193,29 +196,39 @@ func repositoryMonitorReviewContextFromFiles(owner, repository string, pr reposi
 func repositoryMonitorReviewContextFromFilesWithin(owner, repository string, pr repositoryMonitorPullRequest, files []repositoryMonitorPullRequestFileResponse, maxBytes int) repositoryMonitorReviewContext {
 	reviewContext := newRepositoryMonitorReviewContext(owner, repository, pr)
 	reviewContext.ChangedFileCount = len(files)
+	reviewContext.RawPatches = true
 	if len(files) > repositoryMonitorReviewContextMaxFileEntries {
 		files = files[:repositoryMonitorReviewContextMaxFileEntries]
 		reviewContext.Truncated.Files = true
 	}
 
 	entries := make([]repositoryMonitorReviewContextFile, 0, len(files))
+	patches := make([]repositoryMonitorReviewContextFile, 0, min(len(files), repositoryMonitorReviewContextMaxFiles))
 	used := repositoryMonitorReviewContextEncodedSize(reviewContext)
 	for i, file := range files {
-		if repositoryMonitorReviewContextPathAltered(file) || repositoryMonitorReviewContextDeletedLinesAltered(file.Patch) {
+		entry := repositoryMonitorReviewContextFileIdentity(file)
+		patch := repositoryMonitorReviewContextSanitize(file.Patch)
+		if entry.Path != file.Filename || entry.PreviousPath != file.PreviousFilename || repositoryMonitorReviewContextDeletedLinesAltered(file.Patch, patch) {
 			reviewContext.Truncated.Files = true
 		}
-		entry := repositoryMonitorReviewContextIdentityEntry(file, i >= repositoryMonitorReviewContextMaxFiles)
-		entrySize := repositoryMonitorReviewContextEntrySize(entry, len(entries))
+		if patch != file.Patch {
+			reviewContext.RawPatches = false
+		}
+		withPatch := repositoryMonitorReviewContextWithPatch(entry, patch, i >= repositoryMonitorReviewContextMaxFiles)
+		identity := repositoryMonitorReviewContextDropPatch(withPatch)
+		entrySize := repositoryMonitorReviewContextEntrySize(identity, len(entries))
 		if used+entrySize > maxBytes {
 			reviewContext.Truncated.Files = true
 			reviewContext.Truncated.Bytes = true
 			break
 		}
-		entries = append(entries, entry)
+		if i < repositoryMonitorReviewContextMaxFiles {
+			patches = append(patches, withPatch)
+		}
+		entries = append(entries, identity)
 		used += entrySize
 	}
-	for i := range min(len(entries), repositoryMonitorReviewContextMaxFiles) {
-		withPatch := repositoryMonitorReviewContextFileEntry(files[i])
+	for i, withPatch := range patches {
 		if withPatch.Patch == "" {
 			continue
 		}
@@ -279,15 +292,6 @@ func repositoryMonitorReviewContextLastPatchIndex(files []repositoryMonitorRevie
 	return -1
 }
 
-func repositoryMonitorReviewContextIdentityEntry(file repositoryMonitorPullRequestFileResponse, capped bool) repositoryMonitorReviewContextFile {
-	if capped {
-		entry := repositoryMonitorReviewContextFileIdentity(file)
-		entry.PatchOmitted = repositoryMonitorReviewContextPatchCapped
-		return entry
-	}
-	return repositoryMonitorReviewContextDropPatch(repositoryMonitorReviewContextFileEntry(file))
-}
-
 func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullRequestFileResponse) repositoryMonitorReviewContextFile {
 	return repositoryMonitorReviewContextFile{
 		Path:         repositoryMonitorReviewContextBoundedField(file.Filename, repositoryMonitorReviewContextMaxPathBytes),
@@ -298,9 +302,11 @@ func repositoryMonitorReviewContextFileIdentity(file repositoryMonitorPullReques
 	}
 }
 
-func repositoryMonitorReviewContextFileEntry(file repositoryMonitorPullRequestFileResponse) repositoryMonitorReviewContextFile {
-	entry := repositoryMonitorReviewContextFileIdentity(file)
-	patch := repositoryMonitorReviewContextSanitize(file.Patch)
+func repositoryMonitorReviewContextWithPatch(entry repositoryMonitorReviewContextFile, patch string, capped bool) repositoryMonitorReviewContextFile {
+	if capped {
+		entry.PatchOmitted = repositoryMonitorReviewContextPatchCapped
+		return entry
+	}
 	if patch == "" {
 		entry.PatchOmitted = repositoryMonitorReviewContextPatchUnavailable
 		return entry
@@ -333,23 +339,14 @@ func repositoryMonitorReviewContextTruncatePatch(patch string, maxEncodedBytes i
 		}
 		candidate = candidate[:cut]
 		if repositoryMonitorReviewContextEncodedStringSize(candidate) <= maxEncodedBytes {
-			return candidate, repositoryMonitorReviewContextPatchTruncated
+			return strings.Clone(candidate), repositoryMonitorReviewContextPatchTruncated
 		}
 	}
-}
-
-func repositoryMonitorReviewContextPathAltered(file repositoryMonitorPullRequestFileResponse) bool {
-	for _, value := range []string{file.Filename, file.PreviousFilename} {
-		if repositoryMonitorReviewContextBoundedField(value, repositoryMonitorReviewContextMaxPathBytes) != value {
-			return true
-		}
-	}
-	return false
 }
 
 func repositoryMonitorReviewContextBoundedField(value string, maxBytes int) string {
 	shadow := strings.NewReplacer("\n", "", "\t", "").Replace(value)
-	if sanitizedShadow := repositoryMonitorReviewContextSanitize(shadow); sanitizedShadow != shadow {
+	if sanitizedShadow := repositoryMonitorReviewContextSanitize(shadow); shadow == value || sanitizedShadow != shadow {
 		value = sanitizedShadow
 	} else {
 		value = repositoryMonitorReviewContextSanitize(value)
@@ -366,12 +363,15 @@ func repositoryMonitorReviewContextBoundedField(value string, maxBytes int) stri
 	return value[:cut]
 }
 
-func repositoryMonitorReviewContextDeletedLinesAltered(patch string) bool {
+func repositoryMonitorReviewContextDeletedLinesAltered(patch, cleaned string) bool {
+	if patch == cleaned {
+		return false
+	}
 	if !strings.HasPrefix(patch, "-") && !strings.Contains(patch, "\n-") {
 		return false
 	}
 	original := strings.Split(patch, "\n")
-	sanitized := strings.Split(repositoryMonitorReviewContextSanitize(patch), "\n")
+	sanitized := strings.Split(cleaned, "\n")
 	if len(original) != len(sanitized) {
 		return true
 	}
@@ -383,25 +383,68 @@ func repositoryMonitorReviewContextDeletedLinesAltered(patch string) bool {
 	return false
 }
 
+var repositoryMonitorPatchHunkHeader = regexp.MustCompile(`^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@(?: .*)?$`)
+
+func repositoryMonitorPatchRangeCount(count string) int {
+	if count == "" {
+		return 1
+	}
+	value, err := strconv.Atoi(count)
+	if err != nil {
+		return -1
+	}
+	return value
+}
+
 func patchMatchesLineCounts(patch string, additions, deletions int) bool {
-	adds, dels := 0, 0
-	inHunk := false
-	for line := range strings.SplitSeq(patch, "\n") {
+	if strings.HasPrefix(patch, "--- ") {
+		_, rest, _ := strings.Cut(patch, "\n")
+		if !strings.HasPrefix(rest, "+++ ") {
+			return false
+		}
+		_, patch, _ = strings.Cut(rest, "\n")
+	}
+	adds, dels, oldLeft, newLeft := 0, 0, 0, 0
+	inHunk, afterBodyLine := false, false
+	for line := range strings.SplitSeq(strings.TrimSuffix(patch, "\n"), "\n") {
 		if strings.HasPrefix(line, "@@") {
-			inHunk = true
+			header := repositoryMonitorPatchHunkHeader.FindStringSubmatch(line)
+			if header == nil || oldLeft != 0 || newLeft != 0 {
+				return false
+			}
+			oldLeft, newLeft = repositoryMonitorPatchRangeCount(header[1]), repositoryMonitorPatchRangeCount(header[2])
+			if oldLeft < 0 || newLeft < 0 || (oldLeft == 0 && newLeft == 0) {
+				return false
+			}
+			inHunk, afterBodyLine = true, false
 			continue
 		}
 		if !inHunk || len(line) == 0 {
+			return false
+		}
+		if line == `\ No newline at end of file` && afterBodyLine {
+			afterBodyLine = false
 			continue
 		}
 		switch line[0] {
 		case '+':
 			adds++
+			newLeft--
 		case '-':
 			dels++
+			oldLeft--
+		case ' ':
+			oldLeft--
+			newLeft--
+		default:
+			return false
 		}
+		if oldLeft < 0 || newLeft < 0 {
+			return false
+		}
+		afterBodyLine = true
 	}
-	return adds == additions && dels == deletions
+	return inHunk && oldLeft == 0 && newLeft == 0 && adds == additions && dels == deletions
 }
 
 const repositoryMonitorReviewContextSecretWindowLines = 8

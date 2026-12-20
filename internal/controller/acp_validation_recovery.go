@@ -50,18 +50,29 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	if err != nil {
 		return err
 	}
+	lostRead := attempt.ExecutionState == store.PromptExecutionSucceeded
 	switch attempt.ExecutionState {
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
+		if corev1alpha1.TaskExecutionState(attempt.ExecutionState) != execution.State || !abandonedValidationDelivery(attempt, task) {
+			return fmt.Errorf("%w: abandoned validation outcome changed", store.ErrConflict)
+		}
+	case store.PromptExecutionSucceeded:
+		if !retainedReadWorkspaceLost(task, attempt, int64(runtimeFence.ControllerEpoch)) {
+			return fmt.Errorf("%w: successful execution requires a confirmed read workspace loss", store.ErrConflict)
+		}
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
+		fallthrough
 	default:
-		return fmt.Errorf("%w: live or successful execution cannot abandon workspace validation", store.ErrConflict)
+		return fmt.Errorf("%w: live execution cannot abandon workspace validation", store.ErrConflict)
 	}
 	binding := executionBinding(task)
 	if binding == nil || attempt.Key.TaskUID != string(taskUID) || attempt.Key.Attempt != int64(execution.Attempt) ||
 		attempt.Key.PromptID != execution.PromptID || attempt.RequestDigest != execution.RequestDigest ||
 		attempt.BindingDigest != binding.BindingDigest || attempt.SnapshotDigest != binding.Snapshot.Digest ||
-		attempt.RuntimeInstanceID != execution.RuntimeInstanceID ||
-		corev1alpha1.TaskExecutionState(attempt.ExecutionState) != execution.State ||
-		!abandonedValidationDelivery(attempt, task) {
+		attempt.RuntimeInstanceID != execution.RuntimeInstanceID {
 		return fmt.Errorf("%w: abandoned validation does not match the terminal Task attempt", store.ErrConflict)
 	}
 	if runtimeFence.RuntimeInstanceID != harnessv2.RuntimeInstanceID(execution.RuntimeInstanceID) || runtimeFence.SupervisorBootID != harnessv2.SupervisorBootID(execution.RuntimeSessionSupervisorBootID) ||
@@ -81,6 +92,9 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	if runtimeFence.ControllerEpoch == 0 || runtimeFence.ControllerEpoch > uint64(fence.Epoch) {
 		return fmt.Errorf("%w: abandoned validation runtime epoch is outside current cleanup authority", store.ErrConflict)
 	}
+	if lostRead && (runtimeFence.ControllerEpoch == uint64(fence.Epoch) || workspace.Intent != harnessv2.WorkspaceIntentRead) {
+		return fmt.Errorf("%w: lost read validation requires a prior epoch and a frozen read workspace", store.ErrConflict)
+	}
 	sessionID := harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence))
 	now := time.Now().UTC()
 	request := harnessv2.CancelPromptRequest{
@@ -98,7 +112,8 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	if err != nil {
 		return fmt.Errorf("observe abandoned prompt settlement: %w", err)
 	}
-	if !response.SettlementProven || response.Settlement.TerminalEvent != harnessv2.EventCompleted {
+	if !response.SettlementProven || response.Settlement.TerminalEvent != harnessv2.EventCompleted ||
+		(lostRead && response.Settlement.Outcome != harnessv2.PromptOutcomeSucceeded) {
 		return fmt.Errorf("%w: abandoned validation lacks an exact completed settlement", store.ErrNotReady)
 	}
 	digest, err := harnessv2.CanonicalPromptSettlementDigest(response.Settlement)
@@ -122,6 +137,9 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 		return fmt.Errorf("validate abandoned workspace: %w", err)
 	}
 	if delta.Delta.State == harnessv2.WorkspaceDeltaPrepared {
+		if lostRead {
+			return fmt.Errorf("%w: read workspace unexpectedly prepared publication", store.ErrConflict)
+		}
 		finalization, err := abandonedValidationFinalization(task, taskUID, delta.Delta.DeltaID)
 		if err != nil {
 			return err
@@ -190,8 +208,8 @@ func (d *ACPDispatcher) recoveredValidationWorkspace(ctx context.Context, task *
 		if prepared.OperationID != identity.OperationID || prepared.RepositoryID == "" || prepared.SourceRef == "" || prepared.BaselineOID == "" {
 			return fail(fmt.Errorf("%w: committed workspace preparation identity is incomplete", store.ErrConflict))
 		}
-		baseline = harnessv2.WorkspaceBaseline{RepositoryIdentity: prepared.RepositoryID, Revision: prepared.BaselineOID, TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact}
-		workspace = harnessv2.WorkspaceSpec{Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(frozen)), Baseline: baseline, RelativeRoot: strings.TrimSpace(body.Workspace.SubPath)}
+		baseline = harnessv2.WorkspaceBaseline{MergeRevision: body.Workspace.MergeSHA, RepositoryIdentity: prepared.RepositoryID, Revision: prepared.BaselineOID, TreeDigest: prepared.ManifestDigest, Artifact: &prepared.Artifact}
+		workspace = harnessv2.WorkspaceSpec{Merge: prepared.Merge, Intent: harnessv2.WorkspaceIntent(effectiveACPWorkspaceIntent(frozen)), Baseline: baseline, RelativeRoot: strings.TrimSpace(body.Workspace.SubPath)}
 		sourceRef = prepared.SourceRef
 	}
 	if err := workspace.Validate(); err != nil {
@@ -274,9 +292,14 @@ func abandonedValidationDelivery(attempt *store.PromptAttempt, task *corev1alpha
 		return task.Status.Delivery.State == corev1alpha1.TaskDeliveryStateNotRequested
 	case store.PromptDeliveryConflict:
 		return attempt.ExecutionState == store.PromptExecutionOutcomeUnknown && recoveredValidationConflict(task.Status.Delivery)
-	default:
-		return false
+	case store.PromptDeliveryValidating, store.PromptDeliveryPreparing, store.PromptDeliveryPrepared,
+		store.PromptDeliveryPublishing, store.PromptDeliveryVerifying, store.PromptDeliveryVerifiedExact,
+		store.PromptDeliveryDeliveredSuperseded, store.PromptDeliveryReadValidated,
+		store.PromptDeliveryNoChange, store.PromptDeliveryCancelledBeforePublish,
+		store.PromptDeliveryReadOnlyWorkspaceModified, store.PromptDeliveryCredentialBlocked,
+		store.PromptDeliveryPublicationOutcomeUnknown:
 	}
+	return false
 }
 
 func recoveredValidationConflict(delivery *corev1alpha1.TaskDeliveryStatus) bool {

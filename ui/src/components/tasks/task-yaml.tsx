@@ -2,17 +2,17 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Copy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { displayedTaskResource } from '@/lib/task-resource'
 import type { Task } from '@/schemas/task'
 
 const TOKEN = {
-  key: 'text-primary',
+  key: 'text-code-foreground',
   string: 'text-status-succeeded',
   number: 'text-status-pending',
   literal: 'text-type-ai',
-  punctuation: 'text-muted-foreground',
+  punctuation: 'text-code-foreground/60',
 }
 
 const KEY_LINE = /^(\s*)(- )?("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"-][^:#]*?|-[^\s:#][^:#]*?):(?=\s|$)(.*)$/
@@ -101,19 +101,19 @@ export function TaskYaml({ task, load = loadYaml }: { task: Task; load?: () => P
   }
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2">
-        <CardTitle>Task resource</CardTitle>
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SectionHeader title="Task resource" className="min-w-0 flex-1" />
         <Button variant="outline" size="sm" onClick={copy} disabled={!text}>
           <Copy className="h-4 w-4" aria-hidden="true" /> Copy
         </Button>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="text-xs text-muted-foreground">
+      </div>
+      <div className="space-y-3">
+        <p className="text-[13px] text-muted-foreground">
           Credentials show as (hidden): environment values, the credential parts of URLs, and any label, annotation or text that looks like it holds one. kubectl&apos;s annotations, which can embed the whole spec, are left out.
         </p>
         {failed ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 p-3 text-sm">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-destructive/40 p-3 text-sm">
             <span>The YAML view could not load. Check your connection and try again.</span>
             <Button
               variant="outline"
@@ -133,12 +133,12 @@ export function TaskYaml({ task, load = loadYaml }: { task: Task; load?: () => P
             tabIndex={0}
             role="region"
             aria-label="Task YAML"
-            className="overflow-x-auto rounded-md bg-muted p-4 font-mono text-xs leading-relaxed"
+            className="overflow-x-auto rounded-lg bg-code p-5 font-mono text-[13px] leading-[1.65] text-code-foreground"
           >
             {highlightYaml(text.trimEnd())}
           </pre>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

@@ -1094,15 +1094,43 @@ func TestIdentityClaimListsOnlyWithinTheAgentNamespace(t *testing.T) {
 
 func TestACPDispatcherFailsQueuedPoolTaskThatLostItsIdentity(t *testing.T) {
 	t.Parallel()
-	runACPDispatcherIdentityLossTest(t, false)
+	runACPDispatcherIdentityLossTest(t, false, false)
 }
 
 func TestACPDispatcherFailsReservedExternalTaskThatLostItsIdentity(t *testing.T) {
 	t.Parallel()
-	runACPDispatcherIdentityLossTest(t, true)
+	runACPDispatcherIdentityLossTest(t, true, false)
 }
 
-func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
+func TestACPDispatcherFailsQueuedTaskWhoseIdentityOnlyTheCacheStillGrants(t *testing.T) {
+	t.Parallel()
+	runACPDispatcherIdentityLossTest(t, false, true)
+}
+
+type identityGrantingCache struct {
+	client.Client
+	agent *corev1alpha1.Agent
+}
+
+func (c identityGrantingCache) Get(ctx context.Context, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+	if agent, ok := object.(*corev1alpha1.Agent); ok && key == client.ObjectKeyFromObject(c.agent) {
+		c.agent.DeepCopyInto(agent)
+		return nil
+	}
+	return c.Client.Get(ctx, key, object, options...)
+}
+
+func grantedIdentityAgentForTest(task *corev1alpha1.Task) *corev1alpha1.Agent {
+	granted := metav1.NewTime(task.CreationTimestamp.Add(-time.Hour))
+	return &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1},
+		Status: corev1alpha1.AgentStatus{
+			IdentityClaim: &corev1alpha1.AgentIdentityClaim{Issuer: "entra", ID: testAgentIdentityID, GrantedAt: &granted},
+		},
+	}
+}
+
+func runACPDispatcherIdentityLossTest(t *testing.T, external, cacheStillGrants bool) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1121,13 +1149,14 @@ func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
 		task.Status.Execution.AgentRuntimeName = "external"
 		task.Status.Execution.State = corev1alpha1.TaskExecutionStateReserved
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-lost.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-lost-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-lost-test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	epochs := NewControllerEpochManager(controlStore, "identity-lost-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1159,6 +1188,12 @@ func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
 		Identity: testIdentityConfig(),
 		Client:   kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs,
 		AdmissionGate: NewACPAdmissionGate(), sem: make(chan struct{}, 1), active: make(map[types.UID]struct{}),
+	}
+	if cacheStillGrants {
+		dispatcher.Client = identityGrantingCache{Client: kubeClient, agent: grantedIdentityAgentForTest(task)}
+		if dispatcher.queuedTaskMayNeedSettlementBeforeAdmission(ctx, task, time.Now()) {
+			t.Fatal("the cached identity grant must leave the decision to the live check at reservation")
+		}
 	}
 	if external {
 		if err := dispatcher.transitionAttempt(ctx, attemptID, fence, store.PromptExecutionQueued, store.PromptExecutionReserved, "reserve", nil); err != nil {
@@ -1414,13 +1449,14 @@ func TestACPDispatcherRechecksIdentityBeforeSubmittingAPrompt(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-resubmit-test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-resubmit-test"))
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	epochs := NewControllerEpochManager(controlStore, "identity-resubmit-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1683,7 +1719,14 @@ func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	base := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-planned.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-planned-test"))
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	unreadable := interceptor.NewClient(base, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, isAgent := obj.(*corev1alpha1.Agent); isAgent {
@@ -1692,12 +1735,6 @@ func TestUnreadableIdentityRequeuesAPlannedPrompt(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-planned.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-planned-test")
 	epochs := NewControllerEpochManager(controlStore, "identity-planned-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1765,7 +1802,14 @@ func TestUnreadableIdentityRequeuesARejectedResubmission(t *testing.T) {
 		Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1,
 		Identity: &corev1alpha1.AgentExecutionIdentityRef{Issuer: "entra", ID: testAgentIdentityID, Instance: testIdentityInstance},
 	}
-	base := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmission.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "identity-resubmission-test"))
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}).WithObjects(task.DeepCopy()).Build()
 	unreadable := interceptor.NewClient(base, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, isAgent := obj.(*corev1alpha1.Agent); isAgent {
@@ -1774,12 +1818,6 @@ func TestUnreadableIdentityRequeuesARejectedResubmission(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	})
-	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "identity-resubmission.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "identity-resubmission-test")
 	epochs := NewControllerEpochManager(controlStore, "identity-resubmission-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

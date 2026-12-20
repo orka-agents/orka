@@ -53,4 +53,11 @@ describe('PageHeader', () => {
     await userEvent.click(btn)
     expect(onClick).toHaveBeenCalledOnce()
   })
+
+  it('renders breadcrumb and meta and a mono title variant', () => {
+    render(<PageHeader title="job-1" mono breadcrumb={<span>Tasks / job-1</span>} meta={<span>Running</span>} />)
+    expect(screen.getByText('Tasks / job-1')).toBeInTheDocument()
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('font-mono')
+  })
 })

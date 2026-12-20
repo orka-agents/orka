@@ -172,6 +172,10 @@ const (
 	RepositoryValidationMaxProcesses = 512
 
 	RepositoryValidationMaxCommandBytes = 8192
+
+	RepositoryValidationMaxOutputTailBytes = 4096
+
+	RepositoryValidationOutputTailFlag = "--output-tail-bytes"
 )
 
 const trueString = "true"

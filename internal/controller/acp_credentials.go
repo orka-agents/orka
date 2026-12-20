@@ -41,13 +41,13 @@ func (d *ACPDispatcher) freezeWorkspaceCredentialVersions(ctx context.Context, t
 	}{
 		{store.PromptCredentialSourceRead, "read workspace credential", workspace.ReadCredentialRef, execution.ReadCredentialResourceVersion},
 		{store.PromptCredentialTargetRead, "publication read credential", workspace.PublicationReadCredentialRef, execution.PublicationReadCredentialResourceVersion},
-		{store.PromptCredentialTargetWrite, "publication write credential", workspace.PublicationCredentialRef, execution.PublicationCredentialResourceVersion},
+		{store.PromptCredentialTargetWrite, "publication write credential", workspace.PublicationWriteCredential(), execution.PublicationCredentialResourceVersion},
 		{store.PromptCredentialForge, "forge credential", workspace.ForgeCredentialRef, execution.ForgeCredentialResourceVersion},
 		{store.PromptCredentialCommitSign, "commit signing credential", workspace.CommitSigningCredentialRef, execution.CommitSigningCredentialResourceVersion},
 	}
 	for _, credential := range credentials {
 		if binding := promptAttemptCredentialBinding(attempt, credential.role); binding != nil && binding.Scheme != "" {
-			if err := d.verifyFrozenWorkspaceCredential(ctx, task, credential.reference, *binding, credential.label); err != nil {
+			if _, err := d.verifiedWorkspaceCredential(ctx, task, credential.reference, *binding, credential.label); err != nil {
 				return err
 			}
 			continue
@@ -79,13 +79,13 @@ func promptAttemptCredentialBinding(attempt *store.PromptAttempt, role store.Pro
 	return nil
 }
 
-func (d *ACPDispatcher) verifyFrozenWorkspaceCredential(
+func (d *ACPDispatcher) verifiedWorkspaceCredential(
 	ctx context.Context,
 	task *corev1alpha1.Task,
 	reference *corev1alpha1.WorkspaceCredentialReference,
 	binding store.PromptCredentialBinding,
 	label string,
-) error {
+) ([]byte, error) {
 	blocked := func(code string) error {
 		return &acpWorkspaceCredentialBlockedError{
 			role: binding.Role, label: label, expectedResourceVersion: binding.ResourceVersion, code: code,
@@ -93,26 +93,26 @@ func (d *ACPDispatcher) verifyFrozenWorkspaceCredential(
 	}
 	if reference == nil || strings.TrimSpace(reference.Name) != binding.SecretName ||
 		effectiveACPWorkspaceCredentialKey(reference) != binding.SecretKey || binding.Namespace != task.Namespace {
-		return blocked(workspacecredential.CodeSecretReplaced)
+		return nil, blocked(workspacecredential.CodeSecretReplaced)
 	}
 	secret := &corev1.Secret{}
 	if err := uncachedReader(d.APIReader, d.Client).Get(ctx, client.ObjectKey{Namespace: task.Namespace, Name: binding.SecretName}, secret); err != nil {
 		if apierrors.IsNotFound(err) {
-			return blocked(workspacecredential.CodeSecretMissing)
+			return nil, blocked(workspacecredential.CodeSecretMissing)
 		}
-		return fmt.Errorf("read frozen %s: %w", label, err)
+		return nil, fmt.Errorf("read frozen %s: %w", label, err)
 	}
 	if !validACPWorkspaceCredentialValue(secret.Data, binding.SecretKey) {
-		return blocked(workspacecredential.CodeSecretMissing)
+		return nil, blocked(workspacecredential.CodeSecretMissing)
 	}
 	code := workspacecredential.Verify(
 		frozenWorkspaceCredential(binding), secret, d.WorkspaceCredentialFingerprintKey,
 		binding.Role != store.PromptCredentialCommitSign,
 	)
 	if code != "" {
-		return blocked(code)
+		return nil, blocked(code)
 	}
-	return nil
+	return secret.Data[binding.SecretKey], nil
 }
 
 func frozenWorkspaceCredential(binding store.PromptCredentialBinding) workspacecredential.Frozen {
@@ -183,7 +183,7 @@ func promptCredentialRequests(task *corev1alpha1.Task) []promptCredentialRequest
 	candidates := []promptCredentialRequest{
 		{store.PromptCredentialSourceRead, workspace.ReadCredentialRef, func(v *acpCredentialVersions, value string) { v.SourceRead = value }},
 		{store.PromptCredentialTargetRead, workspace.PublicationReadCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetRead = value }},
-		{store.PromptCredentialTargetWrite, workspace.PublicationCredentialRef, func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
+		{store.PromptCredentialTargetWrite, workspace.PublicationWriteCredential(), func(v *acpCredentialVersions, value string) { v.TargetWrite = value }},
 		{store.PromptCredentialForge, workspace.ForgeCredentialRef, func(v *acpCredentialVersions, value string) { v.Forge = value }},
 		{store.PromptCredentialCommitSign, workspace.CommitSigningCredentialRef, func(v *acpCredentialVersions, value string) { v.CommitSign = value }},
 	}

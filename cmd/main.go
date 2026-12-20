@@ -349,12 +349,14 @@ func main() {
 	var taskWebhookSigningSecret string
 	var taskWebhookDeliveryWorkers int
 	var taskMaxConcurrentReconciles int
+	var controllerEpochInterlockHold bool
 	var runtimePoolMaxConcurrentReconciles int
 	var taskWebhookSigningNamespace string
 	var agentExecutionSnapshotRetention time.Duration
 	var agentExecutionSnapshotRetentionInterval time.Duration
 	var controllerURL string
 	var enforceNamespaceIsolation bool
+	var namespaceIsolationObserversValue string
 	var maxTasksPerNamespace int
 	var repositoryMonitorCommentAssetBaseURL string
 	var controllerModeValue string
@@ -382,6 +384,9 @@ func main() {
 	var acpToolboxImagePullSecrets string
 	var acpToolboxNodeSelector string
 	var acpToolboxMountMethod string
+	var acpRuntimeNodeSelector string
+	var acpRuntimeTolerations string
+	var acpRuntimeClassName string
 	var acpSkillsEnabled bool
 	var acpWorkspaceDispatchEnabled bool
 	var operatorWorkspaceAccessEnabled bool
@@ -691,6 +696,7 @@ func main() {
 		fmt.Sprintf("Different RuntimePools the RuntimePool controller reconciles at once (1-%d); a pool is never "+
 			"reconciled concurrently with itself, so concurrent cold starts publish their workloads without "+
 			"queueing behind each other.", controller.MaxRuntimePoolMaxConcurrentReconciles))
+	registerControllerEpochInterlockFlag(flag.CommandLine, &controllerEpochInterlockHold)
 	flag.IntVar(&taskMaxConcurrentReconciles, "task-max-concurrent-reconciles", controller.DefaultTaskMaxConcurrentReconciles,
 		fmt.Sprintf("Different Tasks the Task controller reconciles at once (1-%d); a Task is never reconciled "+
 			"concurrently with itself, and --max-tasks-per-namespace and coordination maxConcurrentChildren "+
@@ -709,6 +715,10 @@ func main() {
 		"Base URL for the controller API, used by workers. E.g. http://orka-controller.orka-system.svc:8080")
 	flag.BoolVar(&enforceNamespaceIsolation, "enforce-namespace-isolation", false,
 		"When true, restrict users to their ServiceAccount's namespace for all operations.")
+	flag.StringVar(&namespaceIsolationObserversValue, api.NamespaceIsolationObserversFlag, "",
+		"Comma-separated exact <namespace>/<serviceaccount> observers that may use the observer-readable Task read "+
+			"routes in --watch-namespace from their own namespace, as Kubernetes RBAC grants. Each must run in a "+
+			"namespace Orka does not use.")
 	flag.IntVar(&maxTasksPerNamespace, "max-tasks-per-namespace", 0,
 		fmt.Sprintf("Maximum admitted tasks per namespace (0 = unlimited, at most %d).", controller.MaxTaskAdmissionSlots))
 	flag.StringVar(&repositoryMonitorCommentAssetBaseURL, "repository-monitor-comment-asset-base-url",
@@ -764,6 +774,12 @@ func main() {
 		"Comma-separated key=value node selector merged into runtime Pods that bind toolboxes.")
 	flag.StringVar(&acpToolboxMountMethod, "acp-toolbox-mount-method", envutil.String("ORKA_ACP_TOOLBOX_MOUNT_METHOD", string(controller.ACPToolboxMountCopy)),
 		"How toolbox files reach runtime Pods: copy (init-container copier, every Kubernetes version) or imageVolume (Kubernetes 1.36+ with containerd 2.2+ or CRI-O 1.33+).")
+	flag.StringVar(&acpRuntimeNodeSelector, "acp-runtime-node-selector", os.Getenv("ORKA_ACP_RUNTIME_NODE_SELECTOR"),
+		"Comma-separated key=value node selector merged into built-in RuntimePool Pods. kubernetes.io/os=linux is always kept and cannot be overridden.")
+	flag.StringVar(&acpRuntimeTolerations, "acp-runtime-tolerations", os.Getenv("ORKA_ACP_RUNTIME_TOLERATIONS"),
+		"JSON array of Kubernetes tolerations added to built-in RuntimePool Pods.")
+	flag.StringVar(&acpRuntimeClassName, "acp-runtime-class-name", os.Getenv("ORKA_ACP_RUNTIME_CLASS_NAME"),
+		"RuntimeClass name set on built-in RuntimePool Pods. Empty uses the cluster default.")
 	flag.BoolVar(&operatorWorkspaceAccessEnabled, "operator-workspace-access-enabled", false,
 		"Serve the operator workspace debugging API (orka task exec / orka task cp). Each call additionally "+
 			"requires the ExecutionWorkspaceClass acp.workspace.orka.ai/operator-access opt-in and the dedicated "+
@@ -1099,6 +1115,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	namespaceIsolationObservers, err := api.ParseNamespaceIsolationObservers(namespaceIsolationObserversValue,
+		namespaceIsolationObserverReservedNamespaces(watchNamespace, currentPodNamespace(), acpRuntimeNamespace,
+			agentHostNamespace, ahpBackendConfig.WorkspaceNamespace, acpProviderProxyNamespace,
+			taskWebhookSigningSecret, taskWebhookSigningNamespace)...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if namespaceIsolationObservers.Len() > 0 {
+		setupLog.Info("namespace isolation observers may read observer-readable Task routes in the watched namespace",
+			"observers", namespaceIsolationObservers.Usernames())
+	}
 	if taskWebhookDeliveryWorkers < 1 || taskWebhookDeliveryWorkers > controller.MaxTaskWebhookDeliveryWorkers {
 		fmt.Fprintf(os.Stderr, "invalid --task-webhook-delivery-workers %d: must be between 1 and %d\n",
 			taskWebhookDeliveryWorkers, controller.MaxTaskWebhookDeliveryWorkers)
@@ -1379,6 +1407,12 @@ func main() {
 		os.Exit(1)
 	}
 	acpToolboxPolicy.SkillsEnabled = acpSkillsEnabled
+	acpRuntimeScheduling, err := resolveACPRuntimeScheduling(acpRuntimeNodeSelector, acpRuntimeTolerations, acpRuntimeClassName,
+		acpToolboxPolicy.NodeSelector)
+	if err != nil {
+		setupLog.Error(err, "invalid ACP runtime scheduling configuration")
+		os.Exit(1)
+	}
 	mgrOptions := ctrl.Options{
 		Scheme:                        scheme,
 		Metrics:                       metricsServerOptions,
@@ -1876,6 +1910,7 @@ func main() {
 		Snapshots: agentExecutionSnapshotStore, SubstrateRouter: runtimePoolSubstrateRouter,
 	}
 	controlStoreOptions := []storekube.Option{
+		storekube.WithControllerEpochInterlockHold(controllerEpochInterlockHold),
 		storekube.WithAPIReader(mgr.GetAPIReader()),
 		storekube.WithWatchNamespace(watchNamespace),
 		storekube.WithSessionRuntimeCleanup(sessionCleanupDispatcher.CleanupSessionRuntime),
@@ -2125,6 +2160,7 @@ func main() {
 	runtimePoolReconciler.TelemetryCollectorEgress = runtimeTelemetryCollectorEgress
 	runtimePoolReconciler.E2EPromptWriteAmbiguityMarker = acpE2EPromptWriteAmbiguityMarker
 	runtimePoolReconciler.ToolboxPolicy = acpToolboxPolicy
+	runtimePoolReconciler.Scheduling = acpRuntimeScheduling
 	runtimePoolReconciler.ClusterCapabilities = clusterCaps
 
 	runtimePoolReconciler.AllowedImages = controller.ACPRuntimeImages{
@@ -2151,6 +2187,9 @@ func main() {
 		os.Exit(1)
 	}
 	taskReconciler := &controller.TaskReconciler{
+		Publisher: publisherClient,
+
+		MonitorStore: appStorage,
 		ACPRuntimePoolCapacity: corev1alpha1.RuntimePoolCapacitySpec{
 			MaxRunningPrompts:   int32(acpRuntimePoolMaxRunningPrompts),
 			MaxResidentSessions: int32(acpRuntimePoolMaxResidentSessions),
@@ -2201,6 +2240,7 @@ func main() {
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
 		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
+		ArtifactCapabilitySecret:              artifactCapabilitySecret,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
@@ -2555,6 +2595,7 @@ func main() {
 		DurableControlStore:       kubeControlStore,
 		SessionDeleter:            sessionManager,
 		SessionCleanupCompletions: appStorage,
+		SessionIdentity:           taskReconciler,
 		ControllerEpochManager:    controllerEpochManager,
 		EnforceNamespaceIsolation: enforceNamespaceIsolation,
 		BranchRebaser:             branchRebaser,
@@ -2639,12 +2680,15 @@ func main() {
 		}
 	}
 	apiServer := api.NewServer(mgr.GetClient(), sessionManager, api.ServerConfig{
-		SubstrateMCPProxy:         api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
-		Port:                      apiPort,
-		NativeSessionMaxBytes:     nativeSessionMaxBytes,
-		WatchNamespace:            watchNamespace,
-		ExecutionMode:             mode,
-		EnforceNamespaceIsolation: enforceNamespaceIsolation,
+		SubstrateMCPProxy:           api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
+		Port:                        apiPort,
+		NativeSessionMaxBytes:       nativeSessionMaxBytes,
+		WatchNamespace:              watchNamespace,
+		ExecutionMode:               mode,
+		EnforceNamespaceIsolation:   enforceNamespaceIsolation,
+		NamespaceIsolationObservers: namespaceIsolationObservers,
+		NamespaceIsolationObserverAuditLog: agentIdentityAuditLogger(opts).WithName(
+			"namespace-isolation-observer-audit"),
 		OIDC:                      oidcConfig,
 		ContextTokens:             contextTokenConfig,
 		ContextTokenAuthorization: contextTokenAuthzConfig,
@@ -2887,9 +2931,12 @@ func workspacePublisherClientFromEnv(
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	retry = retry.forPublisher()
+	probe := publisherProbe{window: publisherInitialWindow, initialDelay: retry.initialDelay}
+	retry.afterTransient = probe.nextDelay
 	capabilities, err := retryStartupStep(ctx, retry, "Workspace/Publisher", isTransientPublisherError,
 		func() (publisherservice.CapabilitiesResponse, error) {
-			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			readCtx, cancel := context.WithTimeout(ctx, retry.publisherReadTimeout(probe.window))
 			defer cancel()
 			return client.Capabilities(readCtx)
 		})
@@ -2946,6 +2993,35 @@ func resolveACPToolboxPolicy(
 		policy.NodeSelector = selector
 	}
 	return policy, nil
+}
+
+func resolveACPRuntimeScheduling(
+	nodeSelector, tolerations, runtimeClassName string, toolboxNodeSelector map[string]string,
+) (controller.RuntimePoolScheduling, error) {
+	var scheduling controller.RuntimePoolScheduling
+	if strings.TrimSpace(nodeSelector) != "" {
+		selector, err := parseLabelPairs(nodeSelector, true)
+		if err != nil {
+			return controller.RuntimePoolScheduling{}, fmt.Errorf("--acp-runtime-node-selector: %w", err)
+		}
+		for key, value := range selector {
+			if toolboxValue, ok := toolboxNodeSelector[key]; ok && toolboxValue != value {
+				return controller.RuntimePoolScheduling{}, fmt.Errorf(
+					"--acp-runtime-node-selector %s=%q conflicts with --acp-toolbox-node-selector %s=%q", key, value, key, toolboxValue)
+			}
+		}
+		scheduling.NodeSelector = selector
+	}
+	parsed, err := controller.ParseRuntimePoolTolerations(tolerations)
+	if err != nil {
+		return controller.RuntimePoolScheduling{}, fmt.Errorf("--acp-runtime-tolerations: %w", err)
+	}
+	scheduling.Tolerations = parsed
+	scheduling.RuntimeClassName = strings.TrimSpace(runtimeClassName)
+	if err := scheduling.Validate(); err != nil {
+		return controller.RuntimePoolScheduling{}, err
+	}
+	return scheduling, nil
 }
 
 func detectClusterCapabilities(
@@ -3046,6 +3122,10 @@ func checkACPToolboxImageVolumeSupport(
 }
 
 func parseExactLabels(raw string) (map[string]string, error) {
+	return parseLabelPairs(raw, false)
+}
+
+func parseLabelPairs(raw string, allowEmptyValues bool) (map[string]string, error) {
 	result := map[string]string{}
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -3054,7 +3134,7 @@ func parseExactLabels(raw string) (map[string]string, error) {
 		}
 		key, value, ok := strings.Cut(entry, "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if !ok || key == "" || value == "" {
+		if !ok || key == "" || (!allowEmptyValues && value == "") {
 			return nil, fmt.Errorf("label %q must be key=value", entry)
 		}
 		if problems := validation.IsQualifiedName(key); len(problems) > 0 {
@@ -3099,6 +3179,19 @@ func validateAgentHostConfig(enabled bool, hostNamespace, agentImage string, res
 }
 
 const defaultTaskWebhookSigningNamespace = "orka-task-webhook-signing"
+
+func namespaceIsolationObserverReservedNamespaces(watchNamespace, controllerNamespace, acpRuntimeNamespace,
+	agentHostNamespace, ahpWorkspaceNamespace, acpProviderProxyNamespace,
+	taskWebhookSigningSecret, taskWebhookSigningNamespace string) []string {
+	reserved := []string{watchNamespace, controllerNamespace, acpRuntimeNamespace, agentHostNamespace, ahpWorkspaceNamespace}
+	if namespace := strings.TrimSpace(acpProviderProxyNamespace); namespace != "" {
+		reserved = append(reserved, namespace)
+	}
+	if strings.TrimSpace(taskWebhookSigningSecret) != "" {
+		reserved = append(reserved, taskWebhookSigningNamespace)
+	}
+	return reserved
+}
 
 func validateTaskWebhookSigningNamespace(secretName, namespace string, reserved ...string) error {
 	secretName = strings.TrimSpace(secretName)
@@ -3490,4 +3583,10 @@ func splitCodeExecAllowlist(value string) []string {
 		}
 	}
 	return names
+}
+
+func registerControllerEpochInterlockFlag(flags *flag.FlagSet, enabled *bool) {
+	flags.BoolVar(enabled, "controller-epoch-interlock-hold",
+		strings.EqualFold(os.Getenv("ORKA_CONTROLLER_EPOCH_INTERLOCK_HOLD"), "true"),
+		"Reuse a controller epoch mutation lock between eligible batches. Enable only after all controllers, including rollback targets, support cooperative handoff.")
 }

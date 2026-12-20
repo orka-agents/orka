@@ -33,9 +33,14 @@ func TestControllerEpochMutationSerializesTakeoverAndReleasesOnError(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := successor.CompareAndSwapControllerEpoch(ctx, change); !errors.Is(err, store.ErrConflict) {
-			t.Fatalf("takeover passed an active mutation fence: %v", err)
-		}
+		_, err = successor.CompareAndSwapControllerEpoch(ctx, change)
+		require.ErrorIs(t, err, store.ErrConflict)
+		require.ErrorIs(t, err, store.ErrControllerEpochMutationContention)
+		stale := change
+		stale.ExpectedVersion++
+		_, err = successor.CompareAndSwapControllerEpoch(ctx, stale)
+		require.ErrorIs(t, err, store.ErrConflict)
+		require.NotErrorIs(t, err, store.ErrControllerEpochMutationContention)
 		return sentinel
 	})
 	if !errors.Is(err, sentinel) {

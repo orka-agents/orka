@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"slices"
@@ -16,6 +17,7 @@ import (
 const (
 	RepositoryMonitorDefaultCommentAssetBaseURL = "https://orka-agents.github.io/orka/bot/v1"
 	repositoryMonitorCommentHomeURL             = "https://orka-agents.github.io/orka/"
+	repositoryMonitorCommentImagesURL           = repositoryMonitorCommentHomeURL + "docs/repository-monitors#comment-images"
 	repositoryMonitorIssueActionPRCreated       = "github_pr_created"
 
 	repositoryMonitorBadgeWorking   = "working"
@@ -95,18 +97,18 @@ func (r *RepositoryMonitorReconciler) commentArt() repositoryMonitorCommentArt {
 	return newRepositoryMonitorCommentArt(r.CommentAssetBaseURL)
 }
 
-func (a repositoryMonitorCommentArt) image(name, label string) string {
+func (a repositoryMonitorCommentArt) image(name, label, href string) string {
 	if a.baseURL == "" {
 		return "**" + label + "**"
 	}
-	return fmt.Sprintf(`<img alt="%s" height="20" align="absmiddle" src="%s/badge-%s.svg">`, label, a.baseURL, name)
+	return fmt.Sprintf(`<a href="%s"><img alt="%s" height="20" align="absmiddle" src="%s/badge-%s.svg"></a>`, html.EscapeString(firstNonEmptyString(href, repositoryMonitorCommentImagesURL)), label, a.baseURL, name)
 }
 
 func (a repositoryMonitorCommentArt) badge(name string) string {
 	if name == repositoryMonitorBadgeSkipped {
 		return "**Skipped**"
 	}
-	return a.image(name, repositoryMonitorHumanize(name))
+	return a.image(name, repositoryMonitorHumanize(name), "")
 }
 
 func (a repositoryMonitorCommentArt) panel(name string) string {
@@ -155,10 +157,10 @@ func repositoryMonitorPullRequestLink(raw, webHost, owner, repository string, nu
 	return parsed.String()
 }
 
-func (a repositoryMonitorCommentArt) priority(priority string) string {
+func (a repositoryMonitorCommentArt) priority(priority string, href ...string) string {
 	priority = strings.ToUpper(repositoryMonitorOneLine(priority))
 	if a.baseURL != "" && repositoryMonitorPriorityBadge.MatchString(priority) {
-		return a.image(strings.ToLower(priority), priority)
+		return a.image(strings.ToLower(priority), priority, firstNonEmptyString(href...))
 	}
 	return security.MarkdownCodeSpan(firstNonEmptyString(sanitizeRepositoryMonitorReviewText(priority, 16), "P?"))
 }
@@ -263,7 +265,7 @@ func repositoryMonitorIssueStageFor(item *store.MonitorItem, actionKind string) 
 		return tracked("Paused", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
 	case repositoryMonitorIssuePhaseBlocked:
 		switch strings.TrimSpace(item.SkipReason) {
-		case repositoryMonitorReviewVerdictFailed:
+		case repositoryMonitorReviewVerdictFailed, repositoryMonitorImplementationRejectedBeforePublication:
 			return tracked("This run failed", repositoryMonitorPanelFailed, stage, repositoryMonitorBadgeFailed)
 		case repositoryMonitorIssueSkipStoppedByCommand:
 			return tracked("Stopped by a maintainer", repositoryMonitorPanelPaused, stage, repositoryMonitorBadgePaused)
@@ -292,7 +294,7 @@ func repositoryMonitorIssueBlockNote(item *store.MonitorItem) string {
 		}
 		command = sanitizeRepositoryMonitorPublicCommentText(fmt.Sprintf("%smonitor issue decompose %s %d", command, item.MonitorName, item.Number))
 		return "> [!WARNING]\n> **Split this issue to continue.** Use the monitor decompose API or CLI operation: `" + command + "`."
-	case repositoryMonitorReviewVerdictFailed:
+	case repositoryMonitorReviewVerdictFailed, repositoryMonitorImplementationRejectedBeforePublication:
 		return "> [!CAUTION]\n> **This run failed.** The update below says what happened."
 	case repositoryMonitorSkipNeedsHuman:
 		return "> [!WARNING]\n> **Orka needs a person to decide.** The update below says what is needed."

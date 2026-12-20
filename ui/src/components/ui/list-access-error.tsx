@@ -22,6 +22,7 @@ export function ListAccessError({ error, resource, action, className }: ListAcce
           ? `Your token lacks read permission for ${resource}${detail}.`
           : message || `The ${resource} request failed.`}
         action={action}
+        tone={forbidden ? 'warning' : 'error'}
       />
     </div>
   )

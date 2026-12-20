@@ -74,12 +74,16 @@ func buildWorkspaceArchive(
 		return workspaceArchive{}, err
 	}
 	defer box.close()
+	return archiveWorkspaceTree(ctx, runner, box, repositoryPath, repositoryID, sourceRef, baselineOID, treeOID, limits)
+}
+
+func archiveWorkspaceTree(ctx context.Context, runner *gitRunner, box *gitSandbox, repositoryPath, repositoryID, sourceRef, baselineOID, treeOID string, limits WorkspaceLimits) (workspaceArchive, error) {
 	batch, err := runner.startBlobBatch(ctx, box, repositoryPath, limits.MaxExpandedBytes, limits.MaxEntries)
 	if err != nil {
 		return workspaceArchive{}, err
 	}
 	defer batch.abort()
-	entries, err := runner.listTree(ctx, box, batch, repositoryPath, baselineOID, limits)
+	entries, err := runner.listTree(ctx, box, batch, repositoryPath, treeOID, limits)
 	if err != nil {
 		return workspaceArchive{}, err
 	}

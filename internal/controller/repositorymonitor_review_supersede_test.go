@@ -500,7 +500,7 @@ func TestRepositoryMonitorDeferredReviewSurvivesStopAndResume(t *testing.T) {
 	}))
 	env.inventory(t, "defer-before-stop")
 	runCommand := func(intent string) {
-		command := &store.CommandEvent{ID: intent + "-command", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
+		command := &store.CommandEvent{ID: intent + "-command", Command: intent, MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
 			Repo: "orka-agents/orka", Kind: repositoryMonitorPullRequestKind, Number: 1, Intent: intent, Status: "accepted", CreatedAt: time.Now()}
 		require.NoError(t, env.store.CreateCommandEvent(ctx, command))
 		run := &store.MonitorRun{ID: intent + "-run", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
@@ -764,7 +764,11 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 }
 
 func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T) {
-	t.Parallel()
+	for _, scenario := range []string{"current", "rotated", "advanced"} {
+		t.Run(scenario, func(t *testing.T) { testReservedReplacement(t, scenario) })
+	}
+}
+func testReservedReplacement(t *testing.T, scenario string) {
 	ctx := t.Context()
 	funcs := &interceptor.Funcs{Create: func(ctx context.Context, kube client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 		if task, ok := obj.(*corev1alpha1.Task); ok {
@@ -786,12 +790,42 @@ func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T)
 	require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: name}, &replacement))
 	require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, env.monitor))
 	env.reconciler.Store = env.store
-	rotated := env.monitor.DeepCopy()
-	rotated.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: "rotated-read-credential"}
-	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, rotated))
-	require.Empty(t, env.item(t).LastReviewID)
-	require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, env.monitor))
-
+	if scenario != "current" {
+		active := env.monitor.DeepCopy()
+		head := supersedeTestNewHead
+		if scenario == "rotated" {
+			active.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: "rotated-read-credential"}
+		} else {
+			head = "third-head"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(supersedeTestPullRequest(1, head)))
+			}))
+			defer server.Close()
+			env.reconciler.GitHubAPIBaseURL = server.URL
+		}
+		require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, active))
+		require.Empty(t, env.item(t).LastReviewID)
+		require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, active))
+		require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(&replacement), &replacement))
+		require.Equal(t, repositoryMonitorReviewSupersededMessage, replacement.Annotations[labels.AnnotationCancelRequested])
+		require.Equal(t, string(active.UID), replacement.Labels[repositoryMonitorSupersessionPendingLabel])
+		require.Equal(t, head, replacement.Annotations[repositoryMonitorSupersessionHead])
+		for range 2 {
+			require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, active))
+		}
+		runs, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{Namespace: active.Namespace, MonitorName: active.Name, Phase: repositoryMonitorRunPhaseQueued, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		require.Equal(t, head, runs[0].TargetSHA)
+		if scenario == "rotated" {
+			_, created, _, err := env.reconciler.processPullRequestInventory(ctx, active, &runs[0], "orka-agents", "orka")
+			require.NoError(t, err)
+			require.Equal(t, 1, created)
+			require.NotEqual(t, replacement.Name, env.item(t).LastReviewID)
+		}
+		return
+	}
 	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
 	require.Equal(t, replacement.Name, env.item(t).LastReviewID)
 	require.NoError(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, env.monitor))
@@ -997,4 +1031,28 @@ func setSupersedeTestTaskPhase(t *testing.T, env *supersedeTestEnv, task *corev1
 	require.NoError(t, env.client.Get(t.Context(), client.ObjectKeyFromObject(task), current))
 	current.Status.Phase = phase
 	require.NoError(t, env.client.Status().Update(t.Context(), current))
+}
+
+func TestRepositoryMonitorSupersessionPausedWhileStopped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "paused-replacement", supersedeTestOptions{
+		listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning,
+	})
+	item := env.item(t)
+	item.SkipReason = repositoryMonitorIssueSkipStoppedByCommand
+	require.NoError(t, env.store.UpsertMonitorItem(ctx, item))
+	run := &store.MonitorRun{ID: "replacement-run", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Trigger: repositoryMonitorSupersessionTrigger, TargetKind: repositoryMonitorPullRequestKind, TargetNumber: 1, TargetSHA: supersedeTestNewHead, StartedAt: time.Now()}
+	_, created, skipped, err := env.reconciler.processPullRequestInventory(ctx, env.monitor, run, "orka-agents", "orka")
+	require.NoError(t, err)
+	require.Zero(t, created)
+	require.Equal(t, 1, skipped)
+	require.Equal(t, repositoryMonitorSupersessionPaused, run.Trigger)
+	run.Phase = repositoryMonitorRunPhaseSucceeded
+	require.NoError(t, env.store.CreateMonitorRun(ctx, run))
+	settled, err := env.reconciler.resumeRepositoryMonitorSupersessionRun(ctx, run)
+	require.NoError(t, err)
+	require.False(t, settled)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, run.Phase)
+	require.Equal(t, repositoryMonitorSupersessionTrigger, run.Trigger)
 }

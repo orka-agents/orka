@@ -671,3 +671,28 @@ func withContinuationLinkFinalizer(task *corev1alpha1.Task) *corev1alpha1.Task {
 	task.Finalizers = append(task.Finalizers, labels.ContinuationLinkFinalizer)
 	return task
 }
+
+func TestTaskProvenanceReviewBindingUpdates(t *testing.T) {
+	validator := newTestTaskProvenanceValidator(t)
+	for _, stamp := range []string{"", "true"} {
+		original := newAdmissionTestTask()
+		original.OwnerReferences = []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor", Name: "monitor", UID: "monitor-uid", Controller: new(true)}}
+		original.Annotations = map[string]string{
+			labels.AnnotationMonitorHeadSHA:               "head",
+			labels.AnnotationMonitorItemKind:              "pull_request",
+			labels.AnnotationMonitorItemNumber:            "7",
+			labels.AnnotationRepositoryValidationImage:    "validation",
+			labels.AnnotationRepositoryValidationSettings: "settings",
+		}
+		if stamp != "" {
+			original.Annotations[labels.AnnotationMonitorReviewCreated] = stamp
+		}
+		for key := range original.Annotations {
+			changed := original.DeepCopy()
+			delete(changed.Annotations, key)
+			denied := validator.Handle(t.Context(), admissionRequest(t, admissionv1.Update, trustedWorkerUser, changed, original, ""))
+			require.False(t, denied.Allowed, "stamp=%q key=%s", stamp, key)
+			require.Contains(t, denied.Result.Message, key)
+		}
+	}
+}

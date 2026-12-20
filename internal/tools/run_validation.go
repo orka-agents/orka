@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/redact"
 	"github.com/orka-agents/orka/internal/taskwait"
@@ -37,7 +38,7 @@ import (
 const (
 	RunValidationToolName            = "run_validation"
 	RepositoryValidationTimeout      = 45 * time.Minute
-	RepositoryValidationWaitTimeout  = 30 * time.Second
+	RepositoryValidationWaitTimeout  = harnessv2.MCPBrokeredWaitTimeout
 	RepositoryValidationReportMargin = 5 * time.Minute
 
 	runValidationWindowErrorType        = "validation_window_too_short"
@@ -74,7 +75,7 @@ func NewRunValidationTool(k8sClient client.Client) *RunValidationTool {
 func (t *RunValidationTool) Name() string { return RunValidationToolName }
 
 func (t *RunValidationTool) Description() string {
-	return fmt.Sprintf("Run one offline repository validation command in the configured image against this exact pull request head. Validation runs in a separate container with the checkout at /workspace, starting in the configured checkout directory. Use paths relative to that starting directory; absolute paths from the reviewer runtime do not exist here. The checkout is mounted read-only and the command has no network access. Call wait_for_tasks with the returned child task name and timeout %q. If completed is false, repeat wait_for_tasks for that same child until it is terminal before reporting the review result. Keep the original validation command; a pending child needs another wait, not another run_validation call.", RepositoryValidationWaitTimeout.String())
+	return fmt.Sprintf("Run one offline repository validation command in the configured image against this exact pull request head. Validation runs in a separate container with the checkout at /workspace, starting in the configured checkout directory. Use paths relative to that starting directory; absolute paths from the reviewer runtime do not exist here. The checkout is mounted read-only and the command has no network access. Call wait_for_tasks once with the returned child task name and timeout %q; it returns as soon as the child is terminal, so do not poll in short intervals. If completed is false, repeat wait_for_tasks for that same child until it is terminal before reporting the review result. Keep the original validation command; a pending child needs another wait, not another run_validation call.", RepositoryValidationWaitTimeout.String())
 }
 
 func (t *RunValidationTool) Parameters() json.RawMessage {

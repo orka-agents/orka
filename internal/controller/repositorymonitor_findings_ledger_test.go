@@ -358,7 +358,7 @@ func TestRepositoryMonitorRendersFindingRecord(t *testing.T) {
 	task := repositoryMonitorReviewIngestTestTask("review-task", monitor.Name, 1, "new1234567")
 	item := &store.MonitorItem{Number: 1}
 	body := renderRepositoryMonitorReviewBody(repositoryMonitorCommentArt{}, monitor, item, task, record, "publish-1", findings)
-	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "### Fixed in this commit (1)\n\n- `P1` **Fixed bug**", "### Outside the new changes, not blocking (1)", "Old nit"} {
+	for _, want := range []string{"Carried bug", "_(open since `old12345`)_", "New bug", "### To fix (2)", "<details><summary>Fixed in this commit (1)</summary>\n\n- `P1` **Fixed bug**", "<details><summary>Not blocking (1)</summary>", "Old nit"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q:\n%s", want, body)
 		}

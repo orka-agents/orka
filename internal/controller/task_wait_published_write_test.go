@@ -57,7 +57,7 @@ func TestPublishedWriteTurnParksAndItsContinuationStartsFromTheSessionBaseline(t
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sealedStore(t, sqlite.NewStore(db, "test"))
+	controlStore := sealedControlStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "controller-published-write")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	defer cancelEpoch()

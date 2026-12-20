@@ -102,6 +102,9 @@ var (
 		labels.AnnotationContinuationOfUID,
 		labels.AnnotationContinuationIndex,
 		labels.AnnotationContinuationChainDeadline,
+		labels.AnnotationValidationBaselineDigest,
+		labels.AnnotationValidationBaselineSize,
+		labels.AnnotationValidationBaselineRequestDigest,
 		labels.AnnotationValidationDeltaDigest,
 		labels.AnnotationValidationDeltaSize,
 		labels.AnnotationValidationDeltaRelativeRoot,
@@ -222,6 +225,7 @@ func (v *TaskProvenanceValidator) Handle(ctx context.Context, req ctrladmission.
 		if len(fields) > 0 {
 			return ctrladmission.Denied("direct Task update cannot modify Orka-managed provenance fields: " + strings.Join(fields, ", "))
 		}
+	case admissionv1.Delete, admissionv1.Connect:
 	}
 
 	return ctrladmission.Allowed("Task provenance fields unchanged")
@@ -326,9 +330,14 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 		fields = append(fields, changedManagedMapFields(fieldMetadataLabels, oldTask.Labels, newTask.Labels, []string{labels.LabelCreatedBy})...)
 	}
 	fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{labels.AnnotationMonitorHeadSHA})...)
-	monitorReview := oldTask.Annotations[labels.AnnotationMonitorReviewCreated] != ""
+	owner := taskAutomationOwner(oldTask)
+	monitorReview := oldTask.Annotations[labels.AnnotationMonitorReviewCreated] != "" || (owner != nil && owner.Kind == "RepositoryMonitor" && oldTask.Annotations[labels.AnnotationMonitorHeadSHA] != "")
 	if monitorReview {
-		fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{labels.AnnotationRepositoryValidationImage, labels.AnnotationRepositoryValidationSettings})...)
+		fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{
+			labels.AnnotationRepositoryMonitorName, labels.AnnotationMonitorItemKind, labels.AnnotationMonitorItemNumber,
+			labels.AnnotationMonitorRunID, labels.AnnotationGitHubRepository,
+			labels.AnnotationRepositoryValidationImage, labels.AnnotationRepositoryValidationSettings,
+		})...)
 	}
 	if (isPrePushSecurityValidator(oldTask) || monitorReview) && !reflect.DeepEqual(oldTask.Spec, newTask.Spec) {
 		fields = append(fields, "spec")

@@ -42,14 +42,15 @@ const (
 	repositoryMonitorReviewVerdictStale             = "stale"
 	repositoryMonitorReviewVerdictFailed            = "failed"
 
-	repositoryMonitorReviewSkipReasonFailed          = "review_failed"
-	repositoryMonitorReviewSkipReasonMalformed       = "review_result_malformed"
-	repositoryMonitorReviewSkipReasonMissingResult   = "review_result_missing"
-	repositoryMonitorReviewSkipReasonStaleHead       = "stale_head_sha"
-	repositoryMonitorReviewSkipReasonTaskMismatch    = "review_task_mismatch"
-	repositoryMonitorReviewSkipReasonTaskFailed      = "review_task_failed"
-	repositoryMonitorReviewSkipReasonTaskCancelled   = "review_task_cancelled"
-	repositoryMonitorReviewSkipReasonTaskResultError = "review_result_error"
+	repositoryMonitorReviewSkipReasonFailed             = "review_failed"
+	repositoryMonitorReviewSkipReasonMalformed          = "review_result_malformed"
+	repositoryMonitorReviewSkipReasonMissingResult      = "review_result_missing"
+	repositoryMonitorReviewSkipReasonStaleHead          = "stale_head_sha"
+	repositoryMonitorReviewSkipReasonTaskMismatch       = "review_task_mismatch"
+	repositoryMonitorReviewSkipReasonTaskFailed         = "review_task_failed"
+	repositoryMonitorReviewSkipReasonTaskCancelled      = "review_task_cancelled"
+	repositoryMonitorReviewSkipReasonTaskResultError    = "review_result_error"
+	repositoryMonitorReviewSkipReasonCarrySourceMissing = "carried_review_missing"
 
 	repositoryMonitorValidationStatusNotRun      = "not_run"
 	repositoryMonitorValidationStatusPassed      = "passed"
@@ -122,6 +123,7 @@ type repositoryMonitorValidationResult struct {
 	Status        string
 	Evidence      string
 	Required      bool
+	CommandFailed bool
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
@@ -154,11 +156,20 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	ingested := false
 	for i := range items {
 		item := items[i]
-		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" {
+		if item.LastVerdict != repositoryMonitorRunPhaseQueued || strings.TrimSpace(item.LastReviewID) == "" || repositoryMonitorReviewTemporarilyHeld(item.SkipReason) {
+			continue
+		}
+		if item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+			handled, err := r.settleStoppedRepositoryMonitorReview(ctx, monitor, &item)
+			if err != nil {
+				return ingested, needsRequeue, err
+			}
+			ingested = ingested || handled
+			needsRequeue = needsRequeue || !handled
 			continue
 		}
 		var task corev1alpha1.Task
-		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
+		err := r.getRepositoryMonitorReviewTask(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}, &task)
 		if err != nil {
 			if client.IgnoreNotFound(err) == nil {
 				continue
@@ -189,6 +200,34 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	return ingested, needsRequeue, nil
 }
 
+var errRepositoryMonitorStoppedReviewPending = errors.New("stopped review cleanup is pending")
+
+func (r *RepositoryMonitorReconciler) settleStoppedRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem) (bool, error) {
+	var task corev1alpha1.Task
+	key := types.NamespacedName{Namespace: monitor.Namespace, Name: item.LastReviewID}
+	reader := uncachedReader(r.APIReader, r.Client)
+	err := reader.Get(ctx, key, &task)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	if err == nil && validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, item.Number) == nil {
+		if !task.Status.Phase.IsTerminal() {
+			return false, nil
+		}
+		settled, err := r.cleanupRepositoryMonitorValidationWithReader(ctx, reader, monitor, &task, &store.ReviewRecord{})
+		if err != nil || !settled {
+			return false, err
+		}
+	}
+	current, err := r.Store.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, item.Kind, item.ItemKey)
+	if err != nil || current == nil || current.SkipReason != repositoryMonitorIssueSkipStoppedByCommand ||
+		current.LastReviewID != item.LastReviewID || current.LastVerdict != repositoryMonitorRunPhaseQueued {
+		return false, err
+	}
+	current.LastVerdict = repositoryMonitorVerdictSkipped
+	return true, r.Store.UpsertMonitorItem(ctx, current)
+}
+
 //nolint:gocyclo // Result validation, verdict downgrades, and durable review recording remain ordered.
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task) (bool, error) {
 	recordID := repositoryMonitorReviewRecordID(task)
@@ -216,6 +255,8 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskFailed, task.Status.Message)
 	case corev1alpha1.TaskPhaseCancelled:
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskCancelled, task.Status.Message)
+	case corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing,
+		corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseScheduled:
 	}
 
 	if task.Status.ResultRef == nil || !task.Status.ResultRef.Available {
@@ -253,6 +294,12 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if err != nil {
 		return false, err
 	}
+	if plan.Mode == repositoryMonitorReviewModeCarriedForward {
+		return r.ingestCarriedRepositoryMonitorReview(ctx, monitor, item, task, plan, review, validation, recordID)
+	}
+	if repositoryMonitorReviewTaskCarriesForward(task) {
+		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonCarrySourceMissing, "the review this head carried forward is no longer available")
+	}
 	repositoryMonitorValidateAlreadyRaisedFindings(review, repositoryMonitorReviewPromptExistingThreadURLs(task.Spec.Prompt))
 	reviewedHead := strings.TrimSpace(review.HeadSHA)
 	ledger := repositoryMonitorMergeFindingLedger(plan, review, reviewedHead, recordID, repositoryMonitorReviewChangedLines(plan, task.Spec.Prompt))
@@ -272,31 +319,8 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		repairable = repairable || verdict == repositoryMonitorReviewVerdictNeedsChanges
 		summary = strings.TrimSpace(repositoryMonitorDerivedVerdictNote(monitor.Spec, verdict) + " " + summary)
 	}
-	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
-		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
-		previous := verdict
-		verdict = repositoryMonitorReviewVerdictNeedsHuman
-		repairable = false
-		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from %s to %s. %s %s", previous, verdict, repositoryMonitorValidationEnvFailedSummary, summary))
-		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, strings.TrimSpace(review.HeadSHA), "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because the validation environment failed", item.Number, verdict), map[string]any{
-			eventTaskNameField: task.Name,
-			eventReasonField:   "validation_" + validation.Status,
-		}); err != nil {
-			return false, err
-		}
-	}
-	if verdict == repositoryMonitorReviewVerdictPassed && validation.Required && validation.Status != repositoryMonitorValidationStatusPassed {
-		verdict = repositoryMonitorReviewVerdictNeedsHuman
-		if validation.Status == repositoryMonitorValidationStatusFailed {
-			verdict = repositoryMonitorReviewVerdictNeedsChanges
-		}
-		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from passed to %s because required validation was %s. %s", verdict, validation.Status, summary))
-		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, item.Number, strings.TrimSpace(review.HeadSHA), "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because required validation was %s", item.Number, verdict, validation.Status), map[string]any{
-			eventTaskNameField: task.Name,
-			eventReasonField:   "validation_" + validation.Status,
-		}); err != nil {
-			return false, err
-		}
+	if verdict, repairable, summary, err = r.repositoryMonitorApplyValidationToVerdict(ctx, monitor, item.Number, task, strings.TrimSpace(review.HeadSHA), validation, verdict, repairable, summary); err != nil {
+		return false, err
 	}
 	if gateReason := repositoryMonitorReviewVerdictGateReason(task.Spec.Prompt, verdict); gateReason != "" {
 		verdict = repositoryMonitorReviewVerdictNeedsHuman
@@ -386,6 +410,36 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	}
 	r.markRepositoryMonitorFixedFindingThreadsBestEffort(ctx, monitor, item, record)
 	return true, nil
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorApplyValidationToVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, verdict string, repairable bool, summary string) (string, bool, string, error) {
+	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
+		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
+		previous := verdict
+		verdict = repositoryMonitorReviewVerdictNeedsHuman
+		repairable = false
+		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from %s to %s. %s %s", previous, verdict, repositoryMonitorValidationEnvFailedSummary, summary))
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because the validation environment failed", number, verdict), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return "", false, "", err
+		}
+	}
+	if verdict == repositoryMonitorReviewVerdictPassed && validation.Required && validation.Status != repositoryMonitorValidationStatusPassed {
+		verdict = repositoryMonitorReviewVerdictNeedsHuman
+		if validation.Status == repositoryMonitorValidationStatusFailed {
+			verdict = repositoryMonitorReviewVerdictNeedsChanges
+		}
+		summary = strings.TrimSpace(fmt.Sprintf("Verdict downgraded from passed to %s because required validation was %s. %s", verdict, validation.Status, summary))
+		if err := r.createMonitorEvent(ctx, monitor, "", repositoryMonitorPullRequestKind, number, headSHA, "review_verdict_downgraded", fmt.Sprintf("Pull request #%d review verdict downgraded to %s because required validation was %s", number, verdict, validation.Status), map[string]any{
+			eventTaskNameField: task.Name,
+			eventReasonField:   "validation_" + validation.Status,
+		}); err != nil {
+			return "", false, "", err
+		}
+	}
+	return verdict, repairable, summary, nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task) (repositoryMonitorValidationResult, bool, error) {
@@ -517,7 +571,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewValidation(ctx cont
 		return result, true, nil
 	}
 
-	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask)
+	result.Evidence = r.repositoryMonitorValidationEvidence(ctx, validationTask, binding.OutputTailBytes)
 	return repositoryMonitorCompletedValidationResult(monitor, validationTask, result), false, nil
 }
 
@@ -533,6 +587,8 @@ func repositoryMonitorCompletedValidationResult(monitor *corev1alpha1.Repository
 		if cause := repositoryMonitorValidationEnvironmentFailure(monitor, validationTask.Status.ExecutionOutcome); cause != "" {
 			result.Status = repositoryMonitorValidationStatusEnvFailed
 			result.Evidence = boundRepositoryMonitorValidationEvidence(cause + "\n" + result.Evidence)
+		} else {
+			result.CommandFailed = true
 		}
 		return result
 	}
@@ -557,6 +613,10 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 	if r == nil || monitor == nil || reviewTask == nil || record == nil {
 		return true, nil
 	}
+	return r.cleanupRepositoryMonitorValidationWithReader(ctx, uncachedReader(r.APIReader, r.Client), monitor, reviewTask, record)
+}
+
+func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationWithReader(ctx context.Context, reader client.Reader, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, record *store.ReviewRecord) (bool, error) {
 	if !repositoryMonitorValidationCleanupRequired(reviewTask, record) {
 		return true, nil
 	}
@@ -570,9 +630,9 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 	}
 	validationTask := &corev1alpha1.Task{}
 	key := types.NamespacedName{Namespace: reviewTask.Namespace, Name: validationTaskName}
-	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, validationTask); err != nil {
+	if err := reader.Get(ctx, key, validationTask); err != nil {
 		if apierrors.IsNotFound(err) {
-			if err := r.cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx, monitor, reviewTask, validationTaskName); err != nil {
+			if err := r.cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx, reader, monitor, reviewTask, validationTaskName); err != nil {
 				return false, err
 			}
 			return true, nil
@@ -580,7 +640,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 		return false, err
 	}
 	if err := validateRepositoryMonitorValidationCleanupIdentity(monitor, reviewTask, validationTask); err != nil {
-		if cleanupErr := r.cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx, monitor, reviewTask, validationTaskName); cleanupErr != nil {
+		if cleanupErr := r.cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx, reader, monitor, reviewTask, validationTaskName); cleanupErr != nil {
 			return false, cleanupErr
 		}
 		return true, nil
@@ -593,7 +653,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 		return true, nil
 	}
 	if !validationTask.DeletionTimestamp.IsZero() {
-		if err := r.cleanupRepositoryMonitorValidationCommandSecret(ctx, reviewTask, validationTask, binding); err != nil {
+		if err := r.cleanupRepositoryMonitorValidationCommandSecret(ctx, reader, reviewTask, validationTask, binding); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -604,7 +664,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 		}
 		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			current := &corev1alpha1.Task{}
-			if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, current); err != nil {
+			if err := reader.Get(ctx, key, current); err != nil {
 				if apierrors.IsNotFound(err) {
 					return nil
 				}
@@ -622,7 +682,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationTask(ctx
 		}
 		return false, nil
 	}
-	if err := r.cleanupRepositoryMonitorValidationCommandSecret(ctx, reviewTask, validationTask, binding); err != nil {
+	if err := r.cleanupRepositoryMonitorValidationCommandSecret(ctx, reader, reviewTask, validationTask, binding); err != nil {
 		return false, err
 	}
 	if err := r.Delete(ctx, validationTask); err != nil && !apierrors.IsNotFound(err) {
@@ -650,13 +710,13 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorValidationCleanupBinding(
 	return binding, nil
 }
 
-func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationCommandSecret(ctx context.Context, reviewTask, validationTask *corev1alpha1.Task, binding *tools.RepositoryValidationCommandBinding) error {
+func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationCommandSecret(ctx context.Context, reader client.Reader, reviewTask, validationTask *corev1alpha1.Task, binding *tools.RepositoryValidationCommandBinding) error {
 	commandSecret := &corev1.Secret{}
 	secretKey := types.NamespacedName{
 		Namespace: validationTask.Namespace,
 		Name:      tools.RepositoryValidationCommandSecretName(validationTask.Name),
 	}
-	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, secretKey, commandSecret); err != nil {
+	if err := reader.Get(ctx, secretKey, commandSecret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -678,13 +738,13 @@ func repositoryMonitorValidationCleanupRequired(reviewTask *corev1alpha1.Task, r
 			strings.TrimSpace(reviewTask.Annotations[labels.AnnotationRepositoryValidationImage]) != "")
 }
 
-func (r *RepositoryMonitorReconciler) cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, validationTaskName string) error {
+func (r *RepositoryMonitorReconciler) cleanupOrphanedRepositoryMonitorValidationCommandSecret(ctx context.Context, reader client.Reader, monitor *corev1alpha1.RepositoryMonitor, reviewTask *corev1alpha1.Task, validationTaskName string) error {
 	commandSecret := &corev1.Secret{}
 	secretKey := types.NamespacedName{
 		Namespace: reviewTask.Namespace,
 		Name:      tools.RepositoryValidationCommandSecretName(validationTaskName),
 	}
-	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, secretKey, commandSecret); err != nil {
+	if err := reader.Get(ctx, secretKey, commandSecret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
@@ -806,14 +866,14 @@ func validateRepositoryMonitorValidationWorkspace(reviewTask, validationTask *co
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx context.Context, task *corev1alpha1.Task) string {
+func (r *RepositoryMonitorReconciler) repositoryMonitorValidationEvidence(ctx context.Context, task *corev1alpha1.Task, outputTailBytes int32) string {
 	parts := make([]string, 0, 2)
 	if message := strings.TrimSpace(task.Status.Message); message != "" {
 		parts = append(parts, message)
 	}
-	if r.ResultStore != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
+	if outputTailBytes > 0 && r.ResultStore != nil && task.Status.ResultRef != nil && task.Status.ResultRef.Available {
 		if raw, err := r.ResultStore.GetResult(ctx, task.Namespace, task.Name); err == nil {
-			if output := strings.TrimSpace(string(raw)); output != "" {
+			if output := repositoryMonitorValidationOutputTailFromResult(raw, outputTailBytes); output != "" {
 				parts = append(parts, output)
 			}
 		}
@@ -1185,5 +1245,9 @@ func repositoryMonitorReviewRecordMarksHeadFresh(record *store.ReviewRecord) boo
 }
 
 func repositoryMonitorReviewRecordID(task *corev1alpha1.Task) string {
-	return repositoryMonitorBoundedDNSName("monreview-"+task.Namespace+"-"+task.Name, 120)
+	return repositoryMonitorReviewRecordIDForTask(task.Namespace, task.Name)
+}
+
+func repositoryMonitorReviewRecordIDForTask(namespace, name string) string {
+	return repositoryMonitorBoundedDNSName("monreview-"+namespace+"-"+name, 120)
 }
