@@ -127,7 +127,7 @@ type repositoryMonitorValidationResult struct {
 }
 
 func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTasks(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) (bool, bool, error) {
-	needsRequeue := r.reconcileRepositoryMonitorSupersessions(ctx, monitor)
+	var needsRequeue bool
 	if r.ResultStore == nil {
 		return false, needsRequeue, nil
 	}
@@ -237,7 +237,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	if err := validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, item.Number); err != nil {
 		return r.createRepositoryMonitorRejectedReviewRecord(ctx, monitor, item, task, recordID, repositoryMonitorReviewVerdictFailed, repositoryMonitorReviewSkipReasonTaskMismatch, err.Error())
 	}
-	if task.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+	if repositoryMonitorReviewRetired(task.Annotations) {
 		return false, nil
 	}
 	if record, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, recordID); err == nil {
@@ -659,7 +659,7 @@ func (r *RepositoryMonitorReconciler) cleanupRepositoryMonitorValidationWithRead
 		return true, nil
 	}
 	if !validationTask.Status.Phase.IsTerminal() {
-		if reviewTask.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+		if repositoryMonitorReviewRetired(reviewTask.Annotations) {
 			return false, nil
 		}
 		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {

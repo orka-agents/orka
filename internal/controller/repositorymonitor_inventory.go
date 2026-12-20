@@ -315,6 +315,9 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				return selected, createdTasks, skipped, err
 			}
 		}
+		if requestRetry && labelRequest == "" && requestDecision.requestedBy.id > 0 {
+			labelRequest = repositoryMonitorReviewRequestEventID(monitor, pr.Number, requestDecision.requestedBy)
+		}
 		if skipReason == "" && !requestFresh && !requestRetry && !repositoryMonitorReviewsEveryPush(monitor.Spec, pr) {
 			earlier, err := r.latestRepositoryMonitorAcceptedReview(ctx, monitor, pr.Number)
 			if err != nil {
@@ -949,7 +952,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorInventoryReviewSkipReason
 			return "", err
 		}
 		queued := existing.LastVerdict == repositoryMonitorRunPhaseQueued
-		if err == nil && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
+		if err == nil && !repositoryMonitorReviewRetired(task.Annotations) {
 			bound := validateRepositoryMonitorReviewTaskItemBinding(&task, monitor, repositoryMonitorPullRequestKind, pr.Number) == nil
 			halted := false
 			if bound {

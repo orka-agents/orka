@@ -678,6 +678,7 @@ func TestTaskProvenanceReviewBindingUpdates(t *testing.T) {
 		original := newAdmissionTestTask()
 		original.OwnerReferences = []metav1.OwnerReference{{APIVersion: corev1alpha1.GroupVersion.String(), Kind: "RepositoryMonitor", Name: "monitor", UID: "monitor-uid", Controller: new(true)}}
 		original.Annotations = map[string]string{
+			labels.AnnotationAgentReadOnly:                "true",
 			labels.AnnotationMonitorHeadSHA:               "head",
 			labels.AnnotationMonitorItemKind:              "pull_request",
 			labels.AnnotationMonitorItemNumber:            "7",

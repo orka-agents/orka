@@ -334,7 +334,7 @@ func changedTaskProvenanceFields(oldTask, newTask *corev1alpha1.Task, workerTrus
 	monitorReview := oldTask.Annotations[labels.AnnotationMonitorReviewCreated] != "" || (owner != nil && owner.Kind == "RepositoryMonitor" && oldTask.Annotations[labels.AnnotationMonitorHeadSHA] != "")
 	if monitorReview {
 		fields = append(fields, changedManagedMapFields(fieldMetadataAnnotations, oldTask.Annotations, newTask.Annotations, []string{
-			labels.AnnotationRepositoryMonitorName, labels.AnnotationMonitorItemKind, labels.AnnotationMonitorItemNumber,
+			labels.AnnotationAgentReadOnly, labels.AnnotationRepositoryMonitorName, labels.AnnotationMonitorItemKind, labels.AnnotationMonitorItemNumber,
 			labels.AnnotationMonitorRunID, labels.AnnotationGitHubRepository,
 			labels.AnnotationRepositoryValidationImage, labels.AnnotationRepositoryValidationSettings,
 		})...)

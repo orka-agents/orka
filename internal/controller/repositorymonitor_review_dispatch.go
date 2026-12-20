@@ -116,7 +116,7 @@ func (r *RepositoryMonitorReconciler) selectRepositoryMonitorReviewRun(ctx conte
 			if err != nil && !apierrors.IsNotFound(err) {
 				return nil, false, err
 			}
-			if err != nil || task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
+			if err != nil || !repositoryMonitorReviewRetired(task.Annotations) {
 				return original, true, nil
 			}
 		}
@@ -282,11 +282,7 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 		return "", nil, fmt.Errorf("review task %s no longer matches its creation event", name)
 	}
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
-	actual := repositoryMonitorComparableReviewTaskSpec(task.Spec)
-	expected := repositoryMonitorComparableReviewTaskSpec(authorized)
-	if !reflect.DeepEqual(actual.AgentRef, expected.AgentRef) || !reflect.DeepEqual(actual.Workspace, expected.Workspace) ||
-		actual.AgentRuntime == nil || !slices.Equal(actual.AgentRuntime.AllowedTools, repositoryMonitorReviewAllowedTools(monitor)) ||
-		task.Annotations[labels.AnnotationRepositoryValidationImage] != strings.TrimSpace(monitor.Spec.Validation.Image) {
+	if !repositoryMonitorReviewAuthorizationMatches(&task, monitor, authorized) {
 		return "", nil, fmt.Errorf("review task %s no longer matches the monitor authorization", name)
 	}
 	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
@@ -295,4 +291,20 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 		}
 	}
 	return name, &task, nil
+}
+
+func repositoryMonitorReviewAuthorizationMatches(task *corev1alpha1.Task, monitor *corev1alpha1.RepositoryMonitor, authorized corev1alpha1.TaskSpec) bool {
+	actual := repositoryMonitorComparableReviewTaskSpec(task.Spec)
+	expected := repositoryMonitorComparableReviewTaskSpec(authorized)
+	image := strings.TrimSpace(monitor.Spec.Validation.Image)
+	if !reflect.DeepEqual(actual.AgentRef, expected.AgentRef) || !reflect.DeepEqual(actual.Workspace, expected.Workspace) ||
+		actual.AgentRuntime == nil || !slices.Equal(actual.AgentRuntime.AllowedTools, repositoryMonitorReviewAllowedTools(monitor)) ||
+		task.Annotations[labels.AnnotationRepositoryValidationImage] != image || task.Annotations[labels.AnnotationAgentReadOnly] != booleanTrueValue {
+		return false
+	}
+	if image == "" {
+		return task.Annotations[labels.AnnotationRepositoryValidationSettings] == ""
+	}
+	settings, err := tools.EncodeRepositoryValidationSettings(monitor.Spec.Validation)
+	return err == nil && task.Annotations[labels.AnnotationRepositoryValidationSettings] == settings
 }

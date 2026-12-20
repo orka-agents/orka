@@ -548,6 +548,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 		logger.Error(err, "failed to list repository monitor publication Sessions for cleanup")
 	}
 	mutationRetryAfter := r.retryRepositoryMonitorAbandonedMutations(ctx, monitor)
+	pendingSupersessions := r.reconcileRepositoryMonitorSupersessions(ctx, monitor)
 	ingestedReviews, pendingReviews, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil {
 		logger.Error(err, "failed to ingest completed repository monitor review task")
@@ -576,7 +577,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorRuns(ctx context
 	}
 
 	requeueAfter := mutationRetryAfter
-	if pendingReviews || publishedReviews || pendingAsks {
+	if pendingSupersessions || pendingReviews || publishedReviews || pendingAsks {
 		requeueAfter = minPositiveDuration(requeueAfter, repositoryMonitorValidationRetry)
 	}
 	processedRun, runRetryAfter, err := r.processNextQueuedMonitorRun(ctx, monitor, state.owner, state.repository)

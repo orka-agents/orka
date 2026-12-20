@@ -425,7 +425,8 @@ func TestRepositoryMonitorReleasesHaltedTerminalReview(t *testing.T) {
 			setSupersedeTestTaskPhase(t, env, env.validation, corev1alpha1.TaskPhaseCancelled)
 			env.reconciler.APIReader = env.client
 			env.reconciler.Client = supersedeMissedValidationCache{Client: env.client, task: env.validation.Name, secret: command.Name}
-			ingested, pending, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+			pending := env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor)
+			ingested, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 			require.NoError(t, err)
 			require.False(t, ingested)
 			if deferred {
@@ -764,7 +765,7 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 }
 
 func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T) {
-	for _, scenario := range []string{"current", "rotated", "advanced"} {
+	for _, scenario := range []string{"current", "rotated", "advanced", "finalizing", "terminal", "policy"} {
 		t.Run(scenario, func(t *testing.T) { testReservedReplacement(t, scenario) })
 	}
 }
@@ -793,9 +794,12 @@ func testReservedReplacement(t *testing.T, scenario string) {
 	if scenario != "current" {
 		active := env.monitor.DeepCopy()
 		head := supersedeTestNewHead
-		if scenario == "rotated" {
+		switch scenario {
+		case "policy":
+			active.Spec.Validation.Image = ""
+		case "rotated":
 			active.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: "rotated-read-credential"}
-		} else {
+		default:
 			head = "third-head"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -804,11 +808,21 @@ func testReservedReplacement(t *testing.T, scenario string) {
 			defer server.Close()
 			env.reconciler.GitHubAPIBaseURL = server.URL
 		}
+		if scenario == "finalizing" {
+			setSupersedeTestTaskPhase(t, env, &replacement, corev1alpha1.TaskPhaseFinalizing)
+		}
+		if scenario == "terminal" {
+			setSupersedeTestTaskPhase(t, env, &replacement, corev1alpha1.TaskPhaseSucceeded)
+		}
 		require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, active))
 		require.Empty(t, env.item(t).LastReviewID)
 		require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, active))
 		require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(&replacement), &replacement))
-		require.Equal(t, repositoryMonitorReviewSupersededMessage, replacement.Annotations[labels.AnnotationCancelRequested])
+		if scenario == "finalizing" || scenario == "terminal" {
+			require.Empty(t, replacement.Annotations[labels.AnnotationCancelRequested])
+		} else {
+			require.Equal(t, repositoryMonitorReviewSupersededMessage, replacement.Annotations[labels.AnnotationCancelRequested])
+		}
 		require.Equal(t, string(active.UID), replacement.Labels[repositoryMonitorSupersessionPendingLabel])
 		require.Equal(t, head, replacement.Annotations[repositoryMonitorSupersessionHead])
 		for range 2 {
@@ -897,6 +911,7 @@ func TestRepositoryMonitorSupersessionDoesNotCountExpiredReviewAsReplacement(t *
 }
 
 type supersedeInterruptedEventStore struct {
+	rejected error
 	store.RepositoryMonitorStore
 	committed bool
 }
@@ -908,6 +923,9 @@ func (adapter supersedeInterruptedEventStore) CreateMonitorEvent(ctx context.Con
 		}
 	}
 	if event.EventType == repositoryMonitorReviewSupersededEvent {
+		if adapter.rejected != nil {
+			return adapter.rejected
+		}
 		return errors.New("supersession event interrupted")
 	}
 	return nil
@@ -935,13 +953,15 @@ func TestRepositoryMonitorSupersessionCleansValidationAfterReplacement(t *testin
 			} else {
 				_, requested := env.cancelRequested(t, env.validation)
 				require.False(t, requested)
+				require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
 				_, pending, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 				require.NoError(t, err)
-				require.True(t, pending)
+				require.False(t, pending, "background cleanup must not block scheduled inventory")
 				require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(command), &corev1.Secret{}))
 				setSupersedeTestTaskPhase(t, env, env.validation, corev1alpha1.TaskPhaseSucceeded)
 			}
 
+			require.False(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
 			_, pending, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 			require.NoError(t, err)
 			require.False(t, pending)
@@ -970,6 +990,7 @@ func TestRepositoryMonitorSupersessionCleansValidationAfterReplacement(t *testin
 				require.True(t, requested)
 				require.Equal(t, repositoryMonitorReviewSupersededMessage, message)
 				setSupersedeTestTaskPhase(t, env, lateTask, corev1alpha1.TaskPhaseCancelled)
+				require.False(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
 				_, pending, err = env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
 				require.NoError(t, err)
 				require.False(t, pending)
@@ -1055,4 +1076,45 @@ func TestRepositoryMonitorSupersessionPausedWhileStopped(t *testing.T) {
 	require.False(t, settled)
 	require.Equal(t, repositoryMonitorRunPhaseQueued, run.Phase)
 	require.Equal(t, repositoryMonitorSupersessionTrigger, run.Trigger)
+}
+
+func TestRepositoryMonitorSupersedesCIBlockedReview(t *testing.T) {
+	env := newSupersedeTestEnv(t, "blocked-review", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	item := env.item(t)
+	item.LastVerdict = repositoryMonitorVerdictSkipped
+	item.SkipReason, item.CIState = repositoryMonitorCINotGreen, repositoryMonitorCINotGreen
+	require.NoError(t, env.store.UpsertMonitorItem(t.Context(), item))
+	env.inventory(t, "after-ci")
+	for _, task := range []*corev1alpha1.Task{env.review, env.validation} {
+		msg, ok := env.cancelRequested(t, task)
+		require.True(t, ok)
+		require.Equal(t, repositoryMonitorReviewSupersededMessage, msg)
+	}
+}
+
+func TestRepositoryMonitorSupersessionRejectsFailedEventWrite(t *testing.T) {
+	for _, cause := range []error{store.ErrFenced, store.ErrPreconditionFailed} {
+		env := newSupersedeTestEnv(t, "rejected-event", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+		env.reconciler.Store = supersedeInterruptedEventStore{RepositoryMonitorStore: env.store, rejected: errors.Join(store.ErrConflict, cause)}
+		require.ErrorIs(t, env.runInventory(t.Context(), "rejected"), cause)
+		require.Equal(t, env.review.Name, env.item(t).LastReviewID)
+		require.Empty(t, env.supersededEvents(t))
+	}
+}
+
+func TestRepositoryMonitorSupersessionRechecksUnvalidatedReview(t *testing.T) {
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "rotated-unvalidated", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	env.reconciler.Store = supersedeInterruptedItemStore{RepositoryMonitorStore: env.store}
+	require.ErrorContains(t, env.runInventory(ctx, "original-run"), "replacement item write interrupted")
+	env.reconciler.Store = env.store
+	rotated := env.monitor.DeepCopy()
+	rotated.Spec.ReadCredentialRef = &corev1.LocalObjectReference{Name: "new-read-ref"}
+	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, rotated))
+	require.Empty(t, env.item(t).LastReviewID)
+	tasks := env.reviewTasks(t)
+	require.Len(t, tasks, 2)
+	for i := range tasks {
+		require.Equal(t, repositoryMonitorReviewSupersededMessage, tasks[i].Annotations[labels.AnnotationCancelRequested])
+	}
 }

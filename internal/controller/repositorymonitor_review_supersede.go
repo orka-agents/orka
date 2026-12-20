@@ -84,9 +84,10 @@ func (r *RepositoryMonitorReconciler) supersedeRepositoryMonitorReview(ctx conte
 }
 
 type repositoryMonitorSupersessionRequest struct {
-	head       string
-	run        string
-	monitorUID string
+	trackCompletion bool
+	head            string
+	run             string
+	monitorUID      string
 }
 
 func (r *RepositoryMonitorReconciler) recordRepositoryMonitorSupersession(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, number int64) error {
@@ -98,7 +99,7 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorSupersession(ctx co
 		"supersededHead":   oldHead,
 		eventHeadSHAField:  head,
 	})
-	if err != nil && !errors.Is(err, store.ErrConflict) {
+	if err != nil {
 		return err
 	}
 	if item == nil || item.LastReviewID != task.Name {
@@ -134,7 +135,7 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorSupersession(ctx
 		validateRepositoryMonitorReviewTaskItemBinding(task, monitor, repositoryMonitorPullRequestKind, number) != nil {
 		return true, nil
 	}
-	if task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
+	if !repositoryMonitorReviewRetired(task.Annotations) {
 		return r.reconcileRepositoryMonitorDeferredReview(ctx, monitor, task, number)
 	}
 	recovered := task.Annotations[repositoryMonitorSupersessionRecovered] == booleanTrueValue
@@ -193,7 +194,7 @@ func (r *RepositoryMonitorReconciler) deferRepositoryMonitorReviewForHead(ctx co
 			}
 			return err
 		}
-		if current.UID != task.UID || current.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+		if current.UID != task.UID || repositoryMonitorReviewRetired(current.Annotations) {
 			return apierrors.NewConflict(resource, key.Name, errors.New("retained review changed while deferring a new head"))
 		}
 		if current.Annotations[repositoryMonitorSupersessionHead] == head && current.Labels[repositoryMonitorSupersessionPendingLabel] == string(monitor.UID) {
@@ -302,7 +303,7 @@ func (r *RepositoryMonitorReconciler) ensureRepositoryMonitorReplacementRun(ctx 
 		TargetKind: repositoryMonitorPullRequestKind, TargetNumber: number, TargetSHA: head,
 		Phase: repositoryMonitorRunPhaseQueued, StartedAt: time.Now(),
 	})
-	if !errors.Is(err, store.ErrConflict) {
+	if !store.IsDuplicateCreate(err) {
 		return false, err
 	}
 	existing, err = r.Store.GetMonitorRun(ctx, monitor.Namespace, id)
@@ -371,17 +372,15 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 		validateRepositoryMonitorReviewTaskRunBinding(&task, monitor, run, owner+"/"+repository, pr) != nil {
 		return false, nil
 	}
-	if task.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+	if repositoryMonitorReviewRetired(task.Annotations) {
 		return task.Annotations[repositoryMonitorSupersessionHead] != "", nil
 	}
 	if _, err := r.Store.GetReviewRecord(ctx, monitor.Namespace, repositoryMonitorReviewRecordID(&task)); !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
-		retired, err := r.finalizeRepositoryMonitorReplacementBinding(ctx, monitor, &task, owner, repository, pr)
-		if err != nil || retired {
-			return retired, err
-		}
+	retired, err := r.finalizeRepositoryMonitorReplacementBinding(ctx, monitor, &task, owner, repository, pr)
+	if err != nil || retired {
+		return retired, err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, repositoryMonitorPullRequestKind, number)
 	if err != nil {
@@ -408,17 +407,21 @@ func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBindin
 	if err != nil {
 		return false, err
 	}
-	if current.State == repositoryMonitorItemStateOpen && current.HeadSHA == pr.HeadSHA {
-		err = r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, *current))
+	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, *current)
+	if current.State == repositoryMonitorItemStateOpen && current.HeadSHA == pr.HeadSHA && repositoryMonitorReviewAuthorizationMatches(task, monitor, authorized) {
+		err = r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized)
 		if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
 			return false, err
 		}
 	}
 	head := firstNonEmptyString(current.HeadSHA, pr.HeadSHA)
-	request := &repositoryMonitorSupersessionRequest{head: head, run: task.Annotations[labels.AnnotationMonitorRunID], monitorUID: string(monitor.UID)}
+	request := &repositoryMonitorSupersessionRequest{trackCompletion: true, head: head, run: task.Annotations[labels.AnnotationMonitorRunID], monitorUID: string(monitor.UID)}
 	requested, err := r.requestRepositoryMonitorTaskCancellation(ctx, uncachedReader(r.APIReader, r.Client), task, request)
-	if err != nil || !requested {
+	if err != nil {
 		return false, err
+	}
+	if !requested {
+		return false, errRepositoryMonitorHeadChanged
 	}
 	return true, nil
 }
@@ -443,14 +446,24 @@ func (r *RepositoryMonitorReconciler) supersededRepositoryMonitorReviewTask(ctx 
 		strings.TrimSpace(task.Annotations[labels.AnnotationMonitorReviewLabelRequest]) != "" {
 		return nil, nil
 	}
-	if task.Status.Phase.IsTerminal() && task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage {
+	if task.Status.Phase.IsTerminal() && !repositoryMonitorReviewRetired(task.Annotations) {
 		return nil, nil
 	}
 	return task, nil
 }
 
 func repositoryMonitorItemReferencesReviewTask(item *store.MonitorItem) bool {
-	return item != nil && item.LastReviewID != "" && (item.LastVerdict == repositoryMonitorRunPhaseQueued || (item.LastVerdict == repositoryMonitorVerdictSkipped && repositoryMonitorReviewTemporarilyHeld(item.SkipReason)))
+	if item == nil || item.LastReviewID == "" {
+		return false
+	}
+	if item.LastVerdict == repositoryMonitorRunPhaseQueued {
+		return true
+	}
+	if item.LastVerdict != repositoryMonitorVerdictSkipped || item.SkipReason == repositoryMonitorIssueSkipStoppedByCommand {
+		return false
+	}
+	return repositoryMonitorReviewTemporarilyHeld(item.SkipReason) ||
+		(item.SkipReason != "" && item.SkipReason == item.CIState && strings.HasPrefix(item.LastReviewID, "monrev-"))
 }
 
 type repositoryMonitorValidationParent struct {
@@ -466,7 +479,7 @@ func (r *RepositoryMonitorReconciler) reactivateRepositoryMonitorSupersessionCle
 	}
 	owner := metav1.GetControllerOfNoCopy(&task)
 	if task.UID != request.uid || owner == nil || owner.Kind != repositoryMonitorResourceKind || owner.APIVersion != corev1alpha1.GroupVersion.String() ||
-		owner.Name != request.monitor || task.Annotations[labels.AnnotationCancelRequested] != repositoryMonitorReviewSupersededMessage ||
+		owner.Name != request.monitor || !repositoryMonitorReviewRetired(task.Annotations) ||
 		task.Annotations[repositoryMonitorSupersessionHead] == "" || strings.TrimSpace(task.Annotations[labels.AnnotationRepositoryValidationImage]) == "" {
 		return ctrl.Result{}, nil
 	}
@@ -519,14 +532,17 @@ func (r *RepositoryMonitorReconciler) requestRepositoryMonitorTaskCancellation(c
 			*task = *current
 			return nil
 		}
-		if !alreadyRequested && !repositoryMonitorTaskAcceptsCancellation(current) {
+		canCancel := repositoryMonitorTaskAcceptsCancellation(current)
+		if !alreadyRequested && !canCancel && (supersession == nil || !supersession.trackCompletion) {
 			return nil
 		}
 		base := current.DeepCopy()
 		if current.Annotations == nil {
 			current.Annotations = map[string]string{}
 		}
-		current.Annotations[labels.AnnotationCancelRequested] = repositoryMonitorReviewSupersededMessage
+		if canCancel {
+			current.Annotations[labels.AnnotationCancelRequested] = repositoryMonitorReviewSupersededMessage
+		}
 		if supersession != nil {
 			current.Annotations[repositoryMonitorSupersessionHead] = supersession.head
 			current.Annotations[repositoryMonitorSupersessionRun] = supersession.run
@@ -551,4 +567,9 @@ func repositoryMonitorTaskAcceptsCancellation(task *corev1alpha1.Task) bool {
 	}
 	phase := task.Status.Phase
 	return phase == "" || phase == corev1alpha1.TaskPhasePending || phase == corev1alpha1.TaskPhaseRunning
+}
+
+func repositoryMonitorReviewRetired(annotations map[string]string) bool {
+	return annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage ||
+		(annotations[repositoryMonitorSupersessionRun] != "" && annotations[repositoryMonitorSupersessionHead] != "")
 }

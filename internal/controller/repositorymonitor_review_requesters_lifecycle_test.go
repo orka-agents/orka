@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -264,6 +265,15 @@ func TestRepositoryMonitorReviewRequestersFailedRequestedReviewOfALaterHeadIsRet
 			h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "failed-7", LastVerdict: repositoryMonitorReviewVerdictFailed})
 			if created := h.run(repositoryMonitorRequestersPollRun("poll")); created != tc.want {
 				t.Fatalf("review tasks = %d, want %d", created, tc.want)
+			}
+			if tc.requested {
+				var task corev1alpha1.Task
+				if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: h.item().LastReviewID}, &task); err != nil {
+					t.Fatal(err)
+				}
+				if task.Annotations[labels.AnnotationMonitorReviewLabelRequest] == "" {
+					t.Fatal("retry lost label request provenance")
+				}
 			}
 		})
 	}
