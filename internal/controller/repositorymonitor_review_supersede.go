@@ -94,7 +94,11 @@ func (r *RepositoryMonitorReconciler) recordRepositoryMonitorSupersession(ctx co
 	head := task.Annotations[repositoryMonitorSupersessionHead]
 	oldHead := task.Annotations[labels.AnnotationMonitorHeadSHA]
 	eventID := "mevt-" + uuid.NewSHA1(uuid.NameSpaceOID, []byte(repositoryMonitorReviewSupersededEvent+"/"+task.Namespace+"/"+task.Name+"/"+string(task.UID))).String()
-	err := r.createMonitorEventWithID(ctx, eventID, monitor, task.Annotations[repositoryMonitorSupersessionRun], repositoryMonitorPullRequestKind, number, head, repositoryMonitorReviewSupersededEvent, fmt.Sprintf("Pull request #%d review of %s: cancellation requested after the head changed to %s", number, oldHead, head), map[string]any{
+	summary := fmt.Sprintf("Pull request #%d review of %s superseded by head %s", number, oldHead, head)
+	if oldHead == head {
+		summary = fmt.Sprintf("Pull request #%d review of %s retired after its binding changed", number, head)
+	}
+	err := r.createMonitorEventWithID(ctx, eventID, monitor, task.Annotations[repositoryMonitorSupersessionRun], repositoryMonitorPullRequestKind, number, head, repositoryMonitorReviewSupersededEvent, summary, map[string]any{
 		eventTaskNameField: task.Name,
 		"supersededHead":   oldHead,
 		eventHeadSHAField:  head,
@@ -223,6 +227,11 @@ func (r *RepositoryMonitorReconciler) reconcileRepositoryMonitorDeferredReview(c
 		return false, err
 	}
 	if item != nil && item.LastReviewID == task.Name {
+		if item.LastVerdict == repositoryMonitorVerdictSkipped && item.SkipReason != "" && item.SkipReason == item.CIState && repositoryMonitorItemReferencesReviewTask(item) {
+			item.LastVerdict = repositoryMonitorRunPhaseQueued
+			item.SkipReason = ""
+			return false, r.Store.UpsertMonitorItem(ctx, item)
+		}
 		_, released, err := r.releaseHaltedRepositoryMonitorReview(ctx, monitor, task, item)
 		if err != nil || !released {
 			return false, err
@@ -414,7 +423,10 @@ func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBindin
 			return false, err
 		}
 	}
-	head := firstNonEmptyString(current.HeadSHA, pr.HeadSHA)
+	return r.retireRepositoryMonitorReplacement(ctx, monitor, task, firstNonEmptyString(current.HeadSHA, pr.HeadSHA))
+}
+
+func (r *RepositoryMonitorReconciler) retireRepositoryMonitorReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) (bool, error) {
 	request := &repositoryMonitorSupersessionRequest{trackCompletion: true, head: head, run: task.Annotations[labels.AnnotationMonitorRunID], monitorUID: string(monitor.UID)}
 	requested, err := r.requestRepositoryMonitorTaskCancellation(ctx, uncachedReader(r.APIReader, r.Client), task, request)
 	if err != nil {
@@ -524,23 +536,24 @@ func (r *RepositoryMonitorReconciler) requestRepositoryMonitorTaskCancellation(c
 			return nil
 		}
 		message, alreadyRequested := current.Annotations[labels.AnnotationCancelRequested]
-		if alreadyRequested && message != repositoryMonitorReviewSupersededMessage {
+		tracking := supersession != nil && supersession.trackCompletion
+		if alreadyRequested && message != repositoryMonitorReviewSupersededMessage && !tracking {
 			return nil
 		}
-		if alreadyRequested && (supersession == nil || current.Annotations[repositoryMonitorSupersessionHead] != "") {
+		if alreadyRequested && (supersession == nil || current.Annotations[repositoryMonitorSupersessionHead] != "" && current.Annotations[repositoryMonitorSupersessionRun] != "") {
 			requested = true
 			*task = *current
 			return nil
 		}
 		canCancel := repositoryMonitorTaskAcceptsCancellation(current)
-		if !alreadyRequested && !canCancel && (supersession == nil || !supersession.trackCompletion) {
+		if !alreadyRequested && !canCancel && !tracking {
 			return nil
 		}
 		base := current.DeepCopy()
 		if current.Annotations == nil {
 			current.Annotations = map[string]string{}
 		}
-		if canCancel {
+		if canCancel && !alreadyRequested {
 			current.Annotations[labels.AnnotationCancelRequested] = repositoryMonitorReviewSupersededMessage
 		}
 		if supersession != nil {

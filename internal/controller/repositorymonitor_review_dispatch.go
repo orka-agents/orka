@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -21,6 +22,8 @@ const (
 	repositoryMonitorReviewCreatedEvent  = "review_task_created"
 	repositoryMonitorReviewSelectedEvent = "item_selected"
 )
+
+var errRepositoryMonitorReviewPolicyChanged = errors.New("review no longer matches the monitor authorization")
 
 type repositoryMonitorReviewLaunch struct {
 	task        *corev1alpha1.Task
@@ -41,13 +44,24 @@ func (l *repositoryMonitorReviewLaunch) record(task *corev1alpha1.Task, created 
 }
 
 func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, owner, repository, token string, pr repositoryMonitorPullRequest, existing *store.MonitorItem, labelRequest string, watermark int64, allowCarry bool) (string, bool, *store.ReviewRecord, error) {
-	selected, retry, err := r.selectRepositoryMonitorReviewRun(ctx, monitor, run, owner+"/"+repository, pr, existing)
-	if err != nil {
-		return "", false, nil, err
-	}
 	var launch repositoryMonitorReviewLaunch
-	if retry {
-		name, _, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
+	var selected *store.MonitorRun
+	for {
+		candidate, retry, err := r.selectRepositoryMonitorReviewRun(ctx, monitor, run, owner+"/"+repository, pr, existing)
+		if err != nil {
+			return "", false, nil, err
+		}
+		selected = candidate
+		if !retry {
+			break
+		}
+		name, recorded, err := r.recordedRepositoryMonitorReview(ctx, monitor, selected, owner, repository, pr)
+		if errors.Is(err, errRepositoryMonitorReviewPolicyChanged) {
+			if _, err := r.retireRepositoryMonitorReplacement(ctx, monitor, recorded, pr.HeadSHA); err != nil {
+				return "", false, nil, err
+			}
+			continue
+		}
 		if err != nil || name != "" {
 			return name, false, nil, err
 		}
@@ -62,6 +76,7 @@ func (r *RepositoryMonitorReconciler) dispatchRepositoryMonitorReview(ctx contex
 				return "", false, nil, err
 			}
 		}
+		break
 	}
 	name, created, carried, err := r.createRepositoryMonitorReviewTaskOrCarry(ctx, monitor, selected, owner, repository, token, pr, "", labelRequest, watermark, &launch, allowCarry)
 	if err != nil || carried != nil {
@@ -283,7 +298,7 @@ func (r *RepositoryMonitorReconciler) recordedRepositoryMonitorReview(ctx contex
 	}
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, pr)
 	if !repositoryMonitorReviewAuthorizationMatches(&task, monitor, authorized) {
-		return "", nil, fmt.Errorf("review task %s no longer matches the monitor authorization", name)
+		return "", &task, fmt.Errorf("task %s: %w", name, errRepositoryMonitorReviewPolicyChanged)
 	}
 	if task.Annotations[labels.AnnotationRepositoryValidationImage] != "" {
 		if err := tools.ValidateRepositoryValidationReviewBinding(ctx, r.Store, &task, monitor); err != nil {

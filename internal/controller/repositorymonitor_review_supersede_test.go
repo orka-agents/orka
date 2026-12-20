@@ -765,7 +765,7 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 }
 
 func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T) {
-	for _, scenario := range []string{"current", "rotated", "advanced", "finalizing", "terminal", "policy"} {
+	for _, scenario := range []string{"current", "rotated", "advanced", "finalizing", "terminal", "policy", "already-cancelled"} {
 		t.Run(scenario, func(t *testing.T) { testReservedReplacement(t, scenario) })
 	}
 }
@@ -795,6 +795,10 @@ func testReservedReplacement(t *testing.T, scenario string) {
 		active := env.monitor.DeepCopy()
 		head := supersedeTestNewHead
 		switch scenario {
+		case "already-cancelled":
+			active.Spec.Validation.Image = ""
+			replacement.Annotations[labels.AnnotationCancelRequested] = "operator request"
+			require.NoError(t, env.client.Update(ctx, &replacement))
 		case "policy":
 			active.Spec.Validation.Image = ""
 		case "rotated":
@@ -818,9 +822,12 @@ func testReservedReplacement(t *testing.T, scenario string) {
 		require.Empty(t, env.item(t).LastReviewID)
 		require.Error(t, tools.ValidateRepositoryValidationReviewBinding(ctx, env.store, &replacement, active))
 		require.NoError(t, env.client.Get(ctx, client.ObjectKeyFromObject(&replacement), &replacement))
-		if scenario == "finalizing" || scenario == "terminal" {
+		switch scenario {
+		case "already-cancelled":
+			require.Equal(t, "operator request", replacement.Annotations[labels.AnnotationCancelRequested])
+		case "finalizing", "terminal":
 			require.Empty(t, replacement.Annotations[labels.AnnotationCancelRequested])
-		} else {
+		default:
 			require.Equal(t, repositoryMonitorReviewSupersededMessage, replacement.Annotations[labels.AnnotationCancelRequested])
 		}
 		require.Equal(t, string(active.UID), replacement.Labels[repositoryMonitorSupersessionPendingLabel])
@@ -1117,4 +1124,20 @@ func TestRepositoryMonitorSupersessionRechecksUnvalidatedReview(t *testing.T) {
 	for i := range tasks {
 		require.Equal(t, repositoryMonitorReviewSupersededMessage, tasks[i].Annotations[labels.AnnotationCancelRequested])
 	}
+}
+
+func TestRepositoryMonitorDeferredReviewRestoresCIHeldTask(t *testing.T) {
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "deferred-ci", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseSucceeded})
+	require.NoError(t, env.reconciler.deferRepositoryMonitorReviewForHead(ctx, env.monitor, env.review, supersedeTestNewHead))
+	item := env.item(t)
+	item.LastVerdict = repositoryMonitorVerdictSkipped
+	item.SkipReason, item.CIState = repositoryMonitorCINotGreen, repositoryMonitorCINotGreen
+	require.NoError(t, env.store.UpsertMonitorItem(ctx, item))
+	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+	restored := env.item(t)
+	require.Equal(t, env.review.Name, restored.LastReviewID)
+	require.Equal(t, repositoryMonitorRunPhaseQueued, restored.LastVerdict)
+	require.Empty(t, restored.SkipReason)
+	require.Equal(t, repositoryMonitorCINotGreen, restored.CIState)
 }
