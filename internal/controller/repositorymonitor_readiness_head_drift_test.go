@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/store"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -97,6 +100,94 @@ func TestRepositoryMonitorReadinessRetiresHeadChangedDuringDetailRefresh(t *test
 			}
 		})
 	}
+}
+
+func TestRepositoryMonitorReadinessReplacesSuccessOnValidationBindingError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		failLookup int
+		departed   bool
+	}{
+		{name: "changed_settings", failLookup: 1},
+		{name: "freshness_lookup", failLookup: 2},
+		{name: "remaining_peer", failLookup: 1, departed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fixture := newRepositoryMonitorReadinessHeadDriftFixture(t, tc.departed)
+			fixture.monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			item := seedRepositoryMonitorReadinessValidationPass(t, fixture, 1)
+			if tc.departed {
+				seedRepositoryMonitorReadinessValidationPass(t, fixture, 2)
+			}
+			pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: item.HeadSHA, State: "open", BaseBranch: "main"}
+			if err := fixture.r.reconcileRepositoryMonitorReadiness(ctx, fixture.monitor, &pr, item); err != nil {
+				t.Fatal(err)
+			}
+			before := fixture.latest[item.HeadSHA]
+			if before.State != repositoryMonitorStatusSuccess {
+				t.Fatalf("readiness before the outage = %+v, want success", before)
+			}
+			if tc.failLookup == 1 {
+				fixture.monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: time.Hour}
+			}
+			if tc.departed {
+				fixture.detailHead = "new-head"
+			}
+			bindingErr := errors.New("injected validation binding lookup error")
+			fixture.r.Store = &readinessBindingLookupFailureStore{RepositoryMonitorStore: fixture.r.Store, remaining: tc.failLookup, err: bindingErr}
+			if err := fixture.r.reconcileRepositoryMonitorReadiness(ctx, fixture.monitor, &pr, item); !errors.Is(err, bindingErr) {
+				t.Fatalf("readiness error = %v, want %v", err, bindingErr)
+			}
+			after := fixture.latest[item.HeadSHA]
+			if after.State != repositoryMonitorStatusPending || after.ID == before.ID || after.Context != before.Context {
+				t.Fatalf("readiness after lookup error = %+v, want a pending replacement for %+v", after, before)
+			}
+		})
+	}
+}
+
+func seedRepositoryMonitorReadinessValidationPass(t *testing.T, fixture *repositoryMonitorReadinessHeadDriftFixture, number int64) *store.MonitorItem {
+	t.Helper()
+	ctx := t.Context()
+	monitor := fixture.monitor
+	monitorStore := fixture.r.Store
+	item, err := monitorStore.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, strconv.FormatInt(number, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := repositoryMonitorReviewIngestTestTask(fmt.Sprintf("validated-review-%d", number), monitor.Name, number, item.HeadSHA)
+	repositoryMonitorBindValidationForTest(task)
+	freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, task)
+	if err := monitorStore.CreateReviewRecord(ctx, &store.ReviewRecord{
+		ID: task.Name, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Kind: item.Kind, Number: number, HeadSHA: item.HeadSHA, TaskName: task.Name, TaskNamespace: task.Namespace,
+		Verdict: repositoryMonitorReviewVerdictPassed, ValidationImage: monitor.Spec.Validation.Image, ValidationStatus: repositoryMonitorValidationStatusPassed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item.LastReviewID = task.Name
+	if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+type readinessBindingLookupFailureStore struct {
+	store.RepositoryMonitorStore
+	remaining int
+	err       error
+}
+
+func (s *readinessBindingLookupFailureStore) ListMonitorEvents(ctx context.Context, filter store.MonitorEventFilter) ([]store.MonitorEvent, string, error) {
+	if filter.EventType == "validation_review_bound" {
+		s.remaining--
+		if s.remaining == 0 {
+			return nil, "", s.err
+		}
+	}
+	return s.RepositoryMonitorStore.ListMonitorEvents(ctx, filter)
 }
 
 func TestRepositoryMonitorReadinessRetriesDepartedHeadWrite(t *testing.T) {
