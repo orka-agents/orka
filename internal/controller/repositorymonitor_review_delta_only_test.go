@@ -624,3 +624,32 @@ func TestRepositoryMonitorDeltaOnlyCombinedBudgetRescans(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryMonitorDefaultFollowUpKeepsUnchangedCheckoutFiles(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"added", "copied"} {
+		t.Run(status, func(t *testing.T) {
+			pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "newer"}
+			files := deltaOnlyTestFiles(3, 40)
+			files[1].Status, files[1].Patch = status, ""
+			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
+			current.MergeBaseSHA = "ancestor"
+			previous := current
+			previous.HeadSHA = "old"
+			for _, setting := range []string{"", repositoryMonitorIncrementalContextFull, repositoryMonitorIncrementalContextDeltaOnly} {
+				monitor := deltaOnlyTestMonitor(setting)
+				plan := repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: previous.HeadSHA}, BaseSHA: previous.BaseSHA, MergeBaseSHA: previous.MergeBaseSHA, BaseFiles: repositoryMonitorReviewBaseFiles(monitor, previous), Delta: files[:1]}
+				prompt, selected := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, plan)
+				_, delta := repositoryMonitorReviewPromptDelta(prompt)
+				want := setting != repositoryMonitorIncrementalContextDeltaOnly
+				if delta != want || selected.Rescan == want || repositoryMonitorReviewContextGap(prompt) != "" {
+					t.Fatalf("setting %q delta=%v rescan=%v", setting, delta, selected.Rescan)
+				}
+				plan.MergeBaseSHA = "moved"
+				if _, changed := repositoryMonitorReviewTaskPrompt(monitor, "orka-agents", "orka", pr, current, plan); !changed.Rescan {
+					t.Fatal("accepted changed merge base")
+				}
+			}
+		})
+	}
+}

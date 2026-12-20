@@ -77,7 +77,7 @@ func (r replayRequest) render(t *testing.T) map[string]any {
 			before := repositoryMonitorReviewContextFromFiles(in.Owner, in.Repository, previous, replayFiles(r.PreviousFiles))
 			plan.BaseSHA, plan.MergeBaseSHA = previous.BaseSHA, previous.BaseSHA
 			priorPaths = repositoryMonitorReviewContextPaths(before)
-			plan.BaseFiles = repositoryMonitorReviewContextReviewedFiles(before)
+			plan.BaseFiles = repositoryMonitorReviewBaseFiles(monitor, before)
 			plan.BaseRawPatches = before.RawPatches
 			full.MergeBaseSHA = pr.BaseSHA
 		}

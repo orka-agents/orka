@@ -124,7 +124,7 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorReview(ctx context.Co
 	}
 	return repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: base, Ledger: ledger, Delta: delta,
-		MergeBaseSHA: baseContext.MergeBaseSHA, BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(baseContext), DeltaChangedLines: deltaChangedLines,
+		MergeBaseSHA: baseContext.MergeBaseSHA, BaseRawPatches: baseContext.RawPatches, BaseSHA: baseContext.BaseSHA, BaseFiles: repositoryMonitorReviewBaseFiles(monitor, baseContext), DeltaChangedLines: deltaChangedLines,
 	}, nil
 }
 

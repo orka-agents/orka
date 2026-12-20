@@ -820,10 +820,21 @@ func repositoryMonitorReviewedFile(file repositoryMonitorReviewContextFile) repo
 	return key
 }
 
+func repositoryMonitorReviewBaseFiles(monitor *corev1alpha1.RepositoryMonitor, reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
+	if strings.TrimSpace(monitor.Spec.Review.IncrementalContext) != repositoryMonitorIncrementalContextDeltaOnly && repositoryMonitorCompleteRescan(reviewContext) {
+		return repositoryMonitorReviewFileKeys(reviewContext)
+	}
+	return repositoryMonitorReviewContextReviewedFiles(reviewContext)
+}
+
 func repositoryMonitorReviewContextReviewedFiles(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
 	if !repositoryMonitorReviewContextSupportsDelta(reviewContext, true) {
 		return nil
 	}
+	return repositoryMonitorReviewFileKeys(reviewContext)
+}
+
+func repositoryMonitorReviewFileKeys(reviewContext repositoryMonitorReviewContext) []repositoryMonitorReviewedFileKey {
 	files := make([]repositoryMonitorReviewedFileKey, 0, len(reviewContext.Files))
 	for _, file := range reviewContext.Files {
 		files = append(files, repositoryMonitorReviewedFile(file))

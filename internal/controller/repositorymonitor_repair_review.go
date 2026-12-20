@@ -130,11 +130,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRepairReviewContextMatche
 }
 
 func repositoryMonitorCompleteRescan(full repositoryMonitorReviewContext) bool {
-	if full.ChangedFileCount != len(full.Files) || (full.Truncated.Bytes && len(full.Files) == 0) {
+	if full.ContextUnavailable != "" || full.Truncated.Files || full.ChangedFileCount != len(full.Files) || (full.Truncated.Bytes && len(full.Files) == 0) {
 		return false
 	}
 	for _, file := range full.Files {
-		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental || (file.PatchOmitted == "" && file.Patch == "") {
 			return false
 		}
 	}
