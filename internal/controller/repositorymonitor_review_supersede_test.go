@@ -1178,3 +1178,46 @@ func TestRepositoryMonitorSupersessionAdoptsLiveHeadAfterTwoInterruptedWrites(t 
 	require.Equal(t, repositoryMonitorReviewVerdictPassed, record.Verdict)
 	require.Len(t, env.reviewTasks(t), 2)
 }
+
+func TestRepositoryMonitorSupersessionAdoptionRespectsLiveHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason  string
+		includeDrafts bool
+	}{
+		{"draft", repositoryMonitorSkipReasonDraft, false}, {"included draft", "", true}, {"paused", repositoryMonitorSkipReasonBlockedLabel, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			env := newSupersedeTestEnv(t, "adoption-hold", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+			env.monitor.Spec.Targets.PullRequests.IncludeDrafts = tc.includeDrafts
+			env.reconciler.Store = supersedeInterruptedItemStore{RepositoryMonitorStore: env.store}
+			require.ErrorContains(t, env.runInventory(ctx, "first"), "replacement item write interrupted")
+			env.reconciler.Store = env.store
+			pr := supersedeTestPullRequest(1, supersedeTestNewHead)
+			if tc.name == "paused" {
+				pr = strings.Replace(pr, `"labels":[]`, `"labels":[{"name":"orka:pause"}]`, 1)
+			} else {
+				pr = strings.Replace(pr, `"draft":false`, `"draft":true`, 1)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(pr))
+			}))
+			defer server.Close()
+			env.reconciler.GitHubAPIBaseURL = server.URL
+			env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor)
+			item := env.item(t)
+			require.NotEmpty(t, item.LastReviewID)
+			require.Equal(t, repositoryMonitorRunPhaseQueued, item.LastVerdict)
+			require.Equal(t, tc.reason, item.SkipReason)
+			if tc.reason != "" {
+				task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: env.monitor.Namespace, Name: item.LastReviewID}}
+				setSupersedeTestTaskPhase(t, env, task, corev1alpha1.TaskPhaseSucceeded)
+				_, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+				require.NoError(t, err)
+				require.Equal(t, item.LastReviewID, env.item(t).LastReviewID)
+				require.Equal(t, tc.reason, env.item(t).SkipReason)
+			}
+		})
+	}
+}

@@ -308,8 +308,15 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				}
 			}
 		}
+		var failureState repositoryMonitorReviewFailureState
+		if (skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit) && !requestFresh {
+			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
+			if err != nil {
+				return selected, createdTasks, skipped, err
+			}
+		}
 		requestRetry := false
-		if skipReason == "" && !requestFresh {
+		if skipReason == "" && failureState.Failures > 0 {
 			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
 			if err != nil {
 				return selected, createdTasks, skipped, err
@@ -327,12 +334,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 				skipReason = repositoryMonitorSkipReasonTriggerOpen
 			}
 		}
-		var failureState repositoryMonitorReviewFailureState
 		if (skipReason == "" || skipReason == repositoryMonitorSkipReasonOverLimit) && !requestFresh {
-			failureState, err = r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
-			if err != nil {
-				return selected, createdTasks, skipped, err
-			}
 			if failureSkip := repositoryMonitorReviewFailureSkipReason(failureState, time.Now()); failureSkip != "" {
 				skipReason = failureSkip
 			}
@@ -1700,11 +1702,14 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx
 		return false, nil
 	}
 	_, requested, err := r.repositoryMonitorRequestedReviewResetAt(ctx, monitor, pr.Number, pr.HeadSHA)
-	if err != nil || !requested {
-		return false, err
+	if err != nil || requested || decision.requestedBy.id <= 0 {
+		return requested, err
 	}
-	state, err := r.repositoryMonitorReviewFailureStateFor(ctx, monitor, pr.Number, pr.HeadSHA)
-	return state.Failures > 0, err
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy),
+		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 1,
+	})
+	return len(events) == 1 && events[0].ItemSHA == pr.HeadSHA, err
 }
 
 func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {

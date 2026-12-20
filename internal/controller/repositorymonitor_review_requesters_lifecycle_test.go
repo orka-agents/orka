@@ -402,3 +402,29 @@ func TestRepositoryMonitorReviewRequestersRefusalIsRecordedAgainForANewHead(t *t
 		t.Fatalf("item_skipped events = %d, want 1 for the new head", got)
 	}
 }
+
+func TestRepositoryMonitorReviewRequestersFirstLabelRetryKeepsRequest(t *testing.T) {
+	now := time.Now()
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", now.Add(-time.Hour))
+	h := newRepositoryMonitorRequestersHarness(t, "first-label-retry", github, nil)
+	request := func(id string) string {
+		t.Helper()
+		if created := h.run(repositoryMonitorRequestersPollRun(id)); created != 1 {
+			t.Fatalf("created %d reviews, want one", created)
+		}
+		var task corev1alpha1.Task
+		if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: h.item().LastReviewID}, &task); err != nil {
+			t.Fatal(err)
+		}
+		return task.Annotations[labels.AnnotationMonitorReviewLabelRequest]
+	}
+	first := request("first")
+	h.seedReviewRecord("failed-7", "head7", repositoryMonitorReviewVerdictFailed, now.Add(-10*time.Minute))
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: "failed-7", LastVerdict: repositoryMonitorReviewVerdictFailed})
+	if retry := request("retry"); first == "" || retry != first {
+		t.Fatalf("first request %q, retry %q", first, retry)
+	}
+	if state := h.failureState(); state.Failures != 1 {
+		t.Fatalf("retry reset the failure budget: %+v", state)
+	}
+}

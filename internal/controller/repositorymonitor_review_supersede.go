@@ -401,7 +401,9 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 	item = repositoryMonitorItemFromPullRequest(monitor, *current, item)
 	item.LastReviewID = task.Name
 	item.LastVerdict = repositoryMonitorRunPhaseQueued
-	item.SkipReason = ""
+	if reason := repositoryMonitorPullRequestSkipReason(monitor.Spec, *current, nil, monitor.Spec.Targets.PullRequests.IncludeDrafts, 0, 1, nil); repositoryMonitorReviewTemporarilyHeld(reason) {
+		item.SkipReason = reason
+	}
 	if err := r.Store.UpsertMonitorItem(ctx, item); err != nil {
 		return false, err
 	}
