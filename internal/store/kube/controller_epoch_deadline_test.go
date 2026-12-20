@@ -23,7 +23,7 @@ func (o deadlineOutbox) ClaimOutboxProjectionRecords(ctx context.Context, _ stor
 }
 
 func TestExclusiveMutationDeadline(t *testing.T) {
-	for _, scenario := range []string{"late", "caller", "cancelled", "expired", "blocked", "callback", "hold"} {
+	for _, scenario := range []string{"stalled-update", "late", "caller", "cancelled", "expired", "blocked", "callback", "hold"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				checkExclusiveDeadline(t, scenario)
@@ -31,6 +31,7 @@ func TestExclusiveMutationDeadline(t *testing.T) {
 		})
 	}
 }
+
 func checkExclusiveDeadline(t *testing.T, scenario string) {
 	f := newInterlockFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -49,8 +50,8 @@ func checkExclusiveDeadline(t *testing.T, scenario string) {
 	}
 	var sent time.Time
 	var done <-chan struct{}
-	check := func(active context.Context) error {
-		done = active.Done()
+	checkDeadline := func(active context.Context) {
+		t.Helper()
 		deadline, ok := active.Deadline()
 		require.True(t, ok)
 		want := sent.Add(interlockWorkLimit)
@@ -58,6 +59,10 @@ func checkExclusiveDeadline(t *testing.T, scenario string) {
 			want = earlier
 		}
 		require.Equal(t, want, deadline)
+	}
+	check := func(active context.Context) error {
+		done = active.Done()
+		checkDeadline(active)
 		if scenario == "blocked" {
 			<-active.Done()
 			return active.Err()
@@ -71,7 +76,12 @@ func checkExclusiveDeadline(t *testing.T, scenario string) {
 				return raw.Update(c, obj, opts...)
 			}
 			sent = time.Now()
+			checkDeadline(c)
 			err := raw.Update(c, obj, opts...)
+			if scenario == "stalled-update" && err == nil {
+				<-c.Done()
+				return c.Err()
+			}
 			time.Sleep(delay)
 			if scenario == "cancelled" {
 				cancel()
@@ -96,7 +106,7 @@ func checkExclusiveDeadline(t *testing.T, scenario string) {
 		_, err = f.s.ClaimOutboxProjections(ctx, store.ClaimOutboxProjectionsRequest{Fence: f.fence})
 	}
 	switch scenario {
-	case "expired", "blocked":
+	case "expired", "blocked", "stalled-update":
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case "cancelled":
 		require.ErrorIs(t, err, context.Canceled)
@@ -104,7 +114,7 @@ func checkExclusiveDeadline(t *testing.T, scenario string) {
 	default:
 		require.NoError(t, err)
 	}
-	if scenario == "expired" || scenario == "cancelled" {
+	if scenario == "expired" || scenario == "cancelled" || scenario == "stalled-update" {
 		require.Nil(t, done)
 	} else {
 		select {

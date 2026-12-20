@@ -1055,6 +1055,8 @@ func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.
 	}
 	id := uuid.NewString()
 	written := time.Now()
+	ctx, cancel := context.WithDeadline(ctx, written.Add(interlockWorkLimit))
+	defer cancel()
 	updated.Annotations[annotationMutationToken] = id
 	updated.Annotations[annotationMutationExpiresAt] = formatTime(written.Add(interlockLifetime).UTC())
 	if err := s.client.Update(ctx, updated); err != nil {
