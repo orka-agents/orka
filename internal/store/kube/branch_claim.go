@@ -100,11 +100,12 @@ func (s *Store) ReclaimBranchClaim(ctx context.Context, request store.ReclaimBra
 	if err != nil {
 		return err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
 	if err != nil {
 		return err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 
 	object, err := s.getBranchClaimObject(ctx, normalized.ID)

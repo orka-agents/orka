@@ -62,8 +62,7 @@ func (s *Store) CreateSessionTurn(ctx context.Context, request store.CreateSessi
 func (s *Store) requireTurnFinalization(ctx context.Context, request store.FinalizeSessionTurnRequest) (context.Context, epochSnapshot, error) {
 	projection := strings.TrimSpace(request.Projection.ID)
 	if request.PublicationID != "" || request.NativeSession != nil || projection == "" {
-		_, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
-		return ctx, snapshot, err
+		return s.requireControllerEpoch(ctx, request.Fence)
 	}
 	return s.requireMutationBatch(ctx, request.Fence, &s.turnBatches, mutationRecord{runtimeSessionNamePrefix, request.Key.SessionUID}, mutationRecord{"outbox", projection})
 }
@@ -175,11 +174,12 @@ func (s *Store) ResumeSessionTurnFinalization(ctx context.Context, request store
 	if err := store.ValidateCanonicalDigest("session turn finalization digest", request.FinalizationDigest); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 
 	turn, err := s.sessionTurns.GetSessionTurn(ctx, turnID)
 	if err != nil {

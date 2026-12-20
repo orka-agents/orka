@@ -365,11 +365,12 @@ func (s *Store) ReconcileSessionControl(ctx context.Context, request store.Recon
 	if err := normalizeReconcileSessionControlRequest(&request); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if pending, pendingErr := s.sessionCleanupPending(ctx, request.Namespace, request.SessionName); pendingErr != nil {
 		return nil, pendingErr
