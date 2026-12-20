@@ -1244,3 +1244,34 @@ func TestRepositoryMonitorSupersessionAdoptionRespectsLiveHolds(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryMonitorSupersessionAdoptionRestoresLaunchReceipt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := newSupersedeTestEnv(t, "adopt-receipt", supersedeTestOptions{listHead: supersedeTestNewHead, reviewHead: supersedeTestOldHead, reviewPhase: corev1alpha1.TaskPhaseRunning})
+	failure := errors.New("launch interrupted")
+	env.reconciler.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: env.store, err: failure, eventType: repositoryMonitorReviewCreatedEvent}
+	require.ErrorIs(t, env.runInventory(ctx, "original"), failure)
+	pr := repositoryMonitorPullRequest{Number: 1, HeadSHA: supersedeTestNewHead}
+	name := repositoryMonitorReviewTaskName(env.monitor, &store.MonitorRun{ID: "original"}, pr)
+	var replacement corev1alpha1.Task
+	require.NoError(t, env.client.Get(ctx, client.ObjectKey{Namespace: env.monitor.Namespace, Name: name}, &replacement))
+	request := repositoryMonitorLabelRequest{id: 19, label: "review", actor: "maintainer", at: time.Now().Add(-time.Hour)}
+	replacement.Annotations[labels.AnnotationMonitorReviewLabelRequest] = repositoryMonitorReviewRequestEventID(env.monitor, pr.Number, request)
+	require.NoError(t, env.client.Update(ctx, &replacement))
+	require.True(t, env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor))
+	require.Empty(t, env.item(t).LastReviewID)
+	env.reconciler.Store = env.store
+	env.reconciler.reconcileRepositoryMonitorSupersessions(ctx, env.monitor)
+	require.Equal(t, name, env.item(t).LastReviewID)
+	setSupersedeTestTaskPhase(t, env, &replacement, corev1alpha1.TaskPhaseFailed)
+	_, _, err := env.reconciler.ingestCompletedRepositoryMonitorReviewTasks(ctx, env.monitor)
+	require.NoError(t, err)
+	require.NoError(t, env.client.Delete(ctx, &replacement))
+	state, err := env.reconciler.repositoryMonitorReviewFailureStateFor(ctx, env.monitor, 1, pr.HeadSHA)
+	require.NoError(t, err)
+	require.Equal(t, 1, state.Failures)
+	retry, err := env.reconciler.repositoryMonitorRequestedHeadRetrying(ctx, env.monitor, pr, repositoryMonitorReviewRequestDecision{gated: true, admitted: true, requestedBy: request}, state)
+	require.NoError(t, err)
+	require.True(t, retry)
+}

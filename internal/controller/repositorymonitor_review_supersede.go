@@ -398,6 +398,9 @@ func (r *RepositoryMonitorReconciler) adoptRepositoryMonitorSupersessionReview(c
 	if err := r.retainMonitorUsageTask(ctx, &task, usageWorkID, repositoryMonitorCommandIntentReview, number); err != nil {
 		return false, err
 	}
+	if err := r.recordRepositoryMonitorReviewLaunch(ctx, monitor, run, *current, task.Name, false, &task); err != nil {
+		return false, err
+	}
 	item = repositoryMonitorItemFromPullRequest(monitor, *current, item)
 	item.LastReviewID = task.Name
 	item.LastVerdict = repositoryMonitorRunPhaseQueued
