@@ -765,7 +765,7 @@ func TestRepositoryMonitorSupersessionAdoptsUnrecordedReplacement(t *testing.T) 
 }
 
 func TestRepositoryMonitorSupersessionFinalizesReservedReplacement(t *testing.T) {
-	for _, scenario := range []string{"current", "rotated", "advanced", "finalizing", "terminal", "policy", "already-cancelled"} {
+	for _, scenario := range []string{"current", "rotated", "advanced", "finalizing", "terminal", "policy", "already-cancelled", "retarget", "base-advanced", "source-renamed", "label-removed"} {
 		t.Run(scenario, func(t *testing.T) { testReservedReplacement(t, scenario) })
 	}
 }
@@ -799,6 +799,24 @@ func testReservedReplacement(t *testing.T, scenario string) {
 			active.Spec.Validation.Image = ""
 			replacement.Annotations[labels.AnnotationCancelRequested] = "operator request"
 			require.NoError(t, env.client.Update(ctx, &replacement))
+		case "label-removed":
+			active.Spec.Targets.PullRequests.IncludeLabels = []string{"review"}
+		case "retarget", "base-advanced", "source-renamed":
+			body := supersedeTestPullRequest(1, head)
+			switch scenario {
+			case "retarget":
+				body = strings.Replace(body, `"ref":"main"`, `"ref":"other"`, 1)
+			case "base-advanced":
+				body = strings.Replace(body, `"sha":"base1"`, `"sha":"base2"`, 1)
+			case "source-renamed":
+				body = strings.Replace(body, `"ref":"feature"`, `"ref":"renamed"`, 1)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			env.reconciler.GitHubAPIBaseURL = server.URL
 		case "policy":
 			active.Spec.Validation.Image = ""
 		case "rotated":

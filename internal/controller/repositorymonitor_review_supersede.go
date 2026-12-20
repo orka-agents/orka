@@ -420,13 +420,31 @@ func (r *RepositoryMonitorReconciler) finalizeRepositoryMonitorReplacementBindin
 		return nil, err
 	}
 	authorized := repositoryMonitorReviewTaskAuthorization(monitor, owner, repository, *current)
-	if current.State == repositoryMonitorItemStateOpen && current.HeadSHA == pr.HeadSHA && repositoryMonitorReviewAuthorizationMatches(task, monitor, authorized) {
+	if repositoryMonitorPullRequestInScope(monitor, *current) && current.HeadSHA == pr.HeadSHA && repositoryMonitorReviewAuthorizationMatches(task, monitor, authorized) {
+		matches, err := r.repositoryMonitorReplacementComparisonMatches(ctx, monitor, task, *current)
+		if err != nil {
+			return nil, err
+		}
+		if !matches {
+			return nil, r.retireRepositoryMonitorReplacement(ctx, monitor, task, current.HeadSHA)
+		}
 		err = r.finalizeRepositoryMonitorReviewTaskBinding(ctx, monitor, task, authorized)
 		if !tools.IsRepositoryValidationCommandBindingInvalid(err) {
 			return current, err
 		}
 	}
 	return nil, r.retireRepositoryMonitorReplacement(ctx, monitor, task, firstNonEmptyString(current.HeadSHA, pr.HeadSHA))
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReplacementComparisonMatches(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, pr repositoryMonitorPullRequest) (bool, error) {
+	events, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, RunID: task.Annotations[labels.AnnotationMonitorRunID], ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorReviewSelectedEvent, Limit: 2,
+	})
+	if err != nil || len(events) != 1 {
+		return false, err
+	}
+	run, comparison, err := decodeRepositoryMonitorReviewSelection(monitor, pr, &events[0])
+	return err == nil && repositoryMonitorReviewTaskName(monitor, run, pr) == task.Name && comparison == repositoryMonitorReviewComparison(pr), nil
 }
 
 func (r *RepositoryMonitorReconciler) retireRepositoryMonitorReplacement(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task, head string) error {

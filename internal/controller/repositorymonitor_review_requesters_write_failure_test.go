@@ -7,7 +7,9 @@ import (
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
+	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -64,5 +66,43 @@ func TestRepositoryMonitorReviewRequestersKeepTheRequestWhenTheItemWriteFails(t 
 	}
 	if created := tasks.Items[0].CreationTimestamp; !created.IsZero() && !resets[0].CreatedAt.Equal(created.UTC()) {
 		t.Fatalf("failure reset at %s, want the requested Task's creation time %s", resets[0].CreatedAt, created.UTC())
+	}
+}
+
+func TestRepositoryMonitorReviewRequestersRetryWithoutConsumptionReceipt(t *testing.T) {
+	now := time.Now()
+	github := (&repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners("* @maintainer\n")}).labeled("maintainer", now.Add(-time.Hour))
+	h := newRepositoryMonitorRequestersHarness(t, "missing-receipt", github, nil)
+	failure := errors.New("interrupted consumption")
+	h.reconciler.Store = &repositoryMonitorSelectionFailingStore{RepositoryMonitorStore: h.store, err: failure, eventType: repositoryMonitorEventReviewRequestAccepted}
+	run := repositoryMonitorRequestersPollRun("original")
+	run.MonitorNamespace, run.MonitorName = h.monitor.Namespace, h.monitor.Name
+	if _, created, _, err := h.reconciler.processPullRequestInventoryRun(h.ctx, h.monitor, run, "orka-agents", "orka"); created != 1 || !errors.Is(err, failure) {
+		t.Fatalf("created=%d err=%v", created, err)
+	}
+	h.reconciler.Store = h.store
+	item := h.item()
+	var original corev1alpha1.Task
+	if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: item.LastReviewID}, &original); err != nil {
+		t.Fatal(err)
+	}
+	original.CreationTimestamp = metav1.NewTime(now.Add(-20 * time.Minute))
+	if err := h.client.Update(h.ctx, &original); err != nil {
+		t.Fatal(err)
+	}
+	record := &store.ReviewRecord{ID: "failed-first", MonitorNamespace: h.monitor.Namespace, MonitorName: h.monitor.Name, Kind: repositoryMonitorPullRequestKind, Number: 7, HeadSHA: "head7", TaskName: original.Name, Verdict: repositoryMonitorReviewVerdictFailed, FindingsJSON: "[]", CreatedAt: now.Add(-10 * time.Minute)}
+	if err := h.store.CreateReviewRecord(h.ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	h.seedItem(store.MonitorItem{HeadSHA: "head7", LastReviewID: record.ID, LastVerdict: record.Verdict})
+	if created := h.run(repositoryMonitorRequestersPollRun("retry")); created != 1 {
+		t.Fatalf("created %d reviews, want one retry", created)
+	}
+	var retry corev1alpha1.Task
+	if err := h.client.Get(h.ctx, client.ObjectKey{Namespace: h.monitor.Namespace, Name: h.item().LastReviewID}, &retry); err != nil {
+		t.Fatal(err)
+	}
+	if key := original.Annotations[labels.AnnotationMonitorReviewLabelRequest]; key == "" || retry.Annotations[labels.AnnotationMonitorReviewLabelRequest] != key || h.failureState().Failures != 1 {
+		t.Fatal("missing receipt lost the request or reset the failure budget")
 	}
 }

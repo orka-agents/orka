@@ -317,7 +317,7 @@ func (r *RepositoryMonitorReconciler) processPullRequestInventory(ctx context.Co
 		}
 		requestRetry := false
 		if skipReason == "" && failureState.Failures > 0 {
-			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision)
+			requestRetry, err = r.repositoryMonitorRequestedHeadRetrying(ctx, monitor, pr, requestDecision, failureState)
 			if err != nil {
 				return selected, createdTasks, skipped, err
 			}
@@ -1697,7 +1697,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 	return false, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, decision repositoryMonitorReviewRequestDecision, failure repositoryMonitorReviewFailureState) (bool, error) {
 	if !decision.gated || !decision.admitted {
 		return false, nil
 	}
@@ -1709,7 +1709,11 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorRequestedHeadRetrying(ctx
 		Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy),
 		ItemKind: repositoryMonitorPullRequestKind, ItemNumber: pr.Number, EventType: repositoryMonitorEventReviewRequestAccepted, Limit: 1,
 	})
-	return len(events) == 1 && events[0].ItemSHA == pr.HeadSHA, err
+	if err != nil || len(events) > 0 || failure.LastFailureTask == "" {
+		return len(events) == 1 && events[0].ItemSHA == pr.HeadSHA, err
+	}
+	task, err := r.repositoryMonitorReviewRecordTask(ctx, monitor, &store.ReviewRecord{MonitorNamespace: monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: pr.Number, HeadSHA: pr.HeadSHA, TaskName: failure.LastFailureTask, CreatedAt: failure.LastFailureAt})
+	return task != nil && task.Annotations[labels.AnnotationMonitorHeadSHA] == pr.HeadSHA && task.Annotations[labels.AnnotationMonitorReviewLabelRequest] == repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), err
 }
 
 func (r *RepositoryMonitorReconciler) restoreRepositoryMonitorReviewedHead(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, existing, item *store.MonitorItem, headSHA string) error {
