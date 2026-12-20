@@ -1153,6 +1153,7 @@ func repositoryMonitorIncrementalReviewPromptContext(monitor *corev1alpha1.Repos
 	fullBudget := max(0, repositoryMonitorReviewContextMaxBytes-len(fullFollowUp))
 	if repositoryMonitorReviewDeltaOnlyApplies(monitor, plan, reviewContext, delta) {
 		deltaOnly := repositoryMonitorReviewContextDeltaOnly(reviewContext, delta)
+		deltaOnly.RawPatches = deltaOnly.RawPatches && delta.RawPatches && plan.BaseRawPatches
 		deltaFollowUp := renderRepositoryMonitorFollowUpPrompt(plan, deltaContext, true)
 		deltaSize := repositoryMonitorReviewContextEncodedSize(deltaOnly) + len(deltaFollowUp)
 		if deltaSize <= repositoryMonitorReviewContextMaxBytes {

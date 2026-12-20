@@ -36,7 +36,7 @@ func deltaOnlyTestPrompt(t *testing.T, mode string, files, delta []repositoryMon
 	plan := repositoryMonitorReviewPlan{
 		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{ID: "accepted", HeadSHA: "reviewed"},
 		Ledger: []repositoryMonitorReviewFinding{ledgerFinding("f-open", "P1", "pkg/f00.go", 3, "Open bug")}, Delta: delta,
-		BaseSHA: reviewContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
+		BaseRawPatches: reviewContext.RawPatches, BaseSHA: reviewContext.BaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext), DeltaChangedLines: repositoryMonitorCompareChangedLines(delta),
 	}
 	return buildRepositoryMonitorReviewPrompt(deltaOnlyTestMonitor(mode), "orka-agents", "orka", pr, reviewContext, plan)
 }
@@ -228,6 +228,14 @@ func TestRepositoryMonitorDeltaOnlyContextChainsAcrossFollowUps(t *testing.T) {
 	}
 	if !repositoryMonitorReviewDeltaOnlyApplies(deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly), plan, next, delta) {
 		t.Fatal("deltaOnly does not apply to a follow-up whose base review was itself deltaOnly")
+	}
+	monitor := deltaOnlyTestMonitor(repositoryMonitorIncrementalContextDeltaOnly)
+	for _, raw := range []bool{false, true} {
+		plan.BaseRawPatches = raw
+		result, _ := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, next, delta)
+		if result.Files[0].PatchOmitted != repositoryMonitorReviewContextPatchIncremental || result.RawPatches != raw {
+			t.Fatalf("delta-only context did not preserve raw-patch provenance from previous review, raw=%t", raw)
+		}
 	}
 	embedded.Files[0].PatchSHA256 = ""
 	plan.BaseFiles = repositoryMonitorReviewContextReviewedFiles(embedded)

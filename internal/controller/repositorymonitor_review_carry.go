@@ -163,11 +163,14 @@ func repositoryMonitorReviewFilesDisjoint(files []repositoryMonitorPullRequestFi
 	return true
 }
 
-func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext) bool {
+func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext, allowIncremental bool) bool {
 	if !reviewContext.RawPatches || reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes || reviewContext.ChangedFileCount != len(reviewContext.Files) || len(reviewContext.Files) == 0 {
 		return false
 	}
 	for _, file := range reviewContext.Files {
+		if allowIncremental && file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental && file.Patch == "" && file.Deletions == 0 {
+			continue
+		}
 		if file.Patch == "" || file.PatchOmitted != "" || !patchMatchesLineCounts(file.Patch, file.Additions, file.Deletions) {
 			return false
 		}
@@ -179,7 +182,7 @@ func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repository
 	if reviewed.Repo != current.Repo || reviewed.PRNumber != current.PRNumber || len(reviewed.Files) != len(current.Files) {
 		return false
 	}
-	if !repositoryMonitorReviewContextHasCompletePatches(reviewed) || !repositoryMonitorReviewContextHasCompletePatches(current) {
+	if !repositoryMonitorReviewContextHasCompletePatches(reviewed, true) || !repositoryMonitorReviewContextHasCompletePatches(current, false) {
 		return false
 	}
 	byPath := make(map[string]repositoryMonitorReviewContextFile, len(current.Files))
@@ -197,8 +200,14 @@ func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repository
 		seen[file.Path] = struct{}{}
 		other, ok := byPath[file.Path]
 		if !ok || other.PreviousPath != file.PreviousPath || other.Status != file.Status ||
-			other.Additions != file.Additions || other.Deletions != file.Deletions ||
-			other.Patch != file.Patch {
+			other.Additions != file.Additions || other.Deletions != file.Deletions {
+			return false
+		}
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
+			if file.PatchSHA256 != repositoryMonitorReviewedFile(other).PatchSHA256 {
+				return false
+			}
+		} else if other.Patch != file.Patch {
 			return false
 		}
 	}
