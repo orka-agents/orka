@@ -1081,7 +1081,8 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 		candidate, instructions := repositoryMonitorIncrementalReviewPromptContext(monitor, plan, candidate, delta)
 		deltaOnly := strings.TrimSpace(monitor.Spec.Review.IncrementalContext) == repositoryMonitorIncrementalContextDeltaOnly
 		coverageLost := deltaOnly && (len(delta.Files) == 0 || !repositoryMonitorReviewDeltaOnlyBaseCovers(plan, reviewContext, delta))
-		reviewable := len(reviewContext.Files) > 0 && reviewContext.ContextUnavailable == "" && !reviewContext.Truncated.Files
+		completeList := len(reviewContext.Files) > 0 || (reviewContext.ChangedFileCount == 0 && reviewContext.RawPatches)
+		reviewable := completeList && reviewContext.ContextUnavailable == "" && !reviewContext.Truncated.Files
 		if reviewable && (coverageLost || candidate.Truncated.Files || !repositoryMonitorReviewContextSupportsDelta(delta, false)) {
 			plan = repositoryMonitorDeltaRescan(plan.Base, plan.Ledger)
 		} else {

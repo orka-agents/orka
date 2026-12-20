@@ -472,7 +472,7 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 		status string
 		fixed  bool
 		mode   string
-	}{{"modified", false, "deltaOnly"}, {"modified", true, "deltaOnly"}, {"added", true, "deltaOnly"}, {"copied", true, "deltaOnly"}, {"added", true, ""}, {"copied", true, ""}} {
+	}{{"modified", false, "deltaOnly"}, {"modified", true, "deltaOnly"}, {"added", true, "deltaOnly"}, {"copied", true, "deltaOnly"}, {"added", true, ""}, {"copied", true, ""}, {"empty", true, ""}, {"empty", true, "deltaOnly"}, {"empty", false, "deltaOnly"}} {
 		t.Run(fmt.Sprintf("%s-%s-fixed-%t", tc.mode, tc.status, tc.fixed), func(t *testing.T) {
 			fixed := tc.fixed
 			f := newFullReviewLedgerFixture(t, "reverted")
@@ -484,16 +484,21 @@ func TestRepositoryMonitorDeltaOnlyLargeRevertRescansCurrentDiff(t *testing.T) {
 			}
 			pr := repositoryMonitorPullRequest{Number: 5, HeadSHA: "new", BaseSHA: "base"}
 			files := deltaOnlyTestFiles(41, 300)
-			files[0].Status = tc.status
+			remaining := 1
+			if tc.status == "empty" {
+				remaining = 0
+			} else {
+				files[0].Status = tc.status
+			}
 			previous := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files)
-			if tc.status != "modified" {
+			if remaining > 0 && tc.status != "modified" {
 				files[0].Patch = ""
 			}
-			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:1])
-			if current.Truncated.Files || tc.status != "modified" && current.Files[0].PatchOmitted == "" {
+			current := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", pr, files[:remaining])
+			if current.Truncated.Files || remaining > 0 && tc.status != "modified" && current.Files[0].PatchOmitted == "" {
 				t.Fatal("expected a reviewable current diff")
 			}
-			delta := files[1:]
+			delta := files[remaining:]
 			for i := range delta {
 				delta[i].Patch = "@@ -1,300 +0,0 @@\n" + strings.Repeat("-deleted line previously reviewed\n", 300)
 				delta[i].Additions = 0
