@@ -5154,6 +5154,48 @@ func TestACPDispatcherReservedRetryReportsOnlyBoundedStage(t *testing.T) {
 }
 
 //nolint:gocyclo // The recovery proof keeps the cross-store state transitions visible in one test.
+func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Task) (*corev1alpha1.Task, acpDispatchTarget, error) {
+	return d.reserveTaskInScan(ctx, queued, d.monitorDequeueScan(nil, time.Now()))
+}
+
+func TestACPDispatchMonitorLookupBudget(t *testing.T) {
+	d := &ACPDispatcher{}
+	queued := make([]*corev1alpha1.Task, 11)
+	for i := range queued {
+		name := fmt.Sprintf("monrev-%d", i)
+		queued[i] = &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+			Name: name, UID: types.UID(name), Labels: map[string]string{labels.LabelCreatedBy: repositoryMonitorTaskCreatedBy},
+		}}
+	}
+	queued[10].Name = "unrelated"
+	now := time.Now()
+	b := d.monitorDequeueScan(queued, now)
+	if b.remaining != 3*time.Second || b.reads != 8 {
+		t.Fatalf("unexpected initial budget: %+v", b)
+	}
+	for i, task := range queued {
+		deferred := b.deferTask(d, i, task)
+		if deferred != (i == 8 || i == 9) {
+			t.Fatalf("unexpected deferral at %d: %v", i, deferred)
+		}
+		if !deferred && i < 8 {
+			d.lookupMonitorHead(t.Context(), task, b)
+		}
+	}
+	next := d.monitorDequeueScan(queued, now.Add(time.Minute))
+	if !next.deferTask(d, 0, queued[0]) || next.deferTask(d, 8, queued[8]) {
+		t.Fatal("scan did not resume at the first deferred monitor task")
+	}
+	next.remaining = 0
+	if !next.deferTask(d, 9, queued[9]) || next.deferTask(d, 10, queued[10]) {
+		t.Fatal("exhausted time budget must only defer monitor tasks")
+	}
+	recovered := d.monitorDequeueScan(queued[:8], now.Add(time.Minute))
+	if recovered.deferTask(d, 0, queued[0]) {
+		t.Fatal("deleted cursor task blocked a fresh scan")
+	}
+}
+
 func TestACPDispatchMonitorPullRequestHeadAtDequeue(t *testing.T) {
 	for _, test := range []struct {
 		name, mode                             string
@@ -5283,6 +5325,13 @@ func testACPMonitorDequeue(t *testing.T, mode string, wantRead, wantAdmission, w
 		err = recoverACPMonitorDequeueTestTask(t, controlStore, kubeClient, task)
 	}
 	assertACPMonitorDequeue(t, dispatcher.Store, kubeClient, task, attempt.ID, reserved, err, reads, wantRead, wantAdmission, wantCancelled)
+	if mode == "error" {
+		now := time.Now()
+		if !dispatcher.monitorDequeueScan(nil, now).deferTask(dispatcher, 0, task) ||
+			dispatcher.monitorDequeueScan(nil, now.Add(time.Minute)).deferTask(dispatcher, 0, task) {
+			t.Fatal("expected a temporary backoff after failed lookup")
+		}
+	}
 }
 
 func recoverACPMonitorDequeueTestTask(t *testing.T, controlStore store.DurableControlStore, kubeClient client.Client, task *corev1alpha1.Task) error {

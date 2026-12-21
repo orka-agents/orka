@@ -153,6 +153,8 @@ type ACPDispatcher struct {
 
 	mu                        sync.Mutex
 	active                    map[types.UID]struct{}
+	monitorResume             types.UID
+	monitorRetry              map[types.UID]time.Time
 	sem                       chan struct{}
 	runtimeSessions           map[string]ACPRuntimeSessionBinding
 	parkedRuntimeReleases     map[acpParkedRuntimeReleaseKey]acpParkedRuntimeRelease
@@ -363,8 +365,12 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	d.slotsWanted.Store(false)
 	refusals := newACPRuntimePoolRefusalScan(d, fence.Epoch, time.Now().UTC())
 	capacityWaitRecords := 0
+	heads := d.monitorDequeueScan(queued, scanStarted)
 dispatchLoop:
-	for _, queuedTask := range queued {
+	for i, queuedTask := range queued {
+		if heads.deferTask(d, i, queuedTask) {
+			continue
+		}
 		select {
 		case d.sem <- struct{}{}:
 			refused, recorded := refusals.refuses(ctx, queuedTask)
@@ -379,7 +385,7 @@ dispatchLoop:
 				<-d.sem
 				continue
 			}
-			task, target, reserveErr := d.reserveTask(ctx, queuedTask)
+			task, target, reserveErr := d.reserveTaskInScan(ctx, queuedTask, heads)
 			if reserveErr != nil || task == nil {
 				<-d.sem
 				d.unmarkActive(queuedTask.UID)
@@ -4203,6 +4209,66 @@ func (d *ACPDispatcher) finalizeRecoveredTaskSessionAfterTerminal(
 	return d.reconcileUnfinalizedTaskSession(cleanupCtx, task, fence, session, cause)
 }
 
+type monitorDequeueBudget struct {
+	start     int
+	remaining time.Duration
+	reads     int
+	resumed   bool
+}
+
+func (d *ACPDispatcher) monitorDequeueScan(queued []*corev1alpha1.Task, now time.Time) *monitorDequeueBudget {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	maps.DeleteFunc(d.monitorRetry, func(_ types.UID, until time.Time) bool { return !now.Before(until) })
+	budget := &monitorDequeueBudget{remaining: 3 * time.Second, reads: 8}
+	if d.monitorResume != "" {
+		budget.start = slices.IndexFunc(queued, func(t *corev1alpha1.Task) bool { return t.UID == d.monitorResume })
+		d.monitorResume = ""
+	}
+	return budget
+}
+
+func (b *monitorDequeueBudget) deferTask(d *ACPDispatcher, index int, task *corev1alpha1.Task) bool {
+	if !monitorDequeueWorkflow(task) {
+		return false
+	}
+	if index < b.start {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, waiting := d.monitorRetry[task.UID]; waiting {
+		return true
+	}
+	if b.remaining > 0 && b.reads > 0 {
+		return false
+	}
+	if !b.resumed {
+		d.monitorResume = task.UID
+		b.resumed = true
+	}
+	return true
+}
+
+func (d *ACPDispatcher) lookupMonitorHead(ctx context.Context, task *corev1alpha1.Task, budget *monitorDequeueBudget) (string, string, bool) {
+	start := time.Now()
+	lookup, cancel := context.WithTimeout(ctx, budget.remaining)
+	defer cancel()
+	head, expected, checked := d.readMonitorDequeueHead(lookup, task)
+	budget.remaining -= time.Since(start)
+	budget.reads--
+	if !checked && ctx.Err() == nil {
+		d.mu.Lock()
+		if d.monitorRetry == nil {
+			d.monitorRetry = make(map[types.UID]time.Time)
+		}
+		d.monitorRetry[task.UID] = time.Now().Add(15 * time.Second)
+		d.mu.Unlock()
+		logf.FromContext(ctx).Info("Deferring monitor task for 15s because the pull request head or binding could not be verified", "task", client.ObjectKeyFromObject(task))
+	}
+	return head, expected, checked
+}
+
 func monitorDequeueWorkflow(task *corev1alpha1.Task) bool {
 	owner := metav1.GetControllerOf(task)
 	return (strings.HasPrefix(task.Name, "monrev-") || strings.HasPrefix(task.Name, "monrepair-")) &&
@@ -4253,7 +4319,7 @@ func monitorDequeueAttemptUnbound(attempt *store.PromptAttempt) bool {
 		attempt.DeliveryState == store.PromptDeliveryNotRequested
 }
 
-func (d *ACPDispatcher) guardMonitorPullRequestHead(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence) (bool, error) {
+func (d *ACPDispatcher) guardMonitorPullRequestHead(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, budget *monitorDequeueBudget) (bool, error) {
 	if !monitorDequeueWorkflow(task) {
 		return true, nil
 	}
@@ -4271,7 +4337,7 @@ func (d *ACPDispatcher) guardMonitorPullRequestHead(ctx context.Context, task *c
 	if attempt.ExecutionState != store.PromptExecutionQueued && attempt.ExecutionState != store.PromptExecutionReserved {
 		return false, nil
 	}
-	head, expected, checked := d.readMonitorDequeueHead(ctx, task)
+	head, expected, checked := d.lookupMonitorHead(ctx, task, budget)
 	if !checked {
 		return false, nil
 	}
@@ -4312,8 +4378,6 @@ func (d *ACPDispatcher) readMonitorDequeueHead(ctx context.Context, task *corev1
 	if d.MonitorPullRequestHead == nil || owner == nil || owner.UID == "" || owner.Kind != repositoryMonitorResourceKind || owner.APIVersion != corev1alpha1.GroupVersion.String() {
 		return "", "", false
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	reader := uncachedReader(d.APIReader, d.Client)
 	monitor := &corev1alpha1.RepositoryMonitor{}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: owner.Name}
@@ -4336,7 +4400,7 @@ func (d *ACPDispatcher) readMonitorDequeueHead(ctx context.Context, task *corev1
 }
 
 //nolint:gocyclo // Reservation and its rollback paths form one fenced state transition.
-func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Task) (*corev1alpha1.Task, acpDispatchTarget, error) {
+func (d *ACPDispatcher) reserveTaskInScan(ctx context.Context, queued *corev1alpha1.Task, budget *monitorDequeueBudget) (*corev1alpha1.Task, acpDispatchTarget, error) {
 	steps := newACPDispatchScanTimer(time.Now, false)
 	task := &corev1alpha1.Task{}
 	reader := uncachedReader(d.APIReader, d.Client)
@@ -4361,7 +4425,7 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 	if err != nil {
 		return nil, acpDispatchTarget{}, err
 	}
-	if ready, err := d.guardMonitorPullRequestHead(ctx, task, attemptID, fence); err != nil || !ready {
+	if ready, err := d.guardMonitorPullRequestHead(ctx, task, attemptID, fence, budget); err != nil || !ready {
 		return nil, acpDispatchTarget{}, err
 	}
 	var target acpDispatchTarget
