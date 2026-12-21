@@ -60,6 +60,7 @@ import (
 	"github.com/orka-agents/orka/internal/k8scaps"
 	"github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/outboundaccess"
+	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
 	"github.com/orka-agents/orka/internal/taskwait"
 	"github.com/orka-agents/orka/internal/tools"
@@ -111,6 +112,9 @@ const (
 )
 
 type TaskReconciler struct {
+	Publisher *publisherservice.Client
+
+	MonitorStore store.RepositoryMonitorStore
 	client.Client
 	APIReader                             client.Reader
 	Scheme                                *runtime.Scheme
@@ -132,6 +136,7 @@ type TaskReconciler struct {
 	AgentExecutionSnapshots               store.AgentExecutionSnapshotStore
 	RepositoryValidationBindings          tools.RepositoryValidationBindingStore
 	WorkspaceCredentialFingerprintKey     []byte
+	ArtifactCapabilitySecret              []byte
 	MCPRegistry                           *tools.Registry
 	ACPArtifactRetirer                    artifactcap.IdentityRetirer
 	ACPPublicationReclaimer               ACPPublicationReclaimer
@@ -386,6 +391,7 @@ func (r *TaskReconciler) admitNewTask(ctx context.Context, req ctrl.Request, tas
 }
 
 func (r *TaskReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	ctx = withValidatedAgentExecutionSnapshotPass(ctx)
 	log := logf.FromContext(ctx)
 
 	task := &corev1alpha1.Task{}
@@ -1817,6 +1823,15 @@ func (r *TaskReconciler) createTaskJob(ctx context.Context, task *corev1alpha1.T
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 	jobTask := task
+	if isPublicationCheck(latest) || isPublicationCheck(task) {
+		if err := verifyPublicationCheckOwner(ctx, reader, latest, r.ArtifactCapabilitySecret); err != nil {
+			if apierrors.IsNotFound(err) || errors.Is(err, errRepositoryMonitorValidationConfinement) {
+				return r.failTask(ctx, task, "publication check owner or validation inputs changed")
+			}
+			return ctrl.Result{}, err
+		}
+		jobTask = latest
+	}
 	if validationTask || latest.Spec.Type == corev1alpha1.TaskTypeAI {
 		jobTask = latest
 	}
@@ -2054,7 +2069,7 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		if err := r.syncACPWaitingForApproval(ctx, task); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+		return acpBackgroundRecheck(time.Second), nil
 	}
 
 	if task.Spec.Timeout != nil && task.Status.StartTime != nil {
@@ -2744,6 +2759,7 @@ func (r *TaskReconciler) quarantineFinalizingWorkspace(ctx context.Context, task
 		if err := r.List(ctx, &workspaceList, client.InNamespace(task.Namespace)); err != nil {
 			return err
 		}
+		workspaces = make([]workspacev1alpha1.ExecutionWorkspace, 0, len(workspaceList.Items))
 		for index := range workspaceList.Items {
 			owner := metav1.GetControllerOf(&workspaceList.Items[index])
 			if owner != nil && owner.Kind == "Task" && owner.UID == task.UID {
@@ -3607,7 +3623,7 @@ func (r *TaskReconciler) calculateRetryDelay(task *corev1alpha1.Task) time.Durat
 }
 
 func (r *TaskReconciler) collectResult(ctx context.Context, task *corev1alpha1.Task) error {
-	if r.ResultStore == nil {
+	if r.ResultStore == nil || isPublicationCheck(task) {
 		return nil
 	}
 	validationTask, err := r.repositoryMonitorValidationResultTask(ctx, task)

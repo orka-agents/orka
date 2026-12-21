@@ -2343,8 +2343,8 @@ contracts to one backend.
   names the token file in `tokenPath`, a clean absolute path; the Helm chart
   projects each adapter's token to
   `/var/run/secrets/orka.ai/storage/<adapter>/token` and writes that path.
-  Because the kubelet replaces the token before it expires, a client reads the
-  file each time it authenticates. `audience` defaults to
+  Because the kubelet replaces the token before it expires, a client checks
+  the file each time it authenticates. `audience` defaults to
   `orka.ai/storage/<adapter>`; an explicit one has at most 253 characters,
   starts with a letter or digit and uses only letters, digits and
   `. _ ~ : / @ + = -`. It must be an audience the adapter accepts and the
@@ -2396,14 +2396,23 @@ below.
 `remote.Open` dials a control connection and a bulk connection with
 `wire.Dial`: TLS 1.3 with the resolved CA bundle (system roots without one) and
 the server name, `<service>.<namespace>.svc` for a `serviceRef` unless
-`tls.serverName` overrides it. Per-call credentials ask their token source for
-the token on every call and require transport security: `remote.StaticToken`
-holds a resolved `bearerTokenSecretRef`, and `remote.FileToken` reads a
-`serviceAccountToken`'s projected `tokenPath`, so the kubelet's rotation takes
-effect without a restart. A token that cannot be read fails the call before
-it is sent (`ErrUnavailable`). A ServiceAccount token is sent only to a
-`serviceRef`: besides the configuration check, `remote.NewOptions` refuses a
-`url` for it and `Open` refuses any target other than
+`tls.serverName` overrides it. All per-call credentials require
+transport security. `remote.StaticToken` holds a resolved
+`bearerTokenSecretRef`. For a `serviceAccountToken`, the client opens the
+projected `tokenPath` on every call and checks the file identity, size and
+modification time on that handle. It reads the contents again when any of
+those change, when the last read was within two seconds of a modification,
+and at least every 30 seconds. Replace the file atomically for immediate
+rotation. An in-place rewrite that preserves both size and modification time
+can take up to 30 seconds to take effect.
+
+If the client cannot open or read the file, or detects a change during the
+read, it drops the cached credential and returns `ErrUnavailable` before
+sending the call.
+
+A ServiceAccount token is sent only to a `serviceRef`. In addition to the
+configuration check, `remote.NewOptions` refuses a `url` for it and `Open`
+refuses any target other than
 `dns:///<service>.<namespace>.svc:<port>`. `Open`
 then calls `DescribeServer` and builds `wire.NewClient` bound to the described
 dataset, the server's protocol revision, the bulk connection and the

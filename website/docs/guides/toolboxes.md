@@ -246,3 +246,62 @@ access and no Kubernetes permissions. Credentials and outbound access go
 through [connectors](./connectors.md) and
 [outbound access](../concepts/outbound-access.md); see the design issues
 linked from the toolboxes epic for approvals and Kubernetes API access.
+
+## Require a repository check before pushing
+
+Use `spec.workspace.publication.validation` when an agent Task must pass a
+repository check before publishing changes. The image supplies an executable
+`/usr/local/bin/orka-check` and `/bin/sh`. Pin the image by SHA-256 digest,
+without a tag. Choose a trusted image containing the offline dependencies and
+the checks you want to require. For example, its executable can run
+`go test -mod=vendor ./...` with the build cache under `/tmp`.
+
+```yaml
+spec:
+  type: agent
+  agentRef:
+    name: repairer
+  prompt: Fix the failing test
+  workspace:
+    intent: write
+    gitRepo: https://github.com/example/project.git
+    ref: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    expectedRemoteSHA: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    pushBranch: fix
+    publication:
+      validation:
+        image: ghcr.io/example/check@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        publicationCredentialRef:
+          name: git-push
+```
+
+Use a standalone Task with an HTTPS repository and an exact head commit.
+Omit `branch`, `subPath`, `sessionRef` and `publication.comment`. The push
+Secret reference goes **only inside validation**. This keeps an older
+controller that ignores the field from obtaining a push credential. The same
+target-write role and frozen credential checks apply. Use matching CRDs,
+controller and general worker images with artifact downloads enabled.
+
+After the agent finishes, trusted init containers restore the publisher's
+original file bytes from the pinned head artifact and apply the captured
+delta. Both downloads are verified by digest. Neither needs a repository
+credential. Checkout filters and line-ending conversions do not run, and the
+workspace has no Git history. Orka renews the short-lived download grants
+while waiting for initialization. A separate, non-root container runs the
+image's check in the read-only repository root with writable scratch space.
+It has no Git credentials, artifact capability or service account token.
+Orka requires both the deny-all network policy and the worker's network
+sandbox. Checks must work offline. The command's output goes to
+`/dev/null`. A check that needs to write into the source tree can copy the
+tree into scratch space before running. Only the original delta can be pushed.
+
+The check has a 30-minute deadline. A nonzero exit, timeout, cancellation,
+missing evidence, changed check or unavailable isolation blocks the push.
+Inspect `status.delivery.reason` and the child Task owned by the write Task.
+A passing result is bound to the exact head, patch, image, command and
+validation run. The remote branch must still match `expectedRemoteSHA`.
+If a restart interrupts validation before Orka records a publication, Orka
+stops the write. Inspect the branch and start a fresh Task if needed. Recovery
+of a recorded publication checks the original validation evidence again before
+a push. A matching child name alone cannot authorize publication.
+A Task that produces no change has nothing to validate or push.

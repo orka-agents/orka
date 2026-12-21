@@ -266,6 +266,7 @@ func (h *Handlers) decideApproval(
 	if err != nil {
 		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode approval decision: %v", err))
 	}
+	defer h.attentionApprovalReads.forget(namespace, taskName)
 	appended, err := h.executionEventStore.AppendExecutionEvent(ctx, &store.ExecutionEvent{
 		Namespace:   namespace,
 		StreamType:  events.ExecutionEventStreamTypeTask,

@@ -140,9 +140,11 @@ type Handlers struct {
 	oidcScopes                []string
 	ahp                       *ahphost.Host
 	completionLocks           *completionLocks
+	usageReports              *usageReportCache
 	substrateMCPRouter        *workerexecutor.SubstrateMCPRouter
 	chatTurns                 chatTurnStopper
 	attentionBounds           attentionBounds
+	attentionApprovalReads    *attentionApprovalReadCache
 	agentIdentityAudit        outboundaccess.AgentIdentityAuditReader
 	clusterCapabilities       k8scaps.Capabilities
 
@@ -232,8 +234,10 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 		oidcAudience:              cfg.OIDCAudience,
 		oidcScopes:                cfg.OIDCScopes,
 		ahp:                       cfg.AHP,
+		attentionApprovalReads:    newAttentionApprovalReadCache(),
 		substrateMCPRouter:        cfg.SubstrateMCPProxy.Router,
 		completionLocks:           newCompletionLocks(),
+		usageReports:              newUsageReportCache(),
 		agentIdentityAudit:        cfg.AgentIdentityAudit,
 		clusterCapabilities:       cfg.ClusterCapabilities,
 
@@ -696,79 +700,57 @@ func (h *Handlers) ListTasks(c fiber.Ctx) error {
 		opts.LabelSelector = selector
 	}
 
-	if limit == "0" {
-		if continueToken != "" {
-			return fiber.NewError(fiber.StatusBadRequest, "continue cannot be used with limit=0")
-		}
-	} else {
-		pagination, err := ParsePagination(limit, continueToken)
-		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, err.Error())
-		}
-		opts.Limit = pagination.Limit
-		opts.Continue = pagination.Continue
-	}
-
-	ctx := c.Context()
-	filteredList := false
-	var remainingItemCount *int64
-	gatewayAuthorizations := map[gatewayTaskAuthorizationKey]bool{}
-	items, continueToken, err := collectAuthorizedPages(opts.Limit, opts.Continue, func(continueToken string, pageLimit int64) ([]corev1alpha1.Task, string, error) {
-		taskList := &corev1alpha1.TaskList{}
-		pageOpts := *opts
-		pageOpts.Continue = continueToken
-		pageOpts.Limit = pageLimit
-		if err := h.listPage(ctx, taskList, &pageOpts, "tasks"); err != nil {
-			return nil, "", err
-		}
-		remainingItemCount = taskList.RemainingItemCount
-		var candidates []*corev1alpha1.Task
-		for i := range taskList.Items {
-			task := &taskList.Items[i]
-			allowed := true
-			if h.contextTokenAuthorization.Enabled() {
-				allowed, err = h.contextTokenAllowsLoadedTask(c, "listTasks", task)
-				if err != nil {
-					return nil, "", err
-				}
-			}
-			if allowed && !ahpTaskHidden(GetUserInfo(c), task) {
-				candidates = append(candidates, task)
-			}
-		}
-		h.prefetchGatewayTaskEvents(c, candidates)
-		filtered := make([]corev1alpha1.Task, 0, len(candidates))
-		for _, task := range candidates {
-			allowed, err := h.taskAccess().gatewayTaskReadableCached(c, "listTasks", task, gatewayAuthorizations)
-			if err != nil {
-				return nil, "", err
-			}
-			if allowed {
-				task.ManagedFields = nil
-				filtered = append(filtered, *task)
-			}
-		}
-		if len(filtered) != len(taskList.Items) {
-			filteredList = true
-		}
-		return filtered, taskList.Continue, nil
-	})
+	query, err := parseTaskListQuery(c)
 	if err != nil {
 		return err
 	}
-	if filteredList {
-		remainingItemCount = nil
+	access := h.newTaskListAccess(c)
+
+	if query.view == taskListViewCounts {
+		if continueToken != "" {
+			return fiber.NewError(fiber.StatusBadRequest, "continue cannot be used with view=counts")
+		}
+		counts, err := h.countTasks(c, opts, query, access)
+		if err != nil {
+			return err
+		}
+		return c.JSON(taskListCountsResponse{Items: []taskSummary{}, Counts: *counts})
 	}
 
-	response := ListResponse{
-		Items: items,
-		Metadata: ListMeta{
-			Continue:           NormalizeListContinue(continueToken),
-			RemainingItemCount: remainingItemCount,
-		},
+	var tasks []*corev1alpha1.Task
+	switch limit {
+	case "0":
+		if continueToken != "" {
+			return fiber.NewError(fiber.StatusBadRequest, "continue cannot be used with limit=0")
+		}
+		tasks, continueToken, err = h.listTasksFromReader(c, opts, query, access)
+		if err == nil && query.sort != "" {
+			sortTaskList(tasks, query.sort)
+		}
+	default:
+		pagination, parseErr := ParsePagination(limit, continueToken)
+		if parseErr != nil {
+			return fiber.NewError(fiber.StatusBadRequest, parseErr.Error())
+		}
+		opts.Limit = pagination.Limit
+		opts.Continue = pagination.Continue
+		switch {
+		case opts.Continue == "" || isTaskListCursor(opts.Continue):
+			tasks, continueToken, err = h.listTasksFromCache(c, opts, query, access)
+		case query.sortMode() != taskListSortName:
+			return fiber.NewError(fiber.StatusBadRequest, errTaskListInvalidContinue)
+		default:
+			tasks, continueToken, err = h.listTasksFromReader(c, opts, query, access)
+		}
+	}
+	if err != nil {
+		return err
 	}
 
-	return c.JSON(response)
+	return c.JSON(ListResponse{
+		Items:    renderTaskList(query.view, tasks),
+		Metadata: ListMeta{Continue: NormalizeListContinue(continueToken)},
+	})
 }
 
 func (h *Handlers) GetTask(c fiber.Ctx) error {

@@ -1,5 +1,5 @@
 import { useAppNavigate } from '@/hooks/use-app-navigate'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -23,19 +23,23 @@ import { Page } from '@/components/layout/page'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/layout/page-header'
 import { TaskStatusBadge } from './task-status-badge'
-import { useTaskListAll, useDeleteTask } from '@/hooks/use-tasks'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
+import { useDeleteTask, useTaskCounts, useTaskPage } from '@/hooks/use-tasks'
+import { useUIStore } from '@/stores/ui'
 import type { Task } from '@/schemas/task'
 import { taskTypeLabel } from '@/lib/task-status'
-import { compareTasksNewestFirst, matchesTaskFilter } from '@/lib/task-filter'
+import { normalizeTaskSearch } from '@/lib/task-list'
 import { timeAgo } from '@/lib/time'
 import { actionErrorMessage } from './action-error'
 import { isTaskDeleting } from './task-state'
-import { groupTasks, taskGroup, taskReason, finishedRevealLimit, type TaskGroup, type TaskStatusFilter } from '@/lib/task-groups'
+import { taskReason, finishedRevealLimit, type TaskGroup, type TaskStatusFilter } from '@/lib/task-groups'
 import { TaskStateBadges } from './task-state-badges'
 import { canRunAgain, taskRunAgainRef } from '@/lib/run-again'
 import { useRunAgain } from '@/hooks/use-run-again'
 
-const rowsPerReveal = 25
+export const taskListPageSize = 50
+const previewLimits: Record<TaskGroup, number> = { needsYou: 25, inProgress: 25, finished: finishedRevealLimit }
+const searchDebounceMs = 250
 
 function RunAgainButton({ task }: { task: Task }) {
   const { runAgainFromRef, isPending } = useRunAgain()
@@ -90,48 +94,59 @@ function TasksTable({ children, label }: { children: ReactNode; label: string })
   )
 }
 
+function useGroupPage(group: TaskGroup, search: string, statusFilter: TaskStatusFilter, cursor: string | undefined) {
+  const chosen = statusFilter === group
+  return useTaskPage({
+    filters: { group, search },
+    limit: chosen ? taskListPageSize : previewLimits[group],
+    cursor: chosen ? cursor : undefined,
+    view: group === 'needsYou' ? 'full' : 'summary',
+    enabled: chosen || statusFilter === 'all',
+  })
+}
+
 export function TaskList() {
-  const { data, isLoading, error: listError } = useTaskListAll('100', 10000)
-  const error = listError && (isForbiddenError(listError) || !data) ? listError : null
-  const deleteTask = useDeleteTask()
-  const navigate = useAppNavigate()
+  const namespace = useUIStore((s) => s.namespace)
   const [filter, setFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>('all')
-  const [finishedExpanded, setFinishedExpanded] = useState(false)
-  const [shownCount, setShownCount] = useState(rowsPerReveal)
+  const search = normalizeTaskSearch(useDebouncedValue(filter, searchDebounceMs))
+  const scope = `${namespace}\n${statusFilter}\n${search}`
+  const [paging, setPaging] = useState<{ scope: string; cursors: string[] }>({ scope, cursors: [] })
+  const cursors = paging.scope === scope ? paging.cursors : []
+  const cursor = cursors[cursors.length - 1]
+  const pages = {
+    needsYou: useGroupPage('needsYou', search, statusFilter, cursor),
+    inProgress: useGroupPage('inProgress', search, statusFilter, cursor),
+    finished: useGroupPage('finished', search, statusFilter, cursor),
+  }
+  const allCounts = useTaskCounts()
+  const searchCounts = useTaskCounts({ filters: { search }, enabled: search !== '' })
+  const matchingCounts = search ? searchCounts : allCounts
+  const deleteTask = useDeleteTask()
+  const navigate = useAppNavigate()
   const [pendingDelete, setPendingDelete] = useState<Task | null>(null)
   const deletingRef = useRef(false)
 
-  const tasks = useMemo(
-    () => (error ? [] : [...(data?.items ?? [])].sort(compareTasksNewestFirst)),
-    [data, error],
-  )
-  const counts = useMemo(() => {
-    const groups = groupTasks(tasks)
-    return { all: tasks.length, needsYou: groups.needsYou.length, inProgress: groups.inProgress.length, finished: groups.finished.length }
-  }, [tasks])
-  const matching = useMemo(
-    () => tasks.filter((task) => matchesTaskFilter(task, filter) && (statusFilter === 'all' || taskGroup(task) === statusFilter)),
-    [tasks, filter, statusFilter],
-  )
   const grouped = statusFilter === 'all'
-  const sections = useMemo(() => {
-    const groups = groupTasks(matching)
-    let budget = shownCount
-    const result: { group: TaskGroup; title: string; total: number; rows: Task[]; older: number }[] = []
-    for (const group of groupOrder) {
-      const all = groups[group]
-      if (all.length === 0) continue
-      const allowed = Math.min(budget, all.length)
-      const shown = group === 'finished' && !finishedExpanded ? Math.min(allowed, finishedRevealLimit) : allowed
-      budget -= allowed
-      result.push({ group, title: groupTitles[group], total: all.length, rows: all.slice(0, shown), older: allowed - shown })
-    }
-    return result
-  }, [matching, shownCount, finishedExpanded])
+  const shownGroups = groupOrder.filter((group) => grouped || group === statusFilter)
+  const queries = [allCounts, matchingCounts, ...shownGroups.map((group) => pages[group])]
+  const error = queries.find((query) => query.error && (isForbiddenError(query.error) || !query.data))?.error ?? null
+  const isLoading = !error && queries.some((query) => query.isLoading)
+  const total = error ? 0 : allCounts.data?.total ?? 0
+  const matching = matchingCounts.data
+  const matchingTotal = (grouped ? matching?.total : matching?.groups[statusFilter]) ?? 0
+  const sections = error
+    ? []
+    : shownGroups
+      .map((group) => {
+        const rows = pages[group].data?.items ?? []
+        return { group, title: groupTitles[group], rows, total: Math.max(matching?.groups[group] ?? 0, rows.length) }
+      })
+      .filter((section) => section.rows.length > 0)
   const shownTotal = sections.reduce((sum, section) => sum + section.rows.length, 0)
-  const hiddenByLimit = matching.length - sections.reduce((sum, section) => sum + section.rows.length + section.older, 0)
-  const truncated = !error && Boolean(data?.truncated)
+  const chosenPage = grouped ? undefined : pages[statusFilter]
+  const older = error || chosenPage?.isPlaceholderData ? undefined : chosenPage?.data?.metadata?.continue || undefined
+  const page = cursors.length + 1
 
   async function confirmDelete() {
     if (!pendingDelete || deletingRef.current) return
@@ -230,16 +245,13 @@ export function TaskList() {
       />
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          {tasks.length > 0 && (
+          {total > 0 && (
             <Segmented
               label="Filter tasks by status"
               value={statusFilter}
-              options={statusOptions.map((option) => ({ value: option.value, label: `${option.label} ${counts[option.value]}` }))}
+              options={statusOptions.map((option) => ({ value: option.value, label: `${option.label} ${((option.value === 'all' ? allCounts.data?.total : allCounts.data?.groups[option.value]) ?? 0).toLocaleString()}` }))}
               className="tabular-nums *:px-3 @max-4xl:w-full @max-4xl:*:flex-auto @max-lg:grid @max-lg:grid-cols-2 @max-lg:*:h-11 @max-lg:*:px-2"
-              onChange={(value) => {
-                setStatusFilter(value)
-                setShownCount(rowsPerReveal)
-              }}
+              onChange={setStatusFilter}
             />
           )}
           <div className="relative min-w-0 flex-[1_1_260px] @max-lg:basis-full">
@@ -253,24 +265,18 @@ export function TaskList() {
               className="h-10 pl-9 @max-lg:h-11"
             />
           </div>
-          {tasks.length > 0 && (
+          {total > 0 && (
             <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
-              {filter || statusFilter !== 'all' ? `${matching.length} of ${tasks.length} loaded` : `${tasks.length} loaded`}
-              {truncated ? ' · more available' : ''}
+              {search || !grouped ? `${matchingTotal.toLocaleString()} of ${total.toLocaleString()} tasks` : `${total.toLocaleString()} ${total === 1 ? 'task' : 'tasks'}`}
             </span>
           )}
         </div>
-        {truncated && (
-          <p className="text-sm text-muted-foreground" role="status">
-            Only the first {tasks.length.toLocaleString()} tasks in resource-key order were loaded, so newer tasks may be missing. More tasks exist.
-          </p>
-        )}
         {error && !isLoading && <ListAccessError error={error} resource="tasks" />}
-        {!isLoading && !error && tasks.length === 0 && (
+        {!isLoading && !error && total === 0 && shownTotal === 0 && (
           <EmptyState headline="No tasks found. Create one to get started." />
         )}
-        {!isLoading && !error && tasks.length > 0 && matching.length === 0 && (
-          <EmptyState headline={filter.trim() ? `No loaded tasks match "${filter.trim()}".` : `No loaded tasks are in "${statusOptionLabels[statusFilter]}".`} />
+        {!isLoading && !error && total > 0 && shownTotal === 0 && (
+          <EmptyState headline={page > 1 ? 'No older tasks.' : search ? `No tasks match "${search}".` : `No tasks are in "${statusOptionLabels[statusFilter]}".`} />
         )}
         {showTable && isLoading && (
           <TasksTable label="Loading tasks">
@@ -293,10 +299,10 @@ export function TaskList() {
               <section key={section.group} aria-label={section.title}>
                 {grouped && <SectionHeader title={section.title} count={section.total} />}
                 <TasksTable label={section.title}>{section.rows.map((task) => renderRow(task, section.group === 'needsYou'))}</TasksTable>
-                {section.group === 'finished' && section.older > 0 && (
+                {grouped && section.total > section.rows.length && (
                   <div className="mt-3 flex justify-center">
-                    <Button variant="outline" onClick={() => setFinishedExpanded(true)}>
-                      Show {section.older} older tasks
+                    <Button variant="outline" aria-label={`See all ${section.total.toLocaleString()} ${section.title.toLowerCase()} tasks`} onClick={() => setStatusFilter(section.group)}>
+                      See all {section.total.toLocaleString()}
                     </Button>
                   </div>
                 )}
@@ -305,12 +311,16 @@ export function TaskList() {
           </>
         )}
       </div>
-      {hiddenByLimit > 0 && (
-        <div className="flex justify-center">
-          <Button variant="outline" onClick={() => setShownCount((count) => count + rowsPerReveal)}>
-            Show more ({hiddenByLimit} remaining)
+      {!error && (page > 1 || older) && (
+        <nav aria-label="Task pages" className="flex items-center justify-center gap-3">
+          <Button variant="outline" disabled={page === 1} onClick={() => setPaging({ scope, cursors: cursors.slice(0, -1) })}>
+            Newer
           </Button>
-        </div>
+          <span className="text-[13px] text-muted-foreground tabular-nums">Page {page}</span>
+          <Button variant="outline" disabled={!older} onClick={() => { if (older) setPaging({ scope, cursors: [...cursors, older] }) }}>
+            Older
+          </Button>
+        </nav>
       )}
       <Dialog open={pendingDelete !== null} onOpenChange={(open) => { if (!open && !deleteTask.isPending) setPendingDelete(null) }}>
         <DialogContent>

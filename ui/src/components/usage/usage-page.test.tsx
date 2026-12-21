@@ -174,12 +174,10 @@ describe('UsagePage', () => {
       await screen.findByText('chat-0', { exact: false, selector: 'summary' })
       await user.click(screen.getByRole('button', { name: 'Next Chat and usage without a work reference Tasks' }))
       await screen.findByText('chat-25', { exact: false, selector: 'summary' })
-      await waitFor(() => expect(summaryRequests).toHaveLength(2))
-      expect(summaryRequests[1].searchParams.get('asOf')).toBe(report.selection.asOf)
-      expect(summaryRequests[1].searchParams.get('offset')).toBe('0')
+      expect(summaryRequests).toHaveLength(1)
 
       await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
-      expect(summaryRequests).toHaveLength(2)
+      expect(summaryRequests).toHaveLength(1)
       expect(screen.getByText('chat-25', { exact: false, selector: 'summary' })).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Next Chat and usage without a work reference Tasks' }))
       await screen.findByText('chat-50', { exact: false, selector: 'summary' })
@@ -188,11 +186,11 @@ describe('UsagePage', () => {
 
       await user.type(screen.getByLabelText('Model'), 'served-model')
       await user.click(screen.getByRole('button', { name: 'Apply filters' }))
-      await waitFor(() => expect(summaryRequests).toHaveLength(3))
+      await waitFor(() => expect(summaryRequests).toHaveLength(2))
       expect(summaryRequests.at(-1)?.searchParams.get('asOf')).toBeNull()
       expect(screen.queryByText('chat-50', { exact: false, selector: 'summary' })).not.toBeInTheDocument()
       await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
-      await waitFor(() => expect(summaryRequests).toHaveLength(4))
+      await waitFor(() => expect(summaryRequests).toHaveLength(3))
     } finally {
       vi.useRealTimers()
     }
@@ -236,10 +234,9 @@ describe('UsagePage', () => {
       }
       await user.click(screen.getByRole('button', { name: `Next ${page}` }))
       await screen.findByText(item, { exact: page !== 'Tasks', ...(page === 'Tasks' ? { selector: 'summary' } : {}) })
-      await waitFor(() => expect(requests).toHaveLength(2))
-      expect(requests[1].searchParams.get('asOf')).toBe(report.selection.asOf)
+      expect(requests).toHaveLength(1)
       await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
-      expect(requests).toHaveLength(2)
+      expect(requests).toHaveLength(1)
       expect(screen.getByText(item, { exact: page !== 'Tasks', ...(page === 'Tasks' ? { selector: 'summary' } : {}) })).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

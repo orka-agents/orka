@@ -104,7 +104,7 @@ const (
 
 	repositoryMonitorIssueAnnotationSnapshotDigest         = "orka.ai/monitor-snapshot-digest"
 	repositoryMonitorIssueAnnotationActionKind             = "orka.ai/monitor-action-kind"
-	repositoryMonitorIssueAnnotationCommandID              = "orka.ai/monitor-command-id"
+	repositoryMonitorIssueAnnotationCommandID              = labels.AnnotationMonitorCommandID
 	repositoryMonitorIssueAnnotationRuntimeAgentUID        = "orka.ai/monitor-runtime-agent-uid"
 	repositoryMonitorIssueAnnotationRuntimeAgentGeneration = "orka.ai/monitor-runtime-agent-generation"
 	repositoryMonitorIssueAnnotationRuntimeAuthUID         = "orka.ai/monitor-runtime-auth-uid"

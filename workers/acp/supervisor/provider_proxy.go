@@ -139,6 +139,7 @@ type providerProxySession struct {
 	turnPromptID                    string
 	maxTurns                        int32
 	inferenceRequests               int32
+	inferenceUsage                  map[uint64]providerproxy.ResponsesUsage
 	inflightInference               int
 	drainedInference                chan struct{}
 	turnLimitExceeded               bool
@@ -373,6 +374,7 @@ func (s *providerProxySession) activateWithMaxTurns(promptID string, maxTurns in
 	s.turnPromptID = promptID
 	s.maxTurns = maxTurns
 	s.inferenceRequests = 0
+	s.inferenceUsage = nil
 	s.turnLimitExceeded = false
 	s.admissionDone = make(chan struct{})
 	s.inferenceSuccesses = 0
@@ -1369,8 +1371,10 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		body = io.TeeReader(response.Body, capture)
 	}
 	var streamScanner *sseTerminalErrorScanner
+	var usageScanner *providerproxy.ResponsesUsageScanner
 	if !upstreamFailed && strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
 		streamScanner = &sseTerminalErrorScanner{}
+		body, usageScanner = p.observeResponseUsage(body, requestClass, response.StatusCode)
 	}
 	if !upstreamFailed {
 		session.markInferenceResponseStarted(promptID, requestClass, time.Now().UTC())
@@ -1384,6 +1388,7 @@ func (p *providerProxy) relayUpstreamResponseWithCancellation(
 		destination = &deliveredSSEWriter{w: relayed, scanner: streamScanner}
 	}
 	err := providerproxy.StreamBoundedResponse(destination, body, p.maxResponseBytes, flusher)
+	session.recordStreamUsage(promptID, seq, usageScanner, err)
 	streamFailed := func() bool {
 		if streamScanner == nil {
 			return false

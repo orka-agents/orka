@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package supervisor
+package workspacearchive
 
 import (
 	"fmt"

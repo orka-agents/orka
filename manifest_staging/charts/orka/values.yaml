@@ -75,6 +75,15 @@ controller:
   # Max active tasks per namespace (0 = unlimited)
   maxTasksPerNamespace: 0
 
+  # Different Tasks the Task controller reconciles at once (1-64). A Task is
+  # never reconciled concurrently with itself. Raise it when many Tasks are
+  # active at once and their reconciles queue behind each other.
+  taskMaxConcurrentReconciles: 4
+
+  # Different RuntimePools the RuntimePool controller reconciles at once
+  # (1-64). A pool is never reconciled concurrently with itself.
+  runtimePoolMaxConcurrentReconciles: 4
+
   # Public https base URL of the badge and status-panel images in repository
   # monitor comments. GitHub fetches comment images anonymously through its
   # image proxy, so the host must be reachable from the internet. Set to ""

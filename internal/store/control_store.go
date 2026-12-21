@@ -1,6 +1,19 @@
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+const ControllerEpochHandoffWindow = 120 * time.Millisecond
+
+func ControllerEpochCASRetryDelay(retry int, mutationContention bool) time.Duration {
+	delay := min(time.Duration(retry)*10*time.Millisecond, time.Second)
+	if mutationContention && retry <= 32 {
+		return min(delay, ControllerEpochHandoffWindow/3)
+	}
+	return delay
+}
 
 type ControllerEpochStore interface {
 	GetControllerEpoch(ctx context.Context, name string) (*ControllerEpoch, error)

@@ -3417,6 +3417,7 @@ func (acceptingArtifactReservations) Reserve(context.Context, artifactcap.Operat
 }
 
 type dispatcherPublisherServerOptions struct {
+	workspaceMerge        *harnessv2.WorkspaceMerge
 	disablePRPresentation bool
 	resolvedBaselineOID   func() string
 	inspectPrepare        func(publisherservice.PublicationPrepareRequest)
@@ -3424,6 +3425,7 @@ type dispatcherPublisherServerOptions struct {
 	inspectPullRequest    func(publisher.PullRequestIntent)
 	publishRefusalCode    string
 	refusedPublishLanded  bool
+	inspectPreflight      func()
 	preflightUnavailable  *atomic.Int32
 }
 
@@ -3479,7 +3481,12 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			var merge *harnessv2.WorkspaceMerge
+			if len(options) != 0 {
+				merge = options[0].workspaceMerge
+			}
 			writeDispatcherJSON(w, publisherservice.WorkspacePrepareResponse{
+				Merge:       merge,
 				OperationID: request.Metadata.OperationID, RequestDigest: testControlDigestForDispatcher("workspace-prepare"),
 				RepositoryID: request.Source.ID, SourceRef: request.SourceRef, BaselineOID: request.BaselineOID,
 				TreeOID: strings.Repeat("a", 40), ManifestDigest: "sha256:" + strings.Repeat("8", 64),
@@ -3495,6 +3502,9 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				t.Errorf("decode preflight: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			if len(options) > 0 && options[0].inspectPreflight != nil {
+				options[0].inspectPreflight()
 			}
 			if len(options) > 0 && options[0].preflightUnavailable != nil && options[0].preflightUnavailable.Add(-1) >= 0 {
 				w.Header().Set("Content-Type", "application/json")
@@ -5150,6 +5160,7 @@ func TestACPDispatchMonitorPullRequestHeadAtDequeue(t *testing.T) {
 		wantRead, wantAdmission, wantCancelled bool
 	}{
 		{name: "unchanged", wantRead: true, wantAdmission: true},
+		{name: "superseded before reservation", mode: "superseded", wantCancelled: true},
 		{name: "moved repair head", mode: "repair", wantRead: true, wantCancelled: true},
 		{name: "moved review head", mode: "moved", wantRead: true, wantCancelled: true},
 		{name: "restart before Task projection", mode: "restart", wantRead: true, wantCancelled: true},
@@ -5192,9 +5203,10 @@ func testACPMonitorDequeue(t *testing.T, mode string, wantRead, wantAdmission, w
 	pr := repositoryMonitorPullRequest{Number: 3, HeadSHA: strings.Repeat("a", 40)}
 	run := &store.MonitorRun{ID: "dequeue-run"}
 	name := repositoryMonitorReviewTaskName(monitor, run, pr)
-	if mode == "repair" {
+	switch mode {
+	case "repair":
 		name = repositoryMonitorRepairTaskName(monitor, pr, &store.CommandEvent{ID: "repair-command"})
-	} else if mode == "unrelated" {
+	case "unrelated":
 		name = "unrelated-task"
 	}
 	task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, pr.Number, pr.HeadSHA)
@@ -5209,9 +5221,10 @@ func testACPMonitorDequeue(t *testing.T, mode string, wantRead, wantAdmission, w
 		task.Spec.Workspace.ExpectedRemoteSHA = pr.HeadSHA
 		task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "repair", Create: true}
 	}
-	if mode == "owner" {
+	switch mode {
+	case "owner":
 		task.OwnerReferences[0].UID = "replaced-monitor"
-	} else if mode == "repo" {
+	case "repo":
 		task.Annotations[labels.AnnotationGitHubRepository] = "another/repo"
 	}
 	scheme := runtime.NewScheme()
@@ -5255,6 +5268,12 @@ func testACPMonitorDequeue(t *testing.T, mode string, wantRead, wantAdmission, w
 	}
 	if keep, err := dispatcher.settleQueuedTaskBeforeAdmission(ctx, task); err != nil || !keep || reads != 0 {
 		t.Fatalf("scan eligibility = %t, %v, reads = %d", keep, err, reads)
+	}
+	if mode == "superseded" {
+		task.Annotations[labels.AnnotationCancelRequested] = repositoryMonitorReviewSupersededMessage
+		if err := kubeClient.Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
 	}
 	reserved, _, err := dispatcher.reserveTask(ctx, task)
 	if mode == "restart" {
@@ -5308,9 +5327,13 @@ func assertACPMonitorDequeue(t *testing.T, controlStore store.DurableControlStor
 		t.Fatal(err)
 	}
 	if wantCancelled {
-		if got.ExecutionState != store.PromptExecutionCancelled || got.TerminalReason != acpPullRequestHeadChangedReason || !monitorDequeueAttemptUnbound(got) ||
-			task.Status.Phase != corev1alpha1.TaskPhaseCancelled || task.Status.Execution.Reason != acpPullRequestHeadChangedReason {
-			t.Fatalf("stale head not cancelled before admission: attempt=%+v execution=%+v", got, task.Status.Execution)
+		reason := acpPullRequestHeadChangedReason
+		if task.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+			reason = acpCancelledReason
+		}
+		if got.ExecutionState != store.PromptExecutionCancelled || got.TerminalReason != reason || !monitorDequeueAttemptUnbound(got) ||
+			task.Status.Phase != corev1alpha1.TaskPhaseCancelled || string(task.Status.Execution.Reason) != reason {
+			t.Fatalf("task not cancelled before admission: attempt=%+v execution=%+v", got, task.Status.Execution)
 		}
 	} else if got.ExecutionState == store.PromptExecutionCancelled || task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
 		t.Fatalf("unexpected cancellation: attempt=%+v execution=%+v", got, task.Status.Execution)

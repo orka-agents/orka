@@ -31,6 +31,7 @@ const (
 	maxGitHubRequestBytes          = int64(256 << 10)
 	maxGitHubReceiptURLBytes       = 2048
 	maxGitHubPullRequestCandidates = 100
+	githubPerPage                  = "per_page"
 	githubAPIVersion               = "2026-03-10"
 	githubProvider                 = "github"
 	githubPullRequestStateOpen     = "open"
@@ -82,6 +83,14 @@ func NewGitHubPRReconcilerFactory(config GitHubPRReconcilerFactoryConfig) (*GitH
 }
 
 func (f *GitHubPRReconcilerFactory) New(ctx context.Context, credentialPath string) (publisher.PullRequestReconciler, error) {
+	reconciler, err := f.newReconciler(ctx, credentialPath)
+	if err != nil {
+		return nil, err
+	}
+	return reconciler, nil
+}
+
+func (f *GitHubPRReconcilerFactory) newReconciler(ctx context.Context, credentialPath string) (*githubPRReconciler, error) {
 	if f == nil || f.apiBaseURL == nil || f.httpClient == nil {
 		return nil, apiError(ErrNotConfigured, "github_pr_not_configured", "GitHub pull request reconciliation is not configured", http.StatusServiceUnavailable, false, nil)
 	}
@@ -386,7 +395,7 @@ func verifyGitHubRepository(expected githubRepositoryIntent, actual *githubRepos
 		return githubConflict("GitHub repository canonical URL could not be interpreted")
 	}
 	canonicalURLID := strings.ToLower(parsedURL.Hostname()) + "/" + expected.fullName
-	if expected.repositoryID != actual.NodeID && expected.repositoryID != strconv.FormatInt(actual.ID, 10) && expected.repositoryID != canonicalURLID {
+	if expected.repositoryID != actual.NodeID && expected.repositoryID != strconv.FormatInt(actual.ID, 10) && !strings.EqualFold(expected.repositoryID, canonicalURLID) {
 		return githubConflict("GitHub repository ID does not match the persisted provider-stable or canonical URL identity")
 	}
 	return nil
@@ -399,10 +408,10 @@ func (r *githubPRReconciler) lookup(
 	base, head githubResolvedRepository,
 ) (publisher.PullRequestReceipt, bool, error) {
 	query := url.Values{
-		"state":    {"all"},
-		"head":     {head.intent.owner + ":" + head.intent.branch},
-		"base":     {base.intent.branch},
-		"per_page": {strconv.Itoa(maxGitHubPullRequestCandidates)},
+		"state":       {"all"},
+		"head":        {head.intent.owner + ":" + head.intent.branch},
+		"base":        {base.intent.branch},
+		githubPerPage: {strconv.Itoa(maxGitHubPullRequestCandidates)},
 	}
 	var candidates []githubPullRequest
 	headers, err := r.doJSONWithHeaders(
@@ -599,8 +608,9 @@ func githubPullRequestBody(intent publisher.PullRequestIntent, intentKey, sessio
 }
 
 type githubAPIRequestError struct {
-	retryable        bool
-	mayHaveSucceeded bool
+	retryAfterSeconds int64
+	retryable         bool
+	mayHaveSucceeded  bool
 }
 
 func (e *githubAPIRequestError) Error() string { return "GitHub REST API request failed" }
@@ -653,8 +663,12 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 	defer cancel()
 	var body io.Reader
 	if input != nil {
+		limit := maxGitHubRequestBytes
+		if _, ok := input.(githubCommentBody); ok {
+			limit = 6*MaxCommentBytes + int64(len(`{"body":""}`))
+		}
 		encoded, err := json.Marshal(input)
-		if err != nil || int64(len(encoded)) > maxGitHubRequestBytes {
+		if err != nil || int64(len(encoded)) > limit {
 			return nil, &githubAPIRequestError{}
 		}
 		body = bytes.NewReader(encoded)
@@ -670,45 +684,67 @@ func (r *githubPRReconciler) doJSONWithHeaders(
 	if input != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	mutation := method == http.MethodPost || method == http.MethodPatch
 	response, err := r.httpClient.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, &githubAPIRequestError{retryable: !errors.Is(err, errGitHubRedirect), mayHaveSucceeded: method == http.MethodPost && !errors.Is(err, errGitHubRedirect)}
+		return nil, &githubAPIRequestError{retryable: !errors.Is(err, errGitHubRedirect), mayHaveSucceeded: mutation && !errors.Is(err, errGitHubRedirect)}
 	}
 	defer response.Body.Close() //nolint:errcheck
 	limited := io.LimitReader(response.Body, r.maxResponseBytes+1)
 	data, readErr := io.ReadAll(limited)
 	if readErr != nil || int64(len(data)) > r.maxResponseBytes {
-		return nil, &githubAPIRequestError{retryable: readErr != nil || method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{retryable: readErr != nil || mutation, mayHaveSucceeded: mutation}
 	}
 	if response.StatusCode != expectedStatus {
-		mayHaveSucceeded := method == http.MethodPost && (response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity ||
+		mayHaveSucceeded := mutation && (response.StatusCode == http.StatusConflict || response.StatusCode == http.StatusUnprocessableEntity ||
 			response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError)
-		rateLimited := response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden &&
-			(response.Header.Get("Retry-After") != "" || response.Header.Get("X-RateLimit-Remaining") == "0"))
+		retryAfter := githubRateLimitSeconds(response.StatusCode, response.Header, time.Now())
 		return nil, &githubAPIRequestError{
-			retryable:        rateLimited || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
-			mayHaveSucceeded: mayHaveSucceeded,
+			retryAfterSeconds: retryAfter,
+			retryable:         retryAfter > 0 || response.StatusCode >= http.StatusInternalServerError || mayHaveSucceeded,
+			mayHaveSucceeded:  mayHaveSucceeded,
 		}
 	}
 	mediaType, _, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mediaErr != nil || (mediaType != "application/json" && mediaType != "application/vnd.github+json") {
-		return nil, &githubAPIRequestError{retryable: method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{retryable: mutation, mayHaveSucceeded: mutation}
 	}
 	if len(data) == 0 {
-		return nil, &githubAPIRequestError{retryable: method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{retryable: mutation, mayHaveSucceeded: mutation}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(output); err != nil {
-		return nil, &githubAPIRequestError{retryable: method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{retryable: mutation, mayHaveSucceeded: mutation}
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, &githubAPIRequestError{retryable: method == http.MethodPost, mayHaveSucceeded: method == http.MethodPost}
+		return nil, &githubAPIRequestError{retryable: mutation, mayHaveSucceeded: mutation}
 	}
 	return response.Header.Clone(), nil
+}
+
+func githubRateLimitSeconds(status int, header http.Header, now time.Time) int64 {
+	exhausted := header.Get("X-RateLimit-Remaining") == "0"
+	after := strings.TrimSpace(header.Get("Retry-After"))
+	if status != http.StatusTooManyRequests && (status != http.StatusForbidden || (!exhausted && after == "")) {
+		return 0
+	}
+	seconds, err := strconv.ParseInt(after, 10, 32)
+	if err != nil {
+		seconds = 0
+	}
+	if exhausted {
+		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
+			seconds = max(seconds, reset-now.Unix())
+		}
+	}
+	if seconds <= 0 {
+		return 60
+	}
+	return min(seconds, 1<<31-1)
 }
 
 func hasGitHubNextPage(link string) bool {
