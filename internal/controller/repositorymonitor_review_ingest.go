@@ -912,18 +912,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordMatchesFreshn
 	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
 		return false, nil
 	}
-	if record.ValidationStatus != repositoryMonitorValidationStatusEnvFailed {
-		return true, nil
+	if record.ValidationStatus == repositoryMonitorValidationStatusEnvFailed ||
+		(record.ValidationStatus == repositoryMonitorValidationStatusPassed && strings.TrimSpace(monitor.Spec.Validation.Image) != "") {
+		return tools.RepositoryValidationReviewSettingsMatch(ctx, r.Store, monitor, record)
 	}
-	return tools.RepositoryValidationReviewSettingsMatch(ctx, r.Store, monitor, record)
+	return true, nil
 }
 
-func repositoryMonitorReviewRecordAllowsAutomerge(monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) bool {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRecordAllowsAutomerge(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord) (bool, error) {
 	if !repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, record) {
-		return false
+		return false, nil
 	}
-	return strings.TrimSpace(monitor.Spec.Validation.Image) == "" ||
-		record.ValidationStatus == repositoryMonitorValidationStatusPassed
+	if strings.TrimSpace(monitor.Spec.Validation.Image) == "" {
+		return true, nil
+	}
+	if record.ValidationStatus != repositoryMonitorValidationStatusPassed {
+		return false, nil
+	}
+	return tools.RepositoryValidationReviewSettingsMatch(ctx, r.Store, monitor, record)
 }
 
 func parseRepositoryMonitorReviewResult(raw []byte) (*repositoryMonitorReviewResult, error) {
@@ -1214,8 +1220,15 @@ func (r *RepositoryMonitorReconciler) applyRepositoryMonitorReviewRecordToItem(c
 			item.LastReviewedHeadSHA = ""
 		}
 	}
+	allowsAutomerge := false
 	if reason == "" && record.Verdict == repositoryMonitorReviewVerdictPassed && record.HeadSHA == item.HeadSHA && item.LastReviewedHeadSHA == record.HeadSHA &&
-		repositoryMonitorReviewRecordAllowsAutomerge(monitor, record) && !repositoryMonitorAutomergeRepairStateBlocks(item.RepairState) {
+		!repositoryMonitorAutomergeRepairStateBlocks(item.RepairState) {
+		allowsAutomerge, err = r.repositoryMonitorReviewRecordAllowsAutomerge(ctx, monitor, record)
+		if err != nil {
+			return err
+		}
+	}
+	if allowsAutomerge {
 		item.AutomergeState = repositoryMonitorAutomergeStateMergeReady
 		if repositoryMonitorManagedWorkflow(monitor) && monitor.Spec.Review.Publish.Enabled {
 			item.AutomergeState = repositoryMonitorAutomergeStatePending

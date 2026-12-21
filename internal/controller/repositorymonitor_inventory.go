@@ -1742,7 +1742,7 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorReviewedHeadFresh(ctx con
 			return false, err
 		}
 		if !matches {
-			if record.ValidationStatus == repositoryMonitorValidationStatusEnvFailed && repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, &record) {
+			if repositoryMonitorReviewRecordMatchesValidationPolicy(monitor, &record) {
 				return false, nil
 			}
 			continue
