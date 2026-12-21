@@ -1,9 +1,9 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Inbox, Network, RadioTower, Send, ShieldAlert } from 'lucide-react'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Stat, StatStrip } from '@/components/ui/stat-strip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useGatewayBindings, useGatewayDeliveries, useGatewayEvents, useGatewayLedgerPagination, useGateways } from '@/hooks/use-gateways'
 import { GatewayLedgerPagination } from './gateway-pagination'
@@ -11,6 +11,7 @@ import { ListAccessError } from '@/components/ui/list-access-error'
 import { isGatewayResourceReady, isGatewayStatusFresh } from './gateway-readiness'
 import { GatewaySessionQueue } from './gateway-session-queue'
 import { GatewayBindingsTable, GatewayDeliveriesTable, GatewayEventsTable, GatewayStatusBadge } from './gateway-tables'
+import { cn } from '@/lib/utils'
 
 export function GatewayPage() {
   const eventPage = useGatewayLedgerPagination('all-events')
@@ -27,11 +28,11 @@ export function GatewayPage() {
   const pendingDeliveries = deliveryItems.filter((delivery) => ['Pending', 'Sending', 'RetryScheduled'].includes(delivery.state)).length
 
   return (
-    <div className="space-y-6">
+    <Page>
       <PageHeader
         eyebrow="External conversation plane"
-        title="Gateway switchboard"
-        description="Follow normalized messages from durable admission through Session-ordered Tasks to idempotent adapter delivery."
+        title="Gateways"
+        description="Where outside conversations come in. Follow a message from admission, through its session queue and task, to the reply the adapter delivers."
       />
 
       <SignalRail
@@ -41,7 +42,7 @@ export function GatewayPage() {
         pendingDeliveriesOnPage={pendingDeliveries}
       />
 
-      <Tabs defaultValue="gateways" className="gap-4">
+      <Tabs defaultValue="gateways" className="gap-6">
         <div className="overflow-x-auto pb-1">
           <TabsList variant="line" aria-label="Gateway operator views" onFocusCapture={(event) => (event.target as HTMLElement).scrollIntoView?.({ block: 'nearest', inline: 'nearest' })}>
             <TabsTrigger value="gateways">Gateways</TabsTrigger>
@@ -55,62 +56,69 @@ export function GatewayPage() {
           {gateways.error ? (
             <ListAccessError resource="Gateways" error={gateways.error} />
           ) : gateways.isLoading ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {Array.from({ length: 2 }).map((_, index) => <Skeleton key={index} className="h-52 rounded-xl" />)}
+            <div className="grid gap-4 md:grid-cols-2">
+              {Array.from({ length: 2 }).map((_, index) => <Skeleton key={index} className="h-52 rounded-[10px]" />)}
             </div>
           ) : (gateways.data?.items ?? []).length === 0 ? (
-            <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No Gateways are configured in this namespace.</CardContent></Card>
+            <EmptyState headline="No Gateways are configured in this namespace." />
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-2">
               {(gateways.data?.items ?? []).map((gateway) => {
                 const observed = gateway.status?.observedCapabilities
                 const capabilities = observed?.capabilities
                 const ready = isGatewayResourceReady(gateway)
                 const statusFresh = isGatewayStatusFresh(gateway)
+                const note = !statusFresh
+                  ? `Status generation ${gateway.status?.observedGeneration ?? 'unobserved'} is stale for generation ${gateway.metadata.generation ?? 'unknown'}.`
+                  : gateway.status?.message && !ready ? gateway.status.message : null
+                const enabled = [
+                  capabilities?.inboundText && 'inbound text',
+                  capabilities?.outboundText && 'outbound text',
+                  capabilities?.threads && 'threads',
+                  capabilities?.senderIdentity && 'sender identity',
+                  capabilities?.idempotentDelivery && 'idempotent delivery',
+                ].filter((label): label is string => !!label)
                 return (
-                  <Card key={gateway.metadata.name} className="overflow-hidden transition-colors hover:border-primary/50">
-                    <div className="h-1 bg-[linear-gradient(90deg,var(--color-primary),transparent_78%)]" aria-hidden="true" />
-                    <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-                      <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-lg">
-                          <RadioTower className="h-5 w-5 text-primary" />
-                          <Link to="/gateways/$gatewayId" params={{ gatewayId: gateway.metadata.name }} className="hover:underline">
-                            {gateway.metadata.name}
-                          </Link>
-                        </CardTitle>
-                        <p className="font-mono text-xs text-muted-foreground">{gateway.spec.gatewayClassName}</p>
+                  <article
+                    key={gateway.metadata.name}
+                    className={cn(
+                      'flex min-w-0 flex-col gap-4 rounded-[10px] bg-background p-5',
+                      ready ? 'border border-border' : 'border-[1.5px] border-destructive',
+                    )}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <Link
+                          to="/gateways/$gatewayId"
+                          params={{ gatewayId: gateway.metadata.name }}
+                          className="font-mono text-lg leading-tight font-bold [overflow-wrap:anywhere] hover:underline"
+                        >
+                          {gateway.metadata.name}
+                        </Link>
+                        <span className="w-fit rounded-sm border border-border px-2 py-0.5 font-mono text-xs font-medium">{gateway.spec.gatewayClassName}</span>
                       </div>
                       <GatewayStatusBadge state={ready ? 'Ready' : 'NotReady'} />
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <div className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
-                        {gateway.status?.resolvedEndpoint || 'Endpoint unresolved'}
+                    </div>
+                    <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+                      <dt className="label-mono text-muted-foreground">Endpoint</dt>
+                      <dd className="min-w-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">{gateway.status?.resolvedEndpoint || 'Endpoint unresolved'}</dd>
+                      <dt className="label-mono text-muted-foreground">Adapter</dt>
+                      <dd className="min-w-0 font-mono text-[13px] font-medium [overflow-wrap:anywhere]">
+                        {observed?.adapterName || 'Adapter not observed'}
+                        {observed?.adapterVersion && <span className="ml-2 text-muted-foreground">{observed.adapterVersion}</span>}
+                      </dd>
+                    </dl>
+                    {enabled.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {enabled.map((label) => (
+                          <span key={label} className="whitespace-nowrap rounded-sm border border-border px-2 py-0.5 font-mono text-xs font-medium">{label}</span>
+                        ))}
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {capabilities?.inboundText && <Badge variant="secondary">inbound text</Badge>}
-                        {capabilities?.outboundText && <Badge variant="secondary">outbound text</Badge>}
-                        {capabilities?.threads && <Badge variant="outline">threads</Badge>}
-                        {capabilities?.senderIdentity && <Badge variant="outline">sender identity</Badge>}
-                        {capabilities?.idempotentDelivery && <Badge variant="outline">idempotent delivery</Badge>}
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-muted-foreground">
-                        <span>{observed?.adapterName || 'Adapter not observed'}</span>
-                        <span>{observed?.adapterVersion || ''}</span>
-                      </div>
-                      {!statusFresh && (
-                        <p className="flex items-start gap-2 text-sm text-destructive">
-                          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                          Status generation {gateway.status?.observedGeneration ?? 'unobserved'} is stale for generation {gateway.metadata.generation ?? 'unknown'}.
-                        </p>
-                      )}
-                      {gateway.status?.message && !ready && statusFresh && (
-                        <p className="flex items-start gap-2 text-sm text-destructive">
-                          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                          {gateway.status.message}
-                        </p>
-                      )}
-                    </CardContent>
-                  </Card>
+                    )}
+                    {note && (
+                      <p className="rounded-md bg-well px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]">{note}</p>
+                    )}
+                  </article>
                 )
               })}
             </div>
@@ -121,7 +129,7 @@ export function GatewayPage() {
             ? <ListAccessError resource="GatewayBindings" error={bindings.error} />
             : <GatewayBindingsTable bindings={bindings.data?.items ?? []} loading={bindings.isLoading} />}
         </TabsContent>
-        <TabsContent value="queues" className="space-y-3">
+        <TabsContent value="queues" className="flex flex-col gap-3">
           {events.error ? (
             <ListAccessError resource="gateway Session queues" error={events.error} />
           ) : (
@@ -138,7 +146,7 @@ export function GatewayPage() {
             </>
           )}
         </TabsContent>
-        <TabsContent value="events" className="space-y-3">
+        <TabsContent value="events" className="flex flex-col gap-3">
           {events.error ? (
             <ListAccessError resource="gateway events" error={events.error} />
           ) : (
@@ -155,7 +163,7 @@ export function GatewayPage() {
             </>
           )}
         </TabsContent>
-        <TabsContent value="deliveries" className="space-y-3">
+        <TabsContent value="deliveries" className="flex flex-col gap-3">
           {deliveries.error ? (
             <ListAccessError resource="gateway deliveries" error={deliveries.error} />
           ) : (
@@ -173,7 +181,7 @@ export function GatewayPage() {
           )}
         </TabsContent>
       </Tabs>
-    </div>
+    </Page>
   )
 }
 
@@ -184,36 +192,28 @@ function SignalRail({ visibleEvents, queuedOnPage, tasksOnPage, pendingDeliverie
   pendingDeliveriesOnPage: number
 }) {
   const stages = [
-    { label: 'Ingress records loaded', value: visibleEvents, icon: Inbox, note: 'event page' },
-    { label: 'Queue records loaded', value: queuedOnPage, icon: Network, note: 'event page' },
-    { label: 'Task records loaded', value: tasksOnPage, icon: Bot, note: 'event page' },
-    { label: 'Pending deliveries loaded', value: pendingDeliveriesOnPage, icon: Send, note: 'delivery page' },
+    { label: 'Ingress', value: visibleEvents, note: 'messages admitted' },
+    { label: 'Queue', value: queuedOnPage, note: 'waiting in session order' },
+    { label: 'Tasks', value: tasksOnPage, note: 'being worked on' },
+    { label: 'Delivery', value: pendingDeliveriesOnPage, note: 'reply still pending' },
   ]
   return (
-    <Card className="overflow-hidden border-primary/20 bg-[radial-gradient(circle_at_18%_0%,color-mix(in_oklab,var(--color-primary)_12%,transparent),transparent_42%)]">
-      <CardContent className="p-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 bg-card/60 px-4 py-2 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">Current ledger page sample</span>
-          <span>Each value reflects only its loaded page (up to 100 records), not namespace totals.</span>
-        </div>
-        <div className="grid md:grid-cols-4">
-          {stages.map(({ label, value, icon: Icon, note }, index) => (
-            <div key={label} className="relative border-b p-4 last:border-b-0 md:border-b-0 md:border-r md:last:border-r-0">
-              {index < stages.length - 1 && (
-                <span className="absolute right-[-5px] top-1/2 z-10 hidden h-2 w-2 -translate-y-1/2 rotate-45 border-r border-t border-primary/50 bg-card md:block" aria-hidden="true" />
-              )}
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">{String(index + 1).padStart(2, '0')} · {note}</p>
-                  <p className="text-sm font-medium">{label}</p>
-                </div>
-                <Icon className="h-5 w-5 text-primary" />
-              </div>
-              <p className="mt-4 font-mono text-3xl font-semibold tabular-nums">{value}</p>
-            </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+    <section className="flex flex-col gap-2">
+      <StatStrip>
+        {stages.map(({ label, value, note }, index) => (
+          <Stat
+            key={label}
+            className="flex-[1_1_170px]"
+            value={value}
+            label={`${String(index + 1).padStart(2, '0')} · ${label}`}
+            note={note}
+            tone={index === stages.length - 1 && value > 0 ? 'pending' : 'default'}
+          />
+        ))}
+      </StatStrip>
+      <p className="text-[13px] text-muted-foreground">
+        Counts cover the loaded ledger page (up to 100 records), not the whole namespace.
+      </p>
+    </section>
   )
 }

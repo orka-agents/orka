@@ -94,7 +94,7 @@ func TestRepositoryMonitorAutomaticallyRepairsFailedCI(t *testing.T) {
 	if err := cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: jobs[0].TaskName}, &task); err != nil {
 		t.Fatalf("Get repair task() error = %v", err)
 	}
-	if task.Spec.AgentRef == nil || task.Spec.AgentRef.Name != "repairer" || task.Spec.Workspace == nil || task.Spec.Workspace.PushBranch != "feature-fix" || task.Spec.Workspace.ExpectedRemoteSHA != "head31" {
+	if task.Spec.AgentRef == nil || task.Spec.AgentRef.Name != "repairer" || task.Spec.Workspace == nil || task.Spec.Workspace.PushBranch != "feature-fix" || task.Spec.Workspace.ExpectedRemoteSHA != "head31" || task.Spec.Workspace.MergeSHA != "" {
 		t.Fatalf("repair task spec = %#v, want exact-head repair publication", task.Spec)
 	}
 	if want := "fix: repair failing CI on #31\n\nOrka-Task: " + task.Name + "\n"; task.Spec.Workspace.CommitMessage != want {

@@ -45,11 +45,10 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorValidationAllowsAutomerge
 		return false, fmt.Errorf("load readiness validation review record: %w", err)
 	}
 	if record.MonitorName != monitor.Name || record.Kind != repositoryMonitorPullRequestKind ||
-		record.Number != item.Number || record.HeadSHA != headSHA || record.Verdict != repositoryMonitorReviewVerdictPassed ||
-		!repositoryMonitorReviewRecordAllowsAutomerge(monitor, record) {
+		record.Number != item.Number || record.HeadSHA != headSHA || record.Verdict != repositoryMonitorReviewVerdictPassed {
 		return false, nil
 	}
-	return true, nil
+	return r.repositoryMonitorReviewRecordAllowsAutomerge(ctx, monitor, record)
 }
 
 func repositoryMonitorAutomergeRepairStateBlocks(state string) bool {

@@ -9,6 +9,30 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="${root}/scripts/live-github-oidc-e2e.sh"
 
+. "${root}/scripts/lib/github-oidc-e2e.sh"
+unset ORKA_GITHUB_OIDC_ALLOWED_SUBJECTS GITHUB_REPOSITORY GITHUB_REPOSITORY_OWNER_ID GITHUB_REPOSITORY_ID
+[[ "$(github_oidc_e2e_subjects)" == 'repo:orka-agents/orka:*' ]]
+GITHUB_REPOSITORY=sample-owner/project.name
+[[ "$(github_oidc_e2e_subjects)" == 'repo:sample-owner/project.name:*' ]]
+GITHUB_REPOSITORY_OWNER_ID=123
+GITHUB_REPOSITORY_ID=456
+[[ "$(github_oidc_e2e_subjects)" == 'repo:sample-owner/project.name:*,repo:sample-owner@123/project.name@456:*' ]]
+[[ "$(ORKA_GITHUB_OIDC_ALLOWED_SUBJECTS='repo:explicit/check:*' github_oidc_e2e_subjects)" == 'repo:explicit/check:*' ]]
+
+for ids in '123:' ':456' '123:*' '1?:456' '123:456,789' '123:0'; do
+  if GITHUB_REPOSITORY_OWNER_ID="${ids%:*}" GITHUB_REPOSITORY_ID="${ids#*:}" github_oidc_e2e_subjects >/dev/null 2>&1; then
+    echo 'invalid GitHub IDs were accepted' >&2
+    exit 1
+  fi
+done
+for repo in '' 'owner' 'owner/repo/other' 'owner/*' 'owner/one,other'; do
+  if GITHUB_REPOSITORY="${repo}" github_oidc_e2e_subjects >/dev/null 2>&1; then
+    echo 'invalid GitHub repository was accepted' >&2
+    exit 1
+  fi
+done
+printf '%s\n' 'ok - GitHub OIDC E2E pins both forms of the same repository identity'
+
 grep -Fq 'oidc_namespace="${ORKA_GITHUB_OIDC_NAMESPACE:-${namespace}}"' "${script}"
 grep -Fq '[[ "${namespace}" == "orka-system" ]]' "${script}"
 grep -Fq '[[ "${oidc_namespace}" == "${namespace}" ]]' "${script}"

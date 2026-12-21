@@ -1337,11 +1337,11 @@ func TestWorkspaceDeltaPathPolicy(t *testing.T) {
 		t.Fatalf("changed paths = %#v", paths)
 	}
 	for _, allowed := range []string{"internal/**", "README.md"} {
-		if !workspaceDeltaPathAllowed(allowed, []string{"internal/**", "README.md"}) {
+		if !harnessv2.WorkspaceDeltaPathAllowed(allowed, []string{"internal/**", "README.md"}) {
 			t.Fatalf("expected %q to be allowed", allowed)
 		}
 	}
-	if workspaceDeltaPathAllowed("website/sidebars.js", []string{"internal/**", "README.md"}) {
+	if harnessv2.WorkspaceDeltaPathAllowed("website/sidebars.js", []string{"internal/**", "README.md"}) {
 		t.Fatal("unexpected disallowed path match")
 	}
 }
@@ -1360,7 +1360,7 @@ func TestWorkspaceDeltaPathAllowedRecursiveGlobs(t *testing.T) {
 		{path: "docs/guide/intro.md", patterns: []string{"docs/*/intro.md"}},
 	}
 	for _, tt := range allowed {
-		if !workspaceDeltaPathAllowed(tt.path, tt.patterns) {
+		if !harnessv2.WorkspaceDeltaPathAllowed(tt.path, tt.patterns) {
 			t.Errorf("expected %q to match %v", tt.path, tt.patterns)
 		}
 	}
@@ -1374,15 +1374,15 @@ func TestWorkspaceDeltaPathAllowedRecursiveGlobs(t *testing.T) {
 		{path: "srcfile.go", patterns: []string{"src/**"}},
 	}
 	for _, tt := range denied {
-		if workspaceDeltaPathAllowed(tt.path, tt.patterns) {
+		if harnessv2.WorkspaceDeltaPathAllowed(tt.path, tt.patterns) {
 			t.Errorf("expected %q to not match %v", tt.path, tt.patterns)
 		}
 	}
 	hostile := strings.Repeat("a/", 512) + "z.txt"
-	if workspaceDeltaPathAllowed(hostile, []string{"**/b/**/c/**/d/**/e/**/*.go"}) {
+	if harnessv2.WorkspaceDeltaPathAllowed(hostile, []string{"**/b/**/c/**/d/**/e/**/*.go"}) {
 		t.Fatal("hostile path unexpectedly matched")
 	}
-	if !workspaceDeltaPathAllowed("a/x/b/y/c/z/d/w/e/final.go", []string{"a/**/b/**/c/**/d/**/e/**/*.go"}) {
+	if !harnessv2.WorkspaceDeltaPathAllowed("a/x/b/y/c/z/d/w/e/final.go", []string{"a/**/b/**/c/**/d/**/e/**/*.go"}) {
 		t.Fatal("interleaved multi-star pattern failed to match")
 	}
 }

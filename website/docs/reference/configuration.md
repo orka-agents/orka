@@ -39,12 +39,15 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.agentExecutionSnapshot.existingSecret` | `""` | Your own snapshot encryption Secret. Empty renders an empty `<release>-agent-execution-snapshot` that the controller fills on first start. Immutable after install. See [Snapshot encryption key](#snapshot-encryption-key). |
 | `controller.agentExecutionSnapshot.key` | `key` | Item inside that Secret holding 32 raw bytes or their base64 encoding. Immutable after install. |
 | `controller.enforceNamespaceIsolation` | `true` | Restrict namespace-bound API callers and default Helm RBAC to their namespace |
+| `controller.namespaceIsolation.observers` | `[]` | Exact `<namespace>/<serviceaccount>` observers that may use the observer-readable Task read routes in the watched namespace from their own namespace, as Kubernetes RBAC grants them. Empty renders no flag. Grant each observer `get` and `list` on `tasks` with a RoleBinding in the watched namespace; read the warnings in [Namespace isolation observers](api-authorization.md#namespace-isolation-observers) first. |
 | `service.port` | `8080` | Controller Service port used by controller and Publisher in-cluster URLs. |
 | `clusterDomain` | `cluster.local` | Cluster DNS domain for the fully qualified controller API and provider proxy URLs the chart passes to the controller. Native workspace runtimes cannot resolve `<service>.<namespace>.svc`. |
 | `controller.apiPort` | `8080` | Controller container listener and Service target port. |
 | `controller.metricsPort` | `8081` | Metrics endpoint port |
 | `controller.healthPort` | `8082` | Health probe port |
 | `controller.logLevel` | `info` | Log level (debug/info/warn/error) |
+| `controller.taskMaxConcurrentReconciles` | `4` | Sets `--task-max-concurrent-reconciles`: different Tasks the Task controller reconciles at once (1-64). A Task is never reconciled concurrently with itself. Raise it when many Tasks are active at once and their reconciles queue behind each other. |
+| `controller.runtimePoolMaxConcurrentReconciles` | `4` | Sets `--runtime-pool-max-concurrent-reconciles`: different RuntimePools the RuntimePool controller reconciles at once (1-64). A pool is never reconciled concurrently with itself. |
 | `controller.repositoryMonitorCommentAssetBaseURL` | `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). `""` shows text labels instead |
 | `controller.dashboard.enabled` | `false` | Serve the [web dashboard](../guides/ui.md) on the API port. |
 | `controller.connectors.enabled` / `controller.connectors.callbackBaseUrl` | `false` / `""` | Enable per-person [connectors](../guides/connectors.md), and the public https origin the OAuth provider redirects back to. |
@@ -66,6 +69,9 @@ tags; development charts use the rolling `0.0.0-dev` tag. See
 | `controller.acpRuntime.pool.clusterDNS` | `false` | Sets `--acp-runtime-pool-cluster-dns`. Re-opens recursive DNS from runtime Pods; see [ACP runtime Pods have no DNS](../operations/upgrading.md#runtime-pod-dns). |
 | `controller.acpRuntime.dispatch.maxConcurrentTasks` | `4` | Agent Tasks the controller runs through ACP runtimes at once, across all RuntimePools (1-1000). Raise it with `pool.maxRunningPrompts`: each running prompt holds one place. A coordinator waiting on ACP child Tasks keeps its place, so keep this above the number of coordinators that can wait at once. |
 | `controller.acpRuntime.upgradeDrain.*` | enabled | Two-phase planned-upgrade admission closure and RuntimePool drain settings. |
+| `controller.acpRuntime.nodeSelector` | `{}` | Node selector merged into built-in RuntimePool Pods. `kubernetes.io/os` stays `linux`. See [Dedicated nodes for built-in runtime Pods](../operations/agent-runtime-security.md#dedicated-nodes-for-built-in-runtime-pods). |
+| `controller.acpRuntime.tolerations` | `[]` | Kubernetes tolerations added to built-in RuntimePool Pods. |
+| `controller.acpRuntime.runtimeClassName` | `""` | RuntimeClass for built-in RuntimePool Pods. Empty uses the cluster default. |
 | `controller.acpRuntime.toolboxes.enabled` | `false` | Let built-in Agents declare `runtime.toolboxes`, read-only tool images bound into runtime Pods. See [Toolboxes](../guides/toolboxes.md). |
 | `controller.acpRuntime.toolboxes.allowedRegistries` | `[]` | Registry hosts or host/path prefixes toolbox images may come from. Empty allows nothing. |
 | `controller.acpRuntime.toolboxes.imagePullSecrets` | `[]` | Secret names in the runtime namespace added to runtime Pod `imagePullSecrets` when toolboxes are bound. Never mounted into containers. |
@@ -548,6 +554,7 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--watch-namespace` | required | One non-empty watched namespace. Its `orka.ai/controller-mode` label must match; the controller adds it when absent. |
 | `--claim-namespace-mode` | `true` | Label an unlabeled watched namespace with the controller's mode on first start. Set `false` to require an operator-applied label. |
 | `--enforce-namespace-isolation` | `false` | Restrict users to their ServiceAccount's namespace |
+| `--namespace-isolation-observers` | `""` | Comma-separated exact `<namespace>/<serviceaccount>` observers that may use the routes marked `Observer read` (the Task record and its evidence) in `--watch-namespace` from their own namespace, as Kubernetes RBAC grants them. Startup fails on an empty entry, a wildcard, a missing part, a `:`, surrounding whitespace, a duplicate, an invalid name, or an entry in a namespace Orka uses. No environment variable sets it. See [Namespace isolation observers](api-authorization.md#namespace-isolation-observers). Helm: `controller.namespaceIsolation.observers` |
 | `--max-tasks-per-namespace` | `0` | Max admitted tasks per namespace (0 = unlimited, at most 4096). A Pending task waiting for a slot does not count. |
 | `--repository-monitor-comment-asset-base-url` | `ORKA_REPOSITORY_MONITOR_COMMENT_ASSET_BASE_URL` env, even when empty, or `https://orka-agents.github.io/orka/bot/v1` | Public `https` base URL of the [repository monitor comment images](../guides/repository-monitors.md#comment-images). An empty or invalid value shows text labels instead |
 | `--acp-permission-timeout` | `ORKA_ACP_PERMISSION_TIMEOUT` env or `0` | How long built-in runtimes wait for the answer to a permission request, between `1m` and `1h`. Bounds how long a Task's requester has to decide a [held permission request](../guides/human-approval-v2.md#permission-requests-from-built-in-runtimes). `0` keeps the runtime default of 5m |
@@ -625,7 +632,11 @@ See [charts/orka/values.yaml](https://github.com/orka-agents/orka/blob/main/char
 | `--acp-runtime-pool-max-running-prompts` | `4` | Concurrent prompts in each new built-in runtime RuntimePool; cannot exceed `--acp-runtime-pool-max-resident-sessions`. |
 | `--acp-runtime-pool-max-resident-sessions` | `10` | Resident RuntimeSessions in each new built-in runtime RuntimePool (1-1000). |
 | `--acp-runtime-pool-cluster-dns` | `false` | Give ACP runtime Pods cluster DNS and DNS egress to kube-dns instead of host aliases for the controller API and provider proxy. Re-opens recursive DNS from runtime Pods, so their processes can send data to outside nameservers through lookups. Needed only for a short `--controller-url` or an operator-added egress route reached by host name. Changing it rolls every RuntimePool through drain and replacement. See [ACP runtime Pods have no DNS](../operations/upgrading.md#runtime-pod-dns). |
+| `--controller-epoch-interlock-hold` | `false` | Reuse a Kubernetes mutation lock across eligible batches for up to 500 ms of idle time. New batches stop reusing it at five seconds. Set `ORKA_CONTROLLER_EPOCH_INTERLOCK_HOLD=true` only after every controller and rollback target supports takeover requests. Drain writers and release the lock before changing versions. |
 | `--acp-dispatch-max-concurrent-tasks` | `4` | Agent Tasks the controller runs through ACP runtimes at once, across all RuntimePools (1-1000). Each running prompt holds one place, so pool capacity above this value is not used. A coordinator Task waiting on ACP child Tasks keeps its place, so keep this above the number of coordinators that can wait at once. |
+| `--acp-runtime-node-selector` / `ORKA_ACP_RUNTIME_NODE_SELECTOR` | `""` | Comma-separated `key=value` node selector merged into built-in RuntimePool Pods. `kubernetes.io/os=linux` always stays; another value for it is rejected. Workspace-backed pools are placed by their provider. |
+| `--acp-runtime-tolerations` / `ORKA_ACP_RUNTIME_TOLERATIONS` | `""` | JSON array of Kubernetes tolerations added to built-in RuntimePool Pods. |
+| `--acp-runtime-class-name` / `ORKA_ACP_RUNTIME_CLASS_NAME` | `""` | RuntimeClass for built-in RuntimePool Pods. Empty uses the cluster default. |
 | `--acp-provider-proxy-namespace` / `ORKA_ACP_PROVIDER_PROXY_NAMESPACE` | `""` | Approved provider-proxy namespace selector. The Helm chart uses its release namespace when the proxy is enabled. |
 | `--acp-provider-proxy-base-url` / `ORKA_ACP_PROVIDER_PROXY_BASE_URL` | unset | Authenticated provider-proxy URL injected into built-in RuntimePools. Its Service must have a ClusterIP, which the controller writes into the runtime Pods' `hostAliases`; the controller needs `get` on Services in `--acp-provider-proxy-namespace`. Native Substrate workspaces need the fully qualified Service name (`<service>.<namespace>.svc.<cluster domain>`); Core refuses `<service>.<namespace>.svc` for them. |
 | `--acp-provider-proxy-pod-labels` / `ORKA_ACP_PROVIDER_PROXY_POD_LABELS` | `orka.ai/network-role=provider-auth-proxy` | Exact Pod labels selected by RuntimePool egress policy. |
@@ -963,7 +974,7 @@ environment variables.
 | `ORKA_CODE_EXEC_BACKEND` | `kubernetes` | `kubernetes` runs each call in its own Job. `in-process` runs it as a child of the calling process. |
 | `ORKA_CODE_EXEC_K8S_IMAGE` | unset | Image for every language; overrides the per-language images. |
 | `ORKA_CODE_EXEC_K8S_PYTHON_IMAGE` | `python:3.12-alpine` | Python image. |
-| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:22-alpine` | JavaScript image. |
+| `ORKA_CODE_EXEC_K8S_NODE_IMAGE` | `node:24-alpine` | JavaScript image. |
 | `ORKA_CODE_EXEC_K8S_BASH_IMAGE` | `bash:5.2` | Bash image. |
 | `ORKA_CODE_EXEC_K8S_CPU_REQUEST` / `_CPU_LIMIT` | `50m` / `500m` | Job container CPU. |
 | `ORKA_CODE_EXEC_K8S_MEMORY_REQUEST` / `_MEMORY_LIMIT` | `64Mi` / `256Mi` | Job container memory. |

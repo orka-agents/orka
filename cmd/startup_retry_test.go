@@ -288,7 +288,7 @@ func TestRetryStartupStepCreatesManagerOnceAPIServerIsReachable(t *testing.T) {
 		if strings.Contains(line, "not reachable yet; retrying") {
 			retries++
 			if !strings.Contains(line, `"Kubernetes API server"`) || !strings.Contains(line, `"attempt"`) ||
-				!strings.Contains(line, "connection refused") {
+				!strings.Contains(line, "connection-refused") {
 				t.Errorf("retry log %s lacks the dependency, attempt or connection error", line)
 			}
 		}
@@ -411,6 +411,231 @@ func setPublisherEnv(t *testing.T, baseURL string) {
 	t.Setenv("ORKA_ACP_ARTIFACT_CAPABILITY_SECRET_FILE", "")
 }
 
+func TestPublisherRetryHandlesStalledFirstRead(t *testing.T) {
+	t.Run("headers", func(t *testing.T) { checkStalledPublisherRead(t, false) })
+	t.Run("body", func(t *testing.T) { checkStalledPublisherRead(t, true) })
+}
+
+func checkStalledPublisherRead(t *testing.T, flushHeaders bool) {
+	t.Helper()
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("unexpected mutation")
+			return
+		}
+		if attempts.Add(1) == 1 {
+			if flushHeaders {
+				w.WriteHeader(http.StatusOK)
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Error(err)
+				}
+			}
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{
+			Protocol: publisherservice.ProtocolVersion,
+			Limits:   publisherservice.CapabilityLimits{MaxWorkspaceArtifactBytes: 4096},
+		})
+	}))
+	t.Cleanup(server.Close)
+	setPublisherEnv(t, server.URL)
+	retry := newStartupRetry(logr.Discard(), time.Now())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	client, _, limit, err := workspacePublisherClientFromEnv(ctx, retry)
+	if err != nil || client == nil || limit != 4096 || attempts.Load() != 2 {
+		t.Fatal("stalled startup capability read did not recover on the next attempt")
+	}
+}
+
+func publisherProbeError(t *testing.T, cause error) error {
+	t.Helper()
+	client, err := publisherservice.NewClient(publisherservice.ClientConfig{
+		BaseURL:          "http://publisher.invalid",
+		BearerToken:      []byte(strings.Repeat("a", 32)),
+		CapabilitySecret: []byte(strings.Repeat("b", publisherservice.MinSecretBytes)),
+		HTTPClient:       &http.Client{Transport: &http.Transport{DialContext: failingDial(cause)}},
+	})
+	if err != nil {
+		t.Fatal("failed to build synthetic client")
+	}
+	_, err = client.Capabilities(t.Context())
+	if !errors.Is(publisherservice.TransportCause(err), cause) {
+		t.Fatal("missing underlying transport failure")
+	}
+	return err
+}
+
+func TestPublisherProbePreservesResolverSchedule(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	probe := publisherProbe{window: publisherInitialWindow, initialDelay: wait}
+	for i, cause := range []error{
+		context.DeadlineExceeded,
+		&net.DNSError{IsTimeout: true},
+		&net.DNSError{IsTemporary: true, UnwrapErr: syscall.ECONNREFUSED},
+		context.DeadlineExceeded,
+	} {
+		err := publisherProbeError(t, cause)
+		if !isTransientPublisherError(err) {
+			t.Fatal("transient transport rejected")
+		}
+		if probe.window != publisherInitialWindow<<i {
+			t.Fatal("timeout-only startup changed read cadence")
+		}
+		if got := probe.nextDelay(err, wait<<i); got != wait<<i || !probe.until.IsZero() || probe.shortWaits != 0 {
+			t.Fatal("resolver failure triggered fast polling")
+		}
+	}
+	if probe.window != 4*time.Second {
+		t.Fatal("fifth read window changed")
+	}
+	err := publisherProbeError(t, &net.DNSError{IsNotFound: true, IsTemporary: true, UnwrapErr: syscall.ECONNREFUSED})
+	if isTransientPublisherError(err) {
+		t.Fatal("permanent DNS failure was retried")
+	}
+}
+
+func TestPublisherProbeStartsOnlyOnce(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	refusal := publisherProbeError(t, syscall.ECONNREFUSED)
+	timeout := publisherProbeError(t, context.DeadlineExceeded)
+	probe := publisherProbe{window: 2 * time.Second, initialDelay: wait}
+	if delay := probe.nextDelay(refusal, 800*time.Millisecond); delay != wait || probe.window != publisherInitialWindow {
+		t.Fatal("refusal did not reset read window and delay")
+	}
+	until := probe.until
+	if !until.After(time.Now()) || until.After(time.Now().Add(2*time.Second)) {
+		t.Fatal("probe time limit changed")
+	}
+	for i := 1; i < 20; i++ {
+		if probe.nextDelay(timeout, 2*wait) != wait || probe.window != publisherInitialWindow {
+			t.Fatal("expected bounded fast retries")
+		}
+	}
+	if probe.nextDelay(refusal, 2*wait) != 2*wait || probe.window != publisherInitialWindow || !probe.until.Equal(until) {
+		t.Fatal("refusal extended the bounded probe")
+	}
+	probe.shortWaits = 1
+	probe.until = time.Now().Add(-time.Second)
+	if probe.nextDelay(refusal, 2*wait) != 2*wait || probe.window != publisherInitialWindow {
+		t.Fatal("expired probe was restarted")
+	}
+	if probe.nextDelay(timeout, 4*wait) != 4*wait || probe.window != 2*publisherInitialWindow {
+		t.Fatal("ordinary retry growth did not resume")
+	}
+}
+
+func TestPublisherProbeRecoversAfterFourRefusalsAndStalledRead(t *testing.T) {
+	address := closedAddress(t)
+	setPublisherEnv(t, "http://"+address)
+	var refusals int
+	var requests atomic.Int32
+	log := funcr.New(func(_, line string) {
+		if !strings.Contains(line, "connection-refused") {
+			return
+		}
+		refusals++
+		if refusals != 4 {
+			return
+		}
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Fatal("failed to bind synthetic publisher")
+		}
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Error("unexpected mutation")
+				return
+			}
+			if requests.Add(1) == 1 {
+				<-r.Context().Done()
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(publisherservice.CapabilitiesResponse{
+				Protocol: publisherservice.ProtocolVersion,
+				Limits:   publisherservice.CapabilityLimits{MaxWorkspaceArtifactBytes: 4096},
+			})
+		}))
+		_ = server.Listener.Close()
+		server.Listener = listener
+		server.Start()
+		t.Cleanup(server.Close)
+	}, funcr.Options{})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	client, _, limit, err := workspacePublisherClientFromEnv(ctx, newStartupRetry(log, time.Now()))
+	if err != nil || client == nil || limit != 4096 || refusals != 4 || requests.Load() != 2 {
+		t.Fatal("startup did not recover from confirmed refusals and a stalled read")
+	}
+}
+
+func TestPublisherReadTimeoutRespectsSharedDeadline(t *testing.T) {
+	retry := newStartupRetry(logr.Discard(), time.Now())
+	if retry.publisherReadTimeout(250*time.Millisecond) != 250*time.Millisecond {
+		t.Fatal("initial window was not applied")
+	}
+	retry.deadline = time.Now().Add(time.Second)
+	if retry.publisherReadTimeout(2*time.Second) > time.Second {
+		t.Fatal("read could exceed the shared deadline")
+	}
+	retry.deadline = time.Now().Add(-time.Second)
+	if retry.publisherReadTimeout(2*time.Second) > 0 {
+		t.Fatal("read still has time after the deadline")
+	}
+	if (startupRetry{}).publisherReadTimeout(time.Millisecond) != 10*time.Second {
+		t.Fatal("single attempt unexpectedly shortened")
+	}
+}
+
+func TestPublisherDNSTransportClassification(t *testing.T) {
+	for _, c := range []struct {
+		dns       *net.DNSError
+		transient bool
+		reason    string
+	}{
+		{&net.DNSError{IsTimeout: true}, true, "dns"},
+		{&net.DNSError{IsTemporary: true}, true, "dns"},
+		{&net.DNSError{IsNotFound: true}, false, "dns-not-found"},
+		{&net.DNSError{}, false, "dns-permanent"},
+	} {
+		client, err := publisherservice.NewClient(publisherservice.ClientConfig{
+			BaseURL:          "http://publisher.invalid",
+			BearerToken:      []byte(strings.Repeat("a", 32)),
+			CapabilitySecret: []byte(strings.Repeat("b", publisherservice.MinSecretBytes)),
+			HTTPClient:       &http.Client{Transport: &http.Transport{DialContext: failingDial(c.dns)}},
+		})
+		if err != nil {
+			t.Fatal("failed to construct Publisher fixture")
+		}
+		_, err = client.Capabilities(t.Context())
+		if !errors.Is(publisherservice.TransportCause(err), c.dns) || errors.Is(err, c.dns) {
+			t.Fatal("unexpected Publisher transport wrapping")
+		}
+		if isTransientPublisherError(err) != c.transient || startupFailureClass(err) != c.reason {
+			t.Fatalf("unexpected retry classification for %s", c.reason)
+		}
+	}
+}
+
+func TestPublisherRetryKeepsSharedDeadlineAndLimit(t *testing.T) {
+	now := time.Now()
+	base := newStartupRetry(logr.Discard(), now)
+	publisher := base.forPublisher()
+	if publisher.initialDelay != 100*time.Millisecond || base.initialDelay != time.Second ||
+		publisher.maxDelay != base.maxDelay || !publisher.deadline.Equal(base.deadline) ||
+		!publisher.deadline.Equal(now.Add(startupRetryBudget)) {
+		t.Fatal("Publisher tuning changed the shared retry policy")
+	}
+	base.initialDelay = time.Millisecond
+	if base.forPublisher().initialDelay != base.initialDelay {
+		t.Fatal("Publisher tuning extended a shorter wait")
+	}
+}
+
 func TestWorkspacePublisherClientFromEnvWaitsForPublisher(t *testing.T) {
 	const wantLimit = int64(64 << 20)
 	address := closedAddress(t)
@@ -426,7 +651,7 @@ func TestWorkspacePublisherClientFromEnvWaitsForPublisher(t *testing.T) {
 		if publisher != nil || !strings.Contains(args, "not reachable yet; retrying") {
 			return
 		}
-		if !strings.Contains(args, `"Workspace/Publisher"`) || !strings.Contains(args, "transport failed") {
+		if !strings.Contains(args, `"Workspace/Publisher"`) || !strings.Contains(args, "connection-refused") {
 			t.Errorf("retry log %s lacks the dependency or the error", args)
 		}
 		listener, err := net.Listen("tcp", address)
@@ -507,6 +732,33 @@ func TestACPToolboxPolicyValidatesFlagsWithoutAnAPIServer(t *testing.T) {
 		if (got.UnavailableReason != "") != wantUnavailable {
 			t.Fatalf("API server %s: UnavailableReason = %q, want unavailable %v",
 				gitVersion, got.UnavailableReason, wantUnavailable)
+		}
+	}
+}
+
+func TestStartupTimingClassDoesNotLogTransportDetails(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		class string
+	}{
+		{syscall.ECONNREFUSED, "connection-refused"},
+		{syscall.ECONNRESET, "connection-reset"},
+		{syscall.ENETUNREACH, "unreachable"},
+		{syscall.EHOSTUNREACH, "unreachable"},
+		{context.DeadlineExceeded, "timeout"},
+		{context.Canceled, "cancelled"},
+		{&net.DNSError{Name: "hidden.orka.ai", IsTemporary: true}, "dns"},
+		{errors.New("hidden.orka.ai"), "other"},
+	} {
+		var logLine string
+		log := funcr.New(func(_, args string) { logLine = args }, funcr.Options{})
+		retry := testStartupRetry(log, time.Second, time.Millisecond, time.Millisecond)
+		wrapped := fmt.Errorf("hidden.orka.ai: %w", tc.cause)
+		_, err := retryStartupStep(t.Context(), retry, "Kubernetes discovery",
+			func(error) bool { return false }, func() (int, error) { return 0, wrapped })
+		if err != wrapped || strings.Contains(logLine, "hidden.orka.ai") ||
+			!strings.Contains(logLine, tc.class) || !strings.Contains(logLine, "elapsed") {
+			t.Errorf("unexpected startup diagnostics for %s", tc.class)
 		}
 	}
 }

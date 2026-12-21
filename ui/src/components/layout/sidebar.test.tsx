@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@/test/test-utils'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
+import { serveTasks } from '@/test/mocks/task-list'
+import type { Task } from '@/schemas/task'
 import userEvent from '@testing-library/user-event'
+import { act } from '@testing-library/react'
 
 vi.mock('zustand/middleware', () => ({
   persist: (fn: unknown) => fn,
@@ -25,13 +28,17 @@ import { Sidebar } from './sidebar'
 
 describe('Sidebar', () => {
   beforeEach(() => {
-    useUIStore.setState({ sidebarCollapsed: false, theme: 'light', namespace: 'default' })
+    useUIStore.setState({ sidebarCollapsed: false, mobileSidebarOpen: false, theme: 'light', namespace: 'default' })
     useAuthStore.setState({ token: 'test-token' })
   })
 
-  it('renders all 6 nav items', () => {
+  it('renders every nav item under its group', () => {
     render(<Sidebar />)
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
+    expect(screen.getByText('Home')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Operations' })).toHaveAttribute('href', '/operations')
+    expect(screen.getByText('Work')).toBeInTheDocument()
+    expect(screen.getByText('Automate')).toBeInTheDocument()
+    expect(screen.getByText('Platform')).toBeInTheDocument()
     expect(screen.getByText('Chat')).toBeInTheDocument()
     expect(screen.getByText('Tasks')).toBeInTheDocument()
     expect(screen.getByText('Sessions')).toBeInTheDocument()
@@ -71,19 +78,19 @@ describe('Sidebar', () => {
 
   it('active nav item has correct styling', () => {
     render(<Sidebar />)
-    const dashboardLink = screen.getByText('Dashboard').closest('a')
-    expect(dashboardLink).toHaveAttribute('aria-current', 'page')
-    expect(dashboardLink?.className).toContain('bg-accent text-foreground')
+    const homeLink = screen.getByText('Home').closest('a')
+    expect(homeLink).toHaveAttribute('aria-current', 'page')
+    expect(homeLink?.className).toContain('bg-well font-bold text-foreground')
     const tasksLink = screen.getByText('Tasks').closest('a')
     expect(tasksLink).not.toHaveAttribute('aria-current')
-    expect(tasksLink?.className).not.toContain('bg-accent text-foreground')
+    expect(tasksLink?.className).not.toContain('bg-well font-bold')
     expect(tasksLink?.className).toContain('text-muted-foreground')
   })
 
   it('collapsed sidebar hides labels', () => {
     useUIStore.setState({ sidebarCollapsed: true })
     render(<Sidebar />)
-    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
+    expect(screen.queryByText('Home')).not.toBeInTheDocument()
     expect(screen.queryByText('Chat')).not.toBeInTheDocument()
     expect(screen.queryByText('Tasks')).not.toBeInTheDocument()
   })
@@ -92,19 +99,10 @@ describe('Sidebar', () => {
     useUIStore.setState({ sidebarCollapsed: true })
     render(<Sidebar />)
     expect(screen.getByRole('link', { name: 'Tasks' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('title', 'Dashboard')
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('title', 'Home')
   })
 
-  it('toggle button collapses sidebar', async () => {
-    const user = userEvent.setup()
-    render(<Sidebar />)
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
-    const toggleButton = screen.getByRole('button', { name: /collapse sidebar/i })
-    await user.click(toggleButton)
-    expect(useUIStore.getState().sidebarCollapsed).toBe(true)
-  })
-
-  it('auto-collapses below the md breakpoint and overlays when expanded', async () => {
+  it('is hidden below the md breakpoint until opened as an overlay drawer', async () => {
     const original = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query === '(max-width: 767px)',
@@ -113,52 +111,112 @@ describe('Sidebar', () => {
     })) as unknown as typeof window.matchMedia
     try {
       const user = userEvent.setup()
+      const opener = document.createElement('button')
+      document.body.appendChild(opener)
       render(<Sidebar />)
-      expect(screen.getByRole('complementary').className).toContain('w-16')
+      expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Tasks' })).not.toBeInTheDocument()
       expect(useUIStore.getState().sidebarCollapsed).toBe(false)
-      expect(useUIStore.getState().mobileSidebarOpen).toBe(false)
       expect(screen.queryByTestId('sidebar-backdrop')).not.toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: /expand sidebar/i }))
+      const open = () => {
+        opener.focus()
+        act(() => useUIStore.getState().setMobileSidebarOpen(true))
+      }
+      open()
       const drawer = screen.getByRole('dialog', { name: 'Navigation' })
       expect(drawer.className).toContain('max-md:fixed')
       expect(drawer).toHaveAttribute('aria-modal', 'true')
       expect(drawer.contains(document.activeElement)).toBe(true)
       expect(screen.getByTestId('sidebar-backdrop')).toBeInTheDocument()
       expect(useUIStore.getState().sidebarCollapsed).toBe(false)
+      expect(screen.queryByRole('button', { name: /collapse sidebar/i })).not.toBeInTheDocument()
 
       const links = screen.getAllByRole('link')
-      links[links.length - 1].focus()
+      const namespace = screen.getByRole('combobox', { name: 'Namespace' })
+      namespace.focus()
       await user.tab()
       expect(drawer.contains(document.activeElement)).toBe(true)
       expect(document.activeElement).toBe(links[0])
       await user.tab({ shift: true })
-      expect(document.activeElement).toBe(links[links.length - 1])
+      expect(document.activeElement).toBe(namespace)
 
       await user.keyboard('{Escape}')
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: /expand sidebar/i }))
+      expect(document.activeElement).toBe(opener)
 
-      await user.click(screen.getByRole('button', { name: /expand sidebar/i }))
-
+      open()
       await user.click(screen.getByText('Tasks'))
       expect(useUIStore.getState().mobileSidebarOpen).toBe(false)
       expect(screen.queryByTestId('sidebar-backdrop')).not.toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: /expand sidebar/i }))
+      open()
       await user.click(screen.getByTestId('sidebar-backdrop'))
       expect(useUIStore.getState().mobileSidebarOpen).toBe(false)
       expect(useUIStore.getState().sidebarCollapsed).toBe(false)
+      opener.remove()
     } finally {
       window.matchMedia = original
     }
   })
 
-  it('collapse toggle exposes an accessible name reflecting its state', () => {
-    useUIStore.setState({ sidebarCollapsed: true })
+  it('shows the namespace picker at the foot of the sidebar', () => {
     render(<Sidebar />)
-    expect(
-      screen.getByRole('button', { name: /expand sidebar/i }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent('default')
+  })
+
+  describe('counts', () => {
+    const task = (name: string, phase: string) => ({ metadata: { name, namespace: 'default' }, spec: { type: 'agent' }, status: { phase } })
+    const approval = (id: string) => ({ id })
+
+    it('shows live tasks, pending approvals and list totals with accessible names', async () => {
+      server.use(
+        serveTasks([task('a', 'Running'), task('b', 'Running'), task('c', 'Succeeded')] as Task[]),
+        http.get('/api/v1/approvals', () => HttpResponse.json({
+          namespace: 'default', generatedAt: '2026-01-01T00:00:00Z', items: [approval('x')], total: 1, counts: {},
+          incomplete: false, sources: { approvals: 'included', monitors: 'notRequested' }, metadata: {},
+        })),
+        http.get('/api/v1/agents', () => HttpResponse.json({ items: [{}, {}, {}], metadata: {} })),
+        http.get('/api/v1/tools', () => HttpResponse.json({ items: [{}], metadata: {} })),
+        http.get('/api/v1/sessions', () => HttpResponse.json({ items: [{}, {}], metadata: { continue: 'next' } })),
+      )
+      render(<Sidebar />)
+      expect(await screen.findByRole('link', { name: 'Tasks, 2 running' })).toHaveTextContent('2 live')
+      expect(await screen.findByRole('link', { name: 'Approvals, 1 pending' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Agents, 3 total' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Tools, 1 total' })).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Sessions, 2+ total' })).toBeInTheDocument()
+      expect(await screen.findByText('Namespace · 3 tasks')).toBeInTheDocument()
+    })
+
+    it('shows no live or approval badge at zero and plain zero totals once loaded', async () => {
+      render(<Sidebar />)
+      expect(await screen.findByRole('link', { name: 'Agents, 0 total' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Tasks' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Approvals' })).toBeInTheDocument()
+      expect(await screen.findByText('Namespace · 0 tasks')).toBeInTheDocument()
+    })
+
+    it('shows no counts while loading or on error', async () => {
+      server.use(
+        http.get('/api/v1/tasks', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+        http.get('/api/v1/agents', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+        http.get('/api/v1/tools', () => new Promise(() => {})),
+      )
+      render(<Sidebar />)
+      expect(screen.getByText('Namespace')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Tools' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Sessions, 0 total' })).toBeInTheDocument())
+      expect(screen.getByRole('link', { name: 'Agents' })).toBeInTheDocument()
+      expect(screen.queryByText(/Namespace ·/)).not.toBeInTheDocument()
+    })
+
+    it('hides counts when collapsed', async () => {
+      useUIStore.setState({ sidebarCollapsed: true })
+      server.use(http.get('/api/v1/agents', () => HttpResponse.json({ items: [{}], metadata: {} })))
+      render(<Sidebar />)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(screen.getByRole('link', { name: 'Agents' })).toHaveTextContent('')
+    })
   })
 })

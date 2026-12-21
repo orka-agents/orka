@@ -63,6 +63,8 @@ args:
     - --container-worker-cluster-role-name=test-orka-container-worker-role
     - --worker-role-binding-prefix=test-orka
     - --enforce-namespace-isolation=true
+    - --task-max-concurrent-reconciles=4
+    - --runtime-pool-max-concurrent-reconciles=4
     - --repository-monitor-comment-asset-base-url=https://orka-agents.github.io/orka/bot/v1
     - --substrate-api-endpoint=api.ate-system.svc:443
     - --substrate-router-url=https://atenet-router.ate-system.svc:443

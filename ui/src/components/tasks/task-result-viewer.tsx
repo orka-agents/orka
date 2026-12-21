@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { useTaskResult } from '@/hooks/use-tasks'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SectionHeader } from '@/components/ui/section-header'
 import { GitBranch } from 'lucide-react'
 import { DiffViewer } from './diff-viewer'
 import { TaskFilesChanged } from './task-files-changed'
@@ -21,9 +21,9 @@ interface StructuredResult {
 }
 
 const verdictStyles: Record<string, string> = {
-  APPROVE: 'bg-status-succeeded-bg text-status-succeeded',
-  REQUEST_CHANGES: 'bg-status-failed-bg text-status-failed',
-  COMMENT: 'bg-status-pending-bg text-status-pending',
+  APPROVE: 'bg-status-succeeded text-background',
+  REQUEST_CHANGES: 'bg-status-failed text-background',
+  COMMENT: 'bg-status-pending text-background',
 }
 
 function tryParseStructuredResult(result: string): StructuredResult | null {
@@ -53,44 +53,49 @@ function tryParseStructuredResult(result: string): StructuredResult | null {
   }
 }
 
+const blockClassName = 'whitespace-pre-wrap break-words rounded-lg bg-well p-4 font-mono text-[13px] leading-[1.65]'
+
 function StructuredResultView({ result }: { result: StructuredResult }) {
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {result.verdict && (
         <div>
-          <Badge className={verdictStyles[result.verdict] ?? ''} variant="secondary" data-testid="verdict-badge">
+          <span
+            className={`label-mono inline-block rounded-md px-2.5 py-1 font-semibold ${verdictStyles[result.verdict] ?? 'bg-foreground text-background'}`}
+            data-testid="verdict-badge"
+          >
             {result.verdict}
-          </Badge>
+          </span>
         </div>
       )}
       {result.summary && (
         <div>
-          <h4 className="mb-1 text-sm font-semibold">Summary</h4>
-          <pre className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{result.summary}</pre>
+          <h4 className="label-mono mb-2 text-muted-foreground">Summary</h4>
+          <pre className={blockClassName}>{result.summary}</pre>
         </div>
       )}
       {result.feedback && (
         <div>
-          <h4 className="mb-1 text-sm font-semibold">Feedback</h4>
-          <pre className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{result.feedback}</pre>
+          <h4 className="label-mono mb-2 text-muted-foreground">Feedback</h4>
+          <pre className={blockClassName}>{result.feedback}</pre>
         </div>
       )}
       {result.files && result.files.length > 0 && (
-        <div>
-          <h4 className="mb-1 text-sm font-semibold">Files Changed</h4>
+        <div className="space-y-3">
+          <SectionHeader title="Files Changed" count={result.files.length} />
           <TaskFilesChanged files={result.files} />
         </div>
       )}
       {result.diff && (
-        <div>
-          <h4 className="mb-1 text-sm font-semibold">Diff</h4>
+        <div className="space-y-3">
+          <SectionHeader title="Diff" />
           <DiffViewer diff={result.diff} />
         </div>
       )}
       {result.pushBranch && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <GitBranch className="size-4" />
-          <span>Pushed to branch: <code className="rounded bg-muted px-1 font-mono">{result.pushBranch}</code></span>
+          <GitBranch className="size-4" aria-hidden="true" />
+          <span>Pushed to branch: <code className="rounded bg-well px-1.5 py-0.5 font-mono">{result.pushBranch}</code></span>
         </div>
       )}
     </div>
@@ -115,7 +120,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
 
   if (isLoading) {
     return (
-      <Card>
+      <Card className="border-2 border-foreground">
         <CardHeader><CardTitle>Result</CardTitle></CardHeader>
         <CardContent>
           <div data-testid="result-loading" className="h-32 w-full">
@@ -129,7 +134,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
   if (error) {
     const unavailable = isNotFoundError(error)
     return (
-      <Card>
+      <Card className="border-2 border-foreground">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Result</CardTitle>
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
@@ -149,7 +154,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
 
   if (!isFetched) {
     return (
-      <Card>
+      <Card className="border-2 border-foreground">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Result</CardTitle>
           <Button variant="outline" size="sm" onClick={() => refetch()}>Load Result</Button>
@@ -159,7 +164,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
   }
 
   return (
-    <Card>
+    <Card className="border-2 border-foreground">
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle>Result</CardTitle>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
@@ -170,7 +175,7 @@ export function TaskResultViewer({ taskId, taskPhase, taskUid }: TaskResultViewe
         {structured ? (
           <StructuredResultView result={structured} />
         ) : (
-          <pre className="overflow-x-auto rounded-md bg-muted p-4 text-sm whitespace-pre-wrap break-words">
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-well p-4 font-mono text-[13px] leading-[1.65]">
             {data?.result ?? 'No result available'}
           </pre>
         )}

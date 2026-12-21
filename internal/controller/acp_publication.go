@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	ACPClaimRefreshOperationKind  = "claim-refresh"
+	ACPClaimRefreshEffectKind     = "publisher.claim-refresh"
 	publisherPrepareOperation     = "publisher.prepare"
 	publisherPublishOperation     = "publisher.publish"
 	publisherVerifyOperation      = "publisher.verify"
@@ -76,7 +78,11 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if workspace == nil || workspace.Intent != corev1alpha1.WorkspaceIntentWrite {
 		return acpPublicationResult{}, fmt.Errorf("non-empty workspace publication requires intent=write")
 	}
-	capabilityCtx, cancelCapability := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
+	beforePublication := ctx
+	if publicationValidation(task) == nil {
+		beforePublication = context.WithoutCancel(ctx)
+	}
+	capabilityCtx, cancelCapability := context.WithTimeout(beforePublication, publicationSettlementWindow())
 	prPresentation, err := d.pullRequestPresentationCapability(capabilityCtx, task)
 	cancelCapability()
 	if err != nil {
@@ -89,13 +95,22 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if delta.RelativeRoot != relativeRoot {
 		return acpPublicationResult{}, fmt.Errorf("workspace delta relative root does not match the Task workspace subpath")
 	}
-	if err := d.validateSecurityPatchDeltaBeforePublication(context.WithoutCancel(ctx), task, baseline, delta); err != nil {
+	checkProof, err := d.validatePublicationDelta(ctx, task, baseline, delta)
+	if err != nil {
+		return acpPublicationResult{}, err
+	}
+	if err := d.validateSecurityPatchDeltaBeforePublication(beforePublication, task, baseline, delta); err != nil {
 		return acpPublicationResult{}, err
 	}
 	deliveryCtx, cancelDelivery := context.WithTimeout(context.WithoutCancel(ctx), publicationSettlementWindow())
 	defer cancelDelivery()
 	ctx = deliveryCtx
-	if workspace.PublicationCredentialRef == nil || strings.TrimSpace(workspace.PublicationCredentialRef.Name) == "" {
+	if checkProof != "" {
+		var cancelBeforePublication context.CancelFunc
+		ctx, cancelBeforePublication = context.WithTimeout(beforePublication, publicationSettlementWindow())
+		defer cancelBeforePublication()
+	}
+	if workspace.PublicationWriteCredential() == nil || strings.TrimSpace(workspace.PublicationWriteCredential().Name) == "" {
 		return acpPublicationResult{}, &acpDeliveryError{
 			state: corev1alpha1.TaskDeliveryStateCredentialBlocked, outcome: corev1alpha1.TaskDeliveryOutcomeCredentialBlocked,
 			reason: "PublicationCredentialMissing", message: "write workspace requires a publication credential reference",
@@ -108,6 +123,13 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		}
 	}
 
+	edits, err := d.mergeDeliberateEdits(ctx, task, attemptID)
+	if err != nil {
+		return acpPublicationResult{}, err
+	}
+	if baseline.MergeRevision != workspace.MergeSHA {
+		return acpPublicationResult{}, fmt.Errorf("merge baseline differs from the Task workspace")
+	}
 	source, err := workspaceRepository(workspace)
 	if err != nil {
 		return acpPublicationResult{}, err
@@ -162,10 +184,10 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 
 	sourceCredential := publisherCredentialReference(sourceCredentialRef, sourceCredentialRole)
 	targetReadCredential := publisherCredentialReference(workspace.PublicationReadCredentialRef, publisherservice.CredentialRoleTargetRead)
-	writeCredential := publisherCredentialReference(workspace.PublicationCredentialRef, publisherservice.CredentialRoleTargetWrite)
+	writeCredential := publisherCredentialReference(workspace.PublicationWriteCredential(), publisherservice.CredentialRoleTargetWrite)
 	refreshedClaim, err := d.refreshBranchClaimBaseline(ctx, task, fence, target, claim, expectedRemote, targetReadCredential)
 	if err != nil {
-		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(ctx, fence, claim, currentClaimDigest, publicationID(task), err)
+		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), err)
 	}
 	claim = refreshedClaim
 	preflightOperation := publicationOperationID("preflight", task)
@@ -183,29 +205,33 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	if err != nil {
 		if settleErr := settleACPExternalEffectError(ctx, d, fence, preflightIdentity, err); settleErr != nil {
 			return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-				ctx, fence, claim, currentClaimDigest, publicationID(task), fmt.Errorf("settle failed publication preflight effect: %w", settleErr),
+				deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), fmt.Errorf("settle failed publication preflight effect: %w", settleErr),
 			)
 		}
 		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-			ctx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError("PublicationPreflightFailed", err),
+			deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), classifyPublisherDeliveryError(acpPublicationPreflightFailedReason, err),
 		)
 	}
 	if !preflight.Result.Matches || !preflight.Result.Observed.Equal(publisherRemoteRef(claim.LastVerified)) {
-		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(ctx, fence, claim, currentClaimDigest, publicationID(task), &acpDeliveryError{
+		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), &acpDeliveryError{
 			state: corev1alpha1.TaskDeliveryStateDeliveryConflict, outcome: corev1alpha1.TaskDeliveryOutcomeDeliveryConflict,
 			reason: "BranchMoved", message: "publication branch no longer matches its verified BranchClaim baseline",
 		})
 	}
 
-	publication, err := d.ensurePublication(ctx, task, attemptID, fence, sessionUID, source, sourceRef, target, targetRef, *claim, delta)
+	if err := externalEffectContextExpired(ctx); err != nil {
+		return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), err)
+	}
+	publication, err := d.ensurePublication(ctx, task, attemptID, fence, sessionUID, source, sourceRef, target, targetRef, *claim, delta, checkProof)
+	ctx = deliveryCtx
 	if err != nil {
 		durable, getErr := d.Store.GetPublication(ctx, publicationID(task))
 		switch {
-		case getErr == nil && publicationMatchesCreation(durable, task, attemptID, sessionUID, source, sourceRef, target, targetRef, claim, delta):
+		case getErr == nil && publicationMatchesCreation(durable, task, attemptID, sessionUID, source, sourceRef, target, targetRef, claim, delta, checkProof):
 			publication = durable
 		case errors.Is(getErr, store.ErrNotFound):
 			return acpPublicationResult{}, d.withUnpublishedBranchClaimCleanup(
-				ctx, fence, claim, currentClaimDigest, publicationID(task), err,
+				deliveryCtx, fence, claim, currentClaimDigest, publicationID(task), err,
 			)
 		case getErr != nil:
 			return acpPublicationResult{}, errors.Join(err, getErr)
@@ -227,6 +253,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		SigningCredentialRef: publisherCommitSigningCredentialReference(workspace.CommitSigningCredentialRef),
 		DeltaArtifact:        *delta.Artifact,
 		Request: publisher.PrepareRequest{
+			Merge: workspaceBaseMerge(workspace), DeliberateEdits: edits,
 			PublicationID: publication.ID, PublicationGeneration: publication.Generation, OperationID: prepareOperation,
 			Source: source, SourceRef: sourceRef, Target: target, TargetRef: targetRef,
 			BranchClaimGeneration: claim.Generation, BaselineOID: baseline.Revision,
@@ -269,7 +296,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 				reason:  "PublicationPrepareOutcomeUnknown", message: reason,
 			}
 		}
-		classified := classifyPublisherDeliveryError("PublicationPrepareFailed", err)
+		classified := classifyPublisherDeliveryError(publicationPrepareFailureReason(err), err)
 		terminalState := store.PublicationPreparationFailed
 		deliveryState := store.PromptDeliveryConflict
 		var deliveryErr *acpDeliveryError
@@ -306,8 +333,14 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		return acpPublicationResult{}, err
 	}
 
+	validationContext := persistedPublicationRecoveryContext{
+		task: task, attemptID: attemptID, source: source, target: target, claim: claim, artifact: *delta.Artifact,
+	}
 	cancelCheckCtx, cancelCheck := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	cancelled, refusal, err := d.taskPublicationRefused(cancelCheckCtx, task)
+	if err == nil && !cancelled && !d.publicationCheckStillValid(cancelCheckCtx, publication, validationContext) {
+		cancelled, refusal = true, "repository validation evidence changed before publication"
+	}
 	cancelCheck()
 	if err != nil {
 		return acpPublicationResult{}, err
@@ -362,7 +395,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		Target: target, TargetRef: targetRef, Claim: publisherBranchClaim(*claim), RemoteBefore: publisherRemoteRef(claim.LastVerified),
 		ExpectedCommitOID: prepared.CommitSHA, BundleDigest: prepared.BundleDigest,
 	}
-	preparedTransport := publisherPreparedFromPublication(publication, source, target)
+	preparedTransport := publisherPreparedFromPublication(publication, source, target, workspace)
 	publishServiceRequest := publisherservice.PublicationPublishRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publication.ID, OperationID: publishOperation},
 		CredentialRef: writeCredential, Prepared: preparedTransport, Request: publishRequest,
@@ -370,6 +403,9 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 	publishResponse, publishErr := runACPExternalEffect(settlementCtx, d, fence, store.ExternalEffectIdentity{
 		Kind: publisherPublishOperation, Namespace: task.Namespace, AggregateID: publication.ID, OperationID: publishOperation,
 	}, publishServiceRequest, func(callCtx context.Context) (publisherservice.PublicationPublishResponse, error) {
+		if !d.publicationCheckStillValid(callCtx, publication, validationContext) {
+			return publisherservice.PublicationPublishResponse{}, publicationCheckFailure(prePushValidationConflictReason)
+		}
 		return d.Publisher.Publish(callCtx, publishServiceRequest)
 	})
 	publishReceipt := &store.PublishOperationReceipt{
@@ -673,6 +709,18 @@ func classifyPublisherDeliveryError(reason string, err error) error {
 	return &acpDeliveryError{state: state, outcome: outcome, reason: corev1alpha1.TaskDeliveryReason(reason), message: err.Error()}
 }
 
+func publicationPrepareFailureReason(err error) string {
+	clientErr, ok := errors.AsType[*publisherservice.ClientError](err)
+	if !ok || clientErr.Response.Code != "unsafe_delta" {
+		return acpPublicationPrepareFailedReason
+	}
+	stage, known := publisher.ParseDeltaRejectionStage(clientErr.Response.Stage)
+	if !known {
+		return acpPublicationPrepareFailedReason
+	}
+	return acpPublicationUnsafeDeltaReasonPrefix + string(stage)
+}
+
 func (d *ACPDispatcher) refreshBranchClaimBaseline(
 	ctx context.Context,
 	task *corev1alpha1.Task,
@@ -687,13 +735,13 @@ func (d *ACPDispatcher) refreshBranchClaimBaseline(
 	}
 	probe := *claim
 	probe.LastVerified = expected
-	operationID := publicationOperationID("claim-refresh", task)
+	operationID := publicationOperationID(ACPClaimRefreshOperationKind, task)
 	request := publisherservice.PublicationPreflightRequest{
 		Metadata:      publisherservice.OperationMetadata{Namespace: task.Namespace, PublicationID: publicationID(task), OperationID: operationID},
 		CredentialRef: credential,
 		Request:       publisher.PreflightRequest{Target: target, Claim: publisherBranchClaim(probe)},
 	}
-	identity := store.ExternalEffectIdentity{Kind: "publisher.claim-refresh", Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
+	identity := store.ExternalEffectIdentity{Kind: ACPClaimRefreshEffectKind, Namespace: task.Namespace, AggregateID: publicationID(task), OperationID: operationID}
 	response, err := runACPExternalEffectWithRetry(ctx, d, fence, identity, request, func(callCtx context.Context) (publisherservice.PublicationPreflightResponse, error) {
 		return d.Publisher.PreflightPublication(callCtx, request)
 	})
@@ -908,7 +956,7 @@ func formatCommitIdentity(name, email string) string {
 	return name + " <" + email + ">"
 }
 
-func (d *ACPDispatcher) ensurePublication(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, sessionUID string, source publisher.Repository, sourceRef string, target publisher.Repository, targetRef string, claim store.BranchClaim, delta harnessv2.WorkspaceDeltaDescriptor) (*store.Publication, error) {
+func (d *ACPDispatcher) ensurePublication(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, sessionUID string, source publisher.Repository, sourceRef string, target publisher.Repository, targetRef string, claim store.BranchClaim, delta harnessv2.WorkspaceDeltaDescriptor, checkProof string) (*store.Publication, error) {
 	id := publicationID(task)
 	commitAt := task.CreationTimestamp.Time.UTC().Truncate(time.Second)
 	if commitAt.IsZero() {
@@ -925,6 +973,9 @@ func (d *ACPDispatcher) ensurePublication(ctx context.Context, task *corev1alpha
 		"targetRef": targetRef, "branchClaim": claim.ID, "branchClaimGeneration": claim.Generation,
 		"baseline": claim.LastVerified, artifactDigestField: delta.Artifact.Digest, "relativeRoot": delta.RelativeRoot,
 		"commitMessage": message, "commitTimestamp": commitAt,
+	}
+	if checkProof != "" {
+		digestPayload["validationProof"] = checkProof
 	}
 	if authorName != publisher.CommitAuthorName || authorEmail != publisher.CommitAuthorEmail {
 		digestPayload["commitIdentity"] = commitIdentity
@@ -945,7 +996,7 @@ func (d *ACPDispatcher) ensurePublication(ctx context.Context, task *corev1alpha
 		TargetRepositoryID: target.ID, TargetRef: targetRef,
 		Baseline: claim.LastVerified, ArtifactID: string(delta.Artifact.ArtifactID), ArtifactDigest: delta.Artifact.Digest,
 		ArtifactSizeBytes: delta.Artifact.SizeBytes, ArtifactMediaType: delta.Artifact.MediaType,
-		PublicationCredentialRef: task.Spec.Workspace.PublicationCredentialRef.Name,
+		PublicationCredentialRef: task.Spec.Workspace.PublicationWriteCredential().Name,
 		CommitIdentity:           commitIdentity,
 		CommitMessage:            message, CommitTimestamp: commitAt, RequestDigest: requestDigest, CreatedAt: time.Now().UTC(),
 	}, fence)
@@ -963,6 +1014,7 @@ func publicationMatchesCreation(
 	targetRef string,
 	claim *store.BranchClaim,
 	delta harnessv2.WorkspaceDeltaDescriptor,
+	checkProof string,
 ) bool {
 	if publication == nil || task == nil || task.Status.Execution == nil || claim == nil || delta.Artifact == nil {
 		return false
@@ -986,6 +1038,9 @@ func publicationMatchesCreation(
 		"baseline": claim.LastVerified, artifactDigestField: delta.Artifact.Digest, "relativeRoot": delta.RelativeRoot,
 		"commitMessage": message, "commitTimestamp": commitAt,
 	}
+	if checkProof != "" {
+		digestPayload["validationProof"] = checkProof
+	}
 	if authorName != publisher.CommitAuthorName || authorEmail != publisher.CommitAuthorEmail {
 		digestPayload["commitIdentity"] = commitIdentity
 	}
@@ -998,8 +1053,8 @@ func publicationMatchesCreation(
 		return false
 	}
 	credentialName := ""
-	if task.Spec.Workspace != nil && task.Spec.Workspace.PublicationCredentialRef != nil {
-		credentialName = strings.TrimSpace(task.Spec.Workspace.PublicationCredentialRef.Name)
+	if task.Spec.Workspace != nil && task.Spec.Workspace.PublicationWriteCredential() != nil {
+		credentialName = strings.TrimSpace(task.Spec.Workspace.PublicationWriteCredential().Name)
 	}
 	return publication.ID == publicationIDForTask(task) && publication.Namespace == task.Namespace &&
 		publication.Generation == acpPublicationGeneration &&
@@ -1172,7 +1227,7 @@ func (d *ACPDispatcher) ensurePublicationExternalEffectsSettled(
 		kind      string
 		operation string
 	}{
-		{kind: "publisher.claim-refresh", operation: "claim-refresh"},
+		{kind: ACPClaimRefreshEffectKind, operation: ACPClaimRefreshOperationKind},
 		{kind: "publisher.preflight", operation: "preflight"},
 		{kind: publisherPrepareOperation, operation: "prepare"},
 		{kind: publisherPublishOperation, operation: "publish"},
@@ -1253,8 +1308,11 @@ func publicationTaskDeliveryStatus(workspace *corev1alpha1.WorkspaceConfig, base
 		status.SupersedingRemoteSHA = status.VerifiedRemoteSHA
 	case store.PublicationCancelledBeforePublish:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCancelledBeforePublish, corev1alpha1.TaskDeliveryOutcomeCancelledBeforePublish
-	case store.PublicationDeliveryConflict, store.PublicationPreparationFailed:
+	case store.PublicationDeliveryConflict:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+	case store.PublicationPreparationFailed:
+		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateDeliveryConflict, corev1alpha1.TaskDeliveryOutcomeDeliveryConflict
+		status.Reason = acpPublicationPrepareFailedReason
 	case store.PublicationCredentialBlocked:
 		status.State, status.Outcome = corev1alpha1.TaskDeliveryStateCredentialBlocked, corev1alpha1.TaskDeliveryOutcomeCredentialBlocked
 	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
@@ -1377,12 +1435,13 @@ func preparedReceiptFromPublisher(value publisherservice.PreparedPublication) (*
 	}, nil
 }
 
-func publisherPreparedFromPublication(publication *store.Publication, source, target publisher.Repository) publisherservice.PreparedPublication {
+func publisherPreparedFromPublication(publication *store.Publication, source, target publisher.Repository, workspace *corev1alpha1.WorkspaceConfig) publisherservice.PreparedPublication {
 	if publication == nil || publication.PreparedReceipt == nil {
 		return publisherservice.PreparedPublication{}
 	}
 	prepared := publication.PreparedReceipt
 	return publisherservice.PreparedPublication{
+		Merge:         workspaceBaseMerge(workspace),
 		PublicationID: publication.ID, PublicationGeneration: publication.Generation,
 		OperationID: prepared.OperationID, RequestDigest: prepared.RequestDigest,
 		Source: source, SourceRef: publication.SourceRef, Target: target, TargetRef: publication.TargetRef,

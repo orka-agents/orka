@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
@@ -51,6 +52,9 @@ const (
 var dnsDigestEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type epochSnapshot struct {
+	writtenAt            time.Time
+	reusable             bool
+	cancel               context.CancelFunc
 	Name                 string
 	Epoch                int64
 	HolderID             string
@@ -58,6 +62,7 @@ type epochSnapshot struct {
 	MutationToken        string
 	MutationLease        *coordinationv1.Lease
 	LocalMutationSlot    bool
+	batch                *epochMutationBatch
 }
 
 func validateKubernetesNamespace(namespace string) error {

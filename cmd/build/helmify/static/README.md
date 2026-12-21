@@ -19,6 +19,20 @@ and a `development-images-<full-commit>` artifact containing `images.json` and
 `values.json`. Pass the latter with `--values` to pin all nine images together.
 See [Build from source](https://orka-agents.github.io/orka/docs/build-from-source).
 
+## Single-node installation
+
+Set `singleNode.enabled` for a cluster with one node.
+
+```yaml
+singleNode:
+  enabled: true
+```
+
+The controller, Publisher and SCM proxy check readiness every second. The
+controller starts probing without the normal readiness delay and checks startup
+every second for up to 600 failures. Changing the default startup period or
+failure count keeps the explicit settings. Liveness and admission stay enabled.
+
 ## Values
 
 [values.yaml](values.yaml) contains the chart defaults. Pass your settings to
@@ -35,6 +49,7 @@ and webhook certificate. The settings you are most likely to change later:
 | `webhooks.tls.existingSecret`, `.caBundle`, `.caInjectionAnnotations` | Empty by default; the controller issues and renews a self-signed webhook certificate. Set to bring your own certificate or use cert-manager. |
 | `providerProxy.enabled`, `.upstreamBaseURL` | Off by default. Enable and name your model gateway's in-cluster Service to connect built-in coding agents; the chart derives the egress rule from that Service. Set `.egress` yourself for anything else. See [Provider proxy](https://orka-agents.github.io/orka/docs/provider-proxy). |
 | `controller.watchNamespace` | The one namespace Orka watches. Defaults to the Helm namespace and cannot change after installation. |
+| `controller.namespaceIsolation.observers` | Empty by default. Exact `<namespace>/<serviceaccount>` observers, such as an audit collector, that may read the Task record and its evidence in the watched namespace from their own namespace, as a RoleBinding there grants them. The RoleBinding also lets them read every Task object directly through the Kubernetes API. See [Namespace isolation observers](https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers). |
 | `controller.mcp.enabled` | Enables the controller's `/mcp` endpoint. Defaults to `false`. |
 | `controller.extraEnv` | Appends Kubernetes `EnvVar` entries to the controller container. Duplicate and chart-owned names are rejected, even when the owning feature is disabled. |
 | `controller.extraArgs` | Appends controller flags in order. Duplicate and chart-owned flags are rejected, even when the owning feature is disabled. |

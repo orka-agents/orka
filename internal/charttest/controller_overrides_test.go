@@ -35,6 +35,11 @@ func TestControllerHelmOverrides(t *testing.T) {
 	require.Equal(t, baseline.Args, defaults.Args)
 	require.Equal(t, baseline.Env, defaults.Env)
 	require.Equal(t, defaults, requireController(t, helm, "--set", "controller.mcp.enabled=false"))
+	t.Run("reuse values from before controller overrides", func(t *testing.T) {
+		legacy := requireController(t, helm, "--set-json", "controller.mcp=null",
+			"--set-json", "controller.extraEnv=null", "--set-json", "controller.extraArgs=null")
+		require.Equal(t, defaults, legacy)
+	})
 
 	args := []string{"--mcp-max-concurrent=8", "--mcp-resource-url=https://orka.example.invalid/mcp"}
 	enabled := requireController(t, helm,
@@ -44,6 +49,7 @@ func TestControllerHelmOverrides(t *testing.T) {
 			`{"name":"EXAMPLE_CREDENTIAL","valueFrom":{"secretKeyRef":{"name":"example-secret","key":"credential"}}}]`,
 	)
 	require.Contains(t, enabled.Args, mcpFlag)
+	require.Len(t, enabled.Args, len(defaults.Args)+len(args)+1)
 	wantArgs := append(slices.Clone(defaults.Args), args...)
 	require.Equal(t, wantArgs, slices.DeleteFunc(slices.Clone(enabled.Args), func(arg string) bool { return arg == mcpFlag }))
 	wantEnv := append(slices.Clone(defaults.Env),
@@ -68,6 +74,12 @@ func TestControllerHelmRejectsOverrides(t *testing.T) {
 		want  string
 	}{
 		{"MCP string false", `mcp.enabled="false"`, "controller.mcp.enabled must be a boolean"},
+		{"MCP numeric", `mcp.enabled=1`, "controller.mcp.enabled must be a boolean"},
+		{"skills env fallback", `extraEnv=[{"name":"ORKA_ACP_SKILLS_ENABLED","value":"true"}]`, `name "ORKA_ACP_SKILLS_ENABLED" is reserved`},
+		{"runtime class env", `extraEnv=[{"name":"ORKA_ACP_RUNTIME_CLASS_NAME"}]`, `name "ORKA_ACP_RUNTIME_CLASS_NAME" is reserved`},
+		{"observer flag", `extraArgs=["--namespace-isolation-observers=audit/collector"]`, `flag "--namespace-isolation-observers" is reserved`},
+		{"single dash flag", `extraArgs=["-mcp-server-enabled=true"]`, "must be a single --name=value token"},
+		{"bare last flag", `extraArgs=["--mcp-max-concurrent"]`, "must be a single --name=value token"},
 		{"false env list", `extraEnv=false`, "controller.extraEnv must be a list"},
 		{"empty env map", `extraEnv={}`, "controller.extraEnv must be a list"},
 		{"env map", `extraEnv={"name":"EXAMPLE_MODE"}`, "controller.extraEnv must be a list"},
@@ -120,6 +132,9 @@ func TestControllerHelmRenderedSettingsAreReserved(t *testing.T) {
 		"--set", "controller.oidc.issuer=https://issuer.example.invalid,controller.oidc.audience=orka",
 		"--set", "controller.contextToken.profile=transaction-token,controller.contextToken.issuer=https://issuer.example.invalid,controller.contextToken.audience=orka",
 		"--set", "controller.acpRuntime.toolboxes.enabled=true,controller.acpRuntime.skills.enabled=true",
+		"--set", "controller.acpRuntime.nodeSelector.pool=workers,controller.acpRuntime.runtimeClassName=kata",
+		"--set-json", `controller.acpRuntime.tolerations=[{"key":"pool","operator":"Exists"}]`,
+		"--set-json", `controller.namespaceIsolation.observers=["audit/collector"]`,
 	)
 	args := controller.Args
 	if controller.Lifecycle != nil && controller.Lifecycle.PreStop != nil && controller.Lifecycle.PreStop.Exec != nil {

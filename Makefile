@@ -196,6 +196,11 @@ vet: ensure-ui-embed ## Run go vet against code.
 repository-monitor-fake-e2e: ensure-ui-embed ## Run fake-GitHub RepositoryMonitor issue-to-PR E2E scenarios
 	bash scripts/repository-monitor-fake-e2e.sh
 
+.PHONY: repository-monitor-eval
+repository-monitor-eval: ensure-ui-embed
+	python3 -B -m unittest discover -s test/modeleval/review_replay
+	python3 -B test/modeleval/review_replay/scheduling.py
+
 .PHONY: repository-monitor-validate
 repository-monitor-validate: ensure-ui-embed ## Run full local RepositoryMonitor fake-E2E/docs/example validation
 	bash scripts/repository-monitor-validate.sh
