@@ -913,8 +913,8 @@ func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.Con
 		return ctx, epochSnapshot{}, err
 	}
 	if s.epochMutations != nil {
-		wait, cancel := context.WithTimeout(ctx, epochMutationQueueTimeout)
-		err = s.acquireMutationSlot(wait, mode)
+		queueCtx, cancel := context.WithTimeout(ctx, epochMutationQueueTimeout)
+		err = s.acquireMutationSlot(queueCtx, mode)
 		cancel()
 		if err != nil {
 			return ctx, epochSnapshot{}, fmt.Errorf("wait for controller epoch mutation slot: %w", err)
