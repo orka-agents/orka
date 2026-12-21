@@ -138,7 +138,7 @@ func (s *Store) HoldStorage(ctx context.Context, fence store.ControllerEpochFenc
 	if err := s.requireClient(); err != nil {
 		return store.StorageRecoveryHold{}, err
 	}
-	snapshot, err := s.waitForControllerEpochMutation(ctx, fence)
+	ctx, snapshot, err := s.waitForControllerEpochMutation(ctx, fence)
 	if err != nil {
 		return store.StorageRecoveryHold{}, err
 	}
@@ -171,18 +171,18 @@ func (s *Store) HoldStorage(ctx context.Context, fence store.ControllerEpochFenc
 	return recorded, nil
 }
 
-func (s *Store) waitForControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence) (epochSnapshot, error) {
+func (s *Store) waitForControllerEpochMutation(ctx context.Context, fence store.ControllerEpochFence) (context.Context, epochSnapshot, error) {
 	for {
-		_, snapshot, err := s.lockControllerEpochMutation(ctx, fence, true)
+		work, snapshot, err := s.lockControllerEpochMutation(ctx, fence, recoveryEpochMutation)
 		if err == nil {
-			return snapshot, nil
+			return work, snapshot, nil
 		}
 		if !errors.Is(err, store.ErrControllerEpochMutationContention) {
-			return epochSnapshot{}, s.storageRecordFenceError(ctx, fence, err)
+			return ctx, epochSnapshot{}, s.storageRecordFenceError(ctx, fence, err)
 		}
 		select {
 		case <-ctx.Done():
-			return epochSnapshot{}, fmt.Errorf("wait for the controller epoch mutation interlock: %w", ctx.Err())
+			return ctx, epochSnapshot{}, fmt.Errorf("wait for the controller epoch mutation interlock: %w", ctx.Err())
 		case <-time.After(controllerEpochMutationRetryDelay):
 		}
 	}

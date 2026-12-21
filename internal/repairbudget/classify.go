@@ -9,6 +9,7 @@ import (
 const PreStartFailureReason = "repair_task_pre_start_failure"
 
 const (
+	ReasonWorkspaceMergeRejected       = "WorkspaceMergeRejected"
 	ReasonSessionBaselineMoved         = "SessionBaselineMoved"
 	ReasonSessionConfigurationMismatch = "SessionConfigurationMismatch"
 )
@@ -49,6 +50,12 @@ func sessionConflictDiagnostic(status corev1alpha1.TaskStatus) string {
 		return ""
 	}
 	switch string(execution.Reason) {
+	case string(corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable):
+		if execution.Attempt == 1 && execution.PromptID != "" && execution.RuntimeSessionUID == "" {
+			return "repair Task lacked a required publication capability before the prompt"
+		}
+	case ReasonWorkspaceMergeRejected:
+		return "repair Task failed merge workspace validation before the prompt"
 	case ReasonSessionBaselineMoved:
 		return "repair Task found the pull request branch moved before the runtime started"
 	case ReasonSessionConfigurationMismatch:
@@ -68,7 +75,8 @@ func unadmittedExecution(execution *corev1alpha1.TaskExecutionStatus) bool {
 	if execution == nil {
 		return false
 	}
-	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" {
+	if execution.Reason != "InvalidRuntimeProfile" && execution.Reason != "InvalidWorkspace" &&
+		execution.Reason != corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable {
 		return false
 	}
 	return *execution == (corev1alpha1.TaskExecutionStatus{

@@ -103,6 +103,8 @@ const (
 	TaskExecutionReasonAtCapacity         TaskExecutionReason = "AtCapacity"
 	TaskExecutionReasonWaitingForCapacity TaskExecutionReason = "WaitingForCapacity"
 	TaskExecutionReasonRuntimeLost        TaskExecutionReason = "RuntimeLost"
+
+	TaskExecutionReasonPublicationCapabilityUnavailable TaskExecutionReason = "PublicationCapabilityUnavailable"
 )
 
 // TaskExecutionStatus is the structured execution lifecycle for the current
@@ -305,7 +307,80 @@ type TaskDeliveryReason string
 const (
 	TaskDeliveryReasonCancellationRequestedAfterPublish TaskDeliveryReason = "CancellationRequestedAfterPublish"
 	TaskDeliveryReasonOperatorTainted                   TaskDeliveryReason = "OperatorTainted"
+	TaskDeliveryReasonCommentSourceUnavailable          TaskDeliveryReason = "CommentSourceUnavailable"
+	TaskDeliveryReasonCommentTargetMismatch             TaskDeliveryReason = "CommentTargetMismatch"
 )
+
+// TaskPublicationCommentState is the publication comment delivery state.
+// +kubebuilder:validation:Enum=Posted;Updated;Unchanged;Skipped;Refused;OutcomeUnknown
+type TaskPublicationCommentState string
+
+const (
+	TaskPublicationCommentStatePosted         TaskPublicationCommentState = "Posted"
+	TaskPublicationCommentStateUpdated        TaskPublicationCommentState = "Updated"
+	TaskPublicationCommentStateUnchanged      TaskPublicationCommentState = "Unchanged"
+	TaskPublicationCommentStateSkipped        TaskPublicationCommentState = "Skipped"
+	TaskPublicationCommentStateRefused        TaskPublicationCommentState = "Refused"
+	TaskPublicationCommentStateOutcomeUnknown TaskPublicationCommentState = "OutcomeUnknown"
+)
+
+// TaskPublicationCommentStatus is the bounded, non-secret receipt for the
+// publication comment. It is recorded separately from the branch delivery
+// state, so a refused comment never changes the delivery outcome.
+// +kubebuilder:validation:XValidation:rule="!(self.state in ['Posted', 'Updated', 'Unchanged']) || (has(self.commentID) && has(self.identity) && has(self.pullRequestNumber))",message="a delivered comment records its commentID, identity and pullRequestNumber"
+// +kubebuilder:validation:XValidation:rule="!(self.state in ['Skipped', 'Refused', 'OutcomeUnknown']) || has(self.reason)",message="an undelivered comment records a reason"
+type TaskPublicationCommentStatus struct {
+	// State is the comment delivery state.
+	// +kubebuilder:validation:Required
+	State TaskPublicationCommentState `json:"state"`
+
+	// Reason is a stable machine-readable explanation for State.
+	// +optional
+	Reason TaskDeliveryReason `json:"reason,omitempty"`
+
+	// Identity is the comment's idempotency identity: a digest of the target
+	// repository, the pull request number and the Session UID, or the Task UID
+	// when the Task has no sessionRef. A continuation Task in the same Session
+	// derives the same identity and updates the same comment. The comment's
+	// hidden marker carries this identity.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	// +optional
+	Identity string `json:"identity,omitempty"`
+
+	// PullRequestNumber is the pull request the comment targets.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	PullRequestNumber int64 `json:"pullRequestNumber,omitempty"`
+
+	// CommentID is the provider's durable comment identifier.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	CommentID string `json:"commentID,omitempty"`
+
+	// URL is the canonical user-facing comment URL. It must not contain credentials.
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// BodyDigest is the digest of the redacted, bounded body last posted.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	// +optional
+	BodyDigest string `json:"bodyDigest,omitempty"`
+
+	// Truncated reports that the posted body was cut to the configured size cap.
+	// +optional
+	Truncated bool `json:"truncated,omitempty"`
+
+	// Message contains bounded, sanitized comment delivery context.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Message string `json:"message,omitempty"`
+
+	// LastTransitionTime is the last comment delivery state transition time.
+	// +optional
+	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+}
 
 // TaskPullRequestReceipt is the bounded, non-secret receipt for an explicitly
 // requested pull request reconciliation.
@@ -423,6 +498,10 @@ type TaskDeliveryStatus struct {
 	// PRReceipt is present only when createPR was explicitly requested and reconciled.
 	// +optional
 	PRReceipt *TaskPullRequestReceipt `json:"prReceipt,omitempty"`
+
+	// Comment is present only when workspace.publication.comment was requested.
+	// +optional
+	Comment *TaskPublicationCommentStatus `json:"comment,omitempty"`
 
 	// Message contains bounded, sanitized delivery context.
 	// +kubebuilder:validation:MaxLength=1024

@@ -20,6 +20,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/artifactcap"
+	"github.com/orka-agents/orka/internal/controller"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -815,8 +816,8 @@ func (s *Server) authorizePublisherArtifactRequest(ctx context.Context, request 
 	case publisherservice.OperationPublicationPublish, publisherservice.OperationPublicationVerify:
 		return s.authorizePublisherBundleDownload(ctx, request)
 	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationPublicationPreflight,
-		publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestReconcile,
-		publisherservice.OperationBranchRebase:
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment,
+		publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
 	return fmt.Errorf("unsupported publisher artifact operation")
 }
@@ -982,9 +983,11 @@ func (s *Server) authorizePublisherParentEffect(
 		kind = "publisher.verify"
 	case publisherservice.OperationPullRequestReconcile:
 		kind = "publisher.pull-request"
+	case publisherservice.OperationPullRequestComment:
+		kind, aggregateID = controller.ACPCommentEffectKind, metadata.TaskID
 	case publisherservice.OperationBranchRebase:
 		kind = "publisher.branch-rebase"
-	case publisherservice.OperationPublicationReclaim:
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestCommentReceipt:
 		fallthrough
 	default:
 		return fmt.Errorf("unsupported Publisher parent operation")

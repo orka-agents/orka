@@ -3417,6 +3417,7 @@ func (acceptingArtifactReservations) Reserve(context.Context, artifactcap.Operat
 }
 
 type dispatcherPublisherServerOptions struct {
+	workspaceMerge        *harnessv2.WorkspaceMerge
 	disablePRPresentation bool
 	resolvedBaselineOID   func() string
 	inspectPrepare        func(publisherservice.PublicationPrepareRequest)
@@ -3424,6 +3425,7 @@ type dispatcherPublisherServerOptions struct {
 	inspectPullRequest    func(publisher.PullRequestIntent)
 	publishRefusalCode    string
 	refusedPublishLanded  bool
+	inspectPreflight      func()
 	preflightUnavailable  *atomic.Int32
 }
 
@@ -3479,7 +3481,12 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			var merge *harnessv2.WorkspaceMerge
+			if len(options) != 0 {
+				merge = options[0].workspaceMerge
+			}
 			writeDispatcherJSON(w, publisherservice.WorkspacePrepareResponse{
+				Merge:       merge,
 				OperationID: request.Metadata.OperationID, RequestDigest: testControlDigestForDispatcher("workspace-prepare"),
 				RepositoryID: request.Source.ID, SourceRef: request.SourceRef, BaselineOID: request.BaselineOID,
 				TreeOID: strings.Repeat("a", 40), ManifestDigest: "sha256:" + strings.Repeat("8", 64),
@@ -3495,6 +3502,9 @@ func newDispatcherPublisherServer(t *testing.T, treeOID, commitOID, bundleDigest
 				t.Errorf("decode preflight: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			if len(options) > 0 && options[0].inspectPreflight != nil {
+				options[0].inspectPreflight()
 			}
 			if len(options) > 0 && options[0].preflightUnavailable != nil && options[0].preflightUnavailable.Add(-1) >= 0 {
 				w.Header().Set("Content-Type", "application/json")

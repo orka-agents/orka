@@ -349,6 +349,7 @@ func main() {
 	var taskWebhookSigningSecret string
 	var taskWebhookDeliveryWorkers int
 	var taskMaxConcurrentReconciles int
+	var controllerEpochInterlockHold bool
 	var runtimePoolMaxConcurrentReconciles int
 	var taskWebhookSigningNamespace string
 	var agentExecutionSnapshotRetention time.Duration
@@ -695,6 +696,7 @@ func main() {
 		fmt.Sprintf("Different RuntimePools the RuntimePool controller reconciles at once (1-%d); a pool is never "+
 			"reconciled concurrently with itself, so concurrent cold starts publish their workloads without "+
 			"queueing behind each other.", controller.MaxRuntimePoolMaxConcurrentReconciles))
+	registerControllerEpochInterlockFlag(flag.CommandLine, &controllerEpochInterlockHold)
 	flag.IntVar(&taskMaxConcurrentReconciles, "task-max-concurrent-reconciles", controller.DefaultTaskMaxConcurrentReconciles,
 		fmt.Sprintf("Different Tasks the Task controller reconciles at once (1-%d); a Task is never reconciled "+
 			"concurrently with itself, and --max-tasks-per-namespace and coordination maxConcurrentChildren "+
@@ -1908,6 +1910,7 @@ func main() {
 		Snapshots: agentExecutionSnapshotStore, SubstrateRouter: runtimePoolSubstrateRouter,
 	}
 	controlStoreOptions := []storekube.Option{
+		storekube.WithControllerEpochInterlockHold(controllerEpochInterlockHold),
 		storekube.WithAPIReader(mgr.GetAPIReader()),
 		storekube.WithWatchNamespace(watchNamespace),
 		storekube.WithSessionRuntimeCleanup(sessionCleanupDispatcher.CleanupSessionRuntime),
@@ -2184,6 +2187,9 @@ func main() {
 		os.Exit(1)
 	}
 	taskReconciler := &controller.TaskReconciler{
+		Publisher: publisherClient,
+
+		MonitorStore: appStorage,
 		ACPRuntimePoolCapacity: corev1alpha1.RuntimePoolCapacitySpec{
 			MaxRunningPrompts:   int32(acpRuntimePoolMaxRunningPrompts),
 			MaxResidentSessions: int32(acpRuntimePoolMaxResidentSessions),
@@ -2234,6 +2240,7 @@ func main() {
 
 		ACPWorkspaceDefaultSuspendAfterDetach: acpWorkspaceDefaultSuspendAfterDetach,
 		WorkspaceCredentialFingerprintKey:     workspaceCredentialFingerprintKey,
+		ArtifactCapabilitySecret:              artifactCapabilitySecret,
 
 		AIWorkerServiceAccountName:        aiWorkerServiceAccountName,
 		VendorWorkerServiceAccountName:    vendorWorkerServiceAccountName,
@@ -3576,4 +3583,10 @@ func splitCodeExecAllowlist(value string) []string {
 		}
 	}
 	return names
+}
+
+func registerControllerEpochInterlockFlag(flags *flag.FlagSet, enabled *bool) {
+	flags.BoolVar(enabled, "controller-epoch-interlock-hold",
+		strings.EqualFold(os.Getenv("ORKA_CONTROLLER_EPOCH_INTERLOCK_HOLD"), "true"),
+		"Reuse a controller epoch mutation lock between eligible batches. Enable only after all controllers, including rollback targets, support cooperative handoff.")
 }

@@ -3,10 +3,14 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useAttention } from '@/hooks/use-attention'
-import { useTaskListAll } from '@/hooks/use-tasks'
+import type { Task } from '@/schemas/task'
+import { taskHooksOver } from '@/test/mocks/task-hooks'
 import { TideOverview } from './tide'
 
-vi.mock('@/hooks/use-tasks', () => ({ useTaskListAll: vi.fn() }))
+const taskHooks = vi.hoisted(() => ({ current: {} as Record<string, (...args: unknown[]) => unknown> }))
+vi.mock('@/hooks/use-tasks', () => Object.fromEntries(
+  ['useTaskPage', 'useNeedsYouTasks', 'useChartedTasks', 'useTaskCounts'].map((name) => [name, (...args: unknown[]) => taskHooks.current[name](...args)]),
+))
 vi.mock('@/hooks/use-attention', () => ({ useAttention: vi.fn() }))
 vi.mock('@/hooks/use-execution-events', () => ({
   useTaskApprovals: () => ({ data: { approvals: [
@@ -24,14 +28,15 @@ const task = { name: 'report', namespace: 'default', uid: 'one' }
 const failed = { name: 'import', namespace: 'default', uid: 'two' }
 const since = new Date().toISOString()
 
+function showTasks(items: unknown[], at: number) {
+  taskHooks.current = taskHooksOver(items as Task[], at) as unknown as typeof taskHooks.current
+}
+
 beforeEach(() => {
-  vi.mocked(useTaskListAll).mockReturnValue({
-    dataUpdatedAt: Date.parse(since),
-    data: { items: [
-      { metadata: task, spec: { type: 'ai' }, status: { phase: 'Running' } },
-      { metadata: failed, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Missing column' } },
-    ] },
-  } as ReturnType<typeof useTaskListAll>)
+  showTasks([
+    { metadata: task, spec: { type: 'ai' }, status: { phase: 'Running' } },
+    { metadata: failed, spec: { type: 'container' }, status: { phase: 'Failed', message: 'Missing column' } },
+  ], Date.parse(since))
   vi.mocked(useAttention).mockReturnValue({
     data: {
       total: 2, sources: { approvals: 'included', monitors: 'included' }, counts: { approval: 1, failed: 1 },

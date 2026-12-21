@@ -87,7 +87,12 @@ var (
 	errACPRuntimePoolAtCapacity      = errors.New("RuntimePool is at capacity")
 	errACPRuntimePoolNotAdmitting    = errors.New("RuntimePool is not admitting work")
 	errACPRuntimePoolReservationLost = errors.New("RuntimePool capacity reservation is no longer held")
+
+	errACPRuntimePoolInstanceIneligible = fmt.Errorf("%w: RuntimePool is not eligible for exact-instance admission on the current controller epoch", errACPRuntimePoolNotAdmitting)
+	errACPRuntimePoolSlotsClaimed       = fmt.Errorf("%w: RuntimePool has no unclaimed resident or prompt slot", errACPRuntimePoolAtCapacity)
 )
+
+const acpCapacityWaitRecordsPerScan = 32
 
 type acpReservedRetryStage string
 
@@ -137,6 +142,7 @@ type ACPDispatcher struct {
 	wakeOnce      sync.Once
 	wokenAt       atomic.Int64
 	admissionWake atomic.Bool
+	slotsWanted   atomic.Bool
 
 	mu                        sync.Mutex
 	active                    map[types.UID]struct{}
@@ -145,6 +151,7 @@ type ACPDispatcher struct {
 	parkedRuntimeReleases     map[acpParkedRuntimeReleaseKey]acpParkedRuntimeRelease
 	finalizedTurns            map[types.UID]string
 	settledDeliveryRecoveries acpSettledDeliveryRecoveryCache
+	queuedAttemptChecks       map[types.UID]acpQueuedAttemptCheck
 	staleRecoveryMu           sync.Mutex
 
 	approvalRecoveryMu sync.Mutex
@@ -273,6 +280,26 @@ func (d *ACPDispatcher) dispatchOnce(ctx context.Context) error {
 	return d.dispatchScan(ctx, true)
 }
 
+func selectACPDispatchCandidates(tasks []corev1alpha1.Task) []*corev1alpha1.Task {
+	queued := make([]*corev1alpha1.Task, 0)
+	for i := range tasks {
+		task := &tasks[i]
+		execution := task.Status.Execution
+		if !taskDispatchableByACP(task) || execution == nil {
+			continue
+		}
+		if execution.State != corev1alpha1.TaskExecutionStateQueued && execution.State != corev1alpha1.TaskExecutionStateReserved {
+			continue
+		}
+		hasPool := strings.TrimSpace(execution.RuntimePoolName) != ""
+		hasExternal := strings.TrimSpace(execution.AgentRuntimeName) != ""
+		if hasPool != hasExternal {
+			queued = append(queued, task)
+		}
+	}
+	return queued
+}
+
 func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) error {
 	timer := newACPDispatchScanTimer(time.Now, retirePools)
 	if woken := d.wokenAt.Swap(0); woken > 0 {
@@ -280,7 +307,7 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	}
 	defer timer.log(ctx)
 	var tasks corev1alpha1.TaskList
-	if err := d.Client.List(ctx, &tasks); err != nil {
+	if err := d.Client.List(ctx, &tasks, client.UnsafeDisableDeepCopy); err != nil {
 		return err
 	}
 	timer.mark("list")
@@ -293,23 +320,26 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 		return err
 	}
 	timer.mark("deliveryRecoveries")
-	queued := make([]*corev1alpha1.Task, 0)
-	for i := range tasks.Items {
-		task := &tasks.Items[i]
-		hasPool := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.RuntimePoolName) != ""
-		hasExternal := task.Status.Execution != nil && strings.TrimSpace(task.Status.Execution.AgentRuntimeName) != ""
-		if !taskDispatchableByACP(task) || task.Status.Execution == nil ||
-			(task.Status.Execution.State != corev1alpha1.TaskExecutionStateQueued && task.Status.Execution.State != corev1alpha1.TaskExecutionStateReserved) ||
-			hasPool == hasExternal {
-			continue
-		}
-		queued = append(queued, task.DeepCopy())
+	queued := selectACPDispatchCandidates(tasks.Items)
+	fence, err := d.Epochs.CurrentFence(ctx)
+	if err != nil {
+		return err
 	}
-	sortACPTasksByQueuePriority(queued, time.Now().UTC())
+	scanStarted := time.Now().UTC()
+	sortACPTasksByQueuePriority(queued, scanStarted)
 	timer.queued = len(queued)
 	admissible := queued[:0]
 	for _, queuedTask := range queued {
 		acpPreDispatch.mark(queuedTask, acpPreDispatchScanned)
+		if queuedTask.Status.Execution.ControllerEpoch != fence.Epoch || acpTaskHasUnvalidatedSourceIdentity(queuedTask) {
+			continue
+		}
+		if !d.queuedTaskMayNeedSettlementBeforeAdmission(ctx, queuedTask, scanStarted) {
+			if !d.isActive(queuedTask.UID) {
+				admissible = append(admissible, queuedTask)
+			}
+			continue
+		}
 		keep, err := d.settleQueuedTaskBeforeAdmission(ctx, queuedTask)
 		if err != nil {
 			return fmt.Errorf("settle ACP task before admission %s/%s: %w", queuedTask.Namespace, queuedTask.Name, err)
@@ -323,10 +353,21 @@ func (d *ACPDispatcher) dispatchScan(ctx context.Context, retirePools bool) erro
 	if err := d.AdmissionGate.Check(); err != nil {
 		return nil
 	}
+	d.slotsWanted.Store(false)
+	refusals := newACPRuntimePoolRefusalScan(d, fence.Epoch, time.Now().UTC())
+	capacityWaitRecords := 0
 dispatchLoop:
 	for _, queuedTask := range queued {
 		select {
 		case d.sem <- struct{}{}:
+			refused, recorded := refusals.refuses(ctx, queuedTask)
+			if refused && (recorded || capacityWaitRecords >= acpCapacityWaitRecordsPerScan) {
+				<-d.sem
+				continue
+			}
+			if refused {
+				capacityWaitRecords++
+			}
 			if !d.markActive(queuedTask.UID) {
 				<-d.sem
 				continue
@@ -335,27 +376,33 @@ dispatchLoop:
 			if reserveErr != nil || task == nil {
 				<-d.sem
 				d.unmarkActive(queuedTask.UID)
+				if !refused {
+					refusals.forget(queuedTask)
+				}
 				if reserveErr != nil && !errors.Is(reserveErr, context.Canceled) {
 					logf.FromContext(ctx).Error(reserveErr, "ACP task reservation failed", "namespace", queuedTask.Namespace, "task", queuedTask.Name)
 				}
 				continue
 			}
 			timer.reserved++
+			refusals.observe(target.pool.DeepCopy())
 			go func(task *corev1alpha1.Task, target acpDispatchTarget) {
+				started := time.Now()
 				defer func() {
-					<-d.sem
 					d.unmarkActive(task.UID)
+					d.releaseDispatchSlot(time.Since(started))
 				}()
 				if err := d.executeReservedTask(ctx, task, target); err != nil && !errors.Is(err, context.Canceled) {
 					logf.FromContext(ctx).Error(err, "ACP task execution failed", "namespace", task.Namespace, "task", task.Name)
 				}
 			}(task, target)
 		default:
+			d.wakeWhenSlotFrees()
 			break dispatchLoop
 		}
 	}
 	timer.mark("reservation")
-	err := d.reapIdlePoolsWithRetirement(ctx, tasks.Items, retirePools)
+	err = d.reapIdlePoolsWithRetirement(ctx, tasks.Items, retirePools)
 	timer.mark("poolAccounting")
 	return err
 }
@@ -368,6 +415,8 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 	}
 	d.pruneSettledDeliveryRecoveries(tasks)
 	d.scheduleStaleAttemptRecoveries(ctx, tasks, fence)
+	now := time.Now()
+	rechecks := 0
 	for i := range tasks {
 		task := &tasks[i]
 		if !taskDispatchableByACP(task) || task.Status.Execution == nil {
@@ -379,8 +428,17 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 		if task.Status.Execution.Attempt < 1 || strings.TrimSpace(task.Status.Execution.PromptID) == "" {
 			continue
 		}
-		if d.deliveryRecoverySettled(task, fence.Epoch) {
+		if d.deliveryRecoverySettled(task, fence.Epoch) || d.isActive(task.UID) {
 			continue
+		}
+		awaitsDispatch := task.Status.Execution.State == corev1alpha1.TaskExecutionStateQueued && task.DeletionTimestamp.IsZero()
+		if awaitsDispatch {
+			if checked, unchanged := d.queuedAttemptChecked(task, fence.Epoch); unchanged {
+				if now.Sub(checked) < acpQueuedAttemptRecheckInterval || rechecks >= acpQueuedAttemptRechecksPerScan {
+					continue
+				}
+				rechecks++
+			}
 		}
 		attemptID, idErr := promptAttemptIDFromTask(task)
 		if idErr != nil {
@@ -428,6 +486,9 @@ func (d *ACPDispatcher) scheduleACPDeliveryRecoveries(ctx context.Context, tasks
 		if recoveryKind == "" {
 			if acpDeliveryRecoveryVerdictSettled(task, attempt, cleanupPending) {
 				d.rememberDeliveryRecoverySettled(task, fence.Epoch)
+			}
+			if awaitsDispatch && !store.IsTerminalPromptExecutionState(attempt.ExecutionState) {
+				d.rememberQueuedAttemptCheck(task, fence.Epoch, now)
 			}
 			continue
 		}
@@ -861,11 +922,14 @@ func acpTaskCancelRequested(task *corev1alpha1.Task) bool {
 func (d *ACPDispatcher) watchTaskCancellation(ctx context.Context, cancel context.CancelCauseFunc, key types.NamespacedName) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
+	for tick := 1; ; tick++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if tick%acpTaskCancellationLiveReadEvery != 0 && !d.cachedTaskMaySignalCancellation(ctx, key) {
+				continue
+			}
 			task := &corev1alpha1.Task{}
 			if err := d.APIReader.Get(ctx, key, task); err != nil {
 				if apierrors.IsNotFound(err) {
@@ -890,6 +954,19 @@ func (d *ACPDispatcher) watchTaskCancellation(ctx context.Context, cancel contex
 	}
 }
 
+const acpTaskCancellationLiveReadEvery = 10
+
+func (d *ACPDispatcher) cachedTaskMaySignalCancellation(ctx context.Context, key types.NamespacedName) bool {
+	if d.Client == nil {
+		return true
+	}
+	task := &corev1alpha1.Task{}
+	if err := d.Client.Get(ctx, key, task); err != nil {
+		return true
+	}
+	return !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled || acpTaskCancelRequested(task)
+}
+
 func (d *ACPDispatcher) markActive(uid types.UID) bool {
 	if uid == "" {
 		return false
@@ -906,6 +983,7 @@ func (d *ACPDispatcher) markActive(uid types.UID) bool {
 func (d *ACPDispatcher) unmarkActive(uid types.UID) {
 	d.mu.Lock()
 	delete(d.active, uid)
+	delete(d.queuedAttemptChecks, uid)
 	d.mu.Unlock()
 }
 
@@ -1088,6 +1166,23 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 		return deadlineErr
 	}
+	if publicationComment(task) != nil {
+		_, supported, err := d.Publisher.PublicationSupport(runtimeCtx)
+		if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+			return deadlineErr
+		}
+		if err != nil {
+			return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
+		}
+		if !supported {
+			reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+			const message = "workspace.publication.comment requires publisher support for pull request comments"
+			if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "comment-unavailable", reason, message); err != nil {
+				return err
+			}
+			return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+		}
+	}
 	if _, err := d.pullRequestPresentationCapability(runtimeCtx, task); err != nil {
 		return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
 	}
@@ -1112,6 +1207,23 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			return deadlineErr
 		}
 		return d.requeueReservedTask(ctx, task, acpReservedRetryRuntimeClient, authErr)
+	}
+	if workspaceBaseMerge(task.Spec.Workspace) != nil {
+		available, err := d.workspaceMergeAvailable(runtimeCtx, poolCapabilities)
+		if err != nil {
+			if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+				return deadlineErr
+			}
+			return d.requeueReservedTask(ctx, task, acpReservedRetryCapabilities, err)
+		}
+		if !available {
+			reason := corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+			const message = "workspace.mergeSHA requires publisher and runtime support for base merges"
+			if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "base-merge-unavailable", reason, message); err != nil {
+				return err
+			}
+			return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
+		}
 	}
 	nativeSessionsSupported := false
 	nativePermissionAskSupported := false
@@ -1364,6 +1476,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if baselineErr, moved := errors.AsType[*sessionBaselineMovedError](err); moved {
 			return d.failSessionBaselineMoved(ctx, task, attemptID, fence, baselineErr)
 		}
+		if errors.Is(err, errWorkspaceMergeConflictDenied) {
+			return d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, err.Error())
+		}
 		if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "workspace-unsupported"); transitionErr != nil {
 			return transitionErr
 		}
@@ -1494,7 +1609,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		Metadata:         mutationMetadata(runtimeFence, task, createOperation, false, createExpiresAt),
 		RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)),
 		Profile:          profile, AgentConfiguration: agentConfigurationRef, MCPConfiguration: mcpConfiguration,
-		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization,
+		Workspace: workspace, WorkspaceArtifactAuthorization: workspaceAuthorization, MergeArtifactAuthorization: preparedWorkspace.mergeAuthorization,
 	}
 	nativeRestore, nativeRestoreErr := nativeRestoreForTask(sessionExecution, createRequest, nativeSessionsSupported)
 	if nativeRestoreErr != nil {
@@ -2174,20 +2289,24 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 				assistantOrderSequence = lastAssistantUpdate.Identity.Sequence
 			}
 		}
-		return journalState.AppendBufferedStreamsIfNew(
+		if err := journalState.AppendBufferedStreamsIfNew(
 			ctx, assistantEvent, assistantOrderSequence, transcript, contentOmitted,
-		)
+		); err != nil {
+			return err
+		}
+		_, _, err := journalState.AppendTerminalUsageIfNew(ctx, *terminal)
+		return err
 	}
 	if terminal.Type != harnessv2.EventCompleted {
 		persistableAssistant, assistantContentOmitted := assistantTranscriptForPersistence(
 			assistant.String(), assistantOverflow,
 		)
 		if err := flushTerminalOutput(persistableAssistant, assistantContentOmitted); err != nil {
-			logf.FromContext(ctx).Error(err, "persist terminal ACP buffered streams", "namespace", task.Namespace, "task", task.Name)
+			logf.FromContext(ctx).Error(err, "persist terminal ACP output and usage", "namespace", task.Namespace, "task", task.Name)
 			return recordACPPromptOutcomeIfSettled(
 				ctx, promptTrace, acpPromptOutcomeFailed,
 				d.failPromptForExecutionEventPersistence(
-					ctx, task, attemptID, fence, "terminal buffered stream persistence failed",
+					ctx, task, attemptID, fence, "terminal output or usage persistence failed",
 				),
 			)
 		}
@@ -2237,15 +2356,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		return err
 	}
 	if err := flushTerminalOutput(persistableAssistant, assistantContentOmitted); err != nil {
-		logf.FromContext(ctx).Error(err, "persist terminal ACP buffered streams", "namespace", task.Namespace, "task", task.Name)
+		logf.FromContext(ctx).Error(err, "persist terminal ACP output and usage", "namespace", task.Namespace, "task", task.Name)
 		return d.failPromptForExecutionEventPersistence(
-			ctx, task, attemptID, fence, "terminal buffered stream persistence failed",
-		)
-	}
-	if _, _, err := journalState.AppendTerminalUsageIfNew(ctx, *terminal); err != nil {
-		logf.FromContext(ctx).Error(err, "persist terminal ACP usage", "namespace", task.Namespace, "task", task.Name)
-		return d.failPromptForExecutionEventPersistence(
-			ctx, task, attemptID, fence, "terminal usage persistence failed",
+			ctx, task, attemptID, fence, "terminal output or usage persistence failed",
 		)
 	}
 	if err := d.persistTaskResult(ctx, task, []byte(resultText)); err != nil {
@@ -2452,6 +2565,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	}
 
 	if err := d.patchDeliveryStatus(ctx, task, deliveryStatus); err != nil {
+		return err
+	}
+	if err := d.deliverPublicationComment(ctx, task, fence, &deliveryStatus); err != nil {
 		return err
 	}
 	if workspace.Intent == harnessv2.WorkspaceIntentWrite && publicationID != "" {
@@ -3493,14 +3609,14 @@ func runtimePoolReservationAdmission(
 	if pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleServing ||
 		(requiresNewSession && pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionAccepting) ||
 		active == nil || active.ControllerEpoch != controllerEpoch || strings.TrimSpace(active.RuntimeInstanceID) == "" {
-		return "", fmt.Errorf("%w: RuntimePool is not eligible for exact-instance admission on the current controller epoch", errACPRuntimePoolNotAdmitting)
+		return "", errACPRuntimePoolInstanceIneligible
 	}
 	maxResident, maxPrompts := effectiveRuntimePoolCapacityLimits(pool)
 	reservedResident, reservedPrompts := runtimePoolReservedSlots(reservations)
 	if int64(pool.Status.Capacity.ResidentSessions)+reservedResident+int64(residentSlots) > maxResident ||
 		int64(pool.Status.Capacity.RunningPrompts)+reservedPrompts+int64(promptSlots) > maxPrompts ||
 		len(reservations) >= corev1alpha1.MaxRuntimePoolCapacityReservations {
-		return "", fmt.Errorf("%w: RuntimePool has no unclaimed resident or prompt slot", errACPRuntimePoolAtCapacity)
+		return "", errACPRuntimePoolSlotsClaimed
 	}
 	return active.RuntimeInstanceID, nil
 }
@@ -3789,6 +3905,123 @@ func taskDeadlineFromTimeout(task *corev1alpha1.Task, now time.Time, timeout tim
 	return startedAt.Add(timeout)
 }
 
+func (d *ACPDispatcher) queuedTaskMayNeedSettlementBeforeAdmission(ctx context.Context, task *corev1alpha1.Task, now time.Time) bool {
+	if task == nil {
+		return false
+	}
+	if !task.DeletionTimestamp.IsZero() || task.Status.Phase == corev1alpha1.TaskPhaseCancelled || acpTaskCancelRequested(task) {
+		return true
+	}
+	if deadline, hasDeadline := acpTaskDeadline(task, now); hasDeadline && !now.Before(deadline) {
+		return true
+	}
+	binding := task.Status.AgentExecutionBinding
+	if checkBoundRuntimeServedByProviderProxy(d.ACPProviderProxyEntraIdentity, binding) != nil {
+		return true
+	}
+	unavailable, err := boundIdentityUnavailable(ctx, d.Client, d.Identity, task, binding)
+	return err != nil || unavailable != ""
+}
+
+type acpRuntimePoolRefusalScan struct {
+	dispatcher *ACPDispatcher
+	now        time.Time
+	epoch      int64
+	pools      map[types.NamespacedName]*acpRuntimePoolRefusalView
+}
+
+type acpRuntimePoolRefusalView struct {
+	pool         *corev1alpha1.RuntimePool
+	reservations []corev1alpha1.RuntimePoolCapacityReservationStatus
+	usable       bool
+}
+
+func newACPRuntimePoolRefusalScan(d *ACPDispatcher, epoch int64, now time.Time) *acpRuntimePoolRefusalScan {
+	return &acpRuntimePoolRefusalScan{
+		dispatcher: d, now: now, epoch: epoch, pools: make(map[types.NamespacedName]*acpRuntimePoolRefusalView),
+	}
+}
+
+func (s *acpRuntimePoolRefusalScan) view(ctx context.Context, key types.NamespacedName) *acpRuntimePoolRefusalView {
+	if view, seen := s.pools[key]; seen {
+		return view
+	}
+	pool := &corev1alpha1.RuntimePool{}
+	if err := s.dispatcher.Client.Get(ctx, key, pool); err != nil {
+		view := &acpRuntimePoolRefusalView{}
+		s.pools[key] = view
+		return view
+	}
+	return s.observe(pool)
+}
+
+func (s *acpRuntimePoolRefusalScan) observe(pool *corev1alpha1.RuntimePool) *acpRuntimePoolRefusalView {
+	if pool == nil {
+		return nil
+	}
+	reservations, changed := activeRuntimePoolReservations(pool, s.epoch, s.now)
+	view := &acpRuntimePoolRefusalView{pool: pool, reservations: reservations, usable: !changed}
+	s.pools[client.ObjectKeyFromObject(pool)] = view
+	return view
+}
+
+func (s *acpRuntimePoolRefusalScan) forget(task *corev1alpha1.Task) {
+	delete(s.pools, types.NamespacedName{Namespace: task.Namespace, Name: strings.TrimSpace(task.Status.Execution.RuntimePoolName)})
+}
+
+func (s *acpRuntimePoolRefusalScan) refuses(ctx context.Context, task *corev1alpha1.Task) (bool, bool) {
+	if task == nil || task.Status.Execution == nil {
+		return false, false
+	}
+	execution := task.Status.Execution
+	poolName := strings.TrimSpace(execution.RuntimePoolName)
+	poolUID := strings.TrimSpace(execution.RuntimePoolUID)
+	if execution.State != corev1alpha1.TaskExecutionStateQueued || poolName == "" || poolUID == "" || task.UID == "" ||
+		execution.Attempt < 1 || execution.ControllerEpoch != s.epoch || strings.TrimSpace(execution.AgentRuntimeName) != "" {
+		return false, false
+	}
+	view := s.view(ctx, types.NamespacedName{Namespace: task.Namespace, Name: poolName})
+	if !view.usable || string(view.pool.UID) != poolUID {
+		return false, false
+	}
+	identity := acpRuntimePoolReservationIdentity{
+		PoolUID: view.pool.UID, TaskUID: task.UID, Attempt: execution.Attempt, ControllerEpoch: s.epoch,
+	}
+	for i := range view.reservations {
+		if runtimePoolReservationMatches(view.reservations[i], identity) {
+			return false, false
+		}
+	}
+	residentSlots := int32(1)
+	if task.Spec.SessionRef != nil {
+		residentSlots = 0
+	}
+	_, admissionErr := runtimePoolReservationAdmission(view.pool, view.reservations, s.epoch, residentSlots, 1)
+	if admissionErr == nil {
+		return false, false
+	}
+	if _, unavailable := runtimePoolToolboxUnavailableMessage(view.pool); unavailable {
+		return false, false
+	}
+	return true, acpCapacityWaitRecorded(execution, view.pool, admissionErr)
+}
+
+func acpCapacityWaitRecorded(
+	execution *corev1alpha1.TaskExecutionStatus,
+	pool *corev1alpha1.RuntimePool,
+	admissionErr error,
+) bool {
+	if execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity {
+		return false
+	}
+	if execution.Message == admissionErr.Error() {
+		return true
+	}
+	waitsForSlot := errors.Is(admissionErr, errACPRuntimePoolAtCapacity) || acpSharedRuntimePoolClosedAtCapacity(pool)
+	return waitsForSlot && (execution.Message == errACPRuntimePoolInstanceIneligible.Error() ||
+		execution.Message == errACPRuntimePoolSlotsClaimed.Error())
+}
+
 func (d *ACPDispatcher) settleQueuedTaskBeforeAdmission(ctx context.Context, queued *corev1alpha1.Task) (bool, error) {
 	if queued == nil {
 		return false, nil
@@ -4030,10 +4263,13 @@ func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Ta
 				}
 			}
 			if errors.Is(claimErr, errACPRuntimePoolAtCapacity) || errors.Is(claimErr, errACPRuntimePoolNotAdmitting) {
-				_ = d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
-					status.Reason = corev1alpha1.TaskExecutionReasonWaitingForCapacity
-					status.Message = claimErr.Error()
-				})
+				if task.Status.Execution.Reason != corev1alpha1.TaskExecutionReasonWaitingForCapacity ||
+					task.Status.Execution.Message != claimErr.Error() {
+					_ = d.patchExecution(ctx, task, func(status *corev1alpha1.TaskExecutionStatus) {
+						status.Reason = corev1alpha1.TaskExecutionReasonWaitingForCapacity
+						status.Message = claimErr.Error()
+					})
+				}
 				return nil, acpDispatchTarget{}, nil
 			}
 			return nil, acpDispatchTarget{}, claimErr
@@ -4484,31 +4720,13 @@ type attemptRuntimeBinding struct {
 }
 
 func (d *ACPDispatcher) transitionAttempt(ctx context.Context, id string, fence store.ControllerEpochFence, from, to store.PromptExecutionState, operation string, binding *attemptRuntimeBinding) error {
-	attempt, err := d.Store.GetPromptAttempt(ctx, id)
-	if err != nil {
-		return err
-	}
-	if attempt.ExecutionState == to {
-		return nil
-	}
-	if attempt.ExecutionState != from {
-		return fmt.Errorf("prompt attempt %s state is %s, want %s", id, attempt.ExecutionState, from)
-	}
-	digest, err := acpDomainDigest("attempt-transition", map[string]any{"id": id, transitionFromField: from, "to": to, operationField: operation, versionField: attempt.Version})
-	if err != nil {
-		return err
-	}
-	transition := store.PromptAttemptExecutionTransition{
-		ID: id, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: from, NewState: to,
-		OperationID: operation + "-" + strconv.FormatInt(attempt.Version, 10), OperationDigest: digest, UpdatedAt: time.Now().UTC(),
-	}
+	step := store.PromptAttemptExecutionStep{ID: id, Fence: fence, From: from, To: to, Operation: operation}
 	if binding != nil {
-		transition.RuntimeInstanceID = binding.RuntimeInstanceID
-		transition.SessionUID = binding.SessionUID
-		transition.SessionLeaseGeneration = binding.SessionGeneration
+		step.RuntimeInstanceID = binding.RuntimeInstanceID
+		step.SessionUID = binding.SessionUID
+		step.SessionLeaseGeneration = binding.SessionGeneration
 	}
-	_, err = d.Store.TransitionPromptAttemptExecution(ctx, transition)
-	return err
+	return step.Apply(ctx, d.Store)
 }
 
 func acpPromptResultDigest(result []byte) string {
@@ -6557,6 +6775,9 @@ func (d *ACPDispatcher) handlePrePromptClientError(ctx context.Context, task *co
 		"diagnostic", diagnostic,
 		"serverMessage", boundedRuntimeSessionServerMessage(err),
 	)
+	if code == harnessv2.ErrorCodeInvalidRequest && diagnostic == acp.WorkspaceValidationFailedMessage && workspaceBaseMerge(task.Spec.Workspace) != nil {
+		return false, d.failWorkspaceMergeRejected(ctx, task, attemptID, fence, diagnostic)
+	}
 	if transitionErr := d.transitionAttemptToTerminal(ctx, attemptID, fence, store.PromptExecutionFailed, "runtime-session-start-failed"); transitionErr != nil {
 		return false, transitionErr
 	}
@@ -7374,6 +7595,14 @@ func acpAdmissionRetryMessage(cause error) string {
 func nowMeta() *metav1.Time {
 	now := metav1.Now()
 	return &now
+}
+
+func (d *ACPDispatcher) failWorkspaceMergeRejected(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, message string) error {
+	reason := corev1alpha1.TaskExecutionReason(repairbudget.ReasonWorkspaceMergeRejected)
+	if err := d.transitionAttemptToFailed(ctx, attemptID, fence, "workspace-merge-rejected", reason, message); err != nil {
+		return err
+	}
+	return d.failTask(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, message)
 }
 
 func (d *ACPDispatcher) failSessionBaselineMoved(ctx context.Context, task *corev1alpha1.Task, attemptID string, fence store.ControllerEpochFence, cause *sessionBaselineMovedError) error {

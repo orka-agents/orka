@@ -31,11 +31,12 @@ const (
 )
 
 type repositoryMonitorReviewFailureState struct {
-	Failures      int
-	Failed        int
-	MaxAttempts   int
-	LastFailureAt time.Time
-	NextAttemptAt time.Time
+	Failures        int
+	Failed          int
+	MaxAttempts     int
+	LastFailureAt   time.Time
+	LastFailureTask string
+	NextAttemptAt   time.Time
 }
 
 func (s repositoryMonitorReviewFailureState) exhausted() bool {
@@ -120,6 +121,7 @@ func repositoryMonitorReviewFailureStateFromStreak(spec corev1alpha1.RepositoryM
 	}
 	if state.Failures > 0 {
 		state.LastFailureAt = records[0].CreatedAt
+		state.LastFailureTask = records[0].TaskName
 		state.NextAttemptAt = state.LastFailureAt.Add(repositoryMonitorReviewFailedAttemptDelay(spec, state.Failures, records[0].ID))
 	}
 	return state

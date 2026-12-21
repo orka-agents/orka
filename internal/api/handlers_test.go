@@ -3426,6 +3426,36 @@ func TestHandlers_GetSessionRejectsGatewayBeforeLoadingTranscript(t *testing.T) 
 	require.Zero(t, wrapped.getCalls)
 }
 
+func TestSessionExistenceChecksReadNoTranscript(t *testing.T) {
+	handlers, _, ss := setupTestHandlersWithSessionManager()
+	ctx := t.Context()
+	session := labels.AHPNamePrefix + "existence"
+	require.NoError(t, ss.CreateSession(ctx, &store.SessionRecord{Namespace: "default", Name: session, SessionType: "task"}))
+	require.NoError(t, ss.AppendMessages(ctx, "default", session, []store.SessionMessage{{
+		Role: "user", Content: strings.Repeat("private", 1024),
+	}}))
+	wrapped := &metadataOnlySessionStore{SessionStore: ss, typeReader: ss}
+	handlers.sessionStore = wrapped
+	person := &UserInfo{Issuer: "https://issuer.example", Subject: "alice"}
+
+	var stream bytes.Buffer
+	w := bufio.NewWriter(&stream)
+	require.True(t, handlers.writeSessionDeletedStreamComplete(ctx, w, "default", session, 3))
+	require.NoError(t, w.Flush())
+	require.Zero(t, stream.Len())
+	hidden, err := handlers.forkSessionHidden(ctx, person, "default", session, session)
+	require.NoError(t, err)
+	require.True(t, hidden, "an existing AHP session with no owning turn stays hidden")
+
+	require.NoError(t, ss.DeleteSession(ctx, "default", session, time.Now()))
+	require.False(t, handlers.writeSessionDeletedStreamComplete(ctx, w, "default", session, 3))
+	require.Contains(t, stream.String(), "SessionDeleted")
+	hidden, err = handlers.forkSessionHidden(ctx, person, "default", session, session)
+	require.NoError(t, err)
+	require.False(t, hidden, "a fork whose session does not exist yet is not hidden")
+	require.Zero(t, wrapped.getCalls)
+}
+
 func TestHandlers_GetSession_NotFound(t *testing.T) {
 	handlers, app, _ := setupTestHandlersWithSessionManager()
 	app.Get("/sessions/:id", handlers.GetSession)

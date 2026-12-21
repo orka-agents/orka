@@ -192,6 +192,15 @@ func assertRepositoryMonitorBlockingValidationRecord(t *testing.T, reconciler *R
 	if record.Verdict != verdict || record.Repairable != repairable || record.ValidationStatus != status || !strings.Contains(record.ValidationEvidence, evidence) {
 		t.Fatalf("review verdict/repairable/validation/evidence = %s/%v/%s/%q, want %s/%v/%s containing %q", record.Verdict, record.Repairable, record.ValidationStatus, record.ValidationEvidence, verdict, repairable, status, evidence)
 	}
+	if verdict == repositoryMonitorReviewVerdictNeedsChanges {
+		want := "Required validation was unavailable"
+		if status == repositoryMonitorValidationStatusEnvFailed {
+			want = repositoryMonitorValidationEnvFailedSummary
+		}
+		if !strings.Contains(record.Summary, want) {
+			t.Fatalf("summary %q missing %q", record.Summary, want)
+		}
+	}
 	if verdict == repositoryMonitorReviewVerdictSecuritySensitive && record.SecurityStatus != verdict {
 		t.Fatalf("security status = %q, want %q", record.SecurityStatus, verdict)
 	}
@@ -200,7 +209,11 @@ func assertRepositoryMonitorBlockingValidationRecord(t *testing.T, reconciler *R
 		t.Fatalf("findings = %+v err=%v, want one open blocking P1 finding", findings, err)
 	}
 	state, description, err := reconciler.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: item.Number, State: "open", HeadSHA: item.HeadSHA, MergeableState: "clean"}, item)
-	if err != nil || (state != repositoryMonitorStatusFailure && state != repositoryMonitorStatusPending) || repositoryMonitorReviewRecordAllowsAutomerge(monitor, record) {
+	allowsAutomerge, checkErr := reconciler.repositoryMonitorReviewRecordAllowsAutomerge(ctx, monitor, record)
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+	if err != nil || (state != repositoryMonitorStatusFailure && state != repositoryMonitorStatusPending) || allowsAutomerge {
 		t.Fatalf("readiness = %s %q err=%v, want an unready head with validation still blocking automerge", state, description, err)
 	}
 	events, _, err := reconciler.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: "review_verdict_downgraded"})

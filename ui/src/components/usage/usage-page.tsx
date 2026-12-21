@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, isNotFoundError } from '@/lib/api-client'
 import { recordedTokens, usageNumber, type UsageOther, type UsageOtherSummary, type UsagePage as UsagePagination, type UsageReport, type UsageSelection, type UsageSummary, type UsageTask, type UsageTotals, type UsageWork, type UsageWorkSummary } from '@/lib/usage'
 import { useUIStore } from '@/stores/ui'
@@ -39,11 +39,18 @@ function UsagePageContent({ namespace }: { namespace: string }) {
   const [draft, setDraft] = useState(filters)
   const [rangeError, setRangeError] = useState<string | null>(null)
   const [page, setPage] = useState({ offset: 0, asOf: '' })
+  const queryClient = useQueryClient()
   const { data, error, isPending, isFetching } = useQuery({
     queryKey: ['usage', namespace, filters, page],
     queryFn: () => api.get<UsageReport>('/usage', { namespace, ...filters, offset: String(page.offset), asOf: page.asOf, limit: '25' }),
     refetchInterval: page.asOf ? false : 60000,
-    placeholderData: (previous) => page.asOf && previous?.selection.asOf === page.asOf && previous.page.offset === page.offset ? previous : undefined,
+    ...(page.asOf ? {
+      staleTime: Infinity,
+      initialData: () => {
+        const live = queryClient.getQueryData<UsageReport>(['usage', namespace, filters, { offset: page.offset, asOf: '' }])
+        return live?.selection.asOf === page.asOf && live.page.offset === page.offset ? live : undefined
+      },
+    } : {}),
   })
   function apply(event: SubmitEvent) {
     event.preventDefault()

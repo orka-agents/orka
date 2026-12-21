@@ -295,7 +295,7 @@ func monitorItemMeaningfullyChanged(existing, next *store.MonitorItem) bool {
 	b.UpdatedAt = time.Time{}
 	a.LastSeenAt = time.Time{}
 	b.LastSeenAt = time.Time{}
-	if !b.GitHubUpdatedAt.IsZero() && !a.GitHubUpdatedAt.Equal(b.GitHubUpdatedAt) {
+	if b.Kind != repositoryMonitorPullRequestKind && !b.GitHubUpdatedAt.IsZero() && !a.GitHubUpdatedAt.Equal(b.GitHubUpdatedAt) {
 		return true
 	}
 	a.GitHubUpdatedAt = time.Time{}

@@ -714,29 +714,34 @@ func repositoryMonitorRequestersProblem(err error, operation string) *repository
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestState(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, string, error) {
 	if !decision.gated || !decision.admitted || decision.requestedBy.id <= 0 || decision.requestedBy.at.IsZero() || r.Store == nil {
-		return false, nil
+		return false, "", nil
 	}
 	consumed, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), Limit: 1})
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if len(consumed) > 0 {
-		return false, nil
+		return false, "", nil
 	}
 	lastStart, watermark, err := r.repositoryMonitorLastReviewStart(ctx, monitor, pr.Number, existing)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	request := decision.requestedBy
+	key := repositoryMonitorReviewRequestEventID(monitor, pr.Number, request)
 	if lastStart.IsZero() {
-		return false, nil
+		return false, key, nil
 	}
+	fresh := request.at.After(lastStart)
 	if watermark > 0 && request.at.Truncate(time.Second).Equal(lastStart.Truncate(time.Second)) {
-		return request.id > watermark, nil
+		fresh = request.id > watermark
 	}
-	return request.at.After(lastStart), nil
+	if fresh {
+		return true, key, nil
+	}
+	return false, "", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, int64, error) {

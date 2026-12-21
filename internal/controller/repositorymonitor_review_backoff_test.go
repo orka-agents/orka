@@ -267,6 +267,155 @@ func repositoryMonitorBackoffEvents(t *testing.T, db *storageclient.Client, moni
 	return len(events)
 }
 
+func TestRepositoryMonitorInventoryKeepsPendingReviewAcrossTemporarySkip(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		reason string
+		field  string
+	}{
+		{repositoryMonitorSkipReasonDraft, `"draft":true`},
+		{repositoryMonitorSkipReasonBlockedLabel, `"labels":[{"name":"hold"}]`},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "pending-skip")
+			monitor.Spec.Policy.ProtectedLabels = []string{"hold"}
+			poll := func(id string, want int) *store.MonitorItem {
+				t.Helper()
+				run := &store.MonitorRun{ID: id, TargetKind: repositoryMonitorPullRequestKind}
+				_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+				if err != nil || created != want {
+					t.Fatalf("poll %s created %d reviews, want %d, err=%v", id, created, want, err)
+				}
+				item, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return item
+			}
+			first := poll("initial", 1)
+			task := &corev1alpha1.Task{}
+			if err := r.Get(ctx, crclient.ObjectKey{Namespace: monitor.Namespace, Name: first.LastReviewID}, task); err != nil {
+				t.Fatal(err)
+			}
+			task.Status.Phase = corev1alpha1.TaskPhaseRunning
+			if err := r.Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			original := r.GitHubAPIBaseURL
+			body := strings.Replace(repositoryMonitorBackoffPullRequests, `"number":7`, `"number":7,`+tc.field, 1)
+			held := newRepositoryMonitorPullRequestInventoryServerWithBody(t, body)
+			t.Cleanup(held.Close)
+			r.GitHubAPIBaseURL = held.URL
+			if item := poll("held", 0); item.SkipReason != tc.reason {
+				t.Fatalf("skip reason = %q, want %q", item.SkipReason, tc.reason)
+			}
+			r.GitHubAPIBaseURL = original
+			resumed := poll("resumed", 0)
+			if resumed.LastReviewID != first.LastReviewID || resumed.SkipReason != repositoryMonitorSkipReasonPending {
+				t.Fatalf("resumed with review %q and reason %q, want initial review %q pending", resumed.LastReviewID, resumed.SkipReason, first.LastReviewID)
+			}
+			r.GitHubAPIBaseURL = held.URL
+			poll("held-again", 0)
+			task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+			task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+			if err := db.SaveResult(ctx, task.Namespace, task.Name, repositoryMonitorReviewResultEnvelope(t, 7, "head7", repositoryMonitorReviewVerdictPassed)); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || ingested {
+				t.Fatalf("held review ingested=%t err=%v", ingested, err)
+			}
+			r.GitHubAPIBaseURL = original
+			poll("released", 0)
+			if ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !ingested {
+				t.Fatalf("released review ingested=%t err=%v", ingested, err)
+			}
+			if item := poll("settled", 0); item.LastReviewedHeadSHA != "head7" || item.LastReviewID != repositoryMonitorReviewRecordID(task) {
+				t.Fatalf("expected the original review of head7, got %q at %q", item.LastReviewID, item.LastReviewedHeadSHA)
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorInventoryConfirmsMissingReviewBeforeReplacing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "pending-cache")
+	task := repositoryMonitorReviewIngestTestTask("recent-review", monitor.Name, 7, "head7")
+	task.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}
+	if err := r.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	r.APIReader = r.Client
+	r.Client = repairSessionLaggingTaskCache{Client: r.Client}
+	item := &store.MonitorItem{
+		MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Kind: repositoryMonitorPullRequestKind, Number: 7, State: repositoryMonitorItemStateOpen,
+		HeadSHA: "head7", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued,
+	}
+	if err := db.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	run := &store.MonitorRun{ID: "poll", TargetKind: repositoryMonitorPullRequestKind}
+	selected, created, skipped, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+	if err != nil || selected != 0 || created != 0 || skipped != 1 {
+		t.Fatalf("while the cache lags: selected=%d created=%d skipped=%d err=%v", selected, created, skipped, err)
+	}
+	task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+	task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+	if err := db.SaveResult(ctx, task.Namespace, task.Name, repositoryMonitorReviewResultEnvelope(t, 7, "head7", repositoryMonitorReviewVerdictPassed)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Update(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor); err != nil || !ingested {
+		t.Fatalf("ingestion while the cache lags = %t, err=%v", ingested, err)
+	}
+	stored, err := db.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "7")
+	if err != nil || stored.LastReviewedHeadSHA != "head7" || stored.LastReviewID != repositoryMonitorReviewRecordID(task) {
+		t.Fatalf("original review was not retained, item=%+v err=%v", stored, err)
+	}
+}
+
+func TestRepositoryMonitorTemporarySkipDoesNotSuppressReplacement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"new-head", "missing-task"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := t.Context()
+			r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "pending-resume")
+			r.APIReader = r.Client
+			head := "head7"
+			if tc == "new-head" {
+				head = "previous"
+			}
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				Kind: repositoryMonitorPullRequestKind, Number: 7, State: repositoryMonitorItemStateOpen,
+				HeadSHA: head, LastReviewID: "held-task", LastVerdict: repositoryMonitorRunPhaseQueued,
+				SkipReason: repositoryMonitorSkipReasonDraft, Draft: true,
+			}
+			if err := db.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			if tc == "new-head" {
+				task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: item.LastReviewID, Namespace: monitor.Namespace}}
+				if err := r.Create(ctx, task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := &store.MonitorRun{ID: "ready", TargetKind: repositoryMonitorPullRequestKind}
+			_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+			if err != nil || created != 1 {
+				t.Fatalf("created %d reviews, want a new review of head7, err=%v", created, err)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorInventoryBacksOffAfterFailedReview(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -622,15 +771,36 @@ func TestRepositoryMonitorReviewFailedRepeatedlyEventRecordsEachExhaustionOfOneH
 
 func TestRepositoryMonitorFailedReviewTaskBacksOffNextInventory(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	for _, reason := range []string{repositoryMonitorSkipReasonPending, repositoryMonitorSkipReasonDraft, repositoryMonitorSkipReasonBlockedLabel} {
+		t.Run("after-"+reason, func(t *testing.T) {
+			checkRepositoryMonitorFailedReviewBackoff(t, reason)
+		})
+	}
+}
+
+func checkRepositoryMonitorFailedReviewBackoff(t *testing.T, reason string) {
+	t.Helper()
+	ctx := t.Context()
 	r, monitor, db := repositoryMonitorBackoffInventoryHarness(t, "backoff-ingest")
 	task := repositoryMonitorReviewIngestTestTask("failed-review-task", monitor.Name, 7, "head7")
 	task.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseFailed, Message: "PromptFailed: provider returned 429"}
 	if err := r.Create(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpsertMonitorItem(ctx, &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: "head7", BaseBranch: "main", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued}); err != nil {
+	if err := db.UpsertMonitorItem(ctx, &store.MonitorItem{
+		MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+		Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen,
+		HeadSHA: "head7", BaseBranch: "main", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued,
+		SkipReason: reason, Draft: reason == repositoryMonitorSkipReasonDraft,
+	}); err != nil {
 		t.Fatal(err)
+	}
+	if reason != repositoryMonitorSkipReasonPending {
+		run := &store.MonitorRun{ID: "released", TargetKind: repositoryMonitorPullRequestKind}
+		_, created, _, err := r.processPullRequestInventoryRun(ctx, monitor, run, "orka-agents", "orka")
+		if err != nil || created != 0 {
+			t.Fatalf("created %d reviews before recording the failed review, err=%v", created, err)
+		}
 	}
 	ingested, _, err := r.ingestCompletedRepositoryMonitorReviewTasks(ctx, monitor)
 	if err != nil || !ingested {

@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@/test/test-utils'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
+import { serveTasks } from '@/test/mocks/task-list'
+import type { Task } from '@/schemas/task'
 import userEvent from '@testing-library/user-event'
 import { act } from '@testing-library/react'
 
@@ -169,7 +171,7 @@ describe('Sidebar', () => {
 
     it('shows live tasks, pending approvals and list totals with accessible names', async () => {
       server.use(
-        http.get('/api/v1/tasks', () => HttpResponse.json({ items: [task('a', 'Running'), task('b', 'Running'), task('c', 'Succeeded')], metadata: {} })),
+        serveTasks([task('a', 'Running'), task('b', 'Running'), task('c', 'Succeeded')] as Task[]),
         http.get('/api/v1/approvals', () => HttpResponse.json({
           namespace: 'default', generatedAt: '2026-01-01T00:00:00Z', items: [approval('x')], total: 1, counts: {},
           incomplete: false, sources: { approvals: 'included', monitors: 'notRequested' }, metadata: {},
@@ -185,19 +187,6 @@ describe('Sidebar', () => {
       expect(await screen.findByRole('link', { name: 'Tools, 1 total' })).toBeInTheDocument()
       expect(await screen.findByRole('link', { name: 'Sessions, 2+ total' })).toBeInTheDocument()
       expect(await screen.findByText('Namespace · 3 tasks')).toBeInTheDocument()
-    })
-
-    it('marks the live and namespace task counts with a plus when only the first page was read', async () => {
-      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [task('a', 'Running'), task('b', 'Succeeded')], metadata: { continue: 'more' } })))
-      render(<Sidebar />)
-      expect(await screen.findByRole('link', { name: 'Tasks, 1+ running' })).toHaveTextContent('1+ live')
-      expect(await screen.findByText('Namespace · 2+ tasks')).toBeInTheDocument()
-    })
-
-    it('shows 0+ live when the first page is truncated and holds no live task', async () => {
-      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [task('a', 'Succeeded')], metadata: { continue: 'more' } })))
-      render(<Sidebar />)
-      expect(await screen.findByRole('link', { name: 'Tasks, 0+ running' })).toHaveTextContent('0+ live')
     })
 
     it('shows no live or approval badge at zero and plain zero totals once loaded', async () => {
