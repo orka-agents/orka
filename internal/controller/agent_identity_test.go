@@ -1094,15 +1094,43 @@ func TestIdentityClaimListsOnlyWithinTheAgentNamespace(t *testing.T) {
 
 func TestACPDispatcherFailsQueuedPoolTaskThatLostItsIdentity(t *testing.T) {
 	t.Parallel()
-	runACPDispatcherIdentityLossTest(t, false)
+	runACPDispatcherIdentityLossTest(t, false, false)
 }
 
 func TestACPDispatcherFailsReservedExternalTaskThatLostItsIdentity(t *testing.T) {
 	t.Parallel()
-	runACPDispatcherIdentityLossTest(t, true)
+	runACPDispatcherIdentityLossTest(t, true, false)
 }
 
-func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
+func TestACPDispatcherFailsQueuedTaskWhoseIdentityOnlyTheCacheStillGrants(t *testing.T) {
+	t.Parallel()
+	runACPDispatcherIdentityLossTest(t, false, true)
+}
+
+type identityGrantingCache struct {
+	client.Client
+	agent *corev1alpha1.Agent
+}
+
+func (c identityGrantingCache) Get(ctx context.Context, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+	if agent, ok := object.(*corev1alpha1.Agent); ok && key == client.ObjectKeyFromObject(c.agent) {
+		c.agent.DeepCopyInto(agent)
+		return nil
+	}
+	return c.Client.Get(ctx, key, object, options...)
+}
+
+func grantedIdentityAgentForTest(task *corev1alpha1.Task) *corev1alpha1.Agent {
+	granted := metav1.NewTime(task.CreationTimestamp.Add(-time.Hour))
+	return &corev1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Namespace: task.Namespace, Name: "reviewer", UID: "reviewer-uid", Generation: 1},
+		Status: corev1alpha1.AgentStatus{
+			IdentityClaim: &corev1alpha1.AgentIdentityClaim{Issuer: "entra", ID: testAgentIdentityID, GrantedAt: &granted},
+		},
+	}
+}
+
+func runACPDispatcherIdentityLossTest(t *testing.T, external, cacheStillGrants bool) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
@@ -1160,6 +1188,12 @@ func runACPDispatcherIdentityLossTest(t *testing.T, external bool) {
 		Identity: testIdentityConfig(),
 		Client:   kubeClient, APIReader: kubeClient, Store: controlStore, ResultStore: controlStore, Epochs: epochs,
 		AdmissionGate: NewACPAdmissionGate(), sem: make(chan struct{}, 1), active: make(map[types.UID]struct{}),
+	}
+	if cacheStillGrants {
+		dispatcher.Client = identityGrantingCache{Client: kubeClient, agent: grantedIdentityAgentForTest(task)}
+		if dispatcher.queuedTaskMayNeedSettlementBeforeAdmission(ctx, task, time.Now()) {
+			t.Fatal("the cached identity grant must leave the decision to the live check at reservation")
+		}
 	}
 	if external {
 		if err := dispatcher.transitionAttempt(ctx, attemptID, fence, store.PromptExecutionQueued, store.PromptExecutionReserved, "reserve", nil); err != nil {

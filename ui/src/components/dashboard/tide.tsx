@@ -12,11 +12,11 @@ import { StatusDot } from '@/components/ui/status-dot'
 import { useAttention } from '@/hooks/use-attention'
 import { useDocumentTitle } from '@/hooks/use-document-title'
 import { useTaskApprovals } from '@/hooks/use-execution-events'
-import { useTaskListAll } from '@/hooks/use-tasks'
+import { useChartedTasks, useNeedsYouTasks, useTaskCounts, useTaskPage } from '@/hooks/use-tasks'
 import { attentionKindLabels, attentionSourceNotes, deadlineText, incompleteText, isTaskAwaitingApproval } from '@/lib/attention-lanes'
 import { loadProblem, loadProblemText } from '@/lib/load-problem'
-import { compareTasksNewestFirst } from '@/lib/task-filter'
 import { taskReason } from '@/lib/task-groups'
+import { maxTaskPageLimit, type TaskCounts } from '@/lib/task-list'
 import { phaseStyle, taskTypeLabel, typeStyle } from '@/lib/task-status'
 import { timeAgo } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -171,10 +171,10 @@ function Queue({ attention, tasks }: { attention: ReturnType<typeof useAttention
 
 const phases: TaskPhase[] = ['Succeeded', 'Running', 'Finalizing', 'Pending', 'Scheduled', 'Failed', 'Cancelled']
 
-function Workload({ tasks, selected, onSelect }: { tasks: Task[]; selected?: TaskPhase; onSelect: (phase?: TaskPhase) => void }) {
+function Workload({ counts, selected, onSelect }: { counts: TaskCounts; selected?: TaskPhase; onSelect: (phase?: TaskPhase) => void }) {
   const groups = phases.map((phase) => ({
     phase,
-    count: tasks.filter((t) => (t.status?.phase || 'Pending') === phase).length,
+    count: counts.phases[phase] ?? 0,
   })).filter((g) => g.count)
   const active = groups.find((g) => g.phase === selected)
   return (
@@ -186,19 +186,19 @@ function Workload({ tasks, selected, onSelect }: { tasks: Task[]; selected?: Tas
       <div className="flex flex-1 flex-wrap items-center justify-around gap-x-3 gap-y-3 pt-3">
         <div className="relative grid size-28 shrink-0 place-items-center @min-[315px]:size-36 @min-[400px]:size-40" aria-hidden="true">
           <svg viewBox="0 0 120 120" className="absolute inset-0 size-full -rotate-90" fill="none" stroke="currentColor" strokeWidth="10">
-            {!tasks.length && <circle cx="60" cy="60" r="53" className="text-border" />}
+            {!counts.total && <circle cx="60" cy="60" r="53" className="text-border" />}
             {groups.map(({ phase, count }, index) => {
               const before = groups.slice(0, index).reduce((sum, g) => sum + g.count, 0)
-              const length = count / tasks.length * 100
+              const length = count / counts.total * 100
               const gap = groups.length > 1 ? Math.min(length / 3, 0.8) : 0
               return (
-                <circle key={phase} onClick={() => onSelect(phase === selected ? undefined : phase)} cx="60" cy="60" r="53" pathLength="100" strokeDasharray={`${length - gap} 100`} strokeDashoffset={-before / tasks.length * 100 - gap / 2}
+                <circle key={phase} onClick={() => onSelect(phase === selected ? undefined : phase)} cx="60" cy="60" r="53" pathLength="100" strokeDasharray={`${length - gap} 100`} strokeDashoffset={-before / counts.total * 100 - gap / 2}
                   className={cn('cursor-pointer transition-opacity hover:opacity-80', phaseStyle(phase).textClass, active && active.phase !== phase && 'opacity-20')} />
               )
             })}
           </svg>
           <div className="text-center">
-            <div className="text-[32px] leading-none font-semibold tracking-[-0.05em] tabular-nums">{active?.count ?? tasks.length}</div>
+            <div className="text-[32px] leading-none font-semibold tracking-[-0.05em] tabular-nums">{(active?.count ?? counts.total).toLocaleString()}</div>
             <div className="mt-1 text-xs text-muted-foreground">{active?.phase || 'Total tasks'}</div>
           </div>
         </div>
@@ -208,20 +208,23 @@ function Workload({ tasks, selected, onSelect }: { tasks: Task[]; selected?: Tas
               <button type="button" title={phase === selected ? 'Show recent tasks' : `Show ${phase.toLowerCase()} tasks`} aria-label={`${phase}, ${count} ${count === 1 ? 'task' : 'tasks'}`} aria-pressed={phase === selected} aria-controls="task-activity" onClick={() => onSelect(phase === selected ? undefined : phase)}
                 className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] hover:bg-well aria-pressed:bg-well">
                 <span className={cn('size-2 rounded-full', phaseStyle(phase).dotClass)} />{phase}
-                <span className="ml-auto font-mono text-xs font-semibold">{count}</span>
+                <span className="ml-auto font-mono text-xs font-semibold">{count.toLocaleString()}</span>
               </button>
             </li>
           ))}
-          {!tasks.length && <li className="text-sm text-muted-foreground">No tasks yet</li>}
+          {!counts.total && <li className="text-sm text-muted-foreground">No tasks yet</li>}
         </ul>
       </div>
     </section>
   )
 }
 
-function TaskActivity({ tasks, selected, clear }: { tasks: Task[]; selected?: TaskPhase; clear: () => void }) {
+function TaskActivity({ total, selected, clear }: { total: number; selected?: TaskPhase; clear: () => void }) {
   const [limit, setLimit] = useState(5)
-  const visible = tasks.filter((t) => !selected || (t.status?.phase || 'Pending') === selected).sort(compareTasksNewestFirst)
+  const list = useTaskPage({ filters: selected ? { phases: [selected] } : {}, limit, refetchInterval: 30000 })
+  const problem = loadProblem(list.error, !!list.data)
+  const visible = problem ? [] : list.data?.items ?? []
+  const remaining = total - visible.length
   return (
     <section id="task-activity" className="@container min-w-0" aria-label="Task activity" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -231,7 +234,7 @@ function TaskActivity({ tasks, selected, clear }: { tasks: Task[]; selected?: Ta
         </div>
         <Link to="/tasks" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground">View all tasks <ArrowRight aria-hidden="true" className="size-4" /></Link>
       </div>
-      {visible.slice(0, limit).map((task) => {
+      {visible.map((task) => {
         const Icon = typeStyle(task.spec.type).icon
         const waiting = isTaskAwaitingApproval(task)
         return (
@@ -246,41 +249,48 @@ function TaskActivity({ tasks, selected, clear }: { tasks: Task[]; selected?: Ta
           </Link>
         )
       })}
-      {visible.length > limit && (
-        <Button variant="ghost" className="mt-2 text-[13px] text-muted-foreground" onClick={() => setLimit(limit + 10)}>
-          Show {Math.min(visible.length - limit, 10)} more
+      {remaining > 0 && !!list.data?.metadata?.continue && limit < maxTaskPageLimit && (
+        <Button variant="ghost" className="mt-2 text-[13px] text-muted-foreground" disabled={list.isPlaceholderData} onClick={() => setLimit(Math.min(limit + 10, maxTaskPageLimit))}>
+          Show {Math.min(remaining, 10)} more
         </Button>
       )}
-      {!visible.length && <p className="mt-4 text-sm text-muted-foreground">No tasks in this view.</p>}
+      {list.isLoading && <Skeleton className="mt-4 h-40" />}
+      {problem && <p role="alert" className="mt-4 text-sm text-status-failed">{loadProblemText('tasks', problem)}</p>}
+      {!visible.length && !list.isLoading && !problem && <p className="mt-4 text-sm text-muted-foreground">No tasks in this view.</p>}
     </section>
   )
 }
 
-function Workspace({ namespace }: { namespace: string }) {
-  const list = useTaskListAll('100', 30000)
+function Workspace() {
+  const list = useTaskCounts({ refetchInterval: 30000 })
+  const charted = useChartedTasks(30000)
+  const needsYou = useNeedsYouTasks(30000)
   const attention = useAttention(3, 30000)
   const [filter, setFilter] = useState<TaskPhase>()
   const problem = loadProblem(list.error, !!list.data)
-  const tasks = !problem ? list.data?.items : undefined
-  const selected = tasks?.some((t) => (t.status?.phase || 'Pending') === filter) ? filter : undefined
-  const truncated = Boolean(list.data?.truncated || list.data?.metadata?.continue)
+  const counts = !problem ? list.data : undefined
+  const chartProblem = loadProblem(charted.error, !!charted.data)
+  const tasks = !chartProblem ? charted.data?.items : undefined
+  const selected = filter && counts?.phases[filter] ? filter : undefined
   const summary = attention.error ? undefined : attention.data
   const clear = isQueueClear(summary)
-  const activity = tasks && <TaskActivity key={selected} tasks={tasks} selected={selected} clear={() => setFilter(undefined)} />
+  const activity = counts && <TaskActivity key={selected} total={selected ? counts.phases[selected] ?? 0 : counts.total} selected={selected} clear={() => setFilter(undefined)} />
   return (
     <Page className="max-w-[1440px] gap-7 pt-0 min-[700px]:pt-2 lg:gap-8">
       <Banner data={summary} />
       {!!list.error && <p role="alert" className="text-sm text-status-failed">{problem ? loadProblemText('tasks', problem) : 'Showing the last available tasks.'}</p>}
-      {tasks && truncated && <p role="status" className="text-sm text-muted-foreground">Counts and activity cover only the {tasks.length} loaded tasks in {namespace}.</p>}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(304px,1fr)] xl:gap-x-9 xl:gap-y-8">
-        {clear ? activity : <Queue tasks={tasks ?? []} attention={attention} />}
+        {clear ? activity : <Queue tasks={[...(needsYou.data?.items ?? []), ...(tasks ?? [])]} attention={attention} />}
         {list.isLoading && <Skeleton className="h-48" />}
-        {tasks && (
+        {counts && (
           <>
-            <Workload tasks={tasks} selected={selected} onSelect={setFilter} />
+            <Workload counts={counts} selected={selected} onSelect={setFilter} />
             {!clear && activity}
             <section className={cn('dark min-w-0 self-start rounded-xl border border-border bg-code px-5 py-5 text-code-foreground sm:px-6', clear && 'lg:col-span-2')} aria-label="Live activity">
-              <ExecutionChart compact={!clear} tasks={tasks} now={list.dataUpdatedAt} />
+              {tasks && <ExecutionChart compact={!clear} tasks={tasks} now={charted.dataUpdatedAt} />}
+              {charted.isLoading && <Skeleton className="h-32" />}
+              {chartProblem && <p role="alert" className="text-sm text-status-failed">{loadProblemText('tasks', chartProblem)}</p>}
+              {tasks && charted.data?.truncated && <p role="status" className="mt-2 text-xs text-muted-foreground">The chart covers the newest {tasks.length.toLocaleString()} tasks active in the last 6 hours.</p>}
               <div className="mt-4 flex flex-wrap justify-between gap-2 border-t pt-4 text-[13px]">
                 <Link to="/usage" className="font-medium text-muted-foreground hover:text-foreground">Usage and PR outcomes</Link>
                 <Link to="/operations" className="inline-flex items-center gap-1.5 font-medium hover:underline">Open Operations <ArrowRight className="size-4" aria-hidden="true" /></Link>
@@ -296,5 +306,5 @@ function Workspace({ namespace }: { namespace: string }) {
 export function TideOverview() {
   useDocumentTitle('Home')
   const namespace = useUIStore((s) => s.namespace)
-  return <Workspace key={namespace} namespace={namespace} />
+  return <Workspace key={namespace} />
 }

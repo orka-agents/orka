@@ -110,15 +110,15 @@ func (r *RepositoryMonitorReconciler) planRepositoryMonitorCarryForward(ctx cont
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorReviewMergeOnlyHead(ctx context.Context, owner, repository, token, previousHead, reviewedBase string, pr repositoryMonitorPullRequest, current repositoryMonitorReviewContext, ledger []repositoryMonitorReviewFinding) bool {
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.HeadSHA, 1)
+	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.HeadSHA)
 	if err != nil || !repositoryMonitorReviewBaseMerge(compare, previousHead, pr, current, ledger) {
 		return false
 	}
-	baseHistory, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, reviewedBase, pr.BaseSHA, 1)
+	baseHistory, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, reviewedBase, pr.BaseSHA)
 	if err != nil || baseHistory.Status != repositoryMonitorGitHubCompareAhead {
 		return false
 	}
-	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.BaseSHA, 1)
+	baseChanges, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, previousHead, pr.BaseSHA)
 	return err == nil && repositoryMonitorReviewFilesDisjoint(baseChanges.Files, repositoryMonitorReviewCarryPaths(current, ledger))
 }
 
@@ -163,11 +163,14 @@ func repositoryMonitorReviewFilesDisjoint(files []repositoryMonitorPullRequestFi
 	return true
 }
 
-func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext) bool {
+func repositoryMonitorReviewContextHasCompletePatches(reviewContext repositoryMonitorReviewContext, allowIncremental bool) bool {
 	if !reviewContext.RawPatches || reviewContext.ContextUnavailable != "" || reviewContext.Truncated.Files || reviewContext.Truncated.Bytes || reviewContext.ChangedFileCount != len(reviewContext.Files) || len(reviewContext.Files) == 0 {
 		return false
 	}
 	for _, file := range reviewContext.Files {
+		if allowIncremental && file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental && file.Patch == "" && file.Deletions == 0 {
+			continue
+		}
 		if file.Patch == "" || file.PatchOmitted != "" || !patchMatchesLineCounts(file.Patch, file.Additions, file.Deletions) {
 			return false
 		}
@@ -179,7 +182,7 @@ func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repository
 	if reviewed.Repo != current.Repo || reviewed.PRNumber != current.PRNumber || len(reviewed.Files) != len(current.Files) {
 		return false
 	}
-	if !repositoryMonitorReviewContextHasCompletePatches(reviewed) || !repositoryMonitorReviewContextHasCompletePatches(current) {
+	if !repositoryMonitorReviewContextHasCompletePatches(reviewed, true) || !repositoryMonitorReviewContextHasCompletePatches(current, false) {
 		return false
 	}
 	byPath := make(map[string]repositoryMonitorReviewContextFile, len(current.Files))
@@ -197,8 +200,14 @@ func repositoryMonitorReviewContextsPatchEquivalent(reviewed, current repository
 		seen[file.Path] = struct{}{}
 		other, ok := byPath[file.Path]
 		if !ok || other.PreviousPath != file.PreviousPath || other.Status != file.Status ||
-			other.Additions != file.Additions || other.Deletions != file.Deletions ||
-			other.Patch != file.Patch {
+			other.Additions != file.Additions || other.Deletions != file.Deletions {
+			return false
+		}
+		if file.PatchOmitted == repositoryMonitorReviewContextPatchIncremental {
+			if file.PatchSHA256 != repositoryMonitorReviewedFile(other).PatchSHA256 {
+				return false
+			}
+		} else if other.Patch != file.Patch {
 			return false
 		}
 	}
@@ -466,7 +475,7 @@ func (r *RepositoryMonitorReconciler) ingestCarriedRepositoryMonitorReview(ctx c
 	}
 	securityStatus := plan.Base.SecurityStatus
 	stricter, status := repositoryMonitorCarriedReviewReportedVerdict(reported)
-	if repositoryMonitorUnsupportedReviewerEscalation(reported) {
+	if repositoryMonitorUnsupportedReviewerEscalation(task.Spec.Prompt, reported) {
 		stricter = ""
 		if err := r.recordRepositoryMonitorReviewVerdictCoercion(ctx, monitor, item.Number, headSHA, recordID, repositoryMonitorReviewVerdictPassed); err != nil {
 			return false, err
@@ -545,6 +554,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedValidationVerdict(
 			repairable = plan.Base.Repairable
 		}
 	}
+	if repositoryMonitorPreserveBlockingVerdict(monitor.Spec, validation, plan.Base.Verdict, plan.Ledger) {
+		return plan.Base.Verdict, plan.Base.Repairable, repositoryMonitorBlockingValidationSummary(validation.Status, summary), nil
+	}
 	if validation.Status == repositoryMonitorValidationStatusEnvFailed {
 		summary = fmt.Sprintf("Required validation was %s on this head. %s %s", validation.Status, repositoryMonitorValidationEnvFailedSummary, summary)
 	} else if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {
@@ -597,9 +609,9 @@ func buildRepositoryMonitorCarriedReviewPrompt(monitor *corev1alpha1.RepositoryM
 		repositoryMonitorFieldValidationImage: monitor.Spec.Validation.Image,
 	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
-	return fmt.Sprintf(`Validate this exact pull request head. Do not review the code.
+	return repositoryMonitorReviewerConcernContract + fmt.Sprintf(`Validate this exact pull request head. Do not review the code.
 
-Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's findings and uses the validation result to update its verdict. Orka ignores your findings and ordinary verdicts. If you report needs_human, use the optional reviewerConcern field to explain the concrete issue that requires human judgment, not to restate the summary. Report security concerns using the security field. Do not perform a separate code review.
+Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's findings and uses the validation result to update its verdict. Orka ignores your findings and ordinary verdicts. Report security concerns using the security field. Do not perform a separate code review.
 
 Do not post comments, push commits, merge, close, label, or otherwise mutate GitHub. Do not read or review the changed files beyond what choosing the validation command needs.
 
@@ -615,7 +627,7 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "confidence": "high",
   "repairable": false,
   "summary": "One sentence on the validation result.",
-  "reviewerConcern": "Optional concrete reason for human judgment.",
+  "reviewerConcern": "",
   "findings": [],
   "security": {"status": "clear|needs_human|security_sensitive", "notes": ""},
   "tests": {"status": "passed|failed|not_run", "evidence": ""},

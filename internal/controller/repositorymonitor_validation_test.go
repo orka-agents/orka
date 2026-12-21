@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -1388,7 +1389,8 @@ func TestRepositoryMonitorValidationAllowsAutomergeRequiresCurrentPassedValidati
 		},
 		{
 			ID: "passed-validation-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
-			Kind: repositoryMonitorPullRequestKind, Number: item.Number, HeadSHA: item.HeadSHA,
+			TaskName: "passed-validation-review",
+			Kind:     repositoryMonitorPullRequestKind, Number: item.Number, HeadSHA: item.HeadSHA,
 			Verdict: repositoryMonitorReviewVerdictPassed, ValidationStatus: repositoryMonitorValidationStatusPassed,
 			ValidationImage: repositoryMonitorValidationTestImage,
 		},
@@ -1407,7 +1409,27 @@ func TestRepositoryMonitorValidationAllowsAutomergeRequiresCurrentPassedValidati
 	}
 	item.LastReviewID = "passed-validation-review"
 	if !repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
-		t.Fatal("current passed validation did not allow automerge")
+		t.Fatal("legacy pass without a binding did not allow automerge at defaults")
+	}
+	monitor.Spec.Validation.Timeout = &metav1.Duration{Duration: time.Hour}
+	if repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
+		t.Fatal("legacy pass without a binding allowed automerge at non-default settings")
+	}
+	reviewTask := repositoryMonitorReviewIngestTestTask(item.LastReviewID, monitor.Name, item.Number, item.HeadSHA)
+	repositoryMonitorBindValidationForTest(reviewTask)
+	freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, reviewTask)
+	if !repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
+		t.Fatal("pass bound to current settings did not allow automerge")
+	}
+	monitor.Spec.Validation.Timeout = nil
+	if repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
+		t.Fatal("pass bound to different settings allowed automerge")
+	}
+	bindingErr := errors.New("validation binding lookup failed")
+	reconciler.Store = repositoryMonitorValidationBindingErrorStore{RepositoryMonitorStore: monitorStore, err: bindingErr}
+	allowed, err := reconciler.repositoryMonitorValidationAllowsAutomerge(ctx, monitor, item, item.HeadSHA)
+	if allowed || !errors.Is(err, bindingErr) {
+		t.Fatalf("automerge = %v, error = %v; want false and the binding error", allowed, err)
 	}
 	monitor.Spec.Validation.Image = ""
 	if repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
@@ -1424,6 +1446,112 @@ func TestRepositoryMonitorValidationAllowsAutomergeRequiresCurrentPassedValidati
 	item.LastReviewID = withoutValidation.ID
 	if !repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
 		t.Fatal("review created without validation did not allow automerge when validation is disabled")
+	}
+}
+
+func TestRepositoryMonitorValidationSettingsDriftInvalidatesReadiness(t *testing.T) {
+	t.Parallel()
+	for _, drift := range []struct {
+		name  string
+		apply func(*corev1alpha1.RepositoryMonitorValidationSpec)
+	}{
+		{name: "memory", apply: func(spec *corev1alpha1.RepositoryMonitorValidationSpec) {
+			spec.Resources = &corev1alpha1.RepositoryMonitorValidationResources{
+				Limits: &corev1alpha1.RepositoryMonitorValidationResourceList{Memory: new(resource.MustParse("4Gi"))},
+			}
+		}},
+		{name: "timeout", apply: func(spec *corev1alpha1.RepositoryMonitorValidationSpec) {
+			spec.Timeout = &metav1.Duration{Duration: time.Hour}
+		}},
+	} {
+		t.Run(drift.name, func(t *testing.T) {
+			ctx := t.Context()
+			monitorStore := setupControllerSQLiteStore(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("settings-drift")
+			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+				Kind: repositoryMonitorPullRequestKind, ItemKey: "1", Number: 1,
+				State: repositoryMonitorItemStateOpen, HeadSHA: repositoryMonitorTestHeadSHA,
+			}
+			reconciler := &RepositoryMonitorReconciler{Store: monitorStore}
+			now := time.Now().UTC()
+			createPass := func(name string, createdAt time.Time) *store.ReviewRecord {
+				t.Helper()
+				task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, item.Number, item.HeadSHA)
+				repositoryMonitorBindValidationForTest(task)
+				freezeRepositoryMonitorValidationReviewForTest(t, ctx, monitorStore, monitor, task)
+				record := &store.ReviewRecord{
+					ID: name, MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+					Kind: item.Kind, Number: item.Number, HeadSHA: item.HeadSHA,
+					TaskName: task.Name, TaskNamespace: task.Namespace, Verdict: repositoryMonitorReviewVerdictPassed,
+					ValidationImage: monitor.Spec.Validation.Image, ValidationStatus: repositoryMonitorValidationStatusPassed,
+					CreatedAt: createdAt,
+				}
+				if err := monitorStore.CreateReviewRecord(ctx, record); err != nil {
+					t.Fatal(err)
+				}
+				return record
+			}
+			project := func(record *store.ReviewRecord, wantState, wantReviewedHead string) {
+				t.Helper()
+				if err := reconciler.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, record, ""); err != nil {
+					t.Fatal(err)
+				}
+				stored, err := monitorStore.GetMonitorItem(ctx, item.MonitorNamespace, item.MonitorName, item.Kind, item.ItemKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored.AutomergeState != wantState || stored.LastReviewedHeadSHA != wantReviewedHead {
+					t.Fatalf("projection = %q/%q, want %q/%q", stored.AutomergeState, stored.LastReviewedHeadSHA, wantState, wantReviewedHead)
+				}
+			}
+			assertFreshness := func(want bool, wantErr error) {
+				t.Helper()
+				fresh, err := reconciler.repositoryMonitorReviewedHeadFresh(ctx, monitor, item, item.HeadSHA)
+				if fresh != want || !errors.Is(err, wantErr) {
+					t.Fatalf("reviewed head fresh = %v, error = %v; want %v, %v", fresh, err, want, wantErr)
+				}
+			}
+
+			original := monitor.Spec.Validation
+			drift.apply(&monitor.Spec.Validation)
+			createPass("older-matching-pass", now.Add(-2*time.Minute))
+			monitor.Spec.Validation = original
+			current := createPass("current-pass", now.Add(-time.Minute))
+			project(current, repositoryMonitorAutomergeStateMergeReady, item.HeadSHA)
+			assertFreshness(true, nil)
+
+			drift.apply(&monitor.Spec.Validation)
+			assertFreshness(false, nil)
+			if repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
+				t.Fatal("same-image validation pass allowed automerge after settings drift")
+			}
+			bindingErr := errors.New("validation binding lookup failed")
+			reconciler.Store = repositoryMonitorValidationBindingErrorStore{RepositoryMonitorStore: monitorStore, err: bindingErr}
+			assertFreshness(false, bindingErr)
+			reconciler.Store = monitorStore
+			project(current, "", "")
+
+			fresh := createPass("fresh-pass", now)
+			reconciler.Store = repositoryMonitorValidationBindingErrorStore{RepositoryMonitorStore: monitorStore, err: bindingErr}
+			if err := reconciler.applyRepositoryMonitorReviewRecordToItem(ctx, monitor, item, fresh, ""); !errors.Is(err, bindingErr) {
+				t.Fatalf("projection error = %v, want the binding error", err)
+			}
+			stored, err := monitorStore.GetMonitorItem(ctx, item.MonitorNamespace, item.MonitorName, item.Kind, item.ItemKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.AutomergeState != "" || stored.LastReviewID != current.ID {
+				t.Fatalf("projection persisted on binding error: state = %q, last review = %q", stored.AutomergeState, stored.LastReviewID)
+			}
+			reconciler.Store = monitorStore
+			project(fresh, repositoryMonitorAutomergeStateMergeReady, item.HeadSHA)
+			assertFreshness(true, nil)
+			if !repositoryMonitorValidationAllowsAutomergeForTest(t, reconciler, ctx, monitor, item) {
+				t.Fatal("matching new pass did not restore automerge eligibility")
+			}
+		})
 	}
 }
 

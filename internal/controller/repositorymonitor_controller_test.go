@@ -1601,7 +1601,7 @@ func TestRepositoryMonitorReviewTaskReuseAllowsDefaultedTaskScheduleFields(t *te
 	existing.Spec.SuccessfulRunsHistoryLimit = &successfulRunsHistoryLimit
 	existing.Spec.FailedRunsHistoryLimit = &failedRunsHistoryLimit
 
-	if err := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, expected, monitor, run, "orka-agents", "orka", pr, repositoryMonitorReviewPlan{}); err != nil {
+	if err := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, expected, monitor, run, "orka-agents", "orka", pr, repositoryMonitorReviewPlan{}, repositoryMonitorReviewContext{}); err != nil {
 		t.Fatalf("validateRepositoryMonitorReviewTaskMatchesExpected() error = %v", err)
 	}
 }
@@ -1744,6 +1744,7 @@ func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
 		priorFinding, fixed, contextGap        bool
 	}{
 		{name: "empty", want: "passed", coerced: "passed"},
+		{name: "legacy", want: "needs_human"},
 		{name: "fixed", priorFinding: true, fixed: true, concern: " \t", want: "passed", coerced: "passed"},
 		{name: "open", priorFinding: true, want: "needs_changes", coerced: "needs_changes"},
 		{name: "explicit", concern: "A maintainer must confirm the intended compatibility contract.", want: "needs_human"},
@@ -1761,6 +1762,11 @@ func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
 			task := repositoryMonitorReviewIngestTestTask(tc.name+"-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
 			if tc.contextGap {
 				task.Spec.Prompt = "review without embedded context"
+			}
+			if tc.name == "legacy" {
+				task.Spec.Prompt += repositoryMonitorReviewerConcernContract
+			} else {
+				task.Spec.Prompt = repositoryMonitorReviewerConcernContract + task.Spec.Prompt
 			}
 			if tc.priorFinding {
 				prior := &store.ReviewRecord{
@@ -2787,6 +2793,30 @@ func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
 	record, item := assertRepositoryMonitorRejectedReview(t, ctx, monitorStore, "review-stale", "3")
 	if record.Verdict != repositoryMonitorReviewVerdictStale || record.HeadSHA != "oldsha" || item.LastVerdict != repositoryMonitorReviewVerdictStale || item.LastReviewedHeadSHA != "" || item.SkipReason != repositoryMonitorReviewSkipReasonStaleHead {
 		t.Fatalf("record = %#v item = %#v, want stale review rejection", record, item)
+	}
+}
+
+func TestRepositoryMonitorReviewSkipsDequeuedStaleHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("dequeued-review")
+	task := repositoryMonitorReviewIngestTestTask("stale-task", monitor.Name, 3, "old-head")
+	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	task.Status.ResultRef = nil
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateCancelled, Reason: acpPullRequestHeadChangedReason}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		ItemKey: "3", Number: 3, HeadSHA: "old-head", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued}
+	if err := db.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	r := &RepositoryMonitorReconciler{Store: db}
+	if ingested, err := r.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !ingested {
+		t.Fatalf("ingested=%t err=%v", ingested, err)
+	}
+	record, got := assertRepositoryMonitorRejectedReview(t, ctx, db, monitor.Name, item.ItemKey)
+	if record.Verdict != repositoryMonitorReviewVerdictStale || got.SkipReason != repositoryMonitorReviewSkipReasonStaleHead || got.LastReviewedHeadSHA != "" {
+		t.Fatalf("unexpected stale review settlement: record=%+v item=%+v", record, got)
 	}
 }
 
@@ -4918,7 +4948,7 @@ func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
 	const requestKey = "same-label-request"
 	create := func() (string, bool, error) {
 		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 	}
 	base := fixture.reconciler.Client
 	createErr := errors.New("review Task creation failed")
@@ -5009,7 +5039,7 @@ func TestRepositoryMonitorRequestedReviewRecoveryRequiresCurrentAuthorization(t 
 			const requestKey = "recovered-label-request"
 			create := func() (string, bool, error) {
 				return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 			}
 			base := fixture.reconciler.Client
 			createErr := errors.New("review Task creation response lost")

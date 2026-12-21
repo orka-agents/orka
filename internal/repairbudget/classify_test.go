@@ -18,6 +18,9 @@ func TestClassifyPreStartFailure(t *testing.T) {
 		{name: "Codex refusal", want: codexNativeToolRefusal},
 		{name: "unknown message", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.Message = "private details" }, want: genericDiagnostic},
 		{name: "invalid workspace", edit: func(status *corev1alpha1.TaskStatus) { status.Execution.Reason = "InvalidWorkspace" }, want: genericDiagnostic},
+		{name: "publication capability unavailable", edit: func(status *corev1alpha1.TaskStatus) {
+			status.Execution.Reason = corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable
+		}, want: genericDiagnostic},
 		{name: "ambiguous failure", edit: func(status *corev1alpha1.TaskStatus) { status.Execution = nil }},
 		{name: "started", edit: func(status *corev1alpha1.TaskStatus) { now := metav1.Now(); status.StartTime = &now }},
 		{name: "pending", edit: func(status *corev1alpha1.TaskStatus) { status.Phase = corev1alpha1.TaskPhasePending }},
@@ -77,6 +80,10 @@ func TestClassifyPreStartFailureSessionConflicts(t *testing.T) {
 		status corev1alpha1.TaskStatus
 		want   bool
 	}{
+		{name: "capability lost before session creation", status: failed(string(corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable), nil), want: true},
+		{name: "runtime already created", status: failed(string(corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable), func(status *corev1alpha1.TaskStatus) { status.Execution.RuntimeSessionUID = "session" })},
+		{name: "merged workspace rejected", status: failed(ReasonWorkspaceMergeRejected, func(status *corev1alpha1.TaskStatus) { status.Execution.RuntimeSessionUID = "session" }), want: true},
+		{name: "merged workspace already started", status: failed(ReasonWorkspaceMergeRejected, func(status *corev1alpha1.TaskStatus) { now := metav1.Now(); status.StartTime = &now })},
 		{name: "baseline moved", status: failed(ReasonSessionBaselineMoved, nil), want: true},
 		{name: "configuration mismatch", status: failed(ReasonSessionConfigurationMismatch, nil), want: true},
 		{name: "not requested delivery", status: failed(ReasonSessionBaselineMoved, func(status *corev1alpha1.TaskStatus) {

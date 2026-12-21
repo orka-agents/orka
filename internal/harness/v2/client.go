@@ -390,6 +390,7 @@ func (c *Client) getJSONWithCapability(ctx context.Context, operation, relative 
 	setCommonHeaders(req, "application/json")
 	if operation == "capabilities" {
 		req.Header.Set(NativeSessionLimitsHeader, "1")
+		req.Header.Set(WorkspaceMergeHeader, "1")
 	}
 	if authenticated {
 		req.Header.Set("Authorization", "Bearer "+c.controllerBearer)

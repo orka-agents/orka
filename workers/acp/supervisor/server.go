@@ -215,6 +215,22 @@ func (e *workspaceRejectedError) Error() string {
 	return e.publicMessage + ": " + e.detail
 }
 
+func mergeCaptureFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return sessionCreationFailed("merge workspace capture", ctx.Err())
+	}
+	for _, reason := range []error{
+		workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrPathTraversal,
+		workspacedelta.ErrReservedPath, workspacedelta.ErrExcludedPathModified, workspacedelta.ErrUnsafeFileType,
+		workspacedelta.ErrHardlinkAmbiguous, workspacedelta.ErrUnsafeSymlink, workspacedelta.ErrLimitExceeded,
+	} {
+		if errors.Is(err, reason) {
+			return sessionCreationRejected(&workspaceRejectedError{publicMessage: acp.WorkspaceValidationFailedMessage, detail: reason.Error()})
+		}
+	}
+	return sessionCreationFailed("merge workspace capture", err)
+}
+
 func sessionCreationRejected(err error) error {
 	if err == nil {
 		return nil
@@ -329,6 +345,7 @@ type promptState struct {
 	toolCallNames            map[string]string
 	live                     bool
 	partialUsage             bool
+	extendedUsage            bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream
@@ -547,7 +564,10 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(OperatorAccessCapabilityHeader) != "1" {
 		capabilities.SupportsOperatorAccess = false
 	}
-	w.Header().Set("Vary", harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader)
+	if r.Header.Get(harnessv2.WorkspaceMergeHeader) != "1" {
+		capabilities.SupportsWorkspaceMerge = false
+	}
+	w.Header().Set("Vary", harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader+", "+harnessv2.WorkspaceMergeHeader)
 	writeJSON(w, http.StatusOK, capabilities)
 }
 
@@ -774,6 +794,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	if err := request.ValidateAt(now); err != nil {
 		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
+		return
+	}
+	if request.Workspace.Merge != nil && !s.cfg.Capabilities.SupportsWorkspaceMerge {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "workspace merges are not supported", nil, false)
 		return
 	}
 	if request.AgentConfiguration == nil && s.cfg.Capabilities.SupportsAgentSessionConfiguration {
@@ -1108,15 +1132,26 @@ func (s *Server) createSession(
 		}
 		timings.mark("durableWorkspace")
 	}
+	if request.Workspace.Merge != nil && (!materialize || resumedFromCheckpoint) {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationRejected(errors.New("base merge requires fresh workspace materialization"))
+	}
 	if materialize {
-		if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, request, paths.Workspace); err != nil {
+		materialization := request
+		if merge := request.Workspace.Merge; merge != nil {
+			materialization.Workspace.Merge = nil
+			materialization.Workspace.Baseline.MergeRevision = ""
+			materialization.Workspace.Baseline.Artifact = &merge.Artifact
+			materialization.WorkspaceArtifactAuthorization = request.MergeArtifactAuthorization
+			materialization.MergeArtifactAuthorization = nil
+		}
+		if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, materialization, paths.Workspace); err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace materialization", err)
 		}
 		timings.mark("workspaceMaterialization")
 	}
 	var baseline *workspacedelta.Snapshot
 	readOnly := request.Workspace.Intent == harnessv2.WorkspaceIntentRead
-	if resumedFromCheckpoint {
+	if resumedFromCheckpoint || request.Workspace.Merge != nil {
 		baselineDir := filepath.Join(paths.Root, "baseline-reconstruction")
 		if err = os.MkdirAll(baselineDir, 0o700); err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction root", err)
@@ -1145,6 +1180,11 @@ func (s *Server) createSession(
 		baseline, err = workspacedelta.CaptureContext(ctx, paths.Workspace, s.baselineCaptureOptions())
 		if err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace baseline capture", err)
+		}
+	}
+	if merge := request.Workspace.Merge; merge != nil {
+		if err = baseline.CaptureMerge(ctx, paths.Workspace, merge.Conflicts); err != nil {
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, mergeCaptureFailure(ctx, err)
 		}
 	}
 	timings.mark("baselineCapture")

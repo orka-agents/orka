@@ -49,7 +49,10 @@ func (s *Store) CreateSessionControl(ctx context.Context, control *store.Session
 	if err != nil {
 		return nil, err
 	}
-	_, snapshot, err := s.requireControllerEpoch(ctx, normalizedFence)
+	ctx, snapshot, err := s.requireMutationBatch(ctx, normalizedFence, &s.mutationBatches,
+		mutationRecord{runtimeSessionNamePrefix, normalized.SessionUID},
+		mutationRecord{sessionControlFieldName, sessionControlLogicalID(normalized.Namespace, normalized.SessionName)},
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +67,7 @@ func (s *Store) CreateSessionControl(ctx context.Context, control *store.Session
 	} else if fenced {
 		return nil, store.ConflictErrorf("Session UID %q is being deleted or was already deleted", normalized.SessionUID)
 	}
-	if existingByUID, getErr := s.findSessionControlByUID(ctx, normalized.SessionUID); getErr == nil {
+	if existingByUID, getErr := s.lookupSessionControlByUID(ctx, normalized.SessionUID, snapshot.batch); getErr == nil {
 		if existingByUID.Namespace != normalized.Namespace || existingByUID.Spec.SessionName != normalized.SessionName {
 			return nil, store.ConflictErrorf("Session UID %q is already owned by %s/%s", normalized.SessionUID, existingByUID.Namespace, existingByUID.Spec.SessionName)
 		}
@@ -145,11 +148,12 @@ func (s *Store) AcquireSessionMutationLease(ctx context.Context, request store.A
 	if err := normalizeAcquireSessionMutationLeaseRequest(&request); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{runtimeSessionNamePrefix, request.SessionUID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if pending, pendingErr := s.sessionCleanupPending(ctx, request.Namespace, request.SessionName); pendingErr != nil {
 		return nil, pendingErr
@@ -232,11 +236,12 @@ func (s *Store) CommitSessionRuntimeGeneration(ctx context.Context, request stor
 	if request.Key.SessionUID != request.SessionUID || request.ExpectedSessionVersion < 1 || request.Generation < 1 {
 		return nil, store.ValidationErrorf("Session RuntimeSession generation commit fence is invalid")
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{runtimeSessionNamePrefix, request.SessionUID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	committedAt := store.NormalizeControlTime(request.CommittedAt)
 
 	object, err := s.getSessionControlObject(ctx, request.Namespace, request.SessionName)
@@ -284,11 +289,12 @@ func (s *Store) ReleaseSessionMutationLease(ctx context.Context, request store.R
 	if err := normalizeReleaseSessionMutationLeaseRequest(&request); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, request.Fence, mutationRecord{runtimeSessionNamePrefix, request.SessionUID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if pending, pendingErr := s.sessionCleanupPending(ctx, request.Namespace, request.SessionName); pendingErr != nil {
 		return nil, pendingErr
@@ -359,11 +365,12 @@ func (s *Store) ReconcileSessionControl(ctx context.Context, request store.Recon
 	if err := normalizeReconcileSessionControlRequest(&request); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, request.Fence)
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	request.Fence = fence
 	if pending, pendingErr := s.sessionCleanupPending(ctx, request.Namespace, request.SessionName); pendingErr != nil {
 		return nil, pendingErr

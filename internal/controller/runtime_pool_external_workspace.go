@@ -96,7 +96,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 	pendingResume := acpWorkspaceSpeculativeResumePending(w, r.now())
 	stopping := deleting || pool.Spec.DesiredReplicas == 0 ||
 		(w.Spec.DesiredState != workspacev1alpha1.ExecutionWorkspaceDesiredReady && !pendingResume) ||
-		pool.Annotations["orka.ai/external-runtime-retirement-requested"] == "true" || w.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed ||
+		pool.Annotations[externalRuntimeRetirementRequestedAnnotation] == booleanTrueValue || w.Status.State == workspacev1alpha1.ExecutionWorkspaceStateFailed ||
 		externalProviderSuspendDeadlineExceeded(w)
 	if w.Spec.Workload != nil {
 		r.externalTimings.observeRetirement(pool.UID, w.Spec.Workload.Sequence, stopping, r.now())
@@ -179,7 +179,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRuntimePool(ctx contex
 			if pool.Annotations == nil {
 				pool.Annotations = map[string]string{}
 			}
-			pool.Annotations["orka.ai/external-runtime-retirement-requested"] = "true"
+			pool.Annotations[externalRuntimeRetirementRequestedAnnotation] = booleanTrueValue
 			if err := r.Patch(ctx, pool, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -930,7 +930,7 @@ func (r *RuntimePoolReconciler) seedExternalNativeCredentials(ctx context.Contex
 //nolint:gocyclo // Retirement authority follows independent identity, drain, termination and disposition gates.
 func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context.Context, pool *corev1alpha1.RuntimePool, w *workspacev1alpha1.ExecutionWorkspace, deleting bool) (ctrl.Result, error) {
 	if !deleting && w.Spec.Retirement == nil && pool.Spec.DesiredReplicas == 0 &&
-		pool.Annotations["orka.ai/external-runtime-retirement-requested"] != booleanTrueValue &&
+		pool.Annotations[externalRuntimeRetirementRequestedAnnotation] != booleanTrueValue &&
 		w.Status.State != workspacev1alpha1.ExecutionWorkspaceStateFailed &&
 		!externalProviderSuspendDeadlineExceeded(w) &&
 		w.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredReady &&
@@ -995,7 +995,7 @@ func (r *RuntimePoolReconciler) reconcileExternalWorkspaceRetirement(ctx context
 		}
 		replacing := !deleting && pool.Spec.DesiredReplicas > 0 &&
 			w.Spec.DesiredState == workspacev1alpha1.ExecutionWorkspaceDesiredReady &&
-			pool.Annotations["orka.ai/external-runtime-retirement-requested"] == booleanTrueValue
+			pool.Annotations[externalRuntimeRetirementRequestedAnnotation] == booleanTrueValue
 		queuedWorkSettled := replacing || pool.Status.Capacity.QueuedTasks == 0
 		if !queuedWorkSettled || !runtimePoolRolloutControllerWorkIsQuiescent(pool.Status.Capacity) {
 			return r.externalPoolProgress(ctx, pool, corev1alpha1.RuntimePoolLifecycleDraining, "waiting for controller reservations and settlement before retirement")

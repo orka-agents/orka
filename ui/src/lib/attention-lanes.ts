@@ -116,13 +116,6 @@ function approvalsNoteFor(state: AttentionSourceState | undefined): string | und
   }
 }
 
-const approvalsStateWeight: Partial<Record<AttentionSourceState, number>> = { included: 0, partial: 1 }
-
-export function mergeApprovalsSource<A extends AttentionSourceState | undefined, B extends AttentionSourceState | undefined>(a: A, b: B): A | B {
-  const weight = (state: AttentionSourceState | undefined) => (state === undefined ? 3 : approvalsStateWeight[state] ?? 2)
-  return weight(b) > weight(a) ? b : a
-}
-
 export function attentionSourceNotes(sources: Partial<AttentionResponse['sources']> | undefined): AttentionSourceNotes {
   const approvalsNote = approvalsNoteFor(sources?.approvals)
   const approvals = { approvalsUnread: approvalsNote !== undefined, approvalsPartial: sources?.approvals === 'partial', ...(approvalsNote ? { approvalsNote } : {}) }

@@ -164,6 +164,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="self.type != 'container' || !has(self.workspace) || (!has(self.workspace.maxChangedFiles) && (!has(self.workspace.allowedPaths) || self.workspace.allowedPaths.size() == 0) && (!has(self.workspace.denyRepositoryControlPaths) || !self.workspace.denyRepositoryControlPaths) && (!has(self.workspace.rejectBinaryFiles) || !self.workspace.rejectBinaryFiles) && (!has(self.workspace.rejectSecretLikeContent) || !self.workspace.rejectSecretLikeContent))",message="container Tasks do not support clean-room workspace publication policies"
 // +kubebuilder:validation:XValidation:rule="self.type != 'container' || !has(self.workspace) || !has(self.workspace.pushBranch) || self.workspace.pushBranch.size() == 0 || !has(self.image) || self.image.size() == 0",message="custom-image container Tasks do not support workspace.pushBranch publication"
 // +kubebuilder:validation:XValidation:rule="!has(self.execution) || !has(self.execution.workspace) || self.type == 'agent'",message="execution.workspace is only supported for agent Tasks"
+// +kubebuilder:validation:XValidation:rule="self.type == 'agent' || !has(self.workspace) || (!has(self.workspace.mergeSHA) && !has(self.workspace.publication))",message="workspace.mergeSHA and workspace.publication are only supported for agent Tasks"
 // +kubebuilder:validation:XValidation:rule="self.type == 'agent' || !has(self.agentRuntime) || !has(self.agentRuntime.permissionDecisions) || self.agentRuntime.permissionDecisions != 'Requester'",message="agentRuntime.permissionDecisions Requester is only supported for agent Tasks"
 // +kubebuilder:validation:XValidation:rule="!has(self.webhookEvents) || size(self.webhookEvents) == 0 || (has(self.webhookURL) && size(self.webhookURL) > 0)",message="webhookEvents requires webhookURL"
 // +kubebuilder:validation:XValidation:rule="!has(self.ai) || !has(self.ai.memoryConsolidation) || (self.type == 'ai' && !has(self.sessionRef))",message="ai.memoryConsolidation requires an ai Task without sessionRef"
@@ -1179,6 +1180,14 @@ func (in AgentRuntimeSpec) MarshalJSON() ([]byte, error) {
 // +kubebuilder:validation:XValidation:rule="!self.createPR || self.intent == 'write'",message="createPR requires write workspace intent"
 // +kubebuilder:validation:XValidation:rule="!has(self.gitRepo) || (!self.gitRepo.matches('(?i)^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@') && !self.gitRepo.contains('?') && !self.gitRepo.contains('#'))",message="gitRepo must not contain embedded credentials, query parameters, or fragments"
 // +kubebuilder:validation:XValidation:rule="!has(self.publicationGitRepo) || (!self.publicationGitRepo.matches('(?i)^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@') && !self.publicationGitRepo.contains('?') && !self.publicationGitRepo.contains('#'))",message="publicationGitRepo must not contain embedded credentials, query parameters, or fragments"
+// +kubebuilder:validation:XValidation:rule="!has(self.mergeSHA) || (has(self.intent) && self.intent == 'write')",message="mergeSHA requires write workspace intent"
+// +kubebuilder:validation:XValidation:rule="!has(self.mergeSHA) || (has(self.expectedRemoteSHA) && self.mergeSHA != self.expectedRemoteSHA)",message="mergeSHA requires expectedRemoteSHA and must differ from it"
+// +kubebuilder:validation:XValidation:rule="!has(self.mergeSHA) || !has(self.expectedRemoteSHA) || size(self.mergeSHA) == size(self.expectedRemoteSHA)",message="mergeSHA and expectedRemoteSHA must use the same object format"
+// +kubebuilder:validation:XValidation:rule="!has(self.mergeSHA) || (has(self.prBaseBranch) && self.prBaseBranch.size() > 0)",message="mergeSHA requires prBaseBranch"
+// +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || (has(self.intent) && self.intent == 'write')",message="publication.comment requires write workspace intent"
+// +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || (has(self.createPR) && self.createPR) != has(self.publication.comment.pullRequestNumber)",message="publication.comment requires exactly one pull request target: createPR or pullRequestNumber"
+// +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.comment) || has(self.forgeCredentialRef)",message="publication.comment requires forgeCredentialRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.publication) || !has(self.publication.validation) || (has(self.intent) && self.intent == 'write' && has(self.ref) && has(self.expectedRemoteSHA) && self.ref == self.expectedRemoteSHA && !has(self.publicationCredentialRef) && !has(self.publication.comment) && !has(self.subPath) && !has(self.branch))",message="publication.validation requires a write workspace at expectedRemoteSHA without branch, subPath, comment or a separate publicationCredentialRef"
 type WorkspaceConfig struct {
 	// Intent declares whether the verified workspace must remain unchanged or may
 	// produce a publication artifact. It is immutable for the lifetime of the Task.
@@ -1241,7 +1250,7 @@ type WorkspaceConfig struct {
 	PublicationCredentialRef *WorkspaceCredentialReference `json:"publicationCredentialRef,omitempty"`
 
 	// ForgeCredentialRef references the forge API credential used only for pull
-	// request reconciliation when createPR=true.
+	// request reconciliation when createPR=true and for the publication comment.
 	// +optional
 	ForgeCredentialRef *WorkspaceCredentialReference `json:"forgeCredentialRef,omitempty"`
 
@@ -1269,7 +1278,8 @@ type WorkspaceConfig struct {
 	// +optional
 	SubPath string `json:"subPath,omitempty"`
 
-	// PRBaseBranch is the upstream branch targeted when CreatePR is true.
+	// PRBaseBranch is the upstream branch targeted when CreatePR is true, and the
+	// branch MergeSHA must be reachable from.
 	// +kubebuilder:validation:MaxLength=255
 	// +optional
 	PRBaseBranch string `json:"prBaseBranch,omitempty"`
@@ -1317,6 +1327,22 @@ type WorkspaceConfig struct {
 	// +optional
 	ExpectedRemoteSHA string `json:"expectedRemoteSHA,omitempty"`
 
+	// MergeSHA opts the publication into a base merge: the base commit the
+	// publisher merges into the head in its clean room and records as the second
+	// parent of the published commit, after the head baseline. It must be
+	// reachable from PRBaseBranch when the publisher checks it before pushing, and
+	// the head update stays a fast-forward under ExpectedRemoteSHA; nothing is
+	// rebased or force-pushed. Requires write workspace intent, ExpectedRemoteSHA
+	// and PRBaseBranch, and must differ from ExpectedRemoteSHA in the same
+	// object format. Omitted keeps single-parent publication. It is supported
+	// only for agent Tasks using the trusted ACP publisher boundary, and a Task
+	// fails before its prompt with PublicationCapabilityUnavailable while the
+	// publisher does not support base-merge publication.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^([a-f0-9]{40}|[a-f0-9]{64})$`
+	// +optional
+	MergeSHA string `json:"mergeSHA,omitempty"`
+
 	// MaxChangedFiles bounds the total changed, deleted, and symlink paths accepted
 	// from the trusted supervisor before publication. Zero uses the runtime limit.
 	// It is not supported for container Tasks.
@@ -1353,6 +1379,78 @@ type WorkspaceConfig struct {
 	// +kubebuilder:default=false
 	// +optional
 	CreatePR bool `json:"createPR,omitempty"`
+
+	// Publication configures optional effects the publisher performs after
+	// branch delivery. Omitted keeps branch and pull request delivery unchanged.
+	// It is supported only for agent Tasks using the trusted ACP publisher boundary.
+	// +optional
+	Publication *TaskPublicationSpec `json:"publication,omitempty"`
+}
+
+// TaskPublicationSpec configures optional publisher effects after branch delivery.
+type TaskPublicationSpec struct {
+	Validation *TaskPublicationValidationSpec `json:"validation,omitempty"`
+
+	// Comment opts the publication into one pull request comment whose body comes
+	// from a declared Task result field.
+	// +optional
+	Comment *TaskPublicationCommentSpec `json:"comment,omitempty"`
+}
+
+// TaskPublicationCommentSource names the Task result field a publication
+// comment body is taken from.
+// +kubebuilder:validation:Enum=TaskResult
+type TaskPublicationCommentSource string
+
+const (
+	TaskPublicationCommentSourceTaskResult TaskPublicationCommentSource = "TaskResult"
+)
+
+// TaskPublicationCommentSpec declares one publisher-owned pull request comment.
+// The publisher posts it with ForgeCredentialRef after a delivered or no-change
+// publication; the runtime never receives that credential and never chooses the
+// body, target or timing. The body is redacted and bounded before posting. A
+// Task fails before its prompt with PublicationCapabilityUnavailable while the
+// publisher does not support publication comments.
+type TaskPublicationCommentSpec struct {
+	// Source is the declared Task result field that supplies the comment body.
+	// TaskResult is the Task's stored result.
+	// +kubebuilder:validation:Required
+	Source TaskPublicationCommentSource `json:"source"`
+
+	// PullRequestNumber targets an existing pull request in the source
+	// repository whose head is the publication branch. Exactly one of
+	// PullRequestNumber and CreatePR selects the target pull request.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	PullRequestNumber int64 `json:"pullRequestNumber,omitempty"`
+
+	// MaxBytes caps the comment body in bytes after redaction; a longer body is
+	// truncated. Omitted uses 65536, the forge's comment size limit.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65536
+	// +optional
+	MaxBytes *int32 `json:"maxBytes,omitempty"`
+}
+
+type TaskPublicationValidationSpec struct {
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[^\s@]+@sha256:[a-f0-9]{64}$`
+	Image                    string                       `json:"image"`
+	PublicationCredentialRef WorkspaceCredentialReference `json:"publicationCredentialRef"`
+}
+
+func (w *WorkspaceConfig) PublicationWriteCredential() *WorkspaceCredentialReference {
+	if w == nil {
+		return nil
+	}
+	if w.Publication != nil && w.Publication.Validation != nil {
+		if w.PublicationCredentialRef != nil {
+			return nil
+		}
+		return &w.Publication.Validation.PublicationCredentialRef
+	}
+	return w.PublicationCredentialRef
 }
 
 func init() {

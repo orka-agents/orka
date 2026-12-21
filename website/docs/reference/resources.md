@@ -127,8 +127,9 @@ workspace:
 | `publicationGitRepo` | string | empty | Credential-free publication repository URL. |
 | `publicationRepository` | object | empty | Optional canonical provider/ID publication identity. |
 | `publicationReadCredentialRef.name` | string | empty | Target-read Secret used only for publication preflight and independent verification. |
-| `publicationCredentialRef.name` | string | empty | Target-write Secret used only for the exact branch compare-and-swap push. |
-| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation; required when `createPR` is true. |
+| `publicationCredentialRef.name` | string | empty | Target-write Secret for a branch push. When validation is enabled, put the reference only under `publication.validation`. |
+| `publication.validation` | object | empty | Require an [isolated check](../guides/toolboxes.md#require-a-repository-check-before-pushing) of the exact head plus the captured delta. Set `image` to a digest-pinned image and `publicationCredentialRef` to the target-write Secret reference. Requires a standalone agent write Task, an HTTPS repository and `ref` equal to `expectedRemoteSHA`. |
+| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation and the publication comment; required when `createPR` is true or `publication.comment` is set. |
 | `subPath` | string | empty | Repository subdirectory exposed as the workspace root. |
 | `pushBranch` | string | generated for write Tasks | Publication branch. Orka-generated names use full Task or Session identity entropy. |
 | `prBaseBranch` | string | empty | Pull-request base branch. |
@@ -136,15 +137,48 @@ workspace:
 | `prBody` | string | publisher summary and Task namespace/name | Pull-request body, up to 32,768 characters. The publisher appends the publication generation and reconciliation markers to custom and default bodies. Reserved Orka reconciliation comments are rejected. |
 | `commitMessage` | string | `orka: apply agent task <name>` | Message of the commit that publishes the Task's changes, up to 4,000 bytes, ending in exactly one newline. Whitespace-only text, carriage returns, NUL, and secret-like text are rejected. Repository monitor repairs set it to the repair intent, the review findings being fixed, and an `Orka-Task` trailer. |
 | `createPR` | boolean | `false` | Reconcile a pull request only after verified branch publication. Requires `intent: write`. |
+| `mergeSHA` | string | empty | Base commit to publish as the second parent of a two-parent merge commit, after the head baseline; it must be reachable from `prBaseBranch`. Requires `intent: write`, `expectedRemoteSHA` (a different commit in the same object format) and `prBaseBranch`. Agent Tasks only. See [Publishing a base merge](#publishing-a-base-merge). |
+| `publication.comment` | object | empty | One publisher-owned pull request comment whose body comes from a declared result field: `source` (`TaskResult`), exactly one target (`pullRequestNumber` or `createPR: true`), and an optional `maxBytes` cap up to 65,536. Requires `intent: write` and `forgeCredentialRef`. Agent Tasks only. A publisher without `pull-request.comment` fails preflight with `PublicationCapabilityUnavailable`. See [Pull request comments](../guides/publication-comments.md) for Session identity and `status.delivery.comment`. |
 
 The four credential references are distinct roles: `readCredentialRef` is source-read only,
 `publicationReadCredentialRef` is target preflight and verification only,
 `publicationCredentialRef` is target-write only, and `forgeCredentialRef` is
-pull-request reconciliation only. All four are same-namespace Secret references. The
+pull-request reconciliation and the publication comment only. All four are same-namespace Secret references. The
 controller freezes each selected Secret's identity for the attempt, as described in
 [Rotating workspace credentials](#rotating-workspace-credentials), and the credential broker
 releases it only to the Workspace/Publisher for the exact operation. None enters the coding
 agent's process tree or Task status.
+
+#### Publishing a base merge
+
+To update a pull request in the same repository, use a write Task at the repository root.
+Set `ref` and `expectedRemoteSHA` to the full head commit ID, `pushBranch` to the head branch,
+`prBaseBranch` to the base branch and `mergeSHA` to the full base commit ID. Omit `mergeSHA`
+for ordinary single-parent publication. The publisher advertises `baseMerge` at
+`/v1/capabilities?features=base-merge.v1`. The built-in runtime must also advertise
+`supportsWorkspaceMerge`. A missing capability fails the Task before its prompt with
+`PublicationCapabilityUnavailable`. A temporary failure to check publisher capabilities
+requeues the Task before inference. This option applies to explicit agent Tasks.
+Ordinary RepositoryMonitor repairs continue to publish single-parent commits.
+
+The publisher computes the merge in a clean Git repository with complete history.
+For an exact head ID, the publisher verifies the pinned commit during the full fetch
+without downloading a shallow copy first. Named refs still require resolution.
+The publisher checks the combined size of Git objects in each temporary repository during
+fetches, bundle imports and merge computation and rejects a repository exceeding 512 MiB.
+A transfer can exceed this threshold between samples. Keep the publisher temporary
+volume bounded and allow for concurrent requests. The runtime gets the merged
+files with text conflict markers and uses a separate copy of the head as the delta baseline.
+It receives neither Git history nor repository credentials. Use a fresh workspace.
+Ignored base files, protected changes and unsupported conflicts stop publication.
+
+Resolve the conflicts. To change a file that merged cleanly, include its repository-relative
+path in the Task's JSON result, for example `{"deliberateEdits":["src/new.go"]}`.
+The publisher recomputes the merge and rejects undeclared differences, including deletions.
+The path policy applies to resolutions and deliberate edits. Patch limits apply to the whole
+delta. The publisher verifies that the base commit remains reachable from `prBaseBranch`
+and that the head still matches the lease. The resulting commit has the head first and the
+base second, so the branch update is a fast-forward.
 
 #### Rotating workspace credentials
 
@@ -1054,6 +1088,7 @@ spec:
 | `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command or, with `review.requesters`, a re-applied review label, except pull requests automatic repair may fix. |
 | `review.blockingPriority` | string | No | Lowest open finding priority (`P0`–`P3`) that makes the verdict `needs_changes`. Defaults to `P1`. Findings outside a follow-up review's changes block only at `P1` or above. |
 | `review.exhaustive` | bool | No | Repeat a full review on the same head until a pass finds nothing new, at most three passes; only the last pass is published. Follow-up reviews run once. |
+| `review.incrementalContext` | string | No | `full` or `deltaOnly`; defaults to `full`. With `deltaOnly`, a follow-up review embeds patches for files changed since the last review and for files with deleted lines. It lists other previously reviewed files by path, status and line counts with `patchOmitted: incremental`; the reviewer reads them from its checkout. Orka embeds the whole pull request anyway when the changes since the last review touch more than 30% of the pull request's changed lines, when either context is truncated or unavailable, and for every review that is not a follow-up. |
 | `review.maxRounds` | int | No | Number of pull request heads in a row that may be reviewed without a passed review. A `needs_changes` review of the head that reaches it becomes `needs_human` with a note asking the author to reconsider the approach, which stops automatic repair of review findings. Reviews of the same head count once. Minimum `1`; unset means no limit. |
 | `review.maxFailedAttempts` | int | No | Number of review attempts in a row that may fail on one pull request head (the review Task failed, was cancelled, or returned no usable result) before Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. A new head or a `review` command starts the count again. Defaults to `3`; `1`–`20`. |
 | `review.failedAttemptBackoff` | duration | No | Delay before retrying the review of a head after its first failed attempt; it doubles after each further failure, with up to 25% jitter that stays within `maxFailedAttemptBackoff`. Defaults to `1m`; positive and at most `168h`. |

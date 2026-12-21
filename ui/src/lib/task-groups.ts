@@ -13,12 +13,6 @@ export function taskGroup(task: Task): TaskGroup {
   return isTaskTerminal(task.status?.phase) ? 'finished' : 'inProgress'
 }
 
-export function groupTasks(tasks: Task[]): Record<TaskGroup, Task[]> {
-  const groups: Record<TaskGroup, Task[]> = { needsYou: [], inProgress: [], finished: [] }
-  for (const task of tasks) groups[taskGroup(task)].push(task)
-  return groups
-}
-
 export function taskReason(task: Task): string | undefined {
   const message = task.status?.message?.trim()
   return message ? message : undefined
