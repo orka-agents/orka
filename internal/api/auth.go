@@ -84,6 +84,8 @@ type UserInfo struct {
 	Issuer       string
 	Roles        []string
 	ContextToken *ContextToken
+
+	namespaceIsolationObserver bool
 }
 
 type OIDCConfig struct {
@@ -108,6 +110,8 @@ type AuthConfig struct {
 	Sessions func(ctx context.Context, token string) (*UserInfo, error)
 
 	ReportTokenReviewUnavailable bool
+
+	NamespaceIsolationObservers NamespaceIsolationObservers
 }
 
 func parseServiceAccountNamespace(username string) string {
@@ -184,7 +188,7 @@ func NewAuthMiddleware(c client.Client, configs ...AuthConfig) fiber.Handler {
 			return fiber.NewError(fiber.StatusUnauthorized, "invalid token")
 		}
 
-		ctx.Locals(UserInfoContextKey, userInfo)
+		ctx.Locals(UserInfoContextKey, cfg.NamespaceIsolationObservers.observerIdentity(userInfo))
 
 		return ctx.Next()
 	}

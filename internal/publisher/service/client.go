@@ -9,10 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
+	"github.com/orka-agents/orka/internal/publisher"
 )
 
 type ClientConfig struct {
@@ -36,6 +39,7 @@ type Client struct {
 }
 
 type ClientError struct {
+	RetryAfter time.Duration
 	StatusCode int
 	Response   ErrorResponse
 }
@@ -112,8 +116,30 @@ func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
 
 func (c *Client) Capabilities(ctx context.Context) (CapabilitiesResponse, error) {
 	var response CapabilitiesResponse
-	err := c.get(ctx, CapabilitiesPath+"?features="+PullRequestPresentationFeature, &response)
+	err := c.get(ctx, CapabilitiesPath+"?features="+PullRequestPresentationFeature+"&features="+BaseMergeFeature, &response)
 	return response, err
+}
+
+func (c *Client) SupportsBaseMerge(ctx context.Context) (bool, error) {
+	merge, _, err := c.PublicationSupport(ctx)
+	return merge, err
+}
+
+func (c *Client) PublicationSupport(ctx context.Context) (merge, comment bool, err error) {
+	if c == nil {
+		return false, false, nil
+	}
+	response, err := c.Capabilities(ctx)
+	if err != nil {
+		if refusal, ok := errors.AsType[*ClientError](err); ok && !refusal.Response.Retryable && refusal.StatusCode != http.StatusTooManyRequests && refusal.StatusCode < 500 {
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	if response.Protocol != ProtocolVersion {
+		return false, false, nil
+	}
+	return response.BaseMerge, slices.Contains(response.Operations, OperationPullRequestComment), nil
 }
 
 func (c *Client) ResolveWorkspace(ctx context.Context, request WorkspaceResolveRequest) (WorkspaceResolveResponse, error) {
@@ -246,7 +272,16 @@ func (c *Client) post(ctx context.Context, operation Operation, metadata Operati
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.ContentLength = int64(len(body))
-	return c.do(request, target)
+	if err := c.do(request, target); err != nil {
+		return err
+	}
+	if lookup, ok := value.(commentReceiptRequest); ok {
+		requestDigest = lookup.RequestDigest
+	}
+	if comment, ok := target.(*PullRequestCommentResponse); ok && (comment.OperationID != metadata.OperationID || comment.RequestDigest != requestDigest) {
+		return fmt.Errorf("publisher comment receipt is not bound to this operation")
+	}
+	return nil
 }
 
 func (c *Client) do(request *http.Request, target any) error {
@@ -260,6 +295,14 @@ func (c *Client) do(request *http.Request, target any) error {
 		return fmt.Errorf("workspace publisher redirects are forbidden")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
+	_, capabilities := target.(*CapabilitiesResponse)
+	if err != nil && capabilities && request.Method == http.MethodGet &&
+		(response.StatusCode >= 200 && response.StatusCode < 300 || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500) {
+		if request.Context().Err() != nil {
+			return &transportError{cause: request.Context().Err()}
+		}
+		return &transportError{cause: err}
+	}
 	if err != nil || int64(len(data)) > c.maxResponseBytes {
 		return fmt.Errorf("workspace publisher response is invalid")
 	}
@@ -268,7 +311,17 @@ func (c *Client) do(request *http.Request, target any) error {
 		if decodeErr := decodeStrict(data, &envelope); decodeErr != nil || envelope.Code == "" || envelope.Message == "" {
 			return &ClientError{StatusCode: response.StatusCode, Response: ErrorResponse{Code: "invalid_error_response", Message: "publisher returned an invalid error", Retryable: response.StatusCode >= 500}}
 		}
-		return &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		envelope.Stage = response.Header.Get(DeltaRejectionStageHeader)
+		if _, known := publisher.ParseDeltaRejectionStage(envelope.Stage); !known || envelope.Code != "unsafe_delta" {
+			envelope.Stage = ""
+		}
+		failure := &ClientError{StatusCode: response.StatusCode, Response: envelope}
+		if response.StatusCode == http.StatusTooManyRequests {
+			if delay, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 32); err == nil && delay > 0 {
+				failure.RetryAfter = time.Duration(delay) * time.Second
+			}
+		}
+		return failure
 	}
 	if err := decodeStrict(data, target); err != nil {
 		return fmt.Errorf("workspace publisher response is invalid")

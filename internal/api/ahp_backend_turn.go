@@ -172,7 +172,7 @@ func (b *ahpBackend) startTurn(ctx context.Context, principal ahphost.Principal,
 	name := fmt.Sprintf("%s-t%d", record.OrkaSession, number)
 	first := record.SessionTurns == 0
 	if !first && b.h.sessionStore != nil {
-		if _, err := b.h.sessionStore.GetSession(ctx, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
+		if _, err := transcriptSessionType(ctx, b.h.sessionStore, record.Namespace, record.OrkaSession); errors.Is(err, store.ErrNotFound) {
 			first = true
 		}
 	}
@@ -572,8 +572,7 @@ func (t *ahpTurn) handle(event liveevents.Event) {
 		usage := runtime.Completed.Result.Usage
 		if usage.InputTokens > 0 || usage.OutputTokens > 0 {
 			info := ahptypes.UsageInfo{}
-			input, output := int64(usage.InputTokens), int64(usage.OutputTokens) //nolint:gosec // token counts fit in int64
-			info.InputTokens, info.OutputTokens = &input, &output
+			info.InputTokens, info.OutputTokens = ahpReportedTokenCounts(usage)
 			if model := runtime.Completed.Result.Model; model != "" {
 				info.Model = &model
 			}
@@ -826,8 +825,8 @@ func (t *ahpTurn) usage(update *harnessv2.UsageUpdate) {
 	if update.InputTokens == 0 && update.OutputTokens == 0 {
 		return
 	}
-	input, output := int64(update.InputTokens), int64(update.OutputTokens) //nolint:gosec // token counts fit in int64
-	info := ahptypes.UsageInfo{InputTokens: &input, OutputTokens: &output}
+	info := ahptypes.UsageInfo{}
+	info.InputTokens, info.OutputTokens = ahpReportedTokenCounts(*update)
 	if update.CachedInputTokens != nil {
 		cached := int64(*update.CachedInputTokens) //nolint:gosec // token counts fit in int64
 		info.CacheReadTokens = &cached
@@ -837,6 +836,18 @@ func (t *ahpTurn) usage(update *harnessv2.UsageUpdate) {
 		info.Model = &model
 	}
 	t.chat(ahptypes.StateAction{Value: &ahptypes.ChatUsageAction{Type: ahptypes.ActionTypeChatUsage, TurnId: t.id, Usage: info}})
+}
+
+func ahpReportedTokenCounts(update harnessv2.UsageUpdate) (input, output *int64) {
+	if !update.MissingInputTokens {
+		count := int64(update.InputTokens) //nolint:gosec // token counts fit in int64
+		input = &count
+	}
+	if !update.MissingOutputTokens {
+		count := int64(update.OutputTokens) //nolint:gosec // token counts fit in int64
+		output = &count
+	}
+	return input, output
 }
 
 func ahpPlanMarkdown(plan *harnessv2.PlanUpdate) string {

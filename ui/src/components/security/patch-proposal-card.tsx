@@ -1,29 +1,30 @@
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { DefinitionList } from '@/components/ui/definition-list'
 import type { PatchProposal } from '@/schemas/security'
 import { timeAgo } from '@/lib/time'
 
 export function PatchProposalCard({ proposal }: { proposal: PatchProposal }) {
+  const items = [
+    { term: 'Task', value: proposal.taskName, mono: true },
+    { term: 'Created', value: timeAgo(proposal.createdAt) },
+    ...(proposal.reason ? [{ term: 'Reason', value: <span className="text-destructive">{proposal.reason}</span> }] : []),
+    ...(proposal.diffArtifact ? [{ term: 'Diff artifact', value: proposal.diffArtifact, mono: true }] : []),
+    ...(proposal.summaryArtifact ? [{ term: 'Summary artifact', value: proposal.summaryArtifact, mono: true }] : []),
+  ]
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base">{proposal.branch}</CardTitle>
+    <div className="flex flex-col gap-3 rounded-[10px] border border-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">{proposal.branch}</span>
         <Badge variant={proposal.status === 'succeeded' || proposal.status === 'pr_opened' ? 'default' : 'secondary'}>
           {proposal.status}
         </Badge>
-      </CardHeader>
-      <CardContent className="space-y-2 text-sm">
-        <div>Task: <span className="font-medium">{proposal.taskName}</span></div>
-        <div>Created: <span className="font-medium">{timeAgo(proposal.createdAt)}</span></div>
-        {proposal.reason && <div className="text-destructive">Reason: {proposal.reason}</div>}
-        {proposal.diffArtifact && <div>Diff artifact: <span className="font-mono text-xs">{proposal.diffArtifact}</span></div>}
-        {proposal.summaryArtifact && <div>Summary artifact: <span className="font-mono text-xs">{proposal.summaryArtifact}</span></div>}
-        {proposal.prURL && (
-          <a href={proposal.prURL} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-            Open PR #{proposal.prNumber}
-          </a>
-        )}
-      </CardContent>
-    </Card>
+      </div>
+      <DefinitionList items={items} />
+      {proposal.prURL && (
+        <a href={proposal.prURL} target="_blank" rel="noreferrer" className="text-sm font-medium text-primary hover:underline">
+          Open PR #{proposal.prNumber}
+        </a>
+      )}
+    </div>
   )
 }

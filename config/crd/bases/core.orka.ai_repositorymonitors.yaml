@@ -587,6 +587,28 @@ spec:
                     - P2
                     - P3
                     type: string
+                  carryForward:
+                    default: mergeOnly
+                    description: |-
+                      CarryForward controls whether a pull request head that only brings in
+                      base branch changes keeps the last review instead of getting a new one.
+                      mergeOnly carries the last accepted passed or needs_changes review to a
+                      head whose new commit merges the current base tip into the last
+                      reviewed head, when the pull request's own diff matches the reviewed
+                      diff file by file with the same complete patches, hunk line numbers
+                      included, and the base changes touch no file the pull request changes.
+                      A merge that shifts a hunk, resolves a conflict, or changes a file the
+                      pull request touches gets a review.
+                      Security-sensitive or needs_human reviews, reviews that did not see
+                      every change, review commands and admitted review requests, and
+                      monitors with StaleReviewTTL set are never carried. With a validation
+                      image, Orka still validates the new head with a validation-only Task.
+                      CI and readiness apply to a carried head as to any reviewed head. none
+                      reviews every head. Defaults to mergeOnly.
+                    enum:
+                    - none
+                    - mergeOnly
+                    type: string
                   event:
                     default: COMMENT
                     description: |-
@@ -619,6 +641,21 @@ spec:
                     x-kubernetes-validations:
                     - message: failedAttemptBackoff must be positive and at most 168h
                       rule: duration(self) > duration('0s') && duration(self) <= duration('168h')
+                  incrementalContext:
+                    description: |-
+                      IncrementalContext controls how much of the pull request a follow-up
+                      review carries. full embeds the patches of the whole pull request next
+                      to the changes since the last review. deltaOnly embeds patches for files
+                      changed since the last review and files with deleted lines. It lists
+                      other previously reviewed files by path, status and line counts with
+                      patchOmitted set to incremental; the reviewer reads them from its checkout. The
+                      review still embeds the whole pull request when the changes since the
+                      last review are large, either context is truncated or unavailable, or
+                      the review is not a follow-up. Defaults to full.
+                    enum:
+                    - full
+                    - deltaOnly
+                    type: string
                   maxFailedAttemptBackoff:
                     description: |-
                       MaxFailedAttemptBackoff caps the delay between failed review attempts
@@ -1052,6 +1089,19 @@ spec:
                     - changed
                     - full
                     type: string
+                  outputTailBytes:
+                    description: |-
+                      OutputTailBytes keeps the last N bytes of the validation command's
+                      combined stdout and stderr, redacted inside the validation container and
+                      again by the controller, as untrusted review evidence. The reviewer, the
+                      review record and repair Tasks can read it. 0 (the default) discards all
+                      output. When enabled, the capturing process and its threads count
+                      against the validation process limit, leaving the command a few fewer.
+                      The capturing process reaps orphaned descendants of the command.
+                    format: int32
+                    maximum: 4096
+                    minimum: 0
+                    type: integer
                   resources:
                     description: |-
                       Resources sets CPU and memory for the validation container. Omitted values

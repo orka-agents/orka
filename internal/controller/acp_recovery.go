@@ -163,11 +163,13 @@ func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	}
 	var blocked []error
 	for i := range tasks.Items {
-		if terminalTaskAwaitsRecordAcknowledgement(&tasks.Items[i]) {
+		task := &tasks.Items[i]
+		if terminalTaskAwaitsRecordAcknowledgement(task) || !taskDispatchableByACP(task) ||
+			(!acpTaskHasRestoredSourceIdentityBinding(task) && !taskBehindRecoveryEpoch(task, fence)) {
 			continue
 		}
 		recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
-		err := d.recoverStaleCandidate(recoveryCtx, &tasks.Items[i], fence)
+		err := d.recoverStaleCandidate(recoveryCtx, task, fence)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -843,6 +845,9 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		}
 	}
 	if store.IsTerminalPromptExecutionState(attempt.ExecutionState) && store.IsTerminalPromptDeliveryState(attempt.DeliveryState) {
+		if err := d.recoverPublicationComment(ctx, task, attempt, fence); err != nil {
+			return err
+		}
 		if continuitySession {
 			if archived, err := d.recoverArchivedTerminalSession(ctx, task, attempt, fence); err != nil || archived {
 				return err
@@ -2082,14 +2087,19 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			}
 			return true, nil
 		}
-		retainedCleanup := pool.Spec.ExecutionWorkspace == nil && (sessionDeletion || abandonedValidationRecoveryTask(task))
-		if active.ControllerEpoch != currentFence.Epoch && !retainedCleanup {
+		stale := active.ControllerEpoch != currentFence.Epoch
+		abandoned := abandonedValidationRecoveryTask(task)
+		standalone := stale && !sessionDeletion && !abandoned && retainedReadTask(task, active.ControllerEpoch)
+		if stale && (pool.Spec.ExecutionWorkspace != nil || (!sessionDeletion && !abandoned && !standalone)) {
 			return false, nil
 		}
-		if retainedCleanup && (active.ControllerEpoch != currentFence.Epoch || abandonedValidationRecoveryTask(task)) {
-			runtimeClient, runtimeFence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion)
+		if pool.Spec.ExecutionWorkspace == nil && (stale || abandoned) {
+			runtimeClient, runtimeFence, err = d.runtimePoolRetainedCleanupClient(ctx, task, taskUID, pool, currentFence, sessionDeletion || standalone)
 			if err != nil {
 				return false, err
+			}
+			if standalone {
+				runtimeCleanup = &sessionRuntimeCleanupFence{controller: currentFence, runtimeEpoch: runtimeFence.ControllerEpoch}
 			}
 		}
 		if sessionDeletion && (string(pool.UID) != execution.RuntimePoolUID ||
@@ -2281,6 +2291,14 @@ func (d *ACPDispatcher) reconcileObservedRecoverySession(
 	default:
 		return false, nil
 	}
+	return d.finishRecoveredRuntimeSession(ctx, task, taskUID, runtimeClient, runtimeFence, deleteAfterSettlement, sessionDeletion, runtimeCleanup)
+}
+
+func (d *ACPDispatcher) finishRecoveredRuntimeSession(
+	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID,
+	runtimeClient *harnessv2.Client, runtimeFence harnessv2.Fence,
+	deleteAfterSettlement, sessionDeletion bool, runtimeCleanup *sessionRuntimeCleanupFence,
+) (bool, error) {
 	if err := scheduledRecoveryErr(ctx); err != nil {
 		return false, err
 	}
@@ -2744,6 +2762,9 @@ func (d *ACPDispatcher) finalizeRecoveredTerminalSession(ctx context.Context, ta
 	if !prepared {
 		return fmt.Errorf("%w: RuntimeSession publication finalization is not ready for Session settlement", store.ErrNotReady)
 	}
+	if err := d.recoverPublicationComment(ctx, task, attempt, fence); err != nil {
+		return err
+	}
 	session, err := d.recoveredTaskSession(ctx, task, attempt)
 	if err != nil || session == nil {
 		return err
@@ -3010,6 +3031,9 @@ func (d *ACPDispatcher) recoverSucceededTaskProjection(ctx context.Context, task
 			if err := d.patchDeliveryStatus(ctx, task, result.Status); err != nil {
 				return err
 			}
+			if err := d.deliverPublicationComment(ctx, task, fence, &result.Status); err != nil {
+				return err
+			}
 			attempt, err = d.Store.GetPromptAttempt(ctx, attempt.ID)
 			if err != nil {
 				return err
@@ -3054,9 +3078,14 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 		store.PromptDeliveryConflict, store.PromptDeliveryCredentialBlocked,
 		store.PromptDeliveryPublicationOutcomeUnknown, store.PromptDeliveryCancelledBeforePublish:
 		publication, err := d.Store.GetPublication(ctx, publicationIDForTask(task))
-		if errors.Is(err, store.ErrNotFound) && task.Status.Delivery != nil && task.Status.Delivery.Outcome != "" {
-			status := *task.Status.Delivery
-			return &status, nil
+		if errors.Is(err, store.ErrNotFound) {
+			if status := recoveredWorkspaceLostDeliveryStatus(task, attempt); status != nil {
+				return status, nil
+			}
+			if task.Status.Delivery != nil && task.Status.Delivery.Outcome != "" {
+				status := *task.Status.Delivery
+				return &status, nil
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -3072,6 +3101,9 @@ func (d *ACPDispatcher) recoveredTerminalDeliveryStatus(
 			PublicationSafe: true, NoFollowVerified: true,
 		}
 		status := publicationTaskDeliveryStatus(task.Spec.Workspace, delta.VerifiedBaseline, delta, publication, strings.TrimPrefix(publication.TargetRef, "refs/heads/"))
+		if task.Status.Delivery != nil {
+			status.Comment = task.Status.Delivery.Comment.DeepCopy()
+		}
 		if task.Status.Delivery != nil && task.Status.Delivery.Reason == corev1alpha1.TaskDeliveryReasonCancellationRequestedAfterPublish {
 			status.Reason = task.Status.Delivery.Reason
 			status.Message = task.Status.Delivery.Message
@@ -3098,6 +3130,9 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		status, err := d.recoveredTerminalDeliveryStatus(ctx, task, attempt)
 		if err != nil {
 			return err
+		}
+		if store.PromptDeliveryState(status.State) != attempt.DeliveryState || string(status.Outcome) != string(attempt.DeliveryState) {
+			return fmt.Errorf("%w: recovered delivery does not match the authoritative terminal attempt", store.ErrConflict)
 		}
 		switch attempt.DeliveryState {
 		case store.PromptDeliveryNotRequested, store.PromptDeliveryReadValidated, store.PromptDeliveryNoChange,
@@ -3144,6 +3179,19 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		}
 		return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
+}
+
+func recoveredWorkspaceLostDeliveryStatus(task *corev1alpha1.Task, attempt *store.PromptAttempt) *corev1alpha1.TaskDeliveryStatus {
+	if attempt.DeliveryState != store.PromptDeliveryConflict || attempt.TerminalReason != acpRecoveredWorkspaceLostMessage {
+		return nil
+	}
+	if recorded := task.Status.Delivery; recorded != nil && store.PromptDeliveryState(recorded.State) == attempt.DeliveryState {
+		return nil
+	}
+	status := deliveryStatusFromPromptState(attempt.DeliveryState)
+	status.Reason = acpRecoveredWorkspaceLostReason
+	status.Message = acpRecoveredWorkspaceLostMessage
+	return status
 }
 
 func deliveryStatusFromPromptState(state store.PromptDeliveryState) *corev1alpha1.TaskDeliveryStatus {

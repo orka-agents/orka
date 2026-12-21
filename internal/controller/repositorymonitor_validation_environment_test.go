@@ -31,7 +31,7 @@ func TestRepositoryMonitorEnvironmentFailedValidationSettlesAtNeedsHuman(t *test
 	}{
 		{name: "passed with declared exit", reviewerVerdict: repositoryMonitorReviewVerdictPassed, exitCode: 10, reason: "Error", codes: []int32{10},
 			wantVerdict: repositoryMonitorReviewVerdictNeedsHuman, wantStatus: repositoryMonitorValidationStatusEnvFailed, wantEvent: true},
-		{name: "needs_changes with OOMKilled", reviewerVerdict: repositoryMonitorReviewVerdictNeedsChanges, exitCode: 137, reason: repositoryMonitorValidationOOMKilledReason,
+		{name: "passed with OOMKilled", reviewerVerdict: repositoryMonitorReviewVerdictPassed, exitCode: 137, reason: repositoryMonitorValidationOOMKilledReason,
 			wantVerdict: repositoryMonitorReviewVerdictNeedsHuman, wantStatus: repositoryMonitorValidationStatusEnvFailed, wantEvent: true},
 		{name: "needs_changes with real failure stays repairable", reviewerVerdict: repositoryMonitorReviewVerdictNeedsChanges, exitCode: 1, reason: "Error", codes: []int32{10},
 			wantVerdict: repositoryMonitorReviewVerdictNeedsChanges, wantRepairable: true, wantStatus: repositoryMonitorValidationStatusFailed},
@@ -120,6 +120,120 @@ func TestRepositoryMonitorEnvironmentFailedValidationSettlesAtNeedsHuman(t *test
 				assertRepositoryMonitorOOMReviewRetriesAfterMemoryIncrease(t, reconciler, changed, updated, &record)
 			}
 		})
+	}
+}
+
+func TestRepositoryMonitorBlockingFindingSurvivesValidationInfrastructureFailure(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		status     string
+		verdict    string
+		repairable bool
+		reported   string
+	}{
+		{"environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true, ""},
+		{"unavailable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true, ""},
+		{"unsupported escalation with environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true, repositoryMonitorReviewVerdictNeedsHuman},
+		{"unsupported escalation with unavailable validation", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true, repositoryMonitorReviewVerdictNeedsHuman},
+		{"non-repairable", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, false, ""},
+		{"security-sensitive", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictSecuritySensitive, false, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			monitorStore := setupControllerSQLiteStore(t)
+			scheme := repositoryMonitorValidationTestScheme(t)
+			monitor := repositoryMonitorReviewIngestTestMonitor("blocking-validation")
+			monitor.Spec.Review.BlockingPriority = "P1"
+			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
+			monitor.Spec.Validation.UnavailableExitCodes = []int32{10}
+			reviewTask := repositoryMonitorReviewIngestTestTask("review-blocking", monitor.Name, 1, repositoryMonitorTestHeadSHA)
+			if test.reported != "" {
+				reviewTask.Spec.Prompt = repositoryMonitorReviewerConcernContract + reviewTask.Spec.Prompt
+			}
+			repositoryMonitorBindValidationForTest(reviewTask)
+			validationTask := repositoryMonitorExecutedValidationTaskForTest(10, "Error")(monitor, reviewTask)
+			if test.status == repositoryMonitorValidationStatusUnavailable {
+				validationTask.Status.ExecutionOutcome = nil
+				validationTask.Status.Message = "Validation task stopped before executing the command."
+			}
+			seedRepositoryMonitorValidationBindingForTest(t, ctx, monitorStore, monitor, reviewTask, validationTask, repositoryMonitorValidationTestCommand)
+			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+				monitor, reviewTask, validationTask,
+				repositoryMonitorValidationCommandSecretForTest(reviewTask, validationTask, repositoryMonitorValidationTestCommand),
+			).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: k8sClient, Scheme: scheme, Store: monitorStore, ResultStore: monitorStore}
+			item := &store.MonitorItem{
+				MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+				ItemKey: "1", Number: 1, State: repositoryMonitorItemStateOpen, HeadSHA: repositoryMonitorTestHeadSHA,
+				LastVerdict: repositoryMonitorRunPhaseQueued, LastReviewID: reviewTask.Name,
+			}
+			if err := monitorStore.UpsertMonitorItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			result := repositoryMonitorReviewResultEnvelopeWith(t, 1, item.HeadSHA, test.verdict, func(payload map[string]any) {
+				payload["repairable"] = test.repairable
+				if test.reported != "" {
+					payload["verdict"] = test.reported
+					payload["repairable"] = false
+				}
+				if test.verdict == repositoryMonitorReviewVerdictSecuritySensitive {
+					payload["security"] = map[string]any{"status": test.verdict, "notes": "Security finding."}
+				}
+			})
+			if err := monitorStore.SaveResult(ctx, reviewTask.Namespace, reviewTask.Name, result); err != nil {
+				t.Fatal(err)
+			}
+			if handled, err := reconciler.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, reviewTask); err != nil || !handled {
+				t.Fatalf("ingest handled=%v err=%v", handled, err)
+			}
+			assertRepositoryMonitorBlockingValidationRecord(t, reconciler, monitor, item, test.verdict, test.repairable, test.status, validationTask.Status.Message)
+		})
+	}
+}
+
+func assertRepositoryMonitorBlockingValidationRecord(t *testing.T, reconciler *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, verdict string, repairable bool, status, evidence string) {
+	t.Helper()
+	ctx := t.Context()
+	record, err := reconciler.Store.GetReviewRecord(ctx, monitor.Namespace, item.LastReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Verdict != verdict || record.Repairable != repairable || record.ValidationStatus != status || !strings.Contains(record.ValidationEvidence, evidence) {
+		t.Fatalf("review verdict/repairable/validation/evidence = %s/%v/%s/%q, want %s/%v/%s containing %q", record.Verdict, record.Repairable, record.ValidationStatus, record.ValidationEvidence, verdict, repairable, status, evidence)
+	}
+	if verdict == repositoryMonitorReviewVerdictNeedsChanges {
+		want := "Required validation was unavailable"
+		if status == repositoryMonitorValidationStatusEnvFailed {
+			want = repositoryMonitorValidationEnvFailedSummary
+		}
+		if !strings.Contains(record.Summary, want) {
+			t.Fatalf("summary %q missing %q", record.Summary, want)
+		}
+	}
+	if verdict == repositoryMonitorReviewVerdictSecuritySensitive && record.SecurityStatus != verdict {
+		t.Fatalf("security status = %q, want %q", record.SecurityStatus, verdict)
+	}
+	findings, err := repositoryMonitorReviewFindingsFromRecord(record)
+	if err != nil || len(findings) != 1 || findings[0].Priority != "P1" || !repositoryMonitorFindingBlocks(monitor.Spec, findings[0]) {
+		t.Fatalf("findings = %+v err=%v, want one open blocking P1 finding", findings, err)
+	}
+	state, description, err := reconciler.repositoryMonitorReadyOutcome(ctx, monitor, repositoryMonitorPullRequest{Number: item.Number, State: "open", HeadSHA: item.HeadSHA, MergeableState: "clean"}, item)
+	allowsAutomerge, checkErr := reconciler.repositoryMonitorReviewRecordAllowsAutomerge(ctx, monitor, record)
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+	if err != nil || (state != repositoryMonitorStatusFailure && state != repositoryMonitorStatusPending) || allowsAutomerge {
+		t.Fatalf("readiness = %s %q err=%v, want an unready head with validation still blocking automerge", state, description, err)
+	}
+	events, _, err := reconciler.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: "review_verdict_downgraded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if strings.Contains(event.MetadataJSON, "validation_"+status) {
+			t.Fatalf("unexpected validation downgrade: %+v", event)
+		}
 	}
 }
 

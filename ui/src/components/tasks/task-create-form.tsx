@@ -1,11 +1,13 @@
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useMemo, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { useCreateTask } from '@/hooks/use-tasks'
 import { useAgentListAll } from '@/hooks/use-agents'
@@ -62,7 +64,16 @@ function optionalCredentialReference(name: string, key: string) {
   return trimmedKey ? { name: trimmedName, key: trimmedKey } : { name: trimmedName }
 }
 
-export function TaskCreateForm() {
+function FormGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="label-mono text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  )
+}
+
+export function TaskCreateForm({ initialType }: { initialType?: 'ai' | 'agent' | 'container' } = {}) {
   const navigate = useAppNavigate()
   const createTask = useCreateTask()
   const agentsQuery = useAgentListAll()
@@ -70,7 +81,7 @@ export function TaskCreateForm() {
   const namespace = useUIStore((s) => s.namespace)
 
   const [name, setName] = useState('')
-  const [type, setType] = useState<string>('container')
+  const [type, setType] = useState<string>(initialType ?? 'container')
   const [image, setImage] = useState('')
   const [command, setCommand] = useState('')
   const [provider, setProvider] = useState('')
@@ -410,33 +421,41 @@ export function TaskCreateForm() {
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Create Task" description="Create a new task for execution" />
-      <Card>
-        <CardHeader>
-          <CardTitle>Task Configuration</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
+    <Page>
+      <div className="mx-auto flex w-full max-w-[720px] min-w-0 flex-col gap-8">
+      <PageHeader
+        breadcrumb={
+          <>
+            <Link to="/tasks" className="font-medium hover:text-foreground">Tasks</Link>
+            <span aria-hidden="true">/</span>
+            <span>New</span>
+          </>
+        }
+        title="Create task"
+        description="Create a new task for execution."
+      />
+      <Card className="gap-0 p-5 min-[700px]:p-7">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-7">
+            <FormGroup label="Task">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
-                <label htmlFor="task-name" className="text-sm font-medium">Name</label>
+                <label htmlFor="task-name" className="text-[13px] font-semibold">Name</label>
                 <Input
                   id="task-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={() => visitField('name')}
-                  placeholder="my-task"
+                  placeholder="e.g. nightly-report"
                   required
                   aria-invalid={fieldError('name', nameError) ? true : undefined}
                   aria-describedby={fieldError('name', nameError) ? 'task-name-error' : undefined}
                 />
                 {fieldError('name', nameError) && (
-                  <p id="task-name-error" className="text-xs text-destructive" role="alert">{nameError}</p>
+                  <p id="task-name-error" className="text-[13px] text-destructive" role="alert">{nameError}</p>
                 )}
               </div>
               <div className="space-y-2">
-                <label htmlFor="task-type" className="text-sm font-medium">Type</label>
+                <label htmlFor="task-type" className="text-[13px] font-semibold">Type</label>
                 <Select value={type} onValueChange={setType}>
                   <SelectTrigger id="task-type"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -447,38 +466,39 @@ export function TaskCreateForm() {
                 </Select>
               </div>
             </div>
+            </FormGroup>
 
             {type === 'container' && (
-              <div className="space-y-4">
+              <FormGroup label="Container">
                 <div className="space-y-2">
-                  <label htmlFor="task-image" className="text-sm font-medium">Image</label>
-                  <Input id="task-image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="alpine:latest" required />
+                  <label htmlFor="task-image" className="text-[13px] font-semibold">Image</label>
+                  <Input id="task-image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="e.g. alpine:3.20" required />
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="task-command" className="text-sm font-medium">Command</label>
+                  <label htmlFor="task-command" className="text-[13px] font-semibold">Command</label>
                   <Input
                     id="task-command"
                     value={command}
                     onChange={(e) => setCommand(e.target.value)}
-                    placeholder="echo hello"
+                    placeholder={'sh -c "echo hello world"'}
                     aria-invalid={commandError ? true : undefined}
                     aria-describedby="task-command-help"
                   />
                   {commandError ? (
-                    <p id="task-command-help" className="text-xs text-destructive" role="alert">{commandError}</p>
+                    <p id="task-command-help" className="text-[13px] text-destructive" role="alert">{commandError}</p>
                   ) : (
-                    <p id="task-command-help" className="text-xs text-muted-foreground">
+                    <p id="task-command-help" className="text-[13px] text-muted-foreground">
                       Split like a shell: quote arguments that contain spaces, e.g. <code>sh -c "echo hello world"</code> runs <code>["sh", "-c", "echo hello world"]</code>. Backslashes escape the next character.
                     </p>
                   )}
                 </div>
-              </div>
+              </FormGroup>
             )}
 
             {type === 'ai' && (
-              <div className="space-y-4">
+              <FormGroup label="AI">
                 <div className="space-y-2">
-                  <label htmlFor="ai-agent" className="text-sm font-medium">Agent</label>
+                  <label htmlFor="ai-agent" className="text-[13px] font-semibold">Agent</label>
                   <Select
                     value={aiAgentRef || '__none__'}
                     onValueChange={(value) => {
@@ -505,7 +525,7 @@ export function TaskCreateForm() {
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     {inlineAgents.length === 0
                       ? 'No native AI Agents found in this namespace; the provider must be configured inline.'
                       : 'Agents supply the provider credentials, model, system prompt, and tools for native AI tasks.'}
@@ -514,7 +534,7 @@ export function TaskCreateForm() {
                 </div>
 
                 {selectedAIAgent && (
-                  <div className="rounded-md border bg-muted/50 p-3 text-sm" data-testid="ai-agent-info-card">
+                  <div className="rounded-md border border-border bg-well p-3 text-sm" data-testid="ai-agent-info-card">
                     <div className="font-medium">{selectedAIAgent.metadata.name}</div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
                       {selectedAIAgent.spec.providerRef?.name && <span>Provider CRD {selectedAIAgent.spec.providerRef.name}</span>}
@@ -529,7 +549,7 @@ export function TaskCreateForm() {
                   <button
                     type="button"
                     onClick={() => setShowAIModelOverrides(!showAIModelOverrides)}
-                    className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                    className="flex min-h-9 items-center gap-1.5 self-start text-sm font-semibold text-muted-foreground hover:text-foreground"
                     aria-expanded={showAIModelOverrides}
                     aria-controls="ai-model-overrides"
                   >
@@ -544,14 +564,14 @@ export function TaskCreateForm() {
                   >
                     {agentProviderLocked ? (
                       <div className="space-y-2">
-                        <p className="text-sm font-medium">Provider</p>
-                        <p className="text-xs text-muted-foreground" data-testid="ai-provider-locked">
+                        <p className="text-[13px] font-semibold">Provider</p>
+                        <p className="text-[13px] text-muted-foreground" data-testid="ai-provider-locked">
                           Fixed by the Agent&apos;s Provider CRD ({selectedAIAgent?.spec.providerRef?.name}); only the model can be overridden.
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <label htmlFor="ai-provider" className="text-sm font-medium">Provider</label>
+                        <label htmlFor="ai-provider" className="text-[13px] font-semibold">Provider</label>
                         <Select value={provider} onValueChange={setProvider}>
                           <SelectTrigger id="ai-provider" aria-label="AI provider"><SelectValue placeholder={aiAgentRef ? 'Agent default' : 'Select provider'} /></SelectTrigger>
                           <SelectContent>
@@ -560,36 +580,36 @@ export function TaskCreateForm() {
                           </SelectContent>
                         </Select>
                         {!aiAgentRef && (
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-[13px] text-muted-foreground">
                             Inline providers read their API key from the Task namespace; pick an Agent to use a Provider CRD instead.
                           </p>
                         )}
                       </div>
                     )}
                     <div className="space-y-2">
-                      <label htmlFor="task-model" className="text-sm font-medium">Model</label>
+                      <label htmlFor="task-model" className="text-[13px] font-semibold">Model</label>
                       <Input id="task-model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={aiAgentRef ? 'Agent default' : 'claude-sonnet-4-20250514'} />
                     </div>
                   </div>
                 )}
                 <div className="space-y-2">
-                  <label htmlFor="ai-prompt" className="text-sm font-medium">Prompt</label>
+                  <label htmlFor="ai-prompt" className="text-[13px] font-semibold">Prompt</label>
                   <textarea
                     id="ai-prompt"
-                    className="flex min-h-32 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-32 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Enter your prompt..."
+                    placeholder="What should the model do?"
                     required
                   />
                 </div>
-              </div>
+              </FormGroup>
             )}
 
             {type === 'agent' && (
-              <div className="space-y-4">
+              <FormGroup label="Agent">
                 <div className="space-y-2">
-                  <label htmlFor="agent-ref" className="text-sm font-medium">Agent Reference</label>
+                  <label htmlFor="agent-ref" className="text-[13px] font-semibold">Agent reference</label>
                   <Select value={agentRef} onValueChange={setAgentRef} disabled={dispatchableAgents.length === 0}>
                     <SelectTrigger id="agent-ref" className="max-w-full">
                       <span className="min-w-0 truncate"><SelectValue placeholder="Select an agent" /></span>
@@ -606,7 +626,7 @@ export function TaskCreateForm() {
                 </div>
 
                 {selectedAgent && (
-                  <div className="rounded-md border bg-muted/50 p-3 text-sm" data-testid="agent-info-card">
+                  <div className="rounded-md border border-border bg-well p-3 text-sm" data-testid="agent-info-card">
                     <div className="flex items-center gap-2 font-medium">
                       {selectedAgent.metadata.name}
                       {selectedRuntimeLabel && <Badge variant="secondary">{selectedRuntimeLabel}</Badge>}
@@ -621,34 +641,34 @@ export function TaskCreateForm() {
                 )}
 
                 <div className="space-y-2">
-                  <label htmlFor="agent-prompt" className="text-sm font-medium">Prompt</label>
+                  <label htmlFor="agent-prompt" className="text-[13px] font-semibold">Prompt</label>
                   <textarea
                     id="agent-prompt"
-                    className="flex min-h-32 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-32 w-full rounded-md border-[1.5px] border-foreground bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Enter your prompt..."
+                    placeholder="What should the agent do?"
                     required
                   />
                 </div>
-              </div>
+              </FormGroup>
             )}
 
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+              className="flex min-h-9 items-center gap-1.5 self-start text-sm font-semibold text-muted-foreground hover:text-foreground"
               aria-expanded={showAdvanced}
               aria-controls="task-advanced-options"
             >
-              {showAdvanced ? '▼' : '▶'} Advanced Options
+              {showAdvanced ? '▼' : '▶'} Advanced options
             </button>
 
             {showAdvanced && (
               <div id="task-advanced-options" className="space-y-4 border-l-2 border-border pl-4">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label htmlFor="task-priority" className="text-sm font-medium">Priority</label>
+                    <label htmlFor="task-priority" className="text-[13px] font-semibold">Priority</label>
                     <Input
                       id="task-priority"
                       type="number"
@@ -662,11 +682,11 @@ export function TaskCreateForm() {
                       aria-describedby={fieldError('priority', priorityIssue) ? 'task-priority-error' : undefined}
                     />
                     {fieldError('priority', priorityIssue) && (
-                      <p id="task-priority-error" className="text-xs text-destructive" role="alert">{priorityIssue}</p>
+                      <p id="task-priority-error" className="text-[13px] text-destructive" role="alert">{priorityIssue}</p>
                     )}
                   </div>
                   <div className="space-y-2">
-                    <label htmlFor="task-timeout" className="text-sm font-medium">Timeout</label>
+                    <label htmlFor="task-timeout" className="text-[13px] font-semibold">Timeout</label>
                     <Input
                       id="task-timeout"
                       value={timeout}
@@ -677,7 +697,7 @@ export function TaskCreateForm() {
                       aria-describedby={fieldError('timeout', timeoutIssue) ? 'task-timeout-error' : undefined}
                     />
                     {fieldError('timeout', timeoutIssue) && (
-                      <p id="task-timeout-error" className="text-xs text-destructive" role="alert">{timeoutIssue}</p>
+                      <p id="task-timeout-error" className="text-[13px] text-destructive" role="alert">{timeoutIssue}</p>
                     )}
                   </div>
                 </div>
@@ -687,16 +707,16 @@ export function TaskCreateForm() {
                     <button
                       type="button"
                       onClick={() => setShowWorkspace(!showWorkspace)}
-                      className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                      className="flex min-h-9 items-center gap-1.5 self-start text-sm font-semibold text-muted-foreground hover:text-foreground"
                       aria-expanded={showWorkspace}
                       aria-controls="task-workspace-policy"
                     >
                       {showWorkspace ? '▼' : '▶'} Workspace policy
                     </button>
                     {showWorkspace && (
-                      <div id="task-workspace-policy" className="space-y-5 rounded-md border bg-muted/20 p-4">
+                      <div id="task-workspace-policy" className="space-y-5 rounded-md border border-border bg-well p-4">
                         <div className="space-y-2">
-                          <label htmlFor="workspace-intent" className="text-sm font-medium">Workspace intent</label>
+                          <label htmlFor="workspace-intent" className="text-[13px] font-semibold">Workspace intent</label>
                           <Select
                             value={workspaceIntent}
                             onValueChange={(value) => {
@@ -715,105 +735,105 @@ export function TaskCreateForm() {
 
                         <div className="grid gap-4 md:grid-cols-2">
                           <div className="space-y-2">
-                            <label htmlFor="workspace-source-url" className="text-sm font-medium">Source repository URL</label>
+                            <label htmlFor="workspace-source-url" className="text-[13px] font-semibold">Source repository URL</label>
                             <Input id="workspace-source-url" value={gitRepo} onChange={(e) => setGitRepo(e.target.value)} placeholder="https://github.com/org/repo" required={workspaceIntent === 'write'} />
                           </div>
                           <div className="space-y-2">
-                            <label htmlFor="workspace-read-credential" className="text-sm font-medium">Read credential Secret</label>
+                            <label htmlFor="workspace-read-credential" className="text-[13px] font-semibold">Read credential Secret</label>
                             <Input id="workspace-read-credential" value={readCredentialName} onChange={(e) => setReadCredentialName(e.target.value)} placeholder="source-read" />
                           </div>
                           <div className="space-y-2">
-                            <label htmlFor="workspace-read-credential-key" className="text-sm font-medium">Read credential key</label>
+                            <label htmlFor="workspace-read-credential-key" className="text-[13px] font-semibold">Read credential key</label>
                             <Input id="workspace-read-credential-key" value={readCredentialKey} onChange={(e) => setReadCredentialKey(e.target.value)} placeholder="token (default)" />
                           </div>
                         </div>
                         <div className="grid gap-4 md:grid-cols-2">
                           <div className="space-y-2">
-                            <label htmlFor="source-provider" className="text-sm font-medium">Source repository provider</label>
+                            <label htmlFor="source-provider" className="text-[13px] font-semibold">Source repository provider</label>
                             <Input id="source-provider" value={sourceProvider} onChange={(e) => setSourceProvider(e.target.value)} placeholder="github" />
                           </div>
                           <div className="space-y-2">
-                            <label htmlFor="source-repository-id" className="text-sm font-medium">Source repository URL identity</label>
+                            <label htmlFor="source-repository-id" className="text-[13px] font-semibold">Source repository URL identity</label>
                             <Input id="source-repository-id" value={sourceRepositoryID} onChange={(e) => setSourceRepositoryID(e.target.value)} placeholder="github.com/org/repo" />
-                            <p className="text-xs text-muted-foreground">Use the normalized credential-free URL identity, not a GitHub node ID.</p>
+                            <p className="text-[13px] text-muted-foreground">Use the normalized credential-free URL identity, not a GitHub node ID.</p>
                           </div>
                         </div>
                         <div className="grid gap-4 md:grid-cols-3">
                           <div className="space-y-2">
-                            <label htmlFor="workspace-branch" className="text-sm font-medium">Source branch</label>
+                            <label htmlFor="workspace-branch" className="text-[13px] font-semibold">Source branch</label>
                             <Input id="workspace-branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" />
                           </div>
                           <div className="space-y-2">
-                            <label htmlFor="workspace-ref" className="text-sm font-medium">Source ref</label>
+                            <label htmlFor="workspace-ref" className="text-[13px] font-semibold">Source ref</label>
                             <Input id="workspace-ref" value={gitRef} onChange={(e) => setGitRef(e.target.value)} placeholder="commit, tag, or ref" />
                           </div>
                           <div className="space-y-2">
-                            <label htmlFor="workspace-subpath" className="text-sm font-medium">Subpath</label>
+                            <label htmlFor="workspace-subpath" className="text-[13px] font-semibold">Subpath</label>
                             <Input id="workspace-subpath" value={subPath} onChange={(e) => setSubPath(e.target.value)} placeholder="services/api" />
                           </div>
                         </div>
 
                         {workspaceIntent === 'write' && (
-                          <div className="space-y-4 border-t pt-4">
+                          <div className="space-y-4 border-t border-border pt-4">
                             <div>
-                              <p className="text-sm font-medium">Publication</p>
-                              <p className="text-xs text-muted-foreground">A clean-room publisher prepares, pushes with exact-ref CAS, and independently verifies the branch.</p>
+                              <p className="text-[13px] font-semibold">Publication</p>
+                              <p className="text-[13px] text-muted-foreground">A clean-room publisher prepares, pushes with exact-ref CAS, and independently verifies the branch.</p>
                             </div>
                             <div className="grid gap-4 md:grid-cols-2">
                               <div className="space-y-2">
-                                <label htmlFor="publication-url" className="text-sm font-medium">Publication repository URL</label>
+                                <label htmlFor="publication-url" className="text-[13px] font-semibold">Publication repository URL</label>
                                 <Input id="publication-url" value={publicationGitRepo} onChange={(e) => setPublicationGitRepo(e.target.value)} placeholder="https://github.com/org/repo" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="publication-read-credential" className="text-sm font-medium">Publication read credential Secret</label>
+                                <label htmlFor="publication-read-credential" className="text-[13px] font-semibold">Publication read credential Secret</label>
                                 <Input id="publication-read-credential" value={publicationReadCredentialName} onChange={(e) => setPublicationReadCredentialName(e.target.value)} placeholder="target-read" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="publication-read-credential-key" className="text-sm font-medium">Publication read credential key</label>
+                                <label htmlFor="publication-read-credential-key" className="text-[13px] font-semibold">Publication read credential key</label>
                                 <Input id="publication-read-credential-key" value={publicationReadCredentialKey} onChange={(e) => setPublicationReadCredentialKey(e.target.value)} placeholder="token (default)" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="publication-write-credential" className="text-sm font-medium">Publication write credential Secret</label>
+                                <label htmlFor="publication-write-credential" className="text-[13px] font-semibold">Publication write credential Secret</label>
                                 <Input id="publication-write-credential" value={publicationCredentialName} onChange={(e) => setPublicationCredentialName(e.target.value)} placeholder="target-write" required={workspaceIntent === 'write'} />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="publication-write-credential-key" className="text-sm font-medium">Publication write credential key</label>
+                                <label htmlFor="publication-write-credential-key" className="text-[13px] font-semibold">Publication write credential key</label>
                                 <Input id="publication-write-credential-key" value={publicationCredentialKey} onChange={(e) => setPublicationCredentialKey(e.target.value)} placeholder="token (default)" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="forge-credential" className="text-sm font-medium">Forge credential Secret</label>
+                                <label htmlFor="forge-credential" className="text-[13px] font-semibold">Forge credential Secret</label>
                                 <Input id="forge-credential" value={forgeCredentialName} onChange={(e) => setForgeCredentialName(e.target.value)} placeholder="forge-api" required={workspaceIntent === 'write' && createPR} />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="forge-credential-key" className="text-sm font-medium">Forge credential key</label>
+                                <label htmlFor="forge-credential-key" className="text-[13px] font-semibold">Forge credential key</label>
                                 <Input id="forge-credential-key" value={forgeCredentialKey} onChange={(e) => setForgeCredentialKey(e.target.value)} placeholder="token (default)" />
                               </div>
                             </div>
-                            <p className="text-xs text-muted-foreground">Only Secret names and keys are submitted. Secret values are never shown in this form.</p>
+                            <p className="text-[13px] text-muted-foreground">Only Secret names and keys are submitted. Secret values are never shown in this form.</p>
                             <div className="grid gap-4 md:grid-cols-2">
                               <div className="space-y-2">
-                                <label htmlFor="publication-provider" className="text-sm font-medium">Publication provider</label>
+                                <label htmlFor="publication-provider" className="text-[13px] font-semibold">Publication provider</label>
                                 <Input id="publication-provider" value={publicationProvider} onChange={(e) => setPublicationProvider(e.target.value)} placeholder="github" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="publication-repository-id" className="text-sm font-medium">Publication repository URL identity</label>
+                                <label htmlFor="publication-repository-id" className="text-[13px] font-semibold">Publication repository URL identity</label>
                                 <Input id="publication-repository-id" value={publicationRepositoryID} onChange={(e) => setPublicationRepositoryID(e.target.value)} placeholder="github.com/org/repo" />
-                                <p className="text-xs text-muted-foreground">Use the normalized credential-free URL identity, not a GitHub node ID.</p>
+                                <p className="text-[13px] text-muted-foreground">Use the normalized credential-free URL identity, not a GitHub node ID.</p>
                               </div>
                             </div>
                             <div className="grid gap-4 md:grid-cols-2">
                               <div className="space-y-2">
-                                <label htmlFor="push-branch" className="text-sm font-medium">Publication branch</label>
+                                <label htmlFor="push-branch" className="text-[13px] font-semibold">Publication branch</label>
                                 <Input id="push-branch" value={pushBranch} onChange={(e) => setPushBranch(e.target.value)} placeholder="Leave empty for an Orka-owned branch" />
                               </div>
                               <div className="space-y-2">
-                                <label htmlFor="pr-base-branch" className="text-sm font-medium">Pull request base branch</label>
+                                <label htmlFor="pr-base-branch" className="text-[13px] font-semibold">Pull request base branch</label>
                                 <Input id="pr-base-branch" value={prBaseBranch} onChange={(e) => setPRBaseBranch(e.target.value)} placeholder="main" required={workspaceIntent === 'write' && createPR} />
                               </div>
                             </div>
                             <div className="flex items-center gap-2">
                               <Switch id="create-pr" checked={createPR} onCheckedChange={setCreatePR} />
-                              <label htmlFor="create-pr" className="text-sm font-medium">Reconcile a pull request after verified publication</label>
+                              <label htmlFor="create-pr" className="text-[13px] font-semibold">Reconcile a pull request after verified publication</label>
                             </div>
                           </div>
                         )}
@@ -824,17 +844,17 @@ export function TaskCreateForm() {
               </div>
             )}
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={createTask.isPending}>
-                {createTask.isPending ? 'Creating...' : 'Create Task'}
+                {createTask.isPending ? 'Creating...' : 'Create task'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => navigate({ to: '/tasks' })}>
+              <Button type="button" variant="outline" onClick={() => void navigate({ to: '/tasks' })}>
                 Cancel
               </Button>
             </div>
           </form>
-        </CardContent>
       </Card>
-    </div>
+      </div>
+    </Page>
   )
 }

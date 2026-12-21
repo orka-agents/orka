@@ -300,6 +300,7 @@ func newIssuePublicationHandoffEnv(t *testing.T, ctx context.Context, objects ..
 	state := setupControllerSQLiteStore(t)
 	kubeClient := withControllerEpochLeaseUIDs(t, fake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithStatusSubresource(&corev1alpha1.ControllerEpoch{}, &corev1alpha1.RuntimeSessionControl{}, &corev1alpha1.BranchClaim{}, &corev1alpha1.ExternalEffect{}, &corev1alpha1.RepositoryMonitor{}).
+		WithIndex(&corev1alpha1.Task{}, acpTaskSessionNameField, acpTaskSessionNameIndex).
 		WithObjects(objects...).Build())
 	controls, err := storekube.NewComposite(kubeClient, "orka-system", state)
 	require.NoError(t, err)
@@ -843,8 +844,8 @@ func TestRepositoryMonitorExpiredClaimHandoffNamesTheHoldingSession(t *testing.T
 	defer cancel()
 	f := newHandoffRepairFixture(t, ctx)
 	f.env.setAvailability(t, ctx, f.monitor.Namespace, f.publication.SessionUID, store.SessionReconciliationBlocked)
-	for range repositoryMonitorClaimHandoffMaxWaits {
-		require.NoError(t, f.reconciler.createMonitorEvent(ctx, f.monitor, f.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "repair is waiting for the implementation branch claim", nil))
+	for i := range repositoryMonitorClaimHandoffMaxWaits {
+		require.NoError(t, f.reconciler.createMonitorEvent(ctx, f.monitor, f.run.ID, "", 0, "", repositoryMonitorClaimHandoffEvent, "repair is waiting for the implementation branch claim", map[string]any{repositoryMonitorEventOccurredAtField: fmt.Sprintf("wait-%d", i)}))
 	}
 	_, _ = f.reconciler.Reconcile(ctx, f.request)
 	failed, err := f.env.state.GetMonitorRun(ctx, f.monitor.Namespace, f.run.ID)
@@ -966,7 +967,7 @@ func TestRepositoryMonitorClaimHandoffWaitDoesNotBlockScheduledReview(t *testing
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`[]`))}, nil
 		}),
 	}}
-	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule)
+	scheduled, _, err := restarted.enqueueScheduledRunIfDue(ctx, monitor, schedule, 0)
 	require.NoError(t, err)
 	require.NotNil(t, scheduled)
 	remaining, _, err := restarted.repositoryMonitorWakeupRequeue(ctx, monitor, false)

@@ -6,7 +6,7 @@ import type { ArtifactMetadata } from '@/schemas/artifact'
 import { useUIStore } from '@/stores/ui'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -33,11 +33,9 @@ export function TaskArtifactsPanel({
   const failed = error && !isUnsupported
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Artifacts</CardTitle>
-      </CardHeader>
-      <CardContent>
+    <section className="space-y-4">
+      <SectionHeader title="Artifacts" count={artifacts.length > 0 ? artifacts.length : undefined} />
+      <div>
         {isLoading ? (
           <div className="space-y-2">
             <Skeleton className="h-12 w-full" />
@@ -57,20 +55,20 @@ export function TaskArtifactsPanel({
             hint="Outputs uploaded by this task appear here."
           />
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border rounded-lg border">
             {artifacts.map((artifact: ArtifactMetadata) => {
               const size = formatSize(artifact.size)
               return (
                 <li
                   key={artifact.filename}
-                  className="flex items-center gap-3 rounded-md border px-3 py-2"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5"
                 >
                   <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-sm">
+                  <span className="min-w-[min(100%,160px)] flex-1 font-mono text-[13px] [overflow-wrap:anywhere]">
                     {artifact.filename}
                   </span>
                   {size && (
-                    <span className="shrink-0 text-xs text-muted-foreground">{size}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">{size}</span>
                   )}
                   {artifact.contentType && (
                     <Badge variant="secondary" className="shrink-0">
@@ -94,7 +92,7 @@ export function TaskArtifactsPanel({
             })}
           </ul>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

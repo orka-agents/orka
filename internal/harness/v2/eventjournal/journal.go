@@ -876,10 +876,11 @@ func (s *State) AppendTerminalUsageIfNew(
 	if s == nil {
 		return nil, false, fmt.Errorf("harness v2 journal state is required")
 	}
-	if terminal.Type != harnessv2.EventCompleted || terminal.Completed == nil {
-		return nil, false, fmt.Errorf("completed harness v2 event is required")
+	usage, err := terminalUsage(terminal)
+	if err != nil {
+		return nil, false, err
 	}
-	if !hasUsageTelemetry(terminal.Completed.Result.Usage) {
+	if usage == nil || !hasUsageTelemetry(*usage) {
 		return nil, false, nil
 	}
 	identity := mappedUpdateIdentity(terminal)

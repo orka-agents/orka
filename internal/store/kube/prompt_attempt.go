@@ -30,29 +30,20 @@ func (s *Store) CreatePromptAttempt(ctx context.Context, attempt *store.PromptAt
 	if err != nil {
 		return nil, err
 	}
-	_, snapshot, err := s.requireControllerEpoch(ctx, normalizedFence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, normalizedFence, mutationRecord{promptAttemptNamePrefix, normalized.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
-	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, normalized.Key.TaskUID); err != nil {
+	owner := client.ObjectKey{Namespace: normalized.Key.Namespace, Name: attempt.OwnerTaskName}
+	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, owner, normalized.Key.TaskUID); err != nil {
 		return nil, err
 	}
 
 	name := objectName(promptAttemptNamePrefix, normalized.ID)
-	key := client.ObjectKey{Namespace: normalized.Key.Namespace, Name: name}
-	object := &corev1alpha1.PromptAttempt{}
-	err = s.readClient().Get(ctx, key, object)
-	if err == nil {
-		return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, false)
-	}
-	if !apierrors.IsNotFound(err) {
-		return nil, mapKubernetesError("get prompt attempt", err)
-	}
-
 	labels := controlLabels(normalized.ID)
 	labelIfValid(labels, corev1alpha1.ControlRecordTaskUIDLabel, normalized.Key.TaskUID)
-	object = &corev1alpha1.PromptAttempt{
+	object := &corev1alpha1.PromptAttempt{
 		ObjectMeta: metav1.ObjectMeta{Namespace: normalized.Key.Namespace, Name: name, Labels: labels},
 		Spec: corev1alpha1.PromptAttemptSpec{
 			ID: normalized.ID, TaskUID: normalized.Key.TaskUID, Attempt: normalized.Key.Attempt,
@@ -63,18 +54,21 @@ func (s *Store) CreatePromptAttempt(ctx context.Context, attempt *store.PromptAt
 	}
 	if err := s.client.Create(ctx, object); err != nil {
 		if apierrors.IsAlreadyExists(err) {
+			key := client.ObjectKeyFromObject(object)
+			object = &corev1alpha1.PromptAttempt{}
 			if getErr := s.readClient().Get(ctx, key, object); getErr != nil {
 				return nil, mapKubernetesError("get concurrently created prompt attempt", getErr)
 			}
-			return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, false)
+			return s.completePromptAttemptCreationWithReclamationFence(ctx, owner, object, normalized, normalizedFence, snapshot, false)
 		}
 		return nil, mapKubernetesError("create prompt attempt", err)
 	}
-	return s.completePromptAttemptCreationWithReclamationFence(ctx, object, normalized, normalizedFence, snapshot, true)
+	return s.completePromptAttemptCreationWithReclamationFence(ctx, owner, object, normalized, normalizedFence, snapshot, true)
 }
 
 func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	ctx context.Context,
+	owner client.ObjectKey,
 	object *corev1alpha1.PromptAttempt,
 	normalized store.PromptAttempt,
 	fence store.ControllerEpochFence,
@@ -85,7 +79,7 @@ func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, normalized.Key.Namespace, normalized.Key.TaskUID); err != nil {
+	if err := s.rejectPromptAttemptCreationAfterReclamation(ctx, owner, normalized.Key.TaskUID); err != nil {
 		if created {
 			uid, resourceVersion := object.UID, object.ResourceVersion
 			deleteErr := s.client.Delete(ctx, object, &client.DeleteOptions{Preconditions: &metav1.Preconditions{
@@ -100,8 +94,8 @@ func (s *Store) completePromptAttemptCreationWithReclamationFence(
 	return result, nil
 }
 
-func (s *Store) rejectPromptAttemptCreationAfterReclamation(ctx context.Context, namespace, taskUID string) error {
-	task, err := s.findPromptAttemptOwnerTask(ctx, namespace, taskUID)
+func (s *Store) rejectPromptAttemptCreationAfterReclamation(ctx context.Context, owner client.ObjectKey, taskUID string) error {
+	task, err := s.findPromptAttemptOwnerTask(ctx, owner, taskUID)
 	if err != nil {
 		return err
 	}
@@ -127,13 +121,25 @@ func (s *Store) rejectPromptAttemptCreationAfterReclamation(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if prepared.Namespace != namespace || prepared.TaskUID != taskUID {
+	if prepared.Namespace != owner.Namespace || prepared.TaskUID != taskUID {
 		return store.ConflictErrorf("PromptAttempt reclamation marker does not match Task %q", taskUID)
 	}
 	return store.ConflictErrorf("Task %q has already prepared PromptAttempt reclamation", taskUID)
 }
 
-func (s *Store) findPromptAttemptOwnerTask(ctx context.Context, namespace, taskUID string) (*corev1alpha1.Task, error) {
+func (s *Store) findPromptAttemptOwnerTask(ctx context.Context, owner client.ObjectKey, taskUID string) (*corev1alpha1.Task, error) {
+	if owner.Name != "" {
+		task := &corev1alpha1.Task{}
+		err := s.readClient().Get(ctx, owner, task)
+		if apierrors.IsNotFound(err) || (err == nil && string(task.UID) != taskUID) {
+			return nil, store.ConflictErrorf("Task %s no longer identifies UID %q", owner, taskUID)
+		}
+		if err != nil {
+			return nil, mapKubernetesError("get Task for PromptAttempt owner", err)
+		}
+		return task, nil
+	}
+	namespace := owner.Namespace
 	tasks := &corev1alpha1.TaskList{}
 	if err := s.readClient().List(ctx, tasks, client.InNamespace(namespace)); err != nil {
 		return nil, mapKubernetesError("list Tasks for PromptAttempt owner", err)
@@ -221,11 +227,12 @@ func (s *Store) PreparePromptAttemptReclamation(ctx context.Context, request sto
 	if err != nil {
 		return err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
 	if err != nil {
 		return err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 	_, _, err = s.preparePromptAttemptReclamationLocked(ctx, normalized, fence, snapshot)
 	return err
@@ -239,11 +246,12 @@ func (s *Store) ReclaimPromptAttempts(ctx context.Context, request store.Reclaim
 	if err != nil {
 		return 0, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
+	ctx, snapshot, err := s.requireControllerEpoch(ctx, normalized.Fence)
 	if err != nil {
 		return 0, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	normalized.Fence = fence
 
 	marker, candidates, err := s.preparePromptAttemptReclamationLocked(ctx, normalized, fence, snapshot)
@@ -1149,11 +1157,12 @@ func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery 
 	if err := store.ValidateControlIdentifier("prompt attempt ID", recovery.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, recovery.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, recovery.Fence, mutationRecord{promptAttemptNamePrefix, recovery.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	recovery.Fence = fence
 	if recovery.ExpectedVersion < 1 {
 		return nil, store.ValidationErrorf("prompt attempt expected version must be at least 1")
@@ -1180,7 +1189,7 @@ func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery 
 	}
 	recovery.RecoveredAt = store.NormalizeControlTime(recovery.RecoveredAt)
 
-	object, err := s.findPromptAttemptByID(ctx, recovery.ID)
+	object, err := s.lookupPromptAttempt(ctx, recovery.ID, &snapshot.batch.prompts)
 	if err != nil {
 		return nil, err
 	}
@@ -1213,26 +1222,58 @@ func (s *Store) RecoverPromptAttemptPreSubmission(ctx context.Context, recovery 
 	return &result, nil
 }
 
+func (s *Store) StepPromptAttemptExecution(ctx context.Context, step store.PromptAttemptExecutionStep) error {
+	_, err := s.transitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{ID: step.ID, Fence: step.Fence}, &step)
+	return err
+}
+
 func (s *Store) TransitionPromptAttemptExecution(ctx context.Context, transition store.PromptAttemptExecutionTransition) (*store.PromptAttempt, error) {
+	return s.transitionPromptAttemptExecution(ctx, transition, nil)
+}
+
+func (s *Store) transitionPromptAttemptExecution(ctx context.Context, transition store.PromptAttemptExecutionTransition, step *store.PromptAttemptExecutionStep) (*store.PromptAttempt, error) {
 	transition.ID = strings.TrimSpace(transition.ID)
 	if err := store.ValidateControlIdentifier("prompt attempt ID", transition.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, transition.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, transition.Fence, mutationRecord{promptAttemptNamePrefix, transition.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	transition.Fence = fence
-	if err := validatePromptExecutionTransition(&transition); err != nil {
-		return nil, err
+	if step == nil {
+		if err := validatePromptExecutionTransition(&transition); err != nil {
+			return nil, err
+		}
 	}
-
-	object, err := s.findPromptAttemptByID(ctx, transition.ID)
+	object, err := s.lookupPromptAttempt(ctx, transition.ID, &snapshot.batch.prompts)
 	if err != nil {
 		return nil, err
 	}
 	attempt := promptAttemptFromObject(object)
+	if step != nil {
+		step.ID, step.Fence = transition.ID, fence
+		prepared, err := step.Transition(attempt)
+		if err != nil || prepared == nil {
+			return &attempt, err
+		}
+		transition = *prepared
+		if err := validatePromptExecutionTransition(&transition); err != nil {
+			return nil, err
+		}
+	}
+	return s.commitPromptAttemptExecution(ctx, object, attempt, transition, snapshot)
+}
+
+func (s *Store) commitPromptAttemptExecution(
+	ctx context.Context,
+	object *corev1alpha1.PromptAttempt,
+	attempt store.PromptAttempt,
+	transition store.PromptAttemptExecutionTransition,
+	snapshot epochSnapshot,
+) (*store.PromptAttempt, error) {
 	if attempt.LastOperationID == transition.OperationID {
 		if attempt.LastOperationDigest != transition.OperationDigest {
 			return nil, store.ConflictErrorf("prompt attempt operation %q was reused with a different digest", transition.OperationID)
@@ -1272,7 +1313,7 @@ func (s *Store) TransitionPromptAttemptExecution(ctx context.Context, transition
 	if transition.OutcomeMarker != "" {
 		updated.Status.OutcomeMarker = transition.OutcomeMarker
 	}
-	setMutationStatus(&updated.Status.ControlRecordMutationStatus, fence, snapshot, attempt.Version+1, transition.OperationID, transition.OperationDigest, attempt.CreatedAt, transition.UpdatedAt)
+	setMutationStatus(&updated.Status.ControlRecordMutationStatus, transition.Fence, snapshot, attempt.Version+1, transition.OperationID, transition.OperationDigest, attempt.CreatedAt, transition.UpdatedAt)
 	if err := s.client.Status().Update(ctx, updated); err != nil {
 		return nil, mapKubernetesError("transition prompt attempt execution", err)
 	}
@@ -1285,11 +1326,12 @@ func (s *Store) TransitionPromptAttemptDelivery(ctx context.Context, transition 
 	if err := store.ValidateControlIdentifier("prompt attempt ID", transition.ID); err != nil {
 		return nil, err
 	}
-	fence, snapshot, err := s.requireControllerEpoch(ctx, transition.Fence)
+	ctx, snapshot, err := s.requireRecordMutation(ctx, transition.Fence, mutationRecord{promptAttemptNamePrefix, transition.ID})
 	if err != nil {
 		return nil, err
 	}
 	defer s.releaseControllerEpochMutation(snapshot)
+	fence := snapshot.fence()
 	transition.Fence = fence
 	if transition.ExpectedVersion < 1 {
 		return nil, store.ValidationErrorf("prompt attempt expected version must be at least 1")
@@ -1309,7 +1351,7 @@ func (s *Store) TransitionPromptAttemptDelivery(ctx context.Context, transition 
 	}
 	transition.UpdatedAt = store.NormalizeControlTime(transition.UpdatedAt)
 
-	object, err := s.findPromptAttemptByID(ctx, transition.ID)
+	object, err := s.lookupPromptAttempt(ctx, transition.ID, &snapshot.batch.prompts)
 	if err != nil {
 		return nil, err
 	}
@@ -1367,20 +1409,24 @@ func (s *Store) completePromptAttemptCreation(ctx context.Context, object *corev
 		}
 		return nil, mapKubernetesError("initialize prompt attempt status", err)
 	}
+	object.ResourceVersion = updated.ResourceVersion
 	result := promptAttemptFromObject(updated)
 	return &result, nil
 }
 
 func (s *Store) findPromptAttemptByID(ctx context.Context, id string) (*corev1alpha1.PromptAttempt, error) {
-	list := &corev1alpha1.PromptAttemptList{}
-	if err := s.readClient().List(ctx, list, s.namespacedListOptions(
-		client.MatchingLabels{corev1alpha1.ControlRecordIDHashLabel: dnsDigest(id)},
-	)...); err != nil {
+	return s.lookupPromptAttempt(ctx, id, nil)
+}
+
+func (s *Store) lookupPromptAttempt(ctx context.Context, id string, batch *mutationList[*corev1alpha1.PromptAttemptList]) (*corev1alpha1.PromptAttempt, error) {
+	list, err := batch.read(ctx, s, id, &corev1alpha1.PromptAttemptList{})
+	if err != nil {
 		return nil, mapKubernetesError("list prompt attempts", err)
 	}
+	hash := dnsDigest(id)
 	var match *corev1alpha1.PromptAttempt
 	for i := range list.Items {
-		if list.Items[i].Spec.ID != id {
+		if list.Items[i].Spec.ID != id || list.Items[i].Labels[corev1alpha1.ControlRecordIDHashLabel] != hash {
 			continue
 		}
 		if match != nil {

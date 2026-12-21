@@ -1,5 +1,8 @@
 # Orka Helm Chart Values
 
+singleNode:
+  enabled: false
+
 # Cluster DNS domain. The controller API and provider proxy URLs handed to
 # runtimes use fully qualified Service names under it, because native workspace
 # runtimes (Agent Substrate Actors) cannot resolve "<service>.<namespace>.svc".
@@ -9,6 +12,11 @@ clusterDomain: cluster.local
 controller:
   # Fixed execution protocol identity. Only harness-v2 is supported.
   mode: harness-v2
+
+  mcp:
+    enabled: false
+  extraEnv: []
+  extraArgs: []
 
   # Number of controller replicas
   replicas: 1
@@ -38,6 +46,15 @@ controller:
   # labeled for another mode fails startup, and the label never changes.
   watchNamespace: ""
 
+  # Namespace isolation always applies. List exact <namespace>/<serviceaccount>
+  # observers, such as an audit collector in its own namespace, to let them use
+  # the observer-readable Task read routes in watchNamespace as Kubernetes RBAC
+  # grants them (ADR 0084). An observer must not run in a namespace Orka uses.
+  # Empty by default, which renders no flag. See
+  # https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers
+  namespaceIsolation:
+    observers: []
+
   # API server port
   apiPort: 8080
 
@@ -62,6 +79,15 @@ controller:
 
   # Max active tasks per namespace (0 = unlimited)
   maxTasksPerNamespace: 0
+
+  # Different Tasks the Task controller reconciles at once (1-64). A Task is
+  # never reconciled concurrently with itself. Raise it when many Tasks are
+  # active at once and their reconciles queue behind each other.
+  taskMaxConcurrentReconciles: 4
+
+  # Different RuntimePools the RuntimePool controller reconciles at once
+  # (1-64). A pool is never reconciled concurrently with itself.
+  runtimePoolMaxConcurrentReconciles: 4
 
   # Public https base URL of the badge and status-panel images in repository
   # monitor comments. GitHub fetches comment images anonymously through its
@@ -146,6 +172,15 @@ controller:
     # above the number of coordinators that can wait at once.
     dispatch:
       maxConcurrentTasks: 4
+    # Scheduling for built-in runtime Pods, for example to run them on a
+    # dedicated, tainted node pool. nodeSelector is merged with
+    # kubernetes.io/os=linux, which cannot be overridden; tolerations are
+    # Kubernetes toleration objects; runtimeClassName must name an existing
+    # RuntimeClass. Workspace-backed pools are placed by their provider.
+    # Changing any of these replaces running pools after an authenticated drain.
+    nodeSelector: {}
+    tolerations: []
+    runtimeClassName: ""
     # Planned controller upgrades use a same-binary preStop child to call a
     # loopback-only coordinator. Keep terminationGracePeriodSeconds greater
     # than timeout and triggerTimeout so SIGTERM shutdown still has headroom.

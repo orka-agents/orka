@@ -29,7 +29,7 @@ func ahpSessionName(name string) (string, bool) {
 }
 
 func ahpPerson(ui *UserInfo) bool {
-	return ui != nil && !verifiedServiceAccount(ui)
+	return ui != nil && (namespaceIsolationObserver(ui) || !verifiedServiceAccount(ui))
 }
 
 func ahpOwns(ui *UserInfo, task *corev1alpha1.Task) bool {

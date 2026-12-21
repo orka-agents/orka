@@ -399,6 +399,31 @@ Enable `--enforce-namespace-isolation` to restrict users to their ServiceAccount
 - Workers cannot submit results to namespaces other than their own
 - All access denials are logged with caller identity and IP address
 
+An operator can list observer ServiceAccounts, such as an audit collector or a
+SIEM exporter, with `--namespace-isolation-observers` (Helm:
+`controller.namespaceIsolation.observers`) as exact
+`<namespace>/<serviceaccount>` entries. A listed observer may read the routes
+marked `Observer read`, the Task record and its evidence, in the watched
+namespace from its own namespace:
+
+- Only TokenReview-authenticated ServiceAccounts whose username matches an
+  entry exactly are observers. OIDC, GitHub sign-in and transaction-token
+  callers, groups and wildcards never are.
+- Only the namespace comparison is skipped, and only on marked `GET` routes in
+  the watched namespace. The watched-namespace check, the route's
+  SubjectAccessReviews, Gateway checks and AHP privacy still apply, so a
+  RoleBinding in the watched namespace is the grant. Writes, unmarked routes
+  such as `GET /api/v1/tasks/:id/children`, `exec` and `files`, and internal
+  routes keep isolation.
+- Observers are held to AHP privacy like people: Orka shows them no agent-host
+  turns. Their Kubernetes Task grant still shows those Task objects directly, so
+  listing an observer trusts it with every Task object in the watched namespace.
+- Startup fails on a malformed entry or one in a namespace Orka uses, and every
+  relaxed request writes one audit line.
+
+See [Namespace isolation observers](../reference/api-authorization.md#namespace-isolation-observers)
+for the RBAC to grant, its warnings, the audit line and revocation.
+
 ### External OIDC callers
 
 When OIDC API authentication is enabled, configure an explicit subject allowlist and namespace binding. For GitHub Actions, allow only the trusted repository, branch, environment, or workflow subjects that should call Orka; issuer and audience validation alone is not an authorization policy. Authorized OIDC callers are assigned `--oidc-namespace` (default `default`) so `--enforce-namespace-isolation=true` prevents them from selecting arbitrary tenant namespaces.
@@ -444,6 +469,10 @@ Security-relevant events are logged at the API layer:
 
 - Authentication failures (missing/invalid tokens)
 - Namespace access denials (isolation violations, watch-namespace mismatches)
+- Each request a listed namespace isolation observer makes on a relaxed route,
+  with its route authorization decision and response status, on the
+  `namespace-isolation-observer-audit` logger, which the controller's log level
+  does not filter
 - Cross-namespace worker access attempts
 - Every call made with an Agent identity, issued or refused, on the
   `agent-identity-audit` logger: the Agent, identity, issuer instance, mode,

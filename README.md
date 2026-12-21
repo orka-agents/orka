@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="website/static/img/orka-logo.png" alt="Orka" width="400" />
+<img src="website/static/img/orka-banner.webp" alt="An orca breaching above the waves" width="100%" />
 
 # Orka
 

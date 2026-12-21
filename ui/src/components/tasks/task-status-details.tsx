@@ -1,4 +1,4 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Badge } from '@/components/ui/badge'
 import { containsCredential, looksSecret, UNSAFE_KEY_PATTERN } from '@/lib/secret-like'
 import { cn } from '@/lib/utils'
@@ -16,7 +16,7 @@ function nonSecretEntries(record?: Record<string, string>): [string, string][] {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <details open className="rounded-md border border-border/60">
+    <details open className="rounded-md border border-border">
       <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium text-muted-foreground">
         {title}
       </summary>
@@ -49,11 +49,9 @@ export function TaskStatusDetails({ task }: TaskStatusDetailsProps) {
   if (!conditions.length && !binding && !ws && !sessionName && !resultRef && !hasLabels) return null
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Status details</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2">
+    <section className="flex flex-col gap-3.5">
+      <SectionHeader title="Status details" />
+      <div className="space-y-2">
         {conditions.length > 0 && (
           <Section title="Conditions">
             <ul className="space-y-1.5">
@@ -123,7 +121,7 @@ export function TaskStatusDetails({ task }: TaskStatusDetailsProps) {
             </dl>
           </Section>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

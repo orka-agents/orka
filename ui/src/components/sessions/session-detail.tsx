@@ -1,11 +1,13 @@
 import { useAppNavigate } from '@/hooks/use-app-navigate'
 import { useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
+import { StatStrip, Stat } from '@/components/ui/stat-strip'
+import { SectionHeader } from '@/components/ui/section-header'
+import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { Activity, ArrowLeft, SearchX, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { TranscriptViewer } from './transcript-viewer'
@@ -25,25 +27,22 @@ function SessionUnavailable({ title, icon, headline, hint, alert = false }: {
   alert?: boolean
 }) {
   return (
-    <div className="space-y-4">
+    <Page>
       <PageHeader title={title} />
-      <Card>
-        <CardContent>
-          <div role={alert ? 'alert' : undefined}>
-            <EmptyState
-              icon={icon}
-              headline={headline}
-              hint={hint}
-              action={
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/sessions"><ArrowLeft className="h-4 w-4" /> Back to sessions</Link>
-                </Button>
-              }
-            />
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+      <div role={alert ? 'alert' : undefined}>
+        <EmptyState
+          icon={icon}
+          tone={alert ? 'error' : 'default'}
+          headline={headline}
+          hint={hint}
+          action={
+            <Button asChild variant="outline" size="sm">
+              <Link to="/sessions"><ArrowLeft className="h-4 w-4" /> Back to sessions</Link>
+            </Button>
+          }
+        />
+      </div>
+    </Page>
   )
 }
 
@@ -74,10 +73,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <Page>
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-64 w-full" />
-      </div>
+      </Page>
     )
   }
 
@@ -110,28 +109,30 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Button asChild variant="ghost" size="icon">
-          <Link to="/sessions" aria-label="Back to sessions"><ArrowLeft className="h-4 w-4" /></Link>
-        </Button>
-        <PageHeader
-          className="flex-1"
-          title={session.name}
-          description={session.namespace}
-          action={
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => handleDelete(session.name)}
-              aria-disabled={deleteSession.isPending || undefined}
-              className="aria-disabled:opacity-50"
-            >
-              <Trash2 className="mr-2 h-4 w-4" /> {deleteSession.isPending ? 'Deleting...' : 'Delete'}
-            </Button>
-          }
-        />
-      </div>
+    <Page>
+      <PageHeader
+        mono
+        title={session.name}
+        breadcrumb={
+          <>
+            <Link to="/sessions" aria-label="Back to sessions" className="font-medium hover:text-foreground">Sessions</Link>
+            <span aria-hidden="true">/</span>
+            <span>Detail</span>
+          </>
+        }
+        meta={<span>{session.namespace}</span>}
+        action={
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => handleDelete(session.name)}
+            aria-disabled={deleteSession.isPending || undefined}
+            className="aria-disabled:opacity-50"
+          >
+            <Trash2 className="mr-2 h-4 w-4" /> {deleteSession.isPending ? 'Deleting...' : 'Delete'}
+          </Button>
+        }
+      />
 
       <SessionExecutionRouteLedger session={session} />
 
@@ -141,38 +142,27 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
           <TabsTrigger value="timeline">Timeline</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="overview" className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-4">
-            <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Messages</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{session.messageCount ?? '0'}</p></CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Input Tokens</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{session.inputTokens ?? '0'}</p></CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Output Tokens</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{session.outputTokens ?? '0'}</p></CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2"><CardTitle className="text-sm">Active Task</CardTitle></CardHeader>
-              <CardContent><p className="text-2xl font-bold">{session.activeTask || '-'}</p></CardContent>
-            </Card>
-          </div>
+        <TabsContent value="overview" className="flex flex-col gap-8">
+          <StatStrip>
+            <Stat value={session.messageCount ?? '0'} label="Messages" />
+            <Stat value={session.inputTokens ?? '0'} label="Input tokens" />
+            <Stat value={session.outputTokens ?? '0'} label="Output tokens" />
+            <div data-slot="stat" className="flex min-w-0 flex-[2_1_240px] flex-col gap-2 border-l border-border px-5 py-[18px]">
+              <span className="label-mono text-muted-foreground">Active task</span>
+              <span className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">{session.activeTask || '-'}</span>
+            </div>
+          </StatStrip>
 
-          <Card>
-            <CardHeader><CardTitle>Transcript</CardTitle></CardHeader>
-            <CardContent>
-              <TranscriptViewer transcript={session.transcript} />
-            </CardContent>
-          </Card>
+          <section className="flex min-w-0 flex-col gap-3.5">
+            <SectionHeader title="Transcript" />
+            <TranscriptViewer transcript={session.transcript} />
+          </section>
         </TabsContent>
 
         <TabsContent value="timeline">
           <SessionEventTimeline key={`${session.namespace}/${session.name}`} sessionId={session.name} />
         </TabsContent>
       </Tabs>
-    </div>
+    </Page>
   )
 }

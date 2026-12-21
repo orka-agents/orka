@@ -224,26 +224,53 @@ func TestRecoveredValidationWorkspaceRejectsMissingOrChangedEvidence(t *testing.
 	}
 }
 
+func abandonedValidationScenario(t *testing.T, scenario string) (*ACPDispatcher, *corev1alpha1.Task, *validationRecoveryStore, harnessv2.Fence, harnessv2.WorkspaceBaseline) {
+	t.Helper()
+	git := scenario == "write-empty" || scenario == "write-prepared"
+	lost := scenario == "workspace lost"
+	d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy" && !lost)
+	if lost {
+		control.fence.Epoch = 2
+		setAgentRuntimeTestControllerEpoch(d.Epochs, 2)
+		task.Status.Phase = corev1alpha1.TaskPhaseRunning
+		e := task.Status.Execution
+		e.State, e.Outcome, e.ControllerEpoch = corev1alpha1.TaskExecutionStateSettling, "", 1
+		e.RuntimeSessionUID = taskRuntimeSessionUID(task)
+		fence.RuntimeSessionUID = harnessv2.RuntimeSessionUID(e.RuntimeSessionUID)
+		control.attempt.SessionUID = e.RuntimeSessionUID
+		control.attempt.ExecutionState = store.PromptExecutionSucceeded
+		control.attempt.DeliveryState = store.PromptDeliveryConflict
+		control.attempt.TerminalReason = acpRecoveredWorkspaceLostMessage
+	}
+	if scenario == "task-scoped-legacy" {
+		task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
+	}
+	baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
+	if baselineErr != nil {
+		t.Fatal(baselineErr)
+	}
+	return d, task, control, fence, baseline
+}
+
 func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy"} {
+	for _, scenario := range []string{"read", "write-empty", "write-prepared", "task-scoped-legacy", "workspace lost"} {
 		t.Run(scenario, func(t *testing.T) {
-			git := scenario == "write-empty" || scenario == "write-prepared"
-			d, task, control, fence := newValidationRecoveryFixture(t, git, scenario != "task-scoped-legacy")
-			if scenario == "task-scoped-legacy" {
-				task.Status.Execution.RuntimeSessionWorkspaceDigest = ""
-			}
-			baseline, _, baselineErr := d.recoveredValidationWorkspace(t.Context(), task, task.UID)
-			if baselineErr != nil {
-				t.Fatal(baselineErr)
-			}
+			d, task, control, fence, baseline := abandonedValidationScenario(t, scenario)
+			lost := scenario == "workspace lost"
 			calls := []string{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == harnessv2.StatusPath {
 					statusFence := fence
 					statusFence.RuntimeSessionUID = ""
 					statusFence.RuntimeSessionGeneration = 0
-					writeDispatcherJSON(w, harnessv2.StatusResponse{Protocol: harnessv2.ProtocolVersion, Fence: statusFence, Timestamp: time.Now().UTC(), Lifecycle: harnessv2.SupervisorLifecycleReady, Drain: harnessv2.DrainStatus{AcceptingNewSessions: true}})
+					now := time.Now().UTC()
+					status := harnessv2.StatusResponse{Protocol: harnessv2.ProtocolVersion, Fence: statusFence, Timestamp: now, Lifecycle: harnessv2.SupervisorLifecycleReady, Drain: harnessv2.DrainStatus{AcceptingNewSessions: true}}
+					if lost {
+						status.Pressure.ResidentSessions = 1
+						status.Sessions = []harnessv2.RuntimeSessionStatus{{RuntimeSessionID: harnessv2.RuntimeSessionID(runtimeSessionID(fence)), RuntimeSessionUID: fence.RuntimeSessionUID, Generation: fence.RuntimeSessionGeneration, State: harnessv2.RuntimeSessionStateValidating, LastTransitionAt: now}}
+					}
+					writeDispatcherJSON(w, status)
 					return
 				}
 				if !control.inMutation.Load() {
@@ -304,6 +331,13 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 			}))
 			defer server.Close()
 			pool := validationRecoveryPoolForServer(t, d, task, server.URL)
+			if lost {
+				complete, err := d.cleanupRecoveredTaskScopedRuntimeSession(t.Context(), task)
+				if err != nil || complete || len(calls) != 2 || control.attempt.DeliveryState != store.PromptDeliveryConflict || task.Status.Execution.RuntimeSessionCleanupDigest != "" {
+					t.Fatalf("expected validation before deletion with conflict preserved: calls=%v complete=%v err=%v", calls, complete, err)
+				}
+				return
+			}
 			if err := d.recoverAbandonedWorkspaceValidation(t.Context(), task, task.UID, pool); err != nil {
 				t.Fatal(err)
 			}
@@ -318,6 +352,21 @@ func TestRecoverAbandonedValidationPreservesOutcomeAndDoesNotPublish(t *testing.
 				t.Fatal("validation forged success or runtime retirement proof")
 			}
 		})
+	}
+}
+
+func TestRecoverAbandonedValidationRejectsChangedSettlingAttempt(t *testing.T) {
+	t.Parallel()
+	d, task, control, _, _ := abandonedValidationScenario(t, "workspace lost")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("contacted the runtime after the session generation changed")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	pool := validationRecoveryPoolForServer(t, d, task, server.URL)
+	control.attempt.SessionLeaseGeneration++
+	if _, _, err := d.runtimePoolRetainedCleanupClient(t.Context(), task, task.UID, pool, control.fence, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("changed settling attempt: got %v, want conflict", err)
 	}
 }
 

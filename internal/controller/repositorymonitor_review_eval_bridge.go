@@ -91,20 +91,18 @@ func BuildPullRequestReviewEvalPrompt(input PullRequestReviewEvalInput) string {
 		MergeableState: "clean",
 		ChangedFiles:   len(input.Files),
 	}
-	ctxFiles := make([]repositoryMonitorReviewContextFile, 0, len(input.Files))
+	ctxFiles := make([]repositoryMonitorPullRequestFileResponse, 0, len(input.Files))
 	for _, f := range input.Files {
-		ctxFiles = append(ctxFiles, repositoryMonitorReviewContextFile{
-			Path:         f.Path,
-			PreviousPath: f.PreviousPath,
-			Status:       f.Status,
-			Additions:    f.Additions,
-			Deletions:    f.Deletions,
-			Patch:        f.Patch,
+		ctxFiles = append(ctxFiles, repositoryMonitorPullRequestFileResponse{
+			Filename:         f.Path,
+			PreviousFilename: f.PreviousPath,
+			Status:           f.Status,
+			Additions:        f.Additions,
+			Deletions:        f.Deletions,
+			Patch:            f.Patch,
 		})
 	}
-	reviewCtx := newRepositoryMonitorReviewContext(input.Owner, input.Repository, pr)
-	reviewCtx.ChangedFileCount = len(ctxFiles)
-	reviewCtx.Files = ctxFiles
+	reviewCtx := repositoryMonitorReviewContextFromFiles(input.Owner, input.Repository, pr, ctxFiles)
 	return buildRepositoryMonitorReviewPrompt(monitor, input.Owner, input.Repository, pr, reviewCtx, repositoryMonitorReviewPlan{})
 }
 
