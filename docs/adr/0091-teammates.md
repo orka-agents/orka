@@ -225,6 +225,40 @@ fails closed. A label, name or message prefix alone never selects this path.
   permanent ownership reason. Preserve retries for transient store failures and
   lock contention. Valid Gateway turns retain their current path.
 
+#### Where plaintext travels
+
+A turn Task carries a fixed, non-secret instruction in `spec.prompt` and a
+controller-protected entry ID. It has no ordinary `sessionRef`. Resolve the
+private branch from verified provenance before any generic prompt handling,
+including on restart. At [dispatch](../../internal/controller/acp_dispatcher.go),
+load the claimed input and authorized replay window into memory. Supply them as
+the user prompt and bootstrap to `buildPromptRequest` before sealing the request.
+Only the selected runtime receives that prompt. Never patch the assembled text
+back into the Task, binding snapshot, trace or ordinary prompt journal. A missing
+claim stops dispatch rather than running the placeholder as a prompt.
+
+Apply the same separation on the return path. Select the private output handler
+before consuming the first ACP event. It keeps bounded assistant fragments in
+memory and emits only allowlisted state, counters and usage to ordinary storage.
+Suppress text, tool payloads and error bodies on all stream flushes, including
+timeout and cancellation. An incomplete or oversized answer produces a fixed
+failure without exposing a prefix.
+
+Check the complete answer at the [reply boundary](#reply-boundary) **before**
+`transitionAttemptToSettlingWithResult`, which normally saves a result receipt.
+Stage only the checked answer or fixed refusal in the private family under the
+attempt ID and claim generation. Ordinary settling and result persistence get
+only a stable opaque reference to that stage. A staged reply stays invisible
+until validation succeeds and the terminal transaction publishes it. On failure
+or suspension discard the staged answer and record the appropriate fixed outcome.
+
+[Recovery](../../internal/controller/acp_recovery.go) reconciles that same stage
+by attempt ID before advancing the ordinary receipt or completing the entry.
+A stale claimant cannot publish it. Recovery with a new generation must adopt
+the same attempt conditionally. If the stage is missing, reconcile settlement
+and report interruption without substituting ordinary Task output. Neither
+`persistTaskResult` nor a generic result reader ever handles the private body.
+
 #### What the owner can see
 
 The owner uses `POST /api/v1/teammates/:name/messages` with `text` and
@@ -245,7 +279,9 @@ replies linked to their input IDs. A cursor outside retained history returns
 
 Check authentication method before matching identity. Deny context tokens on every
 Teammate route and on turn approvals, including `DecideTaskApprovalAs`. Preserve
-ordinary Task approvals. Do not inherit the ServiceAccount exemption in
+ordinary Task approvals. Even for the owner, turn Task routes expose only
+operational metadata. The messages route is the sole source of reply text.
+Do not inherit the ServiceAccount exemption in
 [AHP privacy](../../internal/api/ahp_privacy.go). Internal worker routes retain
 their own checks. Keep plaintext out of Task specs, status, ordinary events and
 logs. The storage operator, configured model provider and execution infrastructure
@@ -268,28 +304,52 @@ claim and authorization on each call. A missing check denies the operation.
   the private journal and retained messages for that UID, plus items, readiness,
   recent events and attention for listed monitors. For monitor data, intersect
   purview with a SubjectAccessReview as the dedicated ServiceAccount for each
-  equivalent GET. Bind private reads directly to the claimed conversation.
+  equivalent GET. For private reads, derive the UID and replay boundary from
+  the live claim. Filter history and journal entries by the same input and
+  completed-turn membership used at dispatch, before lookup, counts or paging.
+  A message ID, retained epoch or cursor cannot expose a later queued message.
   Return bounded projections without environment values, credentials, Secret
   references, transaction metadata or runtime identifiers.
 - **Tools and workspace.** Intersect the [Agent ceiling](0048-agent-runtime-ceilings.md)
   with read intent, optional read-only file tools on one listed monitor's
-  checkout, `recall_memory` and explicitly listed brokered Tools classified
+  checkout and explicitly listed brokered Tools classified
   `read`. The checkout credential stays outside the runtime. A class declaration
   alone cannot prevent disclosure. Operators must trust each Tool's destination
   and input schema with the data it receives. Exclude arbitrary web access,
   shell, coordination, messaging, memory writes, publication and action tools.
-  Do not offer implicit tools outside this intersection.
-- **Runtime.** Require an ACP Agent with brokered tools. A runtime may also
-  offer provider-hosted tools outside the broker. Require an explicit empty
-  `providerHostedTools` list from `GET /v2/capabilities` at dispatch. Missing
-  means unknown. Send the new field only on opt-in request so strict older
-  clients can still decode responses. Check external runtime registrations too.
+  Disable implicit tool injection and automatic memory loading. Exclude
+  `recall_memory` even if permitted by the ceiling. Its [reader](../../internal/tools/memory_tools.go)
+  selects by namespace. Reconsider it only with a separately authorized memory
+  scope. Enforce exclusions at invocation as well as in the offered tool list.
+- **Runtime.** Require an ACP Agent with brokered tools and an enforceable
+  shell-free policy. Verify the effective native permissions at readiness and
+  dispatch, including for external runtime registrations. Read intent alone
+  cannot disable shell access. Today's Codex runtime requires Bash even on
+  read-only Tasks ([ADR 0048](0048-agent-runtime-ceilings.md)), so it cannot
+  serve this profile. Report the incompatibility before admitting work. Never
+  relax the ceiling to make a turn run.
 - **Identity.** The controller uses its own access after each check and never
   mints a token for the ServiceAccount. Require `automountServiceAccountToken: false`
   and a minimal read-only Role. Orka refuses every route including MCP to that
   ServiceAccount. Fail-closed admission denies its writes to `core.orka.ai` and
   `gateway.orka.ai`. Kubernetes permissions elsewhere still apply. Anyone able to
   mint tokens or mount the account in a Pod must be trusted with those permissions.
+
+#### Runtime negotiation
+
+Extend the existing [v2 capability exchange](../../internal/harness/v2/client.go).
+The controller requests `GET /v2/capabilities` with the proposed header
+`X-Orka-Provider-Hosted-Tools: 1`. Version 1 adds one top-level JSON field,
+`"providerHostedTools": []`, an array of strings naming tools the provider can
+invoke outside the broker. Keep the existing protocol version. Without that
+exact opt-in, the server omits the field for strict older decoders.
+
+Only an explicit empty array from the selected runtime permits dispatch. Preserve
+the distinction between empty, absent and null in both the encoder and decoder.
+A runtime unable to enumerate the tools omits the field. An ignored header,
+malformed response, missing field, null or nonempty list blocks Teammate turns.
+Verify the runtime profile again on replacement. Ordinary Tasks retain their
+current behavior.
 
 #### Reply boundary
 
@@ -422,8 +482,12 @@ implementations as well as controller fixtures.
    Ordinary work continues on its original Agent.
 4. **Execution.** Exercise present, absent and changed soul digests on first turn
    and recovery. Reject forged labels, a replacement Task UID and a stale claim.
-   Verify no generic Session, native checkpoint, Gateway event or delivery was
-   created. Test missing and nonempty runtime capability responses.
+   Capture the sealed prompt in a fixture. Verify input and history reach the
+   runtime while ordinary records contain neither input nor reply text. Crash
+   before and after staging, including an interrupted stream. Verify no generic
+   Session, native checkpoint, Gateway event or delivery was created. Test both
+   client generations, missing, null, empty and nonempty tool lists, and a
+   runtime requiring shell access.
 5. **Owner surfaces.** Send, read and retry through REST, CLI and MCP. Deny a
    second person, a namespace reader, a ServiceAccount and a context token with
    matching subject across lists, results and approval routes. Verify ordinary
@@ -431,7 +495,9 @@ implementations as well as controller fixtures.
    handover and recovery. Assert a fixed refusal and no rejected text in any
    user-visible artifact.
 6. **Lifecycle.** Queue a follow-up during a report and verify its replay includes
-   that report. Race suspend with completion and confirm resume starts no old work.
+   that report. During the first turn, try reading the queued follow-up by
+   ID and cursor. Neither it nor unrelated namespace memory may be returned.
+   Race suspend with completion and confirm resume starts no old work.
    Test rotation, retention, capability loss, disabled operation, deletion, name
    reuse and downgrade with an older reader. Confirm that generic readers and
    consolidation see no private history throughout.
