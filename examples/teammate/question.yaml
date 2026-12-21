@@ -1,0 +1,23 @@
+apiVersion: core.orka.ai/v1alpha1
+kind: Task
+metadata:
+  annotations:
+    orka.ai/disable-coordination-tool-injection: "true"
+  name: handbook-question
+spec:
+  type: agent
+  agentRef:
+    name: handbook-reader
+  timeout: 10m
+  sessionRef:
+    name: handbook-notes
+    create: false
+    append: true
+    maxMessages: 50
+  workspace:
+    intent: read
+    gitRepo: https://github.com/example/project.git
+    ref: 0123456789abcdef0123456789abcdef01234567
+  prompt: |
+    From the two earlier reports, which setup step should I do first and why?
+    Cite the relevant documentation. Identify any gaps in the available history.

@@ -202,7 +202,7 @@ func acpWorkspaceSessionIdentityRequest(task *corev1alpha1.Task) (string, string
 	name := strings.TrimSpace(task.Spec.SessionRef.Name)
 	transcriptBackedPrompt := task.Spec.SessionRef.PromptIncluded && strings.TrimSpace(task.Spec.SessionRef.ThroughMessageID) != ""
 	sessionType := defaultACPSessionType
-	if task.Spec.SessionRef.PromptIncluded && strings.HasPrefix(task.Spec.SessionRef.ThroughMessageID, "gateway:") {
+	if gatewaySessionRef(task.Spec.SessionRef) {
 		sessionType = store.SessionTypeGateway
 	}
 	return name, sessionType, transcriptBackedPrompt, nil
@@ -234,7 +234,8 @@ func (r *TaskReconciler) planACPWorkspaceSessionUID(ctx context.Context, task *c
 		return "", err
 	}
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
-		return "", fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+		missing := fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+		return "", missingSessionControlError(ctx, r.SessionManager.store, task.Namespace, name, missing)
 	}
 	transcript, transcriptErr := r.SessionManager.store.GetSession(ctx, task.Namespace, name)
 	if transcriptErr == nil {
@@ -272,7 +273,8 @@ func (r *TaskReconciler) ensureACPWorkspaceSessionUID(
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
 		if _, err := r.DurableControlStore.GetSessionControl(ctx, task.Namespace, name); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return "", fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+				missing := fmt.Errorf("session %s/%s does not exist and create=false: %w", task.Namespace, name, store.ErrNotFound)
+				return "", missingSessionControlError(ctx, r.SessionManager.store, task.Namespace, name, missing)
 			}
 			return "", err
 		}

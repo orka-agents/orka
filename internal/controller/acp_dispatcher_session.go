@@ -380,13 +380,13 @@ func (d *ACPDispatcher) planTaskSession(
 	if !task.Spec.SessionRef.Create && !transcriptBackedPrompt {
 		if _, err := d.Store.GetSessionControl(ctx, task.Namespace, name); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return nil, fmt.Errorf("%w: session %s/%s does not exist and sessionRef.create is false", errACPSessionNotFound, task.Namespace, name)
+				return nil, missingSessionControlError(ctx, d.Sessions.transcripts, task.Namespace, name, errACPSessionNotFound)
 			}
 			return nil, err
 		}
 	}
 	sessionType := defaultACPSessionType
-	if task.Spec.SessionRef.PromptIncluded && strings.HasPrefix(task.Spec.SessionRef.ThroughMessageID, "gateway:") {
+	if gatewaySessionRef(task.Spec.SessionRef) {
 		sessionType = store.SessionTypeGateway
 	}
 	control, err := d.Sessions.EnsureSession(ctx, ACPEnsureSessionRequest{

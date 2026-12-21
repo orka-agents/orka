@@ -1324,6 +1324,13 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		if errors.Is(err, errNativeSessionRuntimeUnsupported) || errors.Is(err, errNativeSessionHistoryBoundary) {
 			return d.rejectNativeSessionRuntime(ctx, task, attemptID, fence, err)
 		}
+		if errors.Is(err, errSessionOwnedByGateway) {
+			reason := gatewaySessionReason
+			if failErr := d.transitionAttemptToFailed(ctx, attemptID, fence, "session-owned-by-gateway", reason, gatewaySessionMessage); failErr != nil {
+				return failErr
+			}
+			return d.failTaskBeforeSessionBinding(ctx, task, corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionOutcomeFailed, reason, gatewaySessionMessage)
+		}
 		if errors.Is(err, errACPSessionNotFound) {
 			return d.rejectMissingTaskSession(ctx, task, attemptID, fence)
 		}

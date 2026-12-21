@@ -642,16 +642,7 @@ func chatSessionEventAttribution(ctx context.Context, sessions store.SessionStor
 	if sessionName == "" {
 		return ""
 	}
-	var sessionType string
-	var err error
-	if reader, ok := sessions.(sessionTypeReader); ok {
-		sessionType, err = reader.GetSessionType(ctx, task.Namespace, sessionName)
-	} else {
-		var session *store.SessionRecord
-		if session, err = sessions.GetSession(ctx, task.Namespace, sessionName); err == nil {
-			sessionType = session.SessionType
-		}
-	}
+	sessionType, err := readSessionType(ctx, sessions, task.Namespace, sessionName)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			logf.FromContext(ctx).Error(err, "failed to check chat session for execution event attribution",

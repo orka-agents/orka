@@ -10,12 +10,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/agentcontext"
 	"github.com/orka-agents/orka/internal/store"
 )
+
+const gatewaySessionReason corev1alpha1.TaskExecutionReason = "SessionOwnedByGateway"
+const gatewaySessionMessage = "Session belongs to a Gateway binding. Use a separate Session for ordinary Tasks."
+
+func readSessionType(ctx context.Context, sessions store.SessionStore, namespace, name string) (string, error) {
+	if reader, ok := sessions.(sessionTypeReader); ok {
+		return reader.GetSessionType(ctx, namespace, name)
+	}
+	session, err := sessions.GetSession(ctx, namespace, name)
+	if err != nil {
+		return "", err
+	}
+	return session.SessionType, nil
+}
+
+func gatewaySessionRef(ref *corev1alpha1.SessionReference) bool {
+	return ref.PromptIncluded && strings.HasPrefix(ref.ThroughMessageID, "gateway:")
+}
 
 type SessionManager struct {
 	store             store.SessionStore
@@ -62,6 +81,18 @@ func (m *SessionManager) IsLocked(ctx context.Context, task *corev1alpha1.Task) 
 		return false, err
 	}
 
+	if locked && !gatewaySessionRef(task.Spec.SessionRef) {
+		kind, err := readSessionType(ctx, m.store, task.Namespace, task.Spec.SessionRef.Name)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if kind == store.SessionTypeGateway {
+			return false, store.ValidationErrorf(gatewaySessionMessage)
+		}
+	}
 	return locked, nil
 }
 
@@ -78,7 +109,7 @@ func (m *SessionManager) AcquireLock(ctx context.Context, task *corev1alpha1.Tas
 		return nil
 	}
 
-	_, err := m.store.GetSession(ctx, task.Namespace, task.Spec.SessionRef.Name)
+	kind, err := readSessionType(ctx, m.store, task.Namespace, task.Spec.SessionRef.Name)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return err
@@ -89,6 +120,9 @@ func (m *SessionManager) AcquireLock(ctx context.Context, task *corev1alpha1.Tas
 		return fmt.Errorf("session %s not found and create=false: %w", task.Spec.SessionRef.Name, store.ErrNotFound)
 	}
 
+	if kind == store.SessionTypeGateway && !gatewaySessionRef(task.Spec.SessionRef) {
+		return store.ValidationErrorf(gatewaySessionMessage)
+	}
 	return m.store.AcquireLock(ctx, task.Namespace, task.Spec.SessionRef.Name, task.Name, string(task.UID), time.Now().UTC())
 }
 

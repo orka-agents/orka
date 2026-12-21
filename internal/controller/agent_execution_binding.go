@@ -1603,6 +1603,10 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 	}
 
 	candidate, err := r.resolveAgentExecutionCandidate(ctx, task, agent)
+	if errors.Is(err, errSessionOwnedByGateway) {
+		result, failErr := r.failACPPlanningTask(ctx, task, gatewaySessionReason, gatewaySessionMessage)
+		return result, failErr, true
+	}
 	if err != nil {
 		if isPermanentACPAgentConfigurationError(err) {
 			result, failErr := r.failACPPlanningTask(
@@ -1619,6 +1623,10 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 	}
 	if candidate.workspaceSessionUID != "" {
 		sessionUID, sessionErr := r.ensureACPWorkspaceSessionUID(ctx, task, candidate.workspaceSessionUID)
+		if errors.Is(sessionErr, errSessionOwnedByGateway) {
+			result, failErr := r.failACPPlanningTask(ctx, task, gatewaySessionReason, gatewaySessionMessage)
+			return result, failErr, true
+		}
 		if sessionErr != nil {
 			log.Error(sessionErr, "execution-workspace Session identity establishment failed")
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil, true
