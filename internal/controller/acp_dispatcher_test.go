@@ -5154,16 +5154,247 @@ func TestACPDispatcherReservedRetryReportsOnlyBoundedStage(t *testing.T) {
 }
 
 //nolint:gocyclo // The recovery proof keeps the cross-store state transitions visible in one test.
-func TestACPDispatcherReserveTaskRecoversIncompletePreSubmissionRollback(t *testing.T) {
+func (d *ACPDispatcher) reserveTask(ctx context.Context, queued *corev1alpha1.Task) (*corev1alpha1.Task, acpDispatchTarget, error) {
+	return d.reserveTaskInScan(ctx, queued, d.monitorDequeueScan(nil, time.Now()))
+}
+
+func TestACPDispatchMonitorLookupBudget(t *testing.T) {
+	d := &ACPDispatcher{}
+	queued := make([]*corev1alpha1.Task, 11)
+	for i := range queued {
+		name := fmt.Sprintf("monrev-%d", i)
+		queued[i] = &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
+			Name: name, UID: types.UID(name), Labels: map[string]string{labels.LabelCreatedBy: repositoryMonitorTaskCreatedBy},
+		}}
+	}
+	queued[10].Name = "unrelated"
+	now := time.Now()
+	b := d.monitorDequeueScan(queued, now)
+	if b.remaining != 3*time.Second || b.reads != 8 {
+		t.Fatalf("unexpected initial budget: %+v", b)
+	}
+	for i, task := range queued {
+		deferred := b.deferTask(d, i, task)
+		if deferred != (i == 8 || i == 9) {
+			t.Fatalf("unexpected deferral at %d: %v", i, deferred)
+		}
+		if !deferred && i < 8 {
+			d.lookupMonitorHead(t.Context(), task, b)
+		}
+	}
+	next := d.monitorDequeueScan(queued, now.Add(time.Minute))
+	if !next.deferTask(d, 0, queued[0]) || next.deferTask(d, 8, queued[8]) {
+		t.Fatal("scan did not resume at the first deferred monitor task")
+	}
+	next.remaining = 0
+	if !next.deferTask(d, 9, queued[9]) || next.deferTask(d, 10, queued[10]) {
+		t.Fatal("exhausted time budget must only defer monitor tasks")
+	}
+	recovered := d.monitorDequeueScan(queued[:8], now.Add(time.Minute))
+	if recovered.deferTask(d, 0, queued[0]) {
+		t.Fatal("deleted cursor task blocked a fresh scan")
+	}
+}
+
+func TestACPDispatchMonitorPullRequestHeadAtDequeue(t *testing.T) {
+	for _, test := range []struct {
+		name, mode                             string
+		wantRead, wantAdmission, wantCancelled bool
+	}{
+		{name: "unchanged", wantRead: true, wantAdmission: true},
+		{name: "superseded before reservation", mode: "superseded", wantCancelled: true},
+		{name: "moved repair head", mode: "repair", wantRead: true, wantCancelled: true},
+		{name: "moved review head", mode: "moved", wantRead: true, wantCancelled: true},
+		{name: "restart before Task projection", mode: "restart", wantRead: true, wantCancelled: true},
+		{name: "wrong owner UID", mode: "owner"},
+		{name: "wrong repository", mode: "repo"},
+		{name: "lookup failure", mode: "error", wantRead: true},
+		{name: "untrustworthy head", mode: "invalid", wantRead: true},
+		{name: "unrelated", mode: "unrelated", wantAdmission: true},
+		{name: "attempt advanced during read", mode: "advance", wantRead: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testACPMonitorDequeue(t, test.mode, test.wantRead, test.wantAdmission, test.wantCancelled)
+		})
+	}
+}
+
+var errMonitorDequeueProjectionInterrupted = errors.New("interrupted before Task projection")
+
+type monitorDequeueInterruptedStore struct {
+	store.DurableControlStore
+}
+
+func (monitorDequeueInterruptedStore) EnqueueOutboxProjection(context.Context, *store.OutboxProjection, store.ControllerEpochFence) (*store.OutboxProjection, error) {
+	return nil, errMonitorDequeueProjectionInterrupted
+}
+
+func testACPMonitorDequeue(t *testing.T, mode string, wantRead, wantAdmission, wantCancelled bool) {
+	t.Helper()
+	ctx := t.Context()
+	controlStore, fence, closeStore := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "monitor-dequeue.db"))
+	defer closeStore()
+	currentEpoch, err := controlStore.GetControllerEpoch(ctx, fence.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epochs := NewControllerEpochManager(controlStore, fence.HolderID)
+	epochs.current = currentEpoch
+	close(epochs.ready)
+	monitor := repositoryMonitorReviewIngestTestMonitor("dequeue")
+	pr := repositoryMonitorPullRequest{Number: 3, HeadSHA: strings.Repeat("a", 40)}
+	run := &store.MonitorRun{ID: "dequeue-run"}
+	name := repositoryMonitorReviewTaskName(monitor, run, pr)
+	switch mode {
+	case "repair":
+		name = repositoryMonitorRepairTaskName(monitor, pr, &store.CommandEvent{ID: "repair-command"})
+	case "unrelated":
+		name = "unrelated-task"
+	}
+	task := repositoryMonitorReviewIngestTestTask(name, monitor.Name, pr.Number, pr.HeadSHA)
+	task.UID = "dequeue-task-uid"
+	task.Status = runtimePoolReservationTestTask(name, string(task.UID), "").Status
+	task.Status.Execution.RuntimePoolName = ""
+	task.Annotations[labels.AnnotationMonitorRunID] = run.ID
+	task.Spec.Workspace = &corev1alpha1.WorkspaceConfig{Intent: corev1alpha1.WorkspaceIntentRead, Ref: pr.HeadSHA}
+	if mode == "repair" {
+		task.Annotations[repositoryMonitorIssueAnnotationCommandID] = "repair-command"
+		task.Spec.Workspace.Intent = corev1alpha1.WorkspaceIntentWrite
+		task.Spec.Workspace.ExpectedRemoteSHA = pr.HeadSHA
+		task.Spec.SessionRef = &corev1alpha1.SessionReference{Name: "repair", Create: true}
+	}
+	switch mode {
+	case "owner":
+		task.OwnerReferences[0].UID = "replaced-monitor"
+	case "repo":
+		task.Annotations[labels.AnnotationGitHubRepository] = "another/repo"
+	}
 	scheme := runtime.NewScheme()
 	if err := corev1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	if err := corev1.AddToScheme(scheme); err != nil {
+	kubeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(task).WithObjects(task, monitor).Build()
+	attempt, err := controlStore.CreatePromptAttempt(ctx, boundPromptAttemptForTest(&store.PromptAttempt{
+		Key:           store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: task.Status.Execution.PromptID},
+		RequestDigest: task.Status.Execution.RequestDigest,
+	}), fence)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := coordinationv1.AddToScheme(scheme); err != nil {
+	dispatcher := &ACPDispatcher{Client: kubeClient, Store: controlStore, Epochs: epochs}
+	if mode == "restart" {
+		dispatcher.Store = monitorDequeueInterruptedStore{controlStore}
+	}
+	reads := 0
+	dispatcher.MonitorPullRequestHead = func(ctx context.Context, owner *corev1alpha1.RepositoryMonitor, number int64) (string, error) {
+		reads++
+		if owner.UID != monitor.UID || number != pr.Number {
+			t.Fatalf("wrong PR lookup: monitor %s, number %d", owner.UID, number)
+		}
+		switch mode {
+		case "error":
+			return "", errors.New("GitHub unavailable")
+		case "invalid":
+			return "unknown", nil
+		case "advance":
+			if err := dispatcher.transitionAttempt(ctx, attempt.ID, fence, store.PromptExecutionQueued, store.PromptExecutionReserved, "concurrent-reservation", nil); err != nil {
+				t.Fatal(err)
+			}
+			return strings.Repeat("b", 40), nil
+		case "moved", "repair", "restart":
+			return strings.Repeat("b", 40), nil
+		default:
+			return pr.HeadSHA, nil
+		}
+	}
+	if keep, err := dispatcher.settleQueuedTaskBeforeAdmission(ctx, task); err != nil || !keep || reads != 0 {
+		t.Fatalf("scan eligibility = %t, %v, reads = %d", keep, err, reads)
+	}
+	if mode == "superseded" {
+		task.Annotations[labels.AnnotationCancelRequested] = repositoryMonitorReviewSupersededMessage
+		if err := kubeClient.Update(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserved, _, err := dispatcher.reserveTask(ctx, task)
+	if mode == "restart" {
+		if !errors.Is(err, errMonitorDequeueProjectionInterrupted) {
+			t.Fatalf("expected interrupted Task projection, got %v", err)
+		}
+		err = recoverACPMonitorDequeueTestTask(t, controlStore, kubeClient, task)
+	}
+	assertACPMonitorDequeue(t, dispatcher.Store, kubeClient, task, attempt.ID, reserved, err, reads, wantRead, wantAdmission, wantCancelled)
+	if mode == "error" {
+		now := time.Now()
+		if !dispatcher.monitorDequeueScan(nil, now).deferTask(dispatcher, 0, task) ||
+			dispatcher.monitorDequeueScan(nil, now.Add(time.Minute)).deferTask(dispatcher, 0, task) {
+			t.Fatal("expected a temporary backoff after failed lookup")
+		}
+	}
+}
+
+func recoverACPMonitorDequeueTestTask(t *testing.T, controlStore store.DurableControlStore, kubeClient client.Client, task *corev1alpha1.Task) error {
+	t.Helper()
+	ctx := t.Context()
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
 		t.Fatal(err)
+	}
+	if task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		t.Fatal("Task was projected before restart")
+	}
+	fence := advanceACPSessionTestEpoch(t, controlStore, "restarted-dequeue-controller")
+	epoch, err := controlStore.GetControllerEpoch(ctx, fence.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epochs := NewControllerEpochManager(controlStore, fence.HolderID)
+	epochs.current = epoch
+	close(epochs.ready)
+	restarted := &ACPDispatcher{Client: kubeClient, Store: controlStore, Epochs: epochs}
+	return restarted.recoverStaleTask(ctx, task, fence)
+}
+
+func assertACPMonitorDequeue(t *testing.T, controlStore store.DurableControlStore, kubeClient client.Client, task *corev1alpha1.Task, attemptID string, reserved *corev1alpha1.Task, err error, reads int, wantRead, wantAdmission, wantCancelled bool) {
+	t.Helper()
+	ctx := t.Context()
+	if wantAdmission {
+		if err == nil || err.Error() != "queued ACP Task must select exactly one runtime target" {
+			t.Fatalf("expected to reach runtime admission, got %v", err)
+		}
+	} else if err != nil || reserved != nil {
+		t.Fatalf("reserveTask = %v, %v", reserved, err)
+	}
+	if (reads == 1) != wantRead || reads > 1 {
+		t.Fatalf("unexpected PR read count: %d", reads)
+	}
+	got, err := controlStore.GetPromptAttempt(ctx, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kubeClient.Get(ctx, client.ObjectKeyFromObject(task), task); err != nil {
+		t.Fatal(err)
+	}
+	if wantCancelled {
+		reason := acpPullRequestHeadChangedReason
+		if task.Annotations[labels.AnnotationCancelRequested] == repositoryMonitorReviewSupersededMessage {
+			reason = acpCancelledReason
+		}
+		if got.ExecutionState != store.PromptExecutionCancelled || got.TerminalReason != reason || !monitorDequeueAttemptUnbound(got) ||
+			task.Status.Phase != corev1alpha1.TaskPhaseCancelled || string(task.Status.Execution.Reason) != reason {
+			t.Fatalf("task not cancelled before admission: attempt=%+v execution=%+v", got, task.Status.Execution)
+		}
+	} else if got.ExecutionState == store.PromptExecutionCancelled || task.Status.Phase == corev1alpha1.TaskPhaseCancelled {
+		t.Fatalf("unexpected cancellation: attempt=%+v execution=%+v", got, task.Status.Execution)
+	}
+}
+
+func TestACPDispatcherReserveTaskRecoversIncompletePreSubmissionRollback(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1alpha1.AddToScheme, corev1.AddToScheme, coordinationv1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	task := runtimePoolReservationTestTask("session-rollback", "session-rollback-uid", "pool-uid")

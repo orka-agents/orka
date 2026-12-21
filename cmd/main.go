@@ -2275,7 +2275,28 @@ func main() {
 		setupLog.Error(err, "unable to add agent outbox projector")
 		os.Exit(1)
 	}
+	var branchRebaser controller.RepositoryMonitorBranchRebaser
+	if publisherClient != nil {
+		branchRebaser = publisherClient
+	}
+	monitorReconciler := &controller.RepositoryMonitorReconciler{
+		Client:                    mgr.GetClient(),
+		APIReader:                 mgr.GetAPIReader(),
+		Scheme:                    mgr.GetScheme(),
+		Store:                     appStorage,
+		ResultStore:               appStorage,
+		ArtifactStore:             appStorage,
+		DurableControlStore:       kubeControlStore,
+		SessionDeleter:            sessionManager,
+		SessionCleanupCompletions: appStorage,
+		SessionIdentity:           taskReconciler,
+		ControllerEpochManager:    controllerEpochManager,
+		EnforceNamespaceIsolation: enforceNamespaceIsolation,
+		BranchRebaser:             branchRebaser,
+		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
+	}
 	acpDispatcher := &controller.ACPDispatcher{
+		MonitorPullRequestHead:            monitorReconciler.ReadPullRequestHead,
 		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
 		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 
@@ -2582,25 +2603,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var branchRebaser controller.RepositoryMonitorBranchRebaser
-	if publisherClient != nil {
-		branchRebaser = publisherClient
-	}
-	if err := (&controller.RepositoryMonitorReconciler{
-		Client:                    mgr.GetClient(),
-		Scheme:                    mgr.GetScheme(),
-		Store:                     appStorage,
-		ResultStore:               appStorage,
-		ArtifactStore:             appStorage,
-		DurableControlStore:       kubeControlStore,
-		SessionDeleter:            sessionManager,
-		SessionCleanupCompletions: appStorage,
-		SessionIdentity:           taskReconciler,
-		ControllerEpochManager:    controllerEpochManager,
-		EnforceNamespaceIsolation: enforceNamespaceIsolation,
-		BranchRebaser:             branchRebaser,
-		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
-	}).SetupWithManager(mgr); err != nil {
+	if err := monitorReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "RepositoryMonitor")
 		os.Exit(1)
 	}
