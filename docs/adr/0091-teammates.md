@@ -83,9 +83,33 @@ spec:
   suspend: false
 ```
 
-The issuer and subject identify an OIDC person. A username is for display only.
+#### Who qualifies as an owner
+
+An issuer and subject identify a principal. A workload can have both.
+[Orka's OIDC subject filter](../../internal/api/oidc.go) permits wildcard matches,
+so passing it alone cannot establish that the account belongs to a person.
+A username is for display only.
+
+Require two independent checks before granting owner access.
+
+1. The installation administrator enrolls exact, non-reassignable issuer and
+   subject pairs verified as personal accounts in the identity directory.
+   No wildcard or self-enrollment through `spec.owner`. Check this registry
+   at Teammate admission, before each owner operation and before each turn,
+   including scheduled wakes. Missing or revoked enrollment blocks access and
+   new turns. The administrator can still suspend or retire the object.
+2. For every owner request require a verified personal sign-in. Configure the
+   trusted issuer and audience with an issuer-controlled signed claim and exact
+   value that the issuer guarantees only for personal sign-ins. The verifier
+   must carry this decision into the authenticated request context. Deny absent,
+   ambiguous or mismatched evidence, including a client-credentials grant, before
+   comparing identity with `spec.owner`. No fallback to an email, group, subject
+   pattern or caller-supplied field. An issuer without that guarantee cannot
+   provide owner access. Apply this rule to turn Task routes and approvals too.
+
 GitHub sign-in can qualify once [ADR 0090](https://github.com/orka-agents/orka/pull/1764)
-supplies a verified numeric subject on these routes. Changing owners requires a new
+supplies equivalent personal sign-in evidence and an enrolled numeric subject.
+Changing owners requires a new
 object with empty history. An otherwise matching identity using a context token still
 carries transaction restrictions that cannot be reconstructed tomorrow
 ([ADR 0011](0011-vendor-neutral-transaction-and-outbound-access.md)). Reject that
@@ -95,8 +119,9 @@ never establishes personal ownership.
 Ship admin and viewer roles and leave Teammates out of the API editor role. Admission
 requires `impersonate` on the named ServiceAccount and `use` on the Agent, even when
 general Agent use enforcement is disabled. Check on creation and spec updates.
-The sole exception is a controller update changing only `spec.suspend` after
-route authorization. Make the owner, Agent and ServiceAccount references immutable.
+Allow a controller update changing only `spec.suspend` after route authorization.
+A stop or deletion never depends on the continued eligibility of the owner.
+Make the owner, Agent and ServiceAccount references immutable.
 Protect status and turn provenance against writes by anyone except the controller. Refuse an unresolved
 reference, a changed UID or a charter digest mismatch before dispatch.
 
@@ -422,8 +447,9 @@ cost is that every path to a turn, including recovery, must agree on its owner.
   fail-closed validation on create and update. Refuse enabled startup without
   Task provenance admission. Readiness requires the policies, exclusive claim,
   verified references, suitable runtime and capable store. A Teammate condition
-  explains failure. There is no new installation-wide readiness gate.
-- **Disable.** Stop admission and drain as for suspension before disabling.
+  explains failure. One unready Teammate does not make Orka unready.
+- **Disable.** First close message admission, then suspend and drain existing work.
+  Unlike ordinary suspension this transition accepts no new messages.
   The flag gates routes, turns and `teammate_read`. Keep privacy, dedication,
   provenance, cleanup and deletion guards active with the flag off. No existing
   Task should be able to assume a turn's identity. Capability loss blocks new
@@ -489,7 +515,9 @@ implementations as well as controller fixtures.
    client generations, missing, null, empty and nonempty tool lists, and a
    runtime requiring shell access.
 5. **Owner surfaces.** Send, read and retry through REST, CLI and MCP. Deny a
-   second person, a namespace reader, a ServiceAccount and a context token with
+   workload accepted by a wildcard subject filter, a client-credentials grant
+   with matching identity, a missing personal claim and revoked enrollment.
+   Include a second person, a namespace reader, a ServiceAccount and a context token with
    matching subject across lists, results and approval routes. Verify ordinary
    approvals still work. Feed a synthetic detector match through reply, wake,
    handover and recovery. Assert a fixed refusal and no rejected text in any
