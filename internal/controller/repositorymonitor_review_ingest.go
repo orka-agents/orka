@@ -319,7 +319,7 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 		repairable = repairable || verdict == repositoryMonitorReviewVerdictNeedsChanges
 		summary = strings.TrimSpace(repositoryMonitorDerivedVerdictNote(monitor.Spec, verdict) + " " + summary)
 	}
-	if verdict, repairable, summary, err = r.repositoryMonitorApplyValidationToVerdict(ctx, monitor, item.Number, task, strings.TrimSpace(review.HeadSHA), validation, verdict, repairable, summary); err != nil {
+	if verdict, repairable, summary, err = r.repositoryMonitorApplyValidationToVerdict(ctx, monitor, item.Number, task, reviewedHead, validation, ledger, verdict, repairable, summary); err != nil {
 		return false, err
 	}
 	if gateReason := repositoryMonitorReviewVerdictGateReason(task.Spec.Prompt, verdict); gateReason != "" {
@@ -412,7 +412,25 @@ func (r *RepositoryMonitorReconciler) ingestCompletedRepositoryMonitorReviewTask
 	return true, nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorApplyValidationToVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, verdict string, repairable bool, summary string) (string, bool, string, error) {
+func repositoryMonitorPreserveBlockingVerdict(spec corev1alpha1.RepositoryMonitorSpec, validation repositoryMonitorValidationResult, verdict string, ledger []repositoryMonitorReviewFinding) bool {
+	return verdict == repositoryMonitorReviewVerdictNeedsChanges && validation.Required &&
+		(validation.Status == repositoryMonitorValidationStatusEnvFailed || validation.Status == repositoryMonitorValidationStatusUnavailable) &&
+		slices.ContainsFunc(ledger, func(finding repositoryMonitorReviewFinding) bool {
+			return repositoryMonitorFindingBlocks(spec, finding)
+		})
+}
+
+func repositoryMonitorBlockingValidationSummary(status, summary string) string {
+	if status == repositoryMonitorValidationStatusEnvFailed {
+		return strings.TrimSpace(repositoryMonitorValidationEnvFailedSummary + " " + summary)
+	}
+	return strings.TrimSpace("Required validation was unavailable on this head. " + summary)
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorApplyValidationToVerdict(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, task *corev1alpha1.Task, headSHA string, validation repositoryMonitorValidationResult, ledger []repositoryMonitorReviewFinding, verdict string, repairable bool, summary string) (string, bool, string, error) {
+	if repositoryMonitorPreserveBlockingVerdict(monitor.Spec, validation, verdict, ledger) {
+		return verdict, repairable, repositoryMonitorBlockingValidationSummary(validation.Status, summary), nil
+	}
 	if validation.Required && validation.Status == repositoryMonitorValidationStatusEnvFailed &&
 		(verdict == repositoryMonitorReviewVerdictPassed || verdict == repositoryMonitorReviewVerdictNeedsChanges) {
 		previous := verdict

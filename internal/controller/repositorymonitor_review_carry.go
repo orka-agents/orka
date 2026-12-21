@@ -547,6 +547,9 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorCarriedValidationVerdict(
 			repairable = plan.Base.Repairable
 		}
 	}
+	if repositoryMonitorPreserveBlockingVerdict(monitor.Spec, validation, plan.Base.Verdict, plan.Ledger) {
+		return plan.Base.Verdict, plan.Base.Repairable, repositoryMonitorBlockingValidationSummary(validation.Status, summary), nil
+	}
 	if validation.Status == repositoryMonitorValidationStatusEnvFailed {
 		summary = fmt.Sprintf("Required validation was %s on this head. %s %s", validation.Status, repositoryMonitorValidationEnvFailedSummary, summary)
 	} else if verdict != plan.Base.Verdict || repairable != plan.Base.Repairable {

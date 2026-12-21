@@ -520,12 +520,20 @@ func TestRepositoryMonitorCarriedHeadStillRunsValidation(t *testing.T) {
 
 func newCarryValidationFixture(t *testing.T, name string) (*carryTestFixture, *corev1alpha1.Task) {
 	t.Helper()
+	return carryValidationFixtureWithSource(t, name, nil)
+}
+
+func carryValidationFixtureWithSource(t *testing.T, name string, seed func(*store.ReviewRecord)) (*carryTestFixture, *corev1alpha1.Task) {
+	t.Helper()
 	f := newCarryTestFixture(t, name, func(monitor *corev1alpha1.RepositoryMonitor) {
 		monitor.Spec.Validation.Image = carryTestImage
 	})
 	f.seedSource(carryTestReviewedFiles(), func(_ *repositoryMonitorReviewContext, record *store.ReviewRecord) {
 		record.ValidationImage = carryTestImage
 		record.ValidationStatus = repositoryMonitorValidationStatusPassed
+		if seed != nil {
+			seed(record)
+		}
 	})
 	f.github.set(carryTestMergedHead, carryTestReviewedFiles(), repositoryMonitorGitHubCompareAhead)
 	name, created, carried := f.createOrCarry(&store.MonitorRun{ID: "poll"})
@@ -580,7 +588,43 @@ func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 
 func TestRepositoryMonitorCarriedNeedsChangesRequiresValidation(t *testing.T) {
 	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		status     string
+		verdict    string
+		repairable bool
+	}{
+		{"environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true},
+		{"unavailable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true},
+		{"non-repairable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, false},
+		{"security-sensitive", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictSecuritySensitive, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, task := carryValidationFixtureWithSource(t, "carry-blocking", func(record *store.ReviewRecord) {
+				record.Verdict = repositoryMonitorReviewVerdictNeedsChanges
+				record.Repairable = test.repairable || test.verdict == repositoryMonitorReviewVerdictSecuritySensitive
+				record.FindingsJSON = `[{"id":"f-new","priority":"P1","file":"pkg/a.go","line":12,"title":"Bug","status":"open","firstHead":"` + carryTestReviewedHead + `","firstReview":"` + carryTestSourceID + `"}]`
+				record.Summary = "Blocking finding remains open."
+			})
+			item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
+			plan, err := f.r.repositoryMonitorReviewPlanForTask(f.ctx, f.monitor, item, task)
+			if err != nil || plan.Mode != repositoryMonitorReviewModeCarriedForward {
+				t.Fatalf("plan = %+v err=%v, want carried review", plan, err)
+			}
+			var reported *repositoryMonitorReviewResult
+			if test.verdict == repositoryMonitorReviewVerdictSecuritySensitive {
+				reported = &repositoryMonitorReviewResult{Verdict: repositoryMonitorReviewVerdictSecuritySensitive}
+			}
+			validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: test.status, Required: true, Evidence: "Validation could not run."}
+			recordID := "blocking-" + repositoryMonitorShortHash(test.name)
+			if handled, err := f.r.ingestCarriedRepositoryMonitorReview(f.ctx, f.monitor, item, task, plan, reported, validation, recordID); err != nil || !handled {
+				t.Fatalf("ingest = (%v, %v)", handled, err)
+			}
+			assertRepositoryMonitorBlockingValidationRecord(t, f.r, f.monitor, item, test.verdict, test.repairable, test.status, validation.Evidence)
+		})
+	}
 	f, task := newCarryValidationFixture(t, "carry-validation-missing")
+	f.monitor.Spec.Review.BlockingPriority = "P1"
 	base := &store.ReviewRecord{Verdict: repositoryMonitorReviewVerdictNeedsChanges, Repairable: true}
 	plan := repositoryMonitorReviewPlan{Base: base, Source: base}
 	for _, status := range []string{repositoryMonitorValidationStatusNotRun, repositoryMonitorValidationStatusRefused, repositoryMonitorValidationStatusUnavailable, repositoryMonitorValidationStatusEnvFailed, repositoryMonitorValidationStatusFailed} {
