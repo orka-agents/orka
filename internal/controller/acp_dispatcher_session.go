@@ -385,9 +385,9 @@ func (d *ACPDispatcher) planTaskSession(
 			return nil, err
 		}
 	}
-	sessionType := defaultACPSessionType
-	if gatewaySessionRef(task.Spec.SessionRef) {
-		sessionType = store.SessionTypeGateway
+	sessionType, err := taskSessionType(ctx, d.Sessions.gatewayEvents, task)
+	if err != nil {
+		return nil, err
 	}
 	control, err := d.Sessions.EnsureSession(ctx, ACPEnsureSessionRequest{
 		Namespace: task.Namespace, SessionName: name, SessionType: sessionType,

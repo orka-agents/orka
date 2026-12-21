@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -5939,7 +5940,7 @@ func TestACPDispatcherGatewaySessionUsesTranscriptBackedPrompt(t *testing.T) {
 			RequestDigest: testControlDigestForDispatcher("gateway-transcript"), ControllerEpoch: fence.Epoch,
 		}},
 	}
-	admitACPGatewayEventForDispatcherTest(t, controlStore, lineage.NamespaceUID, sessionName,
+	currentEvent := admitACPGatewayEventForDispatcherTest(t, controlStore, lineage.NamespaceUID, sessionName,
 		gatewayEvent, task.Name, string(task.UID), gatewayPrompt)
 	key := store.PromptAttemptKey{Namespace: task.Namespace, TaskUID: string(task.UID), Attempt: 1, PromptID: promptID}
 	controlStore.ensurePromptAttemptOwner(t, key.Namespace, key.TaskUID)
@@ -6022,6 +6023,32 @@ func TestACPDispatcherGatewaySessionUsesTranscriptBackedPrompt(t *testing.T) {
 	if len(transcript) != 3 || transcript[2].ID != throughMessageID {
 		t.Fatalf("gateway ACP finalization duplicated transcript entries: %#v", transcript)
 	}
+
+	t.Run("verify ownership on every follow-up", func(t *testing.T) {
+		projectACPGatewayReplyForDispatcherTest(t, controlStore, currentEvent, sessionName, task.Name, "gateway response")
+		next := task.DeepCopy()
+		next.Name = "follow-up"
+		next.UID = "77777777-7777-7777-7777-777777777777"
+		next.Status = corev1alpha1.TaskStatus{}
+		next.Spec.SessionRef.ThroughMessageID = store.GatewayUserMessageID("follow-up-event")
+		admitACPGatewayEventForDispatcherTest(t, controlStore, lineage.NamespaceUID, sessionName,
+			"follow-up-event", next.Name, string(next.UID), "follow-up question")
+		plan := func(candidate *corev1alpha1.Task) (*acpTaskSessionPreparation, error) {
+			return dispatcher.planTaskSession(ctx, candidate, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-gateway-transcript")),
+				testControlDigestForDispatcher("mcp-gateway-transcript"), "runtime-instance", "boot-id", "")
+		}
+		other := next.DeepCopy()
+		other.UID = "66666666-6666-6666-6666-666666666666"
+		_, err := plan(other)
+		require.ErrorIs(t, err, errSessionOwnedByGateway)
+		modified := next.DeepCopy()
+		modified.Spec.SessionRef.Append = true
+		_, err = plan(modified)
+		require.ErrorIs(t, err, errSessionOwnedByGateway)
+		planned, err := plan(next)
+		require.NoError(t, err)
+		require.Equal(t, "follow-up question", planned.userPrompt)
+	})
 }
 
 func TestACPDispatcherGatewayCreateFalseDoesNotCreateMissingTranscript(t *testing.T) {
@@ -6040,6 +6067,11 @@ func TestACPDispatcherGatewayCreateFalseDoesNotCreateMissingTranscript(t *testin
 			},
 		},
 	}
+	events, _, closeEvents := newACPSessionTestStore(t, filepath.Join(t.TempDir(), "gateway-events.db"))
+	defer closeEvents()
+	continuity.gatewayEvents = events
+	admitACPGatewayEventForDispatcherTest(t, events, "namespace-uid", task.Spec.SessionRef.Name,
+		"missing-event", task.Name, string(task.UID), "question")
 	dispatcher := &ACPDispatcher{Store: controlStore, Sessions: continuity}
 	_, err := dispatcher.planTaskSession(
 		ctx, task, fence, harnessv2.ProfileDigest(testControlDigestForDispatcher("profile-gateway-missing")),

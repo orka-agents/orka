@@ -125,6 +125,30 @@ func TestACPWorkspaceRejectsGatewaySession(t *testing.T) {
 		require.ErrorIs(t, err, errSessionOwnedByGateway)
 		require.ErrorIs(t, err, store.ErrConflict)
 	}
+	r.SessionManager.SetGatewayEventStore(ss)
+	task.Spec.SessionRef = &corev1alpha1.SessionReference{
+		Name: "owned", MaxMessages: store.GatewayTranscriptMessageLimit,
+		ThroughMessageID: store.GatewayUserMessageID("ownership-event"), PromptIncluded: true,
+	}
+	ctx := t.Context()
+	now := time.Now().UTC()
+	event, err := ss.ClaimNextGatewayEvent(ctx, task.Namespace, "dispatcher", now, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, event)
+	_, err = r.planACPWorkspaceSessionUID(ctx, task)
+	require.ErrorIs(t, err, errSessionOwnedByGateway)
+	task.Name = event.TaskName
+	_, err = r.planACPWorkspaceSessionUID(ctx, task)
+	require.ErrorIs(t, err, store.ErrNotReady)
+	require.NoError(t, ss.MarkGatewayEventTaskCreated(ctx, task.Namespace, event.ID, task.Name, string(task.UID), "dispatcher", now))
+	proposal, err := r.planACPWorkspaceSessionUID(ctx, task)
+	require.NoError(t, err)
+	require.NotEmpty(t, proposal)
+	task.UID = "replacement-uid"
+	_, err = r.ensureACPWorkspaceSessionUID(ctx, task, proposal)
+	require.ErrorIs(t, err, errSessionOwnedByGateway)
+	_, err = ss.GetSessionControl(ctx, task.Namespace, "owned")
+	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestMissingSessionControlPropagatesReadFailure(t *testing.T) {

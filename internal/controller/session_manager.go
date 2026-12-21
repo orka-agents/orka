@@ -32,8 +32,35 @@ func readSessionType(ctx context.Context, sessions store.SessionStore, namespace
 	return session.SessionType, nil
 }
 
-func gatewaySessionRef(ref *corev1alpha1.SessionReference) bool {
-	return ref.PromptIncluded && strings.HasPrefix(ref.ThroughMessageID, "gateway:")
+func taskSessionType(ctx context.Context, events store.GatewayEventStore, task *corev1alpha1.Task) (string, error) {
+	ref := task.Spec.SessionRef
+	if !ref.PromptIncluded || !strings.HasPrefix(ref.ThroughMessageID, "gateway:") {
+		return defaultACPSessionType, nil
+	}
+	if events == nil {
+		return "", fmt.Errorf("%w: Gateway event store unavailable", store.ErrNotReady)
+	}
+	id, ok := strings.CutSuffix(strings.TrimPrefix(ref.ThroughMessageID, "gateway:"), ":user")
+	if !ok || id == "" || task.UID == "" {
+		return "", errSessionOwnedByGateway
+	}
+	event, err := events.GetGatewayEvent(ctx, task.Namespace, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", errSessionOwnedByGateway
+	}
+	if err != nil {
+		return "", err
+	}
+	if event == nil || event.Namespace != task.Namespace || event.TaskName != task.Name || validateGatewayTaskSessionPolicy(task, event) != nil {
+		return "", errSessionOwnedByGateway
+	}
+	if event.State == store.GatewayEventDispatching && event.TaskUID == "" {
+		return "", fmt.Errorf("%w: Gateway Task ownership linkage is pending", store.ErrNotReady)
+	}
+	if event.State != store.GatewayEventTaskCreated || event.TaskUID != string(task.UID) {
+		return "", errSessionOwnedByGateway
+	}
+	return store.SessionTypeGateway, nil
 }
 
 type SessionManager struct {
@@ -81,7 +108,7 @@ func (m *SessionManager) IsLocked(ctx context.Context, task *corev1alpha1.Task) 
 		return false, err
 	}
 
-	if locked && !gatewaySessionRef(task.Spec.SessionRef) {
+	if locked {
 		kind, err := readSessionType(ctx, m.store, task.Namespace, task.Spec.SessionRef.Name)
 		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
@@ -90,10 +117,25 @@ func (m *SessionManager) IsLocked(ctx context.Context, task *corev1alpha1.Task) 
 			return false, err
 		}
 		if kind == store.SessionTypeGateway {
-			return false, store.ValidationErrorf(gatewaySessionMessage)
+			err := m.checkGatewaySessionOwner(ctx, task)
+			if errors.Is(err, store.ErrNotReady) {
+				return true, nil
+			}
+			return err == nil, err
 		}
 	}
 	return locked, nil
+}
+
+func (m *SessionManager) checkGatewaySessionOwner(ctx context.Context, task *corev1alpha1.Task) error {
+	kind, err := taskSessionType(ctx, m.gatewayEventStore, task)
+	if err != nil && !errors.Is(err, errSessionOwnedByGateway) {
+		return err
+	}
+	if kind != store.SessionTypeGateway {
+		return store.ValidationErrorf("task %s/%s is not the admitted owner of gateway session %s/%s. %s", task.Namespace, task.Name, task.Namespace, task.Spec.SessionRef.Name, gatewaySessionMessage)
+	}
+	return nil
 }
 
 func (m *SessionManager) AcquireLock(ctx context.Context, task *corev1alpha1.Task) error {
@@ -120,8 +162,10 @@ func (m *SessionManager) AcquireLock(ctx context.Context, task *corev1alpha1.Tas
 		return fmt.Errorf("session %s not found and create=false: %w", task.Spec.SessionRef.Name, store.ErrNotFound)
 	}
 
-	if kind == store.SessionTypeGateway && !gatewaySessionRef(task.Spec.SessionRef) {
-		return store.ValidationErrorf(gatewaySessionMessage)
+	if kind == store.SessionTypeGateway {
+		if err := m.checkGatewaySessionOwner(ctx, task); err != nil {
+			return err
+		}
 	}
 	return m.store.AcquireLock(ctx, task.Namespace, task.Spec.SessionRef.Name, task.Name, string(task.UID), time.Now().UTC())
 }
