@@ -138,9 +138,11 @@ func newSignInHarness(t *testing.T) *connectorTestHarness {
 		Enabled: true, Provider: "github", CreateHosts: true,
 		Allowed:     githubauth.Allowed{Orgs: []string{"acme"}},
 		Sessions:    h.store,
+		Invites:     h.store,
 		Credentials: fakeSignInCredentials{token: "ghu_alice_renewed"},
 		GitHub:      githubauth.Client{APIURL: fakeGitHub(t, nil).URL},
 	}
+	h.handlers.invites = newGitHubInvites(h.store)
 	h.handlers.watchNamespace = connectorTestNamespace
 	h.handlers.signInLimiter = nil
 	h.app.Get("/api/v1/auth/config", h.handlers.GetAuthConfig)
