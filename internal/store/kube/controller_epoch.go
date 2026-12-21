@@ -1102,6 +1102,9 @@ func (s *Store) reconcileFailedAcquisition(parent context.Context, lease *coordi
 				s.interlock.uncertain = make(map[string]epochSnapshot)
 			}
 			s.interlock.uncertain[id] = lost
+			if store.StrictCallerDeadline(parent) {
+				s.scheduleAcquisitionDrain(100 * time.Millisecond)
+			}
 		}
 		return
 	}

@@ -450,25 +450,54 @@ func TestStrictEpochBatchLastParticipantControlsRelease(t *testing.T) {
 }
 
 func TestStrictEpochLostAcquisitionAtCancellation(t *testing.T) {
-	f := newInterlockFixture(t)
-	ctx, cancel := context.WithCancel(store.WithStrictCallerDeadline(t.Context()))
-	defer cancel()
-	attempted := false
-	f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
-		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if l, ok := obj.(*coordinationv1.Lease); ok && !attempted && l.Annotations[annotationMutationToken] != "" {
-				attempted = true
-				require.NoError(t, c.Update(ctx, l.DeepCopy(), opts...))
-				cancel()
-				return context.DeadlineExceeded
-			}
-			return c.Update(ctx, obj, opts...)
-		},
-	})
-	require.Error(t, f.s.WithControllerEpochMutation(ctx, f.fence, func(context.Context) error { t.Fatal("unexpected mutation"); return nil }))
-	require.Len(t, f.s.interlock.uncertain, 1)
-	require.NotEmpty(t, f.lease(t).Annotations[annotationMutationToken])
-	require.NoError(t, f.s.WithControllerEpochMutation(t.Context(), f.fence, func(context.Context) error { return nil }))
-	require.Empty(t, f.s.interlock.uncertain)
-	require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+	for _, mode := range []string{"idle", "late", "replaced", "unapplied"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newInterlockFixture(t)
+				var pending *coordinationv1.Lease
+				ctx, cancel := context.WithCancel(store.WithStrictCallerDeadline(t.Context()))
+				defer cancel()
+				attempted := false
+				f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+					Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+						if l, ok := obj.(*coordinationv1.Lease); ok && !attempted && l.Annotations[annotationMutationToken] != "" {
+							attempted = true
+							pending = l.DeepCopy()
+							if mode == "idle" || mode == "replaced" {
+								require.NoError(t, c.Update(ctx, pending, opts...))
+							}
+							cancel()
+							return context.DeadlineExceeded
+						}
+						return c.Update(ctx, obj, opts...)
+					},
+				})
+				require.Error(t, f.s.WithControllerEpochMutation(ctx, f.fence, func(context.Context) error { t.Fatal("unexpected mutation"); return nil }))
+
+				if mode == "replaced" {
+					pending.Annotations[annotationMutationToken] = "successor"
+					require.NoError(t, f.raw.Update(t.Context(), pending))
+				}
+				if mode == "late" {
+					time.Sleep(150 * time.Millisecond)
+					synctest.Wait()
+					require.NoError(t, f.raw.Update(t.Context(), pending))
+				}
+				if mode == "unapplied" {
+					time.Sleep(interlockLifetime + interlockReleaseTimeout)
+				}
+				time.Sleep(400 * time.Millisecond)
+				synctest.Wait()
+				require.True(t, f.s.epochMutations.TryAcquire(1))
+				defer f.s.epochMutations.Release(1)
+				require.Empty(t, f.s.interlock.uncertain)
+				require.False(t, f.s.interlock.drainScheduled)
+				if mode == "replaced" {
+					require.Equal(t, "successor", f.lease(t).Annotations[annotationMutationToken])
+				} else {
+					require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+				}
+			})
+		})
+	}
 }

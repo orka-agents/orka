@@ -28,10 +28,11 @@ func WithControllerEpochInterlockHold(enabled bool) Option {
 }
 
 type epochInterlock struct {
-	parked    *parkedMutation
-	uncertain map[string]epochSnapshot
-	stopping  atomic.Bool
-	enabled   bool
+	parked         *parkedMutation
+	uncertain      map[string]epochSnapshot
+	drainScheduled bool
+	stopping       atomic.Bool
+	enabled        bool
 }
 
 type parkedMutation struct {
@@ -176,4 +177,29 @@ func (s *Store) drainAcquisitions(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) scheduleAcquisitionDrain(delay time.Duration) {
+	if s.interlock.drainScheduled || len(s.interlock.uncertain) == 0 {
+		return
+	}
+	s.interlock.drainScheduled = true
+	time.AfterFunc(delay, func() {
+		if err := s.epochMutations.Acquire(context.Background(), 1); err != nil {
+			return
+		}
+		defer s.epochMutations.Release(1)
+		s.interlock.drainScheduled = false
+		for id, lost := range s.interlock.uncertain {
+			if time.Since(lost.writtenAt) >= interlockLifetime {
+				delete(s.interlock.uncertain, id)
+			}
+		}
+		if s.interlock.parked == nil && len(s.interlock.uncertain) > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), interlockReleaseTimeout)
+			defer cancel()
+			_ = s.drainAcquisitions(ctx)
+		}
+		s.scheduleAcquisitionDrain(min(delay*2, interlockReleaseTimeout))
+	})
 }
