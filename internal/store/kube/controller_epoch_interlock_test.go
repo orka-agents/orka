@@ -501,3 +501,28 @@ func TestStrictEpochLostAcquisitionAtCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestInterlockDrainIndependentLeases(t *testing.T) {
+	f := newInterlockFixture(t)
+	original := f.lease(t)
+	committed := original.DeepCopy()
+	committed.Name += "-second"
+	committed.ResourceVersion = ""
+	committed.UID = "second"
+	require.NoError(t, f.raw.Create(t.Context(), committed))
+	lost := func(lease *coordinationv1.Lease, id string) epochSnapshot {
+		return epochSnapshot{MutationLease: lease.DeepCopy(), Epoch: f.fence.Epoch, HolderID: f.fence.HolderID, MutationToken: id, LocalMutationSlot: true, writtenAt: time.Now()}
+	}
+	f.s.interlock.uncertain = map[string]epochSnapshot{
+		"pending": lost(original, "pending"),
+		"applied": lost(committed, "applied"),
+	}
+	committed.Annotations[annotationMutationToken] = "applied"
+	require.NoError(t, f.raw.Update(t.Context(), committed))
+	require.ErrorIs(t, f.s.drainAcquisitions(t.Context()), store.ErrControllerEpochMutationContention)
+	require.Len(t, f.s.interlock.uncertain, 1)
+	require.Contains(t, f.s.interlock.uncertain, "pending")
+	observed := &coordinationv1.Lease{}
+	require.NoError(t, f.raw.Get(t.Context(), client.ObjectKeyFromObject(committed), observed))
+	require.Empty(t, observed.Annotations[annotationMutationToken])
+}

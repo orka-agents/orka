@@ -157,24 +157,40 @@ func (i *epochInterlock) resolveAcquisitions(lease *coordinationv1.Lease) (epoch
 }
 
 func (s *Store) drainAcquisitions(ctx context.Context) error {
-	for id, lost := range s.interlock.uncertain {
+	keys := make(map[client.ObjectKey]struct{})
+	for _, lost := range s.interlock.uncertain {
+		keys[client.ObjectKeyFromObject(lost.MutationLease)] = struct{}{}
+	}
+	var readErr error
+	for key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lease := &coordinationv1.Lease{}
-		err := s.readClient().Get(ctx, client.ObjectKeyFromObject(lost.MutationLease), lease)
+		err := s.readClient().Get(ctx, key, lease)
 		if apierrors.IsNotFound(err) {
-			delete(s.interlock.uncertain, id)
+			for id, lost := range s.interlock.uncertain {
+				if client.ObjectKeyFromObject(lost.MutationLease) == key {
+					delete(s.interlock.uncertain, id)
+				}
+			}
 			continue
 		}
 		if err != nil {
-			return err
+			readErr = err
+			continue
 		}
 		if match, ok := s.interlock.resolveAcquisitions(lease); ok {
 			if err := s.removeOrRetry(ctx, match, 0); err != nil {
 				return err
 			}
 		}
-		if _, pending := s.interlock.uncertain[id]; pending {
-			return store.ErrControllerEpochMutationContention
-		}
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if len(s.interlock.uncertain) > 0 {
+		return store.ErrControllerEpochMutationContention
 	}
 	return nil
 }
