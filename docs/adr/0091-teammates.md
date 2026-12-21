@@ -389,7 +389,17 @@ recognize patterns. They cannot guarantee that arbitrary prose contains no secre
 
 ### Continuity and control
 
-**Replay.** Bound the history by message count and 128 KiB. Rebuild a small
+**Input and replay.** Reserve space for the complete current input first.
+After deduplication, before charging quota or committing a new input, measure
+its UTF-8 bytes including the controller-written message header. Reject a
+message over 128 KiB with 413. Apply the same bound to generated wakes.
+Within that 128 KiB window and the message count limit, fill the remaining
+space with the newest complete prior turns that fit. Omit older history first.
+Never truncate the question. If the selected runtime cannot fit the input and
+mandatory instructions even with no history, record a visible size failure
+without calling the model and advance the queue.
+
+Rebuild a small
 journal of entry IDs, kinds, states, ages and rotation time at each turn. Fetch
 detail through authorized reads. Applied memory remains namespace-wide. Neither
 `remember` nor `propose_memory` can publish private text into that review queue.
@@ -400,8 +410,8 @@ A bounded handover turn produces a versioned summary and outstanding message IDs
 within 8 KiB. If unavailable or refused, use only the journal and report the gap.
 Commit the new epoch, charter digest, journal and untrusted handover atomically.
 Keep waiting entries in the same conversation and carry their input IDs forward.
-Move outstanding inputs into the replay window without duplicating their
-messages. Never prune inputs or evidence needed by unfinished work. Retain four prior epochs
+Retain unfinished inputs outside the replay window until their own turn.
+Never prune evidence needed by unfinished work. Retain four prior epochs
 by default, then purge their text. Never reuse an epoch number. Earlier replies
 and summaries can contain misleading instructions even after redaction.
 
@@ -501,6 +511,9 @@ implementations as well as controller fixtures.
    and after terminal projection before controller restart. Expect one epoch,
    one receipt per input, no duplicate turn after completion and zero adapter
    sends. Reuse a key with different text and retry it after rotation.
+   Test multibyte inputs at the framed limit and one byte over. A rejection
+   leaves no entry or quota charge. Rotate with several queued inputs whose
+   combined size exceeds the window and verify each is delivered intact in order.
 3. **Ownership.** Race two claimants sharing only the Agent, only the account
    and both. Exactly one pair is Held. Restart in Pending, replay a stale release,
    replace an object under its old name and verify no transfer. Test idle scan
