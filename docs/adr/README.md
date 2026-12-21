@@ -157,7 +157,7 @@ rotation.
 
 | # | Decision | Status |
 | --- | --- | --- |
-| [0091](0091-teammates.md) | Teammates: an owned, long-lived agent with one private conversation | Proposed |
+| [0091](0091-teammates.md) | Give each Teammate one owner and a private conversation | Proposed |
 
 ### Repository security scans
 
