@@ -153,6 +153,15 @@ How monitors review and repair pull requests.
 | [0073](0073-opt-in-validation-output-tail.md) | Keep repository monitor validation output only on opt-in | Proposed |
 | [0082](0082-owned-pull-request-loop.md) | Keep a labelled pull request moving until it merges: one loop, one memory per role | Proposed |
 
+### Teammates
+
+Long-lived agents owned by a person, with one private conversation that survives restarts and
+rotation.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0091](0091-teammates.md) | Give each Teammate one owner and a private conversation | Proposed |
+
 ### Repository security scans
 
 How security scans decide which findings report the same bug.
