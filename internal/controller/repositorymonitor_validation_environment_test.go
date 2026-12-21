@@ -130,11 +130,14 @@ func TestRepositoryMonitorBlockingFindingSurvivesValidationInfrastructureFailure
 		status     string
 		verdict    string
 		repairable bool
+		reported   string
 	}{
-		{"environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true},
-		{"unavailable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true},
-		{"non-repairable", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, false},
-		{"security-sensitive", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictSecuritySensitive, false},
+		{"environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true, ""},
+		{"unavailable", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true, ""},
+		{"unsupported escalation with environment failure", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, true, repositoryMonitorReviewVerdictNeedsHuman},
+		{"unsupported escalation with unavailable validation", repositoryMonitorValidationStatusUnavailable, repositoryMonitorReviewVerdictNeedsChanges, true, repositoryMonitorReviewVerdictNeedsHuman},
+		{"non-repairable", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsChanges, false, ""},
+		{"security-sensitive", repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictSecuritySensitive, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -145,6 +148,9 @@ func TestRepositoryMonitorBlockingFindingSurvivesValidationInfrastructureFailure
 			monitor.Spec.Validation.Image = repositoryMonitorValidationTestImage
 			monitor.Spec.Validation.UnavailableExitCodes = []int32{10}
 			reviewTask := repositoryMonitorReviewIngestTestTask("review-blocking", monitor.Name, 1, repositoryMonitorTestHeadSHA)
+			if test.reported != "" {
+				reviewTask.Spec.Prompt = repositoryMonitorReviewerConcernContract + reviewTask.Spec.Prompt
+			}
 			repositoryMonitorBindValidationForTest(reviewTask)
 			validationTask := repositoryMonitorExecutedValidationTaskForTest(10, "Error")(monitor, reviewTask)
 			if test.status == repositoryMonitorValidationStatusUnavailable {
@@ -167,6 +173,10 @@ func TestRepositoryMonitorBlockingFindingSurvivesValidationInfrastructureFailure
 			}
 			result := repositoryMonitorReviewResultEnvelopeWith(t, 1, item.HeadSHA, test.verdict, func(payload map[string]any) {
 				payload["repairable"] = test.repairable
+				if test.reported != "" {
+					payload["verdict"] = test.reported
+					payload["repairable"] = false
+				}
 				if test.verdict == repositoryMonitorReviewVerdictSecuritySensitive {
 					payload["security"] = map[string]any{"status": test.verdict, "notes": "Security finding."}
 				}

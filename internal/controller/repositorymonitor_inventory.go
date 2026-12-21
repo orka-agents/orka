@@ -1162,7 +1162,7 @@ func renderRepositoryMonitorPlannedReview(monitor *corev1alpha1.RepositoryMonito
 		blockingPriority = "P1"
 	}
 	nonBlockingGuidance := repositoryMonitorNonBlockingGuidance(blockingPriority, incrementalChangedLinesAvailable)
-	return fmt.Sprintf(`Review this exact pull request head for correctness, tests, security, and maintainability.
+	return repositoryMonitorReviewerConcernContract + fmt.Sprintf(`Review this exact pull request head for correctness, tests, security, and maintainability.
 
 Do not post comments, push commits, merge, close, label, or otherwise mutate GitHub. Produce only the JSON review result described below.
 
@@ -1194,6 +1194,7 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "confidence": "low|medium|high",
   "repairable": false,
   "summary": "Short maintainer-facing summary.",
+  "reviewerConcern": "",
   "findings": [
     {
       "priority": "P0|P1|P2|P3",

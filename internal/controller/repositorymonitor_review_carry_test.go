@@ -543,6 +543,48 @@ func carryValidationFixtureWithSource(t *testing.T, name string, seed func(*stor
 	return f, f.task(name)
 }
 
+func TestRepositoryMonitorCarriedReviewNormalizesEmptyEscalation(t *testing.T) {
+	t.Parallel()
+	fixture, task := newCarryValidationFixture(t, "carry-normalizes")
+	item := &store.MonitorItem{MonitorNamespace: fixture.monitor.Namespace, MonitorName: fixture.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}
+	plan, err := fixture.r.repositoryMonitorReviewPlanForTask(fixture.ctx, fixture.monitor, item, task)
+	if err != nil || plan.Mode != repositoryMonitorReviewModeCarriedForward {
+		t.Fatalf("plan = %+v, err = %v; want carried plan", plan, err)
+	}
+	reported := &repositoryMonitorReviewResult{
+		Verdict: repositoryMonitorReviewVerdictNeedsHuman, Summary: "Generic reviewer summary.", ReviewerConcern: " \t",
+		Findings: []repositoryMonitorReviewFinding{{Priority: "P1", Title: "Ignore newly reported findings"}},
+	}
+	wantEvents := map[string]string{}
+	for _, tc := range []struct{ status, want string }{
+		{repositoryMonitorValidationStatusPassed, repositoryMonitorReviewVerdictPassed},
+		{repositoryMonitorValidationStatusFailed, repositoryMonitorReviewVerdictNeedsChanges},
+		{repositoryMonitorValidationStatusEnvFailed, repositoryMonitorReviewVerdictNeedsHuman},
+	} {
+		attempt := task.DeepCopy()
+		attempt.Name += "-" + tc.status
+		recordID := repositoryMonitorReviewRecordID(attempt)
+		validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: tc.status, Required: true, CommandFailed: tc.status == repositoryMonitorValidationStatusFailed}
+		if handled, err := fixture.r.ingestCarriedRepositoryMonitorReview(fixture.ctx, fixture.monitor, item, attempt, plan, reported, validation, recordID); err != nil || !handled {
+			t.Fatalf("ingest with %s validation = (%v, %v)", tc.status, handled, err)
+		}
+		got, err := fixture.store().GetReviewRecord(fixture.ctx, fixture.monitor.Namespace, recordID)
+		if err != nil || got.Verdict != tc.want || item.LastVerdict != tc.want || got.FindingsJSON != "[]" {
+			t.Fatalf("validation %s record = %+v, item verdict = %q, err = %v; want %q with no new findings", tc.status, got, item.LastVerdict, err, tc.want)
+		}
+
+		wantEvents[recordID] = repositoryMonitorReviewVerdictPassed
+	}
+	legacy := task.DeepCopy()
+	legacy.Spec.Prompt = strings.TrimPrefix(legacy.Spec.Prompt, repositoryMonitorReviewerConcernContract)
+	legacy.Name += "-legacy"
+	validation := repositoryMonitorValidationResult{Image: carryTestImage, Status: repositoryMonitorValidationStatusPassed, Required: true}
+	if handled, err := fixture.r.ingestCarriedRepositoryMonitorReview(fixture.ctx, fixture.monitor, item, legacy, plan, reported, validation, repositoryMonitorReviewRecordID(legacy)); err != nil || !handled || item.LastVerdict != repositoryMonitorReviewVerdictNeedsHuman {
+		t.Fatalf("legacy carried review handled=%v verdict=%s err=%v", handled, item.LastVerdict, err)
+	}
+	requireRepositoryMonitorCoercions(t, fixture.ctx, fixture.r, fixture.monitor, wantEvents)
+}
+
 func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 	t.Parallel()
 	f, task := newCarryValidationFixture(t, "carry-validated")
@@ -570,7 +612,7 @@ func TestRepositoryMonitorCarriedVerdictFollowsValidation(t *testing.T) {
 		}
 	}
 	for name, reported := range map[string]*repositoryMonitorReviewResult{
-		repositoryMonitorReviewVerdictNeedsHuman:        {Verdict: repositoryMonitorReviewVerdictNeedsHuman},
+		repositoryMonitorReviewVerdictNeedsHuman:        {Verdict: repositoryMonitorReviewVerdictNeedsHuman, ReviewerConcern: "A maintainer must confirm the intended compatibility contract."},
 		repositoryMonitorReviewVerdictSecuritySensitive: {Verdict: repositoryMonitorReviewVerdictPassed, Security: repositoryMonitorReviewSecurity{Status: repositoryMonitorReviewVerdictSecuritySensitive}},
 	} {
 		item := &store.MonitorItem{MonitorNamespace: f.monitor.Namespace, MonitorName: f.monitor.Name, Kind: repositoryMonitorPullRequestKind, ItemKey: "7", Number: 7, State: repositoryMonitorItemStateOpen, HeadSHA: carryTestMergedHead, BaseBranch: "main"}

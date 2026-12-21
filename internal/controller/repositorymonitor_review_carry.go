@@ -474,7 +474,14 @@ func (r *RepositoryMonitorReconciler) ingestCarriedRepositoryMonitorReview(ctx c
 		return false, err
 	}
 	securityStatus := plan.Base.SecurityStatus
-	if stricter, status := repositoryMonitorCarriedReviewReportedVerdict(reported); stricter != "" && verdict != stricter && verdict != repositoryMonitorReviewVerdictSecuritySensitive {
+	stricter, status := repositoryMonitorCarriedReviewReportedVerdict(reported)
+	if repositoryMonitorUnsupportedReviewerEscalation(task.Spec.Prompt, reported) {
+		stricter = ""
+		if err := r.recordRepositoryMonitorReviewVerdictCoercion(ctx, monitor, item.Number, headSHA, recordID, repositoryMonitorReviewVerdictPassed); err != nil {
+			return false, err
+		}
+	}
+	if stricter != "" && verdict != stricter && verdict != repositoryMonitorReviewVerdictSecuritySensitive {
 		if status != "" {
 			securityStatus = status
 		}
@@ -602,9 +609,9 @@ func buildRepositoryMonitorCarriedReviewPrompt(monitor *corev1alpha1.RepositoryM
 		repositoryMonitorFieldValidationImage: monitor.Spec.Validation.Image,
 	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
-	return fmt.Sprintf(`Validate this exact pull request head. Do not review the code.
+	return repositoryMonitorReviewerConcernContract + fmt.Sprintf(`Validate this exact pull request head. Do not review the code.
 
-Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's findings and uses the validation result to update its verdict. Orka ignores your findings and ordinary verdicts, but honors a verdict or security status of needs_human or security_sensitive. Report these if validation reveals a concern that requires escalation. Do not perform a separate code review.
+Orka reviewed commit %s of this pull request. At this head the pull request's own changes are the same as there, file by file; the head only brings in changes from the base branch. Orka keeps that review's findings and uses the validation result to update its verdict. Orka ignores your findings and ordinary verdicts. Report security concerns using the security field. Do not perform a separate code review.
 
 Do not post comments, push commits, merge, close, label, or otherwise mutate GitHub. Do not read or review the changed files beyond what choosing the validation command needs.
 
@@ -620,6 +627,7 @@ Return one JSON object with this shape. Fill "repo", "prNumber" and "headSHA" wi
   "confidence": "high",
   "repairable": false,
   "summary": "One sentence on the validation result.",
+  "reviewerConcern": "",
   "findings": [],
   "security": {"status": "clear|needs_human|security_sensitive", "notes": ""},
   "tests": {"status": "passed|failed|not_run", "evidence": ""},
