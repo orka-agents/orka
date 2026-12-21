@@ -50,6 +50,14 @@ and webhook certificate. The settings you are most likely to change later:
 | `providerProxy.enabled`, `.upstreamBaseURL` | Off by default. Enable and name your model gateway's in-cluster Service to connect built-in coding agents; the chart derives the egress rule from that Service. Set `.egress` yourself for anything else. See [Provider proxy](https://orka-agents.github.io/orka/docs/provider-proxy). |
 | `controller.watchNamespace` | The one namespace Orka watches. Defaults to the Helm namespace and cannot change after installation. |
 | `controller.namespaceIsolation.observers` | Empty by default. Exact `<namespace>/<serviceaccount>` observers, such as an audit collector, that may read the Task record and its evidence in the watched namespace from their own namespace, as a RoleBinding there grants them. The RoleBinding also lets them read every Task object directly through the Kubernetes API. See [Namespace isolation observers](https://orka-agents.github.io/orka/docs/api-authorization#namespace-isolation-observers). |
+| `controller.mcp.enabled` | Enables the controller's `/mcp` endpoint. Defaults to `false`. |
+| `controller.extraEnv` | Appends Kubernetes `EnvVar` entries to the controller container. Duplicate and chart-owned names are rejected, even when the owning feature is disabled. |
+| `controller.extraArgs` | Appends controller flags in order. Duplicate and chart-owned flags are rejected, even when the owning feature is disabled. |
+
+Write each extra argument as one `--name=value` token (use `=true` for boolean
+switches), not as separate flag and value entries. Chart-owned environment names
+include the `ORKA_*` forms of reserved flags. Use `valueFrom.secretKeyRef` in `extraEnv` for
+sensitive values instead of putting them in Helm values or command-line arguments.
 
 Use a distinct Helm release name and namespace for each installation in a cluster.
 Each installation also needs its own `controller.acpRuntime.namespace`.
