@@ -377,3 +377,98 @@ func TestAdmissionRejectsExpiredQueue(t *testing.T) {
 		require.Empty(t, permits)
 	}
 }
+
+func TestStrictEpochReleaseUsesRemainingBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newInterlockFixture(t)
+		ctx, cancel := context.WithTimeout(store.WithStrictCallerDeadline(t.Context()), time.Second)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		var calls atomic.Int32
+		f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if l, ok := obj.(*coordinationv1.Lease); ok && l.Annotations[annotationMutationToken] == "" && calls.Add(1) == 1 {
+					got, _ := ctx.Deadline()
+					require.True(t, got.Equal(deadline))
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		})
+		require.NoError(t, f.s.WithControllerEpochMutation(ctx, f.fence, func(context.Context) error {
+			time.Sleep(900 * time.Millisecond)
+			return nil
+		}))
+		require.True(t, time.Now().Equal(deadline))
+		require.NotEmpty(t, f.lease(t).Annotations[annotationMutationToken])
+		require.True(t, f.s.epochMutations.TryAcquire(1))
+		f.s.epochMutations.Release(1)
+		require.NoError(t, f.s.WithControllerEpochMutation(t.Context(), f.fence, func(context.Context) error { return nil }))
+		require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+	})
+}
+
+func TestStrictEpochBatchLastParticipantControlsRelease(t *testing.T) {
+	for _, strictLast := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newInterlockFixture(t)
+			ctx, cancel := context.WithCancel(store.WithStrictCallerDeadline(t.Context()))
+			defer cancel()
+			require.NoError(t, f.s.epochMutations.Acquire(t.Context(), 1))
+			acquire := func(call context.Context, id string) <-chan epochSnapshot {
+				ch := make(chan epochSnapshot, 1)
+				go func() {
+					_, snapshot, err := f.s.requireRecordMutation(call, f.fence, mutationRecord{promptAttemptNamePrefix, id})
+					if err != nil {
+						t.Error(err)
+					}
+					ch <- snapshot
+				}()
+				synctest.Wait()
+				return ch
+			}
+			leader := acquire(ctx, "leader")
+			follower := acquire(t.Context(), "follower")
+			f.s.epochMutations.Release(1)
+			first, last := <-leader, <-follower
+			require.Same(t, first.batch, last.batch)
+			if strictLast {
+				first, last = last, first
+			}
+			cancel()
+			f.s.releaseControllerEpochMutation(first)
+			require.NotEmpty(t, f.lease(t).Annotations[annotationMutationToken])
+			f.s.releaseControllerEpochMutation(last)
+			if strictLast {
+				time.Sleep(150 * time.Millisecond)
+				synctest.Wait()
+			}
+			require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+		})
+	}
+}
+
+func TestStrictEpochLostAcquisitionAtCancellation(t *testing.T) {
+	f := newInterlockFixture(t)
+	ctx, cancel := context.WithCancel(store.WithStrictCallerDeadline(t.Context()))
+	defer cancel()
+	attempted := false
+	f.s.client = interceptor.NewClient(f.raw, interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if l, ok := obj.(*coordinationv1.Lease); ok && !attempted && l.Annotations[annotationMutationToken] != "" {
+				attempted = true
+				require.NoError(t, c.Update(ctx, l.DeepCopy(), opts...))
+				cancel()
+				return context.DeadlineExceeded
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
+	require.Error(t, f.s.WithControllerEpochMutation(ctx, f.fence, func(context.Context) error { t.Fatal("unexpected mutation"); return nil }))
+	require.Len(t, f.s.interlock.uncertain, 1)
+	require.NotEmpty(t, f.lease(t).Annotations[annotationMutationToken])
+	require.NoError(t, f.s.WithControllerEpochMutation(t.Context(), f.fence, func(context.Context) error { return nil }))
+	require.Empty(t, f.s.interlock.uncertain)
+	require.Empty(t, f.lease(t).Annotations[annotationMutationToken])
+}

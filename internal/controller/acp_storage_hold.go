@@ -210,7 +210,7 @@ func (d *ACPDispatcher) setTaskStorageRecordCondition(
 				changed = false
 				return nil
 			}
-			if err := scheduledRecoveryErr(ctx); err != nil {
+			if err := store.CallerDeadlineError(ctx); err != nil {
 				return err
 			}
 			if err := d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {

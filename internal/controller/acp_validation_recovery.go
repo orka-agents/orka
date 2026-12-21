@@ -99,13 +99,16 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	now := time.Now().UTC()
 	request := harnessv2.CancelPromptRequest{
 		Protocol: harnessv2.ProtocolVersion,
-		Metadata: mutationMetadataForTaskUID(runtimeFence, task, taskUID, "rc-"+strconv.FormatInt(now.UnixNano(), 36), true, now.Add(30*time.Second)),
-		Reason:   harnessv2.CancelReasonStreamDisconnected, SettlementDeadline: now.Add(20 * time.Second),
+		Metadata: mutationMetadataForTaskUID(runtimeFence, task, taskUID, "rc-"+strconv.FormatInt(now.UnixNano(), 36), true, runtimeCleanupExpiry(ctx, now.Add(30*time.Second))),
+		Reason:   harnessv2.CancelReasonStreamDisconnected, SettlementDeadline: runtimeCleanupExpiry(ctx, now.Add(20*time.Second)),
 	}
 	if err := sealMutation(&request.Metadata.RequestDigest, request); err != nil {
 		return err
 	}
 	if err := requireAgentRuntimeRecoveryFence(ctx, d.Store, fence); err != nil {
+		return err
+	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
 		return err
 	}
 	response, err := runtimeClient.CancelPrompt(ctx, sessionID, request)
@@ -120,9 +123,12 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 	if err != nil {
 		return err
 	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return err
+	}
 	deltaRequest := harnessv2.CreateWorkspaceDeltaRequest{
 		Protocol: harnessv2.ProtocolVersion,
-		Metadata: mutationMetadataForTaskUID(runtimeFence, task, taskUID, "rv-"+strconv.FormatInt(time.Now().UnixNano(), 36), true, time.Now().UTC().Add(30*time.Second)),
+		Metadata: mutationMetadataForTaskUID(runtimeFence, task, taskUID, "rv-"+strconv.FormatInt(time.Now().UnixNano(), 36), true, runtimeCleanupExpiry(ctx, time.Now().UTC().Add(30*time.Second))),
 		DeltaID:  harnessv2.WorkspaceDeltaID("delta-" + execution.PromptID), Intent: workspace.Intent,
 		VerifiedBaseline: baseline, PromptSettlementDigest: digest, Limits: acpWorkspaceDeltaLimits(task),
 	}
@@ -130,6 +136,9 @@ func (d *ACPDispatcher) finishAbandonedWorkspaceValidation(
 		return err
 	}
 	if err := requireAgentRuntimeRecoveryFence(ctx, d.Store, fence); err != nil {
+		return err
+	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
 		return err
 	}
 	delta, err := runtimeClient.CreateWorkspaceDelta(ctx, sessionID, deltaRequest)

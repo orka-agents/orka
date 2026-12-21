@@ -3044,7 +3044,7 @@ func TestScheduledStaleRecoveryCleanupUsesAttemptDeadline(t *testing.T) {
 			dispatcher := &ACPDispatcher{Store: control}
 			watchdog, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			defer stop()
-			ctx, cancel := context.WithTimeout(context.WithValue(t.Context(), scheduledRecoveryKey{}, true), 500*time.Millisecond)
+			ctx, cancel := context.WithTimeout(store.WithStrictCallerDeadline(t.Context()), 500*time.Millisecond)
 			defer cancel()
 			deadline, _ := ctx.Deadline()
 			var calls []string

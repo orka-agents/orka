@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -922,7 +923,7 @@ func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.Con
 	snapshot, err := s.awaitMutation(ctx, normalized, mode)
 	if err != nil {
 		if s.epochMutations != nil {
-			_ = s.releaseParked(context.Background())
+			_ = s.releaseParked(epochReleaseContext(ctx))
 			s.epochMutations.Release(1)
 		}
 		return ctx, epochSnapshot{}, err
@@ -930,6 +931,7 @@ func (s *Store) lockControllerEpochMutation(ctx context.Context, fence store.Con
 	if mode == batchedEpochMutation {
 		return ctx, snapshot, nil
 	}
+	snapshot.releaseCtx = epochReleaseContext(ctx)
 	work, cancel := context.WithDeadline(ctx, snapshot.writtenAt.Add(interlockWorkLimit))
 	snapshot.cancel = cancel
 	if err := work.Err(); err != nil {
@@ -1062,7 +1064,7 @@ func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.
 	if err := s.client.Update(ctx, updated); err != nil {
 		mapped := mapKubernetesError("acquire controller epoch mutation fence", err)
 		if !apierrors.IsConflict(err) {
-			s.reconcileFailedAcquisition(lease, current, id, written)
+			s.reconcileFailedAcquisition(ctx, lease, current, id, written)
 			return epochSnapshot{}, mapped
 		}
 		if mode == recoveryEpochMutation {
@@ -1078,19 +1080,22 @@ func (s *Store) acquireFreshMutation(ctx context.Context, lease *coordinationv1.
 		s.clearHandoff(ctx, lease)
 	}
 	if time.Since(written) >= interlockWorkLimit {
-		_ = s.removeOrRetry(context.Background(), snapshot, 0)
+		_ = s.removeOrRetry(epochReleaseContext(ctx), snapshot, 0)
 		return epochSnapshot{}, context.DeadlineExceeded
 	}
 	return snapshot, nil
 }
 
-func (s *Store) reconcileFailedAcquisition(lease *coordinationv1.Lease, current store.ControllerEpoch, id string, written time.Time) {
+func (s *Store) reconcileFailedAcquisition(parent context.Context, lease *coordinationv1.Lease, current store.ControllerEpoch, id string, written time.Time) {
 	lost := epochSnapshot{Epoch: current.Epoch, HolderID: current.HolderID,
 		MutationLease: lease, MutationToken: id, LocalMutationSlot: s.epochMutations != nil, writtenAt: written}
-	ctx, cancel := context.WithTimeout(context.Background(), interlockReleaseTimeout)
+	ctx, cancel := context.WithTimeout(epochReleaseContext(parent), interlockReleaseTimeout)
 	defer cancel()
 	observed := &coordinationv1.Lease{}
-	err := s.readClient().Get(ctx, types.NamespacedName{Namespace: lease.Namespace, Name: lease.Name}, observed)
+	err := store.CallerDeadlineError(ctx)
+	if err == nil {
+		err = s.readClient().Get(ctx, types.NamespacedName{Namespace: lease.Namespace, Name: lease.Name}, observed)
+	}
 	if err != nil || observed.ResourceVersion == lease.ResourceVersion {
 		if lost.LocalMutationSlot {
 			if s.interlock.uncertain == nil {
@@ -1117,7 +1122,16 @@ func controllerEpochMutationLock(lease *coordinationv1.Lease) (bool, time.Time, 
 	return true, expiresAt, nil
 }
 
+func epochReleaseContext(ctx context.Context) context.Context {
+	if ctx != nil && store.StrictCallerDeadline(ctx) {
+		return ctx
+	}
+	return context.Background()
+}
+
 func (s *Store) releaseControllerEpochMutation(snapshot epochSnapshot) {
+	releaseCtx := epochReleaseContext(snapshot.releaseCtx)
+	snapshot.releaseCtx = nil
 	if snapshot.cancel != nil {
 		snapshot.cancel()
 	}
@@ -1125,7 +1139,7 @@ func (s *Store) releaseControllerEpochMutation(snapshot epochSnapshot) {
 		if batch.permits != nil {
 			<-batch.permits
 		}
-		s.leaveMutationBatch(batch)
+		s.leaveMutationBatch(releaseCtx, batch)
 		return
 	}
 	if snapshot.LocalMutationSlot && s.epochMutations != nil {
@@ -1138,12 +1152,15 @@ func (s *Store) releaseControllerEpochMutation(snapshot epochSnapshot) {
 		s.park(snapshot, 0)
 		return
 	}
-	_ = s.removeOrRetry(context.Background(), snapshot, 0)
+	_ = s.removeOrRetry(releaseCtx, snapshot, 0)
 }
 
 func (s *Store) removeMutationToken(ctx context.Context, snapshot epochSnapshot) error {
 	lease := snapshot.MutationLease.DeepCopy()
-	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+	remove := func() error {
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		if lease.UID != snapshot.MutationLease.UID || lease.Annotations[annotationMutationToken] != snapshot.MutationToken || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != snapshot.HolderID {
 			return nil
 		}
@@ -1158,6 +1175,9 @@ func (s *Store) removeMutationToken(ctx context.Context, snapshot epochSnapshot)
 			if !apierrors.IsConflict(err) {
 				return err
 			}
+			if expired := store.CallerDeadlineError(ctx); expired != nil {
+				return expired
+			}
 			refreshed := &coordinationv1.Lease{}
 			key := types.NamespacedName{Namespace: lease.Namespace, Name: lease.Name}
 			if getErr := s.readClient().Get(ctx, key, refreshed); getErr != nil {
@@ -1167,5 +1187,21 @@ func (s *Store) removeMutationToken(ctx context.Context, snapshot epochSnapshot)
 			return err
 		}
 		return nil
+	}
+	if !store.StrictCallerDeadline(ctx) {
+		return retry.RetryOnConflict(retry.DefaultBackoff, remove)
+	}
+	var conflict error
+	err := wait.ExponentialBackoffWithContext(ctx, retry.DefaultBackoff, func(context.Context) (bool, error) {
+		err := remove()
+		if apierrors.IsConflict(err) {
+			conflict = err
+			return false, nil
+		}
+		return err == nil, err
 	})
+	if wait.Interrupted(err) && ctx.Err() == nil && conflict != nil {
+		return conflict
+	}
+	return err
 }

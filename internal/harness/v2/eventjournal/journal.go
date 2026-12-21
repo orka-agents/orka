@@ -1192,6 +1192,9 @@ func (s *State) appendMappedEventWithPlan(
 	plan *store.PlanState,
 	operation string,
 ) (*store.ExecutionEvent, bool, error) {
+	if s.journal.StrictCallerDeadline {
+		ctx = store.WithStrictCallerDeadline(ctx)
+	}
 	appendCtx := store.WithUsageAttribution(ctx, store.UsageAttribution{Model: s.journal.MapContext.normalized().Model})
 	key := identity.Key()
 	if isMappedToolTerminalEvent(*mapped) {

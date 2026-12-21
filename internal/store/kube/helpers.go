@@ -52,6 +52,7 @@ const (
 var dnsDigestEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 type epochSnapshot struct {
+	releaseCtx           context.Context
 	writtenAt            time.Time
 	reusable             bool
 	cancel               context.CancelFunc

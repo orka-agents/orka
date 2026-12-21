@@ -2846,7 +2846,7 @@ func (d *ACPDispatcher) finalizeRuntimeSessionPublicationForTaskUID(
 	}
 	finalizeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := scheduledRecoveryErr(finalizeCtx); err != nil {
+	if err := store.CallerDeadlineError(finalizeCtx); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -2935,7 +2935,7 @@ func (d *ACPDispatcher) deleteRuntimeSessionRequest(
 	}
 	deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := scheduledRecoveryErr(deleteCtx); err != nil {
+	if err := store.CallerDeadlineError(deleteCtx); err != nil {
 		return err
 	}
 	if _, err := runtimeClient.DeleteRuntimeSession(deleteCtx, sessionID, request); err != nil {
@@ -2958,7 +2958,7 @@ func runtimeSessionStatusForUID(
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := scheduledRecoveryErr(statusCtx); err != nil {
+	if err := store.CallerDeadlineError(statusCtx); err != nil {
 		return nil, nil, err
 	}
 	status, err := runtimeClient.Status(statusCtx)
@@ -4941,7 +4941,7 @@ func (d *ACPDispatcher) transitionAttempt(ctx context.Context, id string, fence 
 		step.SessionUID = binding.SessionUID
 		step.SessionLeaseGeneration = binding.SessionGeneration
 	}
-	if err := scheduledRecoveryErr(ctx); err != nil {
+	if err := store.CallerDeadlineError(ctx); err != nil {
 		return err
 	}
 	return step.Apply(ctx, d.Store)
@@ -5022,7 +5022,7 @@ func (d *ACPDispatcher) transitionDelivery(ctx context.Context, id string, fence
 	if err != nil {
 		return err
 	}
-	if err := scheduledRecoveryErr(ctx); err != nil {
+	if err := store.CallerDeadlineError(ctx); err != nil {
 		return err
 	}
 	_, err = d.Store.TransitionPromptAttemptDelivery(ctx, store.PromptAttemptDeliveryTransition{
@@ -6210,7 +6210,7 @@ func (d *ACPDispatcher) patchExecution(ctx context.Context, task *corev1alpha1.T
 			corev1alpha1.TaskExecutionStateCancelled, corev1alpha1.TaskExecutionStateOutcomeUnknown:
 		}
 		if err := admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			if err := scheduledRecoveryErr(ctx); err != nil {
+			if err := store.CallerDeadlineError(ctx); err != nil {
 				return err
 			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
@@ -6235,7 +6235,7 @@ func (d *ACPDispatcher) publishTaskResultReference(ctx context.Context, task *co
 		}
 		base := latest.DeepCopy()
 		latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
-		if err := scheduledRecoveryErr(ctx); err != nil {
+		if err := store.CallerDeadlineError(ctx); err != nil {
 			return err
 		}
 		if err := d.Client.Status().Patch(ctx, latest, client.MergeFrom(base)); err != nil {
@@ -7397,7 +7397,7 @@ func (d *ACPDispatcher) persistOutcomeUnknown(ctx context.Context, attemptID str
 		if digestErr != nil {
 			return digestErr
 		}
-		if err := scheduledRecoveryErr(ctx); err != nil {
+		if err := store.CallerDeadlineError(ctx); err != nil {
 			return err
 		}
 		if _, err := d.Store.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
@@ -7787,7 +7787,7 @@ func (d *ACPDispatcher) failTaskWithProjection(
 		latest.Status.Phase = phase
 		latest.Status.Message = message
 		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
-			if err := scheduledRecoveryErr(ctx); err != nil {
+			if err := store.CallerDeadlineError(ctx); err != nil {
 				return err
 			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
