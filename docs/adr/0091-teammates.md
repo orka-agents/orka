@@ -432,13 +432,24 @@ receipt. A late result cannot overwrite the receipt. Report `Suspended=True`
 only for the observed generation after outstanding execution and claims drain.
 Resume accepts fresh work without replaying cancelled entries or missed ticks.
 
-**Retire.** An admin deletes the resource. Close admission for the UID, stop
-and settle active work, expire queued entries and remove turn Tasks. A finalizer
-purges the family's epochs, messages, journal state, claims and deduplication
-receipts for that UID before completing. Fence stale retries with the retired UID.
-Release only the matching resource generation after cleanup.
-Never delete operator-provided resources. An object recreated under the same
-name starts empty.
+**Retire.** Install the finalizer before acquiring resources or admitting any
+input. On deletion, close reads and admission for that UID. Fence new claims
+and projections, settle active attempts, expire queued entries and wait for
+turn Tasks and their ordinary execution records to be removed. Cleanup alone
+retains authority to reconcile outstanding work.
+
+The finalizer purges **all** private records by namespace and full Teammate UID,
+including inbox entries, epochs, inputs, replies, handovers, journal and soul
+state, attempts, turn lineage, staged output, indexes, entry claims and every
+pending, terminal or deduplication receipt. Never depend on an inbox entry to
+find its related data. Each step is idempotent. A crash or unavailable provider
+leaves the object terminating and inaccessible until cleanup resumes.
+
+Verify no private data remains, then conditionally release only the matching
+resource claim and remove the finalizer. A retry after release treats an absent
+claim as complete and cannot release a successor's generation. Writes require
+a live, non-deleting UID and matching claim. Never delete operator-provided
+resources. An object recreated under the same name starts empty.
 
 ## Consequences
 
@@ -541,4 +552,7 @@ implementations as well as controller fixtures.
    Race suspend with completion and confirm resume starts no old work.
    Test rotation, retention, capability loss, disabled operation, deletion, name
    reuse and downgrade with an older reader. Confirm that generic readers and
-   consolidation see no private history throughout.
+   consolidation see no private history throughout. Interrupt deletion after
+   removing inbox entries with a staged reply and pending receipt still present.
+   Restart, verify reads remain closed, then verify an empty UID inventory before
+   finalizer removal. Replay an old completion against a same-name replacement.
