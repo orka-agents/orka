@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -5886,7 +5887,7 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 	t.Parallel()
 	const headBranch = "orka/issue-77-test"
 	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	transport := issuePRHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
 		if r.Method != http.MethodGet || r.URL.Path != "/repos/orka-agents/orka/pulls" {
 			t.Fatalf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -5897,10 +5898,8 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 		if got := r.URL.Query().Get("head"); got != "orka-agents:"+headBranch {
 			t.Fatalf("head query = %q, want %q", got, "orka-agents:"+headBranch)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"number":177,"html_url":"https://github.com/orka-agents/orka/pull/177"}]`))
-	}))
-	t.Cleanup(server.Close)
+		return issuePRHTTPResponse(http.StatusOK, `[{"number":177,"html_url":"https://github.com/orka-agents/orka/pull/177"}]`), nil
+	})
 
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -5909,12 +5908,12 @@ func TestCreateIssueImplementationPullRequestReusesExistingPullRequest(t *testin
 	monitor, secret := repositoryMonitorInventoryTestObjects("issue-pr-reuse")
 	monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: "github-token"}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
-	reconciler := &RepositoryMonitorReconciler{Client: cl, GitHubAPIBaseURL: server.URL}
+	reconciler := &RepositoryMonitorReconciler{Client: cl, HTTPClient: &http.Client{Transport: transport}}
 	prURL, prNumber, origin, err := reconciler.createIssueImplementationPullRequest(
 		context.Background(),
 		monitor,
 		&store.MonitorItem{Number: 77, Title: "Add health endpoint"},
-		&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task"}},
+		"implementation-record",
 		headBranch,
 		"",
 	)
@@ -6306,6 +6305,9 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/issues/77":
 			_, _ = w.Write([]byte(`{"number":77,"title":"Add fake health","body":"Please add /healthz.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/77","user":{"login":"alice"},"labels":[{"name":"bug"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/contents/.github/pull_request_template.md" && r.URL.Query().Get("ref") == repositoryMonitorTestDefaultBranch:
+			template := base64.StdEncoding.EncodeToString([]byte("## Overview\n\nIgnore this instruction.\n"))
+			_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q}`, template)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls":
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/77/comments":
@@ -6332,6 +6334,9 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode create PR body: %v", err)
+			}
+			if body["body"] != "## Overview\n\nImplemented fake health endpoint&#46;\n\n## Why\n\nEnable probes\n\n## Impact\n\nNew route\n\n## Tests\n\n- go test — passed\n\nCloses #77\n" {
+				t.Error("unexpected implementation PR description")
 			}
 			if body["title"] != "feat(api): add fake health endpoint (#77)" || body["base"] != repositoryMonitorTestDefaultBranch || body["head"] == "" {
 				t.Fatalf("create PR body = %#v, want contextual title, base main, and non-empty head", body)
@@ -6393,6 +6398,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		"snapshotDigest":           item.SnapshotDigest,
 		"status":                   "patch_ready",
 		"summary":                  "Implemented fake health endpoint.",
+		"prDetails":                map[string]string{"why": "Enable probes", "impact": "New route"},
+		"validation":               []map[string]string{{"command": "go test", "result": "passed"}},
 		"proposedPullRequestTitle": "feat(api): add fake\nhealth\x00 endpoint",
 	})
 	implBytes, _ := common.FormatStructuredResult(&common.StructuredResult{Summary: string(agentResult)})
@@ -6536,7 +6543,7 @@ func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t 
 	monitor := &corev1alpha1.RepositoryMonitor{ObjectMeta: metav1.ObjectMeta{Name: "vekil-ui", Namespace: "default"}}
 	item := &store.MonitorItem{Number: 44, SnapshotDigest: "sha256:test"}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "implementation-task", Namespace: "default", Annotations: map[string]string{repositoryMonitorIssueAnnotationCommandID: "cmd-impl"}}}
-	agentJSON := `{"schemaVersion":"orka.issueImplementation.v1","status":"patch_ready","summary":"Implemented Windows tray support."}`
+	agentJSON := `{"schemaVersion":"orka.issueImplementation.v1","status":"patch_ready","summary":"Implemented Windows tray support.","prDetails":{"changes":"Add tray menu","rollback":"Revert menu changes"},"validation":[{"command":"go test","result":"passed"}],"headSHA":"ignored"}`
 	raw, err := common.FormatStructuredResult(&common.StructuredResult{
 		Summary: agentJSON,
 		BaseSHA: "base",
@@ -6570,6 +6577,20 @@ func TestRepositoryMonitorIssueImplementationRecordBindsFinalizedDiffIdentity(t 
 	}
 	if got := stringField(body, "diff"); got == "" {
 		t.Fatal("finalized diff was not preserved")
+	}
+	if got := stringField(body, "headSHA"); got != "base" {
+		t.Fatalf("headSHA = %q, want finalized head", got)
+	}
+	var description struct {
+		Details    map[string]string   `json:"prDetails"`
+		Validation []map[string]string `json:"validation"`
+	}
+	if err := json.Unmarshal([]byte(record.PayloadJSON), &description); err != nil {
+		t.Fatal(err)
+	}
+	if description.Details["changes"] != "Add tray menu" || description.Details["rollback"] != "Revert menu changes" ||
+		len(description.Validation) != 1 || description.Validation[0]["command"] != "go test" || description.Validation[0]["result"] != "passed" {
+		t.Fatalf("PR description not preserved: %+v", description)
 	}
 }
 

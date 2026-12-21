@@ -830,6 +830,10 @@ func newUsageWorkflowGitHub(t *testing.T) *usageWorkflowGitHub {
 			body = map[string]any{"number": 77, "title": "Implement fixture", "body": "Add the fixture change.", "state": "open",
 				"html_url":   "https://github.com/" + usageWorkflowRepo + "/issues/77",
 				"updated_at": "2026-06-01T00:00:00Z", "labels": []any{}}
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/"+usageWorkflowRepo+"/contents/") &&
+			r.URL.Query().Get("ref") == "main":
+			http.NotFound(w, r)
+			return
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+usageWorkflowRepo+"/pulls":
 			body = []any{}
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/"+usageWorkflowRepo+"/pulls":

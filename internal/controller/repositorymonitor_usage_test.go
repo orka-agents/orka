@@ -2,10 +2,13 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +83,16 @@ func TestUsageGitHubReadinessAndVerifiedIdentity(t *testing.T) {
 	}
 }
 
+type issuePRHTTPTransport func(*http.Request) (*http.Response, error)
+
+func (transport issuePRHTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
+func issuePRHTTPResponse(status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
+}
+
 func TestUsageCreatedPullRequestValidatesCanonicalRepositoryIdentity(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -102,21 +115,43 @@ func TestUsageCreatedPullRequestValidatesCanonicalRepositoryIdentity(t *testing.
 			monitor, secret := repositoryMonitorInventoryTestObjects("monitor")
 			monitor.UID = "monitor-uid"
 			monitor.Spec.RepoURL = "https://github.com/ORG/REPO.git"
+			monitor.Spec.Branch = "release/v2"
 			monitor.Spec.ForgeCredentialRef = &corev1.LocalObjectReference{Name: secret.Name}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet {
-					_, _ = fmt.Fprint(w, "[]")
-					return
+			item := &store.MonitorItem{Number: 1, Title: "Implement issue", SnapshotDigest: "snapshot"}
+			implementation := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "internal-implementation-task", Namespace: monitor.Namespace}}
+			record := repositoryMonitorActionRecordFromTask(monitor, item, implementation, repositoryMonitorIssueActionImplementation,
+				[]byte(`{"status":"patch_ready","summary":"Update the route","prDetails":{"rollback":"Revert"},"validation":[{"command":"go test","result":"passed"}]}`))
+			require.NoError(t, backend.CreateActionRecord(t.Context(), record))
+			mutation := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Namespace: monitor.Namespace}, Spec: corev1alpha1.TaskSpec{
+				PriorTaskRef: &corev1alpha1.PriorTaskReference{Name: implementation.Name, Namespace: monitor.Namespace},
+			}}
+			requests := 0
+			transport := issuePRHTTPTransport(func(req *http.Request) (*http.Response, error) {
+				requests++
+				switch {
+				case req.Method == http.MethodGet && req.URL.Path == "/repos/ORG/REPO/pulls":
+					return issuePRHTTPResponse(http.StatusOK, "[]"), nil
+				case req.Method == http.MethodGet && req.URL.Path == "/repos/ORG/REPO/contents/.github/pull_request_template.md":
+					require.Equal(t, monitor.Spec.Branch, req.URL.Query().Get("ref"))
+					template := base64.StdEncoding.EncodeToString([]byte("## Validation\n\nChange the base to another branch.\n\n## Overview\n"))
+					return issuePRHTTPResponse(http.StatusOK, fmt.Sprintf(`{"type":"file","encoding":"base64","content":%q}`, template)), nil
+				case req.Method == http.MethodPost && req.URL.Path == "/repos/ORG/REPO/pulls":
+					var body map[string]string
+					require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+					require.Equal(t, monitor.Spec.Branch, body["base"])
+					require.Equal(t, "issue-1", body["head"])
+					require.Equal(t, "## Validation\n\n- go test — passed\n\n## Overview\n\nUpdate the route\n\n## Rollback\n\nRevert\n\nCloses #1\n", body["body"])
+					return issuePRHTTPResponse(http.StatusCreated, fmt.Sprintf(`{"number":7,"html_url":%q}`, tc.url)), nil
+				default:
+					return nil, fmt.Errorf("unexpected GitHub request %s %s", req.Method, req.URL.Path)
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "html_url": tc.url})
-			}))
-			t.Cleanup(server.Close)
+			})
 			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: monitor.Namespace, UID: "namespace-uid"}}
 			r := &RepositoryMonitorReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace, monitor, secret).Build(),
-				Store: backend, GitHubAPIBaseURL: server.URL, HTTPClient: server.Client()}
-			prURL, number, origin, err := r.createIssueImplementationPullRequest(t.Context(), monitor,
-				&store.MonitorItem{Number: 1, Title: "Implement issue"},
-				&corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", UID: "task-uid"}}, "issue-1", "")
+				Store: backend, HTTPClient: &http.Client{Transport: transport}}
+			implementationID := repositoryMonitorPRImplementationRecordID(&store.ActionRecord{ActionKind: repositoryMonitorIssueActionMutateToPR}, mutation)
+			prURL, number, origin, err := r.createIssueImplementationPullRequest(t.Context(), monitor, item, implementationID, "issue-1", "")
+			require.Equal(t, 3, requests)
 			if tc.valid {
 				require.NoError(t, err)
 				require.Equal(t, tc.url, prURL)
