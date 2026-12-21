@@ -49,6 +49,7 @@ const sidebars = {
           collapsed: false,
           items: [
             'guides/repository-monitors',
+            'guides/publication-comments',
             'guides/issue-to-pr-automation',
             'guides/repository-security-scanning',
             'guides/usage-and-pr-outcomes',

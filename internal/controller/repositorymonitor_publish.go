@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,9 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 	if !publish.Enabled {
 		return skip(repositoryMonitorPublishSkipDisabled, fmt.Sprintf("Pull request #%d review publishing skipped: publishing is disabled", item.Number), nil)
 	}
+	if repositoryMonitorReviewTaskCarriesForward(task) {
+		return skip(repositoryMonitorPublishSkipCarriedForward, fmt.Sprintf("Pull request #%d review publishing skipped: the review was carried forward from an earlier head", item.Number), nil)
+	}
 	if event := effectiveRepositoryMonitorPublishEvent(publish); event != repositoryMonitorPublishEventComment {
 		return skip(repositoryMonitorPublishSkipInvalidReviewResult, fmt.Sprintf("Pull request #%d review publishing skipped: unsupported publish event", item.Number), map[string]any{eventField: event})
 	}
@@ -243,6 +247,9 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 	if blockedLabel := repositoryMonitorBlockedLabel(monitor.Spec, currentPR.Labels); blockedLabel != "" {
 		return skip(repositoryMonitorPublishSkipBlockedLabel, fmt.Sprintf("Pull request #%d review publishing skipped: blocked label %q is present", item.Number, blockedLabel), map[string]any{"label": blockedLabel})
 	}
+	if !repositoryMonitorPullRequestAuthorAdmitted(monitor.Spec, *currentPR) {
+		return skip(repositoryMonitorSkipReasonAuthorNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: author is not selected", item.Number), nil)
+	}
 	if !repositoryMonitorPullRequestReviewed(monitor.Spec, *currentPR) {
 		return skip(repositoryMonitorPublishSkipNotIncluded, fmt.Sprintf("Pull request #%d review publishing skipped: no review label is present", item.Number), nil)
 	}
@@ -291,6 +298,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 			existingPublish.Phase = repositoryMonitorPublishPhaseSucceeded
 			existingPublish.GitHubReviewID = strconv.FormatInt(matchedReview.ID, 10)
 			existingPublish.GitHubReviewURL = matchedReview.HTMLURL
+			existingPublish.BodyDigest = repositoryMonitorBodyDigest(matchedReview.Body)
 			existingPublish.Error = ""
 			existingPublish.UpdatedAt = time.Now()
 			if err := r.Store.UpdateReviewPublishRecord(ctx, existingPublish); err != nil {
@@ -311,7 +319,7 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 		return skip(repositoryMonitorPublishSkipDuplicateSameHead, fmt.Sprintf("Pull request #%d review publishing skipped: GitHub already has an Orka review for this head", item.Number), nil)
 	}
 
-	body, comments, err := r.renderRepositoryMonitorGitHubReview(ctx, monitor, item, task, record, publishRecord.ID, token, owner, repository)
+	body, comments, findings, err := r.renderRepositoryMonitorGitHubReview(ctx, monitor, item, task, record, publishRecord.ID, token, owner, repository)
 	if err != nil {
 		return fail(repositoryMonitorGitHubPublishFailureReason(err), err.Error(), map[string]any{operationField: "inline_mapping"})
 	}
@@ -377,6 +385,8 @@ func (r *RepositoryMonitorReconciler) publishRepositoryMonitorReview(ctx context
 			return err
 		}
 	}
+	body = r.compactRepositoryMonitorReview(ctx, monitor, item, task, record, publishRecord.ID, response.ID, len(comments) > 0, findings, body, owner, repository, token)
+	publishRecord.BodyDigest = repositoryMonitorBodyDigest(body)
 	publishRecord.Phase = repositoryMonitorPublishPhaseSucceeded
 	publishRecord.GitHubReviewID = strconv.FormatInt(response.ID, 10)
 	publishRecord.GitHubReviewURL = response.HTMLURL
@@ -427,7 +437,7 @@ func (r *RepositoryMonitorReconciler) publishPendingRepositoryMonitorReviewRecor
 			if activeReservation {
 				published = true
 			}
-			if !shouldPublish {
+			if !shouldPublish || strings.TrimSpace(record.TaskName) == "" {
 				continue
 			}
 			var task corev1alpha1.Task
@@ -511,7 +521,8 @@ func repositoryMonitorPublishSkipReasonRecoverable(reason string) bool {
 		repositoryMonitorPublishSkipBaseBranchMismatch,
 		repositoryMonitorPublishSkipDraftPR,
 		repositoryMonitorPublishSkipBlockedLabel,
-		repositoryMonitorPublishSkipNotIncluded:
+		repositoryMonitorPublishSkipNotIncluded,
+		repositoryMonitorSkipReasonAuthorNotIncluded:
 		return true
 	default:
 		return false
@@ -580,8 +591,12 @@ func (r *RepositoryMonitorReconciler) finishRepositoryMonitorReviewPublish(ctx c
 	}
 	metadata["publishID"] = record.ID
 	metadata["phase"] = record.Phase
+	if record.ReviewTaskName != "" {
+		metadata[eventTaskNameField] = record.ReviewTaskName
+	}
 	if record.SkipReason != "" {
 		metadata["skipReason"] = record.SkipReason
+		metadata[eventReasonField] = record.SkipReason
 	}
 	if record.Error != "" {
 		metadata[errorField] = record.Error
@@ -702,25 +717,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorSucceededReviewPublishRec
 	return &records[0], nil
 }
 
-func (r *RepositoryMonitorReconciler) renderRepositoryMonitorGitHubReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, publishID, token, owner, repository string) (string, []repositoryMonitorPullRequestReviewComment, error) {
+func (r *RepositoryMonitorReconciler) renderRepositoryMonitorGitHubReview(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, publishID, token, owner, repository string) (string, []repositoryMonitorPullRequestReviewComment, []repositoryMonitorReviewFinding, error) {
 	findings, err := repositoryMonitorReviewFindingsFromRecord(record)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
+	links := r.repositoryMonitorReviewLinks(owner, repository, record.HeadSHA)
 	comments := []repositoryMonitorPullRequestReviewComment{}
 	if repositoryMonitorPublishInlineEnabled(monitor.Spec.Review.Publish) {
 		commentable, err := r.repositoryMonitorCommentableRightLines(ctx, owner, repository, token, item.Number)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		inlineCandidates := repositoryMonitorEligibleInlineFindings(repositoryMonitorNewInlineFindings(record, findings), commentable, monitor.Spec.Review.Publish)
 		if len(inlineCandidates) > 0 {
 			inlineCandidates, _ = r.deduplicateRepositoryMonitorInlineFindings(ctx, monitor, item, task, record, owner, repository, token, inlineCandidates)
 		}
-		comments = repositoryMonitorInlineCommentsForFindings(r.commentArt(), record, inlineCandidates, commentable, monitor.Spec.Review.Publish)
+		comments = repositoryMonitorInlineCommentsForFindings(r.commentArt(), record, inlineCandidates, commentable, monitor.Spec.Review.Publish, links.blob)
 	}
-	body := renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, publishID, findings)
-	return body, comments, nil
+	body := renderRepositoryMonitorReviewBody(r.commentArt(), monitor, item, task, record, publishID, findings, links)
+	return body, comments, findings, nil
 }
 
 func repositoryMonitorReviewFindingsFromRecord(record *store.ReviewRecord) ([]repositoryMonitorReviewFinding, error) {
@@ -734,48 +750,60 @@ func repositoryMonitorReviewFindingsFromRecord(record *store.ReviewRecord) ([]re
 	return findings, nil
 }
 
-func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, publishID string, findings []repositoryMonitorReviewFinding) string {
+type repositoryMonitorReviewLinks struct {
+	repo    string
+	commit  string
+	blob    string
+	threads map[string]string
+}
+
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewLinks(owner, repository, head string) repositoryMonitorReviewLinks {
+	repo := "https://" + repositoryMonitorWebHost(r.GitHubAPIBaseURL) + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repository)
+	head = url.PathEscape(strings.TrimSpace(head))
+	return repositoryMonitorReviewLinks{repo: repo, commit: repo + "/commit/" + head, blob: repo + "/blob/" + head}
+}
+
+func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor *corev1alpha1.RepositoryMonitor, item *store.MonitorItem, task *corev1alpha1.Task, record *store.ReviewRecord, publishID string, findings []repositoryMonitorReviewFinding, reviewed ...repositoryMonitorReviewLinks) string {
+	var links repositoryMonitorReviewLinks
+	if len(reviewed) > 0 {
+		links = reviewed[0]
+	}
 	var b strings.Builder
 	if verdict := strings.TrimSpace(record.Verdict); repositoryMonitorVerdictToken.MatchString(verdict) {
 		fmt.Fprintf(&b, "<!-- orka:review-verdict %s -->\n", verdict)
 	}
 	b.WriteString("## Orka review\n\n")
-	fmt.Fprintf(&b, "%s · `%s`", art.verdict(record.Verdict), shortRepositoryMonitorHead(record.HeadSHA))
+	head := security.MarkdownCodeSpan(shortRepositoryMonitorHead(record.HeadSHA))
+	if links.commit != "" {
+		head = repositoryMonitorMarkdownLink(head, links.commit)
+	}
+	fmt.Fprintf(&b, "%s · %s", art.verdict(record.Verdict), head)
 	if confidence := sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(record.Confidence), 80); confidence != "" {
 		fmt.Fprintf(&b, " · confidence %s", confidence)
 	}
 	b.WriteString("\n\n")
-	summary := renderRepositoryMonitorMarkdownField(record.Summary, repositoryMonitorReviewTextMaxRunes)
+	summary := renderRepositoryMonitorMarkdownField(record.Summary, repositoryMonitorReviewTextMaxRunes, links.blob)
+	for limit := repositoryMonitorReviewTextMaxRunes / 2; len(summary) > repositoryMonitorReviewTextMaxRunes*utf8.UTFMax; limit /= 2 {
+		summary = renderRepositoryMonitorMarkdownField(record.Summary, limit, links.blob)
+	}
 	if summary == "" {
 		summary = "Orka completed a structured pull request review."
 	}
 	b.WriteString(summary)
 	b.WriteString("\n\n")
-	var open, outside, fixed []repositoryMonitorReviewFinding
-	for _, finding := range findings {
-		if finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive {
-			continue
-		}
-		switch {
-		case !repositoryMonitorFindingOpen(finding):
-			if finding.ResolvedHead == record.HeadSHA {
-				fixed = append(fixed, finding)
-			}
-		case finding.OutsideChanges && !repositoryMonitorFindingBlocks(monitor.Spec, finding):
-			outside = append(outside, finding)
-		default:
-			open = append(open, finding)
-		}
-	}
+	sections := repositoryMonitorReviewFindingSections(monitor, record, findings)
+	rows := make([][][2]string, len(sections))
 	reserved := 0
-	for _, list := range [][]repositoryMonitorReviewFinding{open, fixed, outside} {
-		for _, finding := range list {
-			reserved += len(renderRepositoryMonitorFindingTitle(art, finding)) + len("- \n")
+	for index, section := range sections {
+		for _, finding := range section.findings {
+			short, full := renderRepositoryMonitorReviewFindingRow(art, record, finding, links)
+			rows[index] = append(rows[index], [2]string{short, full})
+			reserved += len(short) + len("- \n")
 		}
 	}
 	shortened, omitted := 0, 0
-	writeFinding := func(finding repositoryMonitorReviewFinding, full, short string) {
-		reserved -= len(renderRepositoryMonitorFindingTitle(art, finding)) + len("- \n")
+	writeFinding := func(short, full string) {
+		reserved -= len(short) + len("- \n")
 		switch {
 		case b.Len()+len("- \n")+len(full)+reserved <= repositoryMonitorReviewFindingsBudgetBytes:
 			b.WriteString("- " + full + "\n")
@@ -786,38 +814,25 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 			omitted++
 		}
 	}
-	if len(open) == 0 && len(outside) == 0 {
+	if len(sections[0].findings) == 0 && len(sections[2].findings) == 0 {
 		b.WriteString("No open findings.\n\n")
-	} else if len(open) > 0 {
-		fmt.Fprintf(&b, "### To fix (%d)\n\n", len(open))
-		for _, finding := range open {
-			if strings.TrimSpace(finding.AlreadyRaised) != "" {
-				line := renderRepositoryMonitorAlreadyRaisedFindingLine(art, finding)
-				writeFinding(finding, line, line)
-				continue
-			}
-			since := ""
-			if finding.FirstHead != "" && finding.FirstHead != record.HeadSHA {
-				since = fmt.Sprintf(" _(open since `%s`)_", shortRepositoryMonitorHead(finding.FirstHead))
-			}
-			writeFinding(finding, renderRepositoryMonitorFindingSummary(art, finding, since), renderRepositoryMonitorFindingTitle(art, finding)+since)
-		}
-		b.WriteString("\n")
 	}
-	if len(fixed) > 0 {
-		fmt.Fprintf(&b, "### Fixed in this commit (%d)\n\n", len(fixed))
-		for _, finding := range fixed {
-			title := renderRepositoryMonitorFindingTitle(art, finding)
-			writeFinding(finding, title, title)
+	for index, section := range sections {
+		if len(section.findings) == 0 {
+			continue
+		}
+		if index == 0 {
+			fmt.Fprintf(&b, "### %s (%d)\n\n", section.title, len(section.findings))
+		} else {
+			fmt.Fprintf(&b, "<details><summary>%s (%d)</summary>\n\n", section.title, len(section.findings))
+		}
+		for _, row := range rows[index] {
+			writeFinding(row[0], row[1])
 		}
 		b.WriteString("\n")
-	}
-	if len(outside) > 0 {
-		fmt.Fprintf(&b, "### Outside the new changes, not blocking (%d)\n\n", len(outside))
-		for _, finding := range outside {
-			writeFinding(finding, renderRepositoryMonitorFindingSummary(art, finding, ""), renderRepositoryMonitorFindingTitle(art, finding))
+		if index != 0 {
+			b.WriteString("</details>\n\n")
 		}
-		b.WriteString("\n")
 	}
 	if shortened > 0 || omitted > 0 {
 		fmt.Fprintf(&b, "_To fit GitHub's size limit, %d findings are shown by title only and %d are omitted; Orka's review record keeps every finding._\n\n", shortened, omitted)
@@ -825,6 +840,50 @@ func renderRepositoryMonitorReviewBody(art repositoryMonitorCommentArt, monitor 
 	b.WriteString(renderRepositoryMonitorValidationSection(record))
 	b.WriteString(repositoryMonitorReviewMarker(monitor, item.Number, record.HeadSHA, repositoryMonitorReviewRunID(task), record.ID, publishID))
 	return b.String()
+}
+
+type repositoryMonitorReviewFindingSection struct {
+	title    string
+	findings []repositoryMonitorReviewFinding
+}
+
+func repositoryMonitorReviewFindingSections(monitor *corev1alpha1.RepositoryMonitor, record *store.ReviewRecord, findings []repositoryMonitorReviewFinding) []repositoryMonitorReviewFindingSection {
+	var open, nonblocking, fixed []repositoryMonitorReviewFinding
+	for _, finding := range findings {
+		if finding.SecuritySensitive && !monitor.Spec.Review.Publish.PostSecuritySensitive {
+			continue
+		}
+		switch {
+		case !repositoryMonitorFindingOpen(finding):
+			if finding.ResolvedHead == record.HeadSHA {
+				fixed = append(fixed, finding)
+			}
+		case !repositoryMonitorFindingBlocks(monitor.Spec, finding):
+			nonblocking = append(nonblocking, finding)
+		default:
+			open = append(open, finding)
+		}
+	}
+	return []repositoryMonitorReviewFindingSection{{"To fix", open}, {"Fixed in this commit", fixed}, {"Not blocking", nonblocking}}
+}
+
+func renderRepositoryMonitorReviewFindingRow(art repositoryMonitorCommentArt, record *store.ReviewRecord, finding repositoryMonitorReviewFinding, links repositoryMonitorReviewLinks) (string, string) {
+	state := " _(New)_"
+	if !repositoryMonitorFindingOpen(finding) {
+		state = " _(Fixed)_"
+	} else if finding.FirstHead != "" && finding.FirstHead != record.HeadSHA {
+		state = " _(open since " + security.MarkdownCodeSpan(shortRepositoryMonitorHead(finding.FirstHead)) + ")_"
+	}
+	if thread := links.threads[finding.ID]; thread != "" {
+		title := sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Untitled finding")), 240)
+		line := art.priority(finding.Priority, thread) + " " + repositoryMonitorMarkdownLink(repositoryMonitorMarkdownLinkLabel.Replace(title), thread) + state
+		return line, line
+	}
+	if strings.TrimSpace(finding.AlreadyRaised) != "" && repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL) != "" {
+		line := renderRepositoryMonitorAlreadyRaisedFindingLine(art, finding, links.blob) + state
+		return line, line
+	}
+	return renderRepositoryMonitorFindingTitle(art, finding, links.blob) + state, renderRepositoryMonitorFindingSummary(art, finding, state, links.blob)
 }
 
 func renderRepositoryMonitorValidationSection(record *store.ReviewRecord) string {
@@ -857,14 +916,18 @@ func repositoryMonitorNewInlineFindings(record *store.ReviewRecord, findings []r
 	return inline
 }
 
-func renderRepositoryMonitorAlreadyRaisedFindingLine(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding) string {
-	title := renderRepositoryMonitorFindingTitle(art, finding)
+func renderRepositoryMonitorAlreadyRaisedFindingLine(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, blob ...string) string {
+	threadURL := repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL)
+	title := renderRepositoryMonitorFindingTitle(art, finding, blob...)
+	if threadURL != "" {
+		title = strings.Replace(title, art.priority(finding.Priority), art.priority(finding.Priority, threadURL), 1)
+	}
 	location := ""
-	if where := repositoryMonitorFindingLocation(finding); where != "" {
+	if where := repositoryMonitorReviewFindingLocation(finding, firstNonEmptyString(blob...)); where != "" {
 		location = " · " + where
 	}
 	threadID := security.MarkdownCodeSpan(sanitizeRepositoryMonitorReviewText(finding.AlreadyRaised, 128))
-	if threadURL := repositoryMonitorSafeThreadURL(finding.AlreadyRaisedURL); threadURL != "" {
+	if threadURL != "" {
 		if button := art.button(repositoryMonitorButtonThread, threadURL); button != "" {
 			return fmt.Sprintf("%s%s — already raised %s", title, location, button)
 		}
@@ -885,8 +948,11 @@ func repositoryMonitorSafeThreadURL(raw string) string {
 	return parsed.String()
 }
 
-func renderRepositoryMonitorFindingTitle(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding) string {
+func renderRepositoryMonitorFindingTitle(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, blob ...string) string {
 	title := repositoryMonitorInlineMarkdownText(sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Untitled finding")), 240))
+	if base := firstNonEmptyString(blob...); base != "" {
+		title = repositoryMonitorLinkFileReferences(title, base)
+	}
 	return fmt.Sprintf("%s **%s**", art.priority(finding.Priority), title)
 }
 
@@ -894,17 +960,17 @@ func repositoryMonitorInlineMarkdownText(value string) string {
 	return strings.NewReplacer(`\`, `\\`, "`", "\\`").Replace(value)
 }
 
-func renderRepositoryMonitorFindingSummary(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, note string) string {
+func renderRepositoryMonitorFindingSummary(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, note string, blob ...string) string {
 	indent := strings.NewReplacer("\n", "\n  ")
-	head := renderRepositoryMonitorFindingTitle(art, finding)
-	if where := repositoryMonitorFindingLocation(finding); where != "" {
+	head := renderRepositoryMonitorFindingTitle(art, finding, blob...)
+	if where := repositoryMonitorReviewFindingLocation(finding, firstNonEmptyString(blob...)); where != "" {
 		head += " · " + where
 	}
 	parts := []string{head + note}
-	if body := renderRepositoryMonitorMarkdownField(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
+	if body := renderRepositoryMonitorMarkdownField(finding.Body, repositoryMonitorReviewFindingMaxRunes, blob...); body != "" {
 		parts = append(parts, indent.Replace(body))
 	}
-	if recommendation := renderRepositoryMonitorMarkdownField(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
+	if recommendation := renderRepositoryMonitorMarkdownField(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes, blob...); recommendation != "" {
 		parts = append(parts, "**Suggested fix:**", indent.Replace(recommendation))
 	}
 	return strings.Join(parts, "\n\n  ")
@@ -930,7 +996,7 @@ func repositoryMonitorEligibleInlineFindings(findings []repositoryMonitorReviewF
 	return eligible
 }
 
-func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt, record *store.ReviewRecord, findings []repositoryMonitorReviewFinding, commentable map[string]map[int64]struct{}, publish corev1alpha1.RepositoryMonitorReviewPublishSpec) []repositoryMonitorPullRequestReviewComment {
+func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt, record *store.ReviewRecord, findings []repositoryMonitorReviewFinding, commentable map[string]map[int64]struct{}, publish corev1alpha1.RepositoryMonitorReviewPublishSpec, blob ...string) []repositoryMonitorPullRequestReviewComment {
 	maxComments := effectiveRepositoryMonitorInlineMaxComments(publish)
 	if maxComments == 0 {
 		return nil
@@ -942,37 +1008,42 @@ func repositoryMonitorInlineCommentsForFindings(art repositoryMonitorCommentArt,
 			break
 		}
 		path := strings.TrimSpace(finding.File)
-		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) {
+		if path == "" || finding.Line <= 0 || !repositoryMonitorPriorityAtOrAbove(finding.Priority, minPriority) || (finding.SecuritySensitive && !publish.PostSecuritySensitive) {
 			continue
 		}
 		lines := commentable[path]
 		if _, ok := lines[finding.Line]; !ok {
 			continue
 		}
-		body := renderRepositoryMonitorInlineFinding(art, record, finding)
-		comments = append(comments, repositoryMonitorPullRequestReviewComment{Path: path, Line: finding.Line, Side: "RIGHT", Body: body})
+		comments = append(comments, repositoryMonitorPullRequestReviewComment{Path: path, Line: finding.Line, Side: "RIGHT", Body: renderRepositoryMonitorInlineFinding(art, record, finding, blob...)})
 	}
 	return comments
 }
 
-func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, record *store.ReviewRecord, finding repositoryMonitorReviewFinding) string {
-	var b strings.Builder
-	b.WriteString(art.inlineTitle(finding.Priority, sanitizeRepositoryMonitorPublishedText(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Orka finding")), 240)))
-	b.WriteString("\n\n")
-	if body := renderRepositoryMonitorMarkdownField(finding.Body, repositoryMonitorReviewFindingMaxRunes); body != "" {
-		b.WriteString(body)
-		b.WriteString("\n\n")
-	}
-	if recommendation := renderRepositoryMonitorMarkdownField(finding.Recommendation, repositoryMonitorReviewFindingMaxRunes); recommendation != "" {
-		b.WriteString("**Suggested fix:**\n\n")
-		b.WriteString(recommendation)
-		b.WriteString("\n\n")
-	}
+func renderRepositoryMonitorInlineFinding(art repositoryMonitorCommentArt, record *store.ReviewRecord, finding repositoryMonitorReviewFinding, blob ...string) string {
 	marker := fmt.Sprintf("<!-- orka:repo-monitor-inline review=%s -->", sanitizeRepositoryMonitorReviewText(record.ID, 160))
 	if finding.ID != "" {
 		marker = fmt.Sprintf("<!-- orka:repo-monitor-inline review=%s finding=%s -->", sanitizeRepositoryMonitorReviewText(record.ID, 160), sanitizeRepositoryMonitorReviewText(finding.ID, 40))
 	}
-	return boundedString(b.String(), repositoryMonitorReviewInlineMaxRunes-utf8.RuneCountInString(marker)) + marker
+	limit := repositoryMonitorReviewInlineMaxRunes - utf8.RuneCountInString(marker)
+	content := renderRepositoryMonitorInlineFindingContent(art, finding, blob...)
+	if len(blob) > 0 && utf8.RuneCountInString(content) > limit {
+		content = renderRepositoryMonitorInlineFindingContent(art, finding)
+	}
+	return boundedString(content, limit) + marker
+}
+
+func renderRepositoryMonitorInlineFindingContent(art repositoryMonitorCommentArt, finding repositoryMonitorReviewFinding, blob ...string) string {
+	var b strings.Builder
+	title := renderRepositoryMonitorMarkdownField(repositoryMonitorOneLine(firstNonEmptyString(finding.Title, "Orka finding")), 240, blob...)
+	b.WriteString(art.inlineTitle(finding.Priority, title))
+	b.WriteString("\n\n")
+	for _, field := range []struct{ prefix, text string }{{"", finding.Body}, {"**Suggested fix:**\n\n", finding.Recommendation}} {
+		if text := renderRepositoryMonitorMarkdownField(field.text, repositoryMonitorReviewFindingMaxRunes, blob...); text != "" {
+			b.WriteString(field.prefix + text + "\n\n")
+		}
+	}
+	return b.String()
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorCommentableRightLines(ctx context.Context, owner, repository, token string, number int64) (map[string]map[int64]struct{}, error) {
@@ -1067,13 +1138,108 @@ func sanitizeRepositoryMonitorReviewText(value string, maxRunes int) string {
 	return neutralizeRepositoryMonitorActiveText(neutralizeRepositoryMonitorMentions(boundedString(value, maxRunes)))
 }
 
-func renderRepositoryMonitorMarkdownField(value string, maxRunes int) string {
+var repositoryMonitorMarkdownLinkLabel = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `*`, `\*`, `_`, `\_`, "`", "\\`", "|", `\|`)
+
+var repositoryMonitorFileReference = regexp.MustCompile(`\[[^\n]*?\]\x{200B}?(?:\([^\n]*?\)|\[[^\n]*?\]|:[^\n]*)|<[^<>\n]+>|[\w+.-]+:\x{200B}?//\S+|` + "`+[^`\n]+`+" + `|[\pL\pN_@.%+\x{200B}/-]+:[1-9][0-9]*\b`)
+
+var repositoryMonitorFileReferenceParts = regexp.MustCompile(`^(.+):([1-9][0-9]*)$`)
+
+func repositoryMonitorMarkdownLink(label, href string) string {
+	href = strings.NewReplacer("(", "%28", ")", "%29", "<", "%3C", ">", "%3E").Replace(href)
+	return "[" + label + "](" + href + ")"
+}
+
+func repositoryMonitorFilePermalink(blob, path string, line int64) string {
+	if blob == "" || line <= 0 || path == "" || strings.ContainsAny(path, "\r\n\\") {
+		return ""
+	}
+	segments := strings.Split(strings.TrimPrefix(path, "./"), "/")
+	for index, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return ""
+		}
+		segments[index] = url.PathEscape(segment)
+	}
+	return fmt.Sprintf("%s/%s#L%d", blob, strings.Join(segments, "/"), line)
+}
+
+func repositoryMonitorReviewFindingLocation(finding repositoryMonitorReviewFinding, blob string) string {
+	label := repositoryMonitorFindingLocation(finding)
+	path := strings.TrimSpace(finding.File)
+	if path == redactRepositoryMonitorReviewText(path) {
+		if href := repositoryMonitorFilePermalink(blob, path, finding.Line); href != "" {
+			return repositoryMonitorMarkdownLink(label, href)
+		}
+	}
+	return label
+}
+
+func repositoryMonitorLinkFileReferences(text, blob string) string {
+	if blob == "" {
+		return text
+	}
+	var result strings.Builder
+	end := 0
+	for _, match := range repositoryMonitorFileReference.FindAllStringIndex(text, -1) {
+		start, stop := match[0], match[1]
+		reference := text[start:stop]
+		if strings.HasPrefix(reference, "[") || strings.HasPrefix(reference, "<") || strings.Contains(reference, "//") ||
+			(start > 0 && strings.ContainsRune("/\\:#`", rune(text[start-1]))) {
+			continue
+		}
+		if strings.HasPrefix(reference, "`") {
+			if strings.HasPrefix(reference, "``") || strings.HasSuffix(reference, "``") {
+				continue
+			}
+			reference = strings.Trim(reference, "`")
+		}
+		parts := repositoryMonitorFileReferenceParts.FindStringSubmatch(reference)
+		if parts == nil || strings.ContainsAny(parts[1], ":[]<>") {
+			continue
+		}
+		if !strings.ContainsAny(parts[1], "./") && (strings.ContainsAny(parts[1], " \t") || !strings.ContainsAny(parts[1], "ABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+			continue
+		}
+		line, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		path := strings.ReplaceAll(parts[1], "\u200b", "")
+		if href := repositoryMonitorFilePermalink(blob, path, line); href != "" {
+			result.WriteString(text[end:start])
+			result.WriteString(repositoryMonitorMarkdownLink(security.MarkdownCodeSpan(reference), href))
+			end = stop
+		}
+	}
+	result.WriteString(text[end:])
+	return result.String()
+}
+
+var repositoryMonitorMarkdownContainerPrefix = regexp.MustCompile(`^(?: {0,3}(?:>[ \t]?|(?:[-*+]|[0-9]{1,9}[.)])[ \t]+))*`)
+
+func renderRepositoryMonitorMarkdownField(value string, maxRunes int, blobs ...string) string {
 	text := sanitizeRepositoryMonitorPublishedText(value, maxRunes)
+	blob := firstNonEmptyString(blobs...)
+	var result strings.Builder
 	var fence, closing string
-	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		indent := len(line) - len(trimmed)
+	quoteDepth := 0
+	for index, line := range strings.Split(text, "\n") {
+		if index > 0 {
+			result.WriteByte('\n')
+		}
+		prefix := repositoryMonitorMarkdownContainerPrefix.FindString(line)
+		if fence != "" && strings.Count(prefix, ">") != quoteDepth {
+			prefix = ""
+		}
+		content := line[len(prefix):]
+		trimmed := strings.TrimLeft(content, " ")
+		indent := len(content) - len(trimmed)
+		inFence := fence != ""
 		if indent > 3 || trimmed == "" || (trimmed[0] != '`' && trimmed[0] != '~') {
+			if !inFence && indent <= 3 && !strings.HasPrefix(trimmed, "\t") {
+				content = repositoryMonitorLinkFileReferences(content, blob)
+			}
+			result.WriteString(prefix + content)
 			continue
 		}
 		tail := strings.TrimLeft(trimmed, trimmed[:1])
@@ -1084,13 +1250,23 @@ func renderRepositoryMonitorMarkdownField(value string, maxRunes int) string {
 			}
 		} else if length >= 3 && (trimmed[0] != '`' || !strings.ContainsRune(tail, '`')) {
 			fence = trimmed[:length]
-			closing = line[:indent+length]
+			quoteDepth = strings.Count(prefix, ">")
+			closing = strings.Map(func(r rune) rune {
+				if r == '>' || r == ' ' || r == '\t' {
+					return r
+				}
+				return ' '
+			}, prefix) + content[:indent+length]
 		}
+		if !inFence && fence == "" {
+			content = repositoryMonitorLinkFileReferences(content, blob)
+		}
+		result.WriteString(prefix + content)
 	}
 	if fence != "" {
-		return text + "\n" + closing
+		result.WriteString("\n" + closing)
 	}
-	return text
+	return result.String()
 }
 
 func redactRepositoryMonitorReviewText(value string) string {
@@ -1233,30 +1409,34 @@ func (r *RepositoryMonitorReconciler) listRepositoryMonitorPullRequestFiles(ctx 
 	return files, nil
 }
 
-func (r *RepositoryMonitorReconciler) listRepositoryMonitorCompareFiles(ctx context.Context, owner, repository, token, baseSHA, headSHA string) ([]repositoryMonitorPullRequestFileResponse, error) {
+func (r *RepositoryMonitorReconciler) listRepositoryMonitorCompareFiles(ctx context.Context, owner, repository, token, baseSHA, headSHA string) (repositoryMonitorCompareResponse, error) {
 	baseSHA, headSHA = strings.TrimSpace(baseSHA), strings.TrimSpace(headSHA)
 	if baseSHA == "" || headSHA == "" {
-		return nil, fmt.Errorf("pull request base and head SHAs are required to bind the review context")
+		return repositoryMonitorCompareResponse{}, fmt.Errorf("pull request base and head SHAs are required to bind the review context")
 	}
-	return r.fetchRepositoryMonitorCompareFilesPage(ctx, owner, repository, token, baseSHA, headSHA, 1)
+	return r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA)
 }
 
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompareFilesPage(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) ([]repositoryMonitorPullRequestFileResponse, error) {
-	compare, err := r.fetchRepositoryMonitorCompare(ctx, owner, repository, token, baseSHA, headSHA, page)
-	return compare.Files, err
+type repositoryMonitorCompareCommit struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
 }
 
 type repositoryMonitorCompareResponse struct {
-	Status string                                     `json:"status"`
-	Files  []repositoryMonitorPullRequestFileResponse `json:"files"`
+	MergeBase repositoryMonitorCompareCommit             `json:"merge_base_commit"`
+	Status    string                                     `json:"status"`
+	Files     []repositoryMonitorPullRequestFileResponse `json:"files"`
+	Commits   []repositoryMonitorCompareCommit           `json:"commits"`
 }
 
-func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string, page int) (repositoryMonitorCompareResponse, error) {
+func (r *RepositoryMonitorReconciler) fetchRepositoryMonitorCompare(ctx context.Context, owner, repository, token, baseSHA, headSHA string) (repositoryMonitorCompareResponse, error) {
 	baseURL := strings.TrimRight(r.GitHubAPIBaseURL, "/")
 	if baseURL == "" {
 		baseURL = repositoryMonitorDefaultGitHubAPIBaseURL
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s?per_page=%d&page=%d", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(baseSHA), url.PathEscape(headSHA), repositoryMonitorGitHubPerPage, page)
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s?per_page=%d&page=1", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(baseSHA), url.PathEscape(headSHA), repositoryMonitorGitHubPerPage)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return repositoryMonitorCompareResponse{}, err

@@ -179,7 +179,7 @@ func jobPodAttemptScore(pod *corev1.Pod) int {
 		return 3
 	case corev1.PodFailed:
 		return 2
-	default:
-		return 1
+	case corev1.PodPending, corev1.PodUnknown:
 	}
+	return 1
 }

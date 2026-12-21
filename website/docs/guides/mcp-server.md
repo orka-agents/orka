@@ -30,6 +30,9 @@ use a separate pool of half as many wait slots (at least one), so waits never bl
 approvals, cancellations, or other requests. Excess requests and waits receive HTTP 429
 with `Retry-After`, or a busy error for a wait.
 
+For Helm installs, set `controller.mcp.enabled=true` and optionally add
+`--mcp-max-concurrent=<limit>` to `controller.extraArgs`.
+
 A request body may be at most 1 MiB, measured after any `Content-Encoding` (`gzip`,
 `deflate`, `br`, or `zstd`) is removed; a compressed body that expands past the limit
 is refused with HTTP 413 without being expanded.

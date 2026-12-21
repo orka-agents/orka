@@ -16,7 +16,7 @@ import (
 
 var repositoryMonitorActiveEmbedPattern = regexp.MustCompile(`(?im)!\[|<(img|picture|source|a|video|audio|iframe)\b|\]\(|\]\[|^\s{0,3}\[[^\]]+\]:|<https?:|https?://|www\.`)
 
-var repositoryMonitorDefaultArtMarkup = regexp.MustCompile(`<img alt="[A-Za-z0-9 ]+" height="20" align="absmiddle" src="https://orka-agents\.github\.io/orka/bot/v1/badge-[a-z0-9-]+\.svg">|` +
+var repositoryMonitorDefaultArtMarkup = regexp.MustCompile(`<a href="` + regexp.QuoteMeta(repositoryMonitorCommentImagesURL) + `"><img alt="[A-Za-z0-9 ]+" height="20" align="absmiddle" src="https://orka-agents\.github\.io/orka/bot/v1/badge-[a-z0-9-]+\.svg"></a>|` +
 	`<a href="https://orka-agents\.github\.io/orka/"><picture><source media="\(prefers-color-scheme: dark\)" srcset="https://orka-agents\.github\.io/orka/bot/v1/panel-[a-z-]+-dark\.svg"><img alt="[A-Za-z ]+" width="760" src="https://orka-agents\.github\.io/orka/bot/v1/panel-[a-z-]+-light\.svg"></picture></a>`)
 
 var repositoryMonitorPublishedTextArts = map[string]repositoryMonitorCommentArt{

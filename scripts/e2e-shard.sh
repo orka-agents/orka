@@ -21,7 +21,7 @@ declare -A shard_files=(
   [general-scheduling]='scheduled_task|fake_forge'
   [general-coordination]='coordination_advanced|agent_runtime_matrix'
   [general-core]='controller_features|autonomous_mode|tools|task_lifecycle|otel_genai|coordination|webhook'
-  [agent-lifecycle]='agent_runtime_lifecycle'
+  [agent-lifecycle]='agent_runtime_codex|ahp_host|native_session_migration'
   [agent-evals]='aimock_runtime_eval|aimock_authorization_eval'
 )
 

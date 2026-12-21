@@ -70,6 +70,10 @@ func (s *lifecycleProbeState) probeAcceptedPromptReplay(
 			return observed, fmt.Errorf("identical accepted prompt admission classification disagrees with its settlement terminal event")
 		}
 		observed.settlement = duplicate.Settlement
+	case harnessv2.RequestClassificationFresh, harnessv2.RequestClassificationDuplicate,
+		harnessv2.RequestClassificationDigestConflict, harnessv2.RequestClassificationStaleFence,
+		harnessv2.RequestClassificationExpired:
+		fallthrough
 	default:
 		return observed, fmt.Errorf("identical accepted prompt admission classified as %q, want already_accepted or settled", duplicate.Classification.Class)
 	}

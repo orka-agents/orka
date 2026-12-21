@@ -56,6 +56,19 @@ docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
   "$ACP_COPILOT_RUNTIME_IMG" "$ACP_OPENCODE_RUNTIME_IMG"
 ```
 
+## Compact controller for a single node
+
+Use `docker build --target single-node-controller -t orka-controller:single-node .`
+to build the manager, admission server, SCM egress proxy and provider auth
+proxy in one image. A build without a target keeps all six binaries.
+
+The compact image omits the host agent and the compatibility router. Leave agent
+hosts disabled, or set `controller.agentHosts.agentImage` to a separate
+digest-pinned image containing `/orka-host-agent`, before enabling them. An empty
+setting inherits the controller image and would leave that sidecar unable to start.
+Deploy the [shared compatibility API](../operations/shared-compatibility-api.md)
+router from an image built without a target.
+
 ## Install the development chart
 
 Install the development chart from `manifest_staging/charts/orka`. It matches

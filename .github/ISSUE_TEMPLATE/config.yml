@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/orka-agents/orka/blob/main/SECURITY.md
+    about: Please don't report security vulnerabilities in a public issue. Follow SECURITY.md instead.

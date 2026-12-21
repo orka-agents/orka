@@ -7,6 +7,8 @@ MIT License - see LICENSE file for details.
 package redact
 
 import (
+	"regexp"
+	"regexp/syntax"
 	"strings"
 	"testing"
 )
@@ -150,4 +152,68 @@ func TestSensitiveTextRedactsWebhookPathsAndConnectionStringKeys(t *testing.T) {
 			t.Fatalf("SensitiveText(%q) = %q, want %q", input, got, want)
 		}
 	}
+}
+
+func TestSensitiveTextSeparatorGuards(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		pattern    *regexp.Regexp
+		separators string
+	}{
+		{authorizationQuotedHeaderRe, ":="},
+		{authorizationHeaderRe, ":="},
+		{txnTokenHeaderRe, ":="},
+		{cookieHeaderRe, ":="},
+		{sensitiveAssignmentRe, ":="},
+		{urlCredentialRe, "@"},
+		{signedURLQueryRe, "="},
+		{webhookURLPathRe, "/"},
+		{azureConnectionKeyRe, "="},
+	} {
+		re, err := syntax.Parse(test.pattern.String(), syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !requiresSeparator(re, test.separators) {
+			t.Errorf("pattern %q may match without any of %q", test.pattern, test.separators)
+		}
+	}
+}
+
+func requiresSeparator(re *syntax.Regexp, separators string) bool {
+	switch re.Op {
+	case syntax.OpNoMatch, syntax.OpEmptyMatch, syntax.OpAnyCharNotNL, syntax.OpAnyChar,
+		syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary, syntax.OpStar, syntax.OpQuest:
+		return false
+	case syntax.OpLiteral:
+		return strings.ContainsAny(string(re.Rune), separators)
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
+				if !strings.ContainsRune(separators, r) {
+					return false
+				}
+			}
+		}
+		return true
+	case syntax.OpCapture, syntax.OpPlus:
+		return requiresSeparator(re.Sub[0], separators)
+	case syntax.OpRepeat:
+		return re.Min > 0 && requiresSeparator(re.Sub[0], separators)
+	case syntax.OpConcat:
+		for _, term := range re.Sub {
+			if requiresSeparator(term, separators) {
+				return true
+			}
+		}
+	case syntax.OpAlternate:
+		for _, branch := range re.Sub {
+			if !requiresSeparator(branch, separators) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { CalendarClock } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { SectionHeader } from '@/components/ui/section-header'
 import { Badge } from '@/components/ui/badge'
 import { useTaskChildren } from '@/hooks/use-tasks'
 import { formatTimestamp, humanizeDuration, timeAgo } from '@/lib/time'
@@ -36,18 +35,16 @@ export function TaskSchedulePanel({ task }: { task: Task }) {
     .slice(0, recentRunLimit)
 
   return (
-    <Card aria-label="Schedule">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <CalendarClock className="size-4" aria-hidden="true" /> Schedule
-          {suspended && <Badge variant="outline" className="text-muted-foreground">Suspended</Badge>}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4 text-sm">
+    <section aria-label="Schedule" className="flex flex-col gap-3.5">
+      <SectionHeader
+        title="Schedule"
+        caption={suspended && <Badge variant="outline" className="text-muted-foreground">Suspended</Badge>}
+      />
+      <div className="space-y-4 text-sm">
         <div className="grid gap-2 md:grid-cols-2">
           <div>
             <span className="text-muted-foreground">Cron:</span>{' '}
-            <code className="rounded bg-muted px-1 font-mono">{schedule}</code>{' '}
+            <code className="rounded-sm bg-well px-1 font-mono">{schedule}</code>{' '}
             <span className="text-muted-foreground">{task.spec.timeZone || 'UTC'}</span>
           </div>
           <div>
@@ -98,7 +95,7 @@ export function TaskSchedulePanel({ task }: { task: Task }) {
             </ul>
           )}
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

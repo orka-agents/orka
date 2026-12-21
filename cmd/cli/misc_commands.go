@@ -77,7 +77,7 @@ func newWorkspaceCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newClientFromCmd(cmd)
-			detail, err := c.GetTask(context.Background(), args[0], client.GetOptions{Namespace: c.Namespace})
+			detail, err := c.GetTask(context.Background(), args[0])
 			if err != nil {
 				return err
 			}

@@ -13,7 +13,8 @@ COPY go.mod go.sum ./
 COPY pkg/storage/go.mod pkg/storage/go.sum ./pkg/storage/
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked go mod download
 COPY . .
-RUN set -eu; \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    set -eu; \
     test "$TARGETOS" = linux; \
     case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac; \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \

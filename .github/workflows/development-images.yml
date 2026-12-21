@@ -52,7 +52,7 @@ jobs:
       packages: write
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout the exact main commit

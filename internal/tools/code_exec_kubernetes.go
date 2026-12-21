@@ -987,7 +987,7 @@ func codeExecKubernetesImageForScope(language, provider, tenant string) (string,
 	case codeLanguagePython, python3BinaryName:
 		return codeExecScopedEnv(codeExecKubernetesPythonImageEnv, provider, tenant, "python:3.12-alpine"), nil
 	case codeLanguageJavaScript, codeLanguageNode:
-		return codeExecScopedEnv(codeExecKubernetesNodeImageEnv, provider, tenant, "node:22-alpine"), nil
+		return codeExecScopedEnv(codeExecKubernetesNodeImageEnv, provider, tenant, "node:24-alpine"), nil
 	case codeLanguageBash, codeLanguageShell:
 		return codeExecScopedEnv(codeExecKubernetesBashImageEnv, provider, tenant, "bash:5.2"), nil
 	default:

@@ -31,6 +31,15 @@ fetch_group() {
 mkdir -p "${dest}"
 declare -A started=()
 pids=()
+# shellcheck disable=SC2317
+stop_children() {
+  local pid
+  for pid in "${pids[@]}"; do
+    pkill -TERM -P "${pid}" 2>/dev/null || true
+    kill "${pid}" 2>/dev/null || true
+  done
+}
+trap 'stop_children; exit 143' TERM INT
 status=0
 failures=0
 begin="${SECONDS}"

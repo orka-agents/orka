@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { http, HttpResponse, delay } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { act, render, screen, waitFor } from '@/test/test-utils'
 import userEvent from '@testing-library/user-event'
 import { server } from '@/test/mocks/server'
@@ -42,6 +42,21 @@ describe('TaskApprovalPanel', () => {
     expect(screen.getByText('fetch an external URL')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Decline' })).toBeInTheDocument()
+  })
+
+  it.each([
+    { approvalId: 'missing', expectedTaskUid: 'current', taskUID: 'current' },
+    { approvalId: 'ap-1', expectedTaskUid: 'replaced', taskUID: 'current' },
+    { approvalId: 'ap-1', expectedTaskUid: 'current', taskUID: 'new' },
+    { approvalId: 'ap-1', expectedTaskUid: undefined, taskUID: 'current' },
+    { approvalId: undefined, expectedTaskUid: 'current', taskUID: 'current' },
+  ])('does not substitute another request for $approvalId on $expectedTaskUid (list UID $taskUID)', async ({ approvalId, expectedTaskUid, taskUID }) => {
+    server.use(http.get(`${API}/tasks/:id/approvals`, () =>
+      HttpResponse.json({ ...listResponse([approval()]), taskUID }),
+    ))
+    render(<TaskApprovalPanel taskId="tk" taskUid="current" expectedTaskUid={expectedTaskUid} approvalId={approvalId} />)
+    expect(await screen.findByText('Request unavailable')).toBeVisible()
+    expect(screen.queryByTestId('approval-card')).not.toBeInTheDocument()
   })
 
   it('breaks a long approval ID instead of overflowing the card', async () => {
@@ -204,7 +219,7 @@ describe('TaskApprovalPanel', () => {
     server.use(http.get(`${API}/tasks/:id/approvals`, () => HttpResponse.json(listResponse([approval()]))))
     render(<TaskApprovalPanel taskId="tk" />)
     const card = await screen.findByTestId('approval-card')
-    expect(card.querySelector('[data-slot="card-content"]')).not.toHaveClass('pt-6')
+    expect(card).not.toHaveClass('pt-6')
   })
 
   it('confirms a decision in plain words', async () => {
@@ -219,12 +234,13 @@ describe('TaskApprovalPanel', () => {
   })
 
   it('blocks repeat decisions while one is in flight without dropping focus', async () => {
+    const decision = Promise.withResolvers<void>()
     let posts = 0
     server.use(
       http.get(`${API}/tasks/:id/approvals`, () => HttpResponse.json(listResponse([approval()]))),
       http.post(`${API}/tasks/:id/approvals/:approvalID/decision`, async () => {
         posts += 1
-        await delay(100)
+        await decision.promise
         return HttpResponse.json(approval({ status: 'approved' }))
       }),
     )
@@ -238,6 +254,7 @@ describe('TaskApprovalPanel', () => {
     expect(approveBtn).toHaveFocus()
     await user.click(approveBtn)
     await user.click(screen.getByRole('button', { name: 'Decline' }))
+    decision.resolve()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Decision recorded: Approved'))
     expect(posts).toBe(1)
   })

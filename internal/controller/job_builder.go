@@ -37,6 +37,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/aitools"
+	"github.com/orka-agents/orka/internal/artifactcap"
 	"github.com/orka-agents/orka/internal/contexttoken"
 	"github.com/orka-agents/orka/internal/executionmode"
 	"github.com/orka-agents/orka/internal/k8scaps"
@@ -48,6 +49,7 @@ import (
 )
 
 const (
+	workerHomeEnvName             = "HOME"
 	workerBinaryPath              = "/worker"
 	workerHomePath                = "/home/worker"
 	workerTempPath                = "/tmp"
@@ -176,9 +178,9 @@ func (b *JobBuilder) workerServiceAccountForTask(task *corev1alpha1.Task) string
 		return workerServiceAccountName(b.AIWorkerServiceAccountName, AIWorkerServiceAccount)
 	case corev1alpha1.TaskTypeContainer:
 		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
-	default:
-		return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return workerServiceAccountName(b.ContainerWorkerServiceAccountName, ContainerWorkerServiceAccount)
 }
 
 func workerAutomountServiceAccountToken(task *corev1alpha1.Task) *bool {
@@ -206,9 +208,9 @@ func taskUsesManagedOrkaWorker(task *corev1alpha1.Task) bool {
 		return true
 	case corev1alpha1.TaskTypeContainer:
 		return task.Spec.Image == ""
-	default:
-		return false
+	case corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isUntrustedComputeTask(task *corev1alpha1.Task) bool {
@@ -283,6 +285,25 @@ var repositoryMonitorValidationShellWrapper = fmt.Sprintf(
 	`exec >/dev/null 2>&1; /bin/sh "$0"; status=$?; if [ "$status" -eq %d ]; then exit 1; fi; exit "$status"`,
 	workerenv.RepositoryValidationUnavailableExitCode,
 )
+
+var repositoryMonitorValidationOutputTailShellWrapper = fmt.Sprintf(
+	`/bin/sh "$0" 2>&1; status=$?; if [ "$status" -eq %d ]; then exit 1; fi; exit "$status"`,
+	workerenv.RepositoryValidationUnavailableExitCode,
+)
+
+const repositoryMonitorValidationShell = "/bin/sh"
+
+func repositoryMonitorValidationContainerArgs(outputTailBytes int32) []string {
+	commandPath := path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile)
+	if outputTailBytes <= 0 {
+		return []string{repositoryMonitorValidationSandboxWorkerMode, repositoryMonitorValidationShell, "-c", repositoryMonitorValidationShellWrapper, commandPath}
+	}
+	return []string{
+		repositoryMonitorValidationSandboxWorkerMode,
+		fmt.Sprintf("%s=%d", workerenv.RepositoryValidationOutputTailFlag, outputTailBytes),
+		repositoryMonitorValidationShell, "-c", repositoryMonitorValidationOutputTailShellWrapper, commandPath,
+	}
+}
 
 func repositoryMonitorValidationRunAsUser(task *corev1alpha1.Task) (int64, error) {
 	if task == nil || strings.TrimSpace(string(task.UID)) == "" {
@@ -447,6 +468,7 @@ type JobBuildOptions struct {
 	GatewayReplyEligible        bool
 	ResolvedApprovalsJSON       string
 	RepositoryMonitorValidation bool
+	ValidationOutputTailBytes   int32
 	ConnectionBindings          []corev1alpha1.ConnectionBinding
 	Reader                      client.Reader
 	ConnectionBindingsFrozen    bool
@@ -464,7 +486,24 @@ func (b *JobBuilder) Build(ctx context.Context, task *corev1alpha1.Task, agent *
 	return b.BuildWithOptions(ctx, task, agent, provider, JobBuildOptions{})
 }
 
+func jobTaskWithValidationImage(task *corev1alpha1.Task) (*corev1alpha1.Task, error) {
+	if !isPublicationCheck(task) {
+		return task, nil
+	}
+	image := task.Annotations[labels.AnnotationRepositoryValidationImage]
+	if task.Spec.Image != "" || !tools.ValidRepositoryValidationImage(image) {
+		return nil, fmt.Errorf("publication check requires the pinned validation image")
+	}
+	rendered := task.DeepCopy()
+	rendered.Spec.Image = image
+	return rendered, nil
+}
+
 func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Task, agent *corev1alpha1.Agent, provider *corev1alpha1.Provider, opts JobBuildOptions) (*batchv1.Job, error) {
+	task, err := jobTaskWithValidationImage(task)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateContainerPublicationWorkspace(task); err != nil {
 		return nil, err
 	}
@@ -489,7 +528,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	}
 
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
-	patchVerifyTask := isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task)
+	patchVerifyTask := isConfinedVerificationTask(task, false)
 	confinedTask := validationTask || patchVerifyTask
 	readOnlyWorkspace := confinedTask
 	jobName := buildTaskJobName(task)
@@ -616,6 +655,16 @@ func (b *JobBuilder) applyRepositoryValidationJobHardening(job *batchv1.Job, tas
 			return err
 		}
 	}
+	if isPublicationCheck(task) {
+		if task.Annotations[labels.AnnotationValidationDeltaDigest] == "" || !taskUsesWorkspaceInitContainer(task) {
+			return fmt.Errorf("publication check requires an isolated checkout and delta")
+		}
+		pod := &job.Spec.Template.Spec
+		pod.AutomountServiceAccountToken = new(false)
+		pod.EnableServiceLinks = new(false)
+		pod.Containers[0].Env = []corev1.EnvVar{{Name: workerHomeEnvName, Value: workerHomePath}}
+		pod.Containers[0].TerminationMessagePolicy = corev1.TerminationMessageReadFile
+	}
 	if err := b.addValidationWorkspaceDeltaInit(job, task); err != nil {
 		return err
 	}
@@ -719,8 +768,8 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			container.Image = task.Spec.Image
 			if effectiveWorkspace(task) != nil {
 				container.WorkingDir = workspaceWorkingDir(task)
-				if !envVarExists(container.Env, "HOME") {
-					container.Env = append(container.Env, corev1.EnvVar{Name: "HOME", Value: workerHomePath})
+				if !envVarExists(container.Env, workerHomeEnvName) {
+					container.Env = append(container.Env, corev1.EnvVar{Name: workerHomeEnvName, Value: workerHomePath})
 				}
 			}
 			if len(task.Spec.Command) > 0 {
@@ -731,13 +780,10 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			}
 			if opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task) {
 				container.Command = []string{path.Join(repositoryMonitorValidationNetworkSandboxMount, repositoryMonitorValidationNetworkSandboxBinary)}
-				container.Args = []string{
-					repositoryMonitorValidationSandboxWorkerMode,
-					"/bin/sh",
-					"-c",
-					repositoryMonitorValidationShellWrapper,
-					path.Join(repositoryMonitorValidationCommandMount, repositoryMonitorValidationCommandFile),
+				if opts.ValidationOutputTailBytes < 0 || opts.ValidationOutputTailBytes > workerenv.RepositoryValidationMaxOutputTailBytes {
+					return corev1.Container{}, fmt.Errorf("repository validation output tail must be between 0 and %d bytes", workerenv.RepositoryValidationMaxOutputTailBytes)
 				}
+				container.Args = repositoryMonitorValidationContainerArgs(opts.ValidationOutputTailBytes)
 				container.TerminationMessagePath = corev1.TerminationMessagePathDefault
 				container.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 			} else if isRepositoryScanPatchVerifyTask(task) || isRepositoryScanPoCVerifyTask(task) {
@@ -759,6 +805,7 @@ func (b *JobBuilder) buildContainerWithOptions(ctx context.Context, task *corev1
 			workerArgs = append(workerArgs, task.Spec.Args...)
 			container.Args = workerArgs
 		}
+	case corev1alpha1.TaskTypeAgent:
 	}
 
 	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
@@ -853,7 +900,7 @@ func copyTolerations(in []corev1.Toleration) []corev1.Toleration {
 
 func (b *JobBuilder) buildResources(task *corev1alpha1.Task, agent *corev1alpha1.Agent) corev1.ResourceRequirements {
 	if task.Spec.Resources.Limits != nil || task.Spec.Resources.Requests != nil {
-		return task.Spec.Resources
+		return *task.Spec.Resources.DeepCopy()
 	}
 
 	if agent != nil && (agent.Spec.Resources.Limits != nil || agent.Spec.Resources.Requests != nil) {
@@ -1092,9 +1139,9 @@ func isReservedTaskEnv(task *corev1alpha1.Task, name string) bool {
 			isReservedAIWorkerCodeExecEnv(name) ||
 			isReservedAIWorkerProviderConnectionEnv(name) ||
 			slices.Contains(controllerOwnedWorkerEnvNames(), name)
-	default:
-		return false
+	case corev1alpha1.TaskTypeContainer, corev1alpha1.TaskTypeAgent:
 	}
+	return false
 }
 
 func isReservedAIWorkerCodeExecEnv(name string) bool {
@@ -1893,9 +1940,9 @@ func scopedAgentRuntimeSecretKeys(agent *corev1alpha1.Agent) (keys, credentialKe
 		return []string{workerenv.AnthropicAPIKey, workerenv.AnthropicBaseURL}, []string{workerenv.AnthropicAPIKey}, nil
 	case corev1alpha1.AgentRuntimeCopilot:
 		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support copilot because %s can mutate GitHub", workerenv.GitHubToken)
-	default:
-		return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
+	case corev1alpha1.AgentRuntimeOpencode:
 	}
+	return nil, nil, fmt.Errorf("scoped agent runtime credentials do not support runtime %q", readOnlyAgentRuntimeType(agent))
 }
 
 func readOnlyAgentRuntimeType(agent *corev1alpha1.Agent) corev1alpha1.AgentRuntimeType {
@@ -2367,7 +2414,7 @@ func unsupportedContainerWorkspacePolicyField(workspace *corev1alpha1.WorkspaceC
 
 func taskNeedsWorkspaceInitContainer(task *corev1alpha1.Task) bool {
 	workspace := effectiveWorkspace(task)
-	if workspace == nil {
+	if workspace == nil || isPublicationCheck(task) {
 		return false
 	}
 	if taskUsesWorkspaceInitContainer(task) {
@@ -2446,20 +2493,48 @@ func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *cor
 	if strings.TrimSpace(b.ControllerURL) == "" {
 		return fmt.Errorf("controller URL is required to download validation workspace delta")
 	}
+	delta := validationArtifactInit{
+		name: repositoryMonitorValidationDeltaApplyContainer, volume: repositoryMonitorValidationDeltaCapabilityVolume,
+		secret: capabilitySecret, key: repositoryMonitorValidationDeltaCapabilityKey,
+		digest: deltaDigest, size: deltaSize, requestDigest: requestDigest, root: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot]),
+	}
+	if isPublicationCheck(task) {
+		baseline := validationBaseline(task)
+		request := task.Annotations[labels.AnnotationValidationBaselineRequestDigest]
+		if baseline == nil || baseline.SizeBytes <= 0 || artifactcap.ValidateObjectDigest(baseline.Digest) != nil || !artifactcap.IsRequestDigest(request) || delta.root != "" {
+			return fmt.Errorf("invalid validation baseline")
+		}
+		b.addValidationArtifactInit(job, validationArtifactInit{
+			name: workspacePreparationInitContainerName, volume: "validation-baseline-capability",
+			secret: capabilitySecret, key: publicationCheckBaselineKey,
+			digest: baseline.Digest, size: strconv.FormatInt(baseline.SizeBytes, 10), requestDigest: request, mediaType: baseline.MediaType,
+		})
+		delta.mediaType = artifactcap.MediaTypeWorkspaceDelta
+	}
+	b.addValidationArtifactInit(job, delta)
+	return nil
+}
+
+type validationArtifactInit struct {
+	name, volume, secret, key                    string
+	digest, size, requestDigest, root, mediaType string
+}
+
+func (b *JobBuilder) addValidationArtifactInit(job *batchv1.Job, input validationArtifactInit) {
 	mode := int32(0o400)
 	job.Spec.Template.Spec.Volumes = append(job.Spec.Template.Spec.Volumes, corev1.Volume{
-		Name: repositoryMonitorValidationDeltaCapabilityVolume,
+		Name: input.volume,
 		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-			SecretName:  capabilitySecret,
+			SecretName:  input.secret,
 			DefaultMode: &mode,
 			Items: []corev1.KeyToPath{{
-				Key:  repositoryMonitorValidationDeltaCapabilityKey,
+				Key:  input.key,
 				Path: repositoryMonitorValidationDeltaCapabilityKey,
 			}},
 		}},
 	})
-	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, corev1.Container{
-		Name:            repositoryMonitorValidationDeltaApplyContainer,
+	init := corev1.Container{
+		Name:            input.name,
 		Image:           b.GeneralWorkerImage,
 		ImagePullPolicy: platformImagePullPolicy(b.GeneralWorkerImage),
 		SecurityContext: b.buildContainerSecurityContext(),
@@ -2467,18 +2542,21 @@ func (b *JobBuilder) addValidationWorkspaceDeltaInit(job *batchv1.Job, task *cor
 		Args:            []string{repositoryMonitorValidationDeltaApplyWorkerMode, workspaceRootPath},
 		Env: []corev1.EnvVar{
 			{Name: "ORKA_DELTA_ARTIFACT_API_URL", Value: b.ControllerURL},
-			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: deltaDigest},
-			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: deltaSize},
-			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: requestDigest},
-			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: strings.TrimSpace(task.Annotations[labels.AnnotationValidationDeltaRelativeRoot])},
+			{Name: "ORKA_DELTA_OBJECT_DIGEST", Value: input.digest},
+			{Name: "ORKA_DELTA_CONTENT_LENGTH", Value: input.size},
+			{Name: "ORKA_DELTA_REQUEST_DIGEST", Value: input.requestDigest},
+			{Name: "ORKA_DELTA_RELATIVE_ROOT", Value: input.root},
 			{Name: "ORKA_DELTA_CAPABILITY_FILE", Value: path.Join(repositoryMonitorValidationDeltaCapabilityMount, repositoryMonitorValidationDeltaCapabilityKey)},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: taskWorkspaceVolume, MountPath: workspaceRootPath},
-			{Name: repositoryMonitorValidationDeltaCapabilityVolume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
+			{Name: input.volume, MountPath: repositoryMonitorValidationDeltaCapabilityMount, ReadOnly: true},
 		},
-	})
-	return nil
+	}
+	if input.mediaType != "" {
+		init.Env = append(init.Env, corev1.EnvVar{Name: "ORKA_DELTA_MEDIA_TYPE", Value: input.mediaType})
+	}
+	job.Spec.Template.Spec.InitContainers = append(job.Spec.Template.Spec.InitContainers, init)
 }
 
 func (b *JobBuilder) addRepositoryMonitorValidationNetworkGate(job *batchv1.Job, task *corev1alpha1.Task) error {

@@ -788,6 +788,9 @@ func (c *ACPSessionContinuity) publicationBlockReason(ctx context.Context, publi
 			reason = fmt.Sprintf("publication %s remains unresolved", publication.ID)
 		}
 		return reason, nil
+	case store.PublicationPreparing, store.PublicationPrepared, store.PublicationPublishing,
+		store.PublicationVerifying, store.PublicationCancelledBeforePublish,
+		store.PublicationCredentialBlocked, store.PublicationPreparationFailed:
 	}
 	return "", nil
 }

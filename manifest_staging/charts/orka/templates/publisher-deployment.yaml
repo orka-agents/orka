@@ -104,6 +104,9 @@ spec:
             - {name: publisher-auth, mountPath: /var/run/orka/publisher-auth/controller-token, subPath: controller-token, readOnly: true}
             - {name: publisher-auth, mountPath: /var/run/orka/publisher-auth/operation-capability-secret, subPath: operation-capability-secret, readOnly: true}
           readinessProbe:
+            {{- if (.Values.singleNode | default dict).enabled }}
+            periodSeconds: 1
+            {{- end }}
             httpGet: {path: /v1/health, port: http}
           livenessProbe:
             httpGet: {path: /v1/health, port: http}

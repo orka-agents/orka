@@ -142,45 +142,7 @@ func (r *HTTPEventRecorder) record(ctx context.Context, typ string, connectAttem
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	event := RecordedEvent{
-		Type:        events.NormalizeExecutionEventType(typ),
-		Severity:    events.ExecutionEventSeverityInfo,
-		TaskName:    r.taskName,
-		SessionName: r.sessionName,
-		CreatedAt:   r.now().UTC(),
-	}
-	if event.Type == "" {
-		event.Type = typ
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&event)
-		}
-	}
-	payload, err := events.SanitizeExecutionEventPayload(event.Summary, event.Content, event.ContentText)
-	if err == nil {
-		event.Summary = payload.Summary
-		event.Content = payload.Content
-		event.ContentText = payload.ContentText
-		event.Truncation = payload.Truncation
-	} else {
-		event.Summary, event.ContentText, event.Truncation = sanitizeRecordedEventTextFields(event.Summary, event.ContentText)
-		event.Content = nil
-	}
-
-	body, err := json.Marshal(submitRecordedEventRequest{
-		Type:        event.Type,
-		Severity:    event.Severity,
-		TaskName:    event.TaskName,
-		SessionName: event.SessionName,
-		AgentName:   event.AgentName,
-		ToolName:    event.ToolName,
-		ToolCallID:  event.ToolCallID,
-		Summary:     event.Summary,
-		Content:     event.Content,
-		ContentText: event.ContentText,
-		Truncation:  event.Truncation,
-	})
+	body, err := json.Marshal(newRecordedEvent(typ, r.taskName, r.sessionName, r.now(), opts))
 	if err != nil {
 		return fmt.Errorf("marshal execution event: %w", err)
 	}
@@ -229,20 +191,6 @@ func (r *HTTPEventRecorder) post(ctx context.Context, body []byte) (unsent bool,
 		)
 	}
 	return false, nil
-}
-
-type submitRecordedEventRequest struct {
-	Type        string                           `json:"type"`
-	Severity    string                           `json:"severity,omitempty"`
-	TaskName    string                           `json:"taskName,omitempty"`
-	SessionName string                           `json:"sessionName,omitempty"`
-	AgentName   string                           `json:"agentName,omitempty"`
-	ToolName    string                           `json:"toolName,omitempty"`
-	ToolCallID  string                           `json:"toolCallID,omitempty"`
-	Summary     string                           `json:"summary,omitempty"`
-	Content     json.RawMessage                  `json:"content,omitempty"`
-	ContentText string                           `json:"contentText,omitempty"`
-	Truncation  *events.ExecutionEventTruncation `json:"truncation,omitempty"`
 }
 
 func executionEventEndpoint(controllerURL, namespace, taskName string) (string, error) {

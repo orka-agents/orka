@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -87,7 +88,24 @@ func TestControllerEpochManagerCrashRecoveryAfterMutationExpiry(t *testing.T) {
 		if _, ready := manager.Current(); ready || len(dataset.advancedEpochs()) != 0 {
 			t.Fatal("startup published or mirrored an epoch before mutation expiry")
 		}
-		_, beforeExpiry := kubernetesControllerEpochObjects(t, t.Context(), kubeClient)
+		var waiting coordinationv1.LeaseList
+		if err := kubeClient.List(t.Context(), &waiting, client.InNamespace(controllerEpochManagerTestNamespace)); err != nil {
+			t.Fatal(err)
+		}
+		if len(waiting.Items) != 2 {
+			t.Fatalf("expected a lock and a handoff request, got %d Leases", len(waiting.Items))
+		}
+		beforeExpiry, request := &waiting.Items[0], &waiting.Items[1]
+		if beforeExpiry.Name != abandoned.Name {
+			beforeExpiry, request = request, beforeExpiry
+		}
+		if beforeExpiry.Name != abandoned.Name || beforeExpiry.UID != abandoned.UID || !strings.HasPrefix(request.Name, "controller-epoch-takeover-") ||
+			request.Annotations["core.orka.ai/controller-epoch-lease-uid"] != string(abandoned.UID) ||
+			request.Annotations["core.orka.ai/epoch-takeover-from-epoch"] != "1" ||
+			request.Annotations["core.orka.ai/epoch-takeover-requested-by"] != manager.HolderID ||
+			request.Annotations[mutationTokenAnnotation] != "" {
+			t.Fatal("handoff did not target the abandoned lock independently")
+		}
 		if beforeExpiry.ResourceVersion != abandoned.ResourceVersion || !reflect.DeepEqual(beforeExpiry.Annotations, abandoned.Annotations) {
 			t.Fatal("waiting startup changed the abandoned mutation lock or renewed its expiry")
 		}

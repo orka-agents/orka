@@ -8,6 +8,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -190,6 +191,22 @@ type RepositoryMonitorPullRequestTarget struct {
 	// +listType=set
 	// +optional
 	IncludeLabels []string `json:"includeLabels,omitempty"`
+
+	// Authors optionally restricts pull request inventory to pull requests
+	// opened by one of these GitHub logins, matched case-insensitively. A
+	// "[bot]" suffix names a GitHub App account, and an underscore allows an
+	// enterprise managed user login. Other pull requests get no
+	// review, repair, or readiness status, and a targeted command or event for
+	// one is refused. When includeLabels or repair labels are also set, a pull
+	// request must satisfy both. MaxPerRun counts only pull requests that
+	// pass this filter. It cannot be combined with issue implementation,
+	// whose pull requests are opened by the implementer.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=44
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9]([A-Za-z0-9_-]{0,37}[A-Za-z0-9])?(\[bot\])?$`
+	// +listType=set
+	// +optional
+	Authors []string `json:"authors,omitempty"`
 }
 
 // RepositoryMonitorIssueTarget configures issue monitoring.
@@ -473,6 +490,19 @@ type RepositoryMonitorReviewSpec struct {
 	// +optional
 	Exhaustive bool `json:"exhaustive,omitempty"`
 
+	// IncrementalContext controls how much of the pull request a follow-up
+	// review carries. full embeds the patches of the whole pull request next
+	// to the changes since the last review. deltaOnly embeds patches for files
+	// changed since the last review and files with deleted lines. It lists
+	// other previously reviewed files by path, status and line counts with
+	// patchOmitted set to incremental; the reviewer reads them from its checkout. The
+	// review still embeds the whole pull request when the changes since the
+	// last review are large, either context is truncated or unavailable, or
+	// the review is not a follow-up. Defaults to full.
+	// +kubebuilder:validation:Enum=full;deltaOnly
+	// +optional
+	IncrementalContext string `json:"incrementalContext,omitempty"`
+
 	// MaxRounds bounds how many pull request heads in a row may be reviewed
 	// without a passed review. When the review of the MaxRounds-th such head
 	// would be needs_changes, Orka records needs_human instead and asks the
@@ -515,6 +545,26 @@ type RepositoryMonitorReviewSpec struct {
 	// StaleReviewTTL bounds how long an unchanged head review remains fresh.
 	// +optional
 	StaleReviewTTL *metav1.Duration `json:"staleReviewTTL,omitempty"`
+
+	// CarryForward controls whether a pull request head that only brings in
+	// base branch changes keeps the last review instead of getting a new one.
+	// mergeOnly carries the last accepted passed or needs_changes review to a
+	// head whose new commit merges the current base tip into the last
+	// reviewed head, when the pull request's own diff matches the reviewed
+	// diff file by file with the same complete patches, hunk line numbers
+	// included, and the base changes touch no file the pull request changes.
+	// A merge that shifts a hunk, resolves a conflict, or changes a file the
+	// pull request touches gets a review.
+	// Security-sensitive or needs_human reviews, reviews that did not see
+	// every change, review commands and admitted review requests, and
+	// monitors with StaleReviewTTL set are never carried. With a validation
+	// image, Orka still validates the new head with a validation-only Task.
+	// CI and readiness apply to a carried head as to any reviewed head. none
+	// reviews every head. Defaults to mergeOnly.
+	// +kubebuilder:validation:Enum=none;mergeOnly
+	// +kubebuilder:default=mergeOnly
+	// +optional
+	CarryForward string `json:"carryForward,omitempty"`
 
 	// Requesters limits who may request a pull request review by applying a
 	// spec.targets.pullRequests.includeLabels or spec.repair.includeLabels
@@ -863,6 +913,50 @@ type RepositoryMonitorValidationSpec struct {
 	// +listType=set
 	// +optional
 	UnavailableExitCodes []int32 `json:"unavailableExitCodes,omitempty"`
+
+	// OutputTailBytes keeps the last N bytes of the validation command's
+	// combined stdout and stderr, redacted inside the validation container and
+	// again by the controller, as untrusted review evidence. The reviewer, the
+	// review record and repair Tasks can read it. 0 (the default) discards all
+	// output. When enabled, the capturing process and its threads count
+	// against the validation process limit, leaving the command a few fewer.
+	// The capturing process reaps orphaned descendants of the command.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=4096
+	// +optional
+	OutputTailBytes *int32 `json:"outputTailBytes,omitempty"`
+
+	// Resources sets CPU and memory for the validation container. Omitted values
+	// keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory.
+	// +optional
+	Resources *RepositoryMonitorValidationResources `json:"resources,omitempty"`
+
+	// Timeout bounds one validation Task, including its checkout. Default 45m.
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m') && duration(self) <= duration('90m')",message="timeout must be between 1m and 90m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// RepositoryMonitorValidationResources sets the CPU and memory of a validation container.
+type RepositoryMonitorValidationResources struct {
+	// Requests are the CPU and memory the validation container reserves.
+	// +optional
+	Requests *RepositoryMonitorValidationResourceList `json:"requests,omitempty"`
+
+	// Limits are the CPU and memory the validation container may use.
+	// +optional
+	Limits *RepositoryMonitorValidationResourceList `json:"limits,omitempty"`
+}
+
+// RepositoryMonitorValidationResourceList holds the resources a validation container may set.
+type RepositoryMonitorValidationResourceList struct {
+	// CPU is the CPU quantity.
+	// +optional
+	CPU *resource.Quantity `json:"cpu,omitempty"`
+
+	// Memory is the memory quantity.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
 }
 
 // RepositoryMonitorStatus defines the observed state of RepositoryMonitor.

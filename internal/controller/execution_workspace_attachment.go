@@ -468,6 +468,9 @@ func validateWorkspaceAttachmentCandidate(workspace *workspacev1alpha1.Execution
 	}
 	switch workspace.Spec.DesiredState {
 	case workspacev1alpha1.ExecutionWorkspaceDesiredReady, workspacev1alpha1.ExecutionWorkspaceDesiredSuspended:
+	case workspacev1alpha1.ExecutionWorkspaceDesiredDeleted,
+		workspacev1alpha1.ExecutionWorkspaceDesiredQuarantined:
+		fallthrough
 	default:
 		return fmt.Errorf("workspace desired state %q is not reusable", workspace.Spec.DesiredState)
 	}

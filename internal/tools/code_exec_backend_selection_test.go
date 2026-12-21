@@ -301,3 +301,66 @@ func TestInProcessCodeExecFallsBackInWorkerMode(t *testing.T) {
 	useCodeExecWorkerMode(t)
 	assertInProcessFallsBackToKubernetes(t, "AI workers run code_exec only with the kubernetes backend")
 }
+
+func TestCodeExecKubernetesDefaultImages(t *testing.T) {
+	setKubernetesCodeExecTestEnv(t)
+	tests := []struct {
+		language string
+		want     string
+	}{
+		{codeLanguagePython, "python:3.12-alpine"},
+		{python3BinaryName, "python:3.12-alpine"},
+		{codeLanguageJavaScript, "node:24-alpine"},
+		{codeLanguageNode, "node:24-alpine"},
+		{codeLanguageBash, "bash:5.2"},
+		{codeLanguageShell, "bash:5.2"},
+	}
+	for _, tt := range tests {
+		got, err := codeExecKubernetesImageForScope(tt.language, "", "")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.language, err)
+		}
+		if got != tt.want {
+			t.Fatalf("%s default image = %q, want %q", tt.language, got, tt.want)
+		}
+	}
+
+	t.Setenv(codeExecKubernetesNodeImageEnv, "registry.example.test/node:custom")
+	if got, _ := codeExecKubernetesImageForScope(codeLanguageNode, "", ""); got != "registry.example.test/node:custom" {
+		t.Fatalf("node override = %q, want the env override", got)
+	}
+	t.Setenv(codeExecKubernetesImageEnv, "registry.example.test/all:custom")
+	if got, _ := codeExecKubernetesImageForScope(codeLanguageNode, "", ""); got != "registry.example.test/all:custom" {
+		t.Fatalf("generic override = %q, want the generic env override", got)
+	}
+}
+
+func TestCodeExecKubernetesScopedImagePrecedence(t *testing.T) {
+	setScopedCodeExecEnv(t, codeExecKubernetesNodeImageEnv, "")
+	setScopedCodeExecEnv(t, codeExecKubernetesImageEnv, "")
+
+	const (
+		providerSuffix = "_PROVIDER_PROVIDER_A"
+		tenantSuffix   = "_TENANT_TENANT_A"
+	)
+	for _, override := range []struct {
+		env string
+		tag string
+	}{
+		{codeExecKubernetesNodeImageEnv, "node"},
+		{codeExecKubernetesNodeImageEnv + providerSuffix, "node-provider"},
+		{codeExecKubernetesNodeImageEnv + tenantSuffix, "node-tenant"},
+		{codeExecKubernetesNodeImageEnv + providerSuffix + tenantSuffix, "node-provider-tenant"},
+		{codeExecKubernetesImageEnv, "generic"},
+		{codeExecKubernetesImageEnv + providerSuffix, "generic-provider"},
+		{codeExecKubernetesImageEnv + tenantSuffix, "generic-tenant"},
+		{codeExecKubernetesImageEnv + providerSuffix + tenantSuffix, "generic-provider-tenant"},
+	} {
+		want := "registry.example.test/code-exec:" + override.tag
+		t.Setenv(override.env, want)
+		got, err := codeExecKubernetesImageForScope(codeLanguageNode, scopedSelectionProvider, scopedSelectionTenant)
+		if err != nil || got != want {
+			t.Fatalf("after setting %s: image = %q, error = %v; want %q", override.env, got, err, want)
+		}
+	}
+}

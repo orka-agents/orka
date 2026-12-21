@@ -172,7 +172,8 @@ func acpTaskTerminalBeforeDurableAttempt(task *corev1alpha1.Task) bool {
 	terminalBeforeAttempt := execution.State == corev1alpha1.TaskExecutionStateFailed &&
 		execution.Outcome == corev1alpha1.TaskExecutionOutcomeFailed &&
 		(execution.Reason == corev1alpha1.TaskExecutionReason("InvalidWorkspace") || execution.Reason == corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile") ||
-			execution.Reason == corev1alpha1.TaskExecutionReason("WorkspaceFailed"))
+			execution.Reason == corev1alpha1.TaskExecutionReason("WorkspaceFailed") ||
+			execution.Reason == corev1alpha1.TaskExecutionReasonPublicationCapabilityUnavailable)
 	if !terminalBeforeAttempt {
 		return false
 	}
@@ -220,9 +221,7 @@ func (r *TaskReconciler) acpTaskHasUnsettledExternalEffects(
 		if !storekube.ExternalEffectReferencesTask(effect, string(acpTaskControlUID(task)), related) {
 			continue
 		}
-		switch store.ExternalEffectState(effect.Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effect.Status.State).IsTerminal() {
 			return true, nil
 		}
 	}
@@ -630,9 +629,7 @@ func (r *TaskReconciler) acpArtifactRetirementIdentities(
 		if !storekube.ExternalEffectReferencesTask(effect, string(acpTaskControlUID(task)), relatedEffects) {
 			continue
 		}
-		switch store.ExternalEffectState(effect.Status.State) {
-		case store.ExternalEffectSucceeded, store.ExternalEffectFailed, store.ExternalEffectOutcomeUnknown:
-		default:
+		if !store.ExternalEffectState(effect.Status.State).IsTerminal() {
 			return nil, false, nil
 		}
 	}

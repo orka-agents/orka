@@ -127,8 +127,9 @@ workspace:
 | `publicationGitRepo` | string | empty | Credential-free publication repository URL. |
 | `publicationRepository` | object | empty | Optional canonical provider/ID publication identity. |
 | `publicationReadCredentialRef.name` | string | empty | Target-read Secret used only for publication preflight and independent verification. |
-| `publicationCredentialRef.name` | string | empty | Target-write Secret used only for the exact branch compare-and-swap push. |
-| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation; required when `createPR` is true. |
+| `publicationCredentialRef.name` | string | empty | Target-write Secret for a branch push. When validation is enabled, put the reference only under `publication.validation`. |
+| `publication.validation` | object | empty | Require an [isolated check](../guides/toolboxes.md#require-a-repository-check-before-pushing) of the exact head plus the captured delta. Set `image` to a digest-pinned image and `publicationCredentialRef` to the target-write Secret reference. Requires a standalone agent write Task, an HTTPS repository and `ref` equal to `expectedRemoteSHA`. |
+| `forgeCredentialRef.name` | string | empty | Forge API Secret used only for pull-request reconciliation and the publication comment; required when `createPR` is true or `publication.comment` is set. |
 | `subPath` | string | empty | Repository subdirectory exposed as the workspace root. |
 | `pushBranch` | string | generated for write Tasks | Publication branch. Orka-generated names use full Task or Session identity entropy. |
 | `prBaseBranch` | string | empty | Pull-request base branch. |
@@ -136,15 +137,48 @@ workspace:
 | `prBody` | string | publisher summary and Task namespace/name | Pull-request body, up to 32,768 characters. The publisher appends the publication generation and reconciliation markers to custom and default bodies. Reserved Orka reconciliation comments are rejected. |
 | `commitMessage` | string | `orka: apply agent task <name>` | Message of the commit that publishes the Task's changes, up to 4,000 bytes, ending in exactly one newline. Whitespace-only text, carriage returns, NUL, and secret-like text are rejected. Repository monitor repairs set it to the repair intent, the review findings being fixed, and an `Orka-Task` trailer. |
 | `createPR` | boolean | `false` | Reconcile a pull request only after verified branch publication. Requires `intent: write`. |
+| `mergeSHA` | string | empty | Base commit to publish as the second parent of a two-parent merge commit, after the head baseline; it must be reachable from `prBaseBranch`. Requires `intent: write`, `expectedRemoteSHA` (a different commit in the same object format) and `prBaseBranch`. Agent Tasks only. See [Publishing a base merge](#publishing-a-base-merge). |
+| `publication.comment` | object | empty | One publisher-owned pull request comment whose body comes from a declared result field: `source` (`TaskResult`), exactly one target (`pullRequestNumber` or `createPR: true`), and an optional `maxBytes` cap up to 65,536. Requires `intent: write` and `forgeCredentialRef`. Agent Tasks only. A publisher without `pull-request.comment` fails preflight with `PublicationCapabilityUnavailable`. See [Pull request comments](../guides/publication-comments.md) for Session identity and `status.delivery.comment`. |
 
 The four credential references are distinct roles: `readCredentialRef` is source-read only,
 `publicationReadCredentialRef` is target preflight and verification only,
 `publicationCredentialRef` is target-write only, and `forgeCredentialRef` is
-pull-request reconciliation only. All four are same-namespace Secret references. The
+pull-request reconciliation and the publication comment only. All four are same-namespace Secret references. The
 controller freezes each selected Secret's identity for the attempt, as described in
 [Rotating workspace credentials](#rotating-workspace-credentials), and the credential broker
 releases it only to the Workspace/Publisher for the exact operation. None enters the coding
 agent's process tree or Task status.
+
+#### Publishing a base merge
+
+To update a pull request in the same repository, use a write Task at the repository root.
+Set `ref` and `expectedRemoteSHA` to the full head commit ID, `pushBranch` to the head branch,
+`prBaseBranch` to the base branch and `mergeSHA` to the full base commit ID. Omit `mergeSHA`
+for ordinary single-parent publication. The publisher advertises `baseMerge` at
+`/v1/capabilities?features=base-merge.v1`. The built-in runtime must also advertise
+`supportsWorkspaceMerge`. A missing capability fails the Task before its prompt with
+`PublicationCapabilityUnavailable`. A temporary failure to check publisher capabilities
+requeues the Task before inference. This option applies to explicit agent Tasks.
+Ordinary RepositoryMonitor repairs continue to publish single-parent commits.
+
+The publisher computes the merge in a clean Git repository with complete history.
+For an exact head ID, the publisher verifies the pinned commit during the full fetch
+without downloading a shallow copy first. Named refs still require resolution.
+The publisher checks the combined size of Git objects in each temporary repository during
+fetches, bundle imports and merge computation and rejects a repository exceeding 512 MiB.
+A transfer can exceed this threshold between samples. Keep the publisher temporary
+volume bounded and allow for concurrent requests. The runtime gets the merged
+files with text conflict markers and uses a separate copy of the head as the delta baseline.
+It receives neither Git history nor repository credentials. Use a fresh workspace.
+Ignored base files, protected changes and unsupported conflicts stop publication.
+
+Resolve the conflicts. To change a file that merged cleanly, include its repository-relative
+path in the Task's JSON result, for example `{"deliberateEdits":["src/new.go"]}`.
+The publisher recomputes the merge and rejects undeclared differences, including deletions.
+The path policy applies to resolutions and deliberate edits. Patch limits apply to the whole
+delta. The publisher verifies that the base commit remains reachable from `prBaseBranch`
+and that the head still matches the lease. The resulting commit has the head first and the
+base second, so the branch update is a fast-forward.
 
 #### Rotating workspace credentials
 
@@ -1019,6 +1053,7 @@ spec:
 | `targets.pullRequests.includeDrafts` | bool | No | Select draft pull requests for review when true. Defaults to false. |
 | `targets.pullRequests.maxPerRun` | int32 | No | Maximum selected PRs per run. Defaults to `20`; allowed range is `1` to `100`. |
 | `targets.pullRequests.includeLabels` | list | No | Restrict review, repair, and readiness statuses to pull requests with any of these labels. Pull requests with a `repair.includeLabels` or `repair.ciOnlyLabels` label are also included. Cannot be combined with issue implementation. |
+| `targets.pullRequests.authors` | list | No | Restrict review, repair, and readiness statuses to pull requests opened by these GitHub logins (at most 16, optional `[bot]` suffix, case-insensitive). Combined with `includeLabels`, a pull request must satisfy both. `maxPerRun` counts only matching pull requests. Cannot be combined with issue implementation. |
 | `targets.issues.enabled` | bool | No | Enables issue inventory and the issue workflow. Defaults to `false`. |
 | `targets.issues.maxPerRun` | int32 | No | Maximum selected issues per run, `1` to `100`. |
 | `targets.issues.includeLabels` / `excludeLabels` | list | No | Restrict issue inventory to issues with any of these labels, or exclude issues with them. |
@@ -1038,7 +1073,7 @@ spec:
 | `issueWorkflow.implementation.requirePlan` | bool | No | Require a current ready plan before implementation. Defaults to `true`. |
 | `issueWorkflow.implementation.branchPrefix` | string | No | Prefix for implementation push branches. Defaults to `orka/issue`. |
 | `issueWorkflow.implementation.maxActive` | int32 | No | Concurrently active implementation jobs per monitor. Defaults to `2`. |
-| `issueWorkflow.implementation.maxAttemptsPerIssue` | int32 | No | Implementation attempts per issue. Defaults to `2`. |
+| `issueWorkflow.implementation.maxAttemptsPerIssue` | int32 | No | Implementation attempts per issue. Attempts rejected before publication don't count: workspace validation, publication preflight, publication prepare (including unsafe-delta rejections) and a blocked publication credential. Any other outcome, including an unrecognised one, does. Defaults to `2`. |
 | `issueWorkflow.implementation.maxChangedFiles` | int32 | No | Files allowed in one implementation patch. Defaults to `12`. |
 | `issueWorkflow.implementation.allowedPaths` | list | No | Path globs or prefixes, such as `api/**`, that implementation and pull request repair patches may touch. Repository control paths are always denied. |
 | `repair.enabled` | bool | No | Enables automatic, bounded pull request repair. Requires `agents.repairer` and the publication credentials. |
@@ -1053,6 +1088,7 @@ spec:
 | `review.trigger` | string | No | `push` (default) reviews every new head, with a follow-up review of the new changes and open findings when the head builds on the last reviewed one. `open` reviews each pull request once; later heads need a `review` command or, with `review.requesters`, a re-applied review label, except pull requests automatic repair may fix. |
 | `review.blockingPriority` | string | No | Lowest open finding priority (`P0`–`P3`) that makes the verdict `needs_changes`. Defaults to `P1`. Findings outside a follow-up review's changes block only at `P1` or above. |
 | `review.exhaustive` | bool | No | Repeat a full review on the same head until a pass finds nothing new, at most three passes; only the last pass is published. Follow-up reviews run once. |
+| `review.incrementalContext` | string | No | `full` or `deltaOnly`; defaults to `full`. With `deltaOnly`, a follow-up review embeds patches for files changed since the last review and for files with deleted lines. It lists other previously reviewed files by path, status and line counts with `patchOmitted: incremental`; the reviewer reads them from its checkout. Orka embeds the whole pull request anyway when the changes since the last review touch more than 30% of the pull request's changed lines, when either context is truncated or unavailable, and for every review that is not a follow-up. |
 | `review.maxRounds` | int | No | Number of pull request heads in a row that may be reviewed without a passed review. A `needs_changes` review of the head that reaches it becomes `needs_human` with a note asking the author to reconsider the approach, which stops automatic repair of review findings. Reviews of the same head count once. Minimum `1`; unset means no limit. |
 | `review.maxFailedAttempts` | int | No | Number of review attempts in a row that may fail on one pull request head (the review Task failed, was cancelled, or returned no usable result) before Orka records `needs_human` with skip reason `review_failed_repeatedly`, emits a `review_failed_repeatedly` event, reports failure in the readiness status, and stops reviewing that head automatically. A new head or a `review` command starts the count again. Defaults to `3`; `1`–`20`. |
 | `review.failedAttemptBackoff` | duration | No | Delay before retrying the review of a head after its first failed attempt; it doubles after each further failure, with up to 25% jitter that stays within `maxFailedAttemptBackoff`. Defaults to `1m`; positive and at most `168h`. |
@@ -1070,15 +1106,18 @@ spec:
 | `review.publish.inline.minPriority` | string | No | Lowest priority eligible for inline comments (`P0`-`P3`). Defaults to `P2`; lower-priority findings remain in the summary. |
 | `review.publish.inline.maxComments` | int32 | No | Max inline comments per GitHub review. Defaults to `10`, allowed range `0` to `50`. |
 | `review.staleReviewTTL` | duration | No | Re-review an unchanged head after the previous accepted review is older than this duration. |
+| `review.carryForward` | string | No | `mergeOnly` (default) keeps the last accepted `passed` or `needs_changes` review for a head whose commit merges the current base tip into the last reviewed head, when the pull request diff matches the reviewed diff file by file, hunk line numbers included, and the base changes touch no file the pull request changes, so a head that only merges unrelated base changes gets no new review. A shifted hunk, a conflict resolution, or a base change to a pull request file gets a review. Security-sensitive or `needs_human` reviews, reviews that did not see every change, review commands, admitted review requests and monitors with `staleReviewTTL` are never carried. With `validation.image` set, a validation-only Task still validates the new head. `none` reviews every head. |
 | `review.requesters.codeOwners` | string | No | `Repository` admits accounts named, directly or through a team with an active membership, on any rule of the CODEOWNERS file on the pull request's base branch, when that account has write, maintain or admin permission on the repository. An owner team counts only if it is visible and has write access to the repository itself. Needs Contents read permission (and organization Members read permission for team owners). |
 | `review.requesters.teams` | list | No | Teams (`org/slug`, at most 16) whose active members are admitted. Needs organization Members read permission. Requires `targets.pullRequests.includeLabels`. Setting `review.requesters` means a labelled pull request is reviewed only while an admitted account's label stands, and an admitted account adding the label again re-reviews the current head once. A refused lookup, such as a missing permission, admits nobody and sets the `ReviewRequestersReady` condition to false. A rate limit or server error fails the run so it is retried, and leaves the condition unchanged. |
 | `review.exactEventEnabled` | bool | No | Queue exact-head monitor runs from signed GitHub pull request webhook events when true. |
 | `policy.protectedLabels` | list | No | PR labels that block automated review selection. |
 | `policy.pauseLabels` | list | No | PR labels that pause monitor automation for that item. |
 | `validation.image` | string | No | Container image for isolated pull request validation. The reviewer inspects the checked-out code and selects one shell command; Orka fixes the image and exact read-only PR head. The image must contain `/bin/sh` and every tool the repository may require. |
-| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. It isn't repeated until the head or `validation.image` changes, except after `review.staleReviewTTL` expires or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
+| `validation.unavailableExitCodes` | []int32 | No | Exit codes, 3-127 except 125 and at most 16, that the validation image uses for environment failures. 125 is reserved for the validation wrapper, which reports a command's own exit 125 as exit 1. A command that exits with one of the listed codes, or an OOMKilled validation container, records validation as `environment_failed`: the review settles at `needs_human` and is not repairable. Reviews may run again when the head, validation image, or effective validation resources or timeout change, after `review.staleReviewTTL` expires, or for the bounded extra passes of `review.exhaustive`. Requires `validation.image`. |
+| `validation.resources` | object | No | CPU and memory for the validation container, as `requests` and `limits` with `cpu` and `memory` quantities. Omitted values keep the defaults: requests 100m CPU and 512Mi memory, limits 1 CPU and 2Gi memory. Bounds apply to the merged values: the CPU limit is 100m to 32, the memory limit is 256Mi to 128Gi, and each request is non-negative and no greater than its limit. Ephemeral storage, extended resources such as GPUs, and claims cannot be set; the validation container keeps Orka's fixed ephemeral-storage bounds. The cluster's ResourceQuota and LimitRange still apply. |
+| `validation.timeout` | duration | No | Deadline for one validation Task, including its checkout. Defaults to `45m`; allowed range `1m` to `90m`, so the 2-hour review Task stays alive long enough to wait for validation and report it. `run_validation` also refuses to start a validation Task when the review has less than the validation timeout plus five minutes left, and the review records validation as refused. |
 
-When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration.
+When `validation.image` is set, the reviewer must call `run_validation` once and wait for its child Task to finish before returning a `passed` verdict. A missing, failed, malformed, or stale validation Task blocks `passed` and merge-ready state. Orka records the image and status with the review and retains only a SHA-256 digest of the selected command in its durable validation binding. Validation stdout and stderr are suppressed so repository or fixture secrets cannot enter Pod logs or result storage. The command runs against a read-only checkout with deny-all ingress and egress, so the image must already contain every required tool and dependency. If a Go repository needs `golangci-lint`, for example, use a Go-based image that includes dependencies and `golangci-lint`. The same rule applies to offline Terraform, Azure CLI, or other repository-specific checks. Maintainers normally set this image once per `RepositoryMonitor`; commands, args, credentials, and network access are not part of the monitor configuration. An invalid `validation.resources` or `validation.timeout` puts the monitor in `Error` with reason `ValidationSettingsInvalid`, and the API rejects it with a 400 that names the field. Orka copies the effective resources and timeout onto each review Task when it creates it, so editing them applies from the next review and never fails a review that is already running.
 
 Before upgrading a monitor that uses the former `validation.mode` and `validation.commands` fields, replace them with `validation.image`. The CRD retains the old fields so the controller can detect existing policies, but it does not execute them. A non-empty legacy command list puts the monitor in `Error` with reason `LegacyValidationCommandsUnsupported`; Orka does not silently disable validation. Apply the updated CRD before upgrading the controller, then update each affected monitor with a digest-pinned image and remove the legacy fields.
 
