@@ -97,6 +97,39 @@ func fullReviewLedgerFindings(t *testing.T, record *store.ReviewRecord) []reposi
 	return findings
 }
 
+func TestRepositoryMonitorFullRescanBlocksOnCarriedFinding(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, mode, head, wantVerdict, wantStatus string
+	}{
+		{"new-head-open", repositoryMonitorReviewModeFull, "new", repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorFindingStatusOpen},
+		{"new-head-fixed", repositoryMonitorReviewModeFull, "new", repositoryMonitorReviewVerdictPassed, repositoryMonitorFindingStatusFixed},
+		{"same-head-open", repositoryMonitorReviewModeSameHead, "old", repositoryMonitorReviewVerdictNeedsChanges, repositoryMonitorFindingStatusOpen},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newFullReviewLedgerFixture(t, test.name)
+			fixture.monitor.Spec.Review.BlockingPriority = "P2"
+			fixture.record("unfinished", "old", repositoryMonitorReviewVerdictNeedsHuman, "", `[{
+				"id":"f-carried","priority":"P2","file":"util.go","line":3,"title":"Unchecked error","status":"open","outsideChanges":true
+			}]`)
+			record, _, _ := fixture.ingest("rescan", test.head, test.mode, "unfinished", func(payload map[string]any) {
+				payload["findings"] = []map[string]any{}
+				if test.wantStatus == repositoryMonitorFindingStatusFixed {
+					payload["previousFindings"] = []map[string]any{{"id": "f-carried", "status": "fixed"}}
+				}
+			})
+			if record.Verdict != test.wantVerdict {
+				t.Fatalf("rescan verdict = %q, want %q", record.Verdict, test.wantVerdict)
+			}
+			findings := fullReviewLedgerFindings(t, record)
+			if len(findings) != 1 || findings[0].ID != "f-carried" || findings[0].Status != test.wantStatus || findings[0].OutsideChanges {
+				t.Fatalf("rescan ledger = %+v, want the carried finding in scope and %s", findings, test.wantStatus)
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorRewrittenHeadKeepsOpenSensitiveFindings(t *testing.T) {
 	t.Parallel()
 	f := newFullReviewLedgerFixture(t, "rewrite")
@@ -130,7 +163,7 @@ func TestRepositoryMonitorRewrittenHeadKeepsOpenSensitiveFindings(t *testing.T) 
 	if plan.Base == nil || plan.Base.ID != "sens-1" {
 		t.Fatalf("full plan base = %+v, want the security-sensitive review", plan.Base)
 	}
-	if got := renderRepositoryMonitorFollowUpInstructions(plan, ""); !strings.Contains(got, sensitiveID) || !strings.Contains(got, otherID) || !strings.Contains(got, "previousFindings") {
+	if got := renderRepositoryMonitorFollowUpInstructions(plan, "", false); !strings.Contains(got, sensitiveID) || !strings.Contains(got, otherID) || !strings.Contains(got, "previousFindings") {
 		t.Fatalf("full review prompt = %q, want the carried open findings and a previousFindings request", got)
 	}
 
@@ -324,7 +357,7 @@ func TestRepositoryMonitorFollowUpAfterSensitiveReviewWithoutFindings(t *testing
 	if plan.Mode != repositoryMonitorReviewModeIncremental || len(plan.Ledger) != 1 || plan.Ledger[0].ID != placeholderID {
 		t.Fatalf("plan after a descending push = %+v, want incremental with the unresolved-review placeholder", plan)
 	}
-	if prompt := renderRepositoryMonitorFollowUpInstructions(plan, "{}"); !strings.Contains(prompt, placeholderID) {
+	if prompt := renderRepositoryMonitorFollowUpInstructions(plan, "{}", false); !strings.Contains(prompt, placeholderID) {
 		t.Fatalf("follow-up prompt does not list the placeholder:\n%s", prompt)
 	}
 	samePlan, err := planner.planRepositoryMonitorReview(f.ctx, f.monitor, "orka-agents", "orka", "token", repositoryMonitorPullRequest{Number: 5, HeadSHA: "old"}, nil)

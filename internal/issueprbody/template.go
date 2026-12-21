@@ -53,8 +53,10 @@ func FindTemplate(ctx context.Context, client *http.Client, repoURL, token, base
 	get := func(path string, result any) bool {
 		return readContents(ctx, &lookupClient, repoURL+"/contents/"+path+"?"+query, token, result)
 	}
-	if headings := readTemplate(get, ".github/"+templateFile); len(headings) > 0 {
-		return headings
+	for _, name := range []string{templateFile, upperTemplateFile} {
+		if headings := readTemplate(get, ".github/"+name); len(headings) > 0 {
+			return headings
+		}
 	}
 	var entries []contentsEntry
 	if get(strings.TrimSuffix(templateDir, "/"), &entries) {

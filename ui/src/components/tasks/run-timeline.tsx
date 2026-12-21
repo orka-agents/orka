@@ -173,7 +173,7 @@ export function RunTimeline({
             </span>
           </div>
           <div
-            className="relative h-2 overflow-hidden rounded-full bg-muted"
+            className="relative h-2 overflow-hidden rounded-full bg-well"
             role="progressbar"
             aria-valuenow={progressPct}
             aria-valuemin={0}
@@ -200,19 +200,16 @@ export function RunTimeline({
         </div>
       )}
 
-      <ol className="space-y-0">
-        {events.map((e, i) => (
-          <li key={e.key} className="flex gap-3">
-            <div className="flex flex-col items-center">
+      <ol className="border-t border-border">
+        {events.map((e) => (
+          <li key={e.key} className="flex items-start gap-3 border-b border-border py-2.5">
+            <span className="mt-0.5">
               <EventIcon status={e.status} />
-              {i < events.length - 1 && (
-                <span className="w-px flex-1 bg-border" aria-hidden="true" />
-              )}
-            </div>
-            <div className={cn('pb-4', i === events.length - 1 && 'pb-0')}>
+            </span>
+            <div className="min-w-0">
               <p
                 className={cn(
-                  'text-sm font-medium',
+                  'font-mono text-[13px] font-semibold',
                   e.status === 'active' && 'text-status-running',
                   e.status === 'failed' && 'text-status-failed',
                   e.status === 'cancelled' && 'text-muted-foreground',
@@ -221,7 +218,7 @@ export function RunTimeline({
                 {e.label}
               </p>
               {e.detail && (
-                <p className="text-xs text-muted-foreground">{e.detail}</p>
+                <p className="break-words text-xs text-muted-foreground">{e.detail}</p>
               )}
             </div>
           </li>

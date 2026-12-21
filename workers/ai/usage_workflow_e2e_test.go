@@ -92,7 +92,7 @@ func testUsageIssueWorkflow(t *testing.T, workerPhase corev1alpha1.TaskPhase, bi
 	t.Log("cumulative ACP usage and delegated AI calls reach the public report")
 	journalEvents := f.recordACPUsage(t, implementation)
 	child, replay := f.runDelegatedWorker(t, implementation, workerPhase)
-	beforePR, _ := f.report(t, "")
+	beforePR, beforeSelection := f.report(t, "")
 	require.Equal(t, 1, beforePR.Summary.WorkRequests)
 	assertUsageWorkflowTotals(t, beforePR.Summary, workerPhase)
 	require.Zero(t, beforePR.Summary.PRsOpened)
@@ -104,7 +104,7 @@ func testUsageIssueWorkflow(t *testing.T, workerPhase corev1alpha1.TaskPhase, bi
 		f.reconcileMonitor(t)
 	}
 	require.EqualValues(t, 1, f.github.creates.Load())
-	opened, openedSelection := f.report(t, "")
+	opened, openedSelection := f.freshReport(t)
 	require.Equal(t, 1, opened.Summary.PRsOpened)
 	require.Equal(t, 1, opened.Summary.PRsReady)
 	require.Zero(t, opened.Summary.PRsMerged)
@@ -119,6 +119,8 @@ func testUsageIssueWorkflow(t *testing.T, workerPhase corev1alpha1.TaskPhase, bi
 
 	t.Log("API and controller replacement retain reports and reject double charging on replay")
 	f.restart(t)
+	historical, _ := f.report(t, beforeSelection)
+	require.Equal(t, beforePR.Summary, historical.Summary)
 	f.assertReport(t, opened, openedWork, openedSelection)
 	f.replayWorkerUsage(t, child, replay)
 	f.appendACPEvents(t, implementation, journalEvents, true)
@@ -133,17 +135,17 @@ func testUsageIssueWorkflow(t *testing.T, workerPhase corev1alpha1.TaskPhase, bi
 	f.github.merged.Store(true)
 	f.backend.refreshNow = true
 	f.reconcileMonitor(t)
-	merged, mergedSelection := f.report(t, "")
+	merged, mergedSelection := f.freshReport(t)
 	require.Equal(t, 1, merged.Summary.PRsMerged)
 	require.Zero(t, merged.Summary.PRsReady)
 	require.Equal(t, 1920.0, *merged.Summary.TokensPerPRMerged)
 	f.assertReport(t, opened, openedWork, openedSelection)
-	f.assertDenied(t, opened.Works[0].ID)
+	f.assertDenied(t, opened.Works[0].ID, openedSelection)
 
 	t.Log("Task finalization and cleanup erase execution data but retain usage and PR outcomes")
 	f.finishWorker(t, child, workerPhase)
 	f.reconcileTask(t, implementation)
-	retained, retainedSelection := f.report(t, "")
+	retained, retainedSelection := f.freshReport(t)
 	assertUsageWorkflowTotals(t, retained.Summary, workerPhase)
 	require.Equal(t, 1, retained.Summary.PRsMerged)
 	require.NotNil(t, retained.Summary.TokensPerPRMerged)
@@ -705,13 +707,24 @@ func (f *usageWorkflowFixture) deliverImplementation(t *testing.T, task *corev1a
 	f.reconcileTask(t, task)
 }
 
+func (f *usageWorkflowFixture) usageQuery() url.Values {
+	return url.Values{
+		"namespace": {usageWorkflowNamespace}, "from": {f.startedAt.Format(time.RFC3339Nano)},
+		"repository": {usageWorkflowRepo},
+	}
+}
+
+func (f *usageWorkflowFixture) freshReport(t *testing.T) (usage.Report, string) {
+	t.Helper()
+	params := f.usageQuery()
+	params.Set("asOf", time.Now().UTC().Format(time.RFC3339Nano))
+	return f.report(t, params.Encode())
+}
+
 func (f *usageWorkflowFixture) report(t *testing.T, selection string) (usage.Report, string) {
 	t.Helper()
 	if selection == "" {
-		selection = url.Values{
-			"namespace": {usageWorkflowNamespace}, "from": {f.startedAt.Format(time.RFC3339Nano)},
-			"repository": {usageWorkflowRepo},
-		}.Encode()
+		selection = f.usageQuery().Encode()
 	}
 	status, body := f.request(t, http.MethodGet, "/api/v1/usage?"+selection, f.viewer, nil)
 	require.Equal(t, http.StatusOK, status, "%s", body)
@@ -719,6 +732,9 @@ func (f *usageWorkflowFixture) report(t *testing.T, selection string) (usage.Rep
 	require.NoError(t, json.Unmarshal(body, &report))
 	params, err := url.ParseQuery(selection)
 	require.NoError(t, err)
+	if at := params.Get("asOf"); at != "" {
+		require.Equal(t, at, report.Selection.AsOf.Format(time.RFC3339Nano))
+	}
 	params.Set("asOf", report.Selection.AsOf.Format(time.RFC3339Nano))
 	return report, params.Encode()
 }
@@ -742,12 +758,14 @@ func (f *usageWorkflowFixture) assertReport(t *testing.T, expected usage.Report,
 	require.Equal(t, work, f.work(t, work.ID, selection))
 }
 
-func (f *usageWorkflowFixture) assertDenied(t *testing.T, workID string) {
+func (f *usageWorkflowFixture) assertDenied(t *testing.T, workID, selection string) {
 	t.Helper()
 	for _, path := range []string{"/api/v1/usage", "/api/v1/usage/work/" + workID, "/api/v1/usage/other/unassociated"} {
-		status, body := f.request(t, http.MethodGet, path+"?teams="+usageWorkflowNamespace, f.outsider, nil)
-		require.Equal(t, http.StatusForbidden, status)
-		require.NotContains(t, string(body), `"summary"`)
+		for _, query := range []string{"teams=" + usageWorkflowNamespace, selection} {
+			status, body := f.request(t, http.MethodGet, path+"?"+query, f.outsider, nil)
+			require.Equal(t, http.StatusForbidden, status)
+			require.NotContains(t, string(body), `"summary"`)
+		}
 	}
 }
 
@@ -812,6 +830,10 @@ func newUsageWorkflowGitHub(t *testing.T) *usageWorkflowGitHub {
 			body = map[string]any{"number": 77, "title": "Implement fixture", "body": "Add the fixture change.", "state": "open",
 				"html_url":   "https://github.com/" + usageWorkflowRepo + "/issues/77",
 				"updated_at": "2026-06-01T00:00:00Z", "labels": []any{}}
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/"+usageWorkflowRepo+"/contents/") &&
+			r.URL.Query().Get("ref") == "main":
+			http.NotFound(w, r)
+			return
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+usageWorkflowRepo+"/pulls":
 			body = []any{}
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/"+usageWorkflowRepo+"/pulls":

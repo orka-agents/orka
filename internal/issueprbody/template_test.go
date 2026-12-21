@@ -51,7 +51,7 @@ func TestFindTemplateUsesBaseRef(t *testing.T) {
 
 func TestFindTemplatePrecedenceAndFallback(t *testing.T) {
 	t.Parallel()
-	single, dir := ".github/"+templateFile, strings.TrimSuffix(templateDir, "/")
+	single, upper, dir := ".github/"+templateFile, ".github/"+upperTemplateFile, strings.TrimSuffix(templateDir, "/")
 	first, second := templateDir+"a.md", templateDir+"z.md"
 	docs := "docs/" + templateFile
 	listing := `[{"name":"z.md","type":"file"},{"name":"0.md","type":"symlink"},{"name":"a.md","type":"file"}]`
@@ -62,11 +62,12 @@ func TestFindTemplatePrecedenceAndFallback(t *testing.T) {
 		title    string
 	}{
 		{"single file", map[string]string{single: contentsFile("## Single"), dir: listing}, []string{single}, "Single"},
+		{"uppercase file", map[string]string{upper: contentsFile("## Uppercase"), dir: listing}, []string{single, upper}, "Uppercase"},
 		{"first usable directory file", map[string]string{dir: listing, first: contentsFile("Prose only"), second: contentsFile("## Directory"), templateFile: contentsFile("## Root")},
-			[]string{single, dir, first, second}, "Directory"},
+			[]string{single, upper, dir, first, second}, "Directory"},
 		{"docs fallback", map[string]string{single: "malformed", templateFile: contentsFile(strings.Repeat("x", maxTemplateBytes+1)), docs: contentsFile("## Docs")},
-			[]string{single, dir, templateFile, upperTemplateFile, docs}, "Docs"},
-		{"none", nil, []string{single, dir, templateFile, upperTemplateFile, docs, "docs/" + upperTemplateFile}, ""},
+			[]string{single, upper, dir, templateFile, upperTemplateFile, docs}, "Docs"},
+		{"none", nil, []string{single, upper, dir, templateFile, upperTemplateFile, docs, "docs/" + upperTemplateFile}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var visited []string

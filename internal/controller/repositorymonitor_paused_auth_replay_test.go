@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,25 +39,9 @@ type repositoryMonitorPausedAuthFixture struct {
 	publications atomic.Int64
 }
 
-func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPausedAuthFixture {
+func (f *repositoryMonitorPausedAuthFixture) githubHandler(t *testing.T) http.Handler {
 	t.Helper()
-	db := setupControllerSQLiteStore(t)
-	scheme := runtime.NewScheme()
-	if err := corev1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	monitor, secret := repositoryMonitorInventoryTestObjects("paused-auth-replay")
-	enabled, requirePlan := false, false
-	monitor.Spec.Targets.PullRequests.Enabled = &enabled
-	monitor.Spec.Targets.Issues.Enabled = true
-	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
-	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = &requirePlan
-	configureRepositoryMonitorTestWriteCredentials(monitor)
-	f := &repositoryMonitorPausedAuthFixture{monitor: monitor}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/issues/42":
@@ -68,6 +53,8 @@ func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPause
 				issueLabels = append(issueLabels, map[string]string{"name": "orka:pause"})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 42, "title": title, "body": "Keep scope small", "state": "open", "labels": issueLabels})
+		case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/repos/orka-agents/orka/contents/") && req.URL.Query().Get("ref") == repositoryMonitorTestDefaultBranch:
+			http.NotFound(w, req)
 		case req.Method == http.MethodGet && req.URL.Path == "/repos/orka-agents/orka/pulls":
 			_, _ = w.Write([]byte(`[]`))
 		case req.Method == http.MethodPost && req.URL.Path == "/repos/orka-agents/orka/pulls":
@@ -86,7 +73,28 @@ func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPause
 			t.Errorf("unexpected GitHub request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
+	})
+}
+
+func newRepositoryMonitorPausedAuthFixture(t *testing.T) *repositoryMonitorPausedAuthFixture {
+	t.Helper()
+	db := setupControllerSQLiteStore(t)
+	scheme := runtime.NewScheme()
+	if err := corev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	monitor, secret := repositoryMonitorInventoryTestObjects("paused-auth-replay")
+	enabled, requirePlan := false, false
+	monitor.Spec.Targets.PullRequests.Enabled = &enabled
+	monitor.Spec.Targets.Issues.Enabled = true
+	monitor.Spec.Agents.Implementer = &corev1alpha1.AgentReference{Name: "implementer"}
+	monitor.Spec.IssueWorkflow.Implementation.RequirePlan = &requirePlan
+	configureRepositoryMonitorTestWriteCredentials(monitor)
+	f := &repositoryMonitorPausedAuthFixture{monitor: monitor}
+	server := httptest.NewServer(f.githubHandler(t))
 	t.Cleanup(server.Close)
 	cl := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}, &corev1alpha1.Task{}).

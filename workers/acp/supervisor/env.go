@@ -316,6 +316,7 @@ func LoadConfigFromEnv() (Config, error) {
 		AdapterDigests: profile.AdapterDigests, Limits: limits, SupportsDrain: true, SupportsPublicationFinalization: true,
 		SupportsAgentSessionConfiguration: !isExternalACPProvider(providerKind),
 		SupportsNativeSessions:            providerKind == providerKindCodex,
+		SupportsWorkspaceMerge:            true,
 		SupportsFoundryRecovery:           foundryRecovery,
 		SupportsOperatorAccess:            operatorAccessSupported(providerKind, os.Geteuid()),
 		Provider:                          providerCaps,

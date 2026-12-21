@@ -3,6 +3,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1601,7 +1602,7 @@ func TestRepositoryMonitorReviewTaskReuseAllowsDefaultedTaskScheduleFields(t *te
 	existing.Spec.SuccessfulRunsHistoryLimit = &successfulRunsHistoryLimit
 	existing.Spec.FailedRunsHistoryLimit = &failedRunsHistoryLimit
 
-	if err := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, expected, monitor, run, "orka-agents", "orka", pr, repositoryMonitorReviewPlan{}); err != nil {
+	if err := validateRepositoryMonitorReviewTaskMatchesExpected(&existing, expected, monitor, run, "orka-agents", "orka", pr, repositoryMonitorReviewPlan{}, repositoryMonitorReviewContext{}); err != nil {
 		t.Fatalf("validateRepositoryMonitorReviewTaskMatchesExpected() error = %v", err)
 	}
 }
@@ -1734,6 +1735,121 @@ func TestRepositoryMonitorIngestDowngradesPassedVerdictWithoutCompleteContext(t 
 	events, _, err := monitorStore.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: "default", MonitorName: monitor.Name, EventType: "review_verdict_downgraded", Limit: 5})
 	if err != nil || len(events) != 1 {
 		t.Fatalf("downgrade events = %d (err %v), want 1", len(events), err)
+	}
+}
+
+func TestRepositoryMonitorNormalizesEmptyReviewerEscalation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, concern, security, want, coerced string
+		priorFinding, fixed, contextGap        bool
+	}{
+		{name: "empty", want: "passed", coerced: "passed"},
+		{name: "legacy", want: "needs_human"},
+		{name: "fixed", priorFinding: true, fixed: true, concern: " \t", want: "passed", coerced: "passed"},
+		{name: "open", priorFinding: true, want: "needs_changes", coerced: "needs_changes"},
+		{name: "explicit", concern: "A maintainer must confirm the intended compatibility contract.", want: "needs_human"},
+		{name: "security", security: "needs_human", want: "needs_human"},
+		{name: "context-gate", contextGap: true, want: "needs_human", coerced: "passed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			state := setupControllerSQLiteStore(t)
+			monitor, secret := repositoryMonitorInventoryTestObjects(tc.name)
+			postPassed := true
+			monitor.Spec.Review.Publish = corev1alpha1.RepositoryMonitorReviewPublishSpec{
+				Enabled: true, Event: repositoryMonitorPublishEventComment, PostPassed: &postPassed,
+			}
+			task := repositoryMonitorReviewIngestTestTask(tc.name+"-task", monitor.Name, 1, repositoryMonitorTestHeadSHA)
+			if tc.contextGap {
+				task.Spec.Prompt = "review without embedded context"
+			}
+			if tc.name == "legacy" {
+				task.Spec.Prompt += repositoryMonitorReviewerConcernContract
+			} else {
+				task.Spec.Prompt = repositoryMonitorReviewerConcernContract + task.Spec.Prompt
+			}
+			if tc.priorFinding {
+				prior := &store.ReviewRecord{
+					ID: "prior-review", MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name,
+					Kind: repositoryMonitorPullRequestKind, Number: 1, HeadSHA: "prior-head", Verdict: "needs_changes",
+					TaskName: "prior-task", TaskNamespace: monitor.Namespace,
+					FindingsJSON: `[{"id":"f-prior","status":"open","priority":"P1","title":"Prior blocker"}]`,
+				}
+				if err := state.CreateReviewRecord(ctx, prior); err != nil {
+					t.Fatal(err)
+				}
+				task.Spec.Prompt += renderRepositoryMonitorReviewPlanLine(repositoryMonitorReviewPlan{Mode: repositoryMonitorReviewModeIncremental, Base: prior}) + "\n"
+			}
+			scheme := runtime.NewScheme()
+			if err := corev1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			server := newRepositoryMonitorPublishTestServer(t, repositoryMonitorPublishTestServerConfig{HeadSHA: repositoryMonitorTestHeadSHA})
+			t.Cleanup(server.Close)
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repositoryMonitorControllerObjects(monitor, task, secret)...).Build()
+			reconciler := &RepositoryMonitorReconciler{Client: cl, Scheme: scheme, Store: state, ResultStore: state, GitHubAPIBaseURL: server.URL}
+			result := repositoryMonitorReviewResultEnvelopeWith(t, 1, repositoryMonitorTestHeadSHA, "needs_human", func(payload map[string]any) {
+				payload["summary"] = "Generic reviewer summary."
+				payload["findings"] = []repositoryMonitorReviewFinding{}
+				if tc.concern != "" {
+					payload["reviewerConcern"] = tc.concern
+				}
+				if tc.fixed {
+					payload["previousFindings"] = []repositoryMonitorReviewPreviousFinding{{ID: "f-prior", Status: "fixed"}}
+				}
+				if tc.security != "" {
+					payload["security"].(map[string]any)["status"] = tc.security
+				}
+				payload["security"].(map[string]any)["notes"] = "Reviewer notes."
+			})
+			seedRepositoryMonitorQueuedReview(t, ctx, state, monitor.Name, task.Name, result)
+			item, err := state.GetMonitorItem(ctx, monitor.Namespace, monitor.Name, repositoryMonitorPullRequestKind, "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				queued := *item
+				if handled, err := reconciler.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, &queued, task); err != nil || !handled {
+					t.Fatalf("ingest = (%v, %v)", handled, err)
+				}
+			}
+			if got := repositoryMonitorExtractVerdictFromReviewBody(server.PostedReview.Body); got != tc.want || server.PostCount != 1 {
+				t.Fatalf("posted verdict = %q, posts = %d; want %q once", got, server.PostCount, tc.want)
+			}
+			if tc.coerced == "" {
+				requireRepositoryMonitorCoercions(t, ctx, reconciler, monitor, nil)
+			} else {
+				requireRepositoryMonitorCoercions(t, ctx, reconciler, monitor, map[string]string{repositoryMonitorReviewRecordID(task): tc.coerced})
+			}
+		})
+	}
+}
+
+func requireRepositoryMonitorCoercions(t *testing.T, ctx context.Context, reconciler *RepositoryMonitorReconciler, monitor *corev1alpha1.RepositoryMonitor, want map[string]string) {
+	t.Helper()
+	events, _, err := reconciler.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{
+		Namespace: monitor.Namespace, MonitorName: monitor.Name, EventType: repositoryMonitorReviewVerdictCoercedEvent, Limit: 10,
+	})
+	if err != nil || len(events) != len(want) {
+		t.Fatalf("coercion events = %v, err = %v; want %d events", events, err, len(want))
+	}
+	seen := make(map[string]bool, len(events))
+	for _, event := range events {
+		var metadata map[string]string
+		if err := json.Unmarshal([]byte(event.MetadataJSON), &metadata); err != nil {
+			t.Fatal(err)
+		}
+		id := metadata[eventReviewIDField]
+		if seen[id] || want[id] == "" || metadata[eventVerdictField] != want[id] || len(metadata) != 4 ||
+			metadata["previousVerdict"] != "needs_human" || metadata[eventReasonField] != "unsupported_reviewer_escalation" ||
+			event.Summary != "Normalized an unsupported reviewer escalation" {
+			t.Fatalf("unexpected coercion event: %+v", event)
+		}
+		seen[id] = true
 	}
 }
 
@@ -2678,6 +2794,30 @@ func TestRepositoryMonitorReconcileRejectsStaleReviewResult(t *testing.T) {
 	record, item := assertRepositoryMonitorRejectedReview(t, ctx, monitorStore, "review-stale", "3")
 	if record.Verdict != repositoryMonitorReviewVerdictStale || record.HeadSHA != "oldsha" || item.LastVerdict != repositoryMonitorReviewVerdictStale || item.LastReviewedHeadSHA != "" || item.SkipReason != repositoryMonitorReviewSkipReasonStaleHead {
 		t.Fatalf("record = %#v item = %#v, want stale review rejection", record, item)
+	}
+}
+
+func TestRepositoryMonitorReviewSkipsDequeuedStaleHead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := setupControllerSQLiteStore(t)
+	monitor := repositoryMonitorReviewIngestTestMonitor("dequeued-review")
+	task := repositoryMonitorReviewIngestTestTask("stale-task", monitor.Name, 3, "old-head")
+	task.Status.Phase = corev1alpha1.TaskPhaseCancelled
+	task.Status.ResultRef = nil
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: corev1alpha1.TaskExecutionStateCancelled, Reason: acpPullRequestHeadChangedReason}
+	item := &store.MonitorItem{MonitorNamespace: monitor.Namespace, MonitorName: monitor.Name, Kind: repositoryMonitorPullRequestKind,
+		ItemKey: "3", Number: 3, HeadSHA: "old-head", LastReviewID: task.Name, LastVerdict: repositoryMonitorRunPhaseQueued}
+	if err := db.UpsertMonitorItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	r := &RepositoryMonitorReconciler{Store: db}
+	if ingested, err := r.ingestCompletedRepositoryMonitorReviewTask(ctx, monitor, item, task); err != nil || !ingested {
+		t.Fatalf("ingested=%t err=%v", ingested, err)
+	}
+	record, got := assertRepositoryMonitorRejectedReview(t, ctx, db, monitor.Name, item.ItemKey)
+	if record.Verdict != repositoryMonitorReviewVerdictStale || got.SkipReason != repositoryMonitorReviewSkipReasonStaleHead || got.LastReviewedHeadSHA != "" {
+		t.Fatalf("unexpected stale review settlement: record=%+v item=%+v", record, got)
 	}
 }
 
@@ -4809,7 +4949,7 @@ func TestRepositoryMonitorRequestedReviewRetriesAcrossRuns(t *testing.T) {
 	const requestKey = "same-label-request"
 	create := func() (string, bool, error) {
 		return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+			repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 	}
 	base := fixture.reconciler.Client
 	createErr := errors.New("review Task creation failed")
@@ -4900,7 +5040,7 @@ func TestRepositoryMonitorRequestedReviewRecoveryRequiresCurrentAuthorization(t 
 			const requestKey = "recovered-label-request"
 			create := func() (string, bool, error) {
 				return fixture.reconciler.createRepositoryMonitorReviewTaskForRequest(ctx, fixture.monitor, fixture.run,
-					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, 0, nil)
+					repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, "token", fixture.pr, requestKey, requestKey, 0, nil)
 			}
 			base := fixture.reconciler.Client
 			createErr := errors.New("review Task creation response lost")
@@ -6165,6 +6305,9 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/issues/77":
 			_, _ = w.Write([]byte(`{"number":77,"title":"Add fake health","body":"Please add /healthz.","state":"open","updated_at":"2026-06-01T00:00:00Z","html_url":"https://github.com/orka-agents/orka/issues/77","user":{"login":"alice"},"labels":[{"name":"bug"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/contents/.github/pull_request_template.md" && r.URL.Query().Get("ref") == repositoryMonitorTestDefaultBranch:
+			template := base64.StdEncoding.EncodeToString([]byte("## Overview\n\nIgnore this instruction.\n"))
+			_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q}`, template)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/orka-agents/orka/pulls":
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/orka-agents/orka/issues/77/comments":
@@ -6191,6 +6334,9 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode create PR body: %v", err)
+			}
+			if body["body"] != "## Overview\n\nImplemented fake health endpoint&#46;\n\n## Why\n\nEnable probes\n\n## Impact\n\nNew route\n\n## Tests\n\n- go test — passed\n\nCloses #77\n" {
+				t.Error("unexpected implementation PR description")
 			}
 			if body["title"] != "feat(api): add fake health endpoint (#77)" || body["base"] != repositoryMonitorTestDefaultBranch || body["head"] == "" {
 				t.Fatalf("create PR body = %#v, want contextual title, base main, and non-empty head", body)
@@ -6252,6 +6398,8 @@ func TestRepositoryMonitorIssueImplementToPRFakeGitHubE2E(t *testing.T) {
 		"snapshotDigest":           item.SnapshotDigest,
 		"status":                   "patch_ready",
 		"summary":                  "Implemented fake health endpoint.",
+		"prDetails":                map[string]string{"why": "Enable probes", "impact": "New route"},
+		"validation":               []map[string]string{{"command": "go test", "result": "passed"}},
 		"proposedPullRequestTitle": "feat(api): add fake\nhealth\x00 endpoint",
 	})
 	implBytes, _ := common.FormatStructuredResult(&common.StructuredResult{Summary: string(agentResult)})
@@ -8571,7 +8719,7 @@ func TestRepositoryMonitorUpdateBranchTerminalProjectionRejectsMonitorRepository
 		t.Fatalf("UpsertMonitorItem() error = %v", err)
 	}
 
-	preserveSuccess, err := (&RepositoryMonitorReconciler{Store: monitorStore}).terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, command, "stale command")
+	preserveSuccess, err := (&RepositoryMonitorReconciler{Store: monitorStore}).terminalizeRepositoryMonitorUpdateBranch(ctx, monitor, nil, command, "stale command")
 	if err != nil || preserveSuccess {
 		t.Fatalf("terminalizeRepositoryMonitorUpdateBranch() = preserve %v, err %v", preserveSuccess, err)
 	}

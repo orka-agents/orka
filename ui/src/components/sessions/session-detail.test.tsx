@@ -169,9 +169,9 @@ describe('SessionDetail', () => {
     await waitFor(() => {
       expect(screen.getByText('Messages')).toBeInTheDocument()
     })
-    expect(screen.getByText('Input Tokens')).toBeInTheDocument()
-    expect(screen.getByText('Output Tokens')).toBeInTheDocument()
-    expect(screen.getByText('Active Task')).toBeInTheDocument()
+    expect(screen.getByText('Input tokens')).toBeInTheDocument()
+    expect(screen.getByText('Output tokens')).toBeInTheDocument()
+    expect(screen.getByText('Active task')).toBeInTheDocument()
   })
 
   it('shows transcript section', async () => {

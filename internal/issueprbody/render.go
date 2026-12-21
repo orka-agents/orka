@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/orka-agents/orka/internal/security"
 )
 
 type Description struct {
@@ -91,7 +93,7 @@ func Render(issueNumber int64, description Description, headings []Heading) stri
 		writeSection(&body, min(6, max(1, heading.Level)), displayText(heading.Title, 96), sections[section])
 		delete(sections, section)
 	}
-	for _, section := range []string{tests, rollback, breaking, migration} {
+	for _, section := range []string{summary, why, impact, tests, rollback, breaking, migration} {
 		if sections[section] != "" {
 			writeSection(&body, 2, section, sections[section])
 		}
@@ -176,12 +178,22 @@ var displayEscapes = strings.NewReplacer(
 )
 
 func displayText(value string, limit int) string {
+	if security.LooksLikeSecret(value) {
+		return "[REDACTED]"
+	}
 	value = strings.Map(func(char rune) rune {
 		if !unicode.IsSpace(char) && (unicode.IsControl(char) || unicode.Is(unicode.Cf, char)) {
 			return -1
 		}
 		return char
 	}, value)
-	runes := []rune(strings.Join(strings.Fields(value), " "))
+	if security.LooksLikeSecret(strings.NewReplacer("\r", "", "\n", "").Replace(value)) {
+		return "[REDACTED]"
+	}
+	value = strings.Join(strings.Fields(value), " ")
+	if strings.HasPrefix(value, "/") {
+		value = "\u200b" + value
+	}
+	runes := []rune(value)
 	return displayEscapes.Replace(strings.TrimSpace(string(runes[:min(len(runes), limit)])))
 }

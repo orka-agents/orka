@@ -1,13 +1,17 @@
 import { Link } from '@tanstack/react-router'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot } from '@/components/ui/status-dot'
 import { EmptyState } from '@/components/ui/empty-state'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ListTodo } from 'lucide-react'
 import type { Task } from '@/schemas/task'
 import { timeAgo } from '@/lib/time'
+import { TaskStatusBadge } from '@/components/tasks/task-status-badge'
 import { TaskStateBadges } from '@/components/tasks/task-state-badges'
 import { loadProblemText, type LoadProblem } from '@/lib/load-problem'
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return <h3 className="label-mono text-muted-foreground">{children}</h3>
+}
 
 export function RecentTasks({
   tasks,
@@ -22,33 +26,27 @@ export function RecentTasks({
 }) {
   if (problem) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent Tasks</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground" role="alert">
-            {loadProblemText('tasks', problem)}
-          </p>
-        </CardContent>
-      </Card>
+      <div className="flex flex-col gap-3">
+        <Heading>Recent Tasks</Heading>
+        <p className="text-sm text-muted-foreground" role="alert">
+          {loadProblemText('tasks', problem)}
+        </p>
+      </div>
     )
   }
   if (isLoading) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent Tasks</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <div className="flex flex-col gap-3">
+        <Heading>Recent Tasks</Heading>
+        <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="flex items-center justify-between">
               <Skeleton className="h-4 w-48" />
               <Skeleton className="h-5 w-20" />
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     )
   }
 
@@ -61,46 +59,61 @@ export function RecentTasks({
     .slice(0, 10)
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{isTruncated ? 'Task sample' : 'Recent Tasks'}</CardTitle>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="space-y-1">
+        <Heading>{isTruncated ? 'Task sample' : 'Recent Tasks'}</Heading>
         {isTruncated && (
           <p className="text-xs text-muted-foreground">
             Sorted by timestamp within the loaded sample. Newer tasks may exist outside it.
           </p>
         )}
-      </CardHeader>
-      <CardContent>
-        {recent.length === 0 ? (
-          <EmptyState
-            icon={ListTodo}
-            headline="No tasks yet"
-            hint="Tasks you create will show up here."
-          />
-        ) : (
-          <div className="space-y-3">
+      </div>
+      {recent.length === 0 ? (
+        <EmptyState
+          icon={ListTodo}
+          headline="No tasks yet"
+          hint="Tasks you create will show up here."
+        />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Namespace</TableHead>
+              <TableHead>Phase</TableHead>
+              <TableHead>Age</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {recent.map((task) => (
-              <Link
-                key={task.metadata.uid || task.metadata.name}
-                to="/tasks/$taskId"
-                params={{ taskId: task.metadata.name }}
-                className="flex items-center justify-between rounded-md p-2 hover:bg-accent"
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                    <span>{task.metadata.name}</span>
+              <TableRow key={task.metadata.uid || task.metadata.name}>
+                <TableCell className="w-full max-w-0">
+                  <Link
+                    to="/tasks/$taskId"
+                    params={{ taskId: task.metadata.name }}
+                    title={task.metadata.name}
+                    className="block truncate font-mono text-sm font-semibold hover:underline"
+                  >
+                    {task.metadata.name}
+                  </Link>
+                </TableCell>
+                <TableCell label="Type" className="text-muted-foreground">{task.spec.type}</TableCell>
+                <TableCell label="Namespace" className="text-muted-foreground">{task.metadata.namespace}</TableCell>
+                <TableCell label="Phase">
+                  <span className="flex flex-wrap items-center gap-1 lg:flex-nowrap">
+                    <TaskStatusBadge phase={task.status?.phase} />
                     <TaskStateBadges task={task} />
-                  </p>
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {task.spec.type} · {task.metadata.namespace} · {timeAgo(task.metadata.creationTimestamp)}
-                  </p>
-                </div>
-                <StatusDot phase={task.status?.phase} />
-              </Link>
+                  </span>
+                </TableCell>
+                <TableCell label="Age" className="font-mono text-[13px] text-muted-foreground">
+                  {timeAgo(task.metadata.creationTimestamp)}
+                </TableCell>
+              </TableRow>
             ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          </TableBody>
+        </Table>
+      )}
+    </div>
   )
 }

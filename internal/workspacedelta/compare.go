@@ -37,10 +37,16 @@ func BuildWithLimitsContext(ctx context.Context, baseline *Snapshot, postRoot st
 	if err != nil {
 		return Result{}, err
 	}
-	if len(changes) == 0 && len(deletions) == 0 {
+	if len(changes) == 0 && len(deletions) == 0 && baseline.merge == nil {
 		return Result{Classification: ClassificationNoChange}, nil
 	}
 	result := Result{Changes: changes, Deletions: deletions, Symlinks: symlinks}
+	if baseline.merge != nil {
+		result.MergeEdits, err = baseline.merge.edits(ctx, post)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	if intent == IntentRead {
 		result.Classification = ClassificationReadOnlyModified
 		return result, nil

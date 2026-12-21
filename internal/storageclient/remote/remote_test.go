@@ -299,7 +299,7 @@ func (l *refusingListener) Accept() (net.Conn, error) {
 	}
 }
 
-func TestFileTokenIsReadForEveryCall(t *testing.T) {
+func TestFileTokenChangeIsUsedByTheNextCall(t *testing.T) {
 	_, adapter := serveSQLite(t)
 	path := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(path, append(adapter.Token, '\n'), 0o600))

@@ -5,8 +5,8 @@ import { clearLoginReturn, hasPendingHashToken, loginReturn, takeHashToken } fro
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { OrcaMark } from '@/components/ui/orca-mark'
+import orcaHero from '@/assets/orca-hero.webp'
 import { DEMO_TOKEN } from '@/demo/token'
 
 export const Route = createFileRoute('/login')({
@@ -80,18 +80,24 @@ function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <OrcaMark className="mx-auto mb-2 h-12 w-12" />
-          <CardTitle className="text-2xl">Orka</CardTitle>
-          <CardDescription>
-            {import.meta.env.MODE === 'demo'
-              ? "A demo of Orka's optional web dashboard on mock data in your browser. It needs no token, and everything you see or do in it can be done with the orka CLI or kubectl."
-              : <>Enter your Kubernetes service account token or use <code className="text-xs">orka dashboard</code> from the CLI.</>}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+    <div className="grid min-h-screen bg-background min-[900px]:grid-cols-2">
+      <div
+        aria-hidden="true"
+        data-slot="login-artwork"
+        className="h-40 bg-code bg-cover bg-center min-[900px]:h-auto"
+        style={{ backgroundImage: `linear-gradient(to top, var(--color-code), transparent 70%), url(${orcaHero})` }}
+      />
+      <div className="flex items-center justify-center px-4 py-10 min-[700px]:px-12">
+        <div className="w-full max-w-md space-y-6">
+          <div className="space-y-3">
+            <OrcaMark className="h-12 w-12" />
+            <h1 className="text-[28px] leading-tight font-extrabold tracking-[-0.03em]">Orka</h1>
+            <p className="text-sm text-muted-foreground">
+              {import.meta.env.MODE === 'demo'
+                ? "A demo of Orka's optional web dashboard on mock data in your browser. It needs no token, and everything you see or do in it can be done with the orka CLI or kubectl."
+                : <>Enter your Kubernetes service account token or use <code className="font-mono text-xs">orka dashboard</code> from the CLI.</>}
+            </p>
+          </div>
           {import.meta.env.MODE === 'demo' ? (
             <div className="space-y-4">
               {error && (
@@ -115,24 +121,24 @@ function LoginPage() {
                   <p className="text-sm text-destructive">{error}</p>
                 )}
                 <Button type="submit" className="w-full" disabled={!tokenInput.trim() || isValidating}>
-                  {isValidating ? 'Validating…' : 'Sign In'}
+                  {isValidating ? 'Validating…' : 'Sign in'}
                 </Button>
               </form>
-              <div className="mt-6 space-y-3 border-t pt-4">
-                <p className="text-sm text-muted-foreground font-medium">How to get a token:</p>
-                <div className="rounded-md bg-muted p-3">
-                  <code className="text-xs break-all select-all">
+              <div className="space-y-3 border-t-2 border-foreground pt-4">
+                <p className="label-mono text-muted-foreground">How to get a token</p>
+                <div className="rounded-md bg-code p-3">
+                  <code className="font-mono text-xs break-all text-code-foreground select-all">
                     kubectl create token default -n default
                   </code>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Or use the CLI: <code className="text-xs">orka dashboard --server http://localhost:8080</code>
+                  Or use the CLI: <code className="font-mono text-xs">orka dashboard --server http://localhost:8080</code>
                 </p>
               </div>
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   )
 }

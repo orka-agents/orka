@@ -45,3 +45,23 @@ func TestRenderIgnoresTemplateInstructions(t *testing.T) {
 		t.Fatalf("body = %q", body)
 	}
 }
+
+func TestRenderPartialTemplatePreservesDescription(t *testing.T) {
+	t.Parallel()
+	d := Description{Details: Details{Changes: "Change", Why: "Reason", Impact: "Effect"}}
+	body := Render(7, d, []Heading{{2, "Screenshots"}})
+	want := "## Screenshots\n\nNot applicable.\n\n## Summary\n\nChange\n\n## Why\n\nReason\n\n## Impact\n\nEffect\n\n## Tests\n\nNo validation was reported.\n\nCloses #7\n"
+	if body != want {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+}
+
+func TestRenderGuardsPublicFields(t *testing.T) {
+	t.Parallel()
+	sensitive := "Authorization: Bearer " + strings.Repeat("a", 40)
+	d := Description{Summary: sensitive, Details: Details{Why: " \n/approve", Impact: sensitive, Rollback: "\u200b/merge"}, Validation: []Validation{{Command: sensitive, Result: sensitive}}}
+	body := Render(7, d, []Heading{{2, "Summary"}, {2, "Why"}, {2, "Rollback"}})
+	if strings.Contains(body, "\n/") || strings.Contains(body, strings.Repeat("a", 20)) || strings.Count(body, "[REDACTED]") != 4 {
+		t.Fatal("expected neutralized slash commands and redacted public fields")
+	}
+}
