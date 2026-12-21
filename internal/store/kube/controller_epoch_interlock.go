@@ -28,10 +28,11 @@ func WithControllerEpochInterlockHold(enabled bool) Option {
 }
 
 type epochInterlock struct {
-	parked    *parkedMutation
-	uncertain map[string]epochSnapshot
-	stopping  atomic.Bool
-	enabled   bool
+	parked         *parkedMutation
+	uncertain      map[string]epochSnapshot
+	drainScheduled bool
+	stopping       atomic.Bool
+	enabled        bool
 }
 
 type parkedMutation struct {
@@ -156,24 +157,65 @@ func (i *epochInterlock) resolveAcquisitions(lease *coordinationv1.Lease) (epoch
 }
 
 func (s *Store) drainAcquisitions(ctx context.Context) error {
-	for id, lost := range s.interlock.uncertain {
+	keys := make(map[client.ObjectKey]struct{})
+	for _, lost := range s.interlock.uncertain {
+		keys[client.ObjectKeyFromObject(lost.MutationLease)] = struct{}{}
+	}
+	var readErr error
+	for key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lease := &coordinationv1.Lease{}
-		err := s.readClient().Get(ctx, client.ObjectKeyFromObject(lost.MutationLease), lease)
+		err := s.readClient().Get(ctx, key, lease)
 		if apierrors.IsNotFound(err) {
-			delete(s.interlock.uncertain, id)
+			for id, lost := range s.interlock.uncertain {
+				if client.ObjectKeyFromObject(lost.MutationLease) == key {
+					delete(s.interlock.uncertain, id)
+				}
+			}
 			continue
 		}
 		if err != nil {
-			return err
+			readErr = err
+			continue
 		}
 		if match, ok := s.interlock.resolveAcquisitions(lease); ok {
 			if err := s.removeOrRetry(ctx, match, 0); err != nil {
 				return err
 			}
 		}
-		if _, pending := s.interlock.uncertain[id]; pending {
-			return store.ErrControllerEpochMutationContention
-		}
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if len(s.interlock.uncertain) > 0 {
+		return store.ErrControllerEpochMutationContention
 	}
 	return nil
+}
+
+func (s *Store) scheduleAcquisitionDrain(delay time.Duration) {
+	if s.interlock.drainScheduled || len(s.interlock.uncertain) == 0 {
+		return
+	}
+	s.interlock.drainScheduled = true
+	time.AfterFunc(delay, func() {
+		if err := s.epochMutations.Acquire(context.Background(), 1); err != nil {
+			return
+		}
+		defer s.epochMutations.Release(1)
+		s.interlock.drainScheduled = false
+		for id, lost := range s.interlock.uncertain {
+			if time.Since(lost.writtenAt) >= interlockLifetime {
+				delete(s.interlock.uncertain, id)
+			}
+		}
+		if s.interlock.parked == nil && len(s.interlock.uncertain) > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), interlockReleaseTimeout)
+			defer cancel()
+			_ = s.drainAcquisitions(ctx)
+		}
+		s.scheduleAcquisitionDrain(min(delay*2, interlockReleaseTimeout))
+	})
 }

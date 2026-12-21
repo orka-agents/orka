@@ -581,3 +581,54 @@ func TestCurrentEpochAbandonedValidationKeepsWorkspacePoolsOffNativeCleanupAutho
 		t.Fatalf("workspace pool recovery used native-only retained cleanup authority: %v", err)
 	}
 }
+
+func TestScheduledAbandonedValidationDeadline(t *testing.T) {
+	for _, mode := range []string{"complete", "expired before cancel", "expired after cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			d, task, _, fence := validationRecoveryFixture(t, false)
+			ctx, cancelAttempt := context.WithTimeout(store.WithStrictCallerDeadline(t.Context()), 2*time.Second)
+			defer cancelAttempt()
+			deadline, _ := ctx.Deadline()
+			calls := 0
+			transport := recoveryTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				w := httptest.NewRecorder()
+				if strings.HasSuffix(r.URL.Path, "/cancel") {
+					var request harnessv2.CancelPromptRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					if !request.Metadata.ExpiresAt.Equal(deadline) || !request.SettlementDeadline.Equal(deadline) {
+						t.Error("cancellation authority must end with the scheduled attempt")
+					}
+					writeDispatcherJSON(w, harnessv2.CancelPromptResponse{Protocol: harnessv2.ProtocolVersion, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationSettled, Phase: harnessv2.OperationPhaseSettled, TerminalEvent: harnessv2.EventCompleted}, BarrierState: harnessv2.CancellationBarrierSettled, SettlementProven: true, Settlement: harnessv2.PromptSettlement{TerminalEvent: harnessv2.EventCompleted, Outcome: harnessv2.PromptOutcomeSucceeded, StopReason: harnessv2.ACPStopReasonEndTurn, SettledAt: time.Now().UTC()}})
+					if mode == "expired after cancel" {
+						cancelAttempt()
+					}
+				} else {
+					var request harnessv2.CreateWorkspaceDeltaRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						return nil, err
+					}
+					if !request.Metadata.ExpiresAt.Equal(deadline) {
+						t.Error("delta authority must end with the scheduled attempt")
+					}
+					writeDispatcherJSON(w, harnessv2.CreateWorkspaceDeltaResponse{Protocol: harnessv2.ProtocolVersion, Classification: harnessv2.Classification{Class: harnessv2.RequestClassificationFresh}, Delta: harnessv2.WorkspaceDeltaDescriptor{DeltaID: request.DeltaID, RuntimeSessionUID: request.Metadata.Fence.RuntimeSessionUID, SessionGeneration: request.Metadata.Fence.RuntimeSessionGeneration, State: harnessv2.WorkspaceDeltaNoChange, Intent: request.Intent, VerifiedBaseline: request.VerifiedBaseline, NoFollowVerified: true, PublicationSafe: true, FrozenAt: time.Now().UTC()}})
+				}
+				return w.Result(), nil
+			})
+			runtimeClient, err := harnessv2.NewClient("http://runtime.test", harnessv2.WithControllerBearerToken(strings.Repeat("fixture-only-", 3)), harnessv2.WithOperationCapabilitySecret(bytes.Repeat([]byte{0x56}, 32)), harnessv2.WithHTTPClient(&http.Client{Transport: transport}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "expired before cancel" {
+				cancelAttempt()
+			}
+			err = d.finishAbandonedWorkspaceValidation(ctx, task, task.UID, runtimeClient, fence)
+			want := map[string]int{"complete": 2, "expired before cancel": 0, "expired after cancel": 1}[mode]
+			if calls != want || (err == nil) != (mode == "complete") {
+				t.Fatalf("calls=%d want=%d err=%v", calls, want, err)
+			}
+		})
+	}
+}

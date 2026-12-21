@@ -149,19 +149,19 @@ func (s *Store) requireMutationBatch(ctx context.Context, fence store.Controller
 			select {
 			case <-group.ready:
 			case <-wait.Done():
-				s.leaveMutationBatch(group)
+				s.leaveMutationBatch(ctx, group)
 				return ctx, epochSnapshot{}, wait.Err()
 			}
 		}
 		if group.err != nil {
-			s.leaveMutationBatch(group)
+			s.leaveMutationBatch(ctx, group)
 			if !leader && (errors.Is(group.err, context.Canceled) || errors.Is(group.err, context.DeadlineExceeded)) {
 				continue
 			}
 			return ctx, epochSnapshot{}, group.err
 		}
 		if err := wait.Err(); err != nil {
-			s.leaveMutationBatch(group)
+			s.leaveMutationBatch(ctx, group)
 			return ctx, epochSnapshot{}, err
 		}
 		return s.admitMutation(ctx, wait, group)
@@ -171,17 +171,18 @@ func (s *Store) requireMutationBatch(ctx context.Context, fence store.Controller
 func (s *Store) admitMutation(ctx, wait context.Context, group *epochMutationBatch) (context.Context, epochSnapshot, error) {
 	snapshot := group.snapshot
 	snapshot.batch = group
+	snapshot.releaseCtx = epochReleaseContext(ctx)
 	active, cancel := context.WithDeadline(ctx, group.deadline)
 	if group.permits != nil {
 		select {
 		case group.permits <- struct{}{}:
 		case <-wait.Done():
 			cancel()
-			s.leaveMutationBatch(group)
+			s.leaveMutationBatch(ctx, group)
 			return ctx, epochSnapshot{}, wait.Err()
 		case <-active.Done():
 			cancel()
-			s.leaveMutationBatch(group)
+			s.leaveMutationBatch(ctx, group)
 			return ctx, epochSnapshot{}, active.Err()
 		}
 	}
@@ -206,9 +207,10 @@ func (s *Store) admitMutation(ctx, wait context.Context, group *epochMutationBat
 	return active, snapshot, nil
 }
 
-func (s *Store) leaveMutationBatch(group *epochMutationBatch) {
+func (s *Store) leaveMutationBatch(ctx context.Context, group *epochMutationBatch) {
 	if group.remaining.Add(-1) == 0 && group.err == nil {
 		snapshot := group.snapshot
+		snapshot.releaseCtx = epochReleaseContext(ctx)
 		if group.cancelled.Load() {
 			snapshot.reusable = false
 		}

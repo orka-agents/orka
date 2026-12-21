@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -95,6 +96,42 @@ type acpTaskRecoveryErrors struct{ error }
 
 func (e *acpTaskRecoveryErrors) Unwrap() error { return e.error }
 
+func recoveryCleanupContext(ctx context.Context) context.Context {
+	if store.StrictCallerDeadline(ctx) {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+func runtimeCleanupExpiry(ctx context.Context, expiry time.Time) time.Time {
+	if deadline, ok := ctx.Deadline(); store.StrictCallerDeadline(ctx) && ok && deadline.Before(expiry) {
+		return deadline.UTC()
+	}
+	return expiry
+}
+
+func recoveryRetryOnConflict(ctx context.Context, mutate func() error) error {
+	if !store.StrictCallerDeadline(ctx) {
+		return retry.RetryOnConflict(retry.DefaultRetry, mutate)
+	}
+	var lastConflict error
+	err := wait.ExponentialBackoffWithContext(ctx, retry.DefaultRetry, func(ctx context.Context) (bool, error) {
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return false, err
+		}
+		err := mutate()
+		if apierrors.IsConflict(err) {
+			lastConflict = err
+			return false, nil
+		}
+		return err == nil, err
+	})
+	if wait.Interrupted(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return lastConflict
+	}
+	return err
+}
+
 func (d *ACPDispatcher) recoverStaleAttempts(ctx context.Context) error {
 	fence, err := d.Epochs.CurrentFence(ctx)
 	if err != nil {
@@ -149,7 +186,7 @@ func (d *ACPDispatcher) scheduleStaleAttemptRecoveries(ctx context.Context, task
 				continue
 			}
 			recoveryCtx, cancel := context.WithTimeout(ctx, acpPreSubmissionCleanupTimeout)
-			err := d.recoverStaleCandidate(recoveryCtx, task, fence)
+			err := d.recoverStaleCandidate(store.WithStrictCallerDeadline(recoveryCtx), task, fence)
 			cancel()
 			d.unmarkActive(task.UID)
 			if _, held := errors.AsType[*taskStorageRecordHoldError](err); err != nil && !held && !errors.Is(err, context.Canceled) {
@@ -166,6 +203,9 @@ func (d *ACPDispatcher) recoverStaleCandidate(ctx context.Context, candidate *co
 	}
 	if !recoverable {
 		return nil
+	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return err
 	}
 	if acpTaskHasRestoredSourceIdentityBinding(task) {
 		if restored, restoreErr := d.recoverRestoredTaskIncarnation(ctx, task, fence); restoreErr != nil {
@@ -386,6 +426,9 @@ func (d *ACPDispatcher) persistRestoredPreSubmissionFailure(
 	if err != nil {
 		return err
 	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return err
+	}
 	_, err = d.Store.TransitionPromptAttemptExecution(ctx, store.PromptAttemptExecutionTransition{
 		ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 		NewState:        store.PromptExecutionFailed,
@@ -588,7 +631,7 @@ func (d *ACPDispatcher) patchRestoredTaskTerminal(
 	}
 	deliveryState := store.PromptDeliveryState(delivery.State)
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			return client.IgnoreNotFound(err)
@@ -619,6 +662,9 @@ func (d *ACPDispatcher) patchRestoredTaskTerminal(
 		latest.Status.Delivery = delivery.DeepCopy()
 		latest.Status.CompletionTime = &now
 		return admitTaskStatus(ctx, d.Epochs, taskSuccessOf(base), latest, func(ctx context.Context) error {
+			if err := store.CallerDeadlineError(ctx); err != nil {
+				return err
+			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 		})
 	})
@@ -828,6 +874,9 @@ func (d *ACPDispatcher) recoverStaleTask(ctx context.Context, task *corev1alpha1
 		if err != nil {
 			return err
 		}
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		if _, err := d.Store.RecoverPromptAttemptPreSubmission(ctx, store.PromptAttemptPreSubmissionRecovery{
 			ID: attempt.ID, Fence: fence, ExpectedVersion: attempt.Version, ExpectedState: attempt.ExecutionState,
 			OperationID: "recover-pre-submit-" + strconv.FormatInt(fence.Epoch, 10), OperationDigest: digest, RecoveredAt: time.Now().UTC(),
@@ -913,7 +962,7 @@ func (d *ACPDispatcher) recoverArchivedTerminalSession(
 		return true, err
 	}
 	key := client.ObjectKeyFromObject(task)
-	return true, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return true, recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		reader := uncachedReader(d.APIReader, d.Client)
 		if err := reader.Get(ctx, key, latest); err != nil {
@@ -931,6 +980,9 @@ func (d *ACPDispatcher) recoverArchivedTerminalSession(
 		}
 		base := latest.DeepCopy()
 		latest.Status.Execution.ControllerEpoch = fence.Epoch
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 	})
 }
@@ -978,9 +1030,10 @@ func (d *ACPDispatcher) closeRecoveredPromptJournal(
 		return nil
 	}
 	state, err := (v2eventjournal.Journal{
-		EventStore:       d.EventStore,
-		MapContext:       mappedPromptRecoveryContext(task),
-		RecoveryIdentity: identity,
+		EventStore:           d.EventStore,
+		MapContext:           mappedPromptRecoveryContext(task),
+		RecoveryIdentity:     identity,
+		StrictCallerDeadline: store.StrictCallerDeadline(ctx),
 	}).Open(ctx)
 	if err != nil {
 		return err
@@ -1416,9 +1469,10 @@ func (d *ACPDispatcher) recoverSettlingResultTerminal(
 		return nil, fmt.Errorf("settling prompt attempt %s has no receipt timestamp", attempt.ID)
 	}
 	journal := v2eventjournal.Journal{
-		EventStore:       d.EventStore,
-		MapContext:       mappedPromptRecoveryContext(task),
-		RecoveryIdentity: identity,
+		EventStore:           d.EventStore,
+		MapContext:           mappedPromptRecoveryContext(task),
+		RecoveryIdentity:     identity,
+		StrictCallerDeadline: store.StrictCallerDeadline(ctx),
 	}
 	state, err := journal.Open(ctx)
 	if err != nil {
@@ -1540,6 +1594,19 @@ func persistTaskScopedRuntimeSessionCleanupReceipt(
 	runtimeSessionUID string,
 	runtimeSessionGeneration int64,
 ) error {
+	return writeTaskScopedRuntimeSessionCleanupReceipt(ctx, kubeClient, task, taskUID, runtimeInstanceID, runtimeSessionUID, runtimeSessionGeneration, nil)
+}
+
+func writeTaskScopedRuntimeSessionCleanupReceipt(
+	ctx context.Context,
+	kubeClient client.Client,
+	task *corev1alpha1.Task,
+	taskUID types.UID,
+	runtimeInstanceID string,
+	runtimeSessionUID string,
+	runtimeSessionGeneration int64,
+	authorize func(context.Context, func(context.Context) error) error,
+) error {
 	if task == nil || task.Status.Execution == nil {
 		return nil
 	}
@@ -1550,7 +1617,7 @@ func persistTaskScopedRuntimeSessionCleanupReceipt(
 		return err
 	}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	write := func(ctx context.Context) error {
 		latest := &corev1alpha1.Task{}
 		if err := kubeClient.Get(ctx, key, latest); err != nil {
 			return client.IgnoreNotFound(err)
@@ -1578,7 +1645,16 @@ func persistTaskScopedRuntimeSessionCleanupReceipt(
 			return nil
 		}
 		latest.Status.Execution.RuntimeSessionCleanupDigest = digest
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		return kubeClient.Status().Update(ctx, latest)
+	}
+	return recoveryRetryOnConflict(ctx, func() error {
+		if authorize != nil {
+			return authorize(ctx, write)
+		}
+		return write(ctx)
 	})
 }
 
@@ -1915,6 +1991,9 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	deleteAfterSettlement bool,
 	sessionCleanup *sessionRuntimeCleanupFence,
 ) (bool, error) {
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return false, err
+	}
 	sessionDeletion := sessionCleanup != nil
 	runtimeCleanup := sessionCleanup
 	if runtimeSessionCleanupCompleteForUID(task, taskUID) {
@@ -1934,6 +2013,10 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		fence, err := d.Epochs.CurrentFence(ctx)
 		if err != nil {
 			return false, err
+		}
+		if store.StrictCallerDeadline(ctx) {
+			err := d.recordScheduledRuntimeCleanup(ctx, task, taskUID, fence, nil)
+			return err == nil, err
 		}
 		err = agentRuntimeRecoveryGuard(ctx, d.Store, fence, func(writeCtx context.Context) error {
 			e := task.Status.Execution
@@ -2127,20 +2210,33 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		if !deleteAfterSettlement || sessionDeletion {
 			return true, nil
 		}
-		if markErr := d.markRecoveredRuntimeCleanupComplete(ctx, task, taskUID, runtimeCleanup); markErr != nil {
+		if markErr := d.recordRecoveredRuntimeCleanup(ctx, task, taskUID, runtimeCleanup); markErr != nil {
 			return false, markErr
 		}
 		return true, nil
 	}
+	return d.reconcileObservedRecoverySession(ctx, task, taskUID, target.pool, runtimeClient, runtimeFence, observed,
+		deleteAfterSettlement, sessionDeletion, runtimeCleanup)
+}
+
+func (d *ACPDispatcher) reconcileObservedRecoverySession(
+	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID, pool *corev1alpha1.RuntimePool,
+	runtimeClient *harnessv2.Client, runtimeFence harnessv2.Fence, observed harnessv2.RuntimeSessionStatus,
+	deleteAfterSettlement, sessionDeletion bool, runtimeCleanup *sessionRuntimeCleanupFence,
+) (bool, error) {
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return false, err
+	}
+	execution := task.Status.Execution
 	if observed.NativeInstallUnresolved {
 		return false, errNativeSessionInstallUnresolved
 	}
 	switch observed.State {
 	case harnessv2.RuntimeSessionStateValidating:
-		if sessionDeletion || target.pool == nil || target.pool.Spec.ExecutionWorkspace != nil {
+		if sessionDeletion || pool == nil || pool.Spec.ExecutionWorkspace != nil {
 			return false, nil
 		}
-		if err := d.recoverAbandonedWorkspaceValidation(ctx, task, taskUID, target.pool); err != nil {
+		if err := d.recoverAbandonedWorkspaceValidation(ctx, task, taskUID, pool); err != nil {
 			return false, err
 		}
 		return false, nil
@@ -2160,7 +2256,7 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 			return false, fmt.Errorf("recover task-scoped RuntimeSession publication finalization: %w", finalizationErr)
 		}
 		if err := d.finalizeRuntimeSessionPublicationForTaskUID(
-			context.WithoutCancel(ctx), runtimeClient, harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)), task, taskUID, runtimeFence, finalization,
+			recoveryCleanupContext(ctx), runtimeClient, harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)), task, taskUID, runtimeFence, finalization,
 		); err != nil {
 			return false, fmt.Errorf("recover task-scoped RuntimeSession publication finalization: %w", err)
 		}
@@ -2174,6 +2270,17 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		fallthrough
 	default:
 		return false, nil
+	}
+	return d.finishRecoveredRuntimeSession(ctx, task, taskUID, runtimeClient, runtimeFence, deleteAfterSettlement, sessionDeletion, runtimeCleanup)
+}
+
+func (d *ACPDispatcher) finishRecoveredRuntimeSession(
+	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID,
+	runtimeClient *harnessv2.Client, runtimeFence harnessv2.Fence,
+	deleteAfterSettlement, sessionDeletion bool, runtimeCleanup *sessionRuntimeCleanupFence,
+) (bool, error) {
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return false, err
 	}
 	if deleteAfterSettlement && !sessionDeletion && task.Annotations[nativeCaptureIntentAnnotation] != "" {
 		attemptID, err := promptAttemptIDFromTaskUID(task, taskUID)
@@ -2201,14 +2308,17 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 	reason := "terminal_recovery"
 	if sessionDeletion {
 		reason = "session_deleted"
-		if _, err := d.externalRuntimeCleanupEpoch(ctx, sessionCleanup); err != nil {
+		if _, err := d.externalRuntimeCleanupEpoch(ctx, runtimeCleanup); err != nil {
 			return false, err
 		}
 	}
 	if err := d.deleteRuntimeSessionForTaskUID(
-		context.WithoutCancel(ctx), runtimeClient, harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)), task, taskUID, runtimeFence, reason,
+		recoveryCleanupContext(ctx), runtimeClient, harnessv2.RuntimeSessionID(runtimeSessionID(runtimeFence)), task, taskUID, runtimeFence, reason,
 	); err != nil {
 		return false, fmt.Errorf("recover task-scoped RuntimeSession cleanup: %w", err)
+	}
+	if err := store.CallerDeadlineError(ctx); err != nil {
+		return false, err
 	}
 	if sessionDeletion {
 		status, err := runtimeClient.Status(ctx)
@@ -2223,10 +2333,38 @@ func (d *ACPDispatcher) reconcileRecoveredRuntimeSession(
 		}
 		return true, nil
 	}
-	if err := d.markRecoveredRuntimeCleanupComplete(ctx, task, taskUID, runtimeCleanup); err != nil {
+	if err := d.recordRecoveredRuntimeCleanup(ctx, task, taskUID, runtimeCleanup); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func (d *ACPDispatcher) recordRecoveredRuntimeCleanup(
+	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID, cleanup *sessionRuntimeCleanupFence,
+) error {
+	if cleanup == nil || !store.StrictCallerDeadline(ctx) {
+		return d.markRecoveredRuntimeCleanupComplete(ctx, task, taskUID, cleanup)
+	}
+	return d.recordScheduledRuntimeCleanup(ctx, task, taskUID, cleanup.controller, cleanup)
+}
+
+func (d *ACPDispatcher) recordScheduledRuntimeCleanup(
+	ctx context.Context, task *corev1alpha1.Task, taskUID types.UID, fence store.ControllerEpochFence, cleanup *sessionRuntimeCleanupFence,
+) error {
+	execution := task.Status.Execution
+	return writeTaskScopedRuntimeSessionCleanupReceipt(ctx, d.Client, task, taskUID,
+		execution.RuntimeInstanceID, execution.RuntimeSessionUID, execution.RuntimeSessionGeneration,
+		func(ctx context.Context, write func(context.Context) error) error {
+			return agentRuntimeRecoveryGuard(ctx, d.Store, fence, func(ctx context.Context) error {
+				if cleanup != nil {
+					if _, err := d.externalRuntimeCleanupEpoch(ctx, cleanup); err != nil {
+						return err
+					}
+				}
+				return write(ctx)
+			})
+		},
+	)
 }
 
 func runtimeSessionStatusForFence(sessions []harnessv2.RuntimeSessionStatus, fence harnessv2.Fence) (harnessv2.RuntimeSessionStatus, bool) {
@@ -2439,7 +2577,7 @@ func (d *ACPDispatcher) validateExistingSessionTaskProjection(
 
 func (d *ACPDispatcher) patchRecoveredTerminalEpoch(ctx context.Context, task *corev1alpha1.Task, epoch int64) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			return client.IgnoreNotFound(err)
@@ -2453,6 +2591,9 @@ func (d *ACPDispatcher) patchRecoveredTerminalEpoch(ctx context.Context, task *c
 			return err
 		}
 		update := func(ctx context.Context) error {
+			if err := store.CallerDeadlineError(ctx); err != nil {
+				return err
+			}
 			return d.Client.Status().Update(ctx, latest)
 		}
 		if released {
@@ -2464,7 +2605,7 @@ func (d *ACPDispatcher) patchRecoveredTerminalEpoch(ctx context.Context, task *c
 
 func (d *ACPDispatcher) patchRecoveredTaskReserved(ctx context.Context, task *corev1alpha1.Task, attempt *store.PromptAttempt, epoch int64, keepQueued bool) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			return client.IgnoreNotFound(err)
@@ -2487,6 +2628,9 @@ func (d *ACPDispatcher) patchRecoveredTaskReserved(ctx context.Context, task *co
 		latest.Status.Execution.Reason = acpControllerRestartRecoveredReason
 		latest.Status.Execution.Message = acpControllerRestartRecoveredMessage
 		latest.Status.Execution.LastTransitionTime = nowMeta()
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
 }
@@ -2768,7 +2912,7 @@ func (d *ACPDispatcher) withdrawTaskResultReference(
 	ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence,
 ) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		return d.withTaskStorageRecordAuthority(ctx, fence, func(ctx context.Context) error {
 			latest := &corev1alpha1.Task{}
 			if err := d.Client.Get(ctx, key, latest); err != nil {
@@ -2788,6 +2932,9 @@ func (d *ACPDispatcher) withdrawTaskResultReference(
 			}
 			base := latest.DeepCopy()
 			latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: false}
+			if err := store.CallerDeadlineError(ctx); err != nil {
+				return err
+			}
 			return d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 		})
 	})
@@ -2797,7 +2944,7 @@ func (d *ACPDispatcher) restoreTaskResultReference(
 	ctx context.Context, task *corev1alpha1.Task, fence store.ControllerEpochFence,
 ) error {
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		return d.withTaskStorageRecordAuthority(ctx, fence, func(ctx context.Context) error {
 			latest := &corev1alpha1.Task{}
 			if err := d.Client.Get(ctx, key, latest); err != nil {
@@ -2817,6 +2964,9 @@ func (d *ACPDispatcher) restoreTaskResultReference(
 			}
 			base := latest.DeepCopy()
 			latest.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+			if err := store.CallerDeadlineError(ctx); err != nil {
+				return err
+			}
 			if err := d.Client.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				return err
 			}
@@ -2984,7 +3134,7 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		}
 	}
 	key := types.NamespacedName{Namespace: task.Namespace, Name: task.Name}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return recoveryRetryOnConflict(ctx, func() error {
 		latest := &corev1alpha1.Task{}
 		if err := d.Client.Get(ctx, key, latest); err != nil {
 			if apierrors.IsNotFound(err) {
@@ -3004,6 +3154,9 @@ func (d *ACPDispatcher) patchRecoveredTerminalExecution(ctx context.Context, tas
 		latest.Status.Execution.Reason = reason
 		latest.Status.Execution.Message = message
 		latest.Status.Execution.LastTransitionTime = nowMeta()
+		if err := store.CallerDeadlineError(ctx); err != nil {
+			return err
+		}
 		return d.Client.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
 }
