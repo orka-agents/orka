@@ -563,6 +563,8 @@ func acpTeammateMessageSource(message storagev1.TeammateMessage) (string, bool) 
 		return "owner_input", true
 	case "wake":
 		return "scheduled_wake", true
+	case "event":
+		return "event_wake", true
 	case "reply":
 		return "agent_reply", false
 	default:

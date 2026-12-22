@@ -60,6 +60,7 @@ type Client struct {
 	limits         storagev1.ProviderLimits
 	teammates      grpc.ClientConnInterface
 	teammateInbox  bool
+	teammateEvents bool
 }
 
 type DialConfig struct {
@@ -115,6 +116,7 @@ func NewClient(conn grpc.ClientConnInterface, config ClientConfig) *Client {
 		stubs: newClientStubs(conn), bulk: newClientStubs(bulk), conn: direct, bulkConn: bulkDirect,
 		dataset: config.Dataset, serverRevision: revision, declared: declared, maxBlobBytes: maxBlob, limits: config.Limits,
 		teammates: conn, teammateInbox: slices.Contains(config.Capabilities, storagev1.TeammateInboxCapability),
+		teammateEvents: slices.Contains(config.Capabilities, storagev1.TeammateEventsCapability),
 	}
 }
 

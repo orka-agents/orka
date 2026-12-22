@@ -282,7 +282,9 @@ kubectl -n orka-system auth can-i --list \
 ```
 
 The first command must answer `no`. The second must show only the read rules above plus
-your cluster's defaults for every ServiceAccount.
+your cluster's defaults for every ServiceAccount. Orka checks selected grants at
+readiness. Review the full set of permissions when provisioning the account and
+whenever its bindings change.
 
 Then have the owner sign in and use `orka teammate`:
 
@@ -311,9 +313,12 @@ If the Teammate is not ready, read its conditions:
 - **Status writes.** Only the controller writes status.
 - **ServiceAccount tokens, Secrets and write verbs.** Orka never mints a token for this
   account. Anyone who can mint one or mount the account gets its Kubernetes permissions.
-- **`list` on Tasks.** The attention API requires it across the whole namespace. Add it
-  to the reader Role only if the charter needs attention items. `monitorevents` also
-  has no per-monitor grant, so Orka narrows events to the listed monitors.
+- **Attention and recent events.** The broker checks namespace-wide `list` on both
+  `repositorymonitors` and `monitorworkactions` for attention, and on `monitorevents`
+  for recent events. Grant only the views the charter needs. The broker limits results
+  to the listed monitors. These views require no access to Tasks.
+- **Event senders.** A separate ServiceAccount can signal a named subscription.
+  Follow the [event setup and revocation guide](teammate-event-signals.md).
 - **Shell, web, memory and coordination tools.** A turn only reads. `read` on a Tool is
   a declaration, so review where the Tool sends its arguments.
 - **Delivery, delegates and autonomy.** The owner retrieves replies. The CRD rejects the

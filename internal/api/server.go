@@ -585,6 +585,7 @@ func (s *Server) setupRoutes() {
 	api.Post("/teammates/:name/resume", s.teammates.Resume)
 	api.Get("/teammates/:name/messages", s.teammates.ListMessages)
 	api.Post("/teammates/:name/messages", s.teammates.SendMessage)
+	api.Post("/teammates/:name/events", s.teammates.ReceiveEvent)
 
 	api.Post("/skills", s.handlers.CreateSkill)
 	api.Get("/skills", s.handlers.ListSkills)

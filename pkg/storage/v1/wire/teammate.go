@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"slices"
@@ -60,6 +61,14 @@ func teammateMethod(name string, kind storagev1.MethodKind) method {
 
 func isTeammateMethod(name string) bool {
 	return teammateMethodsByFullName["/"+teammateServiceName+"/"+name] != nil
+}
+
+func isTeammateCapability(capability string) bool {
+	return capability == storagev1.TeammateInboxCapability || capability == storagev1.TeammateEventsCapability
+}
+
+func teammateEventsMissing() error {
+	return fmt.Errorf("%w: the storage provider does not serve %s", storagev1.ErrIncompatible, storagev1.TeammateEventsCapability)
 }
 
 func teammateCall(m method, action string) *method {
@@ -219,6 +228,10 @@ func (c *Client) TeammateInboxAvailable() bool {
 	return c.serverRevision >= methodAdvanceTeammateTurn.since && c.teammateInbox && (c.declared == nil || c.declared[TeammateInboxFamily])
 }
 
+func (c *Client) TeammateEventsAvailable() bool {
+	return c.teammateEvents && c.TeammateInboxAvailable()
+}
+
 func (c *Client) ReconcileTeammateClaim(ctx context.Context, request storagev1.TeammateClaimRequest) (storagev1.TeammateClaim, error) {
 	m := teammateCall(methodReconcileTeammateClaim, request.Action)
 	claim, err := callTeammate[teammateClaimWire](ctx, c, m, teammateClaimRequestToWire(request))
@@ -232,6 +245,9 @@ func (c *Client) ReconcileTeammateClaim(ctx context.Context, request storagev1.T
 }
 
 func (c *Client) AdmitTeammateInput(ctx context.Context, input storagev1.TeammateInput) (storagev1.TeammateReceipt, error) {
+	if input.Kind == storagev1.TeammateInputKindEvent && !c.TeammateEventsAvailable() {
+		return storagev1.TeammateReceipt{}, teammateEventsMissing()
+	}
 	receipt, err := callTeammate[storagev1.TeammateReceipt](ctx, c, &methodAdmitTeammateInput, teammateInputToWire(input))
 	if err != nil {
 		return storagev1.TeammateReceipt{}, err
@@ -428,6 +444,18 @@ func (s *Server) teammateInbox() (storagev1.TeammateInboxStore, error) {
 	}
 }
 
+func (s *Server) requireTeammateEvents() error {
+	described := s.described.Load()
+	switch {
+	case described == nil:
+		return storagev1.ErrUnavailable
+	case !described.events:
+		return teammateEventsMissing()
+	default:
+		return nil
+	}
+}
+
 func teammateServiceDesc() *grpc.ServiceDesc {
 	return &grpc.ServiceDesc{
 		ServiceName: teammateServiceName,
@@ -494,6 +522,11 @@ func serveTeammate[Req any](ctx context.Context, server *Server, m *method, payl
 	request, err := teammateFromWire[Req](payload)
 	if err != nil {
 		return nil, err
+	}
+	if input, ok := any(request).(teammateInputWire); ok && input.Kind == storagev1.TeammateInputKindEvent {
+		if err := server.requireTeammateEvents(); err != nil {
+			return nil, err
+		}
 	}
 	response, err := serve(ctx, inbox, request)
 	if err != nil {

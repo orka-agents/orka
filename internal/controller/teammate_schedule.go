@@ -72,7 +72,7 @@ func teammateWakeSkip(state, instant string) (reason, message string) {
 	case teammateWakeSkippedMissed:
 		return teammateReasonWakeMissed, teammateWakeReportPrefix + instant + " was missed and skipped"
 	case teammateWakeSkippedWaiting:
-		cause = "an earlier scheduled wake is still waiting"
+		cause = "an earlier wake is still waiting"
 	case teammateWakeSkippedHourlyLimit:
 		cause = "the hourly wake limit was reached"
 	case teammateWakeSkippedDailyLimit:

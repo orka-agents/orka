@@ -126,6 +126,7 @@ POST /api/v1/teammates/:name/suspend | update core.orka.ai:teammates protected
 POST /api/v1/teammates/:name/resume | update core.orka.ai:teammates protected
 GET /api/v1/teammates/:name/messages | identity
 POST /api/v1/teammates/:name/messages | identity
+POST /api/v1/teammates/:name/events | create core.orka.ai:teammates/events protected
 POST /api/v1/skills | create core.orka.ai:skills
 GET /api/v1/skills | list core.orka.ai:skills
 GET /api/v1/skills/:name | get core.orka.ai:skills protected

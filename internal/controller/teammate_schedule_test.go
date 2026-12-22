@@ -80,7 +80,7 @@ func TestTeammateScheduleReportsExactSkipReason(t *testing.T) {
 	}{
 		{
 			name: "waiting", skipped: "SkippedWaiting", reason: teammateReasonWakeLimited,
-			outcome: " was skipped because an earlier scheduled wake is still waiting",
+			outcome: " was skipped because an earlier wake is still waiting",
 		},
 		{
 			name: "hourly", skipped: "SkippedHourlyLimit", reason: teammateReasonWakeLimited,
@@ -157,7 +157,7 @@ func TestTeammateScheduleRecoversExactSkipReasonFromSQLite(t *testing.T) {
 	}{
 		{
 			name: "waiting", state: "SkippedWaiting", active: true,
-			cause: "an earlier scheduled wake is still waiting",
+			cause: "an earlier wake is still waiting",
 		},
 		{
 			name: "hourly", state: "SkippedHourlyLimit", cause: "the hourly wake limit was reached",

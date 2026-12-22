@@ -190,6 +190,7 @@ type description struct {
 	dataset   string
 	at        time.Time
 	teammates bool
+	events    bool
 }
 
 func (s *Server) freshDescriptionOf(dataset string) bool {
@@ -258,14 +259,11 @@ func (s *Server) describeNumbered(ctx context.Context) (storagev1.ProviderInfo, 
 	} else {
 		info.Limits.MaxArtifactBytes = min(max(info.Limits.MaxArtifactBytes, storagev1.MaxArtifactBytes), s.maxBlobBytes)
 	}
-	advertised := slices.Contains(info.Capabilities, storagev1.TeammateInboxCapability)
-	if advertised && s.teammates == nil {
-		advertised = false
-		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(capability string) bool {
-			return capability == storagev1.TeammateInboxCapability
-		})
+	advertised := s.teammates != nil && slices.Contains(info.Capabilities, storagev1.TeammateInboxCapability)
+	if !advertised {
+		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), isTeammateCapability)
 	}
-	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started, advertised)
+	s.publish(ctx, seq, info.DatasetID, info.Limits.MaxArtifactBytes, "", started, advertised, info.Capabilities...)
 	return info, seq, nil
 }
 
@@ -293,7 +291,7 @@ func (s *Server) failedSince(seq uint64) bool {
 }
 
 func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifactLimit int64, reason string, started time.Time,
-	teammates bool) {
+	teammates bool, capabilities ...string) {
 	s.publishMu.Lock()
 	defer s.publishMu.Unlock()
 	if dataset == "" {
@@ -316,7 +314,10 @@ func (s *Server) publish(ctx context.Context, seq uint64, dataset string, artifa
 	if previous := s.datasetID.Swap(&dataset); previous != nil && *previous != dataset {
 		s.logger.WarnContext(ctx, "storage provider now serves another dataset", "previous", *previous, "dataset", dataset)
 	}
-	s.described.Store(&description{dataset: dataset, at: started, teammates: teammates})
+	s.described.Store(&description{
+		dataset: dataset, at: started, teammates: teammates,
+		events: teammates && slices.Contains(capabilities, storagev1.TeammateEventsCapability),
+	})
 }
 
 type datasetProvider struct {

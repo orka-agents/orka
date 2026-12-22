@@ -17,13 +17,22 @@ type teammateInboxNegotiator interface {
 	TeammateInboxAvailable() bool
 }
 
+type teammateEventsNegotiator interface {
+	TeammateEventsAvailable() bool
+}
+
 func (c *Client) TeammateInboxReady(ctx context.Context) error {
-	_, err := c.teammateInbox(ctx)
+	_, err := c.teammateInbox(ctx, false)
+	return err
+}
+
+func (c *Client) TeammateEventsReady(ctx context.Context) error {
+	_, err := c.teammateInbox(ctx, true)
 	return err
 }
 
 func (c *Client) ReconcileTeammateClaim(ctx context.Context, request storagev1.TeammateClaimRequest) (storagev1.TeammateClaim, error) {
-	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, request.Action != teammateActionInspect)
+	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, request.Action != teammateActionInspect, false)
 	if err != nil {
 		return storagev1.TeammateClaim{}, err
 	}
@@ -31,7 +40,7 @@ func (c *Client) ReconcileTeammateClaim(ctx context.Context, request storagev1.T
 }
 
 func (c *Client) AdmitTeammateInput(ctx context.Context, input storagev1.TeammateInput) (storagev1.TeammateReceipt, error) {
-	inbox, err := c.teammateInboxFor(ctx, &input.TeammateScope, true)
+	inbox, err := c.teammateInboxFor(ctx, &input.TeammateScope, true, input.Kind == storagev1.TeammateInputKindEvent)
 	if err != nil {
 		return storagev1.TeammateReceipt{}, err
 	}
@@ -39,7 +48,7 @@ func (c *Client) AdmitTeammateInput(ctx context.Context, input storagev1.Teammat
 }
 
 func (c *Client) ListTeammateMessages(ctx context.Context, request storagev1.TeammatePageRequest) (storagev1.TeammatePage, error) {
-	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, false)
+	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, false, false)
 	if err != nil {
 		return storagev1.TeammatePage{}, err
 	}
@@ -47,36 +56,42 @@ func (c *Client) ListTeammateMessages(ctx context.Context, request storagev1.Tea
 }
 
 func (c *Client) AdvanceTeammateTurn(ctx context.Context, request storagev1.TeammateTurnRequest) (storagev1.TeammateTurn, error) {
-	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, request.Action != teammateActionInspect)
+	inbox, err := c.teammateInboxFor(ctx, &request.TeammateScope, request.Action != teammateActionInspect, false)
 	if err != nil {
 		return storagev1.TeammateTurn{}, err
 	}
 	return inbox.AdvanceTeammateTurn(ctx, request)
 }
 
-func (c *Client) teammateInbox(ctx context.Context) (storagev1.TeammateInboxStore, error) {
+func (c *Client) teammateInbox(ctx context.Context, events bool) (storagev1.TeammateInboxStore, error) {
 	inbox, ok := c.state.(storagev1.TeammateInboxStore)
 	if !ok {
-		return nil, teammateInboxMissing()
+		return nil, teammateCapabilityMissing(storagev1.TeammateInboxCapability)
 	}
 	if negotiated, ok := inbox.(teammateInboxNegotiator); ok && !negotiated.TeammateInboxAvailable() {
-		return nil, teammateInboxMissing()
+		return nil, teammateCapabilityMissing(storagev1.TeammateInboxCapability)
+	}
+	if negotiated, ok := inbox.(teammateEventsNegotiator); events && ok && !negotiated.TeammateEventsAvailable() {
+		return nil, teammateCapabilityMissing(storagev1.TeammateEventsCapability)
 	}
 	info, err := c.state.Describe(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("negotiate %s: %w", storagev1.TeammateInboxCapability, err)
 	}
 	if !slices.Contains(info.Capabilities, storagev1.TeammateInboxCapability) {
-		return nil, teammateInboxMissing()
+		return nil, teammateCapabilityMissing(storagev1.TeammateInboxCapability)
+	}
+	if events && !slices.Contains(info.Capabilities, storagev1.TeammateEventsCapability) {
+		return nil, teammateCapabilityMissing(storagev1.TeammateEventsCapability)
 	}
 	return inbox, nil
 }
 
-func (c *Client) teammateInboxFor(ctx context.Context, scope *storagev1.TeammateScope, fenced bool) (storagev1.TeammateInboxStore, error) {
+func (c *Client) teammateInboxFor(ctx context.Context, scope *storagev1.TeammateScope, fenced, events bool) (storagev1.TeammateInboxStore, error) {
 	if err := store.CallerDeadlineError(ctx); err != nil {
 		return nil, err
 	}
-	inbox, err := c.teammateInbox(ctx)
+	inbox, err := c.teammateInbox(ctx, events)
 	if err != nil || !fenced {
 		return inbox, err
 	}
@@ -102,6 +117,6 @@ func (c *Client) teammateInboxFor(ctx context.Context, scope *storagev1.Teammate
 	return inbox, nil
 }
 
-func teammateInboxMissing() error {
-	return fmt.Errorf("%w: the storage provider does not serve %s", storagev1.ErrIncompatible, storagev1.TeammateInboxCapability)
+func teammateCapabilityMissing(capability string) error {
+	return fmt.Errorf("%w: the storage provider does not serve %s", storagev1.ErrIncompatible, capability)
 }
