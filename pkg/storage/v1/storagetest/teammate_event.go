@@ -48,7 +48,8 @@ func RunTeammateEvents(t *testing.T, newStore TeammateInboxFactory, reopen Teamm
 
 func (f *teammateFixture) event(id string) storagev1.TeammateInput {
 	return storagev1.TeammateInput{
-		TeammateScope: f.scope(), Kind: teammateEventKind, Text: teammateEventText,
+		TeammateScope: f.scope(), Kind: teammateEventKind,
+		EventActiveUntil: time.Now().UTC().Add(time.Hour), Text: teammateEventText,
 		Key: storagev1.CanonicalControlID(teammateEventKeyDomain, teammateEventSource, teammateEventType, id),
 	}
 }
@@ -178,6 +179,7 @@ func runTeammateEventValidation(t *testing.T, newStore TeammateInboxFactory) {
 			i.Key = strings.Repeat("k", storagev1.MaxControlIdentifierBytes+1)
 		},
 		"blank text":      func(i *storagev1.TeammateInput) { i.Text = " " },
+		"no expiry":       func(i *storagev1.TeammateInput) { i.EventActiveUntil = time.Time{} },
 		"a schedule time": func(i *storagev1.TeammateInput) { i.ScheduledAt = time.Now().UTC() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -186,6 +188,9 @@ func runTeammateEventValidation(t *testing.T, newStore TeammateInboxFactory) {
 			f.refuseEvent(t, input, storagev1.ErrValidation)
 		})
 	}
+	expired := f.event("build-1")
+	expired.EventActiveUntil = time.Unix(1, 0).UTC()
+	f.refuseEvent(t, expired, storagev1.ErrConflict)
 	oversized := f.event("build-1")
 	oversized.Text = strings.Repeat("x", teammateFramedLimit)
 	f.refuseEvent(t, oversized, storagev1.ErrTeammateInputTooLarge)

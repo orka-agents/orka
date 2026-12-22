@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/orka-agents/orka/internal/store"
 	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
@@ -21,13 +22,19 @@ func validateTeammateEvent(input storagev1.TeammateInput) error {
 	if strings.TrimSpace(input.Text) == "" {
 		return store.ValidationErrorf("teammate event text is required")
 	}
+	if input.EventActiveUntil.IsZero() {
+		return store.ValidationErrorf("teammate event requires a subscription expiry")
+	}
 	if !input.ScheduledAt.IsZero() {
 		return store.ValidationErrorf("teammate event must not name a schedule time")
 	}
 	return nil
 }
 
-func (t teammateTx) admitEvent(ctx context.Context, claim teammateClaimRecord) error {
+func (t teammateTx) admitEvent(ctx context.Context, claim teammateClaimRecord, activeUntil time.Time) error {
+	if !t.now.Before(activeUntil) {
+		return store.ConflictErrorf("teammate event subscription expired")
+	}
 	if claim.state == teammateClaimSuspended {
 		return store.ConflictErrorf("teammate is suspended")
 	}

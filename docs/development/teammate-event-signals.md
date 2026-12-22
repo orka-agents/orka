@@ -89,7 +89,7 @@ review:
 | `name` | Unique lowercase label of up to 63 characters, starting with a letter. The model reads it, so keep it plain and free of private details. |
 | `source`, `type` | Exact lowercase DNS-style names of up to 253 characters. No wildcards. They are labels to match, not addresses to contact. |
 | `serviceAccountName` | One account in the same namespace. |
-| `activeUntil` | Required. Signals are refused from this time on. Orka sets no maximum, so choose a short period. |
+| `activeUntil` | Required. Orka checks expiry before submission and storage checks it again when admitting a new wake. Orka sets no maximum, so choose a short period. |
 
 A Teammate can have eight subscriptions, including expired ones. The same account,
 source and type cannot appear twice.
@@ -136,7 +136,11 @@ entry in the owner's conversation.
    ```
 
 3. Save this Job as `synthetic-signal.yaml`. Fill in the UID and an approved image that
-   has `sh`, `date` and `curl` 7.55 or later. The token stays inside the Pod.
+   has `sh`, `date` and `curl` 7.55 or later. Use an HTTPS endpoint that routes to the
+   Orka API and replace `api.example.org` with its certificate hostname. The image must
+   trust its issuing CA. For a private CA, mount the CA bundle and pass its path to
+   `curl --cacert`. Verify the certificate even for in-cluster senders. Do not send the
+   ServiceAccount token directly to the plain HTTP Service.
 
    ```yaml
    apiVersion: batch/v1
@@ -175,12 +179,10 @@ entry in the owner's conversation.
                curl --silent --show-error --max-time 20 --header @- \
                  --header 'Content-Type: application/json' --data "$body" \
                  --write-out '\nHTTP %{http_code}\n' \
-                 http://orka-api.orka-system.svc:8080/api/v1/teammates/installation/events
+                 https://api.example.org/api/v1/teammates/installation/events
    ```
 
-   The address is the Service from the Kustomize install. Change it if yours differs, and
-   allow the Pod to reach it if you use network policies. This Service speaks plain HTTP.
-   Use an HTTPS endpoint for senders outside the cluster.
+   Allow the Pod to reach the HTTPS endpoint if you use network policies.
 
 4. Run it and read the status. The Job succeeds even when Orka refuses the signal, so
    check the log:

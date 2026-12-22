@@ -38,8 +38,9 @@ type TeammateClaim struct {
 
 type TeammateInput struct {
 	TeammateScope
-	Kind, Key, Text string
-	ScheduledAt     time.Time
+	Kind, Key, Text  string
+	ScheduledAt      time.Time
+	EventActiveUntil time.Time
 }
 
 type TeammateReceipt struct {

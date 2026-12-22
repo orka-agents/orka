@@ -121,24 +121,27 @@ func (w teammateClaimRequestWire) request() storagev1.TeammateClaimRequest {
 }
 
 type teammateInputWire struct {
-	Scope       teammateScopeWire `json:"scope"`
-	Kind        string            `json:"kind"`
-	Key         string            `json:"key,omitempty"`
-	Text        string            `json:"text,omitempty"`
-	ScheduledAt time.Time         `json:"scheduledAt,omitzero"`
+	Scope            teammateScopeWire `json:"scope"`
+	Kind             string            `json:"kind"`
+	Key              string            `json:"key,omitempty"`
+	Text             string            `json:"text,omitempty"`
+	ScheduledAt      time.Time         `json:"scheduledAt,omitzero"`
+	EventActiveUntil time.Time         `json:"eventActiveUntil,omitzero"`
 }
 
 func teammateInputToWire(input storagev1.TeammateInput) teammateInputWire {
 	return teammateInputWire{
 		Scope: teammateScopeWire(input.TeammateScope), Kind: input.Kind, Key: input.Key, Text: input.Text,
-		ScheduledAt: input.ScheduledAt.UTC(),
+		ScheduledAt:      input.ScheduledAt.UTC(),
+		EventActiveUntil: input.EventActiveUntil.UTC(),
 	}
 }
 
 func (w teammateInputWire) request() storagev1.TeammateInput {
 	return storagev1.TeammateInput{
 		TeammateScope: storagev1.TeammateScope(w.Scope), Kind: w.Kind, Key: w.Key, Text: w.Text,
-		ScheduledAt: w.ScheduledAt.UTC(),
+		ScheduledAt:      w.ScheduledAt.UTC(),
+		EventActiveUntil: w.EventActiveUntil.UTC(),
 	}
 }
 

@@ -25,7 +25,8 @@ func teammateEventText(rule string) string {
 
 func (f *teammateFixture) eventInput(id, rule string) storagev1.TeammateInput {
 	return storagev1.TeammateInput{
-		TeammateScope: f.scope, Kind: "event", Text: teammateEventText(rule),
+		TeammateScope: f.scope, Kind: "event",
+		EventActiveUntil: f.now.Add(time.Hour), Text: teammateEventText(rule),
 		Key: store.CanonicalControlID("teammate-event", teammateEventSource, teammateEventType, id),
 	}
 }
@@ -60,6 +61,22 @@ func (f *teammateFixture) wakeWatermark() int64 {
 		`SELECT last_wake_at_ns FROM teammate_claims WHERE namespace = ? AND teammate_uid = ?`,
 		f.scope.Namespace, f.scope.UID).Scan(&watermark))
 	return watermark
+}
+
+func TestTeammateEventExpiryAtAdmission(t *testing.T) {
+	t.Parallel()
+	f := newHeldTeammate(t, storagev1.TeammateClaimRequest{})
+	before := f.privateRecords()
+	input := f.eventInput("delayed", teammateEventRule)
+	f.now = input.EventActiveUntil
+	for _, expiry := range []time.Time{f.now, f.now.Add(-time.Nanosecond), {}} {
+		input.EventActiveUntil = expiry
+		receipt, err := f.s.AdmitTeammateInput(t.Context(), input)
+		require.Error(t, err)
+		require.Empty(t, receipt)
+		require.Equal(t, before, f.privateRecords())
+	}
+	f.mustEvent("delayed")
 }
 
 func TestTeammateEventIsAdmittedOnceAsAPrivateWake(t *testing.T) {

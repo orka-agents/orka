@@ -40,7 +40,8 @@ func teammateEventKeys(count int) []string {
 
 func admitTeammateEvent(ctx context.Context, s *Store, scope storagev1.TeammateScope, key string) (storagev1.TeammateReceipt, error) {
 	return s.AdmitTeammateInput(ctx, storagev1.TeammateInput{
-		TeammateScope: scope, Kind: "event", Key: key,
+		TeammateScope: scope, Kind: "event",
+		EventActiveUntil: s.now().Add(time.Hour), Key: key,
 		Text: fmt.Sprintf("Event subscription %q fired. Follow your charter.", teammateEventBenchmarkRule),
 	})
 }

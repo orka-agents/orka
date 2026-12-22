@@ -74,7 +74,7 @@ func (t *teammateAPI) ReceiveEvent(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	teammate, ruleName, err := t.matchEvent(ctx, caller, request)
+	teammate, rule, err := t.matchEvent(ctx, caller, request)
 	if err != nil {
 		return err
 	}
@@ -88,11 +88,15 @@ func (t *teammateAPI) ReceiveEvent(c fiber.Ctx) error {
 	if scope.Fence, err = t.epochs.CurrentFence(ctx); err != nil {
 		return errTeammateEventUnavailable
 	}
+	if !time.Now().Before(rule.ActiveUntil.Time) {
+		return errTeammateEventForbidden
+	}
 	if _, err := t.config.Store.AdmitTeammateInput(ctx, storagev1.TeammateInput{
-		TeammateScope: scope,
-		Kind:          teammateInputEvent,
-		Key:           store.CanonicalControlID(teammateEventKeyKind, request.source, request.eventType, request.id),
-		Text:          fmt.Sprintf("Event subscription %q fired. Follow your charter.", ruleName),
+		TeammateScope:    scope,
+		EventActiveUntil: rule.ActiveUntil.UTC(),
+		Kind:             teammateInputEvent,
+		Key:              store.CanonicalControlID(teammateEventKeyKind, request.source, request.eventType, request.id),
+		Text:             fmt.Sprintf("Event subscription %q fired. Follow your charter.", rule.Name),
 	}); err != nil {
 		return teammateEventAdmissionError(err, teammate)
 	}
@@ -138,16 +142,16 @@ func (t *teammateAPI) authorizeEventCaller(ctx context.Context, c fiber.Ctx) (te
 
 func (t *teammateAPI) matchEvent(
 	ctx context.Context, caller teammateEventCaller, request teammateEventRequest,
-) (*corev1alpha1.Teammate, string, error) {
+) (*corev1alpha1.Teammate, *corev1alpha1.TeammateEventSubscription, error) {
 	teammate := &corev1alpha1.Teammate{}
 	if err := t.reader.Get(ctx, caller.teammate, teammate); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, "", errTeammateEventForbidden
+			return nil, nil, errTeammateEventForbidden
 		}
-		return nil, "", errTeammateEventUnavailable
+		return nil, nil, errTeammateEventUnavailable
 	}
 	if teammate.Spec.ServiceAccountName == caller.account.Name {
-		return nil, "", errTeammateEventForbidden
+		return nil, nil, errTeammateEventForbidden
 	}
 	now := time.Now()
 	index := slices.IndexFunc(teammate.Spec.Wake.Events, func(rule corev1alpha1.TeammateEventSubscription) bool {
@@ -156,19 +160,19 @@ func (t *teammateAPI) matchEvent(
 			len(validation.IsDNS1123Label(rule.Name)) == 0
 	})
 	if index < 0 {
-		return nil, "", errTeammateEventForbidden
+		return nil, nil, errTeammateEventForbidden
 	}
 	if err := requireLiveTeammate(teammate, request.uid); err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if teammate.Spec.Suspend {
-		return nil, "", errTeammateEventSuspended
+		return nil, nil, errTeammateEventSuspended
 	}
 	owner := teammate.Spec.Owner
 	if t.config.OwnerEnrolled == nil || !t.config.OwnerEnrolled(owner.Issuer, owner.Subject) {
-		return nil, "", errTeammateNotReady
+		return nil, nil, errTeammateNotReady
 	}
-	return teammate, teammate.Spec.Wake.Events[index].Name, nil
+	return teammate, &teammate.Spec.Wake.Events[index], nil
 }
 
 func readTeammateEvent(c fiber.Ctx) (teammateEventRequest, error) {

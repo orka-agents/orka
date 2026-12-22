@@ -130,7 +130,10 @@ func TestTeammateEventAdmitsOnlyTheApprovedSignal(t *testing.T) {
 			Namespace: "default", UID: testTeammateUID, Issuer: testTeammateIssuer, Subject: testTeammateSubject,
 			Generation: 7, Fence: fence,
 		},
-		Kind: "event", Key: teammateEventKey(testTeammateEventSource, testTeammateEventType, id), Text: testTeammateEventText,
+		EventActiveUntil: before.Spec.Wake.Events[2].ActiveUntil.UTC(),
+		Kind:             "event",
+		Key:              teammateEventKey(testTeammateEventSource, testTeammateEventType, id),
+		Text:             testTeammateEventText,
 	}}, f.inbox.inputs)
 	require.NotContains(t, fmt.Sprintf("%+v", f.inbox.inputs), testTeammateEventMarker)
 	require.NotEmpty(t, f.inbox.claims)

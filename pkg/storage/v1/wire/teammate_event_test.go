@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -22,8 +23,10 @@ const (
 
 func teammateEventInput() storagev1.TeammateInput {
 	return storagev1.TeammateInput{
-		TeammateScope: filled[storagev1.TeammateScope]("event"), Kind: "event", Text: teammateEventText,
-		Key: storagev1.CanonicalControlID("teammate-event", "builds.example.org", "build.failed", teammateEventID),
+		TeammateScope: filled[storagev1.TeammateScope]("event"), Kind: "event",
+		EventActiveUntil: time.Unix(1800000000, 0).UTC(),
+		Text:             teammateEventText,
+		Key:              storagev1.CanonicalControlID("teammate-event", "builds.example.org", "build.failed", teammateEventID),
 	}
 }
 

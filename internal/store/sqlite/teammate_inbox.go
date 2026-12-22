@@ -62,16 +62,17 @@ func teammateFramedBytes(text string) int {
 }
 
 type teammateAdmission struct {
-	kind          string
-	messageKind   string
-	channel       string
-	senderIssuer  string
-	senderSubject string
-	senderMethod  string
-	keyDigest     string
-	requestDigest string
-	text          string
-	scheduledAt   int64
+	kind             string
+	messageKind      string
+	channel          string
+	senderIssuer     string
+	senderSubject    string
+	senderMethod     string
+	keyDigest        string
+	requestDigest    string
+	text             string
+	scheduledAt      int64
+	eventActiveUntil time.Time
 }
 
 func normalizeTeammateInput(input storagev1.TeammateInput) (teammateAdmission, error) {
@@ -102,6 +103,7 @@ func normalizeTeammateInput(input storagev1.TeammateInput) (teammateAdmission, e
 		key = input.ScheduledAt.UTC().Format(time.RFC3339Nano)
 		request = key
 	case teammateKindEvent:
+		admission.eventActiveUntil = input.EventActiveUntil
 		if err := validateTeammateEvent(input); err != nil {
 			return teammateAdmission{}, err
 		}
@@ -165,7 +167,7 @@ func (t teammateTx) admit(
 	}
 	switch admission.messageKind {
 	case teammateKindEvent:
-		if err := t.admitEvent(ctx, claim); err != nil {
+		if err := t.admitEvent(ctx, claim, admission.eventActiveUntil); err != nil {
 			return storagev1.TeammateReceipt{}, false, err
 		}
 	case teammateKindWake:
