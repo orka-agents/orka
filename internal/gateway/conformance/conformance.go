@@ -34,6 +34,7 @@ type Target struct {
 	DisableProxy       bool
 	ReferenceFixtures  bool
 	DeliveryFixture    *DeliveryFixture
+	CheckedReplies     bool
 }
 
 type ProbeResult struct {
@@ -119,6 +120,10 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 		result = SanitizeCheckResult(result, target.AuthorizationValue)
 	}()
 
+	if err := target.validateCheckedReplies(); err != nil {
+		return CheckResult{Message: err.Error()}
+	}
+
 	const defaultRoute = "conformance"
 	unauthorizedRequest := protocol.DeliveryRequest{
 		ProtocolVersion: protocol.Version,
@@ -140,6 +145,9 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 	probe := Probe(ctx, target)
 	if !probe.Passed {
 		return CheckResult{Message: probe.Message, Capabilities: probe.Capabilities}
+	}
+	if err := target.verifyAudienceMode(probe.Capabilities.Capabilities); err != nil {
+		return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 	}
 	client, baseURL, err := normalizedTarget(target)
 	if err != nil {
@@ -169,11 +177,17 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 	if status != http.StatusUnauthorized {
 		return CheckResult{Message: fmt.Sprintf("adapter accepted bad outbound auth with HTTP %d", status), Capabilities: probe.Capabilities}
 	}
-	if err := verifyDeliverySizeBounds(ctx, client, baseURL, target.AuthorizationValue, unauthorizedRequest); err != nil {
+	if target.CheckedReplies {
+		if err := verifyUnstampedRefusal(ctx, client, baseURL, target, unauthorizedRequest); err != nil {
+			return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
+		}
+	}
+	authorizedRequest := target.authorizedRequest(unauthorizedRequest)
+	if err := verifyDeliverySizeBounds(ctx, client, baseURL, target.AuthorizationValue, authorizedRequest); err != nil {
 		return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 	}
 
-	delivery := unauthorizedRequest
+	delivery := authorizedRequest
 	delivery.DeliveryID = strings.TrimSuffix(unauthorizedRequest.DeliveryID, "-auth") + "-idempotency"
 	delivery.IdempotencyID = delivery.DeliveryID
 	var interim protocol.DeliveryRequest
@@ -187,7 +201,7 @@ func Check(ctx context.Context, target Target) (result CheckResult) {
 	if err := verifyTerminalIdempotency(ctx, client, baseURL, target, delivery); err != nil {
 		return CheckResult{Message: err.Error(), Capabilities: probe.Capabilities}
 	}
-	if probe.Capabilities.Capabilities.InterimDelivery {
+	if probe.Capabilities.Capabilities.InterimDelivery && !target.CheckedReplies {
 		replayed, err := sendInterimProbe(ctx, client, baseURL, target, interim)
 		if err != nil || replayed.ProviderMessageID != interimReceipt.ProviderMessageID {
 			return CheckResult{Message: target.safeError("interim replay after terminal failed", err), Capabilities: probe.Capabilities}

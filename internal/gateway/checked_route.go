@@ -14,6 +14,32 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
+const (
+	checkedBindingDenied = "checked gateway requires an explicit account and context, an allowlist of senders, and a thread, thread-sender or ephemeral session"
+	checkedAgentDenied   = "bound agent is not available for gateway chat"
+)
+
+func CheckedBindingRejection(g *gatewayv1alpha1.Gateway, binding *gatewayv1alpha1.GatewayBinding, agent *corev1alpha1.Agent) string {
+	switch {
+	case !checkedGateway(g):
+		return ""
+	case !checkedBindingAllowed(binding):
+		return checkedBindingDenied
+	case !checkedAgentAllowed(agent):
+		return checkedAgentDenied
+	default:
+		return ""
+	}
+}
+
+func checkedAgentAllowed(agent *corev1alpha1.Agent) bool {
+	if agent == nil {
+		return false
+	}
+	_, dedicated := agent.Annotations[corev1alpha1.TeammateOnlyAnnotation]
+	return !dedicated
+}
+
 func checkedGateway(g *gatewayv1alpha1.Gateway) bool {
 	return g != nil && g.Spec.ReplyGate == gatewayv1alpha1.GatewayReplyGateChecked
 }
@@ -149,8 +175,8 @@ func (s *Service) validateCheckedAgent(ctx context.Context, event *store.Gateway
 	if string(agent.UID) != event.AgentUID || !agent.DeletionTimestamp.IsZero() {
 		return checkedRouteConflict("bound agent identity is no longer active")
 	}
-	if _, dedicated := agent.Annotations[corev1alpha1.TeammateOnlyAnnotation]; dedicated {
-		return checkedRouteConflict("bound agent is not available for gateway chat")
+	if !checkedAgentAllowed(agent) {
+		return checkedRouteConflict(checkedAgentDenied)
 	}
 	return nil
 }
