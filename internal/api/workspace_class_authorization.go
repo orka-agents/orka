@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"reflect"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -115,4 +116,30 @@ func authorizeWorkspaceResourceUse(ctx context.Context, clientset kubernetes.Int
 		Name:      className,
 	}, fiber.NewError(fiber.StatusForbidden, "not authorized to use workspace "+description), "workspace class use", "username",
 		"namespace", namespace, "class", className, "objectKind", objectKind, "object", objectName)
+}
+
+func authorizeRepositoryScanDependencyBundleUse(
+	ctx context.Context,
+	clientset kubernetes.Interface,
+	userInfo *UserInfo,
+	scan *corev1alpha1.RepositoryScan,
+	previous *corev1alpha1.RepositoryScanSpec,
+) error {
+	if scan == nil || scan.Spec.PatchVerification == nil || scan.Spec.PatchVerification.DependencyResolution == nil {
+		return nil
+	}
+	resolution := scan.Spec.PatchVerification.DependencyResolution
+	if previous != nil && previous.PatchVerification != nil &&
+		reflect.DeepEqual(previous.PatchVerification.DependencyResolution, resolution) {
+		return nil
+	}
+	claim := resolution.BundleClaimName
+	return reviewUse(ctx, clientset, userInfo, authorizationv1.ResourceAttributes{
+		Namespace: scan.Namespace,
+		Verb:      "use",
+		Version:   "v1",
+		Resource:  "persistentvolumeclaims",
+		Name:      claim,
+	}, fiber.NewError(fiber.StatusForbidden, "not authorized to use the dependency bundle PersistentVolumeClaim"), "dependency bundle claim use", "username",
+		"namespace", scan.Namespace, "claim", claim, "repositoryScan", scan.Name)
 }

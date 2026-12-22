@@ -63,6 +63,7 @@ func TestWorkspaceUsePoliciesMatchSharedAdmission(t *testing.T) {
 		"task-workspace-class-use",
 		"tool-workspace-class-use",
 		"repositoryscan-workspace-class-use",
+		"repositoryscan-dependency-bundle-use",
 		"checkpoint-source-use",
 	} {
 		t.Run(name, func(t *testing.T) {
