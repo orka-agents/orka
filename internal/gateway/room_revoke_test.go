@@ -116,6 +116,18 @@ func TestRoomRevocationCancelsRunningTask(t *testing.T) {
 		{"teammate deleted", func(t *testing.T, f *roomRevokeFixture) {
 			require.NoError(t, f.service.Client.Delete(t.Context(), f.room.teammate))
 		}},
+		{"private agent replaced", func(t *testing.T, f *roomRevokeFixture) {
+			replaceRoomResource(t, f.service, f.room.privateAgent)
+		}},
+		{"private account replaced", func(t *testing.T, f *roomRevokeFixture) {
+			replaceRoomResource(t, f.service, f.room.privateAccount)
+		}},
+		{"private agent deleted", func(t *testing.T, f *roomRevokeFixture) {
+			require.NoError(t, f.service.Client.Delete(t.Context(), f.room.privateAgent))
+		}},
+		{"private account deleted", func(t *testing.T, f *roomRevokeFixture) {
+			require.NoError(t, f.service.Client.Delete(t.Context(), f.room.privateAccount))
+		}},
 		{"binding changed", func(t *testing.T, f *roomRevokeFixture) {
 			updateCheckedDeliveryBinding(t, f.service, func(b *gatewayv1alpha1.GatewayBinding) {
 				b.Generation++
@@ -287,6 +299,12 @@ func TestRoomRevocationNeverTreatsUnavailableAsRevoked(t *testing.T) {
 		},
 		"teammate read": func(_ *testing.T, f *roomRevokeFixture) {
 			failRead(f, func(object client.Object) bool { _, ok := object.(*corev1alpha1.Teammate); return ok })
+		},
+		"private agent read": func(_ *testing.T, f *roomRevokeFixture) {
+			failRead(f, func(object client.Object) bool { return object.GetName() == f.room.privateAgent.Name })
+		},
+		"private account read": func(_ *testing.T, f *roomRevokeFixture) {
+			failRead(f, func(object client.Object) bool { return object.GetName() == f.room.privateAccount.Name })
 		},
 		"task read": func(_ *testing.T, f *roomRevokeFixture) {
 			f.room.claim.StopGeneration++

@@ -20,8 +20,10 @@ import (
 func attachLinkedRoom(t *testing.T, s *Service) *roomScopeFixture {
 	t.Helper()
 	f := newRoomScopeFixture()
-	f.teammate.Namespace = "default"
-	require.NoError(t, s.Client.Create(t.Context(), f.teammate))
+	for _, object := range []client.Object{f.teammate, f.privateAgent, f.privateAccount} {
+		object.SetNamespace("default")
+		require.NoError(t, s.Client.Create(t.Context(), object))
+	}
 	agent := &corev1alpha1.Agent{}
 	require.NoError(t, s.Client.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "assistant"}, agent))
 	agent.Spec = linkedRoomAgent().Spec
@@ -49,6 +51,14 @@ func attachLinkedRoom(t *testing.T, s *Service) *roomScopeFixture {
 	return f
 }
 
+func replaceRoomResource(t *testing.T, s *Service, object client.Object) {
+	t.Helper()
+	require.NoError(t, s.Client.Delete(t.Context(), object))
+	object.SetUID(roomScopeOther)
+	object.SetResourceVersion("")
+	require.NoError(t, s.Client.Create(t.Context(), object))
+}
+
 func TestRoomLinkAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -61,6 +71,8 @@ func TestRoomLinkAdmission(t *testing.T) {
 			f.teammate.Spec.Suspend = true
 			require.NoError(t, s.Client.Update(t.Context(), f.teammate))
 		}},
+		{"private agent replaced", func(s *Service, f *roomScopeFixture) { replaceRoomResource(t, s, f.privateAgent) }},
+		{"private account replaced", func(s *Service, f *roomScopeFixture) { replaceRoomResource(t, s, f.privateAccount) }},
 		{"unchecked fallback", func(s *Service, _ *roomScopeFixture) {
 			updateMessageGateway(t, s, func(g *gatewayv1alpha1.Gateway) {
 				g.Spec.ReplyGate = ""
@@ -210,4 +222,16 @@ func TestRoomRestartUsesOperatorPinsAndUpdatedReplyPolicy(t *testing.T) {
 	require.NoError(t, f.service.ConfigureRooms(path, directory, room.scope))
 	require.NoError(t, f.service.DeliverOnce(ctx))
 	f.requireNotSent(t, id)
+}
+
+func TestRoomBindingReadyWithoutGatewayService(t *testing.T) {
+	var service *Service
+	gateway := &gatewayv1alpha1.Gateway{}
+	if !service.RoomBindingReady(t.Context(), gateway, nil, nil) {
+		t.Fatal("legacy gateway requires no room service")
+	}
+	gateway.Spec.ReplyGate = gatewayv1alpha1.GatewayReplyGateTeammateRoom
+	if service.RoomBindingReady(t.Context(), gateway, nil, nil) {
+		t.Fatal("room gateway without service was ready")
+	}
 }

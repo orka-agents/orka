@@ -31,6 +31,15 @@ func (c roomTaskCreator) Create(ctx context.Context, obj client.Object, opts ...
 	return c.Client.Create(ctx, obj, opts...)
 }
 
+func createRoomTestIdentities(t *testing.T, kube client.Client, teammate *core.Teammate) {
+	t.Helper()
+	meta := func(name string, uid types.UID) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Namespace: teammate.Namespace, UID: uid, Annotations: map[string]string{core.TeammateOnlyAnnotation: core.TeammateOnlyAnnotationValue}}
+	}
+	require.NoError(t, kube.Create(t.Context(), &core.Agent{ObjectMeta: meta(teammate.Spec.AgentRef.Name, "private-agent")}))
+	require.NoError(t, kube.Create(t.Context(), &corev1.ServiceAccount{ObjectMeta: meta(teammate.Spec.ServiceAccountName, "private-account")}))
+}
+
 func TestGatewayRoomFreezesOnlyDeliberateReply(t *testing.T) {
 	ctx := t.Context()
 	ns := bindingTestNamespace()
@@ -80,6 +89,7 @@ func TestGatewayRoomFreezesOnlyDeliberateReply(t *testing.T) {
 	in.Annotations = map[string]string{gw.GatewayAuthNameAnnotation: g.Name}
 	require.NoError(t, r.Create(ctx, in))
 	g.Status.ObservedInboundAuthRefVersion = in.ResourceVersion
+	createRoomTestIdentities(t, r.Client, tm)
 	for _, obj := range []client.Object{class, g, b, a, tm} {
 		require.NoError(t, r.Create(ctx, obj))
 	}

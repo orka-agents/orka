@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,6 +30,11 @@ const (
 	roomScopeReadOwner    = "owner"
 	roomScopeReadClaim    = "claim"
 
+	roomScopeReadPrivateAgent   = "core.orka.ai/v1alpha1, Kind=Agent"
+	roomScopeReadPrivateAccount = "/v1, Kind=ServiceAccount"
+
+	roomScopePassReads = 8
+
 	roomScopeOwnerIssuer  = "https://login.example.org"
 	roomScopeOwnerSubject = "4127"
 	roomScopeOther        = "other"
@@ -36,16 +43,18 @@ const (
 
 type roomScopeFixture struct {
 	client.Reader
-	gateway  *gatewayv1alpha1.Gateway
-	binding  *gatewayv1alpha1.GatewayBinding
-	agent    *corev1alpha1.Agent
-	teammate *corev1alpha1.Teammate
-	objects  map[string]client.Object
-	claim    storagev1.TeammateClaim
-	enrolled bool
-	failures map[string]error
-	before   func(int)
-	reads    []string
+	gateway        *gatewayv1alpha1.Gateway
+	binding        *gatewayv1alpha1.GatewayBinding
+	agent          *corev1alpha1.Agent
+	teammate       *corev1alpha1.Teammate
+	privateAgent   *corev1alpha1.Agent
+	privateAccount *corev1.ServiceAccount
+	objects        map[string]client.Object
+	claim          storagev1.TeammateClaim
+	enrolled       bool
+	failures       map[string]error
+	before         func(int)
+	reads          []string
 }
 
 type roomScopeChange struct {
@@ -84,6 +93,8 @@ func newRoomScopeFixture() *roomScopeFixture {
 				ServiceAccountName: "private-account",
 			},
 		},
+		privateAgent:   &corev1alpha1.Agent{ObjectMeta: meta("private-agent", "private-agent-uid", 1)},
+		privateAccount: &corev1.ServiceAccount{ObjectMeta: meta("private-account", "private-account-uid", 0)},
 		claim: storagev1.TeammateClaim{
 			UID: "teammate-uid", AgentUID: "private-agent-uid", ServiceAccountUID: "private-account-uid",
 			State: "Held", Generation: 6, StopGeneration: 7, Epoch: 1,
@@ -91,9 +102,13 @@ func newRoomScopeFixture() *roomScopeFixture {
 		enrolled: true,
 		failures: map[string]error{},
 	}
+	for _, object := range []client.Object{f.privateAgent, f.privateAccount} {
+		object.SetAnnotations(map[string]string{corev1alpha1.TeammateOnlyAnnotation: corev1alpha1.TeammateOnlyAnnotationValue})
+	}
 	f.objects = map[string]client.Object{
 		roomScopeReadGateway: f.gateway, roomScopeReadBinding: f.binding,
 		roomScopeReadAgent: f.agent, roomScopeReadTeammate: f.teammate,
+		roomScopeReadPrivateAgent: f.privateAgent, roomScopeReadPrivateAccount: f.privateAccount,
 	}
 	return f
 }
@@ -117,12 +132,20 @@ func (f *roomScopeFixture) observe(read string) error {
 
 func (f *roomScopeFixture) Get(_ context.Context, key client.ObjectKey, object client.Object, _ ...client.GetOption) error {
 	kind := reflect.TypeOf(object).Elem().Name()
+	metadata, metadataOnly := object.(*metav1.PartialObjectMetadata)
+	if metadataOnly {
+		kind = metadata.GroupVersionKind().String()
+	}
 	if err := f.observe(kind); err != nil {
 		return err
 	}
 	stored, found := f.objects[kind]
 	if !found || client.ObjectKeyFromObject(stored) != key {
 		return apierrors.NewNotFound(schema.GroupResource{Resource: kind}, key.Name)
+	}
+	if metadataOnly {
+		metadata.ObjectMeta = apimeta.AsPartialObjectMetadata(stored).ObjectMeta
+		return nil
 	}
 	reflect.ValueOf(object).Elem().Set(reflect.ValueOf(stored.DeepCopyObject()).Elem())
 	return nil
@@ -152,13 +175,27 @@ func deleteRoomScopeObject(object client.Object) {
 	object.SetDeletionTimestamp(&now)
 }
 
-func roomScopeObjectChanges(read string, object func(*roomScopeFixture) client.Object) []roomScopeChange {
+func roomScopeIdentityChanges(read string, object func(*roomScopeFixture) client.Object) []roomScopeChange {
 	return []roomScopeChange{
 		{read + " replaced", read, func(f *roomScopeFixture) { object(f).SetUID(roomScopeOther) }},
-		{read + " generation", read, func(f *roomScopeFixture) { object(f).SetGeneration(object(f).GetGeneration() + 1) }},
 		{read + " deleting", read, func(f *roomScopeFixture) { deleteRoomScopeObject(object(f)) }},
 		{read + " missing", read, func(f *roomScopeFixture) { delete(f.objects, read) }},
 	}
+}
+
+func roomScopeObjectChanges(read string, object func(*roomScopeFixture) client.Object) []roomScopeChange {
+	return append(roomScopeIdentityChanges(read, object), roomScopeChange{
+		read + " generation", read, func(f *roomScopeFixture) { object(f).SetGeneration(object(f).GetGeneration() + 1) },
+	})
+}
+
+func roomScopePrivateChanges(read string, object func(*roomScopeFixture) client.Object) []roomScopeChange {
+	return append(roomScopeIdentityChanges(read, object),
+		roomScopeChange{read + " unmarked", read, func(f *roomScopeFixture) { object(f).SetAnnotations(nil) }},
+		roomScopeChange{read + " mark malformed", read, func(f *roomScopeFixture) {
+			object(f).SetAnnotations(map[string]string{corev1alpha1.TeammateOnlyAnnotation: "false"})
+		}},
+	)
 }
 
 func roomScopeChanges() []roomScopeChange {
@@ -166,6 +203,8 @@ func roomScopeChanges() []roomScopeChange {
 	changes = append(changes, roomScopeObjectChanges(roomScopeReadBinding, func(f *roomScopeFixture) client.Object { return f.binding })...)
 	changes = append(changes, roomScopeObjectChanges(roomScopeReadAgent, func(f *roomScopeFixture) client.Object { return f.agent })...)
 	changes = append(changes, roomScopeObjectChanges(roomScopeReadTeammate, func(f *roomScopeFixture) client.Object { return f.teammate })...)
+	changes = append(changes, roomScopePrivateChanges(roomScopeReadPrivateAgent, func(f *roomScopeFixture) client.Object { return f.privateAgent })...)
+	changes = append(changes, roomScopePrivateChanges(roomScopeReadPrivateAccount, func(f *roomScopeFixture) client.Object { return f.privateAccount })...)
 	return append(changes, []roomScopeChange{
 		{"gateway gate removed", roomScopeReadGateway, func(f *roomScopeFixture) { f.gateway.Spec.ReplyGate = "" }},
 		{"binding gateway", roomScopeReadBinding, func(f *roomScopeFixture) { f.binding.Spec.GatewayRef.Name = roomScopeOther }},
@@ -201,6 +240,11 @@ func roomScopeChanges() []roomScopeChange {
 		{"stop generation restored", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.StopGeneration-- }},
 		{"claim without agent", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.AgentUID = "" }},
 		{"claim without account", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.ServiceAccountUID = "" }},
+		{"claim holds another agent", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.AgentUID = roomScopeOther }},
+		{"claim holds another account", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.ServiceAccountUID = roomScopeOther }},
+		{"claim resources swapped", roomScopeReadClaim, func(f *roomScopeFixture) {
+			f.claim.AgentUID, f.claim.ServiceAccountUID = "private-account-uid", "private-agent-uid"
+		}},
 		{"claim holds room agent", roomScopeReadClaim, func(f *roomScopeFixture) { f.claim.AgentUID = "room-agent-uid" }},
 	}...)
 }
@@ -234,8 +278,9 @@ func TestRoomScopeReadsEverythingTwice(t *testing.T) {
 	require.NoError(t, f.scope().Validate(t.Context(), newRoomScopeLink()))
 	pass := []string{
 		roomScopeReadGateway, roomScopeReadBinding, roomScopeReadAgent,
-		roomScopeReadTeammate, roomScopeReadOwner, roomScopeReadClaim,
+		roomScopeReadTeammate, roomScopeReadOwner, roomScopeReadPrivateAgent, roomScopeReadPrivateAccount, roomScopeReadClaim,
 	}
+	require.Len(t, pass, roomScopePassReads)
 	require.Equal(t, slices.Concat(pass, pass), f.reads)
 }
 
@@ -270,19 +315,21 @@ func TestRoomScopeRefusesChangesDuringAndAfterValidation(t *testing.T) {
 func TestRoomScopeRefusesClaimedResourceDrift(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*roomScopeFixture){
-		"agent":   func(f *roomScopeFixture) { f.claim.AgentUID = roomScopeOther },
-		"account": func(f *roomScopeFixture) { f.claim.ServiceAccountUID = roomScopeOther },
+		"agent": func(f *roomScopeFixture) { f.privateAgent.UID, f.claim.AgentUID = roomScopeOther, roomScopeOther },
+		"account": func(f *roomScopeFixture) {
+			f.privateAccount.UID, f.claim.ServiceAccountUID = roomScopeOther, roomScopeOther
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newRoomScopeFixture()
 			f.before = func(read int) {
-				if read == 11 {
+				if read == roomScopePassReads {
 					change(f)
 				}
 			}
 			requireRoomScopeRefused(t, f.scope().Validate(t.Context(), newRoomScopeLink()))
-			require.Len(t, f.reads, 12)
+			require.Len(t, f.reads, 2*roomScopePassReads)
 		})
 	}
 }
@@ -408,7 +455,8 @@ func TestRoomScopeRetirementAndNameReuseNeverRestoreLink(t *testing.T) {
 func TestRoomScopeHidesReadFailures(t *testing.T) {
 	t.Parallel()
 	for _, read := range []string{
-		roomScopeReadGateway, roomScopeReadBinding, roomScopeReadAgent, roomScopeReadTeammate, roomScopeReadClaim,
+		roomScopeReadGateway, roomScopeReadBinding, roomScopeReadAgent, roomScopeReadTeammate,
+		roomScopeReadPrivateAgent, roomScopeReadPrivateAccount, roomScopeReadClaim,
 	} {
 		t.Run(read, func(t *testing.T) {
 			t.Parallel()
@@ -418,7 +466,7 @@ func TestRoomScopeHidesReadFailures(t *testing.T) {
 
 			f = newRoomScopeFixture()
 			f.before = func(index int) {
-				if index == 6 {
+				if index == roomScopePassReads {
 					f.failures[read] = errors.New(roomScopeSecretText)
 				}
 			}
@@ -429,7 +477,7 @@ func TestRoomScopeHidesReadFailures(t *testing.T) {
 
 func TestRoomScopeRefusesCancelledValidation(t *testing.T) {
 	t.Parallel()
-	for at := range 12 {
+	for at := range 2 * roomScopePassReads {
 		ctx, cancel := context.WithCancel(t.Context())
 		f := newRoomScopeFixture()
 		f.before = func(read int) {

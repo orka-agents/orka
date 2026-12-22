@@ -783,11 +783,11 @@ func validateGatewayReplyGate(replyGate string, observed gatewayv1alpha1.Gateway
 	switch replyGate {
 	case "":
 		if observed.VerifiedAudience {
-			return fmt.Errorf("adapter advertises verifiedAudience, which requires replyGate Checked")
+			return fmt.Errorf("adapter advertises verifiedAudience, which requires replyGate Checked or TeammateRoom")
 		}
 	case gatewayv1alpha1.GatewayReplyGateChecked, gatewayv1alpha1.GatewayReplyGateTeammateRoom:
 		if !observed.VerifiedAudience {
-			return fmt.Errorf("replyGate Checked requires an adapter that advertises verifiedAudience")
+			return fmt.Errorf("replyGate %s requires an adapter that advertises verifiedAudience", replyGate)
 		}
 	default:
 		return fmt.Errorf("unsupported replyGate %q", replyGate)

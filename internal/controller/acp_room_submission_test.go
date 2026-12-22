@@ -533,6 +533,7 @@ func (r *roomSubmissionRun) configureRoom(
 	inbound.Annotations = map[string]string{gatewayruntime.GatewayAuthNameAnnotation: gateway.Name}
 	require.NoError(t, kube.Create(r.ctx, inbound))
 	gateway.Status.ObservedInboundAuthRefVersion = inbound.ResourceVersion
+	createRoomTestIdentities(t, kube, teammate)
 	for _, object := range []client.Object{class, gateway, binding, agent, teammate, acpTeammateSQLiteSecret(1)} {
 		require.NoError(t, kube.Create(r.ctx, object))
 	}

@@ -75,7 +75,14 @@ func TestRoomDriftMountedGrantChangeCancelsRunningTask(t *testing.T) {
 			return f.renewedLink(t)
 		},
 		"another teammate": func(t *testing.T, f *roomDriftFixture, _ func(string)) RoomLink {
-			teammate := newRoomScopeFixture().teammate
+			other := newRoomScopeFixture()
+			teammate := other.teammate
+			other.privateAgent.Namespace, other.privateAgent.Name, other.privateAgent.UID = "default", "platform-agent", "platform-agent-uid"
+			other.privateAccount.Namespace, other.privateAccount.Name, other.privateAccount.UID = "default", "platform-account", "platform-account-uid"
+			teammate.Spec.AgentRef.Name = other.privateAgent.Name
+			teammate.Spec.ServiceAccountName = other.privateAccount.Name
+			require.NoError(t, f.service.Client.Create(t.Context(), other.privateAgent))
+			require.NoError(t, f.service.Client.Create(t.Context(), other.privateAccount))
 			teammate.Namespace, teammate.Name, teammate.UID = "default", "platform", "platform-uid"
 			require.NoError(t, f.service.Client.Create(t.Context(), teammate))
 			inspect := f.scope.Inspect
