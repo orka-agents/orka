@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
-import { SectionHeader } from '@/components/ui/section-header'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -32,13 +31,12 @@ import { normalizeTaskSearch } from '@/lib/task-list'
 import { timeAgo } from '@/lib/time'
 import { actionErrorMessage } from './action-error'
 import { isTaskDeleting } from './task-state'
-import { taskReason, finishedRevealLimit, type TaskGroup, type TaskStatusFilter } from '@/lib/task-groups'
+import { taskGroup, taskReason, type TaskStatusFilter } from '@/lib/task-groups'
 import { TaskStateBadges } from './task-state-badges'
 import { canRunAgain, taskRunAgainRef } from '@/lib/run-again'
 import { useRunAgain } from '@/hooks/use-run-again'
 
 export const taskListPageSize = 50
-const previewLimits: Record<TaskGroup, number> = { needsYou: 25, inProgress: 25, finished: finishedRevealLimit }
 const searchDebounceMs = 250
 
 function RunAgainButton({ task }: { task: Task }) {
@@ -61,8 +59,6 @@ function RunAgainButton({ task }: { task: Task }) {
   )
 }
 
-const groupOrder: TaskGroup[] = ['needsYou', 'inProgress', 'finished']
-const groupTitles: Record<TaskGroup, string> = { needsYou: 'Needs you', inProgress: 'In progress', finished: 'Finished' }
 const statusOptions: { value: TaskStatusFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'needsYou', label: 'Needs you' },
@@ -94,17 +90,6 @@ function TasksTable({ children, label }: { children: ReactNode; label: string })
   )
 }
 
-function useGroupPage(group: TaskGroup, search: string, statusFilter: TaskStatusFilter, cursor: string | undefined) {
-  const chosen = statusFilter === group
-  return useTaskPage({
-    filters: { group, search },
-    limit: chosen ? taskListPageSize : previewLimits[group],
-    cursor: chosen ? cursor : undefined,
-    view: group === 'needsYou' ? 'full' : 'summary',
-    enabled: chosen || statusFilter === 'all',
-  })
-}
-
 export function TaskList() {
   const namespace = useUIStore((s) => s.namespace)
   const [filter, setFilter] = useState('')
@@ -112,13 +97,16 @@ export function TaskList() {
   const search = normalizeTaskSearch(useDebouncedValue(filter, searchDebounceMs))
   const scope = `${namespace}\n${statusFilter}\n${search}`
   const [paging, setPaging] = useState<{ scope: string; cursors: string[] }>({ scope, cursors: [] })
+  if (paging.scope !== scope) setPaging({ scope, cursors: [] })
   const cursors = paging.scope === scope ? paging.cursors : []
   const cursor = cursors[cursors.length - 1]
-  const pages = {
-    needsYou: useGroupPage('needsYou', search, statusFilter, cursor),
-    inProgress: useGroupPage('inProgress', search, statusFilter, cursor),
-    finished: useGroupPage('finished', search, statusFilter, cursor),
-  }
+  const group = statusFilter === 'all' ? undefined : statusFilter
+  const taskPage = useTaskPage({
+    filters: { group, search },
+    limit: taskListPageSize,
+    cursor,
+    view: group === undefined || group === 'needsYou' ? 'full' : 'summary',
+  })
   const allCounts = useTaskCounts()
   const searchCounts = useTaskCounts({ filters: { search }, enabled: search !== '' })
   const matchingCounts = search ? searchCounts : allCounts
@@ -127,25 +115,14 @@ export function TaskList() {
   const [pendingDelete, setPendingDelete] = useState<Task | null>(null)
   const deletingRef = useRef(false)
 
-  const grouped = statusFilter === 'all'
-  const shownGroups = groupOrder.filter((group) => grouped || group === statusFilter)
-  const queries = [allCounts, matchingCounts, ...shownGroups.map((group) => pages[group])]
+  const queries = [allCounts, matchingCounts, taskPage]
   const error = queries.find((query) => query.error && (isForbiddenError(query.error) || !query.data))?.error ?? null
   const isLoading = !error && queries.some((query) => query.isLoading)
   const total = error ? 0 : allCounts.data?.total ?? 0
   const matching = matchingCounts.data
-  const matchingTotal = (grouped ? matching?.total : matching?.groups[statusFilter]) ?? 0
-  const sections = error
-    ? []
-    : shownGroups
-      .map((group) => {
-        const rows = pages[group].data?.items ?? []
-        return { group, title: groupTitles[group], rows, total: Math.max(matching?.groups[group] ?? 0, rows.length) }
-      })
-      .filter((section) => section.rows.length > 0)
-  const shownTotal = sections.reduce((sum, section) => sum + section.rows.length, 0)
-  const chosenPage = grouped ? undefined : pages[statusFilter]
-  const older = error || chosenPage?.isPlaceholderData ? undefined : chosenPage?.data?.metadata?.continue || undefined
+  const matchingTotal = (group ? matching?.groups[group] : matching?.total) ?? 0
+  const rows = error ? [] : taskPage.data?.items ?? []
+  const older = error || taskPage.isPlaceholderData ? undefined : taskPage.data?.metadata?.continue || undefined
   const page = cursors.length + 1
 
   async function confirmDelete() {
@@ -163,7 +140,8 @@ export function TaskList() {
     }
   }
 
-  function renderRow(task: Task, showReason: boolean) {
+  function renderRow(task: Task) {
+    const showReason = taskGroup(task) === 'needsYou'
     const reason = showReason ? taskReason(task) : undefined
     const agent = task.spec.agentRef?.name
     return (
@@ -227,7 +205,7 @@ export function TaskList() {
     )
   }
 
-  const showTable = isLoading || (!error && shownTotal > 0)
+  const showTable = isLoading || rows.length > 0
 
   return (
     <Page className="@container">
@@ -267,15 +245,15 @@ export function TaskList() {
           </div>
           {total > 0 && (
             <span className="text-[13px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
-              {search || !grouped ? `${matchingTotal.toLocaleString()} of ${total.toLocaleString()} tasks` : `${total.toLocaleString()} ${total === 1 ? 'task' : 'tasks'}`}
+              {search || group ? `${matchingTotal.toLocaleString()} of ${total.toLocaleString()} tasks` : `${total.toLocaleString()} ${total === 1 ? 'task' : 'tasks'}`}
             </span>
           )}
         </div>
         {error && !isLoading && <ListAccessError error={error} resource="tasks" />}
-        {!isLoading && !error && total === 0 && shownTotal === 0 && (
+        {!isLoading && !error && total === 0 && rows.length === 0 && (
           <EmptyState headline="No tasks found. Create one to get started." />
         )}
-        {!isLoading && !error && total > 0 && shownTotal === 0 && (
+        {!isLoading && !error && total > 0 && rows.length === 0 && (
           <EmptyState headline={page > 1 ? 'No older tasks.' : search ? `No tasks match "${search}".` : `No tasks are in "${statusOptionLabels[statusFilter]}".`} />
         )}
         {showTable && isLoading && (
@@ -294,21 +272,7 @@ export function TaskList() {
           </TasksTable>
         )}
         {showTable && !isLoading && (
-          <>
-            {sections.map((section) => (
-              <section key={section.group} aria-label={section.title}>
-                {grouped && <SectionHeader title={section.title} count={section.total} />}
-                <TasksTable label={section.title}>{section.rows.map((task) => renderRow(task, section.group === 'needsYou'))}</TasksTable>
-                {grouped && section.total > section.rows.length && (
-                  <div className="mt-3 flex justify-center">
-                    <Button variant="outline" aria-label={`See all ${section.total.toLocaleString()} ${section.title.toLowerCase()} tasks`} onClick={() => setStatusFilter(section.group)}>
-                      See all {section.total.toLocaleString()}
-                    </Button>
-                  </div>
-                )}
-              </section>
-            ))}
-          </>
+          <TasksTable label={statusOptionLabels[statusFilter]}>{rows.map(renderRow)}</TasksTable>
         )}
       </div>
       {!error && (page > 1 || older) && (
