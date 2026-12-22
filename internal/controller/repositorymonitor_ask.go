@@ -26,7 +26,8 @@ import (
 )
 
 const (
-	repositoryMonitorCommandIntentAsk = "ask"
+	repositoryMonitorCommandIntentAsk     = "ask"
+	repositoryMonitorCommandSourceComment = "github_comment"
 
 	repositoryMonitorAskMaxActive             = 2
 	repositoryMonitorAskListLimit             = 50
@@ -70,6 +71,49 @@ func repositoryMonitorAskPullRequestScopeReason(spec corev1alpha1.RepositoryMoni
 		return "pull request author is not selected"
 	}
 	return "pull request is not in the monitor's scope"
+}
+
+func RepositoryMonitorCommentPermissionAllowed(spec *corev1alpha1.RepositoryMonitorSpec, permission string) bool {
+	if spec == nil {
+		return false
+	}
+	permission = strings.ToLower(strings.TrimSpace(permission))
+	allowed := []string{githubPermissionMaintain, githubPermissionAdmin}
+	switch strings.ToLower(strings.TrimSpace(spec.Triggers.GitHub.Comments.RequireActorPermission)) {
+	case "", githubPermissionMaintain:
+	case githubPermissionAdmin:
+		allowed = []string{githubPermissionAdmin}
+	case githubPermissionWrite:
+		allowed = []string{githubPermissionWrite, githubPermissionMaintain, githubPermissionAdmin}
+	default:
+		return false
+	}
+	if !repositoryMonitorPermissionListed(allowed, permission) {
+		return false
+	}
+	policy := spec.Policy.AllowedRepositoryPermissions
+	return len(policy) == 0 || repositoryMonitorPermissionListed(policy, permission)
+}
+
+func (r *RepositoryMonitorReconciler) authorizeRepositoryMonitorAskAuthor(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, owner, repository, token string) error {
+	if strings.TrimSpace(command.Source) != repositoryMonitorCommandSourceComment {
+		return &errRepositoryMonitorAskTarget{reason: "ask source is not a GitHub comment"}
+	}
+	if !monitor.Spec.Triggers.GitHub.Comments.Enabled {
+		return &errRepositoryMonitorAskTarget{reason: "comment commands are disabled"}
+	}
+	author := strings.TrimSpace(command.Author)
+	if author == "" {
+		return &errRepositoryMonitorAskTarget{reason: "ask has no comment author"}
+	}
+	permission, err := r.repositoryMonitorCollaboratorPermission(ctx, r.repositoryMonitorGitHubBaseURL(), owner, repository, token, author)
+	if err != nil {
+		return errors.New("could not verify the ask author's GitHub permission")
+	}
+	if RepositoryMonitorCommentPermissionAllowed(&monitor.Spec, permission) {
+		return nil
+	}
+	return &errRepositoryMonitorAskTarget{reason: "comment author is no longer authorized for comment commands"}
 }
 
 func (r *RepositoryMonitorReconciler) listAcceptedRepositoryMonitorAsksOldestFirst(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor) ([]store.CommandEvent, error) {
@@ -260,6 +304,9 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	if reason != "" {
 		return false, &errRepositoryMonitorAskTarget{reason: message}
 	}
+	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, agent); err != nil {
+		return false, err
+	}
 	commandContext, err := repositoryMonitorCommandContextFromMetadata(action.MetadataJSON)
 	if err != nil {
 		return false, &errRepositoryMonitorAskTarget{reason: err.Error()}
@@ -282,6 +329,9 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	}
 	task := r.buildRepositoryMonitorAskTask(monitor, command, target, owner, repository, *agent, commandContext)
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
+		return false, err
+	}
+	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, token); err != nil {
 		return false, err
 	}
 	usageWorkID, err := r.prepareMonitorUsageWork(ctx, monitor, owner+"/"+repository, target.Kind, target.Number)
@@ -639,7 +689,8 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return false, err
 	}
-	answer, truncated := repositoryMonitorAskAnswer(string(raw))
+	rawAnswer := repositoryMonitorAskAnswer(string(raw))
+	answer, truncated := sanitizeRepositoryMonitorUntrustedText(rawAnswer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
 	if answer == "" {
 		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, "ask Task returned no answer")
 	}
@@ -672,18 +723,38 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, "pull request head is blocked: "+repositoryMonitorReviewVerdictSecuritySensitive)
 		}
 	}
+	allowed, err := r.repositoryMonitorAskReplyAllowed(ctx, repositoryMonitorAskReply{
+		monitor: monitor, command: command, action: action, task: &task,
+		owner: owner, repository: repository, token: readToken, raw: rawAnswer, posted: answer,
+	})
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, repositoryMonitorAskReplyWithheldReason)
+	}
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
 	if err != nil {
 		return false, err
 	}
+	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, readToken); err != nil {
+		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
+			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
+		}
+		return false, err
+	}
 	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
-	mutation, err = r.ensureRepositoryMonitorGitHubMutationStarted(ctx, monitor, &store.GitHubMutationRecord{
-		ID: repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
+	mutation = &store.GitHubMutationRecord{
+		Status: repositoryMonitorAutomergeStateStarted,
+		ID:     repositoryMonitorAskReplyMutationID(command), CommandEventID: command.ID, Operation: repositoryMonitorAskReplyOperation,
 		TargetKind: command.Kind, TargetNumber: command.Number, TargetSHA: action.TargetSHA, Reason: repositoryMonitorAskReplyReason,
 		RequestDigest: repositoryMonitorCommandContextDigest(body),
-	})
-	if err != nil {
+	}
+	if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
 		return false, err
+	}
+	if mutation.Status == repositoryMonitorRunPhaseSucceeded {
+		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusSucceeded, "")
 	}
 	commentID, commentURL, postErr := r.postRepositoryMonitorAskReply(ctx, owner, repository, command.Number, token, body)
 	if postErr != nil {
@@ -708,18 +779,18 @@ func repositoryMonitorAskReplyMutationID(command *store.CommandEvent) string {
 	return "ghmut-" + repositoryMonitorShortHash(command.ID+"|ask_reply")
 }
 
-func repositoryMonitorAskAnswer(raw string) (string, bool) {
+func repositoryMonitorAskAnswer(raw string) string {
 	object := repositoryMonitorFirstJSONObject(raw)
 	if object == "" {
-		return "", false
+		return ""
 	}
 	var result struct {
 		Answer string `json:"answer"`
 	}
 	if err := json.Unmarshal([]byte(object), &result); err != nil {
-		return "", false
+		return ""
 	}
-	return sanitizeRepositoryMonitorUntrustedText(result.Answer, repositoryMonitorAskAnswerMaxLines, repositoryMonitorAskAnswerMaxBytes)
+	return result.Answer
 }
 
 func renderRepositoryMonitorAskReply(art repositoryMonitorCommentArt, command *store.CommandEvent, owner, repository, targetSHA, answer string, truncated bool) string {

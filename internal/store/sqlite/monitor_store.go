@@ -774,7 +774,14 @@ func (s *Store) createCommandEventWrite(ctx context.Context, event *store.Comman
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now().UTC()
 	}
-	_, err := s.taskDataExecutor(ctx).ExecContext(ctx,
+	if commandEventConsumesCapacity(event) {
+		return s.insertCommandEventWithinCapacity(ctx, event)
+	}
+	return insertCommandEvent(ctx, s.taskDataExecutor(ctx), event)
+}
+
+func insertCommandEvent(ctx context.Context, executor taskDataExecutor, event *store.CommandEvent) error {
+	_, err := executor.ExecContext(ctx,
 		`INSERT INTO command_events
 		 (id, monitor_namespace, monitor_name, repo, kind, number, source, delivery_id, label, monitor_generation,
 		  dedupe_key, idempotency_key, comment_id, comment_url, author, author_association, permission,

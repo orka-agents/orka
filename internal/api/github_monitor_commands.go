@@ -307,6 +307,9 @@ func (h *Handlers) recordRepositoryMonitorCommand(c fiber.Ctx, monitor *corev1al
 		Error:               errorMessage,
 	}
 	if err := h.repositoryMonitorStore.CreateCommandEvent(c.Context(), command); err != nil {
+		if command.Source == githubCommandEventSourceComment && errors.Is(err, store.ErrCapacity) {
+			return nil, false, err
+		}
 		if existing, getErr := h.repositoryMonitorStore.GetCommandEvent(c.Context(), monitor.Namespace, command.ID); getErr == nil {
 			return existing, true, h.recordRepositoryMonitorCommandIntakeDecision(c, monitor, existing, target)
 		}
