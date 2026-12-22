@@ -2202,7 +2202,7 @@ func (r *TaskReconciler) handleRunning(ctx context.Context, task *corev1alpha1.T
 		if r.isAutonomousTask(ctx, task) {
 			return r.handleAutonomousIteration(ctx, task)
 		}
-		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseSucceeded, "task completed successfully")
+		return r.completeExecutedTask(ctx, task, "task completed successfully")
 	}
 
 	if job.Status.Failed > 0 {
@@ -2232,7 +2232,7 @@ func (r *TaskReconciler) settleTimedOutRunningTask(ctx context.Context, task *co
 					return result, true, err
 				}
 				log.Info("task timed out", "elapsed", elapsed, "timeout", task.Spec.Timeout.Duration)
-				validationCommandStarted, err := r.repositoryMonitorValidationCommandStarted(ctx, task)
+				validationCommandStarted, termination, err := r.repositoryMonitorValidationCommandStarted(ctx, task)
 				if err != nil {
 					log.Error(err, "failed to classify timed-out repository validation")
 					if errors.Is(err, errRepositoryMonitorValidationConfinement) {
@@ -2242,7 +2242,7 @@ func (r *TaskReconciler) settleTimedOutRunningTask(ctx context.Context, task *co
 					return ctrl.Result{}, true, err
 				}
 				if validationCommandStarted {
-					result, settleErr := r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
+					result, settleErr := r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task), termination)
 					return result, true, settleErr
 				}
 				result, settleErr := r.failTask(ctx, task, timedOutTaskMessage(task))
@@ -2374,7 +2374,7 @@ func (r *TaskReconciler) settleFailedRunningTaskJob(ctx context.Context, task *c
 		if !validationCommandFailed {
 			return r.completeTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
 		}
-		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task))
+		return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseFailed, timedOutTaskMessage(task), validationTermination)
 	}
 	if r.shouldRetry(task) {
 		failure := r.diagnoseFailedJob(ctx, task, validationTask)
@@ -3370,10 +3370,9 @@ func (r *TaskReconciler) completeTask(
 func (r *TaskReconciler) completeExecutedTask(
 	ctx context.Context,
 	task *corev1alpha1.Task,
-	phase corev1alpha1.TaskPhase,
 	message string,
 ) (ctrl.Result, error) {
-	return r.completeExecutedTaskWithTermination(ctx, task, phase, message, nil)
+	return r.completeExecutedTaskWithTermination(ctx, task, corev1alpha1.TaskPhaseSucceeded, message, nil)
 }
 
 func (r *TaskReconciler) completeExecutedTaskWithTermination(
@@ -5645,7 +5644,7 @@ func (r *TaskReconciler) handleAutonomousIteration(ctx context.Context, task *co
 		plan, err := r.PlanStore.GetPlan(ctx, task.Namespace, task.Name)
 		if err == nil && plan.GoalComplete && !resumingAfterApproval {
 			log.Info("autonomous task goal complete", "iteration", task.Status.Iteration, "summary", plan.Summary)
-			return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseSucceeded,
+			return r.completeExecutedTask(ctx, task,
 				fmt.Sprintf("goal complete after %d iterations: %s", task.Status.Iteration+1, plan.Summary))
 		}
 	}
@@ -5666,7 +5665,7 @@ func (r *TaskReconciler) handleAutonomousIteration(ctx context.Context, task *co
 	maxIter := agent.Spec.Coordination.MaxIterations
 	if maxIter > 0 && task.Status.Iteration+1 >= maxIter && !resumingAfterApproval {
 		log.Info("autonomous task reached max iterations", "maxIterations", maxIter)
-		return r.completeExecutedTask(ctx, task, corev1alpha1.TaskPhaseSucceeded,
+		return r.completeExecutedTask(ctx, task,
 			fmt.Sprintf("reached max iterations (%d)", maxIter))
 	}
 

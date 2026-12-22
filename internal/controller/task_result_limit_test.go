@@ -55,7 +55,7 @@ func TestTaskCompletionEndsWithAResultAboveTheLimit(t *testing.T) {
 		oversized := bytes.Repeat([]byte("r"), store.MaxResultBytes+1)
 		serveDeferredResultLogs(t, r, workerenv.ResultStdoutPrefix+base64.StdEncoding.EncodeToString(oversized)+"\n")
 
-		_, err := r.completeExecutedTask(t.Context(), task.DeepCopy(), corev1alpha1.TaskPhaseSucceeded, "completed")
+		_, err := r.completeExecutedTask(t.Context(), task.DeepCopy(), "completed")
 		require.NoError(t, err)
 		current := &corev1alpha1.Task{}
 		require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(task), current))
