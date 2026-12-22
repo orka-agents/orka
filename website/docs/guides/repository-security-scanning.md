@@ -297,6 +297,9 @@ spec:
 - **Mirror:** the Go mirror must serve the module proxy protocol. The Cargo mirror must
   replace crates.io, for example `sparse+https://crates.example.com/index/`, and cannot be
   the crates.io index itself.
+- **Network:** `mirrorURL` tells Go or Cargo where to download from. It does not limit
+  what the resolver Pod can reach. To enforce the mirror, restrict egress in the scan's
+  namespace to DNS, the Git host, the Orka controller and the mirror.
 - **Lock files:** commit `go.sum` or `Cargo.lock`. Cargo repositories can use crates.io and
   paths inside the scanned directory. Git dependencies, other registries, paths that leave
   the scanned directory, symlinks, `.cargo/config.toml` and `rust-toolchain` files are
