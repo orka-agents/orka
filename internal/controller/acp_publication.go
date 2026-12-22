@@ -366,7 +366,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		return acpPublicationResult{PublicationID: publication.ID, Status: publicationTaskDeliveryStatus(workspace, baseline, delta, publication, branch)}, errACPPublicationCancelled
 	}
 
-	publication, err = d.transitionPublication(ctx, publication, fence, store.PublicationPublishing,
+	publishing, err := d.transitionPublication(ctx, publication, fence, store.PublicationPublishing,
 		publicationOperationID("publishing", task), mustACPDomainDigest("publication-publishing", publication.ID), nil, nil, nil, "")
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
@@ -383,6 +383,7 @@ func (d *ACPDispatcher) publishWorkspaceDeltaOperation(
 		}
 		return acpPublicationResult{}, err
 	}
+	publication = publishing
 	if err := d.transitionDelivery(ctx, attemptID, fence, store.PromptDeliveryPrepared, store.PromptDeliveryPublishing, "publication-publishing", ""); err != nil {
 		return acpPublicationResult{}, err
 	}
