@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/mocks/server'
 import { serveTasks, type TaskListRequestLog } from '@/test/mocks/task-list'
+import { taskGroup } from '@/lib/task-groups'
 import type { Task } from '@/schemas/task'
 
 const navigateMock = vi.hoisted(() => vi.fn())
@@ -509,6 +510,23 @@ describe('TaskList paging and access', () => {
       await user.click(screen.getByRole('radio', { name: 'Needs you 1' }))
       await waitFor(() => expect(dataRows()).toHaveLength(1))
       expect(dataRows()[0].textContent).toBe(allRow)
+    })
+
+    it('shows the reason on every Needs you row the server returns, even when this clock says its approval expired', async () => {
+      const user = userEvent.setup()
+      const parked = {
+        ...items[2],
+        status: {
+          phase: 'Succeeded',
+          message: 'waiting for approval of deploy',
+          wait: { kind: 'Approval', state: 'Waiting', references: ['approval-1'], deadline: new Date(Date.now() - 60_000).toISOString() },
+        },
+      }
+      expect(taskGroup(parked as Task)).toBe('finished')
+      server.use(http.get('/api/v1/tasks', () => HttpResponse.json({ items: [parked], metadata: {}, counts: { total: 1, phases: {}, groups: { needsYou: 1, inProgress: 0, finished: 0 } } })))
+      render(<TaskList />)
+      await user.click(await screen.findByRole('radio', { name: 'Needs you 1' }))
+      expect(await screen.findByText('waiting for approval of deploy')).toBeInTheDocument()
     })
 
     it('shows one table without a header for a chosen option and combines with the text filter', async () => {

@@ -141,7 +141,7 @@ export function TaskList() {
   }
 
   function renderRow(task: Task) {
-    const showReason = taskGroup(task) === 'needsYou'
+    const showReason = (group ?? taskGroup(task)) === 'needsYou'
     const reason = showReason ? taskReason(task) : undefined
     const agent = task.spec.agentRef?.name
     return (
