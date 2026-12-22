@@ -8,6 +8,7 @@ package controller
 
 import (
 	"container/list"
+	"time"
 
 	"k8s.io/apimachinery/pkg/types"
 
@@ -31,12 +32,49 @@ func acpDeliveryRecoveryVerdictSettled(task *corev1alpha1.Task, attempt *store.P
 		return deliveryFinal
 	case store.PromptExecutionFailed, store.PromptExecutionCancelled, store.PromptExecutionOutcomeUnknown:
 		return deliveryFinal || !cleanupPending
-	default:
-		return false
+	case store.PromptExecutionQueued, store.PromptExecutionReserved,
+		store.PromptExecutionSessionStarting, store.PromptExecutionPlanned, store.PromptExecutionSubmitting,
+		store.PromptExecutionSubmittedUnknown, store.PromptExecutionAccepted, store.PromptExecutionRunning,
+		store.PromptExecutionSettling:
 	}
+	return false
 }
 
-const acpSettledDeliveryRecoveryCacheSize = 16384
+const (
+	acpSettledDeliveryRecoveryCacheSize = 16384
+	acpQueuedAttemptRecheckInterval     = 30 * time.Second
+	acpQueuedAttemptRechecksPerScan     = 64
+)
+
+type acpQueuedAttemptCheck struct {
+	resourceVersion string
+	epoch           int64
+	checkedAt       time.Time
+}
+
+func (d *ACPDispatcher) queuedAttemptChecked(task *corev1alpha1.Task, epoch int64) (time.Time, bool) {
+	if task == nil || task.UID == "" || task.ResourceVersion == "" {
+		return time.Time{}, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	check, ok := d.queuedAttemptChecks[task.UID]
+	return check.checkedAt, ok && check.resourceVersion == task.ResourceVersion && check.epoch == epoch
+}
+
+func (d *ACPDispatcher) rememberQueuedAttemptCheck(task *corev1alpha1.Task, epoch int64, checkedAt time.Time) {
+	if task == nil || task.UID == "" || task.ResourceVersion == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.queuedAttemptChecks == nil {
+		d.queuedAttemptChecks = make(map[types.UID]acpQueuedAttemptCheck)
+	}
+	d.queuedAttemptChecks[task.UID] = acpQueuedAttemptCheck{
+		resourceVersion: task.ResourceVersion, epoch: epoch, checkedAt: checkedAt,
+	}
+}
 
 type acpSettledDeliveryRecoveryCache struct {
 	limit   int
@@ -120,6 +158,11 @@ func (d *ACPDispatcher) pruneSettledDeliveryRecoveries(tasks []corev1alpha1.Task
 	for uid := range d.settledDeliveryRecoveries.entries {
 		if _, ok := live[uid]; !ok {
 			d.settledDeliveryRecoveries.remove(uid)
+		}
+	}
+	for uid := range d.queuedAttemptChecks {
+		if _, ok := live[uid]; !ok {
+			delete(d.queuedAttemptChecks, uid)
 		}
 	}
 }

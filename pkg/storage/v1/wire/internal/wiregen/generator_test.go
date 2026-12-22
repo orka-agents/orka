@@ -422,7 +422,44 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"GetLatestExecutionEventSeq", "GetLatestExecutionEventSeqs", "DeleteExecutionEvents", "AppendExecutionEventIfAbsent",
 		"AppendExecutionEventWithPlanIfAbsent", "AppendExecutionEventsIfAbsent", "ResolveOperation", "PruneOperationReceipts",
 		"AdvanceControllerEpoch", "GetControllerEpochMirror", "BindDataset", "GetDatasetBinding", "DetachDatasetBinding",
-		"UpdateBindingKeyFingerprint", "CompleteDatasetBootstrap", "AdvanceWriteWatermark", "GetWriteWatermark"} {
+		"UpdateBindingKeyFingerprint", "CompleteDatasetBootstrap", "AdvanceWriteWatermark", "GetWriteWatermark",
+		"GetSessionTurnCleanupReceipt", "SyncControllerEpochMirror", "RevokeTaskJob", "CheckTaskJobAuthority",
+		"DeleteTaskJobRevocations", "GetSessionCleanupIntent", "ListSessionCleanupIntents", "ListSessionCleanupTurns",
+		"GetSessionCleanupCompletion", "HasSessionCleanupFenceForUID", "GetSessionCleanupIdentity",
+		"BindSessionCleanupIdentity", "HasSessionCleanupIntent", "PrepareSessionCleanup", "CompleteSessionCleanup",
+		"ResolveTaskDataFence", "RegisterTaskDataFence", "ReleaseTaskDataFence", "CheckTaskDataFence",
+		"CountUnsettledOutboxProjections", "EnqueueOutboxProjectionRecord", "GetOutboxProjection",
+		"ClaimOutboxProjectionRecords", "CompleteOutboxProjectionRecord", "CreateSession", "GetSession", "ListSessions",
+		"ListSessionsPage", "DeleteSession", "AcquireLock", "ReleaseLock", "IsLocked", "AppendMessages", "LoadTranscript",
+		"LoadTranscriptThrough", "SearchTranscript", "UpdateTokenCounts", "GetSessionType", "GetSessionCreatedAt",
+		"AcquireChatTurn", "ReleaseChatTurn", "CommitSessionTurn", "AppendMessagesWithLock", "UpdateTokenCountsWithLock",
+		"ReleaseLockWithTokenUsage", "ReadSessionSoul", "EnsureSessionSoulWithLock", "ProjectSessionLineage",
+		"GetSessionLineage", "CreateSessionTurnRecord", "GetSessionTurn", "ReadSessionTurnFinalizationBasis",
+		"CommitSealedSessionTurnFinalization", "ActivateSessionTurnProjection", "RegisterUsageWork", "RegisterUsageTask",
+		"RecordUsage", "LinkUsagePullRequest", "RecordUsagePullRequest", "LoadUsage", "ListUsagePullRequestLinks",
+		"ListUsageTasksInSessions", "PruneUsage", "ListTaskCounterObservations", "CreateSealedAgentExecutionSnapshot",
+		"GetSealedAgentExecutionSnapshot", "ListSealedAgentExecutionSnapshots", "DeleteAgentExecutionSnapshots",
+		"ListAgentExecutionSnapshotMetadataBefore", "CountAgentExecutionSnapshotReferences", "DeleteAgentExecutionSnapshot",
+		"GetSealedNativeSession", "SaveSealedNativeSession", "StageSealedNativeSessionImport", "ListSealedNativeSessions", "UpsertRepositoryMonitor",
+		"GetRepositoryMonitor", "DeleteRepositoryMonitor", "CreateMonitorRun", "UpdateMonitorRun", "GetMonitorRun",
+		"ListMonitorRuns", "UpsertMonitorItem", "GetMonitorItem", "ListMonitorItems", "CreateWorkAction",
+		"UpdateWorkAction", "GetWorkAction", "ListWorkActions", "CancelWorkActions", "MarkWorkActionRetryPending",
+		"CreateActionRecord", "UpdateActionRecord", "GetActionRecord", "ListActionRecords", "CreateReviewRecord",
+		"GetReviewRecord", "ListReviewRecords", "CreateReviewPublishRecord", "UpdateReviewPublishRecord",
+		"GetReviewPublishRecord", "ListReviewPublishRecords", "CreateCommandEvent", "UpdateCommandEvent",
+		"GetCommandEvent", "ListCommandEvents", "CreateImplementationJob", "UpdateImplementationJob",
+		"GetImplementationJob", "ListImplementationJobs", "CountImplementationJobs", "CreateGitHubMutationRecord",
+		"UpdateGitHubMutationRecord", "GetGitHubMutationRecord", "ListGitHubMutationRecords", "CreateRepairJob",
+		"UpdateRepairJob", "GetRepairJob", "ListRepairJobs", "CreateMonitorEvent", "ListMonitorEvents",
+		"AdmitGatewayEvent", "GetGatewayEvent", "GetGatewayEventDuplicate", "GetGatewayEventForTask",
+		"HasGatewayTaskTombstone", "ListGatewayEvents", "ClaimNextGatewayEvent", "RenewGatewayEventClaim",
+		"FreezeGatewayEventTaskRuntimeAllowedTools", "MarkGatewayEventTaskCreated", "RetryGatewayEvent",
+		"DeferGatewayEventProjection", "ExpireGatewayEvent", "ExpireGatewayEventWithDelivery",
+		"MarkExpiredGatewayEventDeadLettered", "ProjectGatewayTerminal", "GetGatewayQueueStats", "GetGatewayMessageBudget",
+		"EnqueueGatewayMessage", "CreateGatewayDelivery", "GetGatewayDelivery", "ListGatewayDeliveries",
+		"ClaimNextGatewayDelivery", "MarkGatewayDeliveryDelivered", "ScheduleGatewayDeliveryRetry",
+		"MarkGatewayDeliveryTerminal", "RetryGatewayDelivery", "MaintainGatewayRecords", "GetGatewayTaskCleanupReceipt",
+		"ListGatewayTaskCleanupReceipts", "DeleteGatewayTaskCleanupReceipt", "ListGatewaySessionCleanupCandidates"} {
 		if !methods[name] {
 			t.Errorf("method %s has no RPC", name)
 		}
@@ -436,7 +473,23 @@ func TestModelCoversTheMappedFamilies(t *testing.T) {
 		"ControllerEpochFence", "TaskDataFence", "TaskJobIdentity", "PromptResultReceipt", "ArtifactOwner",
 		"ArtifactKey", "ArtifactMetadata", "SaveArtifactRequest", "ExecutionEvent", "SessionExecutionEvent",
 		"ExecutionEventUsage", "UsageObservation", "ExecutionEventAppend", "ExecutionEventAppendResult", "OperationOutcome",
-		"ControllerEpoch", "ControllerEpochMirrorState", "DetachDatasetRequest", "UpdateBindingKeyRequest", "WriteWatermark"} {
+		"ControllerEpoch", "ControllerEpochMirrorState", "DetachDatasetRequest", "UpdateBindingKeyRequest", "WriteWatermark",
+		"SessionTurnCleanupReceipt", "SessionTurnKey", "PublicationReceipt", "SessionCleanupIntent", "SessionTurn",
+		"SessionCleanupCompletion", "CompleteSessionCleanupRequest", "OutboxProjection", "ClaimOutboxProjectionsRequest",
+		"CompleteOutboxProjectionRequest", "SessionRecord", "SessionMessage", "SessionMetadata", "SessionPageCursor",
+		"SessionOwnerWrite", "SessionSoulState", "SessionLineage", "TranscriptSearchFilter", "TranscriptSearchResult",
+		"CreateSessionTurnRecordRequest", "SealedNativeSession", "SessionTurnFinalizationBasis",
+		"SealedNativeSessionFinalization", "SealedSessionTurnFinalization", "ActivateSessionTurnProjectionRequest",
+		"UsageWorkRequest", "UsageTask", "UsageRequester", "UsageGatewayOwner", "UsageTaskPhase", "UsagePRLink",
+		"UsagePullRequest", "UsageFilter", "UsageData",
+		"AgentExecutionSnapshotKey", "SealedAgentExecutionSnapshot", "SealedAgentExecutionSnapshotPage",
+		"AgentExecutionSnapshotMetadata", "AgentExecutionSnapshotReferenceCounts", "SaveSealedNativeSessionRequest",
+		"NativeSessionImportReceipt", "StageSealedNativeSessionImportRequest", "SealedNativeSessionPage",
+		"RepositoryMonitorRecord", "MonitorRun", "MonitorRunFilter", "MonitorItem", "MonitorItemFilter", "WorkAction",
+		"MarkWorkActionRetryPendingRequest", "WorkActionFilter", "ActionRecord", "ActionRecordFilter", "ReviewRecord",
+		"ReviewRecordFilter", "ReviewPublishRecord", "ReviewPublishRecordFilter", "CommandEvent", "CommandEventFilter",
+		"ImplementationJob", "ImplementationJobFilter", "GitHubMutationRecord", "GitHubMutationRecordFilter",
+		"RepairJob", "RepairJobFilter", "MonitorEvent", "MonitorEventFilter"} {
 		if !records[name] {
 			t.Errorf("record %s is not mapped", name)
 		}
@@ -532,4 +585,242 @@ func TestGenerationMapsAnInlineRecordToTheRequest(t *testing.T) {
 	contract := editedContract(t, "SaveArtifact(ctx context.Context, request SaveArtifactRequest) error",
 		"SaveArtifact(ctx context.Context, request SaveArtifactRequest, overwrite bool) error")
 	expectProblem(t, contract, wireFiles(), "parameter request of SaveArtifact has no field in SaveArtifactRequest")
+}
+
+func TestGenerationStreamsANestedList(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+		}
+	}
+	if shapes["GetSession"] != streamList || shapes["CreateSession"] != streamNone {
+		t.Fatalf("GetSession streams %v and CreateSession %v; want a list stream and a unary call",
+			shapes["GetSession"], shapes["CreateSession"])
+	}
+}
+
+func TestGenerationStreamsMonitorPagesAndWritesRecordsBack(t *testing.T) {
+	m := realModel(t)
+	var monitors *service
+	for _, svc := range m.services {
+		if svc.name == "Monitors" {
+			monitors = svc
+		}
+	}
+	if monitors == nil {
+		t.Fatal("no Monitors service")
+	}
+	lists, writeBacks := 0, 0
+	for _, method := range monitors.methods {
+		isList := strings.HasPrefix(method.name, "List")
+		if isList != (method.stream == streamList) {
+			t.Errorf("%s streams %v", method.name, method.stream)
+		}
+		if isList {
+			lists++
+			paths := listPaths(method.desc.Output(), nil, map[protoreflect.FullName]bool{})
+			if len(paths) != 1 || len(method.results) != 2 || method.results[1].field.Kind() != protoreflect.StringKind {
+				t.Errorf("%s streams %d lists and returns %d values; want one page and its next cursor",
+					method.name, len(paths), len(method.results))
+			}
+		}
+		takesRecord := false
+		for _, param := range method.params {
+			takesRecord = takesRecord || param.conv.kind == convRecordPointer
+		}
+		if takesRecord != (len(method.writeBacks) == 1) {
+			t.Errorf("%s takes a record %v but writes back %d", method.name, takesRecord, len(method.writeBacks))
+		}
+		if takesRecord {
+			writeBacks++
+		}
+	}
+	if len(monitors.methods) != 46 || lists != 11 || writeBacks != 20 {
+		t.Fatalf("Monitors has %d RPCs, %d list streams and %d write-backs; want 46, 11 and 20",
+			len(monitors.methods), lists, writeBacks)
+	}
+}
+
+func TestGenerationFailsOnARequestList(t *testing.T) {
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		for _, field := range message(t, protos, "sessions.proto", "AppendMessagesRequest").GetField() {
+			if field.GetName() == "messages" {
+				if field.Options == nil {
+					field.Options = &descriptorpb.FieldOptions{}
+				}
+				proto.SetExtension(field.Options, storagepb.E_List, true)
+			}
+		}
+	})
+	expectProblem(t, testContractDir, files,
+		"orka.storage.v1.Sessions.AppendMessages marks request field orka.storage.v1.AppendMessagesRequest.messages as a list")
+}
+
+func TestGenerationStreamsNestedNativeSessionBlobs(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+		}
+	}
+	if shapes["ReadSessionTurnFinalizationBasis"] != streamDownload ||
+		shapes["CommitSealedSessionTurnFinalization"] != streamUpload ||
+		shapes["CreateSessionTurnRecord"] != streamNone {
+		t.Fatalf("basis read streams %v, sealed commit %v and turn create %v; want a download, an upload and a unary call",
+			shapes["ReadSessionTurnFinalizationBasis"], shapes["CommitSealedSessionTurnFinalization"],
+			shapes["CreateSessionTurnRecord"])
+	}
+}
+
+func blobBytesField(name string, number int32) *descriptorpb.FieldDescriptorProto {
+	field := &descriptorpb.FieldDescriptorProto{Name: new(name), Number: new(number),
+		JsonName: new(name), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+		Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()}
+	setBlob(field, true)
+	return field
+}
+
+const artifactCreatedAt = "\tCreatedAt   time.Time `json:\"createdAt\"`\n}\n\ntype PlanState struct"
+
+func TestGenerationStreamsItemBlobs(t *testing.T) {
+	contract, err := loadContract(editedContract(t, artifactCreatedAt,
+		"\tCreatedAt   time.Time `json:\"createdAt\"`\n\tPayload []byte `json:\"payload\"`\n}\n\ntype PlanState struct"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		metadata := message(t, protos, "artifacts.proto", "ArtifactMetadata")
+		metadata.Field = append(metadata.Field, blobBytesField("payload", 5))
+	})
+	bulk := func(name string) (storagev1.MethodInfo, bool) {
+		info, ok := storagev1.LookupMethod(name)
+		if name == "ListArtifacts" {
+			info.Class = storagev1.CallBulk
+		}
+		return info, ok
+	}
+	m, err := buildModel(contract, bulk, files, currentRevision(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list *rpcMethod
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if method.name == "ListArtifacts" {
+				list = method
+			}
+		}
+	}
+	if list == nil || list.stream != streamList || !list.itemBlobs {
+		t.Fatalf("ListArtifacts does not stream a list whose items carry blobs: %+v", list)
+	}
+	outputs, err := render(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service := string(outputs["zz_generated.service.go"]); !strings.Contains(service,
+		"return client.bulk.artifacts.ListArtifacts(ctx, wireRequest, opts...)") {
+		t.Error("the client does not stream ListArtifacts on the bulk connection")
+	}
+}
+
+func TestGenerationFailsOnInconsistentItemBlobs(t *testing.T) {
+	files := editedWire(t, func(protos map[string]*descriptorpb.FileDescriptorProto) {
+		metadata := message(t, protos, "artifacts.proto", "ArtifactMetadata")
+		metadata.Field = append(metadata.Field, blobBytesField("payload", 5), blobBytesField("checksum", 6))
+		response := message(t, protos, "artifacts.proto", "ListArtifactsResponse")
+		response.Field = append(response.Field, blobBytesField("extra", 2))
+	})
+	expectProblem(t, testContractDir, files,
+		"orka.storage.v1.Artifacts.ListArtifacts: the items of orka.storage.v1.ListArtifactsResponse.artifacts "+
+			"carry 2 blob fields; an item carries at most one",
+		"orka.storage.v1.Artifacts.ListArtifacts streams blobs in its lists' items, but the method catalog gives class",
+		"orka.storage.v1.Artifacts.ListArtifacts has 0 blob fields in its request and 1 in its response")
+}
+
+func TestGenerationStreamsUsageLists(t *testing.T) {
+	m := realModel(t)
+	shapes := map[string]streamShape{}
+	var load *rpcMethod
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			shapes[method.name] = method.stream
+			if method.name == "LoadUsage" {
+				load = method
+			}
+		}
+	}
+	for name, want := range map[string]streamShape{"LoadUsage": streamList, "ListUsageTasksInSessions": streamList,
+		"ListTaskCounterObservations": streamList, "ListUsagePullRequestLinks": streamNone} {
+		if shapes[name] != want {
+			t.Errorf("%s streams %v; want %v", name, shapes[name], want)
+		}
+	}
+	if load == nil {
+		t.Fatal("LoadUsage has no RPC")
+	}
+	if lists := listPaths(load.desc.Output(), nil, map[protoreflect.FullName]bool{}); len(lists) != 5 {
+		t.Fatalf("LoadUsage streams %d lists; want the report's five", len(lists))
+	}
+}
+
+func TestGenerationStreamsSealedRecords(t *testing.T) {
+	m := realModel(t)
+	methods := map[string]*rpcMethod{}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			methods[method.name] = method
+		}
+	}
+	for name, want := range map[string]streamShape{
+		"ListSealedNativeSessions": streamList, "ListSealedAgentExecutionSnapshots": streamList,
+		"ListAgentExecutionSnapshotMetadataBefore": streamList, "GetSealedNativeSession": streamDownload,
+		"GetSealedAgentExecutionSnapshot": streamDownload, "SaveSealedNativeSession": streamUpload,
+		"StageSealedNativeSessionImport": streamUpload, "CreateSealedAgentExecutionSnapshot": streamUpload,
+		"CountAgentExecutionSnapshotReferences": streamNone,
+	} {
+		if method := methods[name]; method == nil || method.stream != want {
+			t.Errorf("%s does not stream as %v", name, want)
+		}
+	}
+	for name, want := range map[string]bool{
+		"ListSealedNativeSessions": true, "ListSealedAgentExecutionSnapshots": true, "ListAgentExecutionSnapshotMetadataBefore": false,
+	} {
+		if method := methods[name]; method == nil || method.itemBlobs != want {
+			t.Errorf("%s's items carry blobs: want %v", name, want)
+		}
+	}
+}
+
+func TestModelListsUnservedFamilies(t *testing.T) {
+	m := realModel(t)
+	stubs := map[string]string{}
+	for _, method := range m.unserved {
+		stubs[method.name] = method.family
+	}
+	for _, svc := range m.services {
+		for _, method := range svc.methods {
+			if family, ok := stubs[method.name]; ok {
+				t.Errorf("method %s has an RPC and a stub for family %s", method.name, family)
+			}
+			if method.family == "" {
+				t.Errorf("method %s has no family", method.name)
+			}
+		}
+	}
+	families := map[string]*family{}
+	for _, fam := range m.families {
+		families[fam.name] = fam
+	}
+	for name, familyName := range stubs {
+		if fam, ok := families[familyName]; !ok || fam.since != 0 {
+			t.Errorf("stub %s names family %s, which is not an unserved family", name, familyName)
+		}
+	}
+	if fam := families["ArtifactStore"]; fam == nil || fam.since < 1 {
+		t.Errorf("ArtifactStore is not wholly on the wire: %+v", fam)
+	}
 }

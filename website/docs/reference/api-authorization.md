@@ -11,7 +11,7 @@ UID, groups, and extra attributes. The permission must cover the final namespace
 resource, verb, and name. Missing clients, review errors, denied decisions, and
 ambiguous results return `403` before the requested operation runs.
 
-The table covers all 168 authenticated external route registrations, including 69
+The table covers all 174 authenticated external route registrations, including 73
 non-GET registrations under `/api/v1` and the OpenAI and Anthropic compatibility
 routes. `GET /api/v1/auth/validate` and `GET /api/v1/auth/whoami` only validate or
 report the authenticated identity. They do not access tenant resources and require
@@ -188,7 +188,9 @@ A configured `--watch-namespace` is the only allowed target. An explicit mismatc
 returns `403`; omitting an explicit namespace selects the watched namespace.
 Without a watch namespace, resolution is explicit namespace, then the identity's
 namespace, then `default`. With `--enforce-namespace-isolation`, the identity must
-carry a namespace and it must match the resolved namespace. Resolving a namespace
+carry a namespace and it must match the resolved namespace. The one exception is a
+listed observer on a route marked `Observer read`; see
+[Namespace isolation observers](#namespace-isolation-observers). Resolving a namespace
 does not itself grant access to it.
 
 The name column is the SAR name, taken from the indicated URL parameter. `empty`
@@ -196,6 +198,161 @@ means no name, including Kubernetes collection creates. A named virtual action
 uses the parent name or record ID even when its verb is `create` or `list`.
 Proposal review, apply, and archive trim the proposal ID to match store lookup;
 noncanonical namespaces for these actions are rejected.
+
+## Namespace isolation observers
+
+An observer, such as an audit collector, an oversight or policy monitor, a SIEM
+exporter or a dashboard backend, reads Task evidence and writes nothing. It can
+run in its own namespace and read the routes marked `Observer read` in the
+watched namespace, with Kubernetes RBAC as the grant
+([ADR 0084](https://github.com/orka-agents/orka/blob/main/docs/adr/0084-namespace-isolation-observers.md)).
+The list is empty by default, and every caller and route then behaves as
+described above.
+
+List each observer ServiceAccount exactly in `--namespace-isolation-observers`
+(Helm: `controller.namespaceIsolation.observers`) as `<namespace>/<serviceaccount>`:
+
+```yaml
+controller:
+  namespaceIsolation:
+    observers:
+    - audit/collector
+```
+
+The controller refuses to start, and never runs with part of the list, on an
+empty entry, a wildcard (`*`, `?`, `[`, `]`), a missing part (`audit/`,
+`/collector`), a `:` (so full `system:serviceaccount:` usernames and group names
+are refused), surrounding whitespace, a duplicate, a namespace that isn't a
+DNS-1123 label or a name that isn't a DNS-1123 subdomain. It also refuses an
+entry in a namespace Orka itself uses: the watched namespace, the controller's
+own namespace, `--acp-runtime-namespace`, `--agent-host-namespace`,
+`--ahp-workspace-namespace`, `--acp-provider-proxy-namespace` when set, and
+`--task-webhook-signing-namespace` when a signing Secret is set. A ServiceAccount
+in the watched namespace already reaches every route, writes included.
+
+### Who is an observer
+
+Only a caller that TokenReview authenticated as a ServiceAccount whose username
+is exactly `system:serviceaccount:<namespace>:<serviceaccount>` for a listed
+entry. OIDC callers, GitHub sign-in sessions, transaction-token callers and other
+TokenReview identities never match, whatever their names, groups or claims.
+Group membership never makes a caller an observer.
+
+### What changes for an observer
+
+- On a route marked `Observer read`, namespace resolution skips one comparison:
+  the resolved namespace may differ from the observer's own namespace. This
+  applies only when the resolved namespace is the watched namespace; an explicit
+  other namespace still returns `403`, and an omitted namespace still resolves to
+  the watched one.
+- Everything else still runs: the route's SubjectAccessReviews as the observer,
+  in the watched namespace, Gateway read for Gateway-owned Tasks and every
+  handler check.
+- Every other namespaced route keeps isolation for observers and returns `403`.
+  That includes every write, `GET /api/v1/tasks/:id/children`, `GET` and `PUT
+  /api/v1/tasks/:id/files`, `GET /api/v1/tasks/:id/exec`, Sessions, memories,
+  Providers, Secrets, monitors, security scans, the namespaced Gateway routes,
+  `GET /api/v1/attention`, `GET /api/v1/approvals`, the usage routes, chat, the
+  compatibility routes and the internal `/internal/v1` routes.
+- Identity-only routes, such as `GET /api/v1/auth/whoami` and `POST /mcp`, and
+  the cluster-scoped GatewayClass routes resolve no namespace. They behave for an
+  observer as they do for any authenticated caller.
+- `HEAD` requests to a marked route run the same read as its `GET` route, and
+  the audit line records `HEAD`.
+- `POST /mcp` only authenticates. Each [MCP tool](#mcp-tools) call is decided by
+  the REST route it replays: a read tool that replays a marked route behaves like
+  that route, and any other namespaced tool returns `403` from isolation.
+- An observer is held to AHP privacy like a person. Agent-host turn Tasks return
+  `404` on every marked per-Task route and are left out of `GET /api/v1/tasks`.
+  To list a Task's children, use `GET /api/v1/tasks` with
+  `labelSelector=orka.ai/parent-task=<name>`, which applies the same privacy to
+  each Task. A parent name that isn't a valid label value, such as one longer
+  than 63 characters, is stored in that label in a shortened form with a hash
+  suffix. For such a parent, list Tasks without the selector and keep those
+  whose `metadata.ownerReferences` names the parent's UID.
+- Each evidence read is bound to the Task it authorized. The per-Task routes
+  check the loaded Task for AHP privacy, and after reading stored evidence they
+  confirm through an uncached read that the same Task UID still holds the name.
+  A Task deleted or replaced under the same name during the read returns `404`.
+
+### Grant the read
+
+Grant the observer `get` and `list` on `tasks` in `core.orka.ai` with a Role and
+a RoleBinding in the watched namespace, plus `get` on `gateways` in
+`gateway.orka.ai` if it must read Gateway-owned Tasks. Without a grant, the
+SubjectAccessReview returns `403` before the handler runs. Orka doesn't cache
+review results, so a removed grant applies from the next request.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: task-observer
+  namespace: orka-system
+rules:
+- apiGroups: [core.orka.ai]
+  resources: [tasks]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: task-observer
+  namespace: orka-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: task-observer
+subjects:
+- kind: ServiceAccount
+  name: collector
+  namespace: audit
+```
+
+Before you add this binding:
+
+- The RoleBinding lets the observer read every Task spec and status in the
+  watched namespace directly through the Kubernetes API, agent-host prompts
+  included. Orka withholds agent-host turns only on its own routes.
+- For the Tasks Orka shows it, the marked routes also expose evidence that isn't
+  in the Task object: events, logs, the stream, the trace, the result,
+  artifacts, the plan and approvals.
+- Removing the observer from Orka's list doesn't revoke its Kubernetes grant.
+
+The SubjectAccessReview evaluates all of the observer's RBAC, so a binding to
+`system:serviceaccounts`, `system:serviceaccounts:<observer namespace>` or
+`system:authenticated`, or a cluster-wide read ClusterRole the observer holds,
+also grants a listed observer the marked routes. Check those bindings before
+listing one. Listing an observer also trusts everyone who can create Pods that
+run as its ServiceAccount, or mint or read tokens for it, so its namespace should
+hold only the observer's own workloads.
+
+### Audit and revocation
+
+Each request the relaxation applies to logs one Info line with the message
+`namespace isolation relaxed for a listed observer` and the fields `username`,
+`identityNamespace`, `requestedNamespace`, `method`, `route` (the registered
+path), `routeAuthorized` (whether the route's SubjectAccessReviews allowed it)
+and `status` (the response status). It is written when the status is known, or
+when a stream opens, so refused attempts, such as a denied review, a Gateway
+read denial or an AHP `404`, are counted as such. It carries no token, query
+string or body. The line goes to the `namespace-isolation-observer-audit`
+logger, which the controller's log level does not filter, so route and retain
+it in your log pipeline. Requests that isolation refuses keep the existing
+denial log.
+
+Changing the list needs a controller restart. A removed grant applies from the
+next request, but `/stream` and `/logs` with `follow=true` reads that are already
+open keep running until they end. A `/stream` read is bound to the Task UID it
+authorized: it ends with a `TaskDeleted` completion as soon as that Task is
+deleted or replaced by a new Task with the same name, and never writes the
+replacement's events. To end access at once, remove the RoleBinding
+and any other binding that grants the observer Task reads, then restart the
+controller, which closes every open stream. Removing only the list entry and
+restarting ends the observer's reads through Orka but leaves its direct
+Kubernetes Task reads in place. Roll back the controller image alone only after
+removing the value, because an older controller refuses to start with an unknown
+flag.
 
 ## Route permissions
 
@@ -222,6 +379,9 @@ otherwise. In the additional-checks column:
   the final Task or Tool configuration.
 - `Checkpoint use` means the additional named checkpoint check described above
   when the final Task configuration includes `execution.workspace.restoreFrom`.
+- `Observer read` marks a route that a listed namespace isolation observer may
+  use in the watched namespace from its own namespace. It adds no permission and
+  removes none; see [Namespace isolation observers](#namespace-isolation-observers).
 
 | Method | Path | API group | Resource/subresource | Verb | Name | Namespace | Additional checks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -229,26 +389,26 @@ otherwise. In the additional-checks column:
 | `GET` | `/api/v1/usage` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | `list` on `repositorymonitors` and `sessions`; all selected team namespaces; Gateway read |
 | `GET` | `/api/v1/usage/work/:id` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | `list` on `repositorymonitors` and `sessions`; same team namespaces, Gateway read, and retained-Task access checks as the summary |
 | `GET` | `/api/v1/usage/other/:category` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | `list` on `repositorymonitors` and `sessions`; same team namespaces, Gateway read, and retained-Task access checks as the summary |
-| `GET` | `/api/v1/tasks` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
+| `GET` | `/api/v1/tasks` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
 | `DELETE` | `/api/v1/tasks/:id` | `core.orka.ai` | `tasks` | `delete` | `:id` | `Q` | Gateway operate |
 | `POST` | `/api/v1/tasks/:id/cancel` | `core.orka.ai` | `tasks/cancel` | `update` | `:id` | `Q` | Gateway operate |
-| `GET` | `/api/v1/tasks/:id/logs` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id/events` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id/stream` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id/trace` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id/approvals` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
+| `GET` | `/api/v1/tasks/:id/logs` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id/events` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id/stream` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id/trace` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id/approvals` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
 | `GET` | `/api/v1/attention` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | Gateway read; context-token Task read scopes before approval history; monitor items need `list` on `repositorymonitors` and `monitorworkactions` |
 | `GET` | `/api/v1/approvals` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | Gateway read; context-token Task read scopes before approval history |
 | `GET` | `/api/v1/audit/identity` | `core.orka.ai` | `tasks` | `list` | empty | `Q` | Gateway read, context-token Task binding, and hidden-Task visibility checks per record |
 | `POST` | `/api/v1/tasks/:id/approvals/:approvalID/decision` | `core.orka.ai` | `tasks/approvals` | `update` | `:id` | `Q` | `patch` on `core.orka.ai/tasks`, `:id`; Gateway operate |
 | `POST` | `/api/v1/tasks/:id/fork` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | `create` on `core.orka.ai/tasks`, empty name; Gateway read; Class use; Checkpoint use |
-| `GET` | `/api/v1/tasks/:id/result` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
+| `GET` | `/api/v1/tasks/:id/result` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
 | `GET` | `/api/v1/tasks/:id/memory-consolidation-report` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | `list` and `get` on `sessions`; `list` on `memories` and `memoryproposals`; a transaction token also needs the session-read and memory-read scopes |
-| `GET` | `/api/v1/tasks/:id/plan` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
+| `GET` | `/api/v1/tasks/:id/plan` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
 | `GET` | `/api/v1/tasks/:id/children` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | `list` on `core.orka.ai/tasks`, empty name; Gateway read |
-| `GET` | `/api/v1/tasks/:id/artifacts` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
-| `GET` | `/api/v1/tasks/:id/artifacts/:filename` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read |
+| `GET` | `/api/v1/tasks/:id/artifacts` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
+| `GET` | `/api/v1/tasks/:id/artifacts/:filename` | `core.orka.ai` | `tasks` | `get` | `:id` | `Q` | Gateway read; Observer read |
 | `GET` | `/api/v1/tasks/:id/exec` | `core.orka.ai` | `tasks/exec` | `create` | `:id` | `Q` | `get` on `core.orka.ai/tasks`, `:id`; Operator access |
 | `GET` | `/api/v1/tasks/:id/files` | `core.orka.ai` | `tasks/files` | `get` | `:id` | `Q` | `get` on `core.orka.ai/tasks`, `:id`; Operator access |
 | `PUT` | `/api/v1/tasks/:id/files` | `core.orka.ai` | `tasks/files` | `update` | `:id` | `Q` | `get` on `core.orka.ai/tasks`, `:id`; Operator access |
@@ -367,6 +527,12 @@ otherwise. In the additional-checks column:
 | `GET` | `/api/v1/auth/whoami` | none | none | identity only | empty | not applicable | Authenticated identity only |
 | `POST` | `/api/v1/auth/session/renew` | none | none | identity only | empty | not applicable | A GitHub sign-in session renews only itself |
 | `DELETE` | `/api/v1/auth/session` | none | none | identity only | empty | not applicable | A GitHub sign-in session ends only itself |
+| `GET` | `/api/v1/teammates/:name` | `core.orka.ai` | `teammates` | `get` | `:name` | `Q` | Personal owner or permission to get the Teammate. Metadata only |
+| `POST` | `/api/v1/teammates/:name/suspend` | `core.orka.ai` | `teammates` | `update` | `:name` | `Q` | Personal owner or permission to update the Teammate |
+| `POST` | `/api/v1/teammates/:name/resume` | `core.orka.ai` | `teammates` | `update` | `:name` | `Q` | Personal owner or permission to update the Teammate |
+| `GET` | `/api/v1/teammates/:name/messages` | none | none | identity only | empty | not applicable | Enrolled personal owner only |
+| `POST` | `/api/v1/teammates/:name/messages` | none | none | identity only | empty | not applicable | Enrolled personal owner only. Requires the current Teammate UID |
+| `POST` | `/api/v1/teammates/:name/events` | `core.orka.ai` | `teammates/events` | `create` | `:name` | `Q` | Verified ServiceAccount in the same namespace matching an active event subscription. No message access |
 | `GET` | `/api/v1/connectors` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |
 | `GET` | `/api/v1/connections` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |
 | `POST` | `/api/v1/connections` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |

@@ -20,6 +20,7 @@ import (
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/artifactcap"
+	"github.com/orka-agents/orka/internal/controller"
 	harnessv2 "github.com/orka-agents/orka/internal/harness/v2"
 	publisherservice "github.com/orka-agents/orka/internal/publisher/service"
 	"github.com/orka-agents/orka/internal/store"
@@ -814,9 +815,11 @@ func (s *Server) authorizePublisherArtifactRequest(ctx context.Context, request 
 		return s.authorizePublisherDeltaDownload(ctx, request)
 	case publisherservice.OperationPublicationPublish, publisherservice.OperationPublicationVerify:
 		return s.authorizePublisherBundleDownload(ctx, request)
-	default:
-		return fmt.Errorf("unsupported publisher artifact operation")
+	case publisherservice.OperationWorkspaceResolve, publisherservice.OperationPublicationPreflight,
+		publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestReconcile, publisherservice.OperationPullRequestComment,
+		publisherservice.OperationBranchRebase, publisherservice.OperationPullRequestCommentReceipt:
 	}
+	return fmt.Errorf("unsupported publisher artifact operation")
 }
 
 func (s *Server) authorizePublisherWorkspaceUpload(ctx context.Context, request publisherservice.ArtifactAuthorizationRequest) error {
@@ -850,9 +853,13 @@ func taskStateAllowsWorkspacePreparation(state corev1alpha1.TaskExecutionState) 
 		corev1alpha1.TaskExecutionStateSessionStarting,
 		corev1alpha1.TaskExecutionStatePlanned:
 		return true
-	default:
-		return false
+	case corev1alpha1.TaskExecutionStateSubmitting, corev1alpha1.TaskExecutionStateSubmittedUnknown,
+		corev1alpha1.TaskExecutionStateAccepted, corev1alpha1.TaskExecutionStateRunning,
+		corev1alpha1.TaskExecutionStateSettling, corev1alpha1.TaskExecutionStateSucceeded,
+		corev1alpha1.TaskExecutionStateFailed, corev1alpha1.TaskExecutionStateCancelled,
+		corev1alpha1.TaskExecutionStateOutcomeUnknown:
 	}
+	return false
 }
 
 func (s *Server) authorizePublisherDeltaDownload(ctx context.Context, request publisherservice.ArtifactAuthorizationRequest) error {
@@ -967,7 +974,7 @@ func (s *Server) authorizePublisherParentEffect(
 	case publisherservice.OperationWorkspacePrepare:
 		kind, aggregateID = "workspace.prepare", metadata.TaskID
 	case publisherservice.OperationPublicationPreflight:
-		kind = "publisher.preflight"
+		_, kind = preflightOperationKinds(metadata.OperationID)
 	case publisherservice.OperationPublicationPrepare:
 		kind = "publisher.prepare"
 	case publisherservice.OperationPublicationPublish:
@@ -976,8 +983,12 @@ func (s *Server) authorizePublisherParentEffect(
 		kind = "publisher.verify"
 	case publisherservice.OperationPullRequestReconcile:
 		kind = "publisher.pull-request"
+	case publisherservice.OperationPullRequestComment:
+		kind, aggregateID = controller.ACPCommentEffectKind, metadata.TaskID
 	case publisherservice.OperationBranchRebase:
 		kind = "publisher.branch-rebase"
+	case publisherservice.OperationPublicationReclaim, publisherservice.OperationPullRequestCommentReceipt:
+		fallthrough
 	default:
 		return fmt.Errorf("unsupported Publisher parent operation")
 	}

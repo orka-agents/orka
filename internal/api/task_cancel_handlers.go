@@ -70,9 +70,23 @@ func (h *Handlers) CancelTask(c fiber.Ctx) error {
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get task: %v", err))
 	}
-	result, err := h.requestTaskCancellation(c, task, request.UID, cancelMessage(GetUserInfo(c), request.Reason))
+	ui, turn := GetUserInfo(c), teammateTurnTask(task)
+	if err := h.authorizeTeammateTurn(c.Context(), ui, "cancelTask", task); err != nil {
+		return err
+	}
+	message := cancelMessage(ui, request.Reason)
+	if turn {
+		if request.Reason != "" {
+			return fiber.NewError(fiber.StatusBadRequest, errTeammateTurnReason)
+		}
+		message = teammateTurnCancelMessage
+	}
+	result, err := h.requestTaskCancellation(c, task, request.UID, message)
 	if err != nil {
 		return err
+	}
+	if turn {
+		result.Message = teammateTurnCancelMessage
 	}
 	return c.JSON(result)
 }
@@ -182,7 +196,7 @@ func (h *Handlers) authorizedSessionTasks(
 	selected := make([]*corev1alpha1.Task, 0, len(tasks))
 	for i := range tasks {
 		task := &tasks[i]
-		if !cancellableTask(task) || !taskInSession(task, namespace, name, chat, epoch) {
+		if teammateTurnTask(task) || !cancellableTask(task) || !taskInSession(task, namespace, name, chat, epoch) {
 			continue
 		}
 		if task.Namespace != namespace {

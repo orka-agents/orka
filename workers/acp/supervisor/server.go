@@ -215,6 +215,22 @@ func (e *workspaceRejectedError) Error() string {
 	return e.publicMessage + ": " + e.detail
 }
 
+func mergeCaptureFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return sessionCreationFailed("merge workspace capture", ctx.Err())
+	}
+	for _, reason := range []error{
+		workspacedelta.ErrIgnoredMergePath, workspacedelta.ErrUnsupportedMergeConflict, workspacedelta.ErrPathTraversal,
+		workspacedelta.ErrReservedPath, workspacedelta.ErrExcludedPathModified, workspacedelta.ErrUnsafeFileType,
+		workspacedelta.ErrHardlinkAmbiguous, workspacedelta.ErrUnsafeSymlink, workspacedelta.ErrLimitExceeded,
+	} {
+		if errors.Is(err, reason) {
+			return sessionCreationRejected(&workspaceRejectedError{publicMessage: acp.WorkspaceValidationFailedMessage, detail: reason.Error()})
+		}
+	}
+	return sessionCreationFailed("merge workspace capture", err)
+}
+
 func sessionCreationRejected(err error) error {
 	if err == nil {
 		return nil
@@ -328,6 +344,8 @@ type promptState struct {
 	permissionRequestIDs     map[harnessv2.PermissionRequestID]struct{}
 	toolCallNames            map[string]string
 	live                     bool
+	partialUsage             bool
+	extendedUsage            bool
 	redactor                 *credentialRedactor
 	assistantRedaction       *redactionStream
 	thoughtRedaction         *redactionStream
@@ -546,7 +564,16 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(OperatorAccessCapabilityHeader) != "1" {
 		capabilities.SupportsOperatorAccess = false
 	}
-	w.Header().Set("Vary", harnessv2.NativeSessionLimitsHeader+", "+OperatorAccessCapabilityHeader)
+	if r.Header.Get(harnessv2.WorkspaceMergeHeader) != "1" {
+		capabilities.SupportsWorkspaceMerge = false
+	}
+	if values := r.Header.Values(harnessv2.ProviderHostedToolsHeader); len(values) != 1 || values[0] != "1" {
+		capabilities.ProviderHostedTools = harnessv2.ProviderHostedTools{}
+	}
+	w.Header().Set("Vary", strings.Join([]string{
+		harnessv2.NativeSessionLimitsHeader, OperatorAccessCapabilityHeader,
+		harnessv2.WorkspaceMergeHeader, harnessv2.ProviderHostedToolsHeader,
+	}, ", "))
 	writeJSON(w, http.StatusOK, capabilities)
 }
 
@@ -775,6 +802,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
 		return
 	}
+	if request.Workspace.Merge != nil && !s.cfg.Capabilities.SupportsWorkspaceMerge {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "workspace merges are not supported", nil, false)
+		return
+	}
 	if request.AgentConfiguration == nil && s.cfg.Capabilities.SupportsAgentSessionConfiguration {
 		writeError(w, http.StatusTooManyRequests, harnessv2.ErrorCodeRateLimited, "runtime is waiting for a controller that supports Agent session configuration", nil, true)
 		return
@@ -804,6 +835,10 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if request.MCPConfiguration.NativePermissions == harnessv2.NativePermissionsAsk && !s.cfg.Capabilities.Provider.SupportsNativePermissionAsk {
 		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, "provider cannot launch a session that asks before each native tool", nil, false)
+		return
+	}
+	if err := s.validateProviderHostedToolPolicy(request.MCPConfiguration.ToolPolicy); err != nil {
+		writeError(w, http.StatusBadRequest, harnessv2.ErrorCodeInvalidRequest, err.Error(), nil, false)
 		return
 	}
 	expected := s.expectedFence(request.Metadata.Fence.RuntimeSessionUID, request.Metadata.Fence.RuntimeSessionGeneration)
@@ -950,6 +985,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	state.workspaceRelativeRoot = strings.TrimSpace(request.Workspace.RelativeRoot)
 	state.providerProxy = providerProxy
 	state.mcpProxy = mcpProxy
+	providerProxy.redactUpstreamDetailWith(s.sessionCredentialRedactor(state))
 	state.profile = request.Profile
 	if request.AgentConfiguration == nil {
 		state.agentConfiguration.MaxTurns = defaultProviderProxyMaxTurns
@@ -1106,15 +1142,26 @@ func (s *Server) createSession(
 		}
 		timings.mark("durableWorkspace")
 	}
+	if request.Workspace.Merge != nil && (!materialize || resumedFromCheckpoint) {
+		return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationRejected(errors.New("base merge requires fresh workspace materialization"))
+	}
 	if materialize {
-		if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, request, paths.Workspace); err != nil {
+		materialization := request
+		if merge := request.Workspace.Merge; merge != nil {
+			materialization.Workspace.Merge = nil
+			materialization.Workspace.Baseline.MergeRevision = ""
+			materialization.Workspace.Baseline.Artifact = &merge.Artifact
+			materialization.WorkspaceArtifactAuthorization = request.MergeArtifactAuthorization
+			materialization.MergeArtifactAuthorization = nil
+		}
+		if err := s.cfg.WorkspaceMaterializer.Materialize(ctx, materialization, paths.Workspace); err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace materialization", err)
 		}
 		timings.mark("workspaceMaterialization")
 	}
 	var baseline *workspacedelta.Snapshot
 	readOnly := request.Workspace.Intent == harnessv2.WorkspaceIntentRead
-	if resumedFromCheckpoint {
+	if resumedFromCheckpoint || request.Workspace.Merge != nil {
 		baselineDir := filepath.Join(paths.Root, "baseline-reconstruction")
 		if err = os.MkdirAll(baselineDir, 0o700); err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("baseline reconstruction root", err)
@@ -1143,6 +1190,11 @@ func (s *Server) createSession(
 		baseline, err = workspacedelta.CaptureContext(ctx, paths.Workspace, s.baselineCaptureOptions())
 		if err != nil {
 			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, sessionCreationFailed("workspace baseline capture", err)
+		}
+	}
+	if merge := request.Workspace.Merge; merge != nil {
+		if err = baseline.CaptureMerge(ctx, paths.Workspace, merge.Conflicts); err != nil {
+			return nil, harnessv2.RuntimeSessionDescriptor{}, acp.SessionPaths{}, nil, nil, nil, nil, mergeCaptureFailure(ctx, err)
 		}
 	}
 	timings.mark("baselineCapture")
@@ -1503,6 +1555,7 @@ func writeClassificationError(w http.ResponseWriter, classification harnessv2.Cl
 		code = harnessv2.ErrorCodeSettled
 	case harnessv2.RequestClassificationDuplicate:
 		status = http.StatusConflict
+	case harnessv2.RequestClassificationFresh:
 	}
 	if status == 0 {
 		status = http.StatusConflict
@@ -1614,9 +1667,13 @@ func isDrainCleanupState(state *sessionState) bool {
 		return true
 	case harnessv2.RuntimeSessionStateFinalizing:
 		return state.publicationFinalization != nil
-	default:
-		return false
+	case harnessv2.RuntimeSessionStateCreating, harnessv2.RuntimeSessionStatePromptRunning,
+		harnessv2.RuntimeSessionStateValidating, harnessv2.RuntimeSessionStatePreparingPublication,
+		harnessv2.RuntimeSessionStatePublishing, harnessv2.RuntimeSessionStateVerifying,
+		harnessv2.RuntimeSessionStateCancelling, harnessv2.RuntimeSessionStateDeleting,
+		harnessv2.RuntimeSessionStateDeleted:
 	}
+	return false
 }
 
 func (s *Server) cleanupDrainedSession(sessionID harnessv2.RuntimeSessionID, state *sessionState) {

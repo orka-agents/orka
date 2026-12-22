@@ -37,7 +37,9 @@ func prepareCompatCoordinatorTools(
 	if err := authorizeContextTokenToolUse(c, setup.AuthorizationConfig, setup.ToolUseAction, completionToolNames(req.Tools)); err != nil {
 		return false, err
 	}
-	req.SystemPrompt = coordinatorSystemPrompt(setup.Namespace) + "\n\n" + req.SystemPrompt
+	prefix := coordinatorSystemPrompt(setup.Namespace) + "\n\n"
+	req.SystemPrompt = prefix + req.SystemPrompt
+	req.SystemPromptStable = len(prefix)
 	req.Messages = stripClientToolMessages(req.Messages)
 	return true, nil
 }

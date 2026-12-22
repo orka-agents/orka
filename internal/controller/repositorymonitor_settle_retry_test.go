@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/orka-agents/orka/internal/store"
 )
 
@@ -40,6 +42,35 @@ func TestRepositoryMonitorDormantWakeupDoesNotHideALaterQueuedRetry(t *testing.T
 	processed, requeueAfter, err := env.reconciler.processNextQueuedMonitorRun(ctx, env.monitor, "orka-agents", "orka")
 	if err != nil || processed != nil || requeueAfter < 35*time.Minute {
 		t.Fatalf("processNextQueuedMonitorRun() = %+v, %s, %v, want to wait for the retry's own delay", processed, requeueAfter, err)
+	}
+}
+
+func TestRepositoryMonitorSchedulePreservesOrdinaryRunWakeup(t *testing.T) {
+	for _, phase := range []string{repositoryMonitorRunPhaseQueued, repositoryMonitorRunPhaseRunning} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			env := newSettleTestEnv(t, "ordinary-run-wait", nil, false)
+			env.monitor.Spec.Schedule = "@every 1h"
+			schedule, err := ParseRepositoryMonitorSchedule(env.monitor)
+			require.NoError(t, err)
+			start := time.Now()
+			if phase == repositoryMonitorRunPhaseQueued {
+				start = start.Add(time.Hour)
+			}
+			require.NoError(t, env.store.CreateMonitorRun(ctx, &store.MonitorRun{
+				ID: "ordinary-run", MonitorNamespace: env.monitor.Namespace, MonitorName: env.monitor.Name,
+				Trigger: "manual", Phase: phase, StartedAt: start,
+			}))
+			state := repositoryMonitorReconcileState{owner: "orka-agents", repository: "orka", schedule: schedule}
+			result, err := env.reconciler.reconcileRepositoryMonitorRuns(ctx, env.monitor, state)
+			require.NoError(t, err)
+			require.Greater(t, result.RequeueAfter, 20*time.Minute)
+			scheduled, _, err := env.store.ListMonitorRuns(ctx, store.MonitorRunFilter{
+				Namespace: env.monitor.Namespace, MonitorName: env.monitor.Name, Trigger: "schedule",
+			})
+			require.NoError(t, err)
+			require.Empty(t, scheduled)
+		})
 	}
 }
 

@@ -59,6 +59,36 @@ describe('demo task API', () => {
     }))
   })
 
+  it('pages, filters and counts the task list the way the API does', async () => {
+    type Page = { items: { metadata: { name: string; creationTimestamp?: string }; status?: { phase?: string } }[]; metadata: { continue?: string } }
+    const all = (await json<Page>('/tasks?limit=0')).items
+    const { counts } = await json<{ items: unknown[]; counts: { total: number; phases: Record<string, number>; groups: Record<string, number> } }>('/tasks?view=counts')
+    expect(counts.total).toBe(all.length)
+    expect(Object.values(counts.phases).reduce((sum, count) => sum + count, 0)).toBe(all.length)
+    expect(Object.values(counts.groups).reduce((sum, count) => sum + count, 0)).toBe(all.length)
+
+    const walked: string[] = []
+    let cursor: string | undefined
+    do {
+      const page: Page = await json<Page>(`/tasks?limit=3&sort=newest&view=summary${cursor ? `&continue=${encodeURIComponent(cursor)}` : ''}`)
+      expect(page.items.length).toBeLessThanOrEqual(3)
+      walked.push(...page.items.map((task) => task.metadata.name))
+      cursor = page.metadata.continue
+    } while (cursor)
+    expect(walked).toHaveLength(all.length)
+    expect(new Set(walked).size).toBe(all.length)
+    const created = (name: string) => Date.parse(all.find((task) => task.metadata.name === name)?.metadata.creationTimestamp ?? '')
+    expect(walked.every((name, i) => i === 0 || created(walked[i - 1]) >= created(name))).toBe(true)
+
+    const phase = Object.keys(counts.phases)[0]
+    const filtered = await json<Page>(`/tasks?limit=500&phase=${phase}`)
+    expect(filtered.items).toHaveLength(counts.phases[phase])
+    expect(filtered.items.every((task) => (task.status?.phase ?? 'Pending') === phase)).toBe(true)
+
+    expect((await call('/tasks?continue=not-a-cursor')).status).toBe(400)
+    expect((await call('/tasks?phase=Nope')).status).toBe(400)
+  })
+
   it('matches each seed phase and finished tasks carry their results', async () => {
     const { items } = await json<{ items: Array<{ metadata: { name: string }; status?: { phase?: string } }> }>('/tasks')
     for (const seed of TASKS) {

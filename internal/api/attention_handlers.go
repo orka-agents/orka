@@ -9,6 +9,7 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -20,6 +21,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -82,6 +85,15 @@ const (
 	attentionScopeAttention      = "attention"
 	attentionScopeApprovals      = "approvals"
 	attentionApprovalStatusQuery = "pending"
+
+	attentionApprovalFetchWorkers = 8
+
+	attentionBoardLimit = 2000
+
+	attentionApprovalReadTTL           = 3 * time.Second
+	attentionApprovalReadMaxEntries    = 2048
+	attentionApprovalReadMaxBytes      = 32 << 20
+	attentionApprovalReadOverheadBytes = 512
 )
 
 type attentionBounds struct {
@@ -360,12 +372,26 @@ func (h *Handlers) serveAttention(c fiber.Ctx, scope string) error {
 
 func parseAttentionRequest(c fiber.Ctx, scope, namespace string, now time.Time) (attentionRequest, error) {
 	req := attentionRequest{scope: scope, namespace: namespace, limit: attentionDefaultLimit, now: now}
-	if raw := strings.TrimSpace(c.Query("limit", "")); raw != "" {
-		limit, err := strconv.Atoi(raw)
+	rawLimit := strings.TrimSpace(c.Query("limit", ""))
+	if rawLimit != "" {
+		limit, err := strconv.Atoi(rawLimit)
 		if err != nil || limit < 1 || limit > attentionMaxLimit {
 			return req, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("limit must be between 1 and %d", attentionMaxLimit))
 		}
 		req.limit = limit
+	}
+	switch strings.TrimSpace(c.Query("board", "")) {
+	case "", "false":
+	case "true":
+		if scope != attentionScopeAttention {
+			return req, fiber.NewError(fiber.StatusBadRequest, "board is not supported for approvals")
+		}
+		if rawLimit != "" {
+			return req, fiber.NewError(fiber.StatusBadRequest, "limit cannot be combined with board; the board sets its own page size")
+		}
+		req.limit = attentionBoardLimit
+	default:
+		return req, fiber.NewError(fiber.StatusBadRequest, "board must be true or false")
 	}
 	rawSince := strings.TrimSpace(c.Query("since", ""))
 	if scope == attentionScopeApprovals && rawSince != "" {
@@ -433,36 +459,47 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 	gatewayAuthorizations := map[gatewayTaskAuthorizationKey]bool{}
 	approvalCandidates := 0
 	scanned := 0
-	continueToken := ""
-	for {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tasks, err := h.listAttentionTasks(ctx, req.namespace, limits.TaskScan)
+	if err != nil {
+		return nil, err
+	}
+	for page := range slices.Chunk(tasks, attentionTaskPageSize) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		taskList := &corev1alpha1.TaskList{}
-		opts := &client.ListOptions{Namespace: req.namespace, Limit: attentionTaskPageSize, Continue: continueToken}
-		if err := h.listPage(ctx, taskList, opts, "tasks"); err != nil {
+		permitted, err := h.permitAttentionTasks(c, action, page, min(len(page), max(limits.TaskScan-scanned, 0)))
+		if err != nil {
 			return nil, err
 		}
-		for i := range taskList.Items {
+		var pending []attentionPending
+		var fetches []*attentionApprovalFetch
+		var pageErr error
+		for i, task := range page {
 			if scanned >= limits.TaskScan {
 				scan.markIncomplete(attentionIncompleteTaskScanLimit)
 				break
 			}
 			scanned++
-			if err := ctx.Err(); err != nil {
-				return nil, err
+			if pageErr = ctx.Err(); pageErr != nil {
+				break
 			}
-			task := &taskList.Items[i]
-			allowed, err := h.attentionTaskVisible(c, action, task, gatewayAuthorizations)
+			if !permitted[i] {
+				continue
+			}
+			allowed, err := h.taskAccess().gatewayTaskReadableCached(c, action, task, gatewayAuthorizations)
 			if err != nil {
-				return nil, err
+				pageErr = err
+				break
 			}
 			if !allowed {
 				continue
 			}
 			if req.scope == attentionScopeAttention {
 				if entry, ok := attentionTaskStateEntry(task, req.since); ok {
-					scan.entries = append(scan.entries, entry)
+					pending = append(pending, attentionPending{entry: entry})
 				}
 			}
 			if !attentionApprovalCandidate(task) {
@@ -470,7 +507,8 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 			}
 			readable, err := h.contextTokenAllowsTaskRead(c, action, task)
 			if err != nil {
-				return nil, err
+				pageErr = err
+				break
 			}
 			if !readable {
 				scan.approvalsSkipped = true
@@ -481,25 +519,21 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 				continue
 			}
 			approvalCandidates++
-			entries, complete, err := h.attentionApprovalEntries(ctx, task, req.now, limits.ApprovalEvents)
-			if err != nil {
-				return nil, err
-			}
-			if !complete {
-				scan.markIncomplete(attentionIncompleteApprovalEventLimit)
-				continue
-			}
-			if len(entries) > 0 {
-				kept := task.DeepCopy()
-				kept.ManagedFields = nil
-				for i := range entries {
-					entries[i].task = kept
-				}
-			}
-			scan.entries = append(scan.entries, entries...)
+			fetch := &attentionApprovalFetch{task: task}
+			fetches = append(fetches, fetch)
+			pending = append(pending, attentionPending{fetch: fetch})
 		}
-		continueToken = taskList.Continue
-		if continueToken == "" || scan.incomplete[attentionIncompleteTaskScanLimit] {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h.fetchAttentionApprovals(ctx, fetches, req.now, limits.ApprovalEvents)
+		if err := scan.appendPage(pending); err != nil {
+			return nil, err
+		}
+		if pageErr != nil {
+			return nil, pageErr
+		}
+		if scan.incomplete[attentionIncompleteTaskScanLimit] {
 			break
 		}
 	}
@@ -514,22 +548,59 @@ func (h *Handlers) scanAttention(c fiber.Ctx, action string, req attentionReques
 	return scan, nil
 }
 
-func (h *Handlers) attentionTaskVisible(c fiber.Ctx, action string, task *corev1alpha1.Task, cache map[gatewayTaskAuthorizationKey]bool) (bool, error) {
-	if ahpTaskHidden(GetUserInfo(c), task) {
-		return false, nil
+func (h *Handlers) listAttentionTasks(ctx context.Context, namespace string, scanLimit int) ([]*corev1alpha1.Task, error) {
+	shared := &corev1alpha1.TaskList{}
+	opts := &client.ListOptions{Namespace: namespace, UnsafeDisableDeepCopy: new(true)}
+	if err := h.listPage(ctx, shared, opts, "tasks"); err != nil {
+		return nil, err
 	}
-	allowed := true
-	if h.contextTokenAuthorization.Enabled() {
-		var err error
-		allowed, err = h.contextTokenAllowsLoadedTask(c, action, task)
+	order := make([]*corev1alpha1.Task, len(shared.Items))
+	for i := range shared.Items {
+		order[i] = &shared.Items[i]
+	}
+	slices.SortFunc(order, func(a, b *corev1alpha1.Task) int {
+		return cmp.Or(strings.Compare(a.Namespace, b.Namespace), strings.Compare(a.Name, b.Name))
+	})
+	if len(order) > scanLimit {
+		order = order[:scanLimit+1]
+	}
+	copies := make([]corev1alpha1.Task, len(order))
+	tasks := make([]*corev1alpha1.Task, len(order))
+	for i, task := range order {
+		task.DeepCopyInto(&copies[i])
+		tasks[i] = &copies[i]
+	}
+	return tasks, nil
+}
+
+func (h *Handlers) permitAttentionTasks(c fiber.Ctx, action string, tasks []*corev1alpha1.Task, budget int) ([]bool, error) {
+	permitted := make([]bool, budget)
+	var candidates []*corev1alpha1.Task
+	for i := range budget {
+		if err := c.Context().Err(); err != nil {
+			return nil, err
+		}
+		allowed, err := h.attentionTaskPermitted(c, action, tasks[i])
 		if err != nil {
-			return false, err
+			return nil, err
+		}
+		permitted[i] = allowed
+		if allowed {
+			candidates = append(candidates, tasks[i])
 		}
 	}
-	if !allowed {
+	h.prefetchGatewayTaskEvents(c, candidates)
+	return permitted, nil
+}
+
+func (h *Handlers) attentionTaskPermitted(c fiber.Ctx, action string, task *corev1alpha1.Task) (bool, error) {
+	if ui := GetUserInfo(c); ahpTaskHidden(ui, task) || h.teammateTaskHidden(c.Context(), ui, task) {
 		return false, nil
 	}
-	return h.taskAccess().gatewayTaskReadableCached(c, action, task, cache)
+	if !h.contextTokenAuthorization.Enabled() {
+		return true, nil
+	}
+	return h.contextTokenAllowsLoadedTask(c, action, task)
 }
 
 func (h *Handlers) contextTokenAllowsTaskRead(c fiber.Ctx, action string, task *corev1alpha1.Task) (bool, error) {
@@ -569,13 +640,77 @@ func attentionApprovalCandidate(task *corev1alpha1.Task) bool {
 	return strings.HasPrefix(task.Status.Message, "waiting for approval ")
 }
 
+type attentionPending struct {
+	entry attentionEntry
+	fetch *attentionApprovalFetch
+}
+
+type attentionApprovalFetch struct {
+	task     *corev1alpha1.Task
+	entries  []attentionEntry
+	complete bool
+	err      error
+	panicked any
+}
+
+func (s *attentionScan) appendPage(pending []attentionPending) error {
+	for _, item := range pending {
+		fetch := item.fetch
+		if fetch == nil {
+			s.entries = append(s.entries, item.entry)
+			continue
+		}
+		if fetch.panicked != nil {
+			panic(fetch.panicked)
+		}
+		if fetch.err != nil {
+			return fetch.err
+		}
+		if !fetch.complete {
+			s.markIncomplete(attentionIncompleteApprovalEventLimit)
+			continue
+		}
+		s.entries = append(s.entries, fetch.entries...)
+	}
+	return nil
+}
+
+func (h *Handlers) fetchAttentionApprovals(ctx context.Context, fetches []*attentionApprovalFetch, now time.Time, maxEvents int) {
+	var failed atomic.Bool
+	load := func(fetch *attentionApprovalFetch) {
+		defer func() {
+			if fetch.panicked = recover(); fetch.panicked != nil || fetch.err != nil {
+				failed.Store(true)
+			}
+		}()
+		fetch.entries, fetch.complete, fetch.err = h.attentionApprovalEntries(ctx, fetch.task, now, maxEvents)
+	}
+	queue := make(chan *attentionApprovalFetch)
+	var workers sync.WaitGroup
+	for range min(attentionApprovalFetchWorkers, len(fetches)) {
+		workers.Go(func() {
+			for fetch := range queue {
+				load(fetch)
+			}
+		})
+	}
+	for _, fetch := range fetches {
+		if failed.Load() {
+			break
+		}
+		queue <- fetch
+	}
+	close(queue)
+	workers.Wait()
+}
+
 func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alpha1.Task, now time.Time, maxEvents int) ([]attentionEntry, bool, error) {
 	if h.executionEventStore == nil {
 		return nil, true, nil
 	}
-	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
+	listed, complete, err := h.readAttentionApprovalEvents(ctx, task, maxEvents)
 	if err != nil {
-		return nil, false, fiber.NewError(fiber.StatusInternalServerError, "failed to list approval events")
+		return nil, false, storageFailure(err, "failed to list approval events")
 	}
 	if !complete {
 		return nil, false, nil
@@ -589,6 +724,146 @@ func (h *Handlers) attentionApprovalEntries(ctx context.Context, task *corev1alp
 		entries = append(entries, attentionApprovalEntry(task, approval, source))
 	}
 	return entries, true, nil
+}
+
+func (h *Handlers) readAttentionApprovalEvents(ctx context.Context, task *corev1alpha1.Task, maxEvents int) ([]store.ExecutionEvent, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	key := attentionApprovalReadKey{
+		namespace: task.Namespace, name: task.Name, uid: string(task.UID),
+		resourceVersion: task.ResourceVersion, maxEvents: maxEvents,
+	}
+	listed, complete, generation, ok := h.attentionApprovalReads.get(key)
+	if ok {
+		return listed, complete, nil
+	}
+	listed, complete, err := h.listBoundedTaskApprovalEvents(ctx, task.Namespace, task.Name, maxEvents)
+	if err != nil {
+		return nil, false, err
+	}
+	h.attentionApprovalReads.put(key, listed, complete, generation)
+	return listed, complete, nil
+}
+
+type attentionApprovalReadKey struct {
+	namespace       string
+	name            string
+	uid             string
+	resourceVersion string
+	maxEvents       int
+}
+
+type attentionApprovalRead struct {
+	key      attentionApprovalReadKey
+	events   []store.ExecutionEvent
+	complete bool
+	bytes    int
+	expires  time.Time
+}
+
+type attentionApprovalReadCache struct {
+	ttl        time.Duration
+	maxEntries int
+	maxBytes   int
+	now        func() time.Time
+
+	mu         sync.Mutex
+	entries    map[attentionApprovalReadKey]*list.Element
+	order      *list.List
+	bytes      int
+	generation uint64
+}
+
+func newAttentionApprovalReadCache() *attentionApprovalReadCache {
+	return &attentionApprovalReadCache{
+		ttl: attentionApprovalReadTTL, maxEntries: attentionApprovalReadMaxEntries, maxBytes: attentionApprovalReadMaxBytes,
+		now: time.Now, entries: map[attentionApprovalReadKey]*list.Element{}, order: list.New(),
+	}
+}
+
+func (c *attentionApprovalReadCache) keeps(key attentionApprovalReadKey) bool {
+	return c != nil && c.ttl > 0 && key.resourceVersion != ""
+}
+
+func (c *attentionApprovalReadCache) get(key attentionApprovalReadKey) ([]store.ExecutionEvent, bool, uint64, bool) {
+	if !c.keeps(key) {
+		return nil, false, 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropExpired(c.now())
+	element, ok := c.entries[key]
+	if !ok {
+		return nil, false, c.generation, false
+	}
+	read := element.Value.(*attentionApprovalRead)
+	return read.events, read.complete, c.generation, true
+}
+
+func (c *attentionApprovalReadCache) put(key attentionApprovalReadKey, listed []store.ExecutionEvent, complete bool, generation uint64) {
+	if !c.keeps(key) {
+		return
+	}
+	read := &attentionApprovalRead{key: key, events: listed, complete: complete, bytes: attentionApprovalReadBytes(listed)}
+	if read.bytes > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if generation != c.generation {
+		return
+	}
+	now := c.now()
+	read.expires = now.Add(c.ttl)
+	c.dropExpired(now)
+	if element, ok := c.entries[key]; ok {
+		c.drop(element)
+	}
+	c.entries[key] = c.order.PushBack(read)
+	c.bytes += read.bytes
+	for len(c.entries) > c.maxEntries || c.bytes > c.maxBytes {
+		c.drop(c.order.Front())
+	}
+}
+
+func (c *attentionApprovalReadCache) forget(namespace, name string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.generation++
+	for element := c.order.Front(); element != nil; {
+		next := element.Next()
+		if key := element.Value.(*attentionApprovalRead).key; key.namespace == namespace && key.name == name {
+			c.drop(element)
+		}
+		element = next
+	}
+}
+
+func (c *attentionApprovalReadCache) dropExpired(now time.Time) {
+	for element := c.order.Front(); element != nil; element = c.order.Front() {
+		if element.Value.(*attentionApprovalRead).expires.After(now) {
+			return
+		}
+		c.drop(element)
+	}
+}
+
+func (c *attentionApprovalReadCache) drop(element *list.Element) {
+	read := c.order.Remove(element).(*attentionApprovalRead)
+	delete(c.entries, read.key)
+	c.bytes -= read.bytes
+}
+
+func attentionApprovalReadBytes(listed []store.ExecutionEvent) int {
+	size := attentionApprovalReadOverheadBytes
+	for i := range listed {
+		size += attentionApprovalReadOverheadBytes + len(listed[i].Summary) + len(listed[i].Content) + len(listed[i].ContentText)
+	}
+	return size
 }
 
 func (h *Handlers) listBoundedTaskApprovalEvents(ctx context.Context, namespace, taskName string, maxEvents int) ([]store.ExecutionEvent, bool, error) {
@@ -878,7 +1153,7 @@ func (h *Handlers) scanAttentionMonitors(c fiber.Ctx, req attentionRequest, scan
 			Cursor:    cursor,
 		})
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "failed to list monitor workflow actions")
+			return storageFailure(err, "failed to list monitor workflow actions")
 		}
 		for i := range actions {
 			action := &actions[i]

@@ -196,6 +196,11 @@ vet: ensure-ui-embed ## Run go vet against code.
 repository-monitor-fake-e2e: ensure-ui-embed ## Run fake-GitHub RepositoryMonitor issue-to-PR E2E scenarios
 	bash scripts/repository-monitor-fake-e2e.sh
 
+.PHONY: repository-monitor-eval
+repository-monitor-eval: ensure-ui-embed
+	python3 -B -m unittest discover -s test/modeleval/review_replay
+	python3 -B test/modeleval/review_replay/scheduling.py
+
 .PHONY: repository-monitor-validate
 repository-monitor-validate: ensure-ui-embed ## Run full local RepositoryMonitor fake-E2E/docs/example validation
 	bash scripts/repository-monitor-validate.sh
@@ -207,6 +212,18 @@ GO_TEST_TIMEOUT ?= 20m
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -timeout $(GO_TEST_TIMEOUT) -coverprofile cover.out
+	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
+
+GO_TEST_SHARD ?= 1
+GO_TEST_SHARDS ?= 6
+GO_TEST_COVERPROFILE ?= cover.out
+
+.PHONY: test-shard
+test-shard: ensure-ui-embed setup-envtest ## Run one shard (GO_TEST_SHARD of GO_TEST_SHARDS) of the non-E2E Go tests that make test runs.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" bash scripts/go-test-shard.sh "$(GO_TEST_SHARD)" "$(GO_TEST_SHARDS)" -timeout $(GO_TEST_TIMEOUT) -coverprofile "$(GO_TEST_COVERPROFILE)"
+
+.PHONY: test-storage
+test-storage: ## Run the storage contract module's tests, as make test does.
 	go -C $(STORAGE_MODULE) test -timeout $(GO_TEST_TIMEOUT) ./...
 
 # The default e2e setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
@@ -224,6 +241,8 @@ E2E_GINKGO_FOCUS_FILE ?=
 E2E_GINKGO_FOCUS_FILE_ARG = $(if $(E2E_GINKGO_FOCUS_FILE),-ginkgo.focus-file="$(E2E_GINKGO_FOCUS_FILE)",)
 E2E_GINKGO_SKIP_FILE ?=
 E2E_GINKGO_SKIP_FILE_ARG = $(if $(E2E_GINKGO_SKIP_FILE),-ginkgo.skip-file="$(E2E_GINKGO_SKIP_FILE)",)
+E2E_GINKGO_FAIL_ON_EMPTY ?=
+E2E_GINKGO_FAIL_ON_EMPTY_ARG = $(if $(E2E_GINKGO_FAIL_ON_EMPTY),-ginkgo.fail-on-empty,)
 
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
@@ -247,7 +266,7 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 .PHONY: test-e2e-run
 test-e2e-run: ## Run only the e2e suite on an existing Kind cluster: no regeneration, fmt, vet, or teardown.
 	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -timeout $(E2E_GO_TEST_TIMEOUT) -v -ginkgo.v -ginkgo.timeout=$(E2E_GINKGO_TIMEOUT) -ginkgo.grace-period=$(E2E_GINKGO_GRACE_PERIOD) \
-		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG)
+		$(E2E_GINKGO_FOCUS_ARG) $(E2E_GINKGO_LABEL_FILTER_ARG) $(E2E_GINKGO_FOCUS_FILE_ARG) $(E2E_GINKGO_SKIP_FILE_ARG) $(E2E_GINKGO_FAIL_ON_EMPTY_ARG)
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
@@ -535,6 +554,7 @@ verify-static-mode-crds: ## Refuse workload deployment until the platform-owned 
 		skills.core.orka.ai \
 		substrateactorpools.core.orka.ai \
 		tasks.core.orka.ai \
+		teammates.core.orka.ai \
 		tools.core.orka.ai; do \
 		"$(KUBECTL)" get crd "$$crd" >/dev/null || { echo "missing shared CRD: $$crd; apply the platform-owned static-mode CRD wave before workloads" >&2; exit 1; }; \
 		"$(KUBECTL)" wait --for=condition=Established --timeout=60s "crd/$$crd" >/dev/null || { echo "shared CRD is not Established: $$crd" >&2; exit 1; }; \

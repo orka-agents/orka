@@ -286,7 +286,7 @@ func (h *Handlers) forkSessionHidden(ctx context.Context, ui *UserInfo, namespac
 		if h.sessionStore == nil {
 			return false, nil
 		}
-		if _, err := h.sessionStore.GetSession(ctx, namespace, session); errors.Is(err, store.ErrNotFound) {
+		if _, err := transcriptSessionType(ctx, h.sessionStore, namespace, session); errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		} else if err != nil {
 			return false, err

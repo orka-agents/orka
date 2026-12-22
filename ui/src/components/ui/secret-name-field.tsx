@@ -27,7 +27,7 @@ export function SecretNameField({ id, value, onChange, placeholder = 'Select a S
           aria-describedby={hintId}
           autoComplete="off"
         />
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="text-[13px] text-muted-foreground">
           {isForbiddenError(error)
             ? "You can't list Secrets; type the Secret name."
             : "Secrets couldn't be listed; type the Secret name."}

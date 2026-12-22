@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -112,10 +113,20 @@ type ServerConfig struct {
 	SubstrateMCPProxy         SubstrateMCPProxyConfig
 	DashboardEnabled          bool
 	MCP                       MCPServerConfig
+	Teammates                 TeammateAPIConfig
 	AgentUseAuthorization     bool
 	ProviderUseAuthorization  bool
 	TaskWebhookKeys           taskwebhook.KeySource
 	AgentIdentityAudit        outboundaccess.AgentIdentityAuditReader
+
+	NamespaceIsolationObservers        NamespaceIsolationObservers
+	NamespaceIsolationObserverAuditLog logr.Logger
+
+	WorkspaceCredentialFingerprintKey []byte
+
+	TeammateTurns           TeammateTurnVerifier
+	TeammateEvidenceCallers []string
+	TeammateIdentities      *TeammateIdentityGuard
 }
 
 type Server struct {
@@ -130,6 +141,7 @@ type Server struct {
 	anthropicHandler    *AnthropicCompatHandler
 	internalHandlers    *InternalHandlers
 	mcpServer           *mcpServer
+	teammates           *teammateAPI
 	ResultStore         store.ResultStore
 	SessionStore        store.SessionStore
 	PlanStore           store.PlanStore
@@ -155,6 +167,9 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		BodyLimit:         defaultAPIRequestBodyLimit,
 		StreamRequestBody: true,
 		ErrorHandler:      customErrorHandler,
+		ReadTimeout:       apiServerReadTimeout,
+		IdleTimeout:       apiServerIdleTimeout,
+		Concurrency:       apiServerMaxConnections,
 	})
 	redactRequestParseErrors(app)
 
@@ -211,7 +226,15 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 		SubstrateMCPProxy:         config.SubstrateMCPProxy,
 		AgentIdentityAudit:        config.AgentIdentityAudit,
 		ClusterCapabilities:       config.ClusterCapabilities,
+
+		NamespaceIsolationObservers:        config.NamespaceIsolationObservers,
+		NamespaceIsolationObserverAuditLog: config.NamespaceIsolationObserverAuditLog,
+
+		TeammateTurns: config.TeammateTurns,
 	})
+	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
+		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}
+	}
 	if config.AHP != nil && config.AHPBackend != nil {
 		backend := newAHPBackend(server.handlers, config.AHP.Store(), config.LiveEvents, *config.AHPBackend)
 		backend.emitterFor = config.AHP.Emitter
@@ -240,11 +263,20 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 	server.anthropicHandler = NewAnthropicCompatHandler(c, config.APIReader, config.WatchNamespace, config.EnforceNamespaceIsolation, config.Chat, resolver, config.ResultStore, config.Clientset)
 	server.anthropicHandler.contextTokenAuthorization = config.ContextTokenAuthorization
 	server.anthropicHandler.gatewayEventStore = config.GatewayEventStore
+	server.teammates = newTeammateAPI(server.handlers, c, config)
 	server.setupMiddleware()
 	server.setupRoutes()
 	server.setupStaticFiles()
 	return server
 }
+
+const (
+	apiServerReadTimeout    = time.Minute
+	apiServerIdleTimeout    = 2 * time.Minute
+	apiServerMaxConnections = 8192
+
+	acpArtifactUploadReadTimeout = 30 * time.Minute
+)
 
 func requestBodyConfig(header *fasthttp.RequestHeader) fasthttp.RequestConfig {
 	return requestBodyConfigWithNativeSessionLimit(header, harnessv2.DefaultMaxNativeSessionBytes)
@@ -290,6 +322,9 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 	if isOperatorFileDownload(header) {
 		return fasthttp.RequestConfig{WriteTimeout: operatorFileTransferTimeout}
 	}
+	if isACPArtifactUpload(header) {
+		return fasthttp.RequestConfig{ReadTimeout: acpArtifactUploadReadTimeout}
+	}
 	config := requestBodyConfigWithNativeSessionLimit(header, s.handlers.nativeSessionMaxBytes)
 	var uri fasthttp.URI
 	if header.IsPost() && uri.Parse(header.Host(), header.RequestURI()) == nil &&
@@ -304,6 +339,17 @@ func (s *Server) requestConfig(header *fasthttp.RequestHeader) fasthttp.RequestC
 		}
 	}
 	return config
+}
+
+func isACPArtifactUpload(header *fasthttp.RequestHeader) bool {
+	if string(header.Method()) != fiber.MethodPut {
+		return false
+	}
+	var uri fasthttp.URI
+	if uri.Parse(header.Host(), header.RequestURI()) != nil {
+		return false
+	}
+	return strings.HasPrefix(string(uri.Path()), acpArtifactRoutePrefix+"/")
 }
 
 func isOperatorFileUpload(header *fasthttp.RequestHeader) bool {
@@ -343,33 +389,37 @@ func (s *Server) setupMiddleware() {
 
 	s.app.Use(NewTracingMiddleware())
 
-	allowedOrigins := os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")
-	if allowedOrigins == "" {
-		allowedOrigins = "*"
+	if origins := apiCORSAllowedOrigins(os.Getenv("ORKA_CORS_ALLOWED_ORIGINS")); len(origins) > 0 {
+		allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
+		if s.config.MCP.Enabled {
+			allowHeaders = append(allowHeaders, mcpCORSHeaders...)
+		}
+		var exposeHeaders []string
+		if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
+			exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
+		}
+		s.app.Use(cors.New(cors.Config{
+			AllowOrigins:  origins,
+			AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
+			AllowHeaders:  allowHeaders,
+			ExposeHeaders: exposeHeaders,
+		}))
 	}
-	origins := strings.Split(allowedOrigins, ",")
-	for i, o := range origins {
-		origins[i] = strings.TrimSpace(o)
-	}
-	allowHeaders := allowedCORSHeaders(s.config.ContextTokens)
-	if s.config.MCP.Enabled {
-		allowHeaders = append(allowHeaders, mcpCORSHeaders...)
-	}
-	var exposeHeaders []string
-	if _, _, mcpOAuth := mcpOAuthMetadata(s.config.MCP, s.config.OIDC); mcpOAuth {
-		exposeHeaders = []string{fiber.HeaderWWWAuthenticate}
-	}
-	s.app.Use(cors.New(cors.Config{
-		AllowOrigins:  origins,
-		AllowMethods:  []string{"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"},
-		AllowHeaders:  allowHeaders,
-		ExposeHeaders: exposeHeaders,
-	}))
 
 	s.app.Use(NewLoggingMiddleware())
 
 	s.app.Use(NewMetricsMiddleware())
 
+}
+
+func apiCORSAllowedOrigins(raw string) []string {
+	var origins []string
+	for origin := range strings.SplitSeq(raw, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 func allowedCORSHeaders(contextTokens ContextTokenConfig) []string {
@@ -421,12 +471,19 @@ func (s *Server) setupRoutes() {
 	s.app.Get("/api/v1/auth/config", s.handlers.GetAuthConfig)
 	s.app.Post("/api/v1/auth/github", s.handlers.SignInWithGitHub)
 
-	authConfig := AuthConfig{OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens}
+	authConfig := AuthConfig{
+		OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens,
+		NamespaceIsolationObservers: s.config.NamespaceIsolationObservers,
+		TeammateIdentities:          s.config.TeammateIdentities,
+	}
 	if s.config.GitHubSignIn.Enabled {
 		authConfig.Sessions = s.config.GitHubSignIn.authenticateSession
 	}
 	externalAuth := NewAuthMiddleware(s.client, authConfig)
 
+	if s.config.Teammates.Enabled && len(s.config.TeammateEvidenceCallers) > 0 {
+		RegisterTeammateEvidenceRoutes(s.app, TeammateEvidenceConfig{TeammateIdentities: s.config.TeammateIdentities, Client: s.client, Clientset: s.config.Clientset, Store: s.config.Teammates.Store, WatchNamespace: s.config.WatchNamespace, CallerUsernames: s.config.TeammateEvidenceCallers})
+	}
 	api := s.externalAPIGroup("/api/v1", externalAuth)
 
 	api.Post("/tasks", s.handlers.CreateTask)
@@ -522,6 +579,13 @@ func (s *Server) setupRoutes() {
 	api.Put("/agents/:name", s.handlers.UpdateAgent)
 	api.Put("/agents/:name/spec", s.handlers.UpdateAgentSpec)
 	api.Delete("/agents/:name", s.handlers.DeleteAgent)
+
+	api.Get("/teammates/:name", s.teammates.Get)
+	api.Post("/teammates/:name/suspend", s.teammates.Suspend)
+	api.Post("/teammates/:name/resume", s.teammates.Resume)
+	api.Get("/teammates/:name/messages", s.teammates.ListMessages)
+	api.Post("/teammates/:name/messages", s.teammates.SendMessage)
+	api.Post("/teammates/:name/events", s.teammates.ReceiveEvent)
 
 	api.Post("/skills", s.handlers.CreateSkill)
 	api.Get("/skills", s.handlers.ListSkills)
@@ -624,6 +688,7 @@ func (s *Server) setupRoutes() {
 		app := s.app
 		s.mcpServer = newMCPServer(func(ctx *fasthttp.RequestCtx) { app.Server().Handler(ctx) }, s.config.MCP)
 		s.mcpServer.replayHeaders = mcpReplayHeaders(s.config.ContextTokens)
+		s.mcpServer.teammates = s.config.Teammates.Enabled
 		mcp := s.externalAPIGroup(mcpEndpointPath, withMCPBearerChallenge(externalAuth, mcpChallenge))
 		mcp.Post("", s.mcpServer.Handle)
 	}
@@ -651,9 +716,9 @@ func (s *Server) setupRoutes() {
 		)
 		internal := s.app.Group("/internal/v1")
 		internal.Get("/tasks/:namespace/:taskName/gateway-messages/origin",
-			NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true}),
+			NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true, TeammateIdentities: s.config.TeammateIdentities}),
 			s.internalHandlers.GetGatewayReplyOrigin)
-		internal.Use(NewAuthMiddleware(s.client))
+		internal.Use(NewAuthMiddleware(s.client, AuthConfig{TeammateIdentities: s.config.TeammateIdentities}))
 		internal.Post("/results/:namespace/:taskName", s.internalHandlers.SubmitResult)
 		internal.Post("/tasks/:namespace/:taskName/connector-tools/:tool", s.internalHandlers.ExecuteConnectorTool)
 		internal.All("/tasks/:namespace/:taskName/providers/:slot/*", s.internalHandlers.RelayProviderRequest)
@@ -671,18 +736,7 @@ func (s *Server) setupRoutes() {
 		internal.Post("/events/:namespace/:streamType/:streamID", s.internalHandlers.SubmitExecutionEvent)
 		internal.Post("/artifacts/:namespace/:taskName/:filename", s.internalHandlers.UploadArtifact)
 		internal.Get("/memories/:namespace", s.internalHandlers.ListMemories)
-		internal.Post("/memories/:namespace", s.internalHandlers.CreateMemory)
-		internal.Get("/memories/:namespace/:id", s.internalHandlers.GetMemory)
-		internal.Put("/memories/:namespace/:id", s.internalHandlers.UpdateMemory)
-		internal.Delete("/memories/:namespace/:id", s.internalHandlers.DeleteMemory)
-		internal.Post("/memories/:namespace/:id/disable", s.internalHandlers.DisableMemory)
-		internal.Post("/memories/:namespace/:id/enable", s.internalHandlers.EnableMemory)
-		internal.Get("/memory-proposals/:namespace", s.internalHandlers.ListMemoryProposals)
 		internal.Post("/memory-proposals/:namespace", s.internalHandlers.CreateMemoryProposal)
-		internal.Get("/memory-proposals/:namespace/:id", s.internalHandlers.GetMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/review", s.internalHandlers.ReviewMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/apply", s.internalHandlers.ApplyMemoryProposal)
-		internal.Post("/memory-proposals/:namespace/:id/archive", s.internalHandlers.ArchiveMemoryProposal)
 		internal.Post("/memory-consolidation/:namespace/begin", s.internalHandlers.BeginMemoryConsolidation)
 		internal.Post("/memory-consolidation/:namespace/complete", s.internalHandlers.CompleteMemoryConsolidation)
 	}
@@ -703,6 +757,12 @@ func (s *Server) hasInternalStores() bool {
 func (s *Server) Start(ctx context.Context) error {
 	addr := fmt.Sprintf(":%d", s.config.Port)
 	log.Info("starting API server", "address", addr)
+	if source := s.handlers.githubWebhookSecret; source != nil {
+		pollCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		source.reload()
+		go source.poll(pollCtx)
+	}
 
 	if s.ahpBackend != nil {
 		go s.ahpBackend.workspaces.collectIdle(ctx)
@@ -743,17 +803,18 @@ func spaFallbackEligible(path string) bool {
 	return folded != "/healthz" && folded != "/readyz"
 }
 
-func customErrorHandler(c fiber.Ctx, err error) error {
-	code := fiber.StatusInternalServerError
-	message := "Internal Server Error"
-
+func apiErrorStatus(err error) (int, string) {
 	if e, ok := err.(*fiber.Error); ok {
-		code = e.Code
-		message = e.Message
-	} else if temporary := temporaryStorageHTTPError(err); temporary != nil {
-		code = temporary.Code
-		message = temporary.Message
+		return e.Code, e.Message
 	}
+	if mapped := storageHTTPError(err); mapped != nil {
+		return mapped.Code, mapped.Message
+	}
+	return fiber.StatusInternalServerError, "Internal Server Error"
+}
+
+func customErrorHandler(c fiber.Ctx, err error) error {
+	code, message := apiErrorStatus(err)
 	if code == fiber.StatusServiceUnavailable && len(c.Response().Header.Peek(fiber.HeaderRetryAfter)) == 0 {
 		c.Set(fiber.HeaderRetryAfter, serviceUnavailableRetryAfterSeconds)
 	}

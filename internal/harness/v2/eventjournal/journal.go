@@ -25,9 +25,10 @@ const (
 )
 
 type Journal struct {
-	EventStore       store.ExecutionEventStore
-	MapContext       MapContext
-	RecoveryIdentity MappedUpdateIdentity
+	EventStore           store.ExecutionEventStore
+	MapContext           MapContext
+	RecoveryIdentity     MappedUpdateIdentity
+	StrictCallerDeadline bool
 }
 
 type PromptTerminalEvidence struct {
@@ -550,6 +551,7 @@ func (s *State) observePersisted(identity MappedUpdateIdentity, kind mappedJourn
 		if identity.Sequence > s.promptTerminalSequence {
 			s.promptTerminalSequence = identity.Sequence
 		}
+	case mappedJournalRecordUpdate:
 	}
 }
 
@@ -584,12 +586,7 @@ func (s *State) rememberToolClosure(sequence uint64) {
 }
 
 func (s *State) ProjectPlanUpdate(update harnessv2.PlanUpdate) PlanProjection {
-	if s == nil {
-		return ProjectPlanUpdate(update)
-	}
-	projection, _ := projectPlanUpdate(
-		update, s.logicalFieldHistory, s.logicalFieldHistorySaturated,
-	)
+	projection, _ := s.projectPlanUpdate(update)
 	return projection
 }
 
@@ -604,6 +601,21 @@ func (s *State) AppendUpdateIfNew(ctx context.Context, event harnessv2.Event) (*
 	return s.appendUpdateIfNew(ctx, event, nil)
 }
 
+func (s *State) AppendUpdateWithPlanIfNew(
+	ctx context.Context,
+	event harnessv2.Event,
+	iteration int,
+) (*store.ExecutionEvent, bool, error) {
+	return s.appendUpdateIfNew(ctx, event, func(projection PlanProjection) *store.PlanState {
+		mapCtx := s.journal.MapContext.normalized()
+		return &store.PlanState{
+			TaskName: mapCtx.TaskName, Namespace: mapCtx.Namespace, Iteration: iteration,
+			Summary: projection.Summary, ProgressPct: projection.ProgressPct,
+			GoalComplete: projection.GoalComplete, PlanDocument: projection.Document,
+		}
+	})
+}
+
 func (s *State) AppendPlanUpdateIfNew(
 	ctx context.Context,
 	event harnessv2.Event,
@@ -615,39 +627,48 @@ func (s *State) AppendPlanUpdateIfNew(
 	if plan == nil {
 		return nil, false, fmt.Errorf("plan projection is required")
 	}
-	return s.appendUpdateIfNew(ctx, event, plan)
+	return s.appendUpdateIfNew(ctx, event, func(PlanProjection) *store.PlanState { return plan })
+}
+
+func (s *State) updateProjections(update *harnessv2.UpdateEvent) (mapUpdateOptions, []logicalFieldBoundaries) {
+	if update == nil {
+		return mapUpdateOptions{}, nil
+	}
+	if update.Plan != nil {
+		projection, fields := s.projectPlanUpdate(*update.Plan)
+		return mapUpdateOptions{planProjection: &projection}, fields
+	}
+	if update.Diagnostic != nil {
+		projection, fields := projectDiagnosticUpdate(
+			*update.Diagnostic, s.logicalFieldHistory, s.logicalFieldHistorySaturated,
+		)
+		return mapUpdateOptions{diagnosticProjection: &projection}, fields
+	}
+	return mapUpdateOptions{}, nil
 }
 
 func (s *State) appendUpdateIfNew(
 	ctx context.Context,
 	event harnessv2.Event,
-	plan *store.PlanState,
+	buildPlan func(PlanProjection) *store.PlanState,
 ) (*store.ExecutionEvent, bool, error) {
 	if s == nil {
 		return nil, false, fmt.Errorf("harness v2 journal state is required")
 	}
 	identity := mappedUpdateIdentity(event)
-	options := mapUpdateOptions{}
-	var publishedFields []logicalFieldBoundaries
-	if event.Update != nil && event.Update.Plan != nil {
-		projection, fields := s.projectPlanUpdate(*event.Update.Plan)
-		options.planProjection = &projection
-		publishedFields = fields
-	}
-	if event.Update != nil && event.Update.Diagnostic != nil {
-		projection, fields := projectDiagnosticUpdate(
-			*event.Update.Diagnostic, s.logicalFieldHistory, s.logicalFieldHistorySaturated,
-		)
-		options.diagnosticProjection = &projection
-		publishedFields = fields
-	}
+	options, publishedFields := s.updateProjections(event.Update)
 	var mapped *store.ExecutionEvent
 	var err error
-	if event.Update != nil && event.Update.Kind == harnessv2.UpdateUsage {
+	assistantChunk := event.Update != nil && (event.Update.Kind == harnessv2.UpdateAssistantMessageChunk ||
+		event.Update.Kind == harnessv2.UpdateAssistantThoughtChunk)
+	switch {
+	case assistantChunk:
+		err = validateMappedUpdate(event, s.journal.MapContext)
+	case event.Update != nil && event.Update.Kind == harnessv2.UpdateUsage:
 		mapped, publishedFields, err = mapUsageUpdateWithHistory(
 			event, s.journal.MapContext, "", s.logicalFieldHistory, s.logicalFieldHistorySaturated,
 		)
-	} else {
+	default:
 		mapped, err = mapUpdate(event, s.journal.MapContext, options)
 	}
 	if err != nil {
@@ -660,11 +681,7 @@ func (s *State) appendUpdateIfNew(
 		s.finishToolUpdate(event)
 		return nil, false, nil
 	}
-	if s.aggregateToolUpdate(event, identity.Sequence) {
-		s.markProcessed(identity)
-		return nil, false, nil
-	}
-	if event.Update.Kind == harnessv2.UpdateAssistantMessageChunk || event.Update.Kind == harnessv2.UpdateAssistantThoughtChunk {
+	if assistantChunk || s.aggregateToolUpdate(event, identity.Sequence) {
 		s.markProcessed(identity)
 		return nil, false, nil
 	}
@@ -720,6 +737,10 @@ func (s *State) appendUpdateIfNew(
 		if err != nil {
 			return nil, false, err
 		}
+	}
+	var plan *store.PlanState
+	if options.planProjection != nil && buildPlan != nil {
+		plan = buildPlan(*options.planProjection)
 	}
 	appended, isNew, err := s.appendMappedEventWithPlan(
 		ctx, identity, mappedJournalRecordUpdate, mapped, plan, "append mapped harness v2 update",
@@ -855,10 +876,11 @@ func (s *State) AppendTerminalUsageIfNew(
 	if s == nil {
 		return nil, false, fmt.Errorf("harness v2 journal state is required")
 	}
-	if terminal.Type != harnessv2.EventCompleted || terminal.Completed == nil {
-		return nil, false, fmt.Errorf("completed harness v2 event is required")
+	usage, err := terminalUsage(terminal)
+	if err != nil {
+		return nil, false, err
 	}
-	if !hasUsageTelemetry(terminal.Completed.Result.Usage) {
+	if usage == nil || !hasUsageTelemetry(*usage) {
 		return nil, false, nil
 	}
 	identity := mappedUpdateIdentity(terminal)
@@ -1170,6 +1192,9 @@ func (s *State) appendMappedEventWithPlan(
 	plan *store.PlanState,
 	operation string,
 ) (*store.ExecutionEvent, bool, error) {
+	if s.journal.StrictCallerDeadline {
+		ctx = store.WithStrictCallerDeadline(ctx)
+	}
 	appendCtx := store.WithUsageAttribution(ctx, store.UsageAttribution{Model: s.journal.MapContext.normalized().Model})
 	key := identity.Key()
 	if isMappedToolTerminalEvent(*mapped) {
@@ -1184,10 +1209,14 @@ func (s *State) appendMappedEventWithPlan(
 			key = mappedPromptLifecycleKey(identity, mappedPromptAcceptedKind)
 		case mappedJournalRecordPromptTerminal:
 			key = mappedPromptLifecycleKey(identity, mappedPromptTerminalKind)
+		case mappedJournalRecordUpdate, mappedJournalRecordAssistantTranscript:
 		}
 	}
 	dedupeKey := mappedJournalDedupeKey(key)
 	appendIfAbsent := func() (*store.ExecutionEvent, bool, error) {
+		if s.journal.StrictCallerDeadline && appendCtx.Err() != nil {
+			return nil, false, appendCtx.Err()
+		}
 		if plan != nil {
 			atomicStore, ok := s.journal.EventStore.(store.AtomicExecutionEventPlanStore)
 			if !ok {
@@ -1259,10 +1288,14 @@ func (s *State) markPersisted(identity MappedUpdateIdentity, kind mappedJournalR
 		s.promptAcceptedSequence = identity.Sequence
 	case mappedJournalRecordPromptTerminal:
 		s.promptTerminalSequence = identity.Sequence
+	case mappedJournalRecordUpdate:
 	}
 }
 
 func (j Journal) reconcileFailedAppend(ctx context.Context, key string) (bool, error) {
+	if j.StrictCallerDeadline {
+		return j.hasPersistedIdentity(ctx, key)
+	}
 	if deadline, ok := ctx.Deadline(); ok && !errors.Is(ctx.Err(), context.Canceled) &&
 		time.Until(deadline) < mappedAppendReconcileTimeout {
 		caller := ctx
@@ -1283,6 +1316,9 @@ func (j Journal) hasPersistedIdentity(ctx context.Context, key string) (bool, er
 	mapCtx := j.MapContext.normalized()
 	var afterSeq int64
 	for {
+		if j.StrictCallerDeadline && ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		listed, err := j.EventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
 			Namespace:  mapCtx.Namespace,
 			StreamType: store.ExecutionEventStreamTypeTask,

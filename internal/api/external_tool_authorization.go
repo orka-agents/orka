@@ -252,7 +252,7 @@ func (c *externalToolClient) authorizeTask(ctx context.Context, task *corev1alph
 	if err != nil {
 		return err
 	}
-	if gatewayOwned || ahpTaskHidden(c.authorization.userInfo, task) {
+	if gatewayOwned || teammateTurnTask(task) || ahpTaskHidden(c.authorization.userInfo, task) {
 		return apierrors.NewNotFound(schema.GroupResource{Group: corev1alpha1.GroupVersion.Group, Resource: externalToolTaskResource}, task.Name)
 	}
 	return nil

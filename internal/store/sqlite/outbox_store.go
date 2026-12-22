@@ -11,12 +11,7 @@ import (
 	"github.com/orka-agents/orka/internal/store"
 )
 
-var _ store.OutboxProjectionStore = (*Store)(nil)
 var _ store.OutboxPersistenceStore = (*Store)(nil)
-
-func (s *Store) EnqueueOutboxProjection(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
-	return s.enqueueOutboxProjection(ctx, projection, fence)
-}
 
 func (s *Store) EnqueueOutboxProjectionRecord(ctx context.Context, projection *store.OutboxProjection, fence store.ControllerEpochFence) (*store.OutboxProjection, error) {
 	return writeOperation(ctx, s, "EnqueueOutboxProjectionRecord", &fence, func(ctx context.Context) (*store.OutboxProjection, error) {
@@ -63,10 +58,6 @@ func (s *Store) GetOutboxProjection(ctx context.Context, id string) (*store.Outb
 	return &projection, nil
 }
 
-func (s *Store) ClaimOutboxProjections(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
-	return s.claimOutboxProjections(ctx, request)
-}
-
 func (s *Store) ClaimOutboxProjectionRecords(ctx context.Context, request store.ClaimOutboxProjectionsRequest) ([]store.OutboxProjection, error) {
 	return writeOperation(ctx, s, "ClaimOutboxProjectionRecords", &request.Fence, func(ctx context.Context) ([]store.OutboxProjection, error) {
 		return s.claimOutboxProjections(ctx, request)
@@ -87,12 +78,9 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 		return nil, store.ValidationErrorf("outbox lease duration must be greater than zero and no more than 24 hours")
 	}
 	request.Now = store.NormalizeControlTime(request.Now)
-	limit := request.Limit
-	if limit <= 0 {
-		limit = defaultOutboxClaimLimit
-	}
-	if limit > maxOutboxClaimLimit {
-		limit = maxOutboxClaimLimit
+	limit, err := store.OutboxClaimLimit(request.Limit)
+	if err != nil {
+		return nil, err
 	}
 	leaseExpiresAt := request.Now.Add(request.LeaseDuration)
 
@@ -133,11 +121,24 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 	}
 
 	claimed := make([]store.OutboxProjection, 0, len(ids))
+	claimBytes := 0
 	for _, id := range ids {
 		projection, err := getOutboxProjection(ctx, tx, id)
 		if err != nil {
 			return nil, err
 		}
+		leased := projection
+		leased.State = store.OutboxProjectionDelivering
+		leased.LeaseOwner = request.WorkerID
+		leased.ControllerEpochName = request.Fence.Name
+		recordBytes := store.OutboxProjectionClaimBytes(leased)
+		if len(claimed) > 0 && claimBytes+recordBytes > store.MaxOutboxClaimBytes {
+			break
+		}
+		if len(claimed) == 0 && recordBytes > store.MaxOutboxClaimBytes {
+			return nil, store.TooLargeError{What: "outbox projection " + id, Size: int64(recordBytes), Limit: store.MaxOutboxClaimBytes}
+		}
+		claimBytes += recordBytes
 		result, err := tx.ExecContext(ctx,
 			`UPDATE outbox_projections
 			 SET state = 'Delivering', attempts = attempts + 1, lease_owner = ?, lease_expires_at = ?,
@@ -169,11 +170,6 @@ func (s *Store) claimOutboxProjections(ctx context.Context, request store.ClaimO
 		return nil, err
 	}
 	return claimed, nil
-}
-
-//nolint:gocyclo // Completion validates distinct retry, delivery, and dead-letter invariants.
-func (s *Store) CompleteOutboxProjection(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {
-	return s.completeOutboxProjection(ctx, request)
 }
 
 func (s *Store) CompleteOutboxProjectionRecord(ctx context.Context, request store.CompleteOutboxProjectionRequest) (*store.OutboxProjection, error) {
@@ -239,6 +235,8 @@ func (s *Store) completeOutboxProjection(ctx context.Context, request store.Comp
 		if request.DeliveryDigest != "" {
 			return nil, store.ValidationErrorf("dead-lettered outbox projection must not set a delivery digest")
 		}
+	case store.OutboxProjectionDelivering:
+		fallthrough
 	default:
 		return nil, store.ValidationErrorf("outbox completion state must be Pending, Delivered, or DeadLetter")
 	}
@@ -326,6 +324,11 @@ func normalizeOutboxProjectionForCreate(projection store.OutboxProjection, fence
 	} {
 		if err := store.ValidateControlIdentifier(field, value); err != nil {
 			return store.OutboxProjection{}, store.ControllerEpochFence{}, err
+		}
+	}
+	if len(projection.Payload) > store.MaxOutboxPayloadBytes {
+		return store.OutboxProjection{}, store.ControllerEpochFence{}, store.TooLargeError{
+			What: "outbox payload", Size: int64(len(projection.Payload)), Limit: store.MaxOutboxPayloadBytes,
 		}
 	}
 	if err := store.ValidateControlPayload("outbox payload", projection.Payload); err != nil {
@@ -426,9 +429,9 @@ func outboxCompletionMatches(projection store.OutboxProjection, request store.Co
 			projection.AvailableAt.Equal(request.AvailableAt)
 	case store.OutboxProjectionDeadLetter:
 		return projection.DeliveryDigest == "" && projection.LastError == request.LastError
-	default:
-		return false
+	case store.OutboxProjectionDelivering:
 	}
+	return false
 }
 
 func getOutboxProjection(ctx context.Context, q controlQueryRower, id string) (store.OutboxProjection, error) {

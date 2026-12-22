@@ -26,7 +26,7 @@ import (
 const (
 	repositoryMonitorSkipReasonRequesterNotAuthorized = "review_requester_not_authorized"
 	repositoryMonitorSkipReasonRequestersUnavailable  = "review_requesters_unavailable"
-	repositoryMonitorEventReviewRequestAccepted       = "review_request_accepted"
+	repositoryMonitorEventReviewRequestAccepted       = store.RepositoryMonitorEventReviewRequestAccepted
 	repositoryMonitorEventReviewFailuresReset         = "review_failures_reset"
 
 	repositoryMonitorReviewRequestersConditionType = "ReviewRequestersReady"
@@ -46,7 +46,6 @@ var repositoryMonitorCodeOwnersPaths = []string{".github/CODEOWNERS", "CODEOWNER
 const repositoryMonitorCodeOwnersMaxBytes = 3 << 20
 
 const repositoryMonitorReviewLabelWatermarkAnnotation = "orka.ai/review-label-watermark"
-const repositoryMonitorReviewLabelRequestAnnotation = "orka.ai/review-label-request"
 
 var (
 	repositoryMonitorCodeOwnersLogin    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
@@ -715,33 +714,40 @@ func repositoryMonitorRequestersProblem(err error, operation string) *repository
 	return nil
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestFresh(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, error) {
+func (r *RepositoryMonitorReconciler) repositoryMonitorReviewRequestState(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, pr repositoryMonitorPullRequest, existing *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) (bool, string, error) {
 	if !decision.gated || !decision.admitted || decision.requestedBy.id <= 0 || decision.requestedBy.at.IsZero() || r.Store == nil {
-		return false, nil
+		return false, "", nil
 	}
 	consumed, _, err := r.Store.ListMonitorEvents(ctx, store.MonitorEventFilter{Namespace: monitor.Namespace, MonitorName: monitor.Name, ID: repositoryMonitorReviewRequestEventID(monitor, pr.Number, decision.requestedBy), Limit: 1})
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if len(consumed) > 0 {
-		return false, nil
+		return false, "", nil
 	}
 	lastStart, watermark, err := r.repositoryMonitorLastReviewStart(ctx, monitor, pr.Number, existing)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	request := decision.requestedBy
+	key := repositoryMonitorReviewRequestEventID(monitor, pr.Number, request)
 	if lastStart.IsZero() {
-		return false, nil
+		return false, key, nil
 	}
+	fresh := request.at.After(lastStart)
 	if watermark > 0 && request.at.Truncate(time.Second).Equal(lastStart.Truncate(time.Second)) {
-		return request.id > watermark, nil
+		fresh = request.id > watermark
 	}
-	return request.at.After(lastStart), nil
+	if fresh {
+		return true, key, nil
+	}
+	return false, "", nil
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, number int64, existing *store.MonitorItem) (time.Time, int64, error) {
 	var taskNames []string
+	var carriedStart time.Time
+	var carriedWatermark int64
 	if existing != nil {
 		taskNames = append(taskNames, existing.LastReviewID)
 	}
@@ -749,7 +755,24 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 	if err != nil {
 		return time.Time{}, 0, err
 	}
+	carriedTask := ""
 	if len(records) > 0 {
+		carriedTask = records[0].TaskName
+		link, carried, err := r.repositoryMonitorCarriedReviewRecordLink(ctx, monitor, &records[0])
+		if err != nil {
+			return time.Time{}, 0, err
+		}
+		if !link.ReviewStart.IsZero() {
+			carriedStart, carriedWatermark = link.ReviewStart, link.RequestWatermark
+		} else if carried {
+			source, err := r.repositoryMonitorCarrySourceRecord(ctx, monitor, &records[0], link.SourceReviewID)
+			if err != nil {
+				return time.Time{}, 0, err
+			}
+			if source != nil {
+				records[0] = *source
+			}
+		}
 		taskNames = append(taskNames, records[0].TaskName)
 	}
 	for _, name := range taskNames {
@@ -759,12 +782,26 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorLastReviewStart(ctx conte
 		var task corev1alpha1.Task
 		err := r.Get(ctx, types.NamespacedName{Namespace: monitor.Namespace, Name: name}, &task)
 		if err == nil && !task.CreationTimestamp.IsZero() {
+			if !carriedStart.IsZero() && name == carriedTask && repositoryMonitorReviewTaskCarriesForward(&task) {
+				return carriedStart, carriedWatermark, nil
+			}
+			if start, watermark, ok, carryErr := r.repositoryMonitorCarriedTaskReviewStart(ctx, monitor, number, &task); carryErr != nil {
+				return time.Time{}, 0, carryErr
+			} else if ok {
+				return start, watermark, nil
+			}
+			if repositoryMonitorReviewTaskCarriesForward(&task) && !carriedStart.IsZero() {
+				continue
+			}
 			watermark, _ := strconv.ParseInt(task.Annotations[repositoryMonitorReviewLabelWatermarkAnnotation], 10, 64)
 			return task.CreationTimestamp.Time, watermark, nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
 			return time.Time{}, 0, err
 		}
+	}
+	if !carriedStart.IsZero() {
+		return carriedStart, carriedWatermark, nil
 	}
 	if len(records) > 0 {
 		return records[0].CreatedAt, 0, nil
@@ -798,7 +835,7 @@ func (r *RepositoryMonitorReconciler) resetRepositoryMonitorReviewFailures(ctx c
 }
 
 func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, runID string, pr repositoryMonitorPullRequest, request repositoryMonitorLabelRequest) error {
-	err := r.Store.CreateMonitorEvent(ctx, &store.MonitorEvent{
+	event, err := store.NewRepositoryMonitorEvent(store.RepositoryMonitorEventInput{
 		ID:               repositoryMonitorReviewRequestEventID(monitor, pr.Number, request),
 		MonitorNamespace: monitor.Namespace,
 		MonitorName:      monitor.Name,
@@ -809,12 +846,12 @@ func (r *RepositoryMonitorReconciler) consumeRepositoryMonitorReviewRequest(ctx 
 		EventType:        repositoryMonitorEventReviewRequestAccepted,
 		Actor:            request.actor,
 		Summary:          fmt.Sprintf("Pull request #%d review requested by %s applying %q", pr.Number, request.actor, request.label),
-		MetadataJSON:     fmt.Sprintf(`{"label":%q,"requestedAt":%q,"githubEventID":%d}`, request.label, request.at.UTC().Format(time.RFC3339), request.id),
+		Metadata:         map[string]any{"label": request.label, "requestedAt": request.at.UTC().Format(time.RFC3339), "githubEventID": request.id},
 	})
-	if errors.Is(err, store.ErrConflict) {
-		return nil
+	if err != nil {
+		return err
 	}
-	return err
+	return store.RecordRepositoryMonitorEvent(ctx, r.Store, event)
 }
 
 func (r *RepositoryMonitorReconciler) refuseRepositoryMonitorReviewRequest(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, run *store.MonitorRun, pr repositoryMonitorPullRequest, existing, item *store.MonitorItem, decision repositoryMonitorReviewRequestDecision) error {

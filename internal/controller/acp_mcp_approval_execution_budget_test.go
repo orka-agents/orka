@@ -3,9 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,24 +36,36 @@ func (e approvalRegistryPreparationExecutor) prepareACPMCPTool(ctx context.Conte
 	return e.RegistryACPMCPToolExecutor.prepareACPMCPTool(ctx, request, descriptor)
 }
 
-type approvalRegistryHTTPTransport func(*http.Request) (*http.Response, error)
-
-func (transport approvalRegistryHTTPTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return transport(request)
-}
-
 func configureApprovalRegistryPreparation(t *testing.T, f *mcpApprovalFixture, source string, read func(context.Context) error, invoke func(context.Context) error) {
 	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/approved" {
+			http.Redirect(w, r, "/approved/complete", http.StatusTemporaryRedirect)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"workOrder":"simulated-1"}`))
+	}))
+	t.Cleanup(server.Close)
+	httpClient := server.Client()
+	httpClient.CheckRedirect = func(request *http.Request, _ []*http.Request) error {
+		f.count.Add(1)
+		if invoke != nil {
+			return invoke(request.Context())
+		}
+		return nil
+	}
 	tool := &corev1alpha1.Tool{
 		ObjectMeta: metav1.ObjectMeta{Name: f.request.Call.ToolName, Namespace: f.request.Namespace},
 		Spec: corev1alpha1.ToolSpec{
 			Description: "approved Registry execution budget test", Parameters: &apiextensionsJSONForMCPTest,
 			BrokeredToolClass: corev1alpha1.AgentRuntimeBrokeredToolClassWrite,
 			HTTP: &corev1alpha1.HTTPExecution{
-				URL: "https://tool.example.test/approved", Method: http.MethodPost,
+				URL: server.URL + "/approved", Method: http.MethodPost,
 				Timeout: &metav1.Duration{Duration: harnessv2.MCPApprovalExecutionTimeout - time.Second},
 			},
 		},
+		Status: validatedToolStatus(0),
 	}
 	task := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{
 		Name: "approval-task", Namespace: f.request.Namespace, UID: types.UID(f.request.Metadata.TaskUID),
@@ -83,18 +94,7 @@ func configureApprovalRegistryPreparation(t *testing.T, f *mcpApprovalFixture, s
 	}).Build()
 	f.broker.Executor = approvalRegistryPreparationExecutor{RegistryACPMCPToolExecutor{
 		Reader: reader, KubeClient: k8sfake.NewClientset(),
-		HTTPClient: &http.Client{Transport: approvalRegistryHTTPTransport(func(request *http.Request) (*http.Response, error) {
-			f.count.Add(1)
-			if invoke != nil {
-				if err := invoke(request.Context()); err != nil {
-					return nil, err
-				}
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(strings.NewReader(`{"workOrder":"simulated-1"}`)), Request: request,
-			}, nil
-		})},
+		HTTPClient: httpClient,
 	}}
 }
 
@@ -115,7 +115,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 			prepared := make(chan preparationObservation, 1)
 			executed := make(chan executionObservation, 1)
 			configureApprovalRegistryPreparation(t, f, source, func(ctx context.Context) error {
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err != nil {
 					return err
 				}
@@ -134,7 +134,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 				if !ok {
 					return errors.New("approved HTTP request has no execution deadline")
 				}
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err != nil {
 					return err
 				}
@@ -163,7 +163,7 @@ func TestMCPApprovalRegistryPreparationPreservesHTTPExecutionBudget(t *testing.T
 			require.False(t, execution.effect.LeaseExpiresAt.Before(execution.deadline.Add(externalEffectLeaseSettlementMargin)))
 
 			f.reopen()
-			receipt, err := f.events.GetExternalEffect(t.Context(), effectID)
+			receipt, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectSucceeded, receipt.State)
 			require.EqualValues(t, 1, receipt.Attempts)
@@ -214,7 +214,7 @@ func TestMCPApprovalRegistryPreparationExpiryNeverInvokesHTTP(t *testing.T) {
 				require.True(t, result.IsError)
 				require.Contains(t, string(result.Result), "approval_expired")
 				require.Zero(t, f.count.Load(), "expiry during preparation must prevent HTTP invocation")
-				receipt, err := f.events.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
+				receipt, err := f.effects.GetExternalEffect(t.Context(), approvalClaimReadEffectID(t, f))
 				require.NoError(t, err)
 				require.Equal(t, store.ExternalEffectFailed, receipt.State)
 				require.EqualValues(t, 1, receipt.Attempts)
@@ -244,7 +244,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 				}
 				return apierrors.NewServiceUnavailable("simulated Registry preparation read outage")
 			}, func(ctx context.Context) error {
-				effect, err := f.events.GetExternalEffect(ctx, effectID)
+				effect, err := f.effects.GetExternalEffect(ctx, effectID)
 				if err == nil {
 					executed <- effect
 				}
@@ -262,7 +262,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 					t.Fatal("Registry preparation did not retry its failed read")
 				}
 			}
-			claimed, err := f.events.GetExternalEffect(t.Context(), effectID)
+			claimed, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectInFlight, claimed.State)
 			require.EqualValues(t, 1, claimed.Attempts)
@@ -285,7 +285,7 @@ func TestMCPApprovalRegistryPreparationReadRecoveryCompletesOriginalCall(t *test
 			require.Equal(t, claimed.LeaseExpiresAt, execution.LeaseExpiresAt, "read recovery must not renew the claim")
 
 			f.reopen()
-			receipt, err := f.events.GetExternalEffect(t.Context(), effectID)
+			receipt, err := f.effects.GetExternalEffect(t.Context(), effectID)
 			require.NoError(t, err)
 			require.Equal(t, store.ExternalEffectSucceeded, receipt.State)
 			require.EqualValues(t, 1, receipt.Attempts)

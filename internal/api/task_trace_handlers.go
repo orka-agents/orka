@@ -52,6 +52,9 @@ func (h *Handlers) GetTaskTrace(c fiber.Ctx) error {
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
 	}
+	if err := access.confirmCurrent(c, task); err != nil {
+		return err
+	}
 	trace := tasktrace.BuildTaskTrace(tasktrace.MetadataFromTask(task), listed, time.Now().UTC())
 	trace.LatestSeq = latestSeq
 	return c.JSON(trace)
