@@ -35,6 +35,7 @@ const (
 )
 
 var (
+	errTeammateWikiAmbiguous    = errors.New("the entry of this reply has more than one other message, so its origin is ambiguous")
 	teammateWikiAudiencePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 	teammateWikiPagePattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}\.md$`)
 	teammateWikiBasePattern     = regexp.MustCompile(`^(?:[0-9a-f]{40}|empty)$`)
@@ -161,30 +162,23 @@ func loadTeammateWikiExport(ctx context.Context, c *client.Client, name, uid, me
 func findTeammateWikiReply(ctx context.Context, c *client.Client, name, uid, messageID string) (string, error) {
 	opts := client.ListTeammateMessagesOptions{UID: uid}
 	seen := map[string]bool{"": true}
-	entries := teammateWikiEntries{}
+	scan := teammateWikiScan{entries: teammateWikiEntries{}}
 	for range teammateWikiMaxPages {
 		page, err := c.ListTeammateMessages(ctx, name, opts)
 		if err != nil {
 			return "", err
 		}
-		selected := -1
-		for i := range page.Messages {
-			if page.Messages[i].ID != messageID {
-				continue
-			}
-			if selected >= 0 {
-				return "", errors.New("the server returned more than one message with the ID in --message")
-			}
-			selected = i
+		if len(page.Messages) == 0 && (opts.After != "" || page.Next != "") {
+			return "", errors.New("the server returned an empty page during pagination")
 		}
-		if selected >= 0 {
-			if err := entries.verifyReply(page.Messages, selected); err != nil {
-				return "", err
-			}
-			return page.Messages[selected].Text, nil
+		if err := scan.checkPage(page.Messages, messageID); err != nil {
+			return "", err
 		}
-		if len(page.Messages) == 0 || page.Next == "" {
-			return "", errors.New("the message in --message is not in the retained conversation")
+		if page.Next == "" {
+			if scan.reply.EntryID == "" {
+				return "", errors.New("the message in --message is not in the retained conversation")
+			}
+			return scan.reply.Text, nil
 		}
 		if !teammateTokenPattern.MatchString(page.Next) {
 			return "", errors.New("the server returned an unusable message cursor")
@@ -192,13 +186,42 @@ func findTeammateWikiReply(ctx context.Context, c *client.Client, name, uid, mes
 		if seen[page.Next] {
 			return "", errors.New("the server repeated a message cursor; the conversation could not be read completely")
 		}
-		if err := entries.add(page.Messages); err != nil {
-			return "", err
-		}
 		seen[page.Next] = true
 		opts.After = page.Next
 	}
-	return "", fmt.Errorf("the message in --message was not found in the first %d pages", teammateWikiMaxPages)
+	return "", fmt.Errorf("could not verify the conversation in the first %d pages", teammateWikiMaxPages)
+}
+
+type teammateWikiScan struct {
+	entries teammateWikiEntries
+	reply   client.TeammateMessage
+}
+
+func (scan *teammateWikiScan) checkPage(messages []client.TeammateMessage, messageID string) error {
+	selected := -1
+	for i := range messages {
+		if messages[i].ID == messageID {
+			if selected >= 0 || scan.reply.EntryID != "" {
+				return errors.New("the server returned more than one message with the ID in --message")
+			}
+			selected = i
+		}
+	}
+	if scan.reply.EntryID == "" {
+		if selected < 0 {
+			return scan.entries.add(messages)
+		}
+		if err := scan.entries.verifyReply(messages, selected); err != nil {
+			return err
+		}
+		scan.reply = messages[selected]
+		scan.entries = nil
+		messages = messages[selected+1:]
+	}
+	if slices.ContainsFunc(messages, func(m client.TeammateMessage) bool { return m.EntryID == scan.reply.EntryID }) {
+		return errTeammateWikiAmbiguous
+	}
+	return nil
 }
 
 func (entries teammateWikiEntries) add(messages []client.TeammateMessage) error {
@@ -239,10 +262,9 @@ func (entries teammateWikiEntries) verifyReply(messages []client.TeammateMessage
 	if !found {
 		return errors.New("the message this reply answers is not retained before it; send the request again and use the new reply")
 	}
-	sameEntry := func(message client.TeammateMessage) bool { return message.EntryID == reply.EntryID }
 	switch {
-	case entry.repeated || slices.ContainsFunc(messages[selected+1:], sameEntry):
-		return errors.New("the entry of this reply has more than one other message, so its origin is ambiguous")
+	case entry.repeated:
+		return errTeammateWikiAmbiguous
 	case !entry.input:
 		return errors.New("the reply does not answer a message from the owner; replies to scheduled and event inputs cannot be exported")
 	case entry.epoch != reply.Epoch:

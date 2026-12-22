@@ -69,7 +69,10 @@ shape, with a verified fact and a pinned primary source in the text.
 Review the reply privately. Confirm there is nothing from the surrounding
 conversation or any other source the audience may not read. Obtain the reply
 ID with `orka teammate messages`. The CLI checks for a retained initiating
-owner message in the same entry and epoch. It refuses a scheduled wake.
+owner message in the same entry and epoch. Both preview and release read
+the entire retained conversation, up to 1,000 pages. They refuse scheduled
+wakes, duplicate reply IDs, extra messages in the selected entry and
+histories that cannot be read completely within that limit.
 
 ```sh
 umask 077

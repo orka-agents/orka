@@ -277,7 +277,11 @@ func TestTeammateWikiProposalFindsTheOwnerMessageAcrossPages(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, teammateWikiTestExport, out)
 	require.Empty(t, errOut)
-	require.Len(t, server.seen(), 8)
+	calls := server.seen()
+	require.Len(t, calls, 10)
+	for _, i := range []int{4, 9} {
+		require.Equal(t, "after=q-2&namespace=team&uid=uid-1", calls[i].query)
+	}
 }
 
 func TestTeammateWikiProposalRequiresOneOwnerMessage(t *testing.T) {
@@ -354,24 +358,73 @@ func TestTeammateWikiProposalBoundsTrackedEntries(t *testing.T) {
 	require.Len(t, server.seen(), 2)
 }
 
-func TestTeammateWikiProposalStopsAtTheSelectedPage(t *testing.T) {
-	server := newTeammateServer(t, func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path != teammateTestPath+"/messages" {
-			return false
-		}
-		page := client.TeammateMessagePage{Messages: []client.TeammateMessage{teammateWikiInput()}, Next: "m-1"}
-		if r.URL.Query().Get("after") == "m-1" {
-			page = client.TeammateMessagePage{Messages: []client.TeammateMessage{teammateWikiMessage("m-2", teammateWikiTestReply)}, Next: "m-2"}
-		}
-		_ = json.NewEncoder(w).Encode(page)
-		return true
+func TestTeammateWikiProposalRejectsLaterConflicts(t *testing.T) {
+	input := teammateWikiInput()
+	reply := teammateWikiMessage("m-2", teammateWikiTestReply)
+	other := changeTeammateWikiMessage(input, func(m *client.TeammateMessage) {
+		m.ID, m.EntryID, m.Order = "m-3", "entry-2", 4
 	})
-	out, _, err := server.runWiki(t, "--release", teammateWikiTestDigest())
-	require.NoError(t, err)
-	require.Equal(t, teammateWikiTestExport, out)
-	calls := server.seen()
-	require.Len(t, calls, 3)
-	require.Equal(t, "after=m-1&namespace=team&uid=uid-1", calls[2].query)
+	for name, tc := range map[string]struct {
+		message client.TeammateMessage
+		id      string
+		want    string
+	}{
+		"another reply":                    {reply, "m-4", "origin is ambiguous"},
+		"another input":                    {input, "m-4", "origin is ambiguous"},
+		"same message ID on another entry": {other, reply.ID, "more than one message"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			last := tc.message
+			last.Order, last.ID = 5, tc.id
+			server := newTeammateWikiPagedServer(t, []client.TeammateMessage{input, reply}, []client.TeammateMessage{other}, []client.TeammateMessage{last})
+			for _, args := range [][]string{nil, {"--release", teammateWikiTestDigest()}} {
+				out, errOut, err := server.runWiki(t, args...)
+				require.ErrorContains(t, err, tc.want)
+				require.Empty(t, out)
+				require.NotContains(t, errOut+err.Error(), teammateWikiTestQuestion)
+				require.NotContains(t, errOut+err.Error(), teammateWikiTestPrivate)
+			}
+		})
+	}
+}
+
+func TestTeammateWikiProposalRefusesIncompleteHistoryAfterReply(t *testing.T) {
+	other := []client.TeammateMessage{{ID: "m-3", EntryID: "entry-2", Order: 4}}
+	for name, page := range map[string]*client.TeammateMessagePage{
+		"read failure":            nil,
+		"repeated cursor":         {Messages: other, Next: "m-2"},
+		"invalid cursor":          {Messages: other, Next: "invalid cursor"},
+		"empty with continuation": {Next: "m-3"},
+		"empty terminal page":     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newTeammateServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != teammateTestPath+"/messages" {
+					return false
+				}
+				switch {
+				case r.URL.Query().Get("after") == "":
+					_ = json.NewEncoder(w).Encode(client.TeammateMessagePage{
+						Messages: []client.TeammateMessage{teammateWikiInput(), teammateWikiMessage("m-2", teammateWikiTestReply)},
+						Next:     "m-2",
+					})
+				case page == nil:
+					http.Error(w, teammateWikiTestPrivate, http.StatusServiceUnavailable)
+				default:
+					_ = json.NewEncoder(w).Encode(page)
+				}
+				return true
+			})
+			for _, args := range [][]string{nil, {"--release", teammateWikiTestDigest()}} {
+				out, errOut, err := server.runWiki(t, args...)
+				require.Error(t, err)
+				require.Empty(t, out)
+				require.NotContains(t, errOut+err.Error(), teammateWikiTestPrivate)
+				require.NotContains(t, errOut+err.Error(), teammateWikiTestQuestion)
+			}
+			require.Len(t, server.seen(), 6)
+		})
+	}
 }
 
 func TestTeammateWikiProposalBoundsPaging(t *testing.T) {
