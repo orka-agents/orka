@@ -1734,3 +1734,18 @@ func TestSkippedPoCReceiptIsRetriedOnlyByANewerValidation(t *testing.T) {
 		t.Fatal("a verified receipt must be kept")
 	}
 }
+
+func TestCargoPoCRejectsExitCodesCargoTestNeverUses(t *testing.T) {
+	scan := &corev1alpha1.RepositoryScan{Spec: corev1alpha1.RepositoryScanSpec{PoCExecution: &corev1alpha1.RepositoryScanPoCExecutionSpec{
+		Image: testPatchVerificationImage, AllowedHarnesses: []string{security.PoCHarnessCargoTest},
+	}}}
+	finding := &store.Finding{CommitSHA: strings.Repeat("a", 40)}
+	for code, accepted := range map[int]bool{1: false, 101: true} {
+		rejected := preflightControllerPoCVerification(scan, finding, &security.ValidationPoC{
+			Harness: security.PoCHarnessCargoTest, Command: "cargo test --offline", ExpectedExitCode: code,
+		}, "")
+		if (rejected == nil) != accepted || (rejected != nil && rejected.Status != pocVerifyStatusSkipped) {
+			t.Fatalf("expected exit code %d: %+v", code, rejected)
+		}
+	}
+}

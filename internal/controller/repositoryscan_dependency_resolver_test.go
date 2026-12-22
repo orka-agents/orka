@@ -434,6 +434,11 @@ func TestCargoResolverJobChecksTheWorkspaceFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, mount := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
+			if mount.MountPath == workspaceRootPath && !mount.ReadOnly {
+				t.Fatalf("%s: the resolver can change the checkout", ecosystem)
+			}
+		}
 		inits := job.Spec.Template.Spec.InitContainers
 		last := inits[len(inits)-1]
 		if (last.Name == dependencyResolverCargoCheckName) != want {
@@ -442,5 +447,71 @@ func TestCargoResolverJobChecksTheWorkspaceFirst(t *testing.T) {
 		if want && !slices.Equal(last.Args, []string{dependencyResolverCargoCheckMode, workspaceRootPath, workspaceRootPath + "/crates/app"}) {
 			t.Fatalf("unexpected check arguments %v", last.Args)
 		}
+	}
+}
+
+func TestPatchedResolverFailureKeepsBaselineEvidence(t *testing.T) {
+	ctx := context.Background()
+	scheme := repositoryMonitorValidationRuntimeScheme(t)
+	baseSHA, patchedSHA := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	spec := &corev1alpha1.RepositoryScanDependencyResolutionSpec{
+		Ecosystem: security.DependencyEcosystemGoMod, MirrorURL: "https://proxy.internal.example",
+		ResolverImage: testPatchVerificationImage, BundleClaimName: "bundles",
+	}
+	scan := &corev1alpha1.RepositoryScan{
+		ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "tenant-a", UID: "scan-uid"},
+		Spec: corev1alpha1.RepositoryScanSpec{
+			RepoURL: "https://github.com/orka-agents/example", Branch: "main",
+			PatchVerification: &corev1alpha1.RepositoryScanPatchVerificationSpec{
+				Image: testPatchVerificationImage, Command: "go test ./...", RequireFailBeforePass: true, DependencyResolution: spec,
+			},
+		},
+	}
+	plan, problem := resolvePatchVerificationStepFromSpec(scan.Spec.PatchVerification, nil)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(scan).Build()
+	results := &stubPoCResultStore{results: map[string][]byte{}}
+	reconciler := &RepositoryScanReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: scheme, ResultStore: results}
+	patchTask := &corev1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "patch", Namespace: "tenant-a"}}
+	var verification *security.PatchControllerVerification
+	for range 8 {
+		var pending bool
+		var err error
+		pending, verification, problem, err = reconciler.evaluatePatchVerificationStep(ctx, scan, patchTask, &store.Finding{ID: "fnd"}, baseSHA, patchedSHA, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pending {
+			break
+		}
+		var tasks corev1alpha1.TaskList
+		if err := k8sClient.List(ctx, &tasks); err != nil {
+			t.Fatal(err)
+		}
+		for i := range tasks.Items {
+			task := &tasks.Items[i]
+			if task.Status.Phase.IsTerminal() {
+				continue
+			}
+			task.Status.Phase = corev1alpha1.TaskPhaseSucceeded
+			if !isRepositoryScanDependencyResolverTask(task) {
+				task.Status.Phase = corev1alpha1.TaskPhaseFailed
+				task.Status.Message = "job failed: container exited with code 1 (reason=Error)"
+				task.Status.ResultRef = &corev1alpha1.ResultReference{Available: true}
+				results.results[task.Name] = goTestJSONRun("fail", "TestVuln")
+			} else if task.Labels[labels.LabelSecurityMode] == patchVerifyPhasePatched {
+				task.Status.Phase = corev1alpha1.TaskPhaseFailed
+				task.Status.Message = "mirror 502"
+			}
+			if err := k8sClient.Update(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !strings.Contains(problem, "mirror 502") || verification == nil || verification.BaseEvidence == nil ||
+		!verification.BaseEvidence.ValidAssertionProof || verification.BaseTaskName == "" || verification.BasePassed == nil {
+		t.Fatalf("problem = %q, verification = %+v; want the baseline evidence kept", problem, verification)
 	}
 }

@@ -155,6 +155,7 @@ func BuildHookFreeDependencyResolverScript(ecosystem, mirrorURL, bundleSubDir st
 			"mkdir -p \"$LOCAL_TMP/mod\"",
 			"MOD_SUM_BEFORE=\"$(sha256sum go.mod go.sum)\"",
 			fmt.Sprintf("export GOPROXY='%s'", mirror),
+			"export GONOPROXY=none",
 			"export GOSUMDB=off",
 			"export GOTOOLCHAIN=local",
 			"export GOWORK=off",
@@ -216,6 +217,7 @@ func OfflineDependencyBundleEnv(ecosystem string) []DependencyBundleEnvVar {
 		return []DependencyBundleEnvVar{
 			{Name: "GOMODCACHE", Value: "/tmp/orka-gomodcache"},
 			{Name: "GOPROXY", Value: "file://" + DependencyBundleMountPath + "/mod/cache/download"},
+			{Name: "GONOPROXY", Value: "none"},
 			{Name: "GOSUMDB", Value: dependencyEnvOffValue},
 			{Name: "GOTOOLCHAIN", Value: "local"},
 			{Name: "GOWORK", Value: dependencyEnvOffValue},

@@ -718,3 +718,38 @@ func resolverScriptFixture(t *testing.T, spec *corev1alpha1.RepositoryScanDepend
 	}
 	return script
 }
+
+func TestPrePushDeltaGrantIsRenewedWhileTheTaskWaits(t *testing.T) {
+	ctx := context.Background()
+	scan := &corev1alpha1.RepositoryScan{ObjectMeta: metav1.ObjectMeta{Name: "scan", Namespace: "default", UID: "scan-uid"}}
+	recorder := &stubArtifactReservationRecorder{}
+	cl := fake.NewClientBuilder().WithScheme(repositoryMonitorValidationRuntimeScheme(t)).Build()
+	dispatcher := &ACPDispatcher{Client: cl, ArtifactCapabilitySecret: []byte(strings.Repeat("k", artifactcap.MinSecretBytes)), ArtifactReservations: recorder}
+	binding := artifactcap.OperationRequest{
+		Operation: artifactcap.OperationDownload, ObjectDigest: "sha256:" + strings.Repeat("a", 64),
+		Identity:      artifactcap.Identity{Namespace: "default", TaskID: "task-uid"},
+		ContentLength: 10, MediaType: artifactcap.MediaTypeWorkspaceDelta, OperationID: "prepush-deps-x",
+	}
+	first, err := dispatcher.grantPrePushDeltaDownload(ctx, scan, "cap", binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.prePushDeltaGrantRenewal(scan, "cap", binding)(ctx); err != nil || len(recorder.reserved) != 1 {
+		t.Fatalf("a fresh grant must not be renewed: %v, %d reservations", err, len(recorder.reserved))
+	}
+	time.Sleep(1100 * time.Millisecond)
+	second, err := dispatcher.grantPrePushDeltaDownload(ctx, scan, "cap", binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RequestDigest != first.RequestDigest || second.Capability == first.Capability || len(recorder.reserved) != 2 {
+		t.Fatalf("renewal must extend the same request: %+v then %+v", first, second)
+	}
+	var secret corev1.Secret
+	if err := cl.Get(ctx, types.NamespacedName{Namespace: "default", Name: "cap"}, &secret); err != nil {
+		t.Fatal(err)
+	}
+	if string(secret.Data[repositoryMonitorValidationDeltaCapabilityKey]) != second.Capability {
+		t.Fatal("the mounted Secret still holds the old grant")
+	}
+}

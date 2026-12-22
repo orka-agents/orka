@@ -97,3 +97,44 @@ func TestWithGoTestJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestWithReadonlyGoModules(t *testing.T) {
+	for command, want := range map[string]string{
+		"go test -json -mod=vendor ./...":             "go test -json -mod=readonly ./...",
+		"go test --mod=vendor ./...":                  "go test -mod=readonly ./...",
+		"go test ./a -args -mod=vendor":               "go test ./a -args -mod=vendor",
+		"go test ./a -run '-mod=vendor'":              "go test ./a -run '-mod=vendor'",
+		"cat docs/-mod=vendor && go test -mod=vendor": "cat docs/-mod=vendor && go test -mod=vendor",
+	} {
+		if got := WithReadonlyGoModules(command); got != want {
+			t.Errorf("WithReadonlyGoModules(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
+
+func TestClassifyCargoShownOutputOfPassingDocTest(t *testing.T) {
+	diagnostic := "error[E0308]: mismatched types\n --> src/lib.rs:2:14\n\nerror: aborting due to 1 previous error\n\n"
+	pass := "running 2 tests\ntest src/lib.rs - f (line 5) ... ok\ntest src/lib.rs - f (line 1) - compile fail ... ok\n\nsuccesses:\n\n" +
+		"---- src/lib.rs - f (line 1) stdout ----\n" + diagnostic +
+		"\nsuccesses:\n    src/lib.rs - f (line 1)\n    src/lib.rs - f (line 5)\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+	fail := "running 1 test\ntest src/lib.rs - f (line 1) ... FAILED\n\nfailures:\n\n" +
+		"---- src/lib.rs - f (line 1) stdout ----\n" + diagnostic + "Couldn't compile the test.\n" +
+		"\nfailures:\n    src/lib.rs - f (line 1)\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+	for name, tc := range map[string]struct {
+		code   int
+		stdout string
+		class  string
+	}{
+		"passing compile_fail":                         {0, pass, VerificationFailureClassPassed},
+		"same name fails to compile in the next crate": {101, pass + fail, VerificationFailureClassBuildFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ClassifyVerificationExit(VerificationExitInput{
+				Harness: PoCHarnessCargoTest, Command: "cargo test --offline -- --show-output", Succeeded: tc.code == 0, ExitCode: &tc.code, Stdout: tc.stdout,
+			})
+			if got.Classification != tc.class {
+				t.Fatalf("got %+v, want %s", got, tc.class)
+			}
+		})
+	}
+}

@@ -42,6 +42,7 @@ const (
 	pocVerifyStatusFailed    = "poc_failed"
 	pocVerifyStatusSkipped   = "poc_skipped"
 	pocVerifyMaxTaskNameSize = 63
+	cargoTestFailureExitCode = 101
 	pocVerifyEvidenceVersion = "test-evidence-v2"
 )
 
@@ -1251,6 +1252,14 @@ func preflightControllerPoCVerification(
 			Harness:      poc.Harness,
 			PolicyDigest: policyDigest,
 			Reason:       "pytest PoC verification only accepts test-failure exit code 1 (usage/internal/collection errors 2-5 are not valid PoC triggers)",
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessCargoTest) && poc.ExpectedExitCode > 0 && poc.ExpectedExitCode != cargoTestFailureExitCode {
+		return &security.ValidationPoCVerification{
+			Status:       pocVerifyStatusSkipped,
+			Harness:      poc.Harness,
+			PolicyDigest: policyDigest,
+			Reason:       "cargo-test PoC verification only accepts test-failure exit code 101",
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(poc.Harness), security.PoCHarnessShell) && strings.TrimSpace(poc.ControlCommand) == "" {

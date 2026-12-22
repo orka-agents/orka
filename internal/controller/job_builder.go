@@ -547,7 +547,7 @@ func (b *JobBuilder) BuildWithOptions(ctx context.Context, task *corev1alpha1.Ta
 	validationTask := opts.RepositoryMonitorValidation || isRepositoryMonitorValidationTask(task)
 	patchVerifyTask := isConfinedVerificationTask(task, false)
 	confinedTask := validationTask || patchVerifyTask
-	readOnlyWorkspace := confinedTask
+	readOnlyWorkspace := confinedTask || isRepositoryScanDependencyResolverTask(task)
 	jobName := buildTaskJobName(task)
 	execution := resolveExecution(task, agent)
 

@@ -279,7 +279,10 @@ spec:
 
 - **Permission:** the resolver writes to the whole volume, so use a volume that holds
   nothing else. Orka mounts it only with the label above. Whoever sets or changes
-  `dependencyResolution` also needs the `use` verb on that claim:
+  `dependencyResolution`, or changes `patchVerification` or `pocExecution` while it is
+  set, also needs the `use` verb on that claim. Everyone with that grant can change any
+  bundle on the volume, so give each group of people who do not trust each other its own
+  claim:
 
   ```yaml
   rules:
@@ -298,10 +301,12 @@ spec:
   paths inside the scanned directory. Git dependencies, other registries, paths that leave
   the scanned directory, symlinks, `.cargo/config.toml` and `rust-toolchain` files are
   rejected.
+- **Go commands:** Orka changes `-mod=vendor` to `-mod=readonly` in a profile that runs
+  `go test` directly. Write `-mod=readonly` yourself in any other command.
 - **Retries:** each download is tried three times, and a failed Job is run once more. After
   a longer outage, validate the finding again to start a new download.
 - **Cleanup:** later resolver Jobs delete bundles unused for 14 days. If you delete a bundle
-  yourself, also delete the `dependency-resolve` Tasks of that scan.
+  yourself or replace the claim, also delete the `dependency-resolve` Tasks of that scan.
 
 ## Cross-component review
 

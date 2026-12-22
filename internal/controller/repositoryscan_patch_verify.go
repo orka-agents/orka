@@ -106,9 +106,8 @@ func resolvePatchVerificationStepFromSpec(
 		}
 		command := profile.Command
 		if spec.DependencyResolution != nil &&
-			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod &&
-			strings.Contains(command, "-mod=vendor") {
-			command = strings.ReplaceAll(command, "-mod=vendor", "-mod=readonly")
+			security.NormalizeDependencyEcosystem(spec.DependencyResolution.Ecosystem) == security.DependencyEcosystemGoMod {
+			command = security.WithReadonlyGoModules(command)
 		}
 		return patchVerificationStep{
 			backend:               profile.Backend,
@@ -623,6 +622,10 @@ func (r *RepositoryScanReconciler) evaluatePatchVerificationStep(
 		if depProblem != "" {
 			failedVerification := newPatchControllerVerificationRecord(scan, plan, patchVerifyStatusUnavail, baseCommit, patchedCommit)
 			failedVerification.DependencyDigest = depDigest
+			failedVerification.BaseTaskName = taskObjectName(baseTask)
+			failedVerification.BasePassed = basePassed
+			failedVerification.BaseEvidence = baseEvidence
+			failedVerification.ControlEvidence = controlEvidence
 			return false, failedVerification, depProblem, nil
 		}
 		if depPending {

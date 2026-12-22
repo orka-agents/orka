@@ -203,6 +203,24 @@ func CommandEmitsGoTestJSON(command string) bool {
 	return countGoTestInvocations(command) > 0 && strings.Contains(command, "-json")
 }
 
+func WithReadonlyGoModules(command string) string {
+	const vendored = "-mod=vendor"
+	trimmed := strings.TrimSpace(command)
+	fields := strings.Fields(trimmed)
+	if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" || strings.ContainsAny(trimmed, ";|&`$()<>'\"\\\r\n") {
+		return command
+	}
+	for i, field := range fields {
+		if field == "-args" || field == "--args" {
+			break
+		}
+		if strings.TrimPrefix(field, "-") == vendored || field == vendored {
+			fields[i] = "-mod=readonly"
+		}
+	}
+	return strings.Join(fields, " ")
+}
+
 func WithGoTestJSON(command string) string {
 	trimmed := strings.TrimSpace(command)
 	rest, ok := strings.CutPrefix(trimmed, "go test")
@@ -1774,6 +1792,7 @@ type cargoTestScanState struct {
 	sawAbnormalProcessExit               bool
 	sawUnexpectedProcessExit             bool
 	firstFailedTest                      string
+	passedTests                          map[string]bool
 	pendingCompilerError                 bool
 	inFailureSection                     bool
 	inDocTestFailureSection              bool
@@ -1782,7 +1801,7 @@ type cargoTestScanState struct {
 }
 
 func scanCargoTestOutput(stdout string) cargoTestScanState {
-	var state cargoTestScanState
+	state := cargoTestScanState{passedTests: map[string]bool{}}
 	lines := strings.Split(stdout, "\n")
 	cleaned := make([]string, len(lines))
 	lastSummaryIdx := -1
@@ -1852,7 +1871,7 @@ func findCargoSectionListTrailers(cleaned []string) []bool {
 func (s *cargoTestScanState) observeLine(raw, trimmed string, isFinalSummary, isFailureListTrailer bool) {
 	if name, ok := parseCargoFailureStdoutSectionName(trimmed); ok {
 		s.inFailureSection = true
-		s.inDocTestFailureSection = isCargoDocTestName(name)
+		s.inDocTestFailureSection = isCargoDocTestName(name) && !s.passedTests[name]
 		return
 	}
 	if isFailureListTrailer {
@@ -1885,11 +1904,17 @@ func (s *cargoTestScanState) observeLine(raw, trimmed string, isFinalSummary, is
 			s.pendingCompilerError = true
 		}
 	}
+	if name, ok := parseCargoPassedTestName(trimmed); ok && !s.inFailureSection {
+		s.passedTests[name] = true
+	}
 	if isCargoPassingCompileFailLine(trimmed) {
 		s.pendingCompilerError = false
 		s.suiteSawPassingCompileFail = true
 	}
 	if name, ok := parseCargoFailedTestName(trimmed); ok {
+		if !s.inFailureSection {
+			delete(s.passedTests, cargoTestBaseName(name))
+		}
 		if s.firstFailedTest == "" {
 			s.firstFailedTest = truncateUTF8(singleLine(name), maxVerificationTestIdentityBytes)
 		}
@@ -2187,6 +2212,22 @@ func isCargoAbnormalExitLine(trimmed string) bool {
 		}
 	}
 	return false
+}
+
+func parseCargoPassedTestName(trimmed string) (string, bool) {
+	rest, ok := strings.CutPrefix(trimmed, "test ")
+	if !ok {
+		return "", false
+	}
+	name, ok := strings.CutSuffix(rest, " ... ok")
+	return cargoTestBaseName(name), ok && name != ""
+}
+
+func cargoTestBaseName(name string) string {
+	for _, mode := range []string{" - compile fail", " - should panic", " - compile"} {
+		name = strings.TrimSuffix(name, mode)
+	}
+	return strings.TrimSpace(name)
 }
 
 func parseCargoFailedTestName(trimmed string) (string, bool) {
