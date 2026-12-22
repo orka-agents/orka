@@ -166,6 +166,8 @@ func (r *GatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 							observed = observedGatewayCapabilities(probe.Capabilities)
 							if err := validateRequiredGatewayCapabilities(class.Spec.Capabilities, observed.Capabilities); err != nil {
 								message = err.Error()
+							} else if err := validateGatewayReplyGate(object.Spec.ReplyGate, observed.Capabilities); err != nil {
+								message = err.Error()
 							} else {
 								ready = true
 							}
@@ -291,6 +293,8 @@ func (r *GatewayBindingReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			}
 		} else if !gatewayObject.Status.Ready || gatewayObject.Status.ObservedGeneration != gatewayObject.Generation || gatewayObject.Status.ObservedCapabilities == nil {
 			message = fmt.Sprintf("Gateway %q is not ready", gatewayObject.Name)
+		} else if err := validateGatewayReplyGate(gatewayObject.Spec.ReplyGate, gatewayObject.Status.ObservedCapabilities.Capabilities); err != nil {
+			message = err.Error()
 		} else {
 			agent := &corev1alpha1.Agent{}
 			if err := r.Get(ctx, client.ObjectKey{Namespace: object.Namespace, Name: object.Spec.AgentRef.Name}, agent); err != nil {
@@ -581,6 +585,9 @@ func validateGatewaySpec(object *gatewayv1alpha1.Gateway) error {
 	if strings.TrimSpace(object.Spec.GatewayClassName) == "" {
 		return fmt.Errorf("gatewayClassName is required")
 	}
+	if gate := object.Spec.ReplyGate; gate != "" && gate != gatewayv1alpha1.GatewayReplyGateChecked {
+		return fmt.Errorf("unsupported replyGate %q", gate)
+	}
 	inboundName := strings.TrimSpace(object.Spec.InboundAuthRef.Name)
 	outboundName := strings.TrimSpace(object.Spec.OutboundAuthRef.Name)
 	if inboundName == outboundName {
@@ -747,11 +754,28 @@ func validateRequiredGatewayCapabilities(required, observed gatewayv1alpha1.Gate
 		{"senderIdentity", required.SenderIdentity, observed.SenderIdentity},
 		{"explicitSessions", required.ExplicitSessions, observed.ExplicitSessions},
 		{"idempotentDelivery", required.IdempotentDelivery, observed.IdempotentDelivery},
+		{"verifiedAudience", required.VerifiedAudience, observed.VerifiedAudience},
 	}
 	for _, check := range checks {
 		if check.want && !check.got {
 			return fmt.Errorf("adapter does not advertise required %s capability", check.name)
 		}
+	}
+	return nil
+}
+
+func validateGatewayReplyGate(replyGate string, observed gatewayv1alpha1.GatewayCapabilities) error {
+	switch replyGate {
+	case "":
+		if observed.VerifiedAudience {
+			return fmt.Errorf("adapter advertises verifiedAudience, which requires replyGate Checked")
+		}
+	case gatewayv1alpha1.GatewayReplyGateChecked:
+		if !observed.VerifiedAudience {
+			return fmt.Errorf("replyGate Checked requires an adapter that advertises verifiedAudience")
+		}
+	default:
+		return fmt.Errorf("unsupported replyGate %q", replyGate)
 	}
 	return nil
 }
@@ -793,7 +817,7 @@ func observedGatewayCapabilities(response *protocol.CapabilitiesResponse) *gatew
 			InboundText: response.Capabilities.InboundText, OutboundText: response.Capabilities.OutboundText,
 			Threads: response.Capabilities.Threads, SenderIdentity: response.Capabilities.SenderIdentity,
 			ExplicitSessions: response.Capabilities.ExplicitSessions, IdempotentDelivery: response.Capabilities.IdempotentDelivery,
-			InterimDelivery: response.Capabilities.InterimDelivery,
+			InterimDelivery: response.Capabilities.InterimDelivery, VerifiedAudience: response.Capabilities.VerifiedAudience,
 		},
 	}
 }
