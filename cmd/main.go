@@ -345,7 +345,7 @@ func main() {
 	var storageFlags storageconfig.Flags
 	var usageRetention time.Duration
 	var agentExecutionSnapshotKeyFile string
-	var gatewayTaskPassCredentialsFile string
+	var gatewayTaskPassCredentialsFile, teammateRoomLinksFile, teammateRoomPolicyDir string
 	var agentExecutionSnapshotSecret, agentExecutionSnapshotSecretKey string
 	var taskWebhookSigningSecret string
 	var taskWebhookDeliveryWorkers int
@@ -675,6 +675,8 @@ func main() {
 		"Gateway dispatcher and delivery poll interval.")
 	flag.IntVar(&gatewayBatchSize, "gateway-batch-size", 25,
 		"Maximum gateway events, deliveries, Session cleanup candidates, or Task cleanup receipts processed per iteration (capped at 100).")
+	flag.StringVar(&teammateRoomPolicyDir, "teammate-room-policy-dir", "", "Mounted Secret directory for Teammate room reply checks.")
+	flag.StringVar(&teammateRoomLinksFile, "teammate-room-links-file", "", "Operator-managed JSON array of pinned Teammate room links. Requires gateways and Teammates.")
 	flag.StringVar(&gatewayTaskPassCredentialsFile, "gateway-task-pass-credentials-file", "",
 		"Controller-only mounted JSON map of Gateway UID to {endpoint,token} for task passes. Endpoint pins the trusted HTTPS origin. Never mount in workers or use delivery bearers.")
 	storageFlags.AddFlags(flag.CommandLine)
@@ -2031,6 +2033,21 @@ func main() {
 		os.Exit(1)
 	}
 	gatewayService.APIReader = mgr.GetAPIReader()
+	if teammateRoomLinksFile != "" || teammateRoomPolicyDir != "" {
+		if !teammates.enabled || !gatewayEnabled {
+			setupLog.Error(errors.New("gateways and teammates must be enabled"), "cannot configure room links")
+			os.Exit(1)
+		}
+		if err := gatewayService.ConfigureRooms(teammateRoomLinksFile, teammateRoomPolicyDir, gatewayruntime.RoomScope{
+			Reader: mgr.GetAPIReader(), OwnerEnrolled: teammateOwners.IsEnrolled,
+			Inspect: func(ctx context.Context, ns, uid string) (storagev1.TeammateClaim, error) {
+				return appStorage.ReconcileTeammateClaim(ctx, storagev1.TeammateClaimRequest{Action: "inspect", TeammateScope: storagev1.TeammateScope{Namespace: ns, UID: uid}})
+			},
+		}); err != nil {
+			setupLog.Error(err, "cannot configure room links")
+			os.Exit(1)
+		}
+	}
 	if kubeControlStore != nil {
 		gatewayService.SessionCleanup = kubeControlStore
 		gatewayService.SessionCleanupCandidates = appStorage
@@ -2347,6 +2364,7 @@ func main() {
 	}
 	sessionCleanupDispatcher.TeammateTurns = privateTurns
 	acpDispatcher := &controller.ACPDispatcher{
+		GatewayService:                    gatewayService,
 		TeammateTurns:                     privateTurns,
 		MonitorPullRequestHead:            monitorReconciler.ReadPullRequestHead,
 		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
@@ -2617,7 +2635,8 @@ func main() {
 			os.Exit(1)
 		}
 		if err := (&controller.GatewayBindingReconciler{
-			Client: mgr.GetClient(), Scheme: mgr.GetScheme(),
+			GatewayService: gatewayService,
+			Client:         mgr.GetClient(), Scheme: mgr.GetScheme(),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "GatewayBinding")
 			os.Exit(1)

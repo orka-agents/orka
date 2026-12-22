@@ -11,7 +11,8 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 const (
 	ContractVersionV1 = "orka.gateway.v1"
 
-	GatewayReplyGateChecked = "Checked"
+	GatewayReplyGateChecked      = "Checked"
+	GatewayReplyGateTeammateRoom = "TeammateRoom"
 )
 
 // GatewayCategory describes the broad integration shape without naming a provider.
@@ -58,7 +59,7 @@ type GatewayCapabilities struct {
 	IdempotentDelivery bool `json:"idempotentDelivery,omitempty"`
 
 	// VerifiedAudience indicates that the adapter verifies the complete pinned private audience on ingress and on every
-	// send attempt, and holds durable send-once receipts. It requires a Gateway with replyGate Checked.
+	// send attempt, and holds durable send-once receipts. It requires replyGate Checked or TeammateRoom.
 	// +optional
 	VerifiedAudience bool `json:"verifiedAudience,omitempty"`
 }
@@ -191,9 +192,9 @@ type GatewaySpec struct {
 	// OutboundAuthRef authenticates Orka calls to the adapter.
 	OutboundAuthRef GatewayBearerAuthReference `json:"outboundAuthRef"`
 
-	// ReplyGate opts this Gateway into checked replies. Checked requires an adapter that advertises verifiedAudience.
+	// ReplyGate opts this Gateway into checked replies. Checked and TeammateRoom require an adapter that advertises verifiedAudience.
 	// Empty keeps the existing reply behavior and is incompatible with an adapter that advertises verifiedAudience.
-	// +kubebuilder:validation:Enum="";Checked
+	// +kubebuilder:validation:Enum="";Checked;TeammateRoom
 	// +optional
 	ReplyGate string `json:"replyGate,omitempty"`
 
@@ -438,6 +439,7 @@ const GatewayActiveTurnQueue GatewayActiveTurnBehavior = "queue"
 
 // GatewayBindingSpec maps normalized external identity to one Agent.
 type GatewayBindingSpec struct {
+	ExplicitRepliesOnly bool `json:"explicitRepliesOnly,omitempty"`
 	// GatewayRef selects one Gateway in this namespace.
 	GatewayRef GatewayBindingReference `json:"gatewayRef"`
 

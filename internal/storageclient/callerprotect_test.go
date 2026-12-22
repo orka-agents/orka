@@ -350,8 +350,18 @@ func TestCallerEnvelopeSendsAProtectedRequestUnchanged(t *testing.T) {
 		"AdmitGatewayEvent": func(t *testing.T, f *lossyFixture) error {
 			admission := store.GatewayEventAdmission{Event: store.GatewayEvent{
 				Namespace: "tenant", ID: "event", StateMessage: "queued", SenderDisplayName: "a sender", Metadata: map[string]string{"channel": "c1"},
+				ExplicitRepliesOnly: true, RoomLinkDigest: "sha256:" + strings.Repeat("a", 64),
 			}}
 			_, _, err := f.client.AdmitGatewayEvent(callerEnvelope(t, t.Context(), f, "AdmitGatewayEvent", admission), admission)
+			return err
+		},
+		"ProjectGatewayTerminal": func(t *testing.T, f *lossyFixture) error {
+			projection := store.GatewayTerminalProjection{
+				EventID: "event", CompletedAt: callerStamp, SuppressDelivery: true,
+				Message:  store.SessionMessage{ID: "message", Role: "assistant", Content: "done"},
+				Delivery: store.GatewayDelivery{Namespace: "tenant", ID: "delivery"},
+			}
+			_, _, err := f.client.ProjectGatewayTerminal(callerEnvelope(t, t.Context(), f, "ProjectGatewayTerminal", projection), projection)
 			return err
 		},
 		"CreateGatewayDelivery": func(t *testing.T, f *lossyFixture) error {
