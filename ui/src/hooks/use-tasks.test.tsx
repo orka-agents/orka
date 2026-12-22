@@ -176,7 +176,7 @@ describe('useTaskCounts', () => {
   it('reads totals by phase and group in one request', async () => {
     const requests: TaskListRequestLog = []
     server.use(serveTasks([
-      listTask('a', 'Succeeded', 0), listTask('b', 'Failed', 30), listTask('c', 'Running', 60),
+      listTask('a', 'Succeeded', 0), { ...listTask('b', 'Failed', 30), status: { phase: 'Failed', completionTime: new Date().toISOString() } }, listTask('c', 'Running', 60),
       { metadata: { name: 'd', namespace: 'default', uid: 'uid-d' }, spec: { type: 'agent' } },
     ], requests))
     const { result } = renderHook(() => useTaskCounts({ refetchInterval: false }), { wrapper: createWrapper() })

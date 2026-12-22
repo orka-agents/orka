@@ -971,15 +971,10 @@ func attentionTaskStateEntry(task *corev1alpha1.Task, since time.Time) (attentio
 	}
 	var kind, summary, reason string
 	var at time.Time
-	execution := task.Status.Execution
 	switch {
-	case execution != nil && (execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown ||
-		execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown):
+	case attentionOutcomeUnknown(task):
 		kind, summary = AttentionKindOutcomeUnknown, "Task outcome is unknown"
 		at = attentionTaskEndedAt(task)
-		if execution.LastTransitionTime != nil && execution.LastTransitionTime.After(at) {
-			at = execution.LastTransitionTime.Time
-		}
 	case task.Status.Phase == corev1alpha1.TaskPhaseFailed:
 		kind, summary = AttentionKindFailed, "Task failed"
 		at = attentionTaskEndedAt(task)
@@ -1009,14 +1004,26 @@ func attentionTaskStateEntry(task *corev1alpha1.Task, since time.Time) (attentio
 	return attentionEntry{item: item, key: attentionItemSortKey(item, task.Namespace, task.Name, string(task.UID))}, true
 }
 
+func attentionOutcomeUnknown(task *corev1alpha1.Task) bool {
+	execution := task.Status.Execution
+	return execution != nil && (execution.State == corev1alpha1.TaskExecutionStateOutcomeUnknown ||
+		execution.Outcome == corev1alpha1.TaskExecutionOutcomeOutcomeUnknown)
+}
+
 func attentionTaskEndedAt(task *corev1alpha1.Task) time.Time {
-	if task.Status.CompletionTime != nil {
-		return task.Status.CompletionTime.Time
-	}
 	latest := task.CreationTimestamp.Time
-	for _, condition := range task.Status.Conditions {
-		if condition.LastTransitionTime.After(latest) {
-			latest = condition.LastTransitionTime.Time
+	if task.Status.CompletionTime != nil {
+		latest = task.Status.CompletionTime.Time
+	} else {
+		for _, condition := range task.Status.Conditions {
+			if condition.LastTransitionTime.After(latest) {
+				latest = condition.LastTransitionTime.Time
+			}
+		}
+	}
+	if attentionOutcomeUnknown(task) {
+		if changed := task.Status.Execution.LastTransitionTime; changed != nil && changed.After(latest) {
+			return changed.Time
 		}
 	}
 	return latest
