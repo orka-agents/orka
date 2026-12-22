@@ -915,6 +915,9 @@ func (h *Handlers) CreateRepositoryScan(c fiber.Ctx) error {
 	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), scan); err != nil {
 		return err
 	}
+	if err := authorizeRepositoryScanDependencyBundleUse(c.Context(), h.clientset, GetUserInfo(c), scan, nil); err != nil {
+		return err
+	}
 	if err := h.client.Create(c.Context(), scan); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return fiber.NewError(fiber.StatusConflict, "repository scan already exists")
@@ -1008,6 +1011,9 @@ func (h *Handlers) UpdateRepositoryScan(c fiber.Ctx) error {
 		return err
 	}
 	if err := authorizeRepositoryScanSandboxWorkspaceClassUse(c.Context(), h.clientset, GetUserInfo(c), updated); err != nil {
+		return err
+	}
+	if err := authorizeRepositoryScanDependencyBundleUse(c.Context(), h.clientset, GetUserInfo(c), updated, &scan.Spec); err != nil {
 		return err
 	}
 	if err := h.client.Update(c.Context(), updated); err != nil {
