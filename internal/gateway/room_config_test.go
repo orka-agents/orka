@@ -236,7 +236,7 @@ func TestLoadRoomLinksRejectsInvalidValues(t *testing.T) {
 			change{field + " trailing tab", field, "resource-uid\t"},
 			change{field + " delete", field, "resource\x7fuid"},
 			change{field + " no-break space", field, "resource uid"},
-			change{field + " zero-width space", field, "resource​uid"},
+			change{field + " zero-width space", field, "resource\u200buid"},
 			change{field + " too long", field, strings.Repeat("a", maxRoomLinkUIDBytes+1)},
 		)
 	}
