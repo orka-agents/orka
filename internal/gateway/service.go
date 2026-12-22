@@ -594,6 +594,9 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 	if !protocol.ConstantTimeBearerEqual(protocol.BearerToken(authorization), inbound.Token) {
 		return nil, &HTTPError{Code: http.StatusUnauthorized, Message: "invalid gateway bearer token"}
 	}
+	if !compatibleChatGateway(object) {
+		return nil, &HTTPError{Code: http.StatusServiceUnavailable, Message: replyDenied}
+	}
 	eventEnvelope, err := protocol.DecodeEvent(body)
 	if err != nil {
 		return nil, &HTTPError{Code: http.StatusBadRequest, Message: protocol.SanitizeMessage(err.Error(), 1024)}
@@ -651,6 +654,9 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 		return s.admitRejectedEvent(ctx, baseEvent, rejection)
 	}
 
+	if checkedGateway(object) && (eventEnvelope.EventType != protocol.EventTypeText || eventEnvelope.ThreadID == "" || eventEnvelope.ReplyTarget == "" || !checkedBindingAllowed(binding)) {
+		return nil, &HTTPError{Code: http.StatusForbidden, Message: replyDenied}
+	}
 	baseEvent.BindingName = binding.Name
 	baseEvent.BindingUID = string(binding.UID)
 	baseEvent.BindingGeneration = binding.Generation
@@ -672,6 +678,14 @@ func (s *Service) AdmitEvent(ctx context.Context, namespace, gatewayName, author
 		return s.admitRejectedEvent(ctx, baseEvent, protocol.SanitizeMessage(err.Error(), 1024))
 	}
 	baseEvent.SessionName = sessionName
+	if checkedGateway(object) {
+		if err := s.validateCheckedRoute(ctx, object, &baseEvent); err != nil {
+			if checkedRouteTemporary(err) {
+				return nil, checkedRouteUnavailable(replyDenied)
+			}
+			return nil, &HTTPError{Code: http.StatusForbidden, Message: replyDenied}
+		}
+	}
 	baseEvent.TaskName = gatewayTaskName(string(object.UID), eventEnvelope.ExternalEventID, now)
 	record, created, err := s.EventStore.AdmitGatewayEvent(ctx, store.GatewayEventAdmission{
 		Event: baseEvent, AppendUserMessage: true, PendingLimit: s.Config.PendingPerSession,
@@ -876,8 +890,7 @@ func (s *Service) namespaceTaskCapacityAvailable(ctx context.Context, namespace,
 		if task.Name == taskName {
 			return true, nil
 		}
-		switch task.Status.Phase {
-		case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning, corev1alpha1.TaskPhaseFinalizing:
+		if task.Status.Phase.IsActiveOrUnset() {
 			active++
 		}
 	}
@@ -1041,6 +1054,17 @@ func (s *Service) resolveDispatchBinding(
 	if event.AgentUID != "" && string(agent.UID) != event.AgentUID {
 		return nil, nil, false, s.expireDispatchEvent(ctx, event, "The admitted Agent identity changed.")
 	}
+	if checkedGateway(gatewayObject) {
+		if err := s.validateCheckedRoute(ctx, gatewayObject, event); err != nil {
+			if checkedRouteTemporary(err) {
+				s.retryEvent(ctx, event, replyDenied, eventBackoff(event.AttemptCount))
+				return nil, nil, false, nil
+			}
+			return nil, nil, false, s.expireDispatchEvent(ctx, event, replyDenied)
+		}
+	} else if !compatibleChatGateway(gatewayObject) {
+		return nil, nil, false, s.expireDispatchEvent(ctx, event, replyDenied)
+	}
 	return binding, agent, true, nil
 }
 
@@ -1073,6 +1097,15 @@ func (s *Service) expireGatewayEvent(
 		return s.EventStore.ExpireGatewayEvent(ctx, event.Namespace, event.ID, owner, reason, now)
 	}
 	expiresAt := gatewayDeliveryExpiresAt(event.ExpiresAt, now, s.Config)
+	if !checkedReplyAllowed(reason) {
+		gate, err := s.checkedProjection(ctx, event)
+		if err != nil {
+			return err
+		}
+		if gate {
+			reason = heldReply
+		}
+	}
 	deliveryID := gatewayDeliveryID(event, "expiry")
 	createdAt := now
 	if event.State == store.GatewayEventExpired && event.CompletedAt != nil {
@@ -1345,6 +1378,7 @@ func (s *Service) projectTerminal(
 	kind := protocol.DeliveryKindError
 	role := "assistant"
 	messageID := "gateway:" + event.ID + ":error"
+	unsafeResult := false
 	text := terminalErrorText(task.Status.Phase, task.Status.Message)
 	if task.Status.Phase == corev1alpha1.TaskPhaseSucceeded {
 		resultReady := false
@@ -1352,6 +1386,7 @@ func (s *Service) projectTerminal(
 			result, err := s.ResultStore.GetResult(ctx, task.Namespace, task.Name)
 			if err == nil {
 				resultReady = true
+				unsafeResult = !checkedReplyAllowed(string(result))
 				text = boundedText(string(result))
 				if strings.TrimSpace(text) == "" {
 					text = "The task completed without a text response."
@@ -1367,6 +1402,17 @@ func (s *Service) projectTerminal(
 				return false, errGatewayResultNotReady
 			}
 			text = "The task completed, but its response could not be retrieved. Please try again."
+		}
+	}
+	if unsafeResult || !checkedReplyAllowed(text) {
+		gate, err := s.checkedProjection(ctx, event)
+		if err != nil {
+			return false, err
+		}
+		if gate {
+			text = heldReply
+			kind = protocol.DeliveryKindError
+			messageID = "gateway:" + event.ID + ":error"
 		}
 	}
 	deliveryID := gatewayDeliveryID(event, kind)
@@ -1498,6 +1544,14 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		Kind:             delivery.Kind, AccountID: delivery.AccountID, ContextID: delivery.ContextID, ThreadID: delivery.ThreadID,
 		ReplyTarget: delivery.ReplyTarget, Text: delivery.Text, Metadata: cloneMetadata(delivery.Metadata),
 	}
+	if err := s.checkChatDelivery(ctx, object, delivery); err != nil {
+		if checkedRouteTemporary(err) {
+			return s.retryOrDeadLetterDelivery(ctx, delivery, replyDenied, time.Now().UTC())
+		}
+		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
+		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, replyDenied, time.Now().UTC())
+	}
+	stampChatDelivery(object, &request)
 	if delivery.TaskName == "" {
 		request.TaskRef = nil
 	}
@@ -1705,7 +1759,11 @@ func deriveSessionName(object *gatewayv1alpha1.Gateway, binding *gatewayv1alpha1
 	if mode == "" {
 		mode = gatewayv1alpha1.GatewaySessionContext
 	}
+
 	parts := []string{string(object.UID), string(binding.UID), string(mode)}
+	if checkedGateway(object) {
+		parts = append(parts, replyGateStamp, fmt.Sprint(object.Generation), fmt.Sprint(binding.Generation))
+	}
 	switch mode {
 	case gatewayv1alpha1.GatewaySessionEphemeral:
 		parts = append(parts, event.ExternalEventID)

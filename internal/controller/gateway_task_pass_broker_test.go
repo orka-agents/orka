@@ -106,6 +106,7 @@ func testProductionBrokerGatewayTaskPass(t *testing.T, scenario string) {
 		task.Labels = template.Labels
 		task.Annotations = template.Annotations
 		task.Spec.SessionRef = template.Spec.SessionRef.DeepCopy()
+		task.Spec.SessionRef.MaxMessages = store.GatewayTranscriptMessageLimit
 		task.Spec.RequestedBy = template.Spec.RequestedBy.DeepCopy()
 		task.Spec.RequestedBy.Issuer = "gateway.orka.ai/default/default-namespace-uid/chat/gateway-uid"
 		now := time.Now().UTC()

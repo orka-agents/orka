@@ -1,0 +1,13 @@
+# This fixture builds from the in-repo SQLite store, which the production
+# build context covers, plus its own sources under test/.
+**
+!go.mod
+!go.sum
+!internal/**
+!pkg/**
+!test/
+!test/fixtures/
+!test/fixtures/storageadapter/
+!test/fixtures/storageadapter/**
+**/*_test.go
+**/testdata

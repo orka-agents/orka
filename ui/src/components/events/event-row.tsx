@@ -55,17 +55,17 @@ export function EventRow({ event, showTask, taskLink, onFork, onCopy }: EventRow
   const hasDisclosure = Boolean(contentJson || event.contentText)
 
   return (
-    <div className="group/event rounded-md border bg-card px-3 py-2 text-sm" data-testid="event-row">
+    <div className="group/event border-b border-border px-1 py-3 text-sm" data-testid="event-row">
       <div className="flex items-start gap-2">
         <span className="mt-0.5">
           <SeverityIcon severity={event.severity} />
         </span>
-        <span className="mt-0.5 w-12 shrink-0 select-none font-mono text-xs text-muted-foreground" title={`sequence ${event.seq}`}>
+        <span className="mt-0.5 w-12 shrink-0 select-none font-mono text-xs text-muted-foreground tabular-nums" title={`sequence ${event.seq}`}>
           #{event.seq}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-medium">{event.type}</span>
+            <span className="font-mono text-[13px] font-semibold">{event.type}</span>
             <Badge variant="secondary" className="text-[10px]">
               {EXECUTION_EVENT_CATEGORY_LABELS[category]}
             </Badge>
@@ -94,7 +94,7 @@ export function EventRow({ event, showTask, taskLink, onFork, onCopy }: EventRow
             )}
           </div>
           {(hasDisclosure || onFork || onCopy) && (
-            <div className="mt-1.5 flex items-center gap-3">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-2">
               {hasDisclosure && (
                 <button
                   type="button"
@@ -130,10 +130,10 @@ export function EventRow({ event, showTask, taskLink, onFork, onCopy }: EventRow
           {expanded && (
             <div className="mt-1.5 space-y-2" id={payloadId}>
               {event.contentText && (
-                <pre className="overflow-x-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{event.contentText}</pre>
+                <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-code p-4 font-mono text-xs leading-[1.65] text-code-foreground [overflow-wrap:anywhere]">{event.contentText}</pre>
               )}
               {contentJson && (
-                <pre className="overflow-x-auto rounded bg-muted p-2 text-xs" data-testid="event-payload">{contentJson}</pre>
+                <pre className="max-h-96 overflow-auto rounded-lg bg-code p-4 font-mono text-xs leading-[1.65] text-code-foreground" data-testid="event-payload">{contentJson}</pre>
               )}
             </div>
           )}

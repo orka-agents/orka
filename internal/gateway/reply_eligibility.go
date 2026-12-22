@@ -23,6 +23,9 @@ func (s *Service) resolveReplyOrigin(ctx context.Context, task *corev1alpha1.Tas
 	}
 	switch task.Status.Phase {
 	case "", corev1alpha1.TaskPhasePending, corev1alpha1.TaskPhaseRunning:
+	case corev1alpha1.TaskPhaseFinalizing, corev1alpha1.TaskPhaseSucceeded, corev1alpha1.TaskPhaseFailed,
+		corev1alpha1.TaskPhaseScheduled, corev1alpha1.TaskPhaseCancelled:
+		fallthrough
 	default:
 		return nil, nil
 	}

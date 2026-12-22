@@ -96,7 +96,7 @@ describe('RepositoryList', () => {
     expect(screen.getByText('30s ago')).toBeInTheDocument()
   })
 
-  it('titles each card with the RepositoryScan name so scans of one repository stay distinct', () => {
+  it('titles each row with the RepositoryScan name so scans of one repository stay distinct', () => {
     mockUseRepositoryScans.mockReturnValue({
       isLoading: false,
       data: {
@@ -114,7 +114,7 @@ describe('RepositoryList', () => {
     expect(screen.getAllByText('https://github.com/example/demo-repo · main')).toHaveLength(2)
   })
 
-  it('keeps the card icon full size beside a long repository name', () => {
+  it('sets a long repository name in mono so it wraps instead of widening the table', () => {
     const longName = 'payments-platform-ledger-reconciliation-service-main-branch'
     mockUseRepositoryScans.mockReturnValue({
       isLoading: false,
@@ -123,11 +123,10 @@ describe('RepositoryList', () => {
 
     render(<RepositoryList />)
 
-    const icon = screen.getByRole('link', { name: longName }).parentElement?.querySelector('svg')
-    expect(icon).toHaveClass('h-5', 'w-5', 'shrink-0')
+    expect(screen.getByRole('link', { name: longName })).toHaveClass('font-mono')
   })
 
-  it('names the Ready=False reason on an errored repository card', () => {
+  it('names the Ready=False reason on an errored repository row', () => {
     mockUseRepositoryScans.mockReturnValue({
       isLoading: false,
       data: {

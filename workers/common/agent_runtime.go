@@ -78,7 +78,19 @@ func SetupGitCredentials() {
 	}
 }
 
+func validateGitPositionalArguments(values ...string) error {
+	for _, value := range values {
+		if strings.HasPrefix(strings.TrimSpace(value), "-") || strings.ContainsAny(value, "\x00\r\n") {
+			return fmt.Errorf("git repository, branch, and ref values must not start with '-' or contain control characters")
+		}
+	}
+	return nil
+}
+
 func CloneRepo(ctx context.Context, cfg *WorkspaceConfig, workspaceDir string) error {
+	if err := validateGitPositionalArguments(cfg.GitRepo, cfg.GitBranch, cfg.GitRef); err != nil {
+		return err
+	}
 	if info, err := os.Stat(filepath.Join(workspaceDir, ".git")); err == nil && (info.IsDir() || info.Mode().IsRegular()) {
 		fmt.Printf("Reusing existing git repo at %s (sandbox workspace reuse)\n", workspaceDir)
 		if err := validateReusedGitRemote(ctx, workspaceDir, cfg.GitRepo); err != nil {
@@ -118,7 +130,7 @@ func CloneRepo(ctx context.Context, cfg *WorkspaceConfig, workspaceDir string) e
 	if cfg.GitRef == "" || cfg.ShallowGitRef {
 		args = append(args, "--depth=1")
 	}
-	args = append(args, cfg.GitRepo, workspaceDir)
+	args = append(args, "--", cfg.GitRepo, workspaceDir)
 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Stdout = os.Stdout
@@ -235,7 +247,7 @@ func gitRemoteForError(remote string) string {
 
 func fetchGitRefShallow(ctx context.Context, workspaceDir, ref string) (gitRefFetchMode, error) {
 	fetch := func(depth int, refspec string) error {
-		return execGitContext(ctx, workspaceDir, "fetch", fmt.Sprintf("--depth=%d", depth), "origin", refspec)
+		return execGitContext(ctx, workspaceDir, "fetch", fmt.Sprintf("--depth=%d", depth), "--", "origin", refspec)
 	}
 	if !isFullHexGitObjectID(ref) {
 		if branch, ok := gitBranchNameFromRef(ctx, workspaceDir, ref); ok {
@@ -263,7 +275,7 @@ func fetchGitRefShallow(ctx context.Context, workspaceDir, ref string) (gitRefFe
 func fetchGitRefWithArgs(ctx context.Context, workspaceDir, ref string, fetchArgs []string) (gitRefFetchMode, error) {
 	fetch := func(refspec string) error {
 		args := append([]string{"fetch"}, fetchArgs...)
-		args = append(args, "origin", refspec)
+		args = append(args, "--", "origin", refspec)
 		return execGitContext(ctx, workspaceDir, args...)
 	}
 	if !isFullHexGitObjectID(ref) {
@@ -375,7 +387,7 @@ func remoteBranchesContainRef(ctx context.Context, workspaceDir, ref string) boo
 func refreshReusedGitBranch(ctx context.Context, workspaceDir, branch string) error {
 	branch = strings.TrimSpace(branch)
 	refspec := fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", branch, branch)
-	if err := execGitContext(ctx, workspaceDir, "fetch", "origin", refspec); err != nil {
+	if err := execGitContext(ctx, workspaceDir, "fetch", "--", "origin", refspec); err != nil {
 		return fmt.Errorf("git fetch branch %q on reused workspace failed: %w", branch, err)
 	}
 

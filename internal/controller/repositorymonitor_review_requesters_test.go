@@ -577,29 +577,36 @@ func TestRepositoryMonitorReviewRequestersGateRepairLabels(t *testing.T) {
 		{name: "a writer in CODEOWNERS can start a reviewing repair", codeOwners: "* @maintainer\n", wantPermitted: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			github := &repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(tt.codeOwners), collaborators: map[string]string{"maintainer": "write"}}
+			github := &repositoryMonitorRequestersGitHub{codeOwners: repositoryMonitorRequestersOwners(tt.codeOwners), collaborators: map[string]string{"maintainer": "write", "reader": "read"}}
 			github.labeledWith("maintainer", "orka:fix", labelledAt)
+			github.labeledWith("reader", "orka:fix-second", labelledAt.Add(time.Minute))
 			h := newRepositoryMonitorRequestersHarness(t, "repair-requesters", github, func(m *corev1alpha1.RepositoryMonitor) {
-				m.Spec.Repair.IncludeLabels = []string{"orka:fix"}
+				m.Spec.Repair.IncludeLabels = []string{"orka:fix", "orka:fix-second"}
 			})
-			pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:fix"}}
-			permitted, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, true)
+			pr := repositoryMonitorPullRequest{Number: 7, State: "open", BaseBranch: "main", HeadSHA: "head7", Labels: []string{"orka:fix", "orka:fix-second"}}
+			permitted, _, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if permitted != tt.wantPermitted {
 				t.Fatalf("permitted = %t, want %t", permitted, tt.wantPermitted)
 			}
-			ciOnly, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, false)
+			ciOnly, _, err := h.reconciler.repositoryMonitorRepairLabelActorPermitted(h.ctx, h.monitor, "orka-agents", "orka", pr, h.monitor.Spec.Repair.IncludeLabels, false)
 			if err != nil || !ciOnly {
 				t.Fatalf("permitted without review = %t err=%v, want the permission check alone", ciOnly, err)
 			}
-			refusal, err := h.reconciler.repositoryMonitorLabelledRepairRefusal(h.ctx, h.monitor, "orka-agents", "orka", pr, true, true)
+			refusal, actor, err := h.reconciler.repositoryMonitorLabelledRepairRefusal(h.ctx, h.monitor, "orka-agents", "orka", pr, true, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if wantRefusal := !tt.wantPermitted; (refusal == repositoryMonitorRepairSkipLabelActorNotPermitted) != wantRefusal {
 				t.Fatalf("labelled full repair refusal = %q, want refused = %t", refusal, wantRefusal)
+			}
+			if !tt.wantPermitted {
+				metadata := repositoryMonitorRepairRefusalMetadata(refusal, actor, nil)
+				if actor.permission != "write" || repositoryMonitorEventPolicy(h.monitor, repositoryMonitorPullRequestKind, metadata) != "spec.review.requesters" {
+					t.Fatalf("refusal = %#v, want the writer's role and the requester policy", metadata)
+				}
 			}
 		})
 	}

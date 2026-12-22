@@ -1,11 +1,10 @@
 import { http, HttpResponse } from 'msw'
+import { serveTasks } from './task-list'
 
 const API = '/api/v1'
 
 export const handlers = [
-  http.get(`${API}/tasks`, () => {
-    return HttpResponse.json({ items: [], metadata: {} })
-  }),
+  serveTasks([]),
   http.get(`${API}/tasks/:id`, ({ params }) => {
     return HttpResponse.json({
       metadata: { name: params.id, namespace: 'default', uid: 'uid-1' },

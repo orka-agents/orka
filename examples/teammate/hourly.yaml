@@ -1,0 +1,31 @@
+apiVersion: core.orka.ai/v1alpha1
+kind: Task
+metadata:
+  annotations:
+    orka.ai/disable-coordination-tool-injection: "true"
+  name: handbook-hourly
+spec:
+  type: agent
+  agentRef:
+    name: handbook-reader
+  schedule: "0 * * * *"
+  timeZone: UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulRunsHistoryLimit: 3
+  failedRunsHistoryLimit: 1
+  timeout: 10m
+  sessionRef:
+    name: handbook-notes
+    create: true
+    append: true
+    maxMessages: 50
+  workspace:
+    intent: read
+    gitRepo: https://github.com/example/project.git
+    ref: 0123456789abcdef0123456789abcdef01234567
+  prompt: |
+    Review one setup step from the README or contributor guide.
+    Pick a step not covered in earlier reports if possible.
+    Report what a newcomer should do, cite the source and flag any missing prerequisite.
+    If there is nothing new to cover, say so.

@@ -92,6 +92,7 @@ type mcpServer struct {
 	replayHeaders   []string
 	resultWait      time.Duration
 	createdTaskWait time.Duration
+	teammates       bool
 }
 
 type mcpRequest struct {
@@ -172,14 +173,7 @@ func newMCPServer(handler fasthttp.RequestHandler, cfg MCPServerConfig) *mcpServ
 }
 
 func mcpAllowedOrigins(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return []string{"*"}
-	}
-	origins := strings.Split(raw, ",")
-	for i := range origins {
-		origins[i] = strings.TrimSpace(origins[i])
-	}
-	return origins
+	return apiCORSAllowedOrigins(raw)
 }
 
 func (m *mcpServer) originAllowed(origin string) bool {
@@ -530,7 +524,7 @@ func (m *mcpServer) dispatch(call *mcpCall) (any, error) {
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{mcpFieldTools: mcpToolDefinitions()}, nil
+		return map[string]any{mcpFieldTools: m.toolDefinitions()}, nil
 	case mcpMethodToolsCall:
 		return m.callTool(call)
 	case "tasks/get":

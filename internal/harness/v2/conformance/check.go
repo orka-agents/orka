@@ -451,6 +451,9 @@ func getCapabilities(ctx context.Context, client *http.Client, baseURL string) (
 	if err := response.Validate(); err != nil {
 		return nil, fmt.Errorf("validate capabilities response: %w", err)
 	}
+	if !response.ProviderHostedTools.IsZero() {
+		return nil, fmt.Errorf("runtime returned providerHostedTools without an opt-in request")
+	}
 	return &response, nil
 }
 

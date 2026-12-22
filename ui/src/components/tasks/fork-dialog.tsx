@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { GitFork, ArrowRight } from 'lucide-react'
 import { useForkTask } from '@/hooks/use-execution-events'
 import { ApiError } from '@/lib/api-client'
@@ -116,7 +117,7 @@ export function ForkDialog({ taskId, event, afterSeq: checkpointSeq, open, onOpe
               to="/tasks/$taskId"
               params={{ taskId: created.newTaskName }}
               onClick={() => handleOpenChange(false)}
-              className="inline-flex items-center gap-1 rounded-md border bg-card px-3 py-2 text-sm font-medium text-primary hover:underline"
+              className="inline-flex items-center gap-1 rounded-md border-[1.5px] border-foreground bg-background px-3 py-2 text-sm font-medium text-primary hover:underline"
             >
               {created.newTaskName} <ArrowRight className="h-4 w-4" />
             </Link>
@@ -129,17 +130,16 @@ export function ForkDialog({ taskId, event, afterSeq: checkpointSeq, open, onOpe
         ) : (
           <div className="space-y-3">
             <div className="space-y-1">
-              <label htmlFor="fork-name" className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="fork-name" className="label-mono text-muted-foreground">
                 New task name (optional)
               </label>
-              <input
+              <Input
                 id="fork-name"
                 type="text"
                 value={newTaskName}
                 onChange={(e) => setNewTaskName(e.target.value)}
                 placeholder="auto-generated if blank"
-                className="h-9 w-full rounded-md border bg-background px-3 text-sm aria-invalid:border-destructive"
-                disabled={fork.isPending}
+                               disabled={fork.isPending}
                 aria-invalid={nameError ? true : undefined}
                 aria-describedby={nameError ? 'fork-name-error' : undefined}
               />
@@ -148,21 +148,20 @@ export function ForkDialog({ taskId, event, afterSeq: checkpointSeq, open, onOpe
               )}
             </div>
             <div className="space-y-1">
-              <label htmlFor="fork-agent" className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="fork-agent" className="label-mono text-muted-foreground">
                 Agent override (optional)
               </label>
-              <input
+              <Input
                 id="fork-agent"
                 type="text"
                 value={agentName}
                 onChange={(e) => setAgentName(e.target.value)}
                 placeholder="keep source agent if blank"
-                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                disabled={fork.isPending}
+                               disabled={fork.isPending}
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="fork-prompt" className="text-xs font-medium text-muted-foreground">
+              <label htmlFor="fork-prompt" className="label-mono text-muted-foreground">
                 Prompt override (optional)
               </label>
               <textarea
@@ -171,12 +170,12 @@ export function ForkDialog({ taskId, event, afterSeq: checkpointSeq, open, onOpe
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="keep source prompt if blank"
                 rows={3}
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                className="w-full rounded-md border-[1.5px] border-foreground bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 disabled={fork.isPending}
               />
             </div>
             {error && (
-              <p className="rounded-md border border-status-failed/40 bg-status-failed-bg px-3 py-2 text-xs text-status-failed">
+              <p className="rounded-md border border-status-failed bg-status-failed-bg px-3 py-2 text-xs text-status-failed">
                 {error}
               </p>
             )}

@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen } from '@/test/test-utils'
+import { act, fireEvent, render, screen } from '@/test/test-utils'
 
 vi.mock('zustand/middleware', async () => {
   const actual = await vi.importActual('zustand/middleware')
   return { ...actual, persist: (fn: any) => fn }
 })
 
-const mockNavigate = vi.fn()
+const mockNavigate = vi.fn().mockResolvedValue(undefined)
 let mockPathname = '/'
 let mockSearchStr = ''
 
@@ -17,14 +17,18 @@ vi.mock('@tanstack/react-router', async () => {
     createRootRoute: (opts: any) => opts,
     Link: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
     useNavigate: () => mockNavigate,
-    useLocation: () => ({ pathname: mockPathname, searchStr: mockSearchStr, hash: window.location.hash.slice(1) }),
+    useLocation: () => ({
+      pathname: mockPathname, searchStr: mockSearchStr, hash: window.location.hash.slice(1),
+      href: mockPathname + mockSearchStr + window.location.hash,
+    }),
     Outlet: () => <div data-testid="outlet" />,
   }
 })
 
 import { useUIStore } from '@/stores/ui'
 import { useAuthStore } from '@/stores/auth'
-import { captureHashToken, takeHashToken } from '@/lib/login-return'
+import { captureHashToken, hasPendingHashToken, takeHashToken } from '@/lib/login-return'
+import lightIcon from '@/assets/favicon-light.svg?inline'
 import { Route } from './__root'
 
 describe('__root route', () => {
@@ -78,10 +82,29 @@ describe('__root route', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 
+  it('switches the tab icon on the login page and follows the system when selected', () => {
+    mockPathname = '/login'
+    const icon = document.createElement('link')
+    icon.id = 'app-icon'
+    icon.rel = 'icon'
+    document.head.append(icon)
+    const RootComponent = Route.component!
+    try {
+      render(<RootComponent />)
+      expect(icon).toHaveAttribute('href', lightIcon)
+      act(() => useUIStore.getState().setTheme('dark'))
+      expect(icon).toHaveAttribute('href', '/favicon.svg')
+      act(() => useUIStore.getState().setTheme('system'))
+      expect(icon).toHaveAttribute('href', lightIcon)
+    } finally {
+      icon.remove()
+    }
+  })
+
   it('renders layout when authenticated', () => {
     const RootComponent = Route.component!
     render(<RootComponent />)
-    expect(screen.getByText('Dashboard')).toBeInTheDocument()
+    expect(screen.getByText('Home')).toBeInTheDocument()
     expect(screen.getByTestId('outlet')).toBeInTheDocument()
   })
 
@@ -128,6 +151,37 @@ describe('__root route', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' })
     expect(container.querySelector('[data-testid="outlet"]')).not.toBeInTheDocument()
     window.history.replaceState(null, '', '/')
+  })
+
+  it('keeps a pending identity change in memory when the sign-in redirect needs a retry', async () => {
+    window.history.replaceState(null, '', '/tasks#token=new-token')
+    captureHashToken()
+    mockPathname = '/tasks'
+    mockNavigate.mockRejectedValueOnce(new Error('navigation failed'))
+    const RootComponent = Route.component!
+    render(<RootComponent />)
+    const retry = await screen.findByRole('button', { name: /try again/i })
+    expect(hasPendingHashToken()).toBe(true)
+    expect(screen.queryByText('Dashboard')).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    expect(mockNavigate).toHaveBeenCalledTimes(2)
+    expect(mockNavigate).toHaveBeenLastCalledWith({ to: '/login' })
+    expect(hasPendingHashToken()).toBe(true)
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('starts a new sign-in redirect after leaving a failed destination', async () => {
+    useAuthStore.setState({ token: null })
+    mockPathname = '/tasks'
+    mockNavigate.mockRejectedValueOnce(new Error('navigation failed'))
+    const RootComponent = Route.component!
+    const { rerender } = render(<RootComponent />)
+    await screen.findByRole('button', { name: /try again/i })
+    mockPathname = '/agents'
+    rerender(<RootComponent />)
+    expect(mockNavigate).toHaveBeenCalledTimes(2)
+    expect(sessionStorage.getItem('orka-login-return')).toBe('/agents')
+    expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument()
   })
 
   it('renders Outlet on /login path without token', () => {

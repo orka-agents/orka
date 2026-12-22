@@ -31,6 +31,19 @@ with urllib.request.urlopen(request, timeout=2) as response:
 print("ready")
 `
 
+func waitForToolValidated(name string) {
+	EventuallyWithOffset(1, func(g Gomega) {
+		cmd := exec.Command("kubectl", "get", "tool", name, "-n", namespace, "-o",
+			`jsonpath={.metadata.generation}/{.status.conditions[?(@.type=="Available")].observedGeneration}/{.status.conditions[?(@.type=="Available")].reason}`)
+		output, err := utils.Run(cmd)
+		g.Expect(err).NotTo(HaveOccurred())
+		parts := strings.Split(strings.TrimSpace(output), "/")
+		g.Expect(parts).To(HaveLen(3))
+		g.Expect(parts[1]).To(Equal(parts[0]))
+		g.Expect(parts[2]).NotTo(BeElementOf("", "InvalidConfiguration"))
+	}, 2*time.Minute, time.Second).Should(Succeed(), "Tool %s did not pass validation for its current generation", name)
+}
+
 var _ = Describe("Tools and Configuration", Ordered, func() {
 	const (
 		searchTaskName    = "e2e-tool-search"
@@ -332,6 +345,9 @@ var _ = Describe("Tools and Configuration", Ordered, func() {
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(output).To(Equal(customToolName))
 		}, 30*time.Second, time.Second).Should(Succeed())
+
+		By("waiting for the Tool to pass validation for its current generation")
+		waitForToolValidated(customToolName)
 
 		By("creating an AI task that uses the custom tool")
 		taskManifest := fmt.Sprintf(`{

@@ -7,11 +7,17 @@ export function rememberLoginReturn(path: string) {
   }
 }
 
-export function takeLoginReturn(fragment = ''): string {
+export function clearLoginReturn() {
+  try {
+    sessionStorage.removeItem(loginReturnKey)
+  } catch {
+  }
+}
+
+export function loginReturn(fragment = ''): string {
   let path: string | null = null
   try {
     path = sessionStorage.getItem(loginReturnKey)
-    sessionStorage.removeItem(loginReturnKey)
   } catch {
   }
   if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\') || path.startsWith('/login')) {

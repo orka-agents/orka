@@ -111,9 +111,16 @@ func buildRuntimeSessionMCPConfigurationWithRegistry(
 	if agent.Spec.Coordination != nil {
 		approval.RequiredTools = sortedUnique(agent.Spec.Coordination.ApprovalRequiredTools)
 	}
-	return buildMCPPolicyConfigurationWithRegistry(
+	configuration, err := buildMCPPolicyConfigurationWithRegistry(
 		ctx, reader, task.Namespace, profile, allowed, disallowed, allowBash, approval, registry,
 	)
+	if err != nil {
+		return harnessv2.MCPPolicyConfiguration{}, err
+	}
+	if err := enforceTeammateBrokerConfiguration(ctx, reader, task, agent, configuration); err != nil {
+		return harnessv2.MCPPolicyConfiguration{}, err
+	}
+	return configuration, nil
 }
 
 func buildExternalRuntimeSessionMCPConfigurationWithRegistry(
@@ -143,7 +150,14 @@ func buildExternalRuntimeSessionMCPConfigurationWithRegistry(
 			fmt.Errorf("task allowedTools do not exactly match the registered external AgentRuntime MCP policy"),
 		)
 	}
-	return buildAgentRuntimeMCPConfigurationWithRegistry(ctx, reader, runtime, profile, registry)
+	configuration, err := buildAgentRuntimeMCPConfigurationWithRegistry(ctx, reader, runtime, profile, registry)
+	if err != nil {
+		return harnessv2.MCPPolicyConfiguration{}, err
+	}
+	if err := enforceTeammateBrokerConfiguration(ctx, reader, task, agent, configuration); err != nil {
+		return harnessv2.MCPPolicyConfiguration{}, err
+	}
+	return configuration, nil
 }
 
 func buildAgentRuntimeMCPConfigurationWithRegistry(
@@ -386,6 +400,10 @@ func buildCanonicalMCPToolDescriptors(
 	descriptors := make([]harnessv2.MCPToolDescriptor, 0, len(allowed))
 	for _, name := range allowed {
 		if !policy.Allows(name) {
+			continue
+		}
+		if name == teammateBrokerToolName {
+			descriptors = append(descriptors, teammateBrokerReadDescriptor())
 			continue
 		}
 		if registry != nil {

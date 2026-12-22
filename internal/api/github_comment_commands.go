@@ -220,7 +220,7 @@ func (h *Handlers) finishRepositoryMonitorCommandRecording(ctx context.Context, 
 	if command.Status != githubCommandStatusAccepted {
 		return nil
 	}
-	if err := h.repositoryMonitorStore.UpdateCommandEvent(ctx, command); err != nil {
+	if err := h.commitRepositoryMonitorCommentDecision(ctx, monitor, command); err != nil {
 		command.Status = githubCommandStatusRecording
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to accept repository monitor command: %v", err))
 	}

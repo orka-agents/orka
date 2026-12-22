@@ -76,6 +76,8 @@ admission_endpoints="${work_dir}/orka-admission-endpoints.json"
 admission_webhooks_source="${work_dir}/orka-admission-webhooks.yaml"
 admission_webhooks_rendered="${work_dir}/orka-admission-webhooks-rendered.json"
 admission_webhooks_manifest="${work_dir}/orka-admission-webhooks.json"
+existing_admission_webhooks="${work_dir}/existing-orka-admission-webhooks.json"
+teammate_mark_inventory="${work_dir}/teammate-mark-inventory.json"
 admission_smoke_request="${work_dir}/orka-admission-smoke-request.json"
 admission_smoke_response="${work_dir}/orka-admission-smoke-response.json"
 admission_proxy_log="${work_dir}/kubectl-proxy.log"
@@ -450,13 +452,14 @@ render_admission_webhooks() {
       }
   ' "${admission_webhooks_rendered}" >"${admission_webhooks_manifest}"
 
-  jq -e --slurpfile tls "${admission_tls_secret}" '
+  jq -e --slurpfile tls "${admission_tls_secret}" \
+    --arg quoted_controller "'system:serviceaccount:orka-system:orka-controller-manager'" '
     ($tls[0].data["ca.crt"]) as $ca |
     ([.items[] | select(.kind == "ValidatingAdmissionPolicy")] | length) == 0 and
     ([.items[] | select(.kind == "ValidatingAdmissionPolicyBinding")] | length) == 0 and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration")] | length) == 1 and
-    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[]] | length) == 9 and
-    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[].name] | unique | length) == 9 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[]] | length) == 13 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[].name] | unique | length) == 13 and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
       select(.name == "namespaceexecutionmode.core.orka.ai")] | length) == 0 and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
@@ -472,6 +475,31 @@ render_admission_webhooks() {
              .clientConfig.service.path == "/validate-core-orka-ai-v1alpha1-agenthost" and
              .rules == [{"operations":["CREATE","UPDATE"],"apiGroups":["core.orka.ai"],"apiVersions":["v1alpha1"],"resources":["agenthosts"],"scope":"Namespaced"}])] | length) == 1 and
     ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
+      select(.name == "teammate.core.orka.ai" and
+             .clientConfig.service.path == "/validate-core-orka-ai-v1alpha1-teammate" and
+             .rules == [{"operations":["CREATE","UPDATE"],"apiGroups":["core.orka.ai"],"apiVersions":["v1alpha1"],"resources":["teammates","teammates/status"],"scope":"Namespaced"}])] | length) == 1 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
+      select(.name == "teammatededication.core.orka.ai" and
+             .clientConfig.service.path == "/validate-core-orka-ai-v1alpha1-teammate-dedication" and
+             .rules == [
+               {"operations":["CREATE","UPDATE"],"apiGroups":["core.orka.ai"],"apiVersions":["v1alpha1"],"resources":["agents","agents/status"],"scope":"Namespaced"},
+               {"operations":["CREATE","UPDATE"],"apiGroups":[""],"apiVersions":["v1"],"resources":["serviceaccounts"],"scope":"Namespaced"}
+             ] and
+             ([.matchConditions[]?.name] == ["carries-teammate-only-mark"]))] | length) == 1 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
+      select(.name == "teammatereference.core.orka.ai" and
+             .clientConfig.service.path == "/validate-core-orka-ai-v1alpha1-teammate-reference" and
+             .rules == [
+               {"operations":["CREATE","UPDATE"],"apiGroups":["core.orka.ai"],"apiVersions":["v1alpha1"],"resources":["repositorymonitors","repositoryscans","outboundaccesspolicies"],"scope":"Namespaced"},
+               {"operations":["CREATE","UPDATE"],"apiGroups":["gateway.orka.ai"],"apiVersions":["v1alpha1"],"resources":["gatewaybindings"],"scope":"Namespaced"}
+             ])] | length) == 1 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
+      select(.name == "teammateidentity.core.orka.ai" and
+             .clientConfig.service.path == "/validate-core-orka-ai-v1alpha1-teammate-identity" and
+             .rules == [{"operations":["CREATE","UPDATE","DELETE"],"apiGroups":["core.orka.ai","gateway.orka.ai"],"apiVersions":["*"],"resources":["*/*"],"scope":"*"}] and
+             ([.matchConditions[]?.name] == ["caller-is-an-untrusted-serviceaccount"]) and
+             (.matchConditions[0].expression | contains($quoted_controller)))] | length) == 1 and
+    ([.items[] | select(.kind == "ValidatingWebhookConfiguration") | .webhooks[] |
       select(.name == "checkpointsourceuse.workspace.orka.ai" and
              .clientConfig.service.path == "/validate-workspace-orka-ai-v1alpha1-checkpoint-source-use" and
              .rules == [{"operations":["CREATE"],"apiGroups":["workspace.orka.ai"],"apiVersions":["v1alpha1"],"resources":["executionworkspacecheckpoints"],"scope":"Namespaced"}])] | length) == 1 and
@@ -481,9 +509,47 @@ render_admission_webhooks() {
              .rules == [{"operations":["CREATE","UPDATE","DELETE"],"apiGroups":[""],"apiVersions":["v1"],"resources":["secrets"],"scope":"Namespaced"}] and
              .objectSelector.matchExpressions == [{"key":"workspace.orka.ai/attachment-for","operator":"Exists"}])] | length) == 1
   ' "${admission_webhooks_manifest}" >/dev/null || {
-    echo "admission wave must contain exactly nine unique, fail-closed, CA-pinned orka-admission webhooks, including AgentHost selection, checkpoint source authorization and attachment Secret protection, with namespace-mode claims and ACP workspace coordination Leases enforced by admission policies in the workload wave and no legacy coexistence policies" >&2
+    echo "admission wave must contain exactly thirteen unique, fail-closed, CA-pinned orka-admission webhooks, including AgentHost selection, the four Teammate guards, checkpoint source authorization and attachment Secret protection, with namespace-mode claims and ACP workspace coordination Leases enforced by admission policies in the workload wave and no legacy coexistence policies" >&2
     return 1
   }
+}
+
+require_no_preexisting_teammate_marks() {
+  local agent_crd marked resource
+  local -a resources=(serviceaccounts)
+
+  if ! "${kubectl}" get validatingwebhookconfiguration orka-admission \
+    --ignore-not-found -o json >"${existing_admission_webhooks}"; then
+    echo "unable to inspect the installed orka-admission webhooks" >&2
+    return 1
+  fi
+  if [[ -s "${existing_admission_webhooks}" ]] && jq -e '
+    any(.webhooks[]?; .name == "teammatededication.core.orka.ai")
+  ' "${existing_admission_webhooks}" >/dev/null; then
+    return 0
+  fi
+
+  if ! agent_crd="$("${kubectl}" get customresourcedefinition agents.core.orka.ai --ignore-not-found -o name)"; then
+    echo "unable to inspect the agents.core.orka.ai CustomResourceDefinition" >&2
+    return 1
+  fi
+  if [[ -n "${agent_crd}" ]]; then
+    resources+=(agents.core.orka.ai)
+  fi
+  for resource in "${resources[@]}"; do
+    if ! "${kubectl}" get "${resource}" --all-namespaces -o json >"${teammate_mark_inventory}" \
+      || ! marked="$(jq -er --arg resource "${resource}" '
+        [.items[] | select((.metadata.annotations // {}) | has("orka.ai/teammate-only")) |
+          "\($resource) \(.metadata.namespace)/\(.metadata.name)"] | join(", ")
+      ' "${teammate_mark_inventory}")"; then
+      echo "unable to inventory orka.ai/teammate-only marks on ${resource}" >&2
+      return 1
+    fi
+    if [[ -n "${marked}" ]]; then
+      echo "replace objects marked orka.ai/teammate-only before the Teammate guards are installed: ${marked}" >&2
+      return 1
+    fi
+  done
 }
 
 wait_for_admission_endpoints() {
@@ -628,6 +694,10 @@ smoke_admission_handlers() {
 /validate-core-orka-ai-v1alpha1-agent-contract|core.orka.ai|v1alpha1|Agent|agents
 /validate-core-orka-ai-v1alpha1-agentruntime-contract|core.orka.ai|v1alpha1|AgentRuntime|agentruntimes
 /validate-core-orka-ai-v1alpha1-task-execution-authority|core.orka.ai|v1alpha1|Task|tasks-execution-authority
+/validate-core-orka-ai-v1alpha1-teammate|core.orka.ai|v1alpha1|Teammate|teammates
+/validate-core-orka-ai-v1alpha1-teammate-dedication||v1|ServiceAccount|serviceaccounts
+/validate-core-orka-ai-v1alpha1-teammate-reference|core.orka.ai|v1alpha1|RepositoryMonitor|repositorymonitors
+/validate-core-orka-ai-v1alpha1-teammate-identity|core.orka.ai|v1alpha1|Teammate|teammates-identity
 EOF_ADMISSION_HANDLERS
   stop_admission_proxy
 }
@@ -644,6 +714,7 @@ ensure_snapshot_secret
 wait_for_admission_endpoints
 smoke_admission_handlers
 render_admission_webhooks
+require_no_preexisting_teammate_marks
 "${kubectl}" apply -f "${admission_webhooks_manifest}"
 "${kubectl}" apply -f "${workload_prerequisite_manifest}"
 wait_for_workload_dependencies

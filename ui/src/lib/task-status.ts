@@ -70,7 +70,7 @@ const PHASE_STYLES: Record<TaskPhase, PhaseStyle> = {
   },
 }
 
-export function phaseStyle(phase?: TaskPhase | string): PhaseStyle {
+export function phaseStyle(phase?: TaskPhase): PhaseStyle {
   return PHASE_STYLES[phase as TaskPhase] ?? PHASE_STYLES.Pending
 }
 
@@ -102,7 +102,7 @@ const TYPE_STYLES: Record<TaskType, TypeStyle> = {
   },
 }
 
-export function typeStyle(type?: TaskType | string): TypeStyle {
+export function typeStyle(type?: TaskType): TypeStyle {
   return TYPE_STYLES[type as TaskType] ?? TYPE_STYLES.container
 }
 

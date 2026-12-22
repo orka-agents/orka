@@ -168,7 +168,7 @@ func TestRepositoryMonitorReviewContextTruncatesPatchOnLineBoundary(t *testing.T
 
 func TestRepositoryMonitorReviewContextFromFilesCapsTotalBytes(t *testing.T) {
 	t.Parallel()
-	bigPatch := "@@ -1,5 +1,5 @@\n" + strings.Repeat("+"+strings.Repeat("y", 118)+"\n", 480)
+	bigPatch := "@@ -0,0 +1,480 @@\n" + strings.Repeat("+"+strings.Repeat("y", 118)+"\n", 480)
 	files := make([]repositoryMonitorPullRequestFileResponse, 0, repositoryMonitorReviewContextMaxFiles)
 	for i := range cap(files) {
 		files = append(files, repositoryMonitorPullRequestFileResponse{Filename: fmt.Sprintf("pkg/big%03d.go", i), Status: repositoryMonitorReviewContextTestAdded, Additions: 480, Patch: bigPatch})
@@ -505,7 +505,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 		}
 		switch r.URL.Path {
 		case reviewContextTestFilesPath:
-			_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"logo.png","status":"added","additions":0,"deletions":0}]}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(`{"number":7,"state":"open","base":{"ref":"main","sha":"base7","repo":{"full_name":"orka-agents/orka"}},"head":{"ref":"feature","sha":"head7","repo":{"full_name":"orka-agents/orka"}}}`))
 		default:
@@ -519,7 +519,7 @@ func TestRepositoryMonitorBuildReviewContextUsesPatchesWhenHeadIsStable(t *testi
 	if err != nil {
 		t.Fatalf("buildRepositoryMonitorReviewContext() error = %v", err)
 	}
-	if got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
+	if got.MergeBaseSHA != "ancestor" || got.ContextUnavailable != "" || got.ChangedFileCount != 2 || len(got.Files) != 2 {
 		t.Fatalf("context = %#v, want two files and no unavailable marker", got)
 	}
 	if got.Files[0].Patch != "@@ -1 +1 @@\n-a\n+b" || got.Files[0].Deletions != 1 || got.Files[1].PatchOmitted != repositoryMonitorReviewContextPatchUnavailable {
@@ -700,16 +700,20 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/repos/orka-agents/orka/compare/old...head7":
+			_, _ = w.Write([]byte(`{"status":"ahead","files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
 		case reviewContextTestFilesPath:
 			status := int(fixture.filesStatus.Load())
 			w.WriteHeader(status)
 			if status == http.StatusOK {
-				_, _ = w.Write([]byte(`{"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
+				_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"ancestor"},"files":[{"filename":"main.go","status":"modified","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"message":"boom"}`))
 		case reviewContextTestPullPath:
 			_, _ = w.Write([]byte(repositoryMonitorReviewContextTestPullRequestJSON(repositoryMonitorReviewContextTestHead)))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}}`))
 		default:
 			t.Errorf("unexpected GitHub request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -717,7 +721,7 @@ func newRepositoryMonitorReviewContextAdoptionFixture(t *testing.T) *repositoryM
 	}))
 	t.Cleanup(server.Close)
 	fixture.reconciler = &RepositoryMonitorReconciler{
-		Client:           fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).WithObjects(repositoryMonitorControllerObjects(monitor)...).Build(),
+		Client:           withRepositoryMonitorTaskUIDs(fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&corev1alpha1.RepositoryMonitor{}).WithObjects(repositoryMonitorControllerObjects(monitor)...).Build()),
 		Scheme:           scheme,
 		Store:            setupControllerSQLiteStore(t),
 		GitHubAPIBaseURL: server.URL,
@@ -875,6 +879,101 @@ func TestRepositoryMonitorReviewContextRemovedFileWithoutPatchMarksChangeSetInco
 	}
 }
 
+func TestRepositoryMonitorReviewPromptIncludesVerdictCalibration(t *testing.T) {
+	t.Parallel()
+	pr := repositoryMonitorPullRequest{Number: 7, BaseSHA: "base", HeadSHA: "head"}
+	files := []repositoryMonitorPullRequestFileResponse{{Filename: "a.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-old\n+new"}}
+	reviewContext := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files)
+	reviewContext.MergeBaseSHA = "ancestor"
+	incremental := repositoryMonitorReviewPlan{
+		Mode: repositoryMonitorReviewModeIncremental, Base: &store.ReviewRecord{HeadSHA: "base-sha"}, Delta: files,
+		BaseSHA: pr.BaseSHA, MergeBaseSHA: reviewContext.MergeBaseSHA, BaseFiles: repositoryMonitorReviewContextReviewedFiles(reviewContext),
+	}
+
+	for _, tc := range []struct {
+		name      string
+		threshold string
+		plan      repositoryMonitorReviewPlan
+		wantAll   []string
+		forbidAll []string
+	}{
+		{
+			name:      "default P1",
+			threshold: "",
+			wantAll: []string{
+				"blocking threshold (P1)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P1 or above`,
+				`Do not return verdict "needs_changes" for P2/P3 suggestions`,
+				`validation and completeness requirements below are satisfied`,
+			},
+		},
+		{
+			name:      "P0 only",
+			threshold: "P0",
+			wantAll: []string{
+				"blocking threshold (P0)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P0 or above`,
+				`Do not return verdict "needs_changes" for P1/P2/P3 findings`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`},
+		},
+		{
+			name:      "P2 blocking full review",
+			threshold: "P2",
+			wantAll: []string{
+				"blocking threshold (P2)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P2 or above`,
+				`Do not return verdict "needs_changes" for P3 suggestions, stylistic preferences`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`, `P2/P3 findings are non-blocking`, `outside changed lines`},
+		},
+		{
+			name:      "P2 blocking incremental review",
+			threshold: "P2",
+			plan:      incremental,
+			wantAll: []string{
+				"blocking threshold (P2)",
+				`Do not return verdict "needs_changes" for P3 suggestions, P2 findings outside changed lines`,
+			},
+		},
+		{
+			name:      "P3 blocking full review",
+			threshold: "P3",
+			wantAll: []string{
+				"blocking threshold (P3)",
+				`Reserve verdict "needs_changes" for PRs with at least one concrete defect at priority P3 or above`,
+				`Do not return verdict "needs_changes" for speculative concerns`,
+			},
+			forbidAll: []string{`for P2/P3 suggestions`, `for P3 suggestions`, `outside changed lines`},
+		},
+		{
+			name:      "P3 blocking incremental review",
+			threshold: "P3",
+			plan:      incremental,
+			wantAll: []string{
+				"blocking threshold (P3)",
+				`Do not return verdict "needs_changes" for P2/P3 findings outside changed lines or speculative concerns`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor := repositoryMonitorInventoryTestMonitor()
+			monitor.Spec.Review.BlockingPriority = tc.threshold
+			prompt := buildRepositoryMonitorReviewPrompt(monitor, repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, reviewContext, tc.plan)
+			for _, want := range tc.wantAll {
+				if !strings.Contains(prompt, want) {
+					t.Fatalf("review prompt for %s missing %q", tc.name, want)
+				}
+			}
+			for _, forbid := range tc.forbidAll {
+				if strings.Contains(prompt, forbid) {
+					t.Fatalf("review prompt for %s contains contradictory clause %q", tc.name, forbid)
+				}
+			}
+		})
+	}
+}
+
 func TestRepositoryMonitorReviewVerdictGateReason(t *testing.T) {
 	t.Parallel()
 	complete := "review\n" + renderRepositoryMonitorReviewContext(repositoryMonitorReviewContext{
@@ -922,7 +1021,7 @@ func TestRepositoryMonitorReviewContextStripsFormatRunesBeforeRedacting(t *testi
 func TestRepositoryMonitorReviewContextDeletedLineStartingWithDashesIsNotAHeader(t *testing.T) {
 	t.Parallel()
 	patch := "@@ -1 +1 @@\n---api_key=0123456789abcdef0123\n+clean\n"
-	if !repositoryMonitorReviewContextDeletedLinesAltered(patch) {
+	if !repositoryMonitorReviewContextDeletedLinesAltered(patch, repositoryMonitorReviewContextSanitize(patch)) {
 		t.Fatalf("deleted line beginning with dashes was skipped as a file header")
 	}
 }
@@ -979,5 +1078,154 @@ func TestRepositoryMonitorReviewContextWithholdsCredentialSpanningPatchLines(t *
 	clean := "+description: >-\n+  folded prose line one\n+  and line two\n"
 	if got := repositoryMonitorReviewContextSanitize(clean); got != clean {
 		t.Fatalf("sanitize(%q) = %q, want unchanged", clean, got)
+	}
+}
+
+func TestRepositoryMonitorReviewContextSanitizesCappedPatches(t *testing.T) {
+	t.Parallel()
+	files := make([]repositoryMonitorPullRequestFileResponse, repositoryMonitorReviewContextMaxFiles+1)
+	for i := range files {
+		files[i] = repositoryMonitorPullRequestFileResponse{
+			Filename: fmt.Sprintf("file-%03d.txt", i), Status: repositoryMonitorReviewContextStatusAdded,
+			Additions: 1, Patch: "@@ -0,0 +1 @@\n+new",
+		}
+	}
+	last := len(files) - 1
+	files[last].Patch += "\x01"
+	got := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, repositoryMonitorReviewContextTestPR(), files)
+	if len(got.Files) != len(files) || got.Files[last].PatchOmitted != repositoryMonitorReviewContextPatchCapped || got.Files[last].Patch != "" {
+		t.Fatal("expected the last file identity only")
+	}
+	if got.RawPatches || got.Truncated.Files || got.Truncated.Bytes {
+		t.Fatal("sanitization beyond the patch cap must disable raw patch reuse without losing the added file")
+	}
+}
+
+func TestRepositoryMonitorReviewContextStopsAtFirstPatchOverflow(t *testing.T) {
+	t.Parallel()
+	files := []repositoryMonitorPullRequestFileResponse{
+		repositoryMonitorReviewContextTestFile("a", "x"),
+		repositoryMonitorReviewContextTestFile("b", strings.Repeat("<&>", 100)),
+		repositoryMonitorReviewContextTestFile("c", "z"),
+	}
+	pr := repositoryMonitorReviewContextTestPR()
+	got := repositoryMonitorReviewContextFromFilesWithin(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files, 1024)
+	if len(got.Files) != len(files) || !got.Truncated.Bytes || got.Files[0].Patch != files[0].Patch {
+		t.Fatal("expected all file identities and the first short patch")
+	}
+	for _, entry := range got.Files[1:] {
+		if entry.Patch != "" || entry.PatchOmitted != repositoryMonitorReviewContextPatchTruncated {
+			t.Fatal("a later patch bypassed the byte budget")
+		}
+	}
+}
+
+func BenchmarkRepositoryMonitorReviewContext(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"Prose", "-old documentation line %03d for entry %03d\n+revised documentation line %03d for entry %03d\n"},
+		{"Code", "-items[%03d] = read(%03d)\n+items[%03d] = load(%03d)\n"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			pr := repositoryMonitorReviewContextTestPR()
+			files := make([]repositoryMonitorPullRequestFileResponse, repositoryMonitorReviewContextMaxFiles+25)
+			var bytes int64
+			for i := range files {
+				var patch strings.Builder
+				patch.WriteString("@@ -1,24 +1,24 @@\n")
+				for j := range 24 {
+					fmt.Fprintf(&patch, tc.body, j, i, j, i)
+				}
+				bytes += int64(patch.Len())
+				files[i] = repositoryMonitorPullRequestFileResponse{
+					Filename: fmt.Sprintf("pkg/%03d/file.go", i), Status: repositoryMonitorReviewContextStatusModified,
+					Additions: 24, Deletions: 24, Patch: patch.String(),
+				}
+			}
+			b.SetBytes(bytes)
+			b.ReportAllocs()
+			for b.Loop() {
+				got := repositoryMonitorReviewContextFromFiles(repositoryMonitorReviewContextTestOwner, repositoryMonitorReviewContextTestName, pr, files)
+				if len(got.Files) != len(files) || !got.RawPatches || got.Files[0].Patch == "" || got.Files[len(files)-1].PatchOmitted != repositoryMonitorReviewContextPatchCapped {
+					b.Fatal("lost the review context or its patch limit")
+				}
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskAdoptionPreservesUnavailableRescan(t *testing.T) {
+	t.Parallel()
+	for _, ancestor := range []string{"ancestor", "different"} {
+		t.Run(ancestor, func(t *testing.T) {
+			f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+			old := f.pr
+			old.HeadSHA = "old"
+			prior := repositoryMonitorReviewIngestTestTask("prior", f.monitor.Name, old.Number, old.HeadSHA)
+			diff := repositoryMonitorReviewContextFromFiles("orka-agents", "orka", old, []repositoryMonitorPullRequestFileResponse{{Filename: "main.go", Status: "modified", Additions: 1, Deletions: 1, Patch: "@@ -1 +1 @@\n-p\n+a"}})
+			diff.MergeBaseSHA = ancestor
+			prior.Spec.Prompt = "review\n" + renderRepositoryMonitorReviewContext(diff) + "\n"
+			if err := f.reconciler.Create(t.Context(), prior); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.reconciler.Store.CreateReviewRecord(t.Context(), &store.ReviewRecord{ID: prior.Name, TaskName: prior.Name, MonitorName: f.monitor.Name, MonitorNamespace: f.monitor.Namespace, Kind: repositoryMonitorPullRequestKind, Number: old.Number, HeadSHA: old.HeadSHA, Verdict: repositoryMonitorReviewVerdictPassed}); err != nil {
+				t.Fatal(err)
+			}
+			f.filesStatus.Store(http.StatusBadGateway)
+			name, created, err := f.create(t)
+			if err != nil || !created {
+				t.Fatalf("create = %v, %v", created, err)
+			}
+			var task corev1alpha1.Task
+			if err := f.reconciler.Get(t.Context(), types.NamespacedName{Namespace: f.monitor.Namespace, Name: name}, &task); err != nil {
+				t.Fatal(err)
+			}
+			if task.Annotations[repositoryMonitorAnnotationReviewMode] != repositoryMonitorReviewModeFull || task.Annotations[repositoryMonitorAnnotationReviewBase] != prior.Name {
+				t.Fatal("missing full rescan binding")
+			}
+			f.filesStatus.Store(http.StatusOK)
+			if got, created, err := f.create(t); err != nil || created || got != name {
+				t.Fatalf("adoption = %q %v %v", got, created, err)
+			}
+			f.rewritePrompt(t, name, func(prompt string) string { return prompt + "edited" })
+			if _, _, err := f.create(t); err == nil {
+				t.Fatal("adopted altered rescan")
+			}
+		})
+	}
+}
+
+func TestRepositoryMonitorReviewTaskAdoptionMatchesLegacyFullPrompt(t *testing.T) {
+	t.Parallel()
+	f := newRepositoryMonitorReviewContextAdoptionFixture(t)
+	name, created, err := f.create(t)
+	if err != nil || !created {
+		t.Fatalf("create = %v, %v", created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "ancestor" {
+			t.Fatal("missing current merge base")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.MergeBaseSHA = ""
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if got, created, err := f.create(t); err != nil || created || got != name {
+		t.Fatalf("legacy adoption = %q, %v, %v", got, created, err)
+	}
+	f.rewritePrompt(t, name, func(prompt string) string {
+		current, ok := repositoryMonitorReviewPromptContext(prompt)
+		if !ok || current.MergeBaseSHA != "" {
+			t.Fatal("legacy context was not preserved")
+		}
+		embedded := renderRepositoryMonitorReviewContext(current)
+		current.Files[0].Patch = "@@ -1 +1 @@\n-a\n+edited"
+		return strings.Replace(prompt, embedded, renderRepositoryMonitorReviewContext(current), 1)
+	})
+	if _, _, err := f.create(t); err == nil {
+		t.Fatal("adopted altered legacy evidence")
 	}
 }

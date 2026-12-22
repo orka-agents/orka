@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,5 +63,53 @@ func TestLoadConfigFromEnvUsesCredentialBrokerWithoutCredentialVolume(t *testing
 	}
 	if config.CredentialBrokerURL != "https://orka-api.example" || config.CredentialRoot != "" {
 		t.Fatalf("credential delivery config = %#v", config)
+	}
+}
+
+func TestBrokerCredentialProviderPassesThroughFrozenAuthorityCodes(t *testing.T) {
+	bearer := strings.Repeat("b", 32)
+	request := CredentialMaterialRequest{
+		ParentOperation: OperationPublicationPreflight,
+		Metadata:        OperationMetadata{Namespace: "default", PublicationID: "publication", OperationID: "preflight"},
+		Reference:       CredentialReference{Name: "git-token", Kind: CredentialHTTPExtraHeader, Role: CredentialRoleTargetRead},
+	}
+	for _, test := range []struct {
+		name          string
+		status        int
+		body          string
+		wantCode      string
+		wantRetryable bool
+	}{
+		{name: "missing", status: http.StatusGone, body: `{"error":"credential_secret_missing"}`, wantCode: "credential_secret_missing"},
+		{name: "replaced", status: http.StatusGone, body: `{"error":"credential_secret_replaced"}`, wantCode: "credential_secret_replaced"},
+		{name: "authority changed", status: http.StatusGone, body: `{"error":"credential_authority_changed"}`, wantCode: "credential_authority_changed"},
+		{name: "authority unverified", status: http.StatusGone, body: `{"error":"credential_authority_unverified"}`, wantCode: "credential_authority_unverified"},
+		{name: "unavailable", status: http.StatusServiceUnavailable, body: `{"error":"credential_broker_unavailable"}`, wantCode: "credential_broker_unavailable", wantRetryable: true},
+		{name: "unknown gone code", status: http.StatusGone, body: `{"error":"credential_version_changed"}`, wantCode: "credential_broker_rejected"},
+		{name: "code under another status", status: http.StatusForbidden, body: `{"error":"credential_authority_changed"}`, wantCode: "credential_broker_rejected"},
+		{name: "unavailable code under gone", status: http.StatusGone, body: `{"error":"credential_broker_unavailable"}`, wantCode: "credential_broker_rejected"},
+		{name: "undecodable", status: http.StatusGone, body: `not json`, wantCode: "credential_broker_rejected"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			provider, err := newBrokerCredentialProvider(server.URL, server.Client(), []byte(bearer), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = provider.Read(context.Background(), request)
+			typed, ok := errors.AsType[*operationError](err)
+			if !ok {
+				t.Fatalf("Read() error = %v, want an operation error", err)
+			}
+			if typed.code != test.wantCode || typed.status != test.status || typed.retryable != test.wantRetryable {
+				t.Fatalf("Read() error = code %q status %d retryable %v, want %q %d %v",
+					typed.code, typed.status, typed.retryable, test.wantCode, test.status, test.wantRetryable)
+			}
+		})
 	}
 }

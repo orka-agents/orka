@@ -424,7 +424,12 @@ func TestJournalRecoveryScansOnlyCurrentPromptTail(t *testing.T) {
 func TestJournalRedactsCredentialSplitAcrossPlanUpdates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	eventStore := storetest.NewFakeExecutionEventStore()
+	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "split-plan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	eventStore := sqlite.NewStore(db, "split-plan")
 	state, err := (Journal{EventStore: eventStore, MapContext: testMapContext()}).Open(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -440,7 +445,7 @@ func TestJournalRedactsCredentialSplitAcrossPlanUpdates(t *testing.T) {
 	if projection := state.ProjectPlanUpdate(*first.Update.Plan); !strings.Contains(projection.Document, prefix) {
 		t.Fatalf("first plan projection = %q, want published prefix", projection.Document)
 	}
-	if appended, isNew, err := state.AppendUpdateIfNew(ctx, first); err != nil || !isNew || appended == nil {
+	if appended, isNew, err := state.AppendUpdateWithPlanIfNew(ctx, first, 1); err != nil || !isNew || appended == nil {
 		t.Fatalf("append first plan = %#v new=%t err=%v", appended, isNew, err)
 	}
 
@@ -455,8 +460,23 @@ func TestJournalRedactsCredentialSplitAcrossPlanUpdates(t *testing.T) {
 		!strings.Contains(projection.Document, executionevents.ExecutionEventRedactedValue) {
 		t.Fatalf("second plan projection exposed completing fragment: %q", projection.Document)
 	}
-	if appended, isNew, err := state.AppendUpdateIfNew(ctx, second); err != nil || !isNew || appended == nil {
-		t.Fatalf("append second plan = %#v new=%t err=%v", appended, isNew, err)
+	appended, isNew, err := state.AppendUpdateWithPlanIfNew(ctx, second, 2)
+	if err != nil || !isNew || appended == nil {
+		t.Fatalf("append second plan: new=%t err=%v", isNew, err)
+	}
+	if appended.ContentText != projection.EventDocument || appended.Summary != projection.Summary {
+		t.Fatal("plan event differs from the history-aware projection")
+	}
+	if _, isNew, err := state.AppendUpdateWithPlanIfNew(ctx, second, 3); err != nil || isNew {
+		t.Fatalf("replay second plan: new=%t err=%v", isNew, err)
+	}
+	persisted, err := eventStore.GetPlan(ctx, testJournalNamespace, testJournalTaskName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Iteration != 2 || persisted.Summary != projection.Summary || persisted.PlanDocument != projection.Document ||
+		persisted.ProgressPct != projection.ProgressPct || persisted.GoalComplete != projection.GoalComplete {
+		t.Fatal("persisted plan differs from the original history-aware projection")
 	}
 
 	third := testUpdateEvent(4, second.Identity.Timestamp.Add(time.Millisecond), harnessv2.UpdateEvent{
@@ -600,6 +620,82 @@ func TestJournalFailsClosedAcrossSessionTaskTurns(t *testing.T) {
 	if strings.Contains(appended.Summary+appended.ContentText+string(appended.Content), suffix) ||
 		!strings.Contains(appended.ContentText, executionevents.ExecutionEventRedactedValue) {
 		t.Fatalf("continued session fragment was not failed closed: %#v", appended)
+	}
+}
+
+func TestJournalPreservesCanonicalToolKindAcrossSessionTaskTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	eventStore := storetest.NewFakeExecutionEventStore()
+	mapCtx := testMapContext()
+	firstState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := testJournalSecretPrefix
+	suffix := strings.Repeat("b", 24)
+	first := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdatePlan,
+		Plan: &harnessv2.PlanUpdate{Entries: []harnessv2.PlanEntry{{
+			Content: prefix, Status: harnessv2.PlanEntryInProgress,
+		}}},
+	})
+	if appended, isNew, err := firstState.AppendUpdateIfNew(ctx, first); err != nil || !isNew || appended == nil ||
+		!strings.Contains(appended.ContentText, prefix) {
+		t.Fatalf("first Task did not publish the first fragment: new=%t err=%v", isNew, err)
+	}
+
+	mapCtx.TaskName = testJournalSecondTaskName
+	mapCtx.StreamID = testJournalSecondTaskName
+	secondState, err := (Journal{EventStore: eventStore, MapContext: mapCtx}).Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !secondState.logicalFieldHistorySaturated {
+		t.Fatal("continued session journal did not enter fail-closed redaction mode")
+	}
+	second := testUpdateEvent(2, first.Identity.Timestamp.Add(time.Millisecond), harnessv2.UpdateEvent{
+		Kind: harnessv2.UpdateToolCallUpdate,
+		ToolCall: &harnessv2.ToolCallUpdate{
+			ToolCallID: "call-second-turn", Title: suffix, Kind: "execute", Status: harnessv2.ToolCallStatusCompleted,
+			Content: []harnessv2.ContentBlock{{Type: harnessv2.ContentBlockText, Text: suffix}},
+		},
+	})
+	second.Identity.TaskUID = "task-uid-2"
+	second.Identity.PromptID = "prompt-2"
+	if _, isNew, err := secondState.AppendUpdateIfNew(ctx, second); err != nil || !isNew {
+		t.Fatalf("append second Task tool event: new=%t err=%v", isNew, err)
+	}
+	listed, err := eventStore.ListExecutionEvents(ctx, store.ExecutionEventFilter{
+		Namespace: mapCtx.Namespace, StreamType: store.ExecutionEventStreamTypeTask, StreamID: mapCtx.StreamID, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].Type != executionevents.ExecutionEventTypeToolCallCompleted {
+		t.Fatal("expected one persisted completed tool event in the second Task")
+	}
+	persisted := listed[0]
+	var content struct {
+		Title    string `json:"title"`
+		ToolKind string `json:"toolKind"`
+	}
+	if err := json.Unmarshal(persisted.Content, &content); err != nil {
+		t.Fatal(err)
+	}
+	if content.ToolKind != "execute" || persisted.ToolName != "execute" {
+		t.Fatalf("persisted toolKind = %q, toolName = %q, want both execute", content.ToolKind, persisted.ToolName)
+	}
+	redacted := executionevents.ExecutionEventRedactedValue
+	if content.Title != redacted || persisted.Summary != redacted || persisted.ContentText != redacted {
+		t.Fatal("persisted title, summary and output must remain redacted")
+	}
+	encoded, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), suffix) {
+		t.Fatal("persisted event contains the second credential fragment")
 	}
 }
 
@@ -1047,6 +1143,7 @@ func TestJournalRedactsCredentialSplitIntoTerminalLifecycle(t *testing.T) {
 				}
 			case harnessv2.EventOutcomeUnknown:
 				terminal.OutcomeUnknown = &harnessv2.OutcomeUnknownEvent{Code: testJournalRuntimeCode, Message: suffix}
+			case harnessv2.EventAccepted, harnessv2.EventUpdate, harnessv2.EventPermissionRequested:
 			}
 			if appended, isNew, err := state.AppendPromptLifecycleIfNew(ctx, terminal); err != nil || !isNew || appended == nil {
 				t.Fatalf("append terminal lifecycle = %#v new=%t err=%v", appended, isNew, err)
@@ -1364,6 +1461,57 @@ func TestJournalReconcilesAnAppendThatOutlivedItsDeadline(t *testing.T) {
 	}
 	if !state.HasUpdate(event) {
 		t.Fatal("journal did not remember the reconciled update")
+	}
+}
+
+func TestJournalStrictDeadlineDoesNotExtendFailedAppendReconciliation(t *testing.T) {
+	t.Parallel()
+	for _, blockList := range []bool{false, true} {
+		t.Run(fmt.Sprintf("blockList=%t", blockList), func(t *testing.T) {
+			eventStore := &stallingAppendEventStore{ExecutionEventStore: storetest.NewFakeExecutionEventStore()}
+			state, err := (Journal{EventStore: eventStore, MapContext: testMapContext(), StrictCallerDeadline: true}).Open(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			listsBefore := eventStore.listCalls
+			eventStore.blockList, eventStore.failAppends, eventStore.skipCommit = blockList, blockList, !blockList
+			eventStore.listStarted = make(chan struct{}, 1)
+			event := testUpdateEvent(2, time.Now().UTC(), harnessv2.UpdateEvent{
+				Kind: harnessv2.UpdateUsage, Usage: &harnessv2.UsageUpdate{InputTokens: 10},
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, _, err := state.AppendUpdateIfNew(ctx, event)
+				result <- err
+			}()
+			watchdog, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			if blockList {
+				select {
+				case <-eventStore.listStarted:
+				case <-watchdog.Done():
+					t.Fatal("reconciliation did not start")
+				}
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("append error = %v, want deadline exceeded", err)
+				}
+			case <-watchdog.Done():
+				t.Fatal("append reconciliation exceeded the caller deadline")
+			}
+			wantLists := 0
+			if blockList {
+				wantLists = 1
+			}
+			if eventStore.appendCalls != 1 || eventStore.listCalls-listsBefore != wantLists || state.HasUpdate(event) {
+				t.Fatalf("appends = %d and reconcile lists = %d, want 1 and %d without recording the update",
+					eventStore.appendCalls, eventStore.listCalls-listsBefore, wantLists)
+			}
+		})
 	}
 }
 

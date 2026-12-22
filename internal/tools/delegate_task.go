@@ -880,6 +880,9 @@ func (t *DelegateTaskTool) Execute(ctx context.Context, args json.RawMessage) (s
 	if err != nil {
 		return "", err
 	}
+	if err := t.reserveDelegationBudget(ctx, dc, childTask); err != nil {
+		return "", err
+	}
 	if childTokenExchangeEnabled {
 		markChildTransactionTokenPending(childTask)
 		if err := t.prepareChildTransactionToken(ctx, dc.parentTask, childTask, "delegateTask", dc.args.Agent); err != nil {
