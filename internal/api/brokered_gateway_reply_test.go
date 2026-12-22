@@ -35,6 +35,7 @@ func newBrokeredReplyFixture(t *testing.T) (*brokeredDataFixture, *gatewayruntim
 	task.Annotations = map[string]string{gatewayruntime.TaskGatewayEventAnnotation: "gev-reply", gatewayruntime.TaskGatewayExternalEvent: "external", gatewayruntime.TaskGatewaySession: "session", gatewayruntime.TaskGatewayNameAnnotation: "chat", gatewayruntime.TaskGatewayBindingAnnotation: "room"}
 	task.Spec = corev1alpha1.TaskSpec{Type: corev1alpha1.TaskTypeAgent, AgentRef: &corev1alpha1.AgentReference{Name: "agent"}, SessionRef: &corev1alpha1.SessionReference{Name: "session", ThroughMessageID: "gateway:gev-reply:user", PromptIncluded: true}, RequestedBy: &corev1alpha1.RequestedBy{Issuer: "gateway.orka.ai/" + task.Namespace + "/ns-uid/chat/gateway-uid", Subject: "sender", Groups: []string{"gateway:chat"}, Roles: []string{"gateway-sender"}}}
 	task.Status = corev1alpha1.TaskStatus{Phase: corev1alpha1.TaskPhaseRunning}
+	f.credentials.TaskPhase = task.Status.Phase
 	require.NoError(t, f.kube.Update(t.Context(), task))
 	require.NoError(t, f.kube.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: task.Namespace, UID: "ns-uid"}}))
 	require.NoError(t, f.kube.Create(t.Context(), &gatewayv1alpha1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "chat", Namespace: task.Namespace, UID: "gateway-uid", Generation: 1}, Status: gatewayv1alpha1.GatewayStatus{Ready: true, ObservedGeneration: 1, ObservedCapabilities: &gatewayv1alpha1.GatewayObservedCapabilities{ContractVersion: protocol.Version, Capabilities: gatewayv1alpha1.GatewayCapabilities{InterimDelivery: true}}}}))

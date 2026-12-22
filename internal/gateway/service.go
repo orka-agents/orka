@@ -1673,19 +1673,19 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		return s.completeGatewayDelivery(ctx, delivery, adapterResult.ProviderMessageID, outcomeAt)
 	case protocol.DeliveryStatusRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("retryable_error").Inc()
-		return s.retryOrDeadLetterDelivery(ctx, delivery, adapterResult.Message, outcomeAt)
+		return s.retryOrDeadLetterDelivery(ctx, delivery, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	case protocol.DeliveryStatusNonRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
 		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, deliveryRefusalMessage(adapterResult, request), outcomeAt)
+		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, deliveryErrorMessage(adapterResult, request), outcomeAt)
 	default:
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "adapter returned an unsupported result", outcomeAt)
 	}
 }
 
-func deliveryRefusalMessage(result *protocol.DeliveryResponse, request protocol.DeliveryRequest) string {
-	if strings.TrimSpace(result.Message) == "" && request.Metadata[protocol.ReplyGateMetadataKey] == protocol.ReplyGateCheckedV1 {
-		return "adapter refused checked delivery"
+func deliveryErrorMessage(result *protocol.DeliveryResponse, request protocol.DeliveryRequest) string {
+	if request.Metadata[protocol.ReplyGateMetadataKey] == protocol.ReplyGateCheckedV1 {
+		return "adapter did not confirm checked delivery"
 	}
 	return result.Message
 }

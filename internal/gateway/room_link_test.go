@@ -206,15 +206,27 @@ func TestRoomRestartUsesOperatorPinsAndUpdatedReplyPolicy(t *testing.T) {
 	writeRule("agent-configuration", "public")
 	writeRule("identifier-patterns", "test-person-[0-9]+")
 	writeRule("denied-terms", "synthetic-denied")
+	for name, valid := range map[string]string{
+		"agent-configuration": "public", "identifier-patterns": "test-person-[0-9]+", "denied-terms": "synthetic-denied",
+	} {
+		writeRule(name, "  \n")
+		require.Error(t, initService().ConfigureRooms(path, directory, room.scope))
+		writeRule(name, valid)
+	}
+	writeRule("agent-configuration", "private")
+	require.Error(t, initService().ConfigureRooms(path, directory, room.scope))
+	writeRule("agent-configuration", "public")
 	s = initService()
 	require.NoError(t, s.ConfigureRooms(path, directory, room.scope))
 	f := &checkedDeliveryFixture{service: s, db: db, adapter: adapter}
 	startRoomTurn(t, f)
 	require.Equal(t, room.link.digest(), f.event.RoomLinkDigest)
+	before := gatewayMessageCounterValue(t, gatewayRoomRefusalsTotal)
 	for _, text := range []string{"A SYNTHETIC-DENIED term", "test-person-123"} {
 		_, err = s.EnqueueTaskMessage(ctx, "default", f.task.Name, string(f.task.UID), "blocked", text)
 		require.Error(t, err)
 	}
+	require.Equal(t, before+2, gatewayMessageCounterValue(t, gatewayRoomRefusalsTotal))
 	require.ErrorIs(t, s.DeliverOnce(ctx), storagev1.ErrNotFound)
 	id := f.queue(t, protocol.DeliveryKindMessage)
 	writeRule("denied-terms", "checked update")

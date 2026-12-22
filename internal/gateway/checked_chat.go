@@ -55,6 +55,9 @@ func (s *Service) checkedMessageError(ctx context.Context, g *gatewayv1alpha1.Ga
 		return nil
 	}
 	if !s.allowsRoomReply(g, raw, text) || !checkedReplyAllowed(raw) || !checkedReplyAllowed(text) {
+		if isRoomGateway(g) {
+			gatewayRoomRefusalsTotal.Inc()
+		}
 		return &HTTPError{Code: http.StatusBadRequest, Message: replyDenied}
 	}
 	if err := s.validateCheckedRoute(ctx, g, event); err != nil {
