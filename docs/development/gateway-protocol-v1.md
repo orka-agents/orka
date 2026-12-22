@@ -25,7 +25,13 @@ each provider send, pins the original conversation and persists send attempts an
 receipts across restarts. An uncertain send must never be repeated. Check membership
 again on every retry after a confirmed rejection.
 
-Set `spec.replyGate: Checked` on that Gateway. Orka validates the route and plain text
+When membership has changed, return a non-retryable delivery error with a fixed,
+non-sensitive message. If the adapter cannot verify the audience, withhold the
+send. A later attempt after a temporary read failure must verify it again.
+Do not use HTTP authentication errors to report membership changes.
+
+Set `spec.replyGate: Checked` on that Gateway, or `TeammateRoom` for a linked room.
+Orka validates the route and plain text
 before delivery and adds `metadata.orkaReplyGate: checked-v1` to the outbound request.
 The adapter must reject a missing or different marker. The marker is reserved and
 does not replace either direction of bearer authentication. Use a separate endpoint

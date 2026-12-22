@@ -1677,10 +1677,17 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 	case protocol.DeliveryStatusNonRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
 		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
-		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, adapterResult.Message, outcomeAt)
+		return s.DeliveryStore.MarkGatewayDeliveryTerminal(ctx, delivery.Namespace, delivery.ID, s.Owner, store.GatewayDeliveryDeadLettered, deliveryRefusalMessage(adapterResult, request), outcomeAt)
 	default:
 		return s.retryOrDeadLetterDelivery(ctx, delivery, "adapter returned an unsupported result", outcomeAt)
 	}
+}
+
+func deliveryRefusalMessage(result *protocol.DeliveryResponse, request protocol.DeliveryRequest) string {
+	if strings.TrimSpace(result.Message) == "" && request.Metadata[protocol.ReplyGateMetadataKey] == protocol.ReplyGateCheckedV1 {
+		return "adapter refused checked delivery"
+	}
+	return result.Message
 }
 
 func (s *Service) completeGatewayDelivery(

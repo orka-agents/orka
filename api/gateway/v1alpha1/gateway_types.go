@@ -59,7 +59,7 @@ type GatewayCapabilities struct {
 	IdempotentDelivery bool `json:"idempotentDelivery,omitempty"`
 
 	// VerifiedAudience indicates that the adapter verifies the complete pinned private audience on ingress and on every
-	// send attempt, and holds durable send-once receipts. It requires a Gateway with replyGate Checked.
+	// send attempt, and holds durable send-once receipts. It requires replyGate Checked or TeammateRoom.
 	// +optional
 	VerifiedAudience bool `json:"verifiedAudience,omitempty"`
 }
@@ -192,7 +192,7 @@ type GatewaySpec struct {
 	// OutboundAuthRef authenticates Orka calls to the adapter.
 	OutboundAuthRef GatewayBearerAuthReference `json:"outboundAuthRef"`
 
-	// ReplyGate opts this Gateway into checked replies. Checked requires an adapter that advertises verifiedAudience.
+	// ReplyGate opts this Gateway into checked replies. Checked and TeammateRoom require an adapter that advertises verifiedAudience.
 	// Empty keeps the existing reply behavior and is incompatible with an adapter that advertises verifiedAudience.
 	// +kubebuilder:validation:Enum="";Checked;TeammateRoom
 	// +optional

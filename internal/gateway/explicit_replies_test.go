@@ -138,6 +138,10 @@ func TestExplicitRepliesRejection(t *testing.T) {
 			a.Spec.Tools = []corev1alpha1.ToolReference{{Name: aitools.GatewayReplyToolName, Enabled: &disabled}}
 		}), explicitRepliesForbidden},
 		{"built-in default", builtIn(corev1alpha1.AgentCLIRuntime{}), ""},
+		{"built-in ignores disabled native tool", agentChange(func(a *corev1alpha1.Agent) {
+			a.Spec.Runtime = &corev1alpha1.AgentCLIRuntime{Type: corev1alpha1.AgentRuntimeClaude}
+			a.Spec.Tools = []corev1alpha1.ToolReference{{Name: aitools.GatewayReplyToolName, Enabled: &disabled}}
+		}), ""},
 		{"built-in listed", builtIn(corev1alpha1.AgentCLIRuntime{DefaultAllowedTools: reply}), ""},
 		{"built-in closed list", builtIn(corev1alpha1.AgentCLIRuntime{DefaultAllowedTools: other}), explicitRepliesForbidden},
 		{"built-in ceiling", builtIn(corev1alpha1.AgentCLIRuntime{
