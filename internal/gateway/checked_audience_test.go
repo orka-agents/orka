@@ -233,3 +233,14 @@ func TestCheckedAudienceRecordsRefusalWithoutAdapterMessage(t *testing.T) {
 	require.Equal(t, "adapter refused checked delivery", row.LastError)
 	require.Empty(t, room.sends)
 }
+
+func TestCheckedAudienceRecordsRetryWithoutAdapterMessage(t *testing.T) {
+	f, room := newAudienceTestFixture(t)
+	room.omitMessage = true
+	room.unreadable = true
+	id := f.queue(t, protocol.DeliveryKindMessage)
+	row := f.attempt(t, id)
+	require.Equal(t, store.GatewayDeliveryRetryScheduled, row.State)
+	require.Equal(t, "adapter refused checked delivery", row.LastError)
+	require.Empty(t, room.sends)
+}

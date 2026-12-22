@@ -25,6 +25,10 @@ var (
 		Name: "orka_gateway_dispatch_total",
 		Help: "Gateway event dispatch outcomes.",
 	}, []string{metricLabelResult})
+	gatewayRoomRefusalsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "orka_gateway_room_reply_refusals_total",
+		Help: "Room reply content checks refused before enqueue, including repeated attempts.",
+	})
 	gatewayDeliveryTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "orka_gateway_delivery_total",
 		Help: "Gateway delivery attempt outcomes.",
@@ -62,6 +66,7 @@ func init() {
 	metrics.Registry.MustRegister(
 		gatewayIngressTotal,
 		gatewayDispatchTotal,
+		gatewayRoomRefusalsTotal,
 		gatewayDeliveryTotal,
 		gatewayDeadLettersTotal,
 		gatewayQueueDepth,

@@ -77,6 +77,22 @@ Delivery records are authoritative for intentional posts. Preserve the same
 delivery ID on retry. An unconfirmed delivery is never proof of a post.
 Failure notices use fixed text and must pass delivery checks.
 
+Use `orka_gateway_room_reply_refusals_total` to spot content checks that
+refuse room replies before enqueue. It counts checks, including repeated
+attempts. It has no labels, message text or refusal reasons. The counter
+cannot establish what happened to any individual reply.
+
+In the SQLite follow-up, a fresh turn reading history through its own gateway
+input can also see confirmed explicit messages for earlier turns in the same
+Session with the same nonempty room grant digest. Ordinary explicit reply
+bindings are excluded. The reader uses receipts from the same database snapshot.
+It excludes unconfirmed messages, the current turn and raw Task results. It
+keeps the terminal marker and applies the message limit after including the
+posts. The canonical transcript and unbounded Session reads stay unchanged.
+Once retention removes the delivery records, those messages leave the
+bootstrap view. External storage adapters still need equivalent behavior and
+conformance checks before enabling this feature in production.
+
 The dispatcher scales an idle, dedicated room pool to zero after one
 idle interval. A resident Session alone does not keep the pool running.
 It deletes the pool after two idle intervals once the current generation
@@ -107,3 +123,9 @@ and drain the old replicas. Keep adapters disabled during rollback.
   including stopped pools, old grants, concurrent controllers and revocation
   during an active turn. Review retention costs per thread. An adapter fixture
   does not establish tenant consent or production readiness.
+
+The checked adapter conformance run exercises the protocol and reply stamp.
+Verify membership changes separately against each provider. An active
+controller without a matching grant can request cancellation even if another
+replica still has that grant. Keep replica configuration consistent throughout
+rollout and rollback.

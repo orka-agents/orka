@@ -1673,7 +1673,7 @@ func (s *Service) DeliverOnce(ctx context.Context) error {
 		return s.completeGatewayDelivery(ctx, delivery, adapterResult.ProviderMessageID, outcomeAt)
 	case protocol.DeliveryStatusRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("retryable_error").Inc()
-		return s.retryOrDeadLetterDelivery(ctx, delivery, adapterResult.Message, outcomeAt)
+		return s.retryOrDeadLetterDelivery(ctx, delivery, deliveryRefusalMessage(adapterResult, request), outcomeAt)
 	case protocol.DeliveryStatusNonRetryableError:
 		gatewayDeliveryTotal.WithLabelValues("non_retryable_error").Inc()
 		gatewayDeadLettersTotal.WithLabelValues("delivery").Inc()
