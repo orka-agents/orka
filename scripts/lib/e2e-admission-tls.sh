@@ -278,6 +278,10 @@ orka_e2e_deploy_admission() (
 /validate-core-orka-ai-v1alpha1-agent-contract|core.orka.ai|v1alpha1|Agent|agents
 /validate-core-orka-ai-v1alpha1-agentruntime-contract|core.orka.ai|v1alpha1|AgentRuntime|agentruntimes
 /validate-core-orka-ai-v1alpha1-task-execution-authority|core.orka.ai|v1alpha1|Task|tasks-execution-authority
+/validate-core-orka-ai-v1alpha1-teammate|core.orka.ai|v1alpha1|Teammate|teammates
+/validate-core-orka-ai-v1alpha1-teammate-dedication||v1|ServiceAccount|serviceaccounts
+/validate-core-orka-ai-v1alpha1-teammate-reference|core.orka.ai|v1alpha1|RepositoryMonitor|repositorymonitors
+/validate-core-orka-ai-v1alpha1-teammate-identity|core.orka.ai|v1alpha1|Teammate|teammates-identity
 EOF_ADMISSION_HANDLERS
 
   ca_bundle="$("${kubectl_bin}" -n "${namespace}" get secret orka-admission-tls \

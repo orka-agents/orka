@@ -1,0 +1,33 @@
+name: Feature request
+description: A new capability or an improvement to an existing one.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you can't do today, or what goes wrong, and who it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The smallest change that solves it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How a reviewer can tell it's done, ideally as checkable statements.
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: APIs, CRD fields, flags, Helm values, defaults or upgrade steps this would change. Breaking changes should be rare; say if one is needed and why.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

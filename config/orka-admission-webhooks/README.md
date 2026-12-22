@@ -29,6 +29,24 @@ cross-protocol binding, migration classification, or adjudication. Each
 controller accepts one startup mode and one labeled watch namespace; the two
 releases do not share a Task population.
 
+The four `teammate*` webhooks and the Task provenance webhook enforce
+[ADR 0091](../../docs/adr/0091-teammates.md). They stay installed while
+`--teammates-enabled` is off. Before installing them:
+
+- list every Agent and ServiceAccount that already carries
+  `orka.ai/teammate-only` and replace those objects, because the guards only
+  trust a mark made at creation;
+- let the `orka-admission` ServiceAccount `get` ServiceAccounts, ConfigMaps,
+  Teammates, RepositoryMonitors, and Tools;
+- if any controller identity differs from the canonical ones, patch
+  `caller-is-an-untrusted-serviceaccount` together with the conditions above.
+
+`teammateidentity.core.orka.ai` reads the calling ServiceAccount on each write
+to `core.orka.ai` and `gateway.orka.ai`, so worker writes need a reachable
+admission runtime. The shared runtime verifies claimed entries through the
+[evidence service](../orka-admission/README.md). It refuses new turn Tasks
+when the service is unavailable.
+
 All retained webhook entries use `failurePolicy: Fail`. Enable a controller's
 `--task-provenance-admission-external` flag only after this configuration is
 installed and an unauthorized Task provenance change is rejected. Disable

@@ -104,11 +104,6 @@ func TestQueueACPRuntimeTaskRejectsEnabledAgentToolsBeforePoolDemand(t *testing.
 			Tools:   []corev1alpha1.ToolReference{{Name: "web_search"}},
 		},
 	}
-	kubeClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
-		WithObjects(task).
-		Build()
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +113,13 @@ func TestQueueACPRuntimeTaskRejectsEnabledAgentToolsBeforePoolDemand(t *testing.
 			t.Errorf("close durable control database: %v", err)
 		}
 	})
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	kubeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjectTracker(controlStore.objects).
+		WithStatusSubresource(&corev1alpha1.Task{}, &corev1alpha1.RuntimePool{}).
+		WithObjects(task).
+		Build()
 	epochs := NewControllerEpochManager(controlStore, "controller-test")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

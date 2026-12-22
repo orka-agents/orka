@@ -38,6 +38,7 @@ type ACPRuntimePlan struct {
 	Profile   harnessv2.RuntimeProfile
 	Digest    harnessv2.ProfileDigest
 	Workspace *ACPRuntimeWorkspaceBinding
+	Teammate  ACPRuntimeTeammate
 }
 
 type acpRuntimeDeliverySelection struct {
@@ -194,14 +195,10 @@ func currentACPRuntimeDeliveryPlan(plan ACPRuntimePlan, images ACPRuntimeImages)
 	if image == plan.Image {
 		return acpRuntimeDeliverySelection{plan: plan, allowPoolCreation: true}, nil
 	}
-	identity, err := acpDomainDigest("runtime-pool-identity", map[string]string{
-		acpRuntimePoolIdentityProfileDigestKey: string(plan.Digest), acpRuntimePoolIdentityRuntimeImageKey: image,
-	})
+	plan, err = acpRuntimePlanWithImage(plan, image)
 	if err != nil {
 		return acpRuntimeDeliverySelection{}, err
 	}
-	plan.Image = image
-	plan.PoolName = acpRuntimePoolName(plan.Profile.ProviderKind, harnessv2.ProfileDigest(identity))
 	return acpRuntimeDeliverySelection{plan: plan, allowPoolCreation: true}, nil
 }
 
@@ -216,6 +213,9 @@ func configuredACPRuntimeImage(provider string, images ACPRuntimeImages) (string
 func acpRuntimePoolImageRequiresHistoricalRecovery(pool *corev1alpha1.RuntimePool, images ACPRuntimeImages) bool {
 	if pool == nil || validateRuntimePoolImageReference(pool) != nil {
 		return false
+	}
+	if runtimePoolDedicatedToTeammate(pool) {
+		return teammateRuntimePoolImageSuperseded(pool, images)
 	}
 	if pool.Spec.ExecutionWorkspace == nil {
 		identity, err := acpDomainDigest("runtime-pool-identity", map[string]string{

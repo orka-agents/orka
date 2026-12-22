@@ -133,6 +133,14 @@ spec:
                 - key
                 - name
                 type: object
+              replyGate:
+                description: |-
+                  ReplyGate opts this Gateway into checked replies. Checked requires an adapter that advertises verifiedAudience.
+                  Empty keeps the existing reply behavior and is incompatible with an adapter that advertises verifiedAudience.
+                enum:
+                - ""
+                - Checked
+                type: string
             required:
             - adapter
             - gatewayClassName
@@ -260,6 +268,11 @@ spec:
                         type: boolean
                       threads:
                         description: Threads indicates that thread identity is preserved.
+                        type: boolean
+                      verifiedAudience:
+                        description: |-
+                          VerifiedAudience indicates that the adapter verifies the complete pinned private audience on ingress and on every
+                          send attempt, and holds durable send-once receipts. It requires a Gateway with replyGate Checked.
                         type: boolean
                     type: object
                   contractVersion:

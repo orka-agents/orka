@@ -200,6 +200,7 @@ var methodCatalog = map[string]MethodInfo{
 	"GetGatewayEvent":                           stateRead(),
 	"GetGatewayEventDuplicate":                  stateRead(),
 	"GetGatewayEventForTask":                    stateRead(),
+	"ListGatewayEventsForTasks":                 stateRead(),
 	"GetGatewayMessageBudget":                   stateRead(),
 	"GetGatewayQueueStats":                      stateRead(),
 	"GetGatewayTaskCleanupReceipt":              stateRead(),

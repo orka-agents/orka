@@ -35,6 +35,10 @@ func main() {
 	deliveryFixturePath := flag.String(
 		"delivery-fixture", "", "JSON file containing delivery routing identities (sends a real test message)",
 	)
+	checkedReplies := flag.Bool(
+		"checked-replies", false,
+		"check the checked reply contract; requires --delivery-fixture with a threadId in a throwaway room",
+	)
 	flag.Parse()
 	if strings.TrimSpace(*endpoint) == "" {
 		fmt.Fprintln(os.Stderr, "--endpoint is required")
@@ -45,16 +49,20 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s is required\n", *tokenEnv)
 		os.Exit(2)
 	}
+	if err := validateFixtureFlags(*deliveryFixturePath, *referenceFixtures, *checkedReplies); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	var deliveryFixture *conformance.DeliveryFixture
 	if *deliveryFixturePath != "" {
-		if *referenceFixtures {
-			fmt.Fprintln(os.Stderr, "delivery fixture cannot be combined with reference fixtures")
-			os.Exit(2)
-		}
 		var err error
 		deliveryFixture, err = loadDeliveryFixture(*deliveryFixturePath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if *checkedReplies && strings.TrimSpace(deliveryFixture.ThreadID) == "" {
+			fmt.Fprintln(os.Stderr, "checked replies require a delivery fixture with a threadId")
 			os.Exit(2)
 		}
 	}
@@ -62,11 +70,24 @@ func main() {
 	defer cancel()
 	result := conformance.Check(ctx, conformance.Target{
 		BaseURL: *endpoint, AuthorizationValue: token, Timeout: *timeout, ReferenceFixtures: *referenceFixtures,
-		DeliveryFixture: deliveryFixture,
+		DeliveryFixture: deliveryFixture, CheckedReplies: *checkedReplies,
 	})
 	_ = writeResult(os.Stdout, result, token)
 	if !result.Passed {
 		os.Exit(1)
+	}
+}
+
+func validateFixtureFlags(deliveryFixturePath string, referenceFixtures, checkedReplies bool) error {
+	switch {
+	case checkedReplies && referenceFixtures:
+		return fmt.Errorf("checked replies cannot be combined with reference fixtures")
+	case checkedReplies && deliveryFixturePath == "":
+		return fmt.Errorf("checked replies require a delivery fixture")
+	case deliveryFixturePath != "" && referenceFixtures:
+		return fmt.Errorf("delivery fixture cannot be combined with reference fixtures")
+	default:
+		return nil
 	}
 }
 

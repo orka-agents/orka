@@ -62,5 +62,4 @@ The Orka mark is an orca fin in a ring above three waves. The fin and ring are i
 | `orka-mark.svg`, `orka-mark-dark.svg` | Larger uses. The footer uses the dark one in both colour modes. |
 | `favicon.svg` | Favicon: the small mark on a white disc (`bridge-icon-small.svg`). |
 | `favicon.png` | 32 px export of `favicon.svg` (`bridge-icon-32.png`), for browsers without SVG favicons. |
-| `orka-mascot.webp`, `orka-mascot-dark.webp` | Landing-page hero artwork, cut from `orka-logo.png`. |
-| `orka-logo.png` | The mascot logo used by the repository README. |
+| `orka-banner.webp` | The repository README shows the full illustration. The landing page frames its center inside the sonar rings in both themes. |

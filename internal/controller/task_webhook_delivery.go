@@ -95,6 +95,7 @@ func terminalNoticeOutstanding(task *corev1alpha1.Task, now time.Time) (bool, ti
 		return false, 0
 	case webhookNoticeContinued:
 		return delivery != nil, 0
+	case webhookNoticeDue:
 	}
 	return true, 0
 }

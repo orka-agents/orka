@@ -68,13 +68,22 @@ func (h *Handlers) ListTaskApprovals(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to list execution events: %v", err))
 	}
+	if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+		return err
+	}
+	state := deriveTaskApprovalState(filterTaskApprovalEvents(listed, task))
+	if teammateTurnTask(task) {
+		for i := range state {
+			state[i] = state[i].Operational()
+		}
+	}
 	return c.JSON(ListTaskApprovalsResponse{
 		Namespace:    namespace,
 		TaskName:     taskName,
 		TaskUID:      string(task.UID),
 		TaskPhase:    string(task.Status.Phase),
 		TaskDeleting: !task.DeletionTimestamp.IsZero(),
-		Approvals:    deriveTaskApprovalState(filterTaskApprovalEvents(listed, task)),
+		Approvals:    state,
 	})
 }
 
@@ -123,9 +132,16 @@ func (h *Handlers) DecideTaskApproval(c fiber.Ctx) error {
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, "decision must be approve or decline")
 	}
+	turn := teammateTurnTask(task)
+	if turn && strings.TrimSpace(req.Reason) != "" {
+		return fiber.NewError(fiber.StatusBadRequest, errTeammateTurnReason)
+	}
 	decided, err := h.decideApproval(c.Context(), GetUserInfo(c), task, approvalID, decision, req.Reason, false)
 	if err != nil {
 		return err
+	}
+	if turn {
+		decided = decided.Operational()
 	}
 	return c.JSON(decided)
 }
@@ -170,6 +186,9 @@ func (h *Handlers) DecideTaskApprovalAs(ctx context.Context, ui *UserInfo, names
 			return fiber.NewError(fiber.StatusNotFound, "task not found")
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get task: %v", err))
+	}
+	if err := h.authorizeTeammateTurn(ctx, ui, "decideTaskApproval", task); err != nil {
+		return err
 	}
 	if contextTokenChecks {
 		failures, err := h.contextTokenLoadedTaskContextFailures(ctx, token, task, true)
@@ -263,6 +282,7 @@ func (h *Handlers) decideApproval(
 	if err != nil {
 		return approvals.Approval{}, fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to encode approval decision: %v", err))
 	}
+	defer h.attentionApprovalReads.forget(namespace, taskName)
 	appended, err := h.executionEventStore.AppendExecutionEvent(ctx, &store.ExecutionEvent{
 		Namespace:   namespace,
 		StreamType:  events.ExecutionEventStreamTypeTask,

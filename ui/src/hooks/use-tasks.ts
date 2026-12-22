@@ -1,10 +1,19 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, api, isForbiddenError, isNotFoundError } from '@/lib/api-client'
 import { isPaginationProtocolError, pageParams, pollUnlessForbidden, retryUnlessForbidden, maxListWalkPages, walkAllPages, type ListResponse } from '@/lib/list-api'
+import { maxTaskPageLimit, taskCountsParams, taskPageParams, type TaskCounts, type TaskCountsResponse, type TaskListFilters, type TaskListView } from '@/lib/task-list'
 import { useAuthStore } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
 import type { ExecutionEvent, Task, TaskEventsResponse } from '@/schemas/task'
 import { useStickyQueryError } from './use-sticky-query-error'
+
+export const taskListSettleDelayMs = 1000
+
+function refreshTaskLists(queryClient: QueryClient) {
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+  window.setTimeout(refresh, taskListSettleDelayMs)
+  refresh()
+}
 
 function fetchTaskListPage(namespace: string, limit: string, continueToken?: string) {
   return api.get<ListResponse<Task>>('/tasks', pageParams({ namespace, limit }, continueToken))
@@ -22,6 +31,93 @@ export function useTaskListAll(pageLimit = '100', refetchInterval: number | fals
     ),
     retry: (failureCount, error) =>
       !isForbiddenError(error) && !isPaginationProtocolError(error) && failureCount < 3,
+    refetchInterval: pollUnlessForbidden(refetchInterval),
+  })
+  const error = useStickyQueryError(query)
+  return { ...query, error, isLoading: query.isLoading && !error }
+}
+
+function samePageScope(previousKey: readonly unknown[] | undefined, namespace: string, params: Record<string, string>): boolean {
+  if (previousKey?.[2] !== namespace) return false
+  const previous = previousKey[3] as Record<string, string>
+  return ['phase', 'active', 'group'].every((name) => previous[name] === params[name])
+}
+
+export interface TaskPageOptions {
+  filters?: TaskListFilters
+  limit: number
+  cursor?: string
+  view?: TaskListView
+  enabled?: boolean
+  refetchInterval?: number | false
+}
+
+export function useTaskPage({ filters = {}, limit, cursor, view, enabled = true, refetchInterval = 10000 }: TaskPageOptions) {
+  const namespace = useUIStore((s) => s.namespace)
+  const token = useAuthStore((s) => s.token)
+  const params = taskPageParams(namespace, filters, limit, view)
+  const query = useQuery({
+    queryKey: ['tasks', 'page', namespace, params, cursor ?? ''],
+    enabled: enabled && Boolean(token),
+    queryFn: () => api.get<ListResponse<Task>>('/tasks', pageParams(params, cursor)),
+    placeholderData: (previous, previousQuery) => (samePageScope(previousQuery?.queryKey, namespace, params) ? previous : undefined),
+    retry: retryUnlessForbidden,
+    refetchInterval: pollUnlessForbidden(refetchInterval),
+  })
+  const error = useStickyQueryError(query)
+  return { ...query, error, isLoading: query.isLoading && !error }
+}
+
+function useTaskWalk(name: string, filters: TaskListFilters, maxPages: number, refetchInterval: number | false) {
+  const namespace = useUIStore((s) => s.namespace)
+  const token = useAuthStore((s) => s.token)
+  const params = taskPageParams(namespace, filters, maxTaskPageLimit)
+  const query = useQuery({
+    queryKey: ['tasks', name, namespace],
+    enabled: Boolean(token),
+    queryFn: () => walkAllPages(
+      (continueToken) => api.get<ListResponse<Task>>('/tasks', pageParams(params, continueToken)),
+      { subject: 'task list', maxPages },
+    ),
+    retry: (failureCount, error) =>
+      !isForbiddenError(error) && !isPaginationProtocolError(error) && failureCount < 3,
+    refetchInterval: pollUnlessForbidden(refetchInterval),
+  })
+  const error = useStickyQueryError(query)
+  return { ...query, error, isLoading: query.isLoading && !error }
+}
+
+export function useActiveTasks(refetchInterval: number | false = 10000) {
+  return useTaskWalk('active', { active: true }, maxListWalkPages, refetchInterval)
+}
+
+export const chartedTaskWindow = '6h'
+export const maxChartedTaskPages = 4
+
+export function useChartedTasks(refetchInterval: number | false = 30000) {
+  return useTaskWalk('charted', { activeWithin: chartedTaskWindow }, maxChartedTaskPages, refetchInterval)
+}
+
+export function useNeedsYouTasks(refetchInterval: number | false = 30000) {
+  return useTaskPage({ filters: { group: 'needsYou' }, limit: 50, refetchInterval })
+}
+
+export interface TaskCountsOptions {
+  filters?: TaskListFilters
+  enabled?: boolean
+  refetchInterval?: number | false
+}
+
+export function useTaskCounts({ filters = {}, enabled = true, refetchInterval = 10000 }: TaskCountsOptions = {}) {
+  const namespace = useUIStore((s) => s.namespace)
+  const token = useAuthStore((s) => s.token)
+  const params = taskCountsParams(namespace, filters)
+  const query = useQuery({
+    queryKey: ['tasks', 'counts', namespace, params],
+    enabled: enabled && Boolean(token),
+    queryFn: async (): Promise<TaskCounts> => (await api.get<TaskCountsResponse>('/tasks', params)).counts,
+    placeholderData: (previous, previousQuery) => (samePageScope(previousQuery?.queryKey, namespace, params) ? previous : undefined),
+    retry: retryUnlessForbidden,
     refetchInterval: pollUnlessForbidden(refetchInterval),
   })
   const error = useStickyQueryError(query)
@@ -70,7 +166,7 @@ export function useCreateTask() {
     mutationFn: (body: Record<string, unknown>) =>
       api.post<Task>('/tasks', body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      refreshTaskLists(queryClient)
     },
   })
 }
@@ -79,9 +175,9 @@ export function useDeleteTask() {
   const queryClient = useQueryClient()
   const namespace = useUIStore((s) => s.namespace)
   return useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/tasks/${id}`, { namespace }),
+    mutationFn: (id: string) => api.delete(`/tasks/${id}`, { namespace }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      refreshTaskLists(queryClient)
     },
   })
 }
@@ -101,8 +197,8 @@ export function useCancelTask() {
     mutationFn: ({ id, uid, reason }: { id: string; uid?: string; reason?: string }) =>
       api.post<TaskCancellation>(`/tasks/${id}/cancel`, { ...(uid && { uid }), ...(reason && { reason }) }, { namespace }),
     onSuccess: (_result, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
+      refreshTaskLists(queryClient)
+      void queryClient.invalidateQueries({ queryKey: ['task', id, namespace] })
     },
   })
 }

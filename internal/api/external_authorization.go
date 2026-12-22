@@ -36,6 +36,7 @@ type apiRoutePolicy struct {
 	permissions  []apiResourcePermission
 	identityOnly bool
 	trimStoreID  bool
+	observerRead bool
 }
 
 const apiVerbUpdate = "update"
@@ -58,6 +59,11 @@ func (p apiRoutePolicy) withStoreID() apiRoutePolicy {
 	return p
 }
 
+func (p apiRoutePolicy) observerReadable() apiRoutePolicy {
+	p.observerRead = true
+	return p
+}
+
 var operatorTaskGetPermission = apiResourcePermission{corev1alpha1.GroupVersion.Group, externalToolTaskResource, gatewayVerbGet, "id"}
 
 //nolint:goconst // Literal permission tuples keep the route inventory auditable.
@@ -72,15 +78,15 @@ var externalAPIPolicies = map[string]apiRoutePolicy{
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, "repositorymonitors", "list", ""},
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, "sessions", "list", ""}).inNamespace(apiUsageTeamNamespaces),
 	"POST /api/v1/tasks":              coreAPIPolicy("create", "tasks", "").inNamespace(apiCreateNamespace),
-	"GET /api/v1/tasks":               coreAPIPolicy("list", "tasks", ""),
-	"GET /api/v1/tasks/:id":           coreAPIPolicy("get", "tasks", "id"),
+	"GET /api/v1/tasks":               coreAPIPolicy("list", "tasks", "").observerReadable(),
+	"GET /api/v1/tasks/:id":           coreAPIPolicy("get", "tasks", "id").observerReadable(),
 	"DELETE /api/v1/tasks/:id":        coreAPIPolicy("delete", "tasks", "id"),
 	"POST /api/v1/tasks/:id/cancel":   coreAPIPolicy(apiVerbUpdate, "tasks/cancel", "id"),
-	"GET /api/v1/tasks/:id/logs":      coreAPIPolicy("get", "tasks", "id"),
-	"GET /api/v1/tasks/:id/events":    coreAPIPolicy("get", "tasks", "id"),
-	"GET /api/v1/tasks/:id/stream":    coreAPIPolicy("get", "tasks", "id"),
-	"GET /api/v1/tasks/:id/trace":     coreAPIPolicy("get", "tasks", "id"),
-	"GET /api/v1/tasks/:id/approvals": coreAPIPolicy("get", "tasks", "id"),
+	"GET /api/v1/tasks/:id/logs":      coreAPIPolicy("get", "tasks", "id").observerReadable(),
+	"GET /api/v1/tasks/:id/events":    coreAPIPolicy("get", "tasks", "id").observerReadable(),
+	"GET /api/v1/tasks/:id/stream":    coreAPIPolicy("get", "tasks", "id").observerReadable(),
+	"GET /api/v1/tasks/:id/trace":     coreAPIPolicy("get", "tasks", "id").observerReadable(),
+	"GET /api/v1/tasks/:id/approvals": coreAPIPolicy("get", "tasks", "id").observerReadable(),
 	"GET /api/v1/attention":           coreAPIPolicy("list", "tasks", ""),
 	"GET /api/v1/approvals":           coreAPIPolicy("list", "tasks", ""),
 	"GET /api/v1/audit/identity":      coreAPIPolicy("list", "tasks", ""),
@@ -88,17 +94,17 @@ var externalAPIPolicies = map[string]apiRoutePolicy{
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, "tasks", "patch", "id"}),
 	"POST /api/v1/tasks/:id/fork": coreAPIPolicy("get", "tasks", "id",
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, "tasks", "create", ""}),
-	"GET /api/v1/tasks/:id/result": coreAPIPolicy("get", "tasks", "id"),
+	"GET /api/v1/tasks/:id/result": coreAPIPolicy("get", "tasks", "id").observerReadable(),
 	"GET /api/v1/tasks/:id/memory-consolidation-report": coreAPIPolicy("get", "tasks", "id",
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, usageSessionResource, apiObjectList, ""},
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, usageSessionResource, gatewayVerbGet, ""},
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, memoriesResource, apiObjectList, ""},
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, memoryProposalsResource, apiObjectList, ""}),
-	"GET /api/v1/tasks/:id/plan": coreAPIPolicy("get", "tasks", "id"),
+	"GET /api/v1/tasks/:id/plan": coreAPIPolicy("get", "tasks", "id").observerReadable(),
 	"GET /api/v1/tasks/:id/children": coreAPIPolicy("get", "tasks", "id",
 		apiResourcePermission{corev1alpha1.GroupVersion.Group, "tasks", "list", ""}),
-	"GET /api/v1/tasks/:id/artifacts":           coreAPIPolicy("get", "tasks", "id"),
-	"GET /api/v1/tasks/:id/artifacts/:filename": coreAPIPolicy("get", "tasks", "id"),
+	"GET /api/v1/tasks/:id/artifacts":           coreAPIPolicy("get", "tasks", "id").observerReadable(),
+	"GET /api/v1/tasks/:id/artifacts/:filename": coreAPIPolicy("get", "tasks", "id").observerReadable(),
 	"GET /api/v1/tasks/:id/exec": coreAPIPolicy(operatoraccess.ExecVerb, operatoraccess.ExecResource, "id",
 		operatorTaskGetPermission),
 	"GET /api/v1/tasks/:id/files": coreAPIPolicy(operatoraccess.FilesReadVerb, operatoraccess.FilesResource, "id",
@@ -170,6 +176,12 @@ var externalAPIPolicies = map[string]apiRoutePolicy{
 	"PUT /api/v1/agents/:name":               coreAPIPolicy("patch", "agents", "name"),
 	"PUT /api/v1/agents/:name/spec":          coreAPIPolicy("patch", "agents", "name"),
 	"DELETE /api/v1/agents/:name":            coreAPIPolicy("delete", "agents", "name"),
+	"GET /api/v1/teammates/:name":            coreAPIPolicy("get", "teammates", "name"),
+	"POST /api/v1/teammates/:name/suspend":   coreAPIPolicy("update", "teammates", "name"),
+	"POST /api/v1/teammates/:name/resume":    coreAPIPolicy("update", "teammates", "name"),
+	"GET /api/v1/teammates/:name/messages":   {identityOnly: true},
+	"POST /api/v1/teammates/:name/messages":  {identityOnly: true},
+	"POST /api/v1/teammates/:name/events":    coreAPIPolicy("create", "teammates/events", "name"),
 	"POST /api/v1/skills":                    coreAPIPolicy("create", "skills", "").inNamespace(apiCreateNamespace),
 	"GET /api/v1/skills":                     coreAPIPolicy("list", "skills", ""),
 	"GET /api/v1/skills/:name":               coreAPIPolicy("get", "skills", "name"),
@@ -316,6 +328,7 @@ func (r externalAPIRouter) Delete(path string, handler fiber.Handler) {
 func (h *Handlers) authorizeExternalRoute(route string) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if err := h.checkExternalRoute(c, route); err != nil {
+			h.auditObserverRead(c, route, false, err)
 			if strings.HasPrefix(route, "POST /openai/") || strings.HasPrefix(route, "GET /openai/") {
 				return openAIContextTokenAuthorizationError(c, err)
 			}
@@ -324,7 +337,9 @@ func (h *Handlers) authorizeExternalRoute(route string) fiber.Handler {
 			}
 			return err
 		}
-		return c.Next()
+		err := c.Next()
+		h.auditObserverRead(c, route, true, err)
+		return err
 	}
 }
 
@@ -364,6 +379,7 @@ func (h *Handlers) checkExternalRoute(c fiber.Ctx, route string) error {
 	if policy.identityOnly || ui.AuthType != AuthTypeTokenReview {
 		return nil
 	}
+	h.recordObserverReadRoute(c, route, policy, ui)
 	namespaces, err := h.externalRequestNamespaces(c, policy)
 	if err != nil {
 		return err
@@ -451,6 +467,7 @@ func (h *Handlers) externalRequestNamespace(c fiber.Ctx, policy apiRoutePolicy) 
 			if bodyNamespace != "" {
 				explicit = bodyNamespace
 			}
+		case apiQueryNamespace, apiClusterScoped, apiUsageTeamNamespaces:
 		}
 	}
 	if policy.trimStoreID && explicit != strings.TrimSpace(explicit) {
@@ -488,6 +505,9 @@ func bindExternalNamespace(c fiber.Ctx, source apiNamespaceSource) (string, stri
 			return "", "", fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 		}
 		return "", manifest.Metadata.Namespace, nil
+	case apiQueryNamespace, apiBodyNamespace, apiQueryThenBodyNamespace, apiBodyThenQueryNamespace,
+		apiClusterScoped, apiUsageTeamNamespaces:
+		fallthrough
 	default:
 		if err := c.Bind().JSON(&flat); err != nil {
 			return "", "", fiber.NewError(fiber.StatusBadRequest, "invalid request body")

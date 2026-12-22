@@ -55,6 +55,7 @@ type options struct {
 	taskProvenanceTrustedUsers string
 	taskProvenanceTrustedSAs   string
 	workerServiceAccounts      string
+	teammates                  teammateOptions
 }
 
 func (o *options) bind(fs *flag.FlagSet) {
@@ -86,6 +87,7 @@ func (o *options) bind(fs *flag.FlagSet) {
 		os.Getenv("ORKA_ADMISSION_WORKER_SERVICE_ACCOUNTS"),
 		"Comma-separated ServiceAccount names worker Pods run as in each Task namespace, such as renamed AI "+
 			"and vendor workers. The identity-bound Agent rule applies to them whether or not they are trusted.")
+	o.teammates.bind(fs)
 }
 
 func (o options) taskProvenanceConfig(controllerUsernames []string) orkaadmission.TaskProvenanceConfig {
@@ -166,6 +168,11 @@ func main() {
 		setupLog.Error(err, "invalid admission configuration")
 		os.Exit(2)
 	}
+	teammates, err := opts.teammates.resolve()
+	if err != nil {
+		setupLog.Error(err, "invalid Teammate admission configuration")
+		os.Exit(2)
+	}
 
 	tlsOptions := make([]func(*tls.Config), 0, 1)
 	if !opts.enableHTTP2 {
@@ -195,11 +202,23 @@ func main() {
 	webhookServer = mgr.GetWebhookServer()
 
 	controllerUsernames := splitCommaList(opts.controllerUsernames)
+	taskProvenance := opts.taskProvenanceConfig(controllerUsernames)
+	taskProvenance.TeammateTurns = teammates.evidence
 	orkaadmission.RegisterTaskProvenanceWebhook(
 		webhookServer,
 		admissionScheme,
-		opts.taskProvenanceConfig(controllerUsernames),
+		taskProvenance,
 		mgr.GetAPIReader(),
+	)
+	orkaadmission.RegisterTeammateWebhooks(
+		webhookServer,
+		admissionScheme,
+		mgr.GetClient(),
+		mgr.GetAPIReader(),
+		orkaadmission.TeammateAdmissionConfig{
+			ControllerUsernames: controllerUsernames,
+			Owners:              teammates.owners,
+		},
 	)
 	orkaadmission.RegisterWorkspaceClassUseWebhooks(
 		webhookServer,
@@ -238,6 +257,7 @@ func main() {
 	setupLog.Info("starting stateless execution-mode admission service",
 		"webhookPort", opts.webhookPort,
 		"controllerUsernames", strings.Join(controllerUsernames, ","),
+		"teammatesEnabled", opts.teammates.enabled,
 	)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "admission service stopped with an error")

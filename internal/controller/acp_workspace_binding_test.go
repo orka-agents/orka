@@ -711,13 +711,13 @@ func TestQueueACPRuntimeTaskKeepsFrozenExternalWorkspaceNamespace(t *testing.T) 
 		metav1.Condition{Type: string(workspacev1alpha1.ConditionProviderHeartbeat), Status: metav1.ConditionTrue, ObservedGeneration: fixture.provider.Generation},
 		metav1.Condition{Type: string(workspacev1alpha1.ConditionProviderCompatible), Status: metav1.ConditionTrue, ObservedGeneration: fixture.provider.Generation})
 	task := suspendableSessionTask()
-	reconciler := acpClassTestReconciler(t, append(fixture.objects(), task)...)
 	db, err := sqlite.NewDB(filepath.Join(t.TempDir(), "queue.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
+	reconciler := acpClassTestReconcilerOnCluster(t, controlStore.objects, append(fixture.objects(), task)...)
 	reconciler.DurableControlStore = controlStore
 	reconciler.ControllerEpochManager = NewControllerEpochManager(controlStore, "controller-test")
 	reconciler.ACPWorkspaceDispatchEnabled = true
@@ -1002,7 +1002,7 @@ func TestReapIdlePoolsDeletesStoppedWorkspacePools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "ws-pool-gc-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)
@@ -1111,7 +1111,9 @@ func TestReapIdlePoolsUsesFrozenWorkspaceIdleTimeoutForScaleDown(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close() //nolint:errcheck
-			epochs := NewControllerEpochManager(sqlite.NewStore(db, "test"), "workspace-idle-timeout-controller")
+			epochs := NewControllerEpochManager(
+				newControlTestStore(t, sqlite.NewStore(db, "test")), "workspace-idle-timeout-controller",
+			)
 			epochCtx, cancelEpoch := context.WithCancel(context.Background())
 			epochDone := make(chan error, 1)
 			go func() { epochDone <- epochs.Start(epochCtx) }()
@@ -1706,7 +1708,7 @@ func TestReapIdlePoolsReclaimsFailedSuspensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close() //nolint:errcheck
-	controlStore := sqlite.NewStore(db, "test")
+	controlStore := newControlTestStore(t, sqlite.NewStore(db, "test"))
 	epochs := NewControllerEpochManager(controlStore, "ws-failed-gc-controller")
 	epochCtx, cancelEpoch := context.WithCancel(context.Background())
 	epochDone := make(chan error, 1)

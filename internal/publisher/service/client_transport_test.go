@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -83,6 +84,39 @@ func TestTransportCauseIgnoresPublisherResponses(t *testing.T) {
 	for _, err := range []error{err, nil, errors.New("workspace publisher transport failed")} {
 		if cause := TransportCause(err); cause != nil {
 			t.Fatalf("TransportCause(%v) = %v, want nil", err, cause)
+		}
+	}
+}
+
+func TestTransportCauseCoversCapabilitiesBodyDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+		if err := http.NewResponseController(writer).Flush(); err != nil {
+			t.Error(err)
+		}
+		<-request.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := newTransportTestClient(t, server.URL).Capabilities(ctx)
+	if cause := TransportCause(err); !errors.Is(cause, context.DeadlineExceeded) {
+		t.Fatalf("TransportCause = %v, want the request deadline", cause)
+	}
+}
+
+func TestTransportCauseCoversInterruptedCapabilities(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "128")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("{"))
+		}))
+		t.Cleanup(server.Close)
+		_, err := newTransportTestClient(t, server.URL).Capabilities(t.Context())
+		if !errors.Is(TransportCause(err), io.ErrUnexpectedEOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("interrupted HTTP %d response lost transport classification: %v", status, err)
 		}
 	}
 }

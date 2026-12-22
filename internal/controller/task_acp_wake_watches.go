@@ -223,14 +223,37 @@ func acpRuntimePoolTaskWakePredicate() predicate.Predicate {
 }
 
 func acpRuntimePoolTaskGateChanged(oldPool, newPool *corev1alpha1.RuntimePool) bool {
-	if objectMetadataGateChanged(oldPool, newPool) {
+	if objectMetadataGateChanged(oldPool, newPool, acpRuntimeLastDemandAnnotation) {
 		return true
 	}
 	oldStatus, newStatus := &oldPool.Status, &newPool.Status
 	return oldStatus.Lifecycle != newStatus.Lifecycle ||
-		oldStatus.AdmissionState != newStatus.AdmissionState ||
+		(oldStatus.AdmissionState != newStatus.AdmissionState && !acpRuntimePoolAdmissionFollowedCapacity(oldPool, newPool)) ||
 		oldStatus.ObservedGeneration != newStatus.ObservedGeneration ||
 		!reflect.DeepEqual(activeInstanceIdentity(oldStatus.ActiveInstance), activeInstanceIdentity(newStatus.ActiveInstance))
+}
+
+func acpRuntimePoolAdmissionFollowedCapacity(oldPool, newPool *corev1alpha1.RuntimePool) bool {
+	return (acpSharedRuntimePoolAccepting(oldPool) && acpSharedRuntimePoolClosedAtCapacity(newPool)) ||
+		(acpSharedRuntimePoolClosedAtCapacity(oldPool) && acpSharedRuntimePoolAccepting(newPool))
+}
+
+func acpSharedRuntimePoolAccepting(pool *corev1alpha1.RuntimePool) bool {
+	return acpSharedRuntimePoolServing(pool) && pool.Status.AdmissionState == corev1alpha1.RuntimePoolAdmissionAccepting
+}
+
+func acpSharedRuntimePoolClosedAtCapacity(pool *corev1alpha1.RuntimePool) bool {
+	if !acpSharedRuntimePoolServing(pool) || pool.Status.AdmissionState != corev1alpha1.RuntimePoolAdmissionClosed ||
+		!runtimePoolAtCapacity(pool.Status.Capacity) {
+		return false
+	}
+	condition := meta.FindStatusCondition(pool.Status.Conditions, corev1alpha1.RuntimePoolConditionAdmissionReady)
+	return condition != nil && condition.Status == metav1.ConditionFalse && condition.Reason == corev1alpha1.RuntimePoolReasonAtCapacity
+}
+
+func acpSharedRuntimePoolServing(pool *corev1alpha1.RuntimePool) bool {
+	return pool.Spec.ExecutionWorkspace == nil && strings.TrimSpace(pool.Labels[acpExecutionWorkspaceLinkLabel]) == "" &&
+		pool.Status.Lifecycle == corev1alpha1.RuntimePoolLifecycleServing
 }
 
 func activeInstanceIdentity(instance *corev1alpha1.RuntimePoolActiveInstanceStatus) *corev1alpha1.RuntimePoolActiveInstanceStatus {

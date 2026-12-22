@@ -7,12 +7,14 @@ MIT License - see LICENSE file for details.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -59,6 +61,8 @@ type oidcDiscoveryDocument struct {
 	JWKSURI string `json:"jwks_uri"`
 }
 
+const oidcEmailClaim = "email"
+
 var errOIDCAuthorization = errors.New("OIDC authorization failed")
 
 type oidcSubjectNotAllowedError struct {
@@ -98,7 +102,87 @@ func validateParsedOIDCToken(ctx context.Context, parsed *parsedJWT, cfg OIDCCon
 		return nil, err
 	}
 
-	return userInfoFromOIDCClaims(claims, cfg), nil
+	userInfo := userInfoFromOIDCClaims(claims, cfg)
+	userInfo.personalSignIn = cfg.provesPersonalSignIn(verified)
+	return userInfo, nil
+}
+
+var claimsUnfitForPersonalSignIn = []string{
+	"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "nonce", "azp", "client_id", "scope", "scp",
+	oidcEmailClaim, "email_verified", apiFieldName, "preferred_username", "username",
+	toolNamespaceArg, "groups", "roles", "realm_access",
+}
+
+func (c OIDCConfig) ValidatePersonalSignIn() error {
+	claim, value := c.PersonalSignInClaim, c.PersonalSignInValue
+	switch {
+	case claim == "" && value == "":
+		return nil
+	case claim == "" || value == "":
+		return errors.New("personal sign-in evidence needs both a claim name and its exact value")
+	case !c.Enabled():
+		return errors.New("personal sign-in evidence needs an OIDC issuer and audience")
+	case strings.TrimSpace(claim) != claim || strings.TrimSpace(value) != value:
+		return errors.New("the personal sign-in claim name and value must not have surrounding whitespace")
+	case strings.ContainsAny(claim, "*?") || strings.ContainsAny(value, "*?"):
+		return errors.New("the personal sign-in claim name and value are matched exactly; wildcards are not allowed")
+	case slices.Contains(claimsUnfitForPersonalSignIn, strings.ToLower(claim)):
+		return fmt.Errorf("claim %q cannot prove a personal sign-in; name a claim the issuer signs only for personal sign-ins", claim)
+	}
+	return nil
+}
+
+func (c OIDCConfig) provesPersonalSignIn(verified *verifiedJWT) bool {
+	if c.PersonalSignInClaim == "" || c.ValidatePersonalSignIn() != nil || !personalSignInTokenType(verified.Header.Type) {
+		return false
+	}
+	claims, ok := unambiguousStringClaims(verified.RawClaims, "iss", "sub", c.PersonalSignInClaim)
+	return ok && claims["iss"] == c.Issuer &&
+		!strings.HasPrefix(claims["sub"], serviceAccountUsernamePrefix) &&
+		claims[c.PersonalSignInClaim] == c.PersonalSignInValue
+}
+
+func personalSignInTokenType(tokenType string) bool {
+	switch strings.TrimPrefix(strings.ToLower(tokenType), "application/") {
+	case "", "jwt", "at+jwt":
+		return true
+	default:
+		return false
+	}
+}
+
+func unambiguousStringClaims(raw json.RawMessage, names ...string) (map[string]string, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil, false
+	}
+	claims := make(map[string]string, len(names))
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, false
+		}
+		name, ok := token.(string)
+		if !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		if !slices.ContainsFunc(names, func(wanted string) bool { return strings.EqualFold(wanted, name) }) {
+			continue
+		}
+		if _, repeated := claims[name]; repeated || !slices.Contains(names, name) {
+			return nil, false
+		}
+		var text *string
+		if err := json.Unmarshal(value, &text); err != nil || text == nil {
+			return nil, false
+		}
+		claims[name] = *text
+	}
+	return claims, len(claims) == len(names)
 }
 
 func parseOIDCTokenCandidate(token string, cfg OIDCConfig) (*parsedJWT, error) {

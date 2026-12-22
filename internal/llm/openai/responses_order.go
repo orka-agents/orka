@@ -96,12 +96,28 @@ func (s *orderedResponseSender) chunk(chunk llm.StreamChunk) bool {
 		return s.unindexedChunk(chunk)
 	}
 	index := *chunk.OutputIndex
-	if index < s.next {
-		s.send(llm.StreamChunk{Error: fmt.Errorf("response output changed after its item completed"), Done: true})
+	if index > s.next {
+		s.pending[index] = append(s.pending[index], chunk)
+		return true
+	}
+	if !s.sendIndexed(chunk) {
 		return false
 	}
-	s.pending[index] = append(s.pending[index], chunk)
-	return s.drain()
+	return !chunk.OutputItemDone || s.drain()
+}
+
+func (s *orderedResponseSender) sendIndexed(chunk llm.StreamChunk) bool {
+	if *chunk.OutputIndex < s.next {
+		return failResponsesStream(s.send, fmt.Errorf("response output changed after its item completed"))
+	}
+	if !s.send(chunk) {
+		return false
+	}
+	s.open = !chunk.OutputItemDone
+	if chunk.OutputItemDone {
+		s.next++
+	}
+	return true
 }
 
 func (s *orderedResponseSender) unindexedChunk(chunk llm.StreamChunk) bool {
@@ -133,18 +149,8 @@ func (s *orderedResponseSender) drain() bool {
 		}
 		delete(s.pending, s.next)
 		for _, chunk := range chunks {
-			if *chunk.OutputIndex < s.next {
-				s.send(llm.StreamChunk{Error: fmt.Errorf("response output changed after its item completed"), Done: true})
+			if !s.sendIndexed(chunk) {
 				return false
-			}
-			if !s.send(chunk) {
-				return false
-			}
-			if chunk.OutputItemDone {
-				s.open = false
-				s.next++
-			} else {
-				s.open = true
 			}
 		}
 	}
@@ -254,9 +260,9 @@ func (o *responseOutputOrder) bind(id string, index int64, itemType, status stri
 }
 
 func (o *responseOutputOrder) bindType(id string, index *int64, itemType string) error {
-	knownTypes := []string{o.typesByID[id]}
+	knownTypes := [2]string{o.typesByID[id]}
 	if index != nil {
-		knownTypes = append(knownTypes, o.typesByIndex[*index])
+		knownTypes[1] = o.typesByIndex[*index]
 	}
 	for _, known := range knownTypes {
 		if known == "" {
@@ -289,11 +295,11 @@ func (o *responseOutputOrder) observeStatus(id string, index *int64, status stri
 	if status != "" && status != stopReasonCompleted && status != stopReasonIncomplete {
 		return fmt.Errorf("response item has an invalid completion status")
 	}
-	knownStatuses := []string{o.statusByID[id]}
+	knownStatuses := [2]string{o.statusByID[id]}
 	if index != nil {
-		knownStatuses = append(knownStatuses, o.statusByIndex[*index])
+		knownStatuses[1] = o.statusByIndex[*index]
 	} else if o.unindexedText {
-		knownStatuses = append(knownStatuses, o.unindexedStatus)
+		knownStatuses[1] = o.unindexedStatus
 	}
 	for _, known := range knownStatuses {
 		if known == "" {
@@ -360,7 +366,7 @@ func (o *responseOutputOrder) validateTerminalMembership(output []responses.Resp
 	return nil
 }
 
-func (o *responseOutputOrder) eventIndex(evt responses.ResponseStreamEventUnion) (*int64, error) {
+func (o *responseOutputOrder) eventIndex(evt *responses.ResponseStreamEventUnion) (*int64, error) {
 	if evt.Type == eventTypeResponseCompleted || evt.Type == eventTypeResponseIncomplete {
 		if err := o.validateTerminalMembership(evt.Response.Output); err != nil {
 			return nil, err
@@ -416,7 +422,7 @@ func (o *responseOutputOrder) eventIndex(evt responses.ResponseStreamEventUnion)
 	return nil, o.observeUnindexedEvent(evt, id, itemType, status)
 }
 
-func (o *responseOutputOrder) observeUnindexedEvent(evt responses.ResponseStreamEventUnion, id, itemType, status string) error {
+func (o *responseOutputOrder) observeUnindexedEvent(evt *responses.ResponseStreamEventUnion, id, itemType, status string) error {
 	if err := o.bindType(id, nil, itemType); err != nil {
 		return err
 	}

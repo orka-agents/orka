@@ -29,7 +29,7 @@ func ahpSessionName(name string) (string, bool) {
 }
 
 func ahpPerson(ui *UserInfo) bool {
-	return ui != nil && !verifiedServiceAccount(ui)
+	return ui != nil && (namespaceIsolationObserver(ui) || !verifiedServiceAccount(ui))
 }
 
 func ahpOwns(ui *UserInfo, task *corev1alpha1.Task) bool {
@@ -95,7 +95,7 @@ func (h *Handlers) ahpTaskCheck(c fiber.Ctx) error {
 	task := &corev1alpha1.Task{}
 	switch err := h.client.Get(c.Context(), types.NamespacedName{Namespace: namespace, Name: name}, task); {
 	case err == nil:
-		if ahpTaskHidden(ui, task) {
+		if ahpTaskHidden(ui, task) || h.teammateTaskHidden(c.Context(), ui, task) {
 			return fiber.NewError(fiber.StatusNotFound, "task not found")
 		}
 	case apierrors.IsNotFound(err):

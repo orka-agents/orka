@@ -52,6 +52,8 @@ var contractSentinels = map[string]error{
 	"ErrConnectorCustodyTombstoned":   storagev1.ErrConnectorCustodyTombstoned,
 	"ErrConnectorConsentSuperseded":   storagev1.ErrConnectorConsentSuperseded,
 	"ErrConnectorRetiredLimit":        storagev1.ErrConnectorRetiredLimit,
+	"ErrTeammateInputTooLarge":        storagev1.ErrTeammateInputTooLarge,
+	"ErrTeammateCursorExpired":        storagev1.ErrTeammateCursorExpired,
 }
 
 var alsoMatches = map[string][]string{

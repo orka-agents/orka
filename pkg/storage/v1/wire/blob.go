@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	storagev1 "github.com/orka-agents/orka/pkg/storage/v1"
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb"
 )
 
@@ -54,6 +55,15 @@ func findBlob(desc protoreflect.MessageDescriptor, prefix []protoreflect.FieldDe
 		}
 	}
 	return nil
+}
+
+var sealedNativeSession = (&storagepb.SealedNativeSession{}).ProtoReflect().Descriptor().FullName()
+
+func blobBound(path []protoreflect.FieldDescriptor, general int64) int64 {
+	if len(path) > 0 && path[len(path)-1].ContainingMessage().FullName() == sealedNativeSession {
+		return storagev1.MaxSealedNativeSessionBytes
+	}
+	return general
 }
 
 func isBlobField(field protoreflect.FieldDescriptor) bool {
@@ -156,11 +166,15 @@ func parseBlobHeader(header metadata.MD) (blobHeader, error) {
 	if len(sizes) != 1 || len(digests) != 1 {
 		return blobHeader{}, fmt.Errorf("%w: the stream must declare its blob size and digest once", errBlobFraming)
 	}
-	size, err := strconv.ParseInt(sizes[0], 10, 64)
+	return parseBlobValues(sizes[0], digests[0])
+}
+
+func parseBlobValues(sizeValue, digestValue string) (blobHeader, error) {
+	size, err := strconv.ParseInt(sizeValue, 10, 64)
 	if err != nil || size < 0 {
 		return blobHeader{}, fmt.Errorf("%w: the declared blob size is invalid", errBlobFraming)
 	}
-	digest, err := hex.DecodeString(digests[0])
+	digest, err := hex.DecodeString(digestValue)
 	if err != nil || len(digest) != sha256.Size {
 		return blobHeader{}, fmt.Errorf("%w: the declared blob digest is invalid", errBlobFraming)
 	}

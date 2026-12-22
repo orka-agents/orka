@@ -1724,6 +1724,62 @@ func TestListSecurityFindingsReturnsEmptyItemsArray(t *testing.T) {
 	require.JSONEq(t, "[]", string(body["items"]))
 }
 
+type scanRunCountingStore struct {
+	store.SecurityStore
+	calls map[string]int
+}
+
+func (s *scanRunCountingStore) GetScanRun(ctx context.Context, namespace, id string) (*store.ScanRun, error) {
+	s.calls[id]++
+	return s.SecurityStore.GetScanRun(ctx, namespace, id)
+}
+
+func TestListSecurityFindingsLoadsEachScanRunOnce(t *testing.T) {
+	t.Parallel()
+	provider := newTestOIDCProvider(t)
+	app, handlers := setupSecurityHandlersWithAuthzFixture(
+		t,
+		testContextTokenConfig(t, provider, ""),
+		ContextTokenAuthorizationModeOff,
+		securityAuthzTestRepositoryScan("scan-1", securityTestRepoURL),
+	)
+	ctx := t.Context()
+	require.NoError(t, handlers.securityStore.CreateScanRun(ctx, &store.ScanRun{
+		ID: "run-shared", Namespace: "demo", RepositoryScan: "scan-1", TaskName: "scan-1-review", Phase: "succeeded",
+		StartedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	}))
+	runs := []string{"run-shared", "run-shared", "run-shared", "run-missing", "run-missing", ""}
+	for i, run := range runs {
+		require.NoError(t, handlers.securityStore.UpsertFinding(ctx, &store.Finding{
+			ID: fmt.Sprintf("fnd_%d", i), Namespace: "demo", RepositoryScan: "scan-1", ScanRunID: run,
+			Fingerprint: fmt.Sprintf("fp_%d", i), Title: fmt.Sprintf("Finding %d", i), Category: "auth",
+			Severity: "low", Confidence: "high", State: "open", FilePath: "internal/api/auth.go", Line: i + 1,
+		}))
+	}
+	counting := &scanRunCountingStore{SecurityStore: handlers.securityStore, calls: map[string]int{}}
+	handlers.securityStore = counting
+
+	req := httptest.NewRequest(http.MethodGet, "/security/repositories/scan-1/findings?namespace=demo", nil)
+	req.Header.Set(TransactionTokenHeaderName, issueTestContextToken(t, provider, nil, map[string]any{"scope": ContextTokenScopeSecurityRead}))
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Items []store.Finding `json:"items"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.Len(t, body.Items, len(runs))
+	for _, finding := range body.Items {
+		if finding.ScanRunID == "run-shared" {
+			require.Equal(t, "scan-1-review", finding.ScanTaskName)
+		} else {
+			require.Empty(t, finding.ScanTaskName)
+		}
+	}
+	require.Equal(t, map[string]int{"run-shared": 1, "run-missing": 1}, counting.calls)
+}
+
 func TestListSecurityFindingsSARIFAndFailOnAcrossPages(t *testing.T) {
 	provider := newTestOIDCProvider(t)
 	ctxTokenConfig := testContextTokenConfig(t, provider, "")

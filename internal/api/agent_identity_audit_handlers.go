@@ -138,7 +138,7 @@ func (h *Handlers) resolveAuditedTask(c fiber.Ctx, namespace, taskName string) (
 		}
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "failed to load task")
 	}
-	if ahpTaskHidden(GetUserInfo(c), task) {
+	if ui := GetUserInfo(c); ahpTaskHidden(ui, task) || h.teammateTaskHidden(c.Context(), ui, task) {
 		return nil, fiber.NewError(fiber.StatusNotFound, "task not found")
 	}
 	allowed, err := h.auditTaskVisible(c, task, map[gatewayTaskAuthorizationKey]bool{})
@@ -156,6 +156,9 @@ func (h *Handlers) auditTaskVisible(
 	task *corev1alpha1.Task,
 	gatewayAuthorizations map[gatewayTaskAuthorizationKey]bool,
 ) (bool, error) {
+	if h.teammateTaskHidden(c.Context(), GetUserInfo(c), task) {
+		return false, nil
+	}
 	if h.contextTokenAuthorization.Enabled() {
 		allowed, err := h.contextTokenAllowsLoadedTask(c, "listAgentIdentityAudit", task)
 		if err != nil || !allowed {
