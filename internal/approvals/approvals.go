@@ -57,6 +57,19 @@ type Approval struct {
 	RequestSeq int64 `json:"-"`
 }
 
+func (a Approval) Operational() Approval {
+	view := Approval{
+		ID: a.ID, Kind: a.Kind, TaskUID: a.TaskUID, TargetTool: a.TargetTool, Severity: a.Severity, ToolCallID: a.ToolCallID,
+		Status: a.Status, CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt,
+		DecisionSeq: a.DecisionSeq, DecisionTime: a.DecisionTime, ExecutionOutcome: a.ExecutionOutcome,
+		RequestSeq: a.RequestSeq,
+	}
+	for _, option := range a.Options {
+		view.Options = append(view.Options, Option{OptionID: option.OptionID, Kind: option.Kind})
+	}
+	return view
+}
+
 type CallBinding struct {
 	TaskAttempt              uint32 `json:"taskAttempt"`
 	PromptID                 string `json:"promptID"`

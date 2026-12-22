@@ -96,6 +96,7 @@ import (
 	"github.com/orka-agents/orka/internal/storageclient/remote"
 	"github.com/orka-agents/orka/internal/store/sqlite"
 	"github.com/orka-agents/orka/internal/taskwebhook"
+	"github.com/orka-agents/orka/internal/teammate"
 	"github.com/orka-agents/orka/internal/tokenexchange"
 	"github.com/orka-agents/orka/internal/tools"
 	"github.com/orka-agents/orka/internal/tracing"
@@ -390,6 +391,8 @@ func main() {
 	var acpSkillsEnabled bool
 	var acpWorkspaceDispatchEnabled bool
 	var operatorWorkspaceAccessEnabled bool
+	var teammates teammateOptions
+	teammates.register(flag.CommandLine)
 	var oidcIssuer string
 	var oidcAudience string
 	var oidcJWKSURL string
@@ -1026,6 +1029,11 @@ func main() {
 		os.Exit(1)
 	}
 	taskProvenanceProtected := taskProvenanceAdmissionEnabled || taskProvenanceAdmissionExternal
+	teammateOwners, err := teammates.registry(oidcIssuer, oidcAudience, taskProvenanceProtected)
+	if err != nil {
+		setupLog.Error(err, "invalid Teammate configuration")
+		os.Exit(1)
+	}
 	agentIdentityConfig := agentidentity.Config{AgentUseAuthorization: agentUseAuthorizationEnabled}
 	agentIdentityEntraTenantID = strings.TrimSpace(agentIdentityEntraTenantID)
 	agentIdentityEntraBlueprintClientID = strings.TrimSpace(agentIdentityEntraBlueprintClientID)
@@ -1534,70 +1542,6 @@ func main() {
 		}
 	}
 
-	registerAdmissionWebhooks := func() {
-		registered := false
-		if workspaceClassUseAdmissionEnabled {
-			registered = true
-			orkaadmission.RegisterWorkspaceClassUseWebhooks(
-				webhookServer,
-				mgr.GetScheme(),
-				controller.WorkspaceClassAuthorizer{Client: mgr.GetClient()},
-			)
-			setupLog.Info("registered Task and Tool workspace class use admission")
-			if agentHostsEnabled {
-				orkaadmission.RegisterAgentHostWebhook(
-					webhookServer,
-					mgr.GetScheme(),
-					controller.AgentHostTemplateAuthorizer{Client: mgr.GetClient()},
-					mgr.GetAPIReader(),
-					orkaadmission.ExecutionModeConfig{ControllerUsernames: splitCommaList(executionModeControllerUsernames)},
-				)
-				setupLog.Info("registered AgentHost admission")
-			}
-		}
-
-		if taskProvenanceAdmissionEnabled {
-			registered = true
-			admissionConfig := orkaadmission.NewTaskProvenanceConfig(
-				true,
-				executionModeControllerUsernames,
-				taskProvenanceAdmissionTrustedUsers,
-				taskProvenanceAdmissionTrustedServiceAccounts,
-				currentPodNamespace(),
-			)
-			admissionConfig.WorkerServiceAccountNames = orkaadmission.WorkerServiceAccountNames(
-				admissionConfig.TrustedServiceAccountNames, []string{aiWorkerServiceAccountName, vendorWorkerServiceAccountName})
-			orkaadmission.RegisterTaskProvenanceWebhook(webhookServer, mgr.GetScheme(), admissionConfig, mgr.GetAPIReader())
-			setupLog.Info("enabled Task provenance validating admission",
-				"trustedUsers", strings.Join(admissionConfig.TrustedUsernames, ","),
-				"trustedServiceAccounts", strings.Join(admissionConfig.TrustedServiceAccountNames, ","),
-			)
-		}
-		if managerAdmissionEnabled {
-			registered = true
-			orkaadmission.RegisterExecutionModeWebhooks(
-				webhookServer,
-				mgr.GetScheme(),
-				mgr.GetAPIReader(),
-				orkaadmission.ExecutionModeConfig{
-					ControllerUsernames: splitCommaList(executionModeControllerUsernames),
-				},
-			)
-			setupLog.Info("registered immutable namespace mode and execution-authority admission")
-		}
-		if registered {
-			mgr.GetWebhookServer()
-		}
-	}
-	if webhookCertRotation.enabled() {
-		go func() {
-			<-webhookCertsReady
-			registerAdmissionWebhooks()
-		}()
-	} else {
-		registerAdmissionWebhooks()
-	}
-
 	agentIdentityAuditBuffer := outboundaccess.NewAgentIdentityAuditBuffer(0)
 	outboundAccessResolver := &outboundaccess.KubernetesResolver{
 		Reader:                 mgr.GetAPIReader(),
@@ -1931,6 +1875,81 @@ func main() {
 		setupLog.Error(err, "unable to bind the storage client to the controller epoch manager")
 		os.Exit(1)
 	}
+	evidenceCallers, err := api.ParseTeammateEvidenceCallers(teammates.evidenceCallers)
+	if err != nil || (teammates.enabled && taskProvenanceAdmissionExternal && len(evidenceCallers) == 0) {
+		setupLog.Error(err, "configure exact admission ServiceAccount callers for external Teammate admission")
+		os.Exit(1)
+	}
+	registerAdmissionWebhooks := func() {
+		registered := false
+		if workspaceClassUseAdmissionEnabled {
+			registered = true
+			orkaadmission.RegisterWorkspaceClassUseWebhooks(
+				webhookServer,
+				mgr.GetScheme(),
+				controller.WorkspaceClassAuthorizer{Client: mgr.GetClient()},
+			)
+			setupLog.Info("registered Task and Tool workspace class use admission")
+			if agentHostsEnabled {
+				orkaadmission.RegisterAgentHostWebhook(
+					webhookServer,
+					mgr.GetScheme(),
+					controller.AgentHostTemplateAuthorizer{Client: mgr.GetClient()},
+					mgr.GetAPIReader(),
+					orkaadmission.ExecutionModeConfig{ControllerUsernames: splitCommaList(executionModeControllerUsernames)},
+				)
+				setupLog.Info("registered AgentHost admission")
+			}
+		}
+
+		if taskProvenanceAdmissionEnabled {
+			registered = true
+			admissionConfig := orkaadmission.NewTaskProvenanceConfig(
+				true,
+				executionModeControllerUsernames,
+				taskProvenanceAdmissionTrustedUsers,
+				taskProvenanceAdmissionTrustedServiceAccounts,
+				currentPodNamespace(),
+			)
+			admissionConfig.WorkerServiceAccountNames = orkaadmission.WorkerServiceAccountNames(
+				admissionConfig.TrustedServiceAccountNames, []string{aiWorkerServiceAccountName, vendorWorkerServiceAccountName})
+			teammateAdmission := orkaadmission.TeammateAdmissionConfig{ControllerUsernames: splitCommaList(executionModeControllerUsernames)}
+			if teammates.enabled {
+				teammateAdmission.Owners = teammateOwners
+				admissionConfig.TeammateTurns = appStorage
+			}
+			orkaadmission.RegisterTeammateWebhooks(webhookServer, mgr.GetScheme(), mgr.GetClient(), mgr.GetAPIReader(), teammateAdmission)
+			orkaadmission.RegisterTaskProvenanceWebhook(webhookServer, mgr.GetScheme(), admissionConfig, mgr.GetAPIReader())
+			setupLog.Info("enabled Task provenance validating admission",
+				"trustedUsers", strings.Join(admissionConfig.TrustedUsernames, ","),
+				"trustedServiceAccounts", strings.Join(admissionConfig.TrustedServiceAccountNames, ","),
+			)
+		}
+		if managerAdmissionEnabled {
+			registered = true
+			orkaadmission.RegisterExecutionModeWebhooks(
+				webhookServer,
+				mgr.GetScheme(),
+				mgr.GetAPIReader(),
+				orkaadmission.ExecutionModeConfig{
+					ControllerUsernames: splitCommaList(executionModeControllerUsernames),
+				},
+			)
+			setupLog.Info("registered immutable namespace mode and execution-authority admission")
+		}
+		if registered {
+			mgr.GetWebhookServer()
+		}
+	}
+	if webhookCertRotation.enabled() {
+		go func() {
+			<-webhookCertsReady
+			registerAdmissionWebhooks()
+		}()
+	} else {
+		registerAdmissionWebhooks()
+	}
+
 	sessionCleanupDispatcher.Store = kubeControlStore
 	sessionCleanupDispatcher.Epochs = controllerEpochManager
 	sessionManager.SetACPSessionCleanup(kubeControlStore, controllerEpochManager)
@@ -2120,6 +2139,7 @@ func main() {
 
 	var runtimeAvailability api.ACPRuntimeAvailability
 	runtimePoolReconciler := &controller.RuntimePoolReconciler{
+		TeammateRuntimePools:    teammates.enabled,
 		MaxConcurrentReconciles: runtimePoolMaxConcurrentReconciles,
 		SubstrateRouter:         runtimePoolSubstrateRouter,
 		Client:                  mgr.GetClient(),
@@ -2256,6 +2276,36 @@ func main() {
 		),
 		OutboundAccessTrust: outboundAccessTrust,
 	}
+	var privateTurns *controller.ACPTeammateTurns
+	teammateKind := corev1alpha1.GroupVersion.WithKind("Teammate")
+	_, mappingErr := mgr.GetRESTMapper().RESTMapping(teammateKind.GroupKind(), teammateKind.Version)
+	if mappingErr != nil && (teammates.enabled || !meta.IsNoMatchError(mappingErr)) {
+		setupLog.Error(mappingErr, "unable to discover the Teammate API")
+		os.Exit(1)
+	}
+	if mappingErr == nil {
+		hooks, err := controller.NewTeammateHooks(controller.TeammateHookOptions{
+			Tasks: taskReconciler, Inbox: appStorage, Owners: teammateOwners, ProviderProxy: runtimePoolReconciler.ProviderProxy,
+		})
+		if err != nil {
+			setupLog.Error(err, "unable to configure Teammate lifecycle")
+			os.Exit(1)
+		}
+		privateTurns, err = controller.NewACPTeammateTurns(controller.ACPTeammateTurnDependencies{
+			Enabled: teammates.enabled, Store: appStorage, Epochs: controllerEpochManager, Reader: mgr.GetAPIReader(), ReviewAccess: teammate.NewEligibilityAccessReview(kubeClient), Owners: teammateOwners,
+		})
+		if err != nil {
+			setupLog.Error(err, "unable to configure private Teammate turns")
+			os.Exit(1)
+		}
+		if err := (&controller.TeammateReconciler{
+			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Scheme: mgr.GetScheme(), Inbox: appStorage, Epochs: controllerEpochManager, Hooks: hooks, Enabled: teammates.enabled, WatchNamespace: watchNamespace,
+		}).SetupWithManager(mgr); err != nil {
+			setupLog.Error(err, "unable to register Teammate controller")
+			os.Exit(1)
+		}
+	}
+	taskReconciler.TeammateTurns = privateTurns
 	if err := taskReconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Task")
 		os.Exit(1)
@@ -2295,7 +2345,9 @@ func main() {
 		BranchRebaser:             branchRebaser,
 		CommentAssetBaseURL:       repositoryMonitorCommentAssetBaseURL,
 	}
+	sessionCleanupDispatcher.TeammateTurns = privateTurns
 	acpDispatcher := &controller.ACPDispatcher{
+		TeammateTurns:                     privateTurns,
 		MonitorPullRequestHead:            monitorReconciler.ReadPullRequestHead,
 		ACPProviderProxyEntraIdentity:     strings.TrimSpace(acpProviderProxyEntraIdentity),
 		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
@@ -2637,6 +2689,7 @@ func main() {
 		os.Exit(1)
 	}
 	oidcConfig := api.OIDCConfig{
+		PersonalSignInClaim: teammates.claim, PersonalSignInValue: teammates.value,
 		Issuer:          oidcIssuer,
 		Audience:        oidcAudience,
 		JWKSURL:         oidcJWKSURL,
@@ -2682,7 +2735,12 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	teammateAPI := api.TeammateAPIConfig{Enabled: teammates.enabled, Store: appStorage, OwnerEnrolled: teammateOwners.IsEnrolled}
 	apiServer := api.NewServer(mgr.GetClient(), sessionManager, api.ServerConfig{
+		TeammateEvidenceCallers:     evidenceCallers,
+		Teammates:                   teammateAPI,
+		TeammateTurns:               teammateAPI.TurnVerifier(mgr.GetAPIReader()),
+		TeammateIdentities:          api.NewTeammateIdentityGuard(mgr.GetAPIReader(), watchNamespace),
 		SubstrateMCPProxy:           api.SubstrateMCPProxyConfig{Router: substrateMCPRouter},
 		Port:                        apiPort,
 		NativeSessionMaxBytes:       nativeSessionMaxBytes,
@@ -2760,7 +2818,14 @@ func main() {
 		},
 		WorkspaceCredentialFingerprintKey: workspaceCredentialFingerprintKey,
 	})
+	var brokerInbox controller.TeammateBrokerInbox
+	var brokerMonitors controller.TeammateBrokerMonitorReader
+	if teammates.enabled {
+		brokerInbox = appStorage
+		brokerMonitors = appStorage
+	}
 	mcpBroker, err := controller.NewProductionACPMCPBroker(controller.ACPMCPBrokerDependencies{
+		TeammateInbox: brokerInbox, TeammateMonitors: brokerMonitors,
 		TaskProvenanceProtected: taskProvenanceProtected,
 		GatewayService:          gatewayService,
 		SubstrateMCPRouter:      substrateMCPRouter,

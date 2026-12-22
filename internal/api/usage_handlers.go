@@ -119,6 +119,9 @@ func (h *Handlers) usageReport(c fiber.Ctx, detail bool) (usage.Report, error) {
 	if err := h.filterUsageTaskAccess(c, &data, filter.AsOf); err != nil {
 		return empty, err
 	}
+	if err := h.hideTeammateUsage(c, teams, &data); err != nil {
+		return empty, err
+	}
 	for _, team := range teams {
 		uid, err := usage.NamespaceUID(c.Context(), reader, team)
 		if err != nil || uid != filter.NamespaceUIDs[team] {

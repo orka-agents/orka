@@ -11,7 +11,7 @@ UID, groups, and extra attributes. The permission must cover the final namespace
 resource, verb, and name. Missing clients, review errors, denied decisions, and
 ambiguous results return `403` before the requested operation runs.
 
-The table covers all 168 authenticated external route registrations, including 69
+The table covers all 173 authenticated external route registrations, including 72
 non-GET registrations under `/api/v1` and the OpenAI and Anthropic compatibility
 routes. `GET /api/v1/auth/validate` and `GET /api/v1/auth/whoami` only validate or
 report the authenticated identity. They do not access tenant resources and require
@@ -527,6 +527,11 @@ otherwise. In the additional-checks column:
 | `GET` | `/api/v1/auth/whoami` | none | none | identity only | empty | not applicable | Authenticated identity only |
 | `POST` | `/api/v1/auth/session/renew` | none | none | identity only | empty | not applicable | A GitHub sign-in session renews only itself |
 | `DELETE` | `/api/v1/auth/session` | none | none | identity only | empty | not applicable | A GitHub sign-in session ends only itself |
+| `GET` | `/api/v1/teammates/:name` | `core.orka.ai` | `teammates` | `get` | `:name` | `Q` | Personal owner or permission to get the Teammate. Metadata only |
+| `POST` | `/api/v1/teammates/:name/suspend` | `core.orka.ai` | `teammates` | `update` | `:name` | `Q` | Personal owner or permission to update the Teammate |
+| `POST` | `/api/v1/teammates/:name/resume` | `core.orka.ai` | `teammates` | `update` | `:name` | `Q` | Personal owner or permission to update the Teammate |
+| `GET` | `/api/v1/teammates/:name/messages` | none | none | identity only | empty | not applicable | Enrolled personal owner only |
+| `POST` | `/api/v1/teammates/:name/messages` | none | none | identity only | empty | not applicable | Enrolled personal owner only. Requires the current Teammate UID |
 | `GET` | `/api/v1/connectors` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |
 | `GET` | `/api/v1/connections` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |
 | `POST` | `/api/v1/connections` | none | none | identity only | empty | not applicable | Verified OIDC or context-token identity with issuer and subject; ServiceAccount callers are refused; Connections are visible and mutable only to their owning subject |

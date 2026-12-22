@@ -56,6 +56,7 @@ func Serve(t testing.TB, config wire.ServerConfig) *wire.Client {
 	}
 	return wire.NewClient(conn, wire.ClientConfig{
 		Dataset: info.DatasetID, ServerRevision: int(server.ProtocolRevision), Bulk: dial(), Limits: info.Limits,
+		Capabilities: info.Capabilities,
 	})
 }
 

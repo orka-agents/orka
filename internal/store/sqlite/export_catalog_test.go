@@ -9,6 +9,15 @@ import (
 )
 
 var exportExcludedTables = map[string]string{
+	"teammate_generations":   "private Teammate storage requires an atomic transfer capability",
+	"teammate_claims":        "private Teammate storage requires an atomic transfer capability",
+	"teammate_conversations": "private Teammate storage requires an atomic transfer capability",
+	"teammate_epochs":        "private Teammate storage requires an atomic transfer capability",
+	"teammate_entries":       "private Teammate storage requires an atomic transfer capability",
+	"teammate_messages":      "private Teammate storage requires an atomic transfer capability",
+	"teammate_stages":        "private Teammate storage requires an atomic transfer capability",
+	"teammate_receipts":      "private Teammate storage requires an atomic transfer capability",
+
 	"store_dataset":               "dataset identity and binding; an import mints its own",
 	"controller_epochs":           "controller epoch mirror; the next takeover advances the imported dataset",
 	"operation_receipts":          "operation receipts; writes are stopped and the imported dataset has a new ID",
@@ -147,4 +156,10 @@ func TestExportFamiliesCoverEverySQLiteTable(t *testing.T) {
 		delete(tables, table)
 	}
 	require.Empty(t, tables, "every table is an export family or excluded with a reason")
+}
+
+func TestTeammateStorageHasNoPartialDatasetExport(t *testing.T) {
+	t.Parallel()
+	_, supported := any(new(Store)).(storagev1.DatasetExporter)
+	require.False(t, supported, "implement refusal for datasets with private Teammate state before enabling export")
 }

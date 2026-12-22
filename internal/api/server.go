@@ -113,6 +113,7 @@ type ServerConfig struct {
 	SubstrateMCPProxy         SubstrateMCPProxyConfig
 	DashboardEnabled          bool
 	MCP                       MCPServerConfig
+	Teammates                 TeammateAPIConfig
 	AgentUseAuthorization     bool
 	ProviderUseAuthorization  bool
 	TaskWebhookKeys           taskwebhook.KeySource
@@ -122,6 +123,10 @@ type ServerConfig struct {
 	NamespaceIsolationObserverAuditLog logr.Logger
 
 	WorkspaceCredentialFingerprintKey []byte
+
+	TeammateTurns           TeammateTurnVerifier
+	TeammateEvidenceCallers []string
+	TeammateIdentities      *TeammateIdentityGuard
 }
 
 type Server struct {
@@ -136,6 +141,7 @@ type Server struct {
 	anthropicHandler    *AnthropicCompatHandler
 	internalHandlers    *InternalHandlers
 	mcpServer           *mcpServer
+	teammates           *teammateAPI
 	ResultStore         store.ResultStore
 	SessionStore        store.SessionStore
 	PlanStore           store.PlanStore
@@ -223,6 +229,8 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 
 		NamespaceIsolationObservers:        config.NamespaceIsolationObservers,
 		NamespaceIsolationObserverAuditLog: config.NamespaceIsolationObserverAuditLog,
+
+		TeammateTurns: config.TeammateTurns,
 	})
 	if path, configured := os.LookupEnv(githubWebhookSecretFileEnv); configured {
 		server.handlers.githubWebhookSecret = &githubWebhookSecretSource{path: path, now: time.Now}
@@ -255,6 +263,7 @@ func NewServer(c client.Client, sessionManager *controller.SessionManager, confi
 	server.anthropicHandler = NewAnthropicCompatHandler(c, config.APIReader, config.WatchNamespace, config.EnforceNamespaceIsolation, config.Chat, resolver, config.ResultStore, config.Clientset)
 	server.anthropicHandler.contextTokenAuthorization = config.ContextTokenAuthorization
 	server.anthropicHandler.gatewayEventStore = config.GatewayEventStore
+	server.teammates = newTeammateAPI(server.handlers, c, config)
 	server.setupMiddleware()
 	server.setupRoutes()
 	server.setupStaticFiles()
@@ -465,12 +474,16 @@ func (s *Server) setupRoutes() {
 	authConfig := AuthConfig{
 		OIDC: s.config.OIDC, ContextTokens: s.config.ContextTokens,
 		NamespaceIsolationObservers: s.config.NamespaceIsolationObservers,
+		TeammateIdentities:          s.config.TeammateIdentities,
 	}
 	if s.config.GitHubSignIn.Enabled {
 		authConfig.Sessions = s.config.GitHubSignIn.authenticateSession
 	}
 	externalAuth := NewAuthMiddleware(s.client, authConfig)
 
+	if s.config.Teammates.Enabled && len(s.config.TeammateEvidenceCallers) > 0 {
+		RegisterTeammateEvidenceRoutes(s.app, TeammateEvidenceConfig{TeammateIdentities: s.config.TeammateIdentities, Client: s.client, Clientset: s.config.Clientset, Store: s.config.Teammates.Store, WatchNamespace: s.config.WatchNamespace, CallerUsernames: s.config.TeammateEvidenceCallers})
+	}
 	api := s.externalAPIGroup("/api/v1", externalAuth)
 
 	api.Post("/tasks", s.handlers.CreateTask)
@@ -566,6 +579,12 @@ func (s *Server) setupRoutes() {
 	api.Put("/agents/:name", s.handlers.UpdateAgent)
 	api.Put("/agents/:name/spec", s.handlers.UpdateAgentSpec)
 	api.Delete("/agents/:name", s.handlers.DeleteAgent)
+
+	api.Get("/teammates/:name", s.teammates.Get)
+	api.Post("/teammates/:name/suspend", s.teammates.Suspend)
+	api.Post("/teammates/:name/resume", s.teammates.Resume)
+	api.Get("/teammates/:name/messages", s.teammates.ListMessages)
+	api.Post("/teammates/:name/messages", s.teammates.SendMessage)
 
 	api.Post("/skills", s.handlers.CreateSkill)
 	api.Get("/skills", s.handlers.ListSkills)
@@ -668,6 +687,7 @@ func (s *Server) setupRoutes() {
 		app := s.app
 		s.mcpServer = newMCPServer(func(ctx *fasthttp.RequestCtx) { app.Server().Handler(ctx) }, s.config.MCP)
 		s.mcpServer.replayHeaders = mcpReplayHeaders(s.config.ContextTokens)
+		s.mcpServer.teammates = s.config.Teammates.Enabled
 		mcp := s.externalAPIGroup(mcpEndpointPath, withMCPBearerChallenge(externalAuth, mcpChallenge))
 		mcp.Post("", s.mcpServer.Handle)
 	}
@@ -695,9 +715,9 @@ func (s *Server) setupRoutes() {
 		)
 		internal := s.app.Group("/internal/v1")
 		internal.Get("/tasks/:namespace/:taskName/gateway-messages/origin",
-			NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true}),
+			NewAuthMiddleware(s.client, AuthConfig{ReportTokenReviewUnavailable: true, TeammateIdentities: s.config.TeammateIdentities}),
 			s.internalHandlers.GetGatewayReplyOrigin)
-		internal.Use(NewAuthMiddleware(s.client))
+		internal.Use(NewAuthMiddleware(s.client, AuthConfig{TeammateIdentities: s.config.TeammateIdentities}))
 		internal.Post("/results/:namespace/:taskName", s.internalHandlers.SubmitResult)
 		internal.Post("/tasks/:namespace/:taskName/connector-tools/:tool", s.internalHandlers.ExecuteConnectorTool)
 		internal.All("/tasks/:namespace/:taskName/providers/:slot/*", s.internalHandlers.RelayProviderRequest)

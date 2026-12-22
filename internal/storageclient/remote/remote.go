@@ -222,7 +222,7 @@ func Open(ctx context.Context, options Options) (*Connection, error) {
 	connection.info, connection.server, connection.unserved = info, server, unserved
 	connection.provider = wire.NewProvider(wire.NewClient(conn, wire.ClientConfig{
 		Dataset: info.DatasetID, ServerRevision: int(server.ProtocolRevision), Families: server.Families,
-		Bulk: bulk, Limits: info.Limits,
+		Bulk: bulk, Limits: info.Limits, Capabilities: info.Capabilities,
 	}))
 	connection.report(true)
 	success = true
@@ -339,7 +339,12 @@ func (c *Connection) Server() wire.ServerInfo { return c.server }
 
 func (c *Connection) UnservedFamilies() []string { return slices.Clone(c.unserved) }
 
-func (c *Connection) Serves(family string) bool { return !slices.Contains(c.unserved, family) }
+func (c *Connection) Serves(family string) bool {
+	if family == wire.TeammateInboxFamily {
+		return c.provider.TeammateInboxAvailable()
+	}
+	return !slices.Contains(c.unserved, family)
+}
 
 func (c *Connection) Close() error {
 	c.closeOnce.Do(func() { c.closeErr = errors.Join(c.conn.Close(), c.bulk.Close()) })

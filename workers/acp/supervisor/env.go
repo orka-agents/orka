@@ -198,6 +198,10 @@ func LoadConfigFromEnv() (Config, error) {
 		}
 		foundryRecovery = true
 	}
+	providerHostedTools, err := providerHostedToolsFromEnv(providerKind, profileDigest)
+	if err != nil {
+		return Config{}, err
+	}
 	limits := defaultProtocolLimits()
 	limits.MaxNativeSessionBytes = nativeSessionMaxBytes
 	if err := applyCapacityFromEnv(&limits); err != nil {
@@ -319,6 +323,7 @@ func LoadConfigFromEnv() (Config, error) {
 		SupportsWorkspaceMerge:            true,
 		SupportsFoundryRecovery:           foundryRecovery,
 		SupportsOperatorAccess:            operatorAccessSupported(providerKind, os.Geteuid()),
+		ProviderHostedTools:               providerHostedTools,
 		Provider:                          providerCaps,
 		WorkspaceGovernance:               harnessv2.StrictWorkspaceGovernanceCapabilities(),
 	}
@@ -352,6 +357,7 @@ func LoadConfigFromEnv() (Config, error) {
 		Skills:                        harnessv2.CloneRuntimeSkills(skills),
 	}
 	cfg.ProviderProxy.ModelOutputLimit = modelOutputLimit
+	cfg.ProviderProxy.DenyProviderHostedTools = !providerHostedTools.IsZero()
 	if providerKind == providerKindFoundry {
 		cfg.CancelGrace = foundryCleanupTimeout
 	}

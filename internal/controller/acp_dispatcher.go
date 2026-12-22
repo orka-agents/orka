@@ -140,6 +140,7 @@ type ACPDispatcher struct {
 	SubstrateRouter          *RuntimePoolSubstrateRouter
 	Informers                cache.Informers
 	MonitorPullRequestHead   func(context.Context, *corev1alpha1.RepositoryMonitor, int64) (string, error)
+	TeammateTurns            *ACPTeammateTurns
 	runtimeContextFactory    func(context.Context, *corev1alpha1.Task) (context.Context, context.CancelFunc)
 
 	ACPProviderProxyEntraIdentity     string
@@ -1083,6 +1084,9 @@ func validateFrozenACPDispatchTarget(
 	if !acpRuntimePoolWorkspaceMatchesPlan(target.pool, deliveryPlan) {
 		return errors.New("reserved RuntimePool execution workspace binding does not exactly match the immutable execution snapshot")
 	}
+	if err := requireACPRuntimePoolTrustDomain(target.pool, deliveryPlan); err != nil {
+		return fmt.Errorf("reserved RuntimePool trust domain does not match the immutable execution snapshot: %w", err)
+	}
 	return nil
 }
 
@@ -1121,6 +1125,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	defer func() { promptTrace.End(retErr) }()
 	turnTimings := newACPTurnTimings(task, time.Now)
 	defer func() { turnTimings.log(ctx, task, retErr) }()
+	defer func() { retErr = acpTeammatePublicError(task, retErr) }()
 
 	reservationLease := newACPRuntimePoolReservationLease(d, target.reservation)
 	if reservationLease != nil {
@@ -1178,6 +1183,12 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	}
 	if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
 		return deadlineErr
+	}
+	teammateTurn := d.newACPTeammateTurn(task, bound, attemptID, fence)
+	if teammateTurn != nil {
+		if err := teammateTurn.verify(ctx); err != nil {
+			return d.handleReservedACPTeammateError(ctx, task, attemptID, fence, err)
+		}
 	}
 	if publicationComment(task) != nil {
 		_, supported, err := d.Publisher.PublicationSupport(runtimeCtx)
@@ -1303,6 +1314,14 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			return d.requeueReservedTask(ctx, task, acpReservedRetryNamespaceLineage, errors.New("resolve namespace identity for session lineage: the verified binding has no namespace UID"))
 		}
 		lineage.NamespaceUID = namespaceUID
+	}
+	if teammateTurn != nil {
+		if err := teammateTurn.recheck(ctx, runtimeClient, profile); err != nil {
+			if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+				return deadlineErr
+			}
+			return d.handleReservedACPTeammateError(ctx, task, attemptID, fence, err)
+		}
 	}
 	acpPreDispatch.report(ctx, task)
 	var sessionExecution *acpTaskSession
@@ -1703,7 +1722,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		)
 		if cleanupErr != nil {
 			logf.FromContext(ctx).Error(
-				cleanupErr, "delete ACP RuntimeSession", "namespace", task.Namespace, "task", task.Name,
+				acpTeammatePublicError(task, cleanupErr), "delete ACP RuntimeSession", "namespace", task.Namespace, "task", task.Name,
 				"runtimeSessionID", createRequest.RuntimeSessionID, "reason", reason,
 			)
 			return cleanupErr
@@ -2003,6 +2022,22 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			d.failPromptForUnavailableIdentity(ctx, task, attemptID, fence, sessionExecution, unavailable),
 		)
 	}
+	if teammateTurn != nil {
+		if err := d.prepareACPTeammatePrompt(
+			ctx, runtimeCtx, teammateTurn, runtimeClient, runtimeFence, profile, promptLimits,
+		); err != nil {
+			if handled, deadlineErr := d.handlePreSubmissionContextDone(ctx, runtimeCtx, task, attemptID, fence); handled {
+				return deadlineErr
+			}
+			if refusal, ok := errors.AsType[*acpTeammateRefusal](err); ok {
+				_ = cleanupRuntimeSession("teammate_turn_refused_before_submission")
+				return recordACPPromptOutcomeIfSettled(
+					ctx, promptTrace, acpPromptOutcomeFailed, d.refuseACPTeammateTurn(ctx, task, attemptID, fence, refusal),
+				)
+			}
+			return d.requeuePreSubmissionTask(ctx, task, attemptID, fence, err)
+		}
+	}
 	if err := d.transitionAttempt(ctx, attemptID, fence, store.PromptExecutionPlanned, store.PromptExecutionSubmitting, "submitting", nil); err != nil {
 		return err
 	}
@@ -2024,6 +2059,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if sessionExecution != nil {
 		bootstrap = bootstrapPromptText(sessionExecution.Bootstrap)
 		userPrompt = sessionExecution.UserPrompt
+	}
+	if teammateTurn != nil {
+		bootstrap, userPrompt = teammateTurn.bootstrap, teammateTurn.userPrompt
 	}
 	toolboxNote := acpToolboxPromptNote(profile.Toolboxes, acpToolboxNoteDue(sessionExecution))
 	var terminal *harnessv2.Event
@@ -2054,6 +2092,17 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			unavailable, confirmErr = d.identityUnavailableBeforeResubmission(ctx, task)
 			if confirmErr != nil {
 				return d.requeueRejectedPromptForIdentity(ctx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, confirmErr)
+			}
+			if teammateTurn != nil {
+				if err := teammateTurn.recheck(ctx, runtimeClient, profile); err != nil {
+					if refusal, ok := errors.AsType[*acpTeammateRefusal](err); ok {
+						_ = cleanupRuntimeSession("teammate_turn_refused_before_submission")
+						return recordACPPromptOutcomeIfSettled(
+							ctx, promptTrace, acpPromptOutcomeFailed, d.refuseACPTeammateTurn(ctx, task, attemptID, fence, refusal),
+						)
+					}
+					return d.requeueRejectedPromptForIdentity(ctx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, err)
+				}
 			}
 		}
 		if unavailable != "" {
@@ -2087,7 +2136,21 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 		)
 		live := acpLivePublisher{broker: d.LiveEvents, task: task}
 		emit := func(event harnessv2.Event) error {
-			live.observe(event)
+			if teammateTurn != nil {
+				if event.Type == harnessv2.EventPermissionRequested {
+					return d.sendACPTeammatePermissionDecision(
+						runtimeCtx, runtimeClient, createRequest.RuntimeSessionID, task, runtimeFence, mcpConfiguration,
+						createRequest.Profile.ProviderKind, event.PermissionRequested,
+					)
+				}
+				public, publish := teammateTurn.observe(event)
+				if !publish {
+					return nil
+				}
+				event = public
+			} else {
+				live.observe(event)
+			}
 			switch event.Type {
 			case harnessv2.EventAccepted:
 				admitOnce.Do(func() { close(admitted) })
@@ -2162,6 +2225,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			runtimeCtx, runtimeClient, createRequest.RuntimeSessionID, promptRequest, task, runtimeFence,
 			acpPromptCancellationTimeout, emit,
 		)
+		streamErr = acpTeammatePublicError(task, streamErr)
 		if cancellation != nil {
 			cancellationReason = cancellation.reason
 		}
@@ -2299,6 +2363,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 			d.markOutcomeUnknown(ctx, task, attemptID, fence, "MissingTerminal", "ACP stream ended without a terminal event"),
 		)
 	}
+	if teammateTurn != nil {
+		terminal = teammateTurn.settleReply(ctx, terminal)
+	}
 	flushTerminalOutput := func(transcript string, contentOmitted bool) error {
 		var assistantEvent *harnessv2.Event
 		var assistantOrderSequence uint64
@@ -2366,6 +2433,9 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	persistableAssistant, assistantContentOmitted := completedAssistantTranscriptForPersistence(
 		assistant.String(), assistantOverflow, resultText,
 	)
+	if teammateTurn != nil {
+		persistableAssistant, assistantContentOmitted = "", false
+	}
 	if err := d.transitionAttemptToSettlingWithResult(ctx, task, attemptID, fence, []byte(resultText)); err != nil {
 		return err
 	}
@@ -2410,6 +2480,7 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	)
 	cancelValidation()
 	turnTimings.mark(acpTurnStepWorkspaceDelta)
+	err = acpTeammatePublicError(task, err)
 	if err != nil {
 		httpStatus, code, kind := 0, harnessv2.ErrorCode(""), harnessv2.ClientErrorKind("")
 		if clientErr, ok := errors.AsType[*harnessv2.ClientError](err); ok {
@@ -4442,6 +4513,9 @@ func (d *ACPDispatcher) reserveTaskInScan(ctx context.Context, queued *corev1alp
 		return nil, acpDispatchTarget{}, err
 	}
 	if ready, err := d.guardMonitorPullRequestHead(ctx, task, attemptID, fence, budget); err != nil || !ready {
+		return nil, acpDispatchTarget{}, err
+	}
+	if ready, err := d.admitReservableACPTeammateTurn(ctx, task, attemptID, fence); err != nil || !ready {
 		return nil, acpDispatchTarget{}, err
 	}
 	var target acpDispatchTarget
@@ -7001,6 +7075,7 @@ func (d *ACPDispatcher) handlePrePromptClientError(ctx context.Context, task *co
 			return false, markErr
 		}
 	}
+	err = acpTeammatePublicError(task, err)
 	status, code, diagnostic := runtimeSessionStartDiagnostic(err)
 	logf.FromContext(ctx).Info(
 		"ACP runtime session start failed",
@@ -7429,7 +7504,7 @@ func (d *ACPDispatcher) requestedCancellationMessage(ctx context.Context, task *
 	}
 	latest := &corev1alpha1.Task{}
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(task), latest); err != nil || latest.UID != task.UID ||
-		!latest.DeletionTimestamp.IsZero() {
+		!latest.DeletionTimestamp.IsZero() || acpTeammateEvidence(task) || acpTeammateEvidence(latest) {
 		return ""
 	}
 	return boundACPStatusMessage(strings.TrimSpace(latest.Annotations[labels.AnnotationCancelRequested]))

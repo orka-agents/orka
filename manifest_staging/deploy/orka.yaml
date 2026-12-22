@@ -302,6 +302,21 @@ rules:
   - connectorproviders
   verbs:
   - get
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  - configmaps
+  verbs:
+  - get
+- apiGroups:
+  - core.orka.ai
+  resources:
+  - teammates
+  - repositorymonitors
+  - tools
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -1191,6 +1206,7 @@ rules:
   - skills/finalizers
   - substrateactorpools/finalizers
   - tasks/finalizers
+  - teammates/finalizers
   - tools/finalizers
   verbs:
   - update
@@ -1216,6 +1232,7 @@ rules:
   - skills/status
   - substrateactorpools/status
   - tasks/status
+  - teammates/status
   - tools/status
   verbs:
   - get
@@ -1254,6 +1271,7 @@ rules:
   - core.orka.ai
   resources:
   - connectorproviders
+  - teammates
   verbs:
   - get
   - list
@@ -1644,6 +1662,56 @@ rules:
   verbs:
   - get
   - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: orka
+  name: orka-teammate-admin-role
+rules:
+- apiGroups:
+  - core.orka.ai
+  resources:
+  - teammates
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - core.orka.ai
+  resources:
+  - teammates/status
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: orka
+  name: orka-teammate-viewer-role
+rules:
+- apiGroups:
+  - core.orka.ai
+  resources:
+  - teammates
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - core.orka.ai
+  resources:
+  - teammates/status
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

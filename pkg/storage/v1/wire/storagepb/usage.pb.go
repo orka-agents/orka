@@ -151,6 +151,7 @@ type UsageTask struct {
 	GatewayOwner    *UsageGatewayOwner     `protobuf:"bytes,17,opt,name=gateway_owner,json=gatewayOwner,proto3" json:"gateway_owner,omitempty"`
 	Requester       *UsageRequester        `protobuf:"bytes,18,opt,name=requester,proto3" json:"requester,omitempty"`
 	AhpTurn         bool                   `protobuf:"varint,19,opt,name=ahp_turn,json=ahpTurn,proto3" json:"ahp_turn,omitempty"`
+	TeammateTurn    bool                   `protobuf:"varint,20,opt,name=teammate_turn,json=teammateTurn,proto3" json:"teammate_turn,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -314,6 +315,13 @@ func (x *UsageTask) GetRequester() *UsageRequester {
 func (x *UsageTask) GetAhpTurn() bool {
 	if x != nil {
 		return x.AhpTurn
+	}
+	return false
+}
+
+func (x *UsageTask) GetTeammateTurn() bool {
+	if x != nil {
+		return x.TeammateTurn
 	}
 	return false
 }
@@ -2075,7 +2083,7 @@ const file_orka_storage_v1_usage_proto_rawDesc = "" +
 	"\x04kind\x18\a \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\b \x01(\x03R\x06number\x129\n" +
 	"\n" +
-	"started_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"\xfc\x05\n" +
+	"started_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\"\xa1\x06\n" +
 	"\tUsageTask\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
 	"\rnamespace_uid\x18\x02 \x01(\tR\fnamespaceUid\x12\x19\n" +
@@ -2099,7 +2107,8 @@ const file_orka_storage_v1_usage_proto_rawDesc = "" +
 	"\rphase_attempt\x18\x10 \x01(\x05R\fphaseAttempt\x12G\n" +
 	"\rgateway_owner\x18\x11 \x01(\v2\".orka.storage.v1.UsageGatewayOwnerR\fgatewayOwner\x12=\n" +
 	"\trequester\x18\x12 \x01(\v2\x1f.orka.storage.v1.UsageRequesterR\trequester\x12\x19\n" +
-	"\bahp_turn\x18\x13 \x01(\bR\aahpTurn\"B\n" +
+	"\bahp_turn\x18\x13 \x01(\bR\aahpTurn\x12#\n" +
+	"\rteammate_turn\x18\x14 \x01(\bR\fteammateTurn\"B\n" +
 	"\x0eUsageRequester\x12\x16\n" +
 	"\x06issuer\x18\x01 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\tR\asubject\"|\n" +

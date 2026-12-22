@@ -5592,6 +5592,7 @@ func toWireUsageTask(in storagev1.UsageTask) (*storagepb.UsageTask, error) {
 		}
 	}
 	out.AhpTurn = in.AHPTurn
+	out.TeammateTurn = in.TeammateTurn
 	return out, err
 }
 
@@ -5646,6 +5647,7 @@ func fromWireUsageTask(in *storagepb.UsageTask, exact bool) (storagev1.UsageTask
 		out.Requester = &v120
 	}
 	out.AHPTurn = in.AhpTurn
+	out.TeammateTurn = in.TeammateTurn
 	return out, err
 }
 

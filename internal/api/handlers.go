@@ -150,6 +150,8 @@ type Handlers struct {
 
 	namespaceIsolationObservers NamespaceIsolationObservers
 	observerAuditLog            logr.Logger
+
+	teammateTurns TeammateTurnVerifier
 }
 
 type HandlersConfig struct {
@@ -190,6 +192,8 @@ type HandlersConfig struct {
 
 	NamespaceIsolationObservers        NamespaceIsolationObservers
 	NamespaceIsolationObserverAuditLog logr.Logger
+
+	TeammateTurns TeammateTurnVerifier
 }
 
 func NewHandlers(cfg HandlersConfig) *Handlers {
@@ -243,6 +247,8 @@ func NewHandlers(cfg HandlersConfig) *Handlers {
 
 		namespaceIsolationObservers: cfg.NamespaceIsolationObservers,
 		observerAuditLog:            cfg.NamespaceIsolationObserverAuditLog,
+
+		teammateTurns: cfg.TeammateTurns,
 	}
 }
 
@@ -765,6 +771,13 @@ func (h *Handlers) GetTask(c fiber.Ctx) error {
 		return err
 	}
 
+	if teammateTurnTask(task) {
+		if err := h.taskAccess().confirmCurrent(c, task); err != nil {
+			return err
+		}
+		return c.JSON(teammateTurnView(task))
+	}
+
 	type planResponse struct {
 		Summary      string `json:"summary"`
 		ProgressPct  int    `json:"progressPct"`
@@ -821,6 +834,9 @@ func (h *Handlers) DeleteTask(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "task not found")
 		}
 		return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("failed to get task: %v", err))
+	}
+	if err := h.authorizeTeammateTurn(ctx, GetUserInfo(c), "deleteTask", task); err != nil {
+		return err
 	}
 	if err := h.authorizeContextTokenLoadedTask(c, "deleteTask", task); err != nil {
 		return err
@@ -2237,8 +2253,8 @@ func (h *Handlers) GetTaskChildren(c fiber.Ctx) error {
 	gatewayAuthorizations := map[gatewayTaskAuthorizationKey]bool{}
 	for i := range taskList.Items {
 		child := &taskList.Items[i]
-		allowed := true
-		if h.contextTokenAuthorization.Enabled() {
+		allowed := !h.teammateTaskHidden(ctx, GetUserInfo(c), child)
+		if allowed && h.contextTokenAuthorization.Enabled() {
 			allowed, err = h.contextTokenAllowsLoadedTaskWithIdentity(c, "getTaskChildren", child, false)
 			if err != nil {
 				return err
@@ -2251,7 +2267,7 @@ func (h *Handlers) GetTaskChildren(c fiber.Ctx) error {
 			}
 		}
 		if allowed {
-			filtered = append(filtered, *child)
+			filtered = append(filtered, *visibleTaskView(child))
 		}
 	}
 	taskList.Items = filtered

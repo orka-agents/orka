@@ -325,15 +325,6 @@ func mcpToolDefinitions() []mcpToolDefinition {
 	}
 }
 
-func mcpToolByName(name string) (mcpToolDefinition, bool) {
-	for _, tool := range mcpToolDefinitions() {
-		if tool.Name == name {
-			return tool, true
-		}
-	}
-	return mcpToolDefinition{}, false
-}
-
 type mcpToolCallParams struct {
 	Name      string
 	Arguments json.RawMessage
@@ -368,7 +359,7 @@ func (m *mcpServer) callTool(call *mcpCall) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tool, ok := mcpToolByName(params.Name)
+	tool, ok := m.toolByName(params.Name)
 	if !ok {
 		return nil, newMCPError(mcpCodeInvalidParams, "unknown tool")
 	}

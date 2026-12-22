@@ -9,7 +9,7 @@ import (
 	"github.com/orka-agents/orka/pkg/storage/v1/wire/storagepb"
 )
 
-const ProtocolRevision = 13
+const ProtocolRevision = 14
 
 const (
 	HeaderContract      = "orka-storage-contract"
@@ -61,7 +61,10 @@ func (m *method) mayOmitDataset() bool {
 }
 
 func methodByFullName(fullName string) *method {
-	return methodsByFullName[fullName]
+	if m := methodsByFullName[fullName]; m != nil {
+		return m
+	}
+	return teammateMethodsByFullName[fullName]
 }
 
 type ServerInfo struct {

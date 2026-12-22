@@ -63,6 +63,15 @@ func (d *ACPDispatcher) enqueueTaskTerminalProjection(
 	if err != nil {
 		return err
 	}
+	if acpTeammateEvidence(task) {
+		attemptID, err := promptAttemptIDFromTask(task)
+		if err != nil {
+			return err
+		}
+		if err := d.settleACPTeammateTurn(ctx, task, task.UID, attemptID, fence, payload); err != nil {
+			return err
+		}
+	}
 	return enqueueDurableTaskTerminalProjection(ctx, d.Store, fence, task, payload)
 }
 

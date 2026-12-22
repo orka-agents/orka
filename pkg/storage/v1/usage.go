@@ -42,6 +42,7 @@ type UsageTask struct {
 	GatewayOwner    *UsageGatewayOwner `json:"gatewayOwner,omitempty"`
 	Requester       *UsageRequester    `json:"requester,omitempty"`
 	AHPTurn         bool               `json:"ahpTurn,omitempty"`
+	TeammateTurn    bool               `json:"teammateTurn,omitempty"`
 }
 
 type UsageRequester struct {

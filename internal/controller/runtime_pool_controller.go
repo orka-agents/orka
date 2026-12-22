@@ -337,6 +337,7 @@ type RuntimePoolReconciler struct {
 	AllowedImages                 ACPRuntimeImages
 	CleanupOnly                   bool
 	WorkspaceCleanupOnly          bool
+	TeammateRuntimePools          bool
 	E2EPromptWriteAmbiguityMarker string
 	ToolboxPolicy                 ACPToolboxPolicy
 	Scheduling                    RuntimePoolScheduling
@@ -407,7 +408,8 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	cfg, err := r.runtimePoolConfig(pool)
-	if err != nil && acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) {
+	if err != nil && (acpRuntimePoolImageRequiresHistoricalRecovery(pool, r.AllowedImages) ||
+		teammateRuntimePoolImageSuperseded(pool, r.AllowedImages)) {
 		if historicalConfig, historicalErr := r.runtimePoolConfigForDrain(pool); historicalErr == nil {
 			authorized, authorizationErr := r.historicalRuntimePoolImageAuthorized(ctx, pool, historicalConfig)
 			if authorizationErr != nil {
@@ -429,6 +431,10 @@ func (r *RuntimePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionRolloutReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonRolloutFailed, status.Message)
 		r.setRuntimePoolCondition(pool, &status, corev1alpha1.RuntimePoolConditionAdmissionReady, metav1.ConditionFalse, corev1alpha1.RuntimePoolReasonAdmissionClosed, status.Message)
 		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
+	}
+
+	if result, handled, err := r.closeDisabledTeammateRuntimePool(ctx, pool, cfg); err != nil || handled {
+		return result, err
 	}
 
 	logger.Info("Reconciling RuntimePool", "runtimePool", pool.Name, "runtimeNamespace", cfg.namespace, "desiredReplicas", pool.Spec.DesiredReplicas)
@@ -800,6 +806,10 @@ func historicalRuntimePoolTemplateMatches(
 		template.Spec.Containers[0].Image != pool.Spec.Runtime.Image {
 		return false
 	}
+	environment := runtimePoolLiteralEnvironment(template.Spec.Containers[0].Env)
+	if environment[runtimePoolHostedToolsDeniedDigestEnv] != runtimePoolHostedToolsDeniedDigest(pool) {
+		return false
+	}
 	deployedPool, deployedConfig, err := runtimePoolValidationTargetFromTemplate(pool, template)
 	if err != nil {
 		return false
@@ -833,6 +843,9 @@ func (r *RuntimePoolReconciler) runtimePoolConfigWithImageAdmission(
 		return runtimePoolConfig{}, err
 	}
 	if err := validateRuntimePoolExecutionWorkspace(pool); err != nil {
+		return runtimePoolConfig{}, err
+	}
+	if err := validateTeammateRuntimePool(pool, profile); err != nil {
 		return runtimePoolConfig{}, err
 	}
 	namespace, err := r.runtimePoolNamespace(pool)
@@ -1093,6 +1106,9 @@ func (r *RuntimePoolReconciler) reconcileRuntimePoolServingWithPostProbeFence(
 		return r.finishRuntimePoolStatus(ctx, pool, status, runtimePoolRequeue)
 	}
 	active, err := validateRuntimePoolProbeForRollout(pool, cfg, &readyPods[0], probe, r.now())
+	if err == nil {
+		err = requireTeammateRuntimePoolCapabilities(pool, probe.Capabilities)
+	}
 	if err != nil {
 		if !runtimePoolActiveInstanceMatchesPod(status.ActiveInstance, &readyPods[0]) {
 			status.ActiveInstance = nil
@@ -3732,7 +3748,7 @@ func (r *RuntimePoolReconciler) effectiveControllerEpoch(pool *corev1alpha1.Runt
 	return 1
 }
 
-func (r *RuntimePoolReconciler) supervisorClient() RuntimePoolSupervisorClient {
+func (r *RuntimePoolReconciler) supervisorClient(enumerateHostedTools bool) RuntimePoolSupervisorClient {
 	if r.SupervisorClient != nil {
 		return r.SupervisorClient
 	}
@@ -3742,7 +3758,7 @@ func (r *RuntimePoolReconciler) supervisorClient() RuntimePoolSupervisorClient {
 	}
 	isolatedClient := *httpClient
 	isolatedClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return &runtimePoolHTTPSupervisorClient{client: &isolatedClient, now: r.now}
+	return &runtimePoolHTTPSupervisorClient{client: &isolatedClient, now: r.now, enumerateHostedTools: enumerateHostedTools}
 }
 
 func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.RuntimePool) RuntimePoolSupervisorClient {
@@ -3751,7 +3767,7 @@ func (r *RuntimePoolReconciler) supervisorClientForPool(pool *corev1alpha1.Runti
 		return unavailableSupervisorClient{err: err}
 	}
 	if routed == nil || r.SupervisorClient != nil {
-		return r.supervisorClient()
+		return r.supervisorClient(runtimePoolDedicatedToTeammate(pool))
 	}
 	return &runtimePoolHTTPSupervisorClient{client: routed, now: r.now}
 }
@@ -3934,13 +3950,18 @@ func mergeStringMap(destination, source map[string]string) map[string]string {
 }
 
 type runtimePoolHTTPSupervisorClient struct {
-	client *http.Client
-	now    func() time.Time
+	client               *http.Client
+	now                  func() time.Time
+	enumerateHostedTools bool
 }
 
 func (c *runtimePoolHTTPSupervisorClient) Probe(ctx context.Context, endpoint, bearerToken string, capabilitySecret []byte) (RuntimePoolProbeResult, error) {
 	var result RuntimePoolProbeResult
-	if err := c.getJSON(ctx, endpoint+harnessv2.CapabilitiesPath, "", "", &result.Capabilities); err != nil {
+	var optIns []string
+	if c.enumerateHostedTools {
+		optIns = append(optIns, harnessv2.ProviderHostedToolsHeader)
+	}
+	if err := c.getJSON(ctx, endpoint+harnessv2.CapabilitiesPath, "", "", &result.Capabilities, optIns...); err != nil {
 		return result, fmt.Errorf("get capabilities: %w", err)
 	}
 	now := time.Now().UTC()
@@ -4018,10 +4039,13 @@ func (c *runtimePoolHTTPSupervisorClient) RequestDrain(
 	return drain.Validate()
 }
 
-func (c *runtimePoolHTTPSupervisorClient) getJSON(ctx context.Context, endpoint, bearerToken, capability string, target any) error {
+func (c *runtimePoolHTTPSupervisorClient) getJSON(ctx context.Context, endpoint, bearerToken, capability string, target any, optIns ...string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
+	}
+	for _, header := range optIns {
+		req.Header.Set(header, "1")
 	}
 	if bearerToken != "" {
 		req.Header.Set("Authorization", "Bearer "+bearerToken)

@@ -92,6 +92,7 @@ type agentExecutionSnapshotBody struct {
 	ExecutionWorkspace *agentExecutionSnapshotWorkspaceBinding `json:"executionWorkspace,omitempty"`
 	Connections        []agentExecutionSnapshotConnection      `json:"connections,omitempty"`
 	GatewayGrant       *gatewayruntime.TaskGrant               `json:"gatewayGrant,omitempty"`
+	Teammate           *agentExecutionSnapshotTeammate         `json:"teammate,omitempty"`
 }
 
 type agentExecutionSnapshotConnection struct {
@@ -240,6 +241,13 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if task == nil || task.UID == "" || task.Generation < 1 {
 		return nil, errors.New("task UID and positive spec generation are required for execution binding")
 	}
+	teammate, err := acpTeammateTaskIdentity(task)
+	if err != nil {
+		return nil, err
+	}
+	if teammate != nil && strings.TrimSpace(workspaceSessionUID) != "" {
+		return nil, errACPTeammateUnsupported
+	}
 	if agent != nil && agent.Spec.Runtime != nil && agent.Spec.Runtime.RuntimeRef != nil &&
 		strings.TrimSpace(agent.Spec.Runtime.RuntimeRef.Name) != "" {
 		if strings.TrimSpace(workspaceSessionUID) != "" || taskRequestsExecutionWorkspace(task) {
@@ -249,7 +257,6 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	}
 	agent = withEffectiveBuiltInContract(agent, r.Mode)
 
-	var err error
 	task, err = r.projectACPReplyPolicy(ctx, task, agent, false)
 	if err != nil {
 		return nil, err
@@ -339,6 +346,13 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	if err != nil {
 		return nil, err
 	}
+	if teammate != nil {
+		plan.Teammate = teammate.runtimeTeammate()
+		plan, err = acpRuntimePlanWithImage(plan, plan.Image)
+		if err != nil {
+			return nil, permanentACPAgentConfiguration(err)
+		}
+	}
 	var mcpConfiguration harnessv2.MCPPolicyConfiguration
 	if r.MCPRegistry != nil {
 		mcpConfiguration, err = buildRuntimeSessionMCPConfigurationWithRegistry(
@@ -427,6 +441,10 @@ func (r *TaskReconciler) resolveAgentExecutionCandidateWithWorkspaceSessionUID(
 	}
 
 	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
 	if err != nil {
 		return nil, err
 	}
@@ -591,6 +609,10 @@ func (r *TaskReconciler) resolveExternalAgentExecutionCandidate(
 		}
 	}
 	body.GatewayGrant, err = r.freezeGatewayTaskGrant(ctx, task, agent, mcpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	body.Teammate, err = r.freezeACPTeammateTurn(ctx, task, agent, body)
 	if err != nil {
 		return nil, err
 	}
@@ -921,6 +943,9 @@ func validateAgentExecutionSnapshot(
 	if err := validateFrozenNativePermissions(binding.Backend, body.RuntimeOverride, mcpConfiguration.NativePermissions); err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
 	}
+	if err := validateFrozenACPTeammate(body); err != nil {
+		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
+	}
 	if binding.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if err := validateExternalAgentExecutionSnapshot(binding, body); err != nil {
 			return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -949,13 +974,13 @@ func validateAgentExecutionSnapshot(
 	if !ACPRuntimeImageAvailable(body.RuntimeImage) {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, errors.New("frozen runtime image is not digest pinned")
 	}
-	poolIdentityDigest, err := acpDomainDigest("runtime-pool-identity", map[string]string{
-		acpRuntimePoolIdentityProfileDigestKey: body.ProfileDigest, acpRuntimePoolIdentityRuntimeImageKey: body.RuntimeImage,
-	})
+	wantPlan, err := acpRuntimePlanWithImage(ACPRuntimePlan{
+		Profile: body.RuntimeProfile, Digest: profileDigest, Teammate: body.Teammate.runtimeTeammate(),
+	}, body.RuntimeImage)
 	if err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
 	}
-	wantPoolName := acpRuntimePoolName(body.RuntimeType, harnessv2.ProfileDigest(poolIdentityDigest))
+	wantPoolName := wantPlan.PoolName
 	workspaceBinding, err := verifiedSnapshotWorkspaceBinding(binding, body)
 	if err != nil {
 		return ACPRuntimePlan{}, harnessv2.AgentSessionConfiguration{}, harnessv2.MCPPolicyConfiguration{}, err
@@ -974,7 +999,7 @@ func validateAgentExecutionSnapshot(
 	}
 	return ACPRuntimePlan{
 		PoolName: body.PoolName, Image: body.RuntimeImage, Profile: body.RuntimeProfile, Digest: profileDigest,
-		Workspace: workspaceBinding,
+		Workspace: workspaceBinding, Teammate: body.Teammate.runtimeTeammate(),
 	}, configuration, mcpConfiguration, nil
 }
 
@@ -1317,6 +1342,9 @@ func (r *TaskReconciler) loadVerifiedBoundExecutionWithReadyRequirement(
 	}
 	snapshot, body, plan := validated.snapshot, validated.body, validated.plan
 	configuration, mcpConfiguration := validated.configuration, validated.mcpConfiguration
+	if err := requireFrozenACPTeammateTurn(current, body.Teammate); err != nil {
+		return nil, err
+	}
 	var externalRuntime *corev1alpha1.AgentRuntime
 	if persisted.Backend == corev1alpha1.AgentExecutionBackendExternalEndpoint {
 		if persisted.RuntimeRef == nil || body.ExternalRuntime == nil || body.ExternalRuntime.Namespace != current.Namespace {
@@ -1527,6 +1555,12 @@ func (r *TaskReconciler) handleAgentExecutionBindingVerificationFailure(
 			ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
 		)
 	}
+	if execution := task.Status.Execution; execution == nil || execution.State == corev1alpha1.TaskExecutionStateQueued ||
+		execution.State == corev1alpha1.TaskExecutionStateReserved {
+		if result, settleErr, handled := r.settleACPTeammateAdmissionError(ctx, task, err); handled {
+			return result, settleErr
+		}
+	}
 	logf.FromContext(ctx).Error(err, logMessage)
 	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 }
@@ -1608,6 +1642,9 @@ func (r *TaskReconciler) ensureAgentExecutionBinding(
 		return result, failErr, true
 	}
 	if err != nil {
+		if result, settleErr, settled := r.settleACPTeammateAdmissionError(ctx, task, err); settled {
+			return result, settleErr, true
+		}
 		if isPermanentACPAgentConfigurationError(err) {
 			result, failErr := r.failACPPlanningTask(
 				ctx, task, corev1alpha1.TaskExecutionReason("InvalidRuntimeProfile"), err.Error(),
