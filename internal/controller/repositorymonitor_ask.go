@@ -808,10 +808,11 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 		return false, err
 	}
 	body := renderRepositoryMonitorAskReply(r.commentArt(), command, owner, repository, action.TargetSHA, answer, truncated)
-	decision, err := r.decideRepositoryMonitorAskReply(ctx, repositoryMonitorAskReply{
+	reply := repositoryMonitorAskReply{
 		monitor: monitor, command: command, action: action, task: &task,
 		owner: owner, repository: repository, token: readToken, raw: rawAnswer, posted: body,
-	})
+	}
+	decision, err := r.decideRepositoryMonitorAskReply(ctx, reply)
 	if err != nil {
 		return false, err
 	}
@@ -824,23 +825,28 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if answer == "" {
 		return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusFailed, repositoryMonitorAskNoAnswerReason)
 	}
+	return r.publishRepositoryMonitorAskReply(ctx, reply, decision.provenance)
+}
+
+func (r *RepositoryMonitorReconciler) publishRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply, provenance string) (bool, error) {
+	monitor, command, action := reply.monitor, reply.command, reply.action
 	token, err := r.repositoryMonitorForgeToken(ctx, monitor)
 	if err != nil {
 		return false, err
 	}
-	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, owner, repository, readToken); err != nil {
+	if err := r.authorizeRepositoryMonitorAskAuthor(ctx, monitor, command, reply.owner, reply.repository, reply.token); err != nil {
 		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
 			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
 		}
 		return false, err
 	}
-	if decision.provenance != "" {
+	if provenance != "" {
 		if err := r.beginRepositoryMonitorAskDecision(ctx, action); err != nil {
 			return false, err
 		}
 	}
-	mutation = newRepositoryMonitorAskReplyMutation(command, action, repositoryMonitorAutomergeStateStarted, decision.provenance)
-	mutation.RequestDigest = repositoryMonitorCommandContextDigest(body)
+	mutation := newRepositoryMonitorAskReplyMutation(command, action, repositoryMonitorAutomergeStateStarted, provenance)
+	mutation.RequestDigest = repositoryMonitorCommandContextDigest(reply.posted)
 	mutation, err = r.startRepositoryMonitorAskReply(ctx, monitor, mutation)
 	if err != nil {
 		return false, err
@@ -848,7 +854,15 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if mutation.Status != repositoryMonitorAutomergeStateStarted {
 		return r.settleRepositoryMonitorAskReply(ctx, monitor, command, action, mutation)
 	}
-	commentID, commentURL, postErr := r.postRepositoryMonitorAskReply(ctx, owner, repository, command.Number, token, body)
+	if !r.repositoryMonitorAskApprovalCurrent(ctx, monitor, mutation) {
+		mutation.RequestDigest = ""
+		mutation.Status = repositoryMonitorAutomergeStateBlocked
+		if err := r.updateRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {
+			return false, err
+		}
+		return r.settleRepositoryMonitorAskReply(ctx, monitor, command, action, mutation)
+	}
+	commentID, commentURL, postErr := r.postRepositoryMonitorAskReply(ctx, reply.owner, reply.repository, command.Number, token, reply.posted)
 	if postErr != nil {
 		mutation.Status = repositoryMonitorRunPhaseFailed
 		mutation.Error = postErr.Error()

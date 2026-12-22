@@ -113,6 +113,10 @@ func (h *Handlers) handleGitHubIssueCommentWebhook(c fiber.Ctx, body []byte) err
 		}
 		return githubWebhookIgnored(c, "comment author association does not permit repository monitor commands")
 	}
+	candidates, ignoredReason, err = h.repositoryMonitorCommentCandidatesInScope(c.Context(), candidates, ignoredReason, target)
+	if err != nil {
+		return err
+	}
 	var result githubRepositoryMonitorEventResult
 	var unverifiedMonitors []string
 	for _, candidate := range candidates {
@@ -206,6 +210,37 @@ func (h *Handlers) repositoryMonitorCommentCandidates(c fiber.Ctx, monitors []co
 		}
 	}
 	return candidates, ignoredReason, nil
+}
+
+func (h *Handlers) repositoryMonitorCommentCandidatesInScope(ctx context.Context, candidates []repositoryMonitorCommentCandidate, ignoredReason string, target githubLabelTarget) ([]repositoryMonitorCommentCandidate, string, error) {
+	if len(candidates) < 2 || candidates[0].Recorded || !target.IsPR {
+		return candidates, ignoredReason, nil
+	}
+	accepts, err := h.repositoryMonitorCommentPullRequestScope(ctx, candidates, int64(target.Number))
+	if err != nil {
+		return nil, "", fiber.NewError(fiber.StatusServiceUnavailable, "failed to verify pull request scope for repository monitor commands")
+	}
+	var scoped []repositoryMonitorCommentCandidate
+	for _, candidate := range candidates {
+		if accepts(candidate.Monitor) {
+			scoped = append(scoped, candidate)
+		}
+	}
+	if len(scoped) == 0 {
+		ignoredReason = "pull request is not in the scope of a matching repository monitor"
+	}
+	return scoped, ignoredReason, nil
+}
+
+func (h *Handlers) repositoryMonitorCommentPullRequestScope(ctx context.Context, candidates []repositoryMonitorCommentCandidate, number int64) (func(*corev1alpha1.RepositoryMonitor) bool, error) {
+	for _, candidate := range candidates {
+		token, err := h.repositoryMonitorGitHubToken(ctx, candidate.Monitor)
+		if err != nil {
+			continue
+		}
+		return controller.RepositoryMonitorAskPullRequestScope(ctx, monitorGitHubAPIBaseURL(), token, candidate.Monitor, number)
+	}
+	return nil, errors.New("no repository monitor credential available for scope lookup")
 }
 
 func compareRepositoryMonitorCommentPrecedence(a, b *corev1alpha1.RepositoryMonitor) int {
@@ -480,10 +515,7 @@ func (h *Handlers) repositoryMonitorCommentFromMonitorIdentity(ctx context.Conte
 	if strings.HasPrefix(token, githubInstallationTokenPrefix) {
 		return false, nil
 	}
-	baseURL := strings.TrimRight(osGetenv(githubAPIBaseURLEnv), "/")
-	if baseURL == "" {
-		baseURL = githubAPIDefaultBaseURL
-	}
+	baseURL := monitorGitHubAPIBaseURL()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/user", nil)
 	if err != nil {
 		return false, err

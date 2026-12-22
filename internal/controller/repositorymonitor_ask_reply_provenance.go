@@ -164,6 +164,30 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAskReply(ctx context
 	return stored, nil
 }
 
+func (r *RepositoryMonitorReconciler) repositoryMonitorAskApprovalCurrent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, mutation *store.GitHubMutationRecord) bool {
+	var live corev1alpha1.RepositoryMonitor
+	key := types.NamespacedName{Namespace: monitor.Namespace, Name: monitor.Name}
+	if err := uncachedReader(r.APIReader, r.Client).Get(ctx, key, &live); err != nil {
+		return false
+	}
+	if live.UID != monitor.UID || live.Generation != monitor.Generation || live.DeletionTimestamp != nil ||
+		repositoryMonitorSuspended(&live) || !live.Spec.Triggers.GitHub.Comments.Enabled {
+		return false
+	}
+	if !repositoryMonitorAskReplyGated(&live) {
+		return !repositoryMonitorAskReplyGated(monitor) && mutation.ProvenanceJSON == ""
+	}
+	if !repositoryMonitorAskReplyGated(monitor) || repositoryMonitorAskPolicyPin(&live) != repositoryMonitorAskPolicyPin(monitor) {
+		return false
+	}
+	var approval repositoryMonitorAskReplyProvenance
+	if json.Unmarshal([]byte(mutation.ProvenanceJSON), &approval) != nil || approval.Result != repositoryMonitorAskReplyResultAllowed || approval.PolicyDigest == "" {
+		return false
+	}
+	_, digest, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, &live)
+	return err == nil && digest == approval.PolicyDigest
+}
+
 func (r *RepositoryMonitorReconciler) withholdRepositoryMonitorAskReply(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, provenance string) (bool, error) {
 	mutation := newRepositoryMonitorAskReplyMutation(command, action, repositoryMonitorAutomergeStateBlocked, provenance)
 	if err := r.recordRepositoryMonitorGitHubMutation(ctx, monitor, mutation); err != nil {

@@ -66,6 +66,9 @@ func newGatedAskTestEnv(t *testing.T) *gatedAskTestEnv {
 
 func (e *gatedAskTestEnv) queue(t *testing.T) {
 	t.Helper()
+	e.updateLiveMonitor(t, func(live *corev1alpha1.RepositoryMonitor) {
+		live.Spec = e.monitor.DeepCopy().Spec
+	})
 	e.addAsk(t, gatedAskID, repositoryMonitorIssueKind, 77, "summarize")
 	e.updateCommand(t, func(command *store.CommandEvent) { command.AuthorAssociation = "MEMBER" })
 }

@@ -382,10 +382,7 @@ func (h *Handlers) consumeRepositoryMonitorCommandLabel(ctx context.Context, mon
 			owner, repository = parts[0], parts[1]
 		}
 	}
-	baseURL := strings.TrimRight(osGetenv(githubAPIBaseURLEnv), "/")
-	if baseURL == "" {
-		baseURL = githubAPIDefaultBaseURL
-	}
+	baseURL := monitorGitHubAPIBaseURL()
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/labels/%s", baseURL, url.PathEscape(owner), url.PathEscape(repository), target.Number, url.PathEscape(label))
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
@@ -514,10 +511,7 @@ func (h *Handlers) repositoryMonitorCommandActorPermission(ctx context.Context, 
 			owner, repository = parts[0], parts[1]
 		}
 	}
-	baseURL := strings.TrimRight(osGetenv(githubAPIBaseURLEnv), "/")
-	if baseURL == "" {
-		baseURL = githubAPIDefaultBaseURL
-	}
+	baseURL := monitorGitHubAPIBaseURL()
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/collaborators/%s/permission", baseURL, url.PathEscape(owner), url.PathEscape(repository), url.PathEscape(actor))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -707,7 +701,13 @@ func slicesSortStringsFold(values []string) {
 	}
 }
 
-func osGetenv(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+func monitorGitHubAPIBaseURL() string {
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv(githubAPIBaseURLEnv)), "/")
+	if baseURL == "" {
+		return githubAPIDefaultBaseURL
+	}
+	return baseURL
+}
 
 func (h *Handlers) upsertRepositoryMonitorCommandWorkAction(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent) error {
 	return h.upsertRepositoryMonitorCommandWorkActionWithMetadata(ctx, monitor, command, "", nil)
