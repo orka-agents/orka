@@ -610,7 +610,7 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 			if !retire {
 				continue
 			}
-			if err := d.reapStoppedSupersededPlainPool(ctx, pool, activeByPool[key], now); err != nil {
+			if err := d.reapStoppedRetirablePlainPool(ctx, pool, activeByPool[key], now); err != nil {
 				return err
 			}
 			if err := d.reapStoppedWorkspacePool(ctx, pool, activeByPool[key], now); err != nil {
@@ -659,13 +659,13 @@ func (d *ACPDispatcher) reapIdlePoolsWithRetirement(ctx context.Context, tasks [
 	return nil
 }
 
-func (d *ACPDispatcher) reapStoppedSupersededPlainPool(
+func (d *ACPDispatcher) reapStoppedRetirablePlainPool(
 	ctx context.Context,
 	pool *corev1alpha1.RuntimePool,
 	activeTasks int,
 	now time.Time,
 ) error {
-	if !acpRuntimePoolImageSuperseded(pool, d.ACPRuntimeImages) || activeTasks > 0 ||
+	if (!acpRuntimePoolImageSuperseded(pool, d.ACPRuntimeImages) && !isNamedRoomRuntimePool(pool)) || activeTasks > 0 ||
 		pool.Status.Lifecycle != corev1alpha1.RuntimePoolLifecycleStopped ||
 		pool.Status.ObservedGeneration != pool.Generation || pool.Status.ActiveInstance != nil ||
 		pool.Status.Capacity.QueuedTasks > 0 || pool.Status.Capacity.FinalizingSessions > 0 ||
@@ -828,7 +828,8 @@ func runtimePoolHasActiveDemand(pool *corev1alpha1.RuntimePool, activeTasks int)
 	if pool == nil || pool.Spec.DesiredReplicas == 0 || activeTasks > 0 {
 		return true
 	}
-	residentSessionsBlockScaleDown := pool.Spec.ExecutionWorkspace == nil && pool.Status.Capacity.ResidentSessions > 0
+	residentSessionsBlockScaleDown := pool.Spec.ExecutionWorkspace == nil && !isNamedRoomRuntimePool(pool) &&
+		pool.Status.Capacity.ResidentSessions > 0
 	return residentSessionsBlockScaleDown || pool.Status.Capacity.RunningPrompts > 0 ||
 		pool.Status.Capacity.ReservedSessions > 0 || pool.Status.Capacity.ReservedPrompts > 0 ||
 		pool.Status.Capacity.FinalizingSessions > 0 || pool.Status.Capacity.PendingPermissions > 0
@@ -2018,6 +2019,14 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 	if err != nil || requeued {
 		return err
 	}
+	if unavailable == "" {
+		unavailable, requeued, err = d.confirmRoomWhilePlanned(
+			ctx, runtimeCtx, runtimeClient, task, bound, attemptID, fence, sessionExecution,
+		)
+		if err != nil || requeued {
+			return err
+		}
+	}
 	if unavailable != "" {
 		_ = cleanupRuntimeSession("identity_unavailable_before_submission")
 		return recordACPPromptOutcomeIfSettled(
@@ -2107,6 +2116,19 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 					return d.requeueRejectedPromptForIdentity(ctx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, err)
 				}
 			}
+			if unavailable == "" {
+				unavailable, confirmErr = d.roomUnavailableBeforeSubmission(ctx, runtimeCtx, runtimeClient, task, bound)
+				if confirmErr != nil {
+					cancelled, settleErr := d.settleUnconfirmedRoomResubmission(
+						ctx, runtimeCtx, task, attemptID, fence, lastRejection, reservationLease, sessionExecution, confirmErr,
+					)
+					if !cancelled {
+						return settleErr
+					}
+					_ = cleanupRuntimeSession("room_unconfirmed_before_resubmission")
+					return recordACPPromptOutcomeIfSettled(ctx, promptTrace, acpPromptOutcomeCancelled, settleErr)
+				}
+			}
 		}
 		if unavailable != "" {
 			_ = cleanupRuntimeSession("identity_unavailable_before_submission")
@@ -2114,15 +2136,6 @@ func (d *ACPDispatcher) executeReservedTask(ctx context.Context, task *corev1alp
 				ctx, promptTrace, acpPromptOutcomeFailed,
 				d.failPromptForUnavailableIdentity(ctx, task, attemptID, fence, sessionExecution, unavailable),
 			)
-		}
-		if gatewayruntime.IsRoomTask(task) {
-			ref := bound.binding.Agent
-			proof, proofErr := runtimeClient.CapabilitiesWithProviderHostedTools(runtimeCtx)
-			if ref == nil || proofErr != nil || proof == nil || proof.RequireNoProviderHostedTools(harnessv2.ProfileDigest(bound.body.ProfileDigest)) != nil ||
-				d.GatewayService.ValidateRoomStart(ctx, task, string(ref.UID), ref.Generation) != nil {
-				_ = cleanupRuntimeSession("room_unavailable_before_submission")
-				return recordACPPromptOutcomeIfSettled(ctx, promptTrace, acpPromptOutcomeFailed, d.failPromptForUnavailableIdentity(ctx, task, attemptID, fence, sessionExecution, "room authorization unavailable"))
-			}
 		}
 		promptRequest, err := d.buildPromptRequest(
 			task, runtimeFence, profile, mcpConfiguration, bootstrap, toolboxNote, userPrompt, promptLimits, admissionRetry,

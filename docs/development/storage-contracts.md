@@ -400,7 +400,13 @@ the observable parts.
   message, completes the event and frees the Session as before, but creates no
   delivery, leaves the event's `DeliveryID` empty and returns a nil delivery,
   also when it is repeated. The projection's `Delivery` still names the event
-  it belongs to. Without the flag nothing changes.
+  it belongs to. Providers must consult the stored event even when the
+  caller omits the flag. For a pinned explicit-only event, reject an
+  unsuppressed successful final projection and direct creation of a final
+  delivery with `ErrConflict`, including after completion. Leave the event,
+  Session and deliveries unchanged on refusal. This protects a pinned turn
+  if an older controller takes over. Ordinary unpinned events retain their
+  previous behavior.
   The revision Orka requires for each part belongs to Orka, not to the
   contract.
   Orka never interprets a provider's `SchemaVersion` beyond equality: a

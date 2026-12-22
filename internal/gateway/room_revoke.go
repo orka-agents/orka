@@ -10,6 +10,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	gatewayv1alpha1 "github.com/orka-agents/orka/api/gateway/v1alpha1"
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	orkalabels "github.com/orka-agents/orka/internal/labels"
 	"github.com/orka-agents/orka/internal/store"
@@ -48,15 +49,72 @@ func roomEventLinked(link RoomLink, event *store.GatewayEvent) bool {
 }
 
 func (s *Service) roomRevoked(ctx context.Context, event *store.GatewayEvent) (bool, error) {
+	r := s.roomFor(event.Namespace, event.GatewayName)
+	if r != nil && event.RoomLinkDigest != r.link.digest() {
+		return r.otherLinkRevoked(ctx, event.RoomLinkDigest)
+	}
 	err := s.validateRoomEvent(ctx, event)
 	if err == nil {
 		return false, nil
 	}
-	r := s.roomFor(event.Namespace, event.GatewayName)
-	if r == nil || event.RoomLinkDigest != r.link.digest() || roomRouteRefused(err) || roomRouteRefused(r.scope.Validate(ctx, r.link)) {
+	if r == nil || roomRouteRefused(err) || roomRouteRefused(r.scope.Validate(ctx, r.link)) {
 		return true, nil
 	}
 	return false, errRoomRevocationUnavailable
+}
+
+func (r *linkedRoom) otherLinkRevoked(ctx context.Context, digest string) (bool, error) {
+	live, err := r.scope.liveLink(ctx, r.link)
+	if err == nil {
+		if live.digest() != digest {
+			return true, nil
+		}
+		err = r.scope.Validate(ctx, live)
+	}
+	if err == nil {
+		return false, nil
+	}
+	if roomRouteRefused(err) {
+		return true, nil
+	}
+	return false, errRoomRevocationUnavailable
+}
+
+func (s RoomScope) liveLink(ctx context.Context, link RoomLink) (RoomLink, error) {
+	if s.Reader == nil || s.Inspect == nil {
+		return RoomLink{}, errRoomScopeUnavailable
+	}
+	for _, pin := range []struct {
+		object     client.Object
+		name       string
+		uid        *string
+		generation *int64
+	}{
+		{&gatewayv1alpha1.Gateway{}, link.GatewayName, &link.GatewayUID, &link.GatewayGeneration},
+		{&gatewayv1alpha1.GatewayBinding{}, link.BindingName, &link.BindingUID, &link.BindingGeneration},
+		{&corev1alpha1.Agent{}, link.AgentName, &link.AgentUID, &link.AgentGeneration},
+		{&corev1alpha1.Teammate{}, link.TeammateName, &link.TeammateUID, &link.TeammateGeneration},
+	} {
+		if err := s.Reader.Get(ctx, client.ObjectKey{Namespace: link.Namespace, Name: pin.name}, pin.object); err != nil {
+			if apierrors.IsNotFound(err) {
+				return RoomLink{}, errRoomScopeRefused
+			}
+			return RoomLink{}, errRoomScopeUnavailable
+		}
+		*pin.uid, *pin.generation = string(pin.object.GetUID()), pin.object.GetGeneration()
+	}
+	claim, err := s.Inspect(ctx, link.Namespace, link.TeammateUID)
+	if ctx.Err() != nil {
+		return RoomLink{}, errRoomScopeUnavailable
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return RoomLink{}, errRoomScopeRefused
+	}
+	if err != nil {
+		return RoomLink{}, errRoomScopeUnavailable
+	}
+	link.ClaimGeneration, link.StopGeneration = claim.Generation, claim.StopGeneration
+	return link, nil
 }
 
 func (s *Service) validateRoomEvent(ctx context.Context, event *store.GatewayEvent) error {

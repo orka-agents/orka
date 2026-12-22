@@ -225,12 +225,17 @@ func validateRoomRuntimePool(pool *corev1alpha1.RuntimePool, profile harnessv2.R
 	return nil
 }
 
-func roomRuntimePoolImageSuperseded(pool *corev1alpha1.RuntimePool, images ACPRuntimeImages) bool {
-	if !runtimePoolDedicatedToRoom(pool) || validateRuntimePoolImageReference(pool) != nil {
+func isNamedRoomRuntimePool(pool *corev1alpha1.RuntimePool) bool {
+	if !runtimePoolDedicatedToRoom(pool) || pool.Spec.ExecutionWorkspace != nil || pool.Spec.TrustDomain.Namespace != pool.Namespace ||
+		validateRoomRuntimePoolTrustIdentity(pool.Spec.TrustDomain.Identity) != nil || validateRuntimePoolImageReference(pool) != nil {
 		return false
 	}
 	name, err := roomRuntimePoolName(pool.Spec.Runtime.Profile.Digest, pool.Spec.Runtime.Image, pool.Spec.TrustDomain.Identity)
-	if err != nil || pool.Name != name {
+	return err == nil && pool.Name == name
+}
+
+func roomRuntimePoolImageSuperseded(pool *corev1alpha1.RuntimePool, images ACPRuntimeImages) bool {
+	if !isNamedRoomRuntimePool(pool) {
 		return false
 	}
 	approved, err := configuredACPRuntimeImage(runtimePoolProviderClaude, images)

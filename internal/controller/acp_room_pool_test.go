@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	corev1alpha1 "github.com/orka-agents/orka/api/v1alpha1"
 	"github.com/orka-agents/orka/internal/aitools"
@@ -62,6 +63,161 @@ func roomRuntimePoolTestReconciler(
 	r := teammateRuntimePoolTestReconciler(t, supervisor, pool)
 	r.TeammateRuntimePools = false
 	return r
+}
+
+func ordinaryRoomRuntimePoolTestPeer(t *testing.T, pool *corev1alpha1.RuntimePool) {
+	t.Helper()
+	pool.Name = teammateRuntimePoolTestPlan(t, pool).PoolName
+	pool.Spec.TrustDomain.Identity = "namespace:" + pool.Namespace
+}
+
+func roomRuntimePoolTestTask(pool *corev1alpha1.RuntimePool, state corev1alpha1.TaskExecutionState) corev1alpha1.Task {
+	task := corev1alpha1.Task{}
+	task.Namespace, task.Name = pool.Namespace, "room-turn"
+	task.Labels = map[string]string{acpRuntimeTaskPoolLabel: pool.Name}
+	task.Status.Execution = &corev1alpha1.TaskExecutionStatus{State: state}
+	return task
+}
+
+func reapRoomRuntimePoolForTest(
+	t *testing.T,
+	pool *corev1alpha1.RuntimePool,
+	idle time.Duration,
+	tasks ...corev1alpha1.Task,
+) *corev1alpha1.RuntimePool {
+	t.Helper()
+	pool.Annotations = map[string]string{
+		acpRuntimeLastDemandAnnotation: time.Now().UTC().Add(-idle).Format(time.RFC3339Nano),
+	}
+	kubeClient := fake.NewClientBuilder().WithScheme(runtimePoolTestScheme(t)).
+		WithStatusSubresource(&corev1alpha1.RuntimePool{}).WithObjects(pool).Build()
+	epochs := NewControllerEpochManager(nil, "room-pool-test")
+	epochs.current = &store.ControllerEpoch{Name: store.DefaultControllerEpochName, Epoch: 1, HolderID: "room-pool-test"}
+	close(epochs.ready)
+	dispatcher := &ACPDispatcher{
+		Client: kubeClient, APIReader: kubeClient, Epochs: epochs, IdlePoolTTL: time.Minute,
+		ACPRuntimeImages: ACPRuntimeImages{Claude: pool.Spec.Runtime.Image},
+	}
+	require.NoError(t, dispatcher.reapIdlePools(t.Context(), tasks))
+	var pools corev1alpha1.RuntimePoolList
+	require.NoError(t, kubeClient.List(t.Context(), &pools))
+	if len(pools.Items) == 0 {
+		return nil
+	}
+	require.Len(t, pools.Items, 1)
+	return &pools.Items[0]
+}
+
+func TestReapIdlePoolsScalesDownIdleRoomPoolWithResidentSession(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		idle         time.Duration
+		state        corev1alpha1.TaskExecutionState
+		mutate       func(*testing.T, *corev1alpha1.RuntimePool)
+		wantReplicas int32
+	}{
+		"idle":          {idle: 90 * time.Second},
+		"within TTL":    {idle: 10 * time.Second, wantReplicas: 1},
+		"queued Task":   {idle: time.Hour, state: corev1alpha1.TaskExecutionStateQueued, wantReplicas: 1},
+		"running Task":  {idle: time.Hour, state: corev1alpha1.TaskExecutionStateRunning, wantReplicas: 1},
+		"settling Task": {idle: time.Hour, state: corev1alpha1.TaskExecutionStateSettling, wantReplicas: 1},
+		"running prompt": {idle: time.Hour, wantReplicas: 1, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Capacity.RunningPrompts = 1
+		}},
+		"ordinary pool": {idle: time.Hour, wantReplicas: 1, mutate: ordinaryRoomRuntimePoolTestPeer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := roomRuntimePoolTestObject(t)
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleServing
+			pool.Status.Capacity.ResidentSessions = 1
+			if test.mutate != nil {
+				test.mutate(t, pool)
+			}
+			var tasks []corev1alpha1.Task
+			if test.state != "" {
+				tasks = append(tasks, roomRuntimePoolTestTask(pool, test.state))
+			}
+			got := reapRoomRuntimePoolForTest(t, pool, test.idle, tasks...)
+			require.NotNil(t, got)
+			require.Equal(t, test.wantReplicas, got.Spec.DesiredReplicas)
+		})
+	}
+}
+
+func TestRoomRuntimePoolActiveDemandIgnoresOnlyResidentSessions(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		capacity corev1alpha1.RuntimePoolCapacityStatus
+		tasks    int
+		want     bool
+	}{
+		"resident session":   {capacity: corev1alpha1.RuntimePoolCapacityStatus{ResidentSessions: 1}},
+		"active Task":        {tasks: 1, want: true},
+		"running prompt":     {capacity: corev1alpha1.RuntimePoolCapacityStatus{RunningPrompts: 1}, want: true},
+		"reserved session":   {capacity: corev1alpha1.RuntimePoolCapacityStatus{ReservedSessions: 1}, want: true},
+		"reserved prompt":    {capacity: corev1alpha1.RuntimePoolCapacityStatus{ReservedPrompts: 1}, want: true},
+		"finalizing session": {capacity: corev1alpha1.RuntimePoolCapacityStatus{FinalizingSessions: 1}, want: true},
+		"pending permission": {capacity: corev1alpha1.RuntimePoolCapacityStatus{PendingPermissions: 1}, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := roomRuntimePoolTestObject(t)
+			pool.Status.Capacity = test.capacity
+			require.Equal(t, test.want, runtimePoolHasActiveDemand(pool, test.tasks))
+		})
+	}
+}
+
+func TestReapIdlePoolsDeletesStoppedRoomPoolOnCurrentImage(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		idle        time.Duration
+		state       corev1alpha1.TaskExecutionState
+		mutate      func(*testing.T, *corev1alpha1.RuntimePool)
+		wantDeleted bool
+	}{
+		"stopped past grace": {idle: 3 * time.Minute, wantDeleted: true},
+		"within grace":       {idle: 90 * time.Second},
+		"queued Task":        {idle: time.Hour, state: corev1alpha1.TaskExecutionStateQueued},
+		"settling Task":      {idle: time.Hour, state: corev1alpha1.TaskExecutionStateSettling},
+		"still draining": {idle: time.Hour, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleDraining
+		}},
+		"unauthenticated drain": {idle: time.Hour, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleDegraded
+		}},
+		"stale status": {idle: time.Hour, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Status.ObservedGeneration = pool.Generation - 1
+		}},
+		"active instance": {idle: time.Hour, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Status.ActiveInstance = &corev1alpha1.RuntimePoolActiveInstanceStatus{RuntimeInstanceID: "room-instance"}
+		}},
+		"ordinary pool": {idle: time.Hour, mutate: ordinaryRoomRuntimePoolTestPeer},
+		"wrong room name": {idle: time.Hour, mutate: func(_ *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Name = "unrelated-pool"
+		}},
+		"stale room identity": {idle: time.Hour, mutate: func(t *testing.T, pool *corev1alpha1.RuntimePool) {
+			pool.Spec.TrustDomain.Identity = roomPoolTestIdentity(t, "another-thread")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := roomRuntimePoolTestObject(t)
+			pool.Spec.DesiredReplicas = 0
+			pool.Status.Lifecycle = corev1alpha1.RuntimePoolLifecycleStopped
+			pool.Status.ObservedGeneration = pool.Generation
+			if test.mutate != nil {
+				test.mutate(t, pool)
+			}
+			var tasks []corev1alpha1.Task
+			if test.state != "" {
+				tasks = append(tasks, roomRuntimePoolTestTask(pool, test.state))
+			}
+			got := reapRoomRuntimePoolForTest(t, pool, test.idle, tasks...)
+			require.Equal(t, test.wantDeleted, got == nil)
+		})
+	}
 }
 
 func TestACPRoomPoolPlansStaySeparated(t *testing.T) {

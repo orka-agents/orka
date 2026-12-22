@@ -77,6 +77,12 @@ Delivery records are authoritative for intentional posts. Preserve the same
 delivery ID on retry. An unconfirmed delivery is never proof of a post.
 Failure notices use fixed text and must pass delivery checks.
 
+The dispatcher scales an idle, dedicated room pool to zero after one
+idle interval. A resident Session alone does not keep the pool running.
+It deletes the pool after two idle intervals once the current generation
+reports a completed drain and no live instance or work remains. A later
+turn creates a fresh pool. Shared pools retain their existing lifecycle.
+
 On suspension, claim replacement, owner removal or route drift, withhold
 outgoing messages. Orka requests cancellation of the matching running Task.
 Observe termination separately. A final read cannot retract a prompt or

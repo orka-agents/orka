@@ -634,6 +634,24 @@ func runGatewayEvents(t *testing.T, newProvider StateFactory) {
 			},
 			Delivery: gatewayDelivery(event, "gdl-suppressed", "final", now),
 		}
+		assertPinned := func() {
+			t.Helper()
+			legacy := projection
+			legacy.SuppressDelivery = false
+			legacy.Message.Content = "private working notes"
+			legacy.Delivery.Text = legacy.Message.Content
+			_, _, err := p.ProjectGatewayTerminal(ctx, legacy)
+			require.ErrorIs(t, err, storagev1.ErrConflict)
+			_, _, err = p.CreateGatewayDelivery(ctx, &legacy.Delivery)
+			require.ErrorIs(t, err, storagev1.ErrConflict)
+			deliveries, err := p.ListGatewayDeliveries(ctx, storagev1.GatewayDeliveryFilter{Namespace: event.Namespace, EventID: event.ID})
+			require.NoError(t, err)
+			require.Empty(t, deliveries)
+		}
+		assertPinned()
+		active, err := p.GetGatewayEvent(ctx, event.Namespace, event.ID)
+		require.NoError(t, err)
+		require.Equal(t, storagev1.GatewayEventTaskCreated, active.State)
 		for _, attempt := range []string{"projection", "replay"} {
 			delivery, _, err := p.ProjectGatewayTerminal(ctx, projection)
 			require.NoError(t, err, attempt)
@@ -651,6 +669,7 @@ func runGatewayEvents(t *testing.T, newProvider StateFactory) {
 			require.NoError(t, err, attempt)
 			require.Len(t, session.Messages, 2, attempt)
 			require.Empty(t, session.ActiveTask, attempt)
+			assertPinned()
 		}
 	})
 }
