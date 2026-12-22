@@ -81,11 +81,10 @@ enforces the request format and document boundary, with no per-turn state.
 Use normal Task budgets and proxy limits for hard caps. Short documents or
 frequent fallback reads can make a direct read cheaper.
 
-For a private [Teammate](../../docs/development/teammates.md), explicitly
-allow the read Tool in both the Agent ceiling and Teammate purview. Include
-the evidence and query rules in the reviewed charter. Keep chat rooms on
-their existing reply-only policy. Never send private conversation text as a
-search query. Do not enable this pilot where such disclosure is possible.
+For a private [Teammate](../../docs/development/teammates.md), use the
+[fixed-page reader and reviewed wiki](WIKI.md). Keep the free-text search
+Tool out of private turns. A search argument could include private content.
+Room agents keep their reply-only policy.
 
 ## Offline verification
 

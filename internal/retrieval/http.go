@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 const (
 	readEndpoint    = "/read"
 	readContentType = "application/json"
+	pageRequestBody = "{}"
 
 	catalogMaxDocuments     = 16
 	catalogMaxBytes         = 1 << 20
@@ -32,6 +34,8 @@ const (
 )
 
 const _ uint = catalogMaxBytes - catalogMaxDocuments*(catalogMaxDocumentBytes+catalogMaxPathBytes)
+
+var pagePathPattern = regexp.MustCompile(`^/pages/([a-z][a-z0-9-]{0,47}\.md)$`)
 
 var (
 	errCatalogRevision  = errors.New("retrieval: revision must be 40 lowercase hex characters")
@@ -114,7 +118,9 @@ func (h *readHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *readHandler) respond(w http.ResponseWriter, r *http.Request) (int, []byte) {
-	if r.URL.EscapedPath() != readEndpoint {
+	path := r.URL.EscapedPath()
+	page, isPage := pageSource(path)
+	if path != readEndpoint && !isPage {
 		return readFailure(http.StatusNotFound, "not_found")
 	}
 	if r.Method != http.MethodPost {
@@ -133,6 +139,12 @@ func (h *readHandler) respond(w http.ResponseWriter, r *http.Request) (int, []by
 			return readFailure(http.StatusRequestEntityTooLarge, "request_too_large")
 		}
 		return readFailure(http.StatusBadRequest, "invalid_request")
+	}
+	if isPage {
+		if string(body) != pageRequestBody {
+			return readFailure(http.StatusBadRequest, "invalid_request")
+		}
+		return h.respondSource(page, h.revision)
 	}
 	request, ok := decodeReadRequest(body)
 	if !ok {
@@ -171,6 +183,14 @@ func (h *readHandler) respondSource(source, revision string) (int, []byte) {
 		return readFailure(http.StatusNotFound, "source_not_found")
 	}
 	return http.StatusOK, body
+}
+
+func pageSource(path string) (string, bool) {
+	match := pagePathPattern.FindStringSubmatch(path)
+	if match == nil {
+		return "", false
+	}
+	return match[1], true
 }
 
 func decodeReadRequest(body []byte) (readRequest, bool) {
