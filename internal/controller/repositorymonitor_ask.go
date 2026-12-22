@@ -38,14 +38,15 @@ const (
 	repositoryMonitorAskTaskTimeout           = 15 * time.Minute
 	repositoryMonitorAskTaskPriority          = int32(700)
 
-	repositoryMonitorAnnotationAskCommandID = "orka.ai/monitor-ask-command-id"
-	repositoryMonitorAskPhaseRunning        = "ask_running"
-	repositoryMonitorAskPhaseAnswered       = "answered"
-	repositoryMonitorAskReplyOperation      = "create_comment"
-	repositoryMonitorAskReplyReason         = "comment_ask_reply"
-	repositoryMonitorAskReplyMarkerPrefix   = "<!-- orka-monitor-ask:"
-	repositoryMonitorAskRepoURLField        = "repoURL"
-	repositoryMonitorAskBaseBranchField     = "baseBranch"
+	repositoryMonitorAnnotationAskCommandID   = "orka.ai/monitor-ask-command-id"
+	repositoryMonitorAnnotationAskReplyPolicy = "orka.ai/monitor-ask-reply-policy"
+	repositoryMonitorAskPhaseRunning          = "ask_running"
+	repositoryMonitorAskPhaseAnswered         = "answered"
+	repositoryMonitorAskReplyOperation        = "create_comment"
+	repositoryMonitorAskReplyReason           = "comment_ask_reply"
+	repositoryMonitorAskReplyMarkerPrefix     = "<!-- orka-monitor-ask:"
+	repositoryMonitorAskRepoURLField          = "repoURL"
+	repositoryMonitorAskBaseBranchField       = "baseBranch"
 )
 
 type repositoryMonitorAskTarget struct {
@@ -304,9 +305,6 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 	if reason != "" {
 		return false, &errRepositoryMonitorAskTarget{reason: message}
 	}
-	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, agent); err != nil {
-		return false, err
-	}
 	commandContext, err := repositoryMonitorCommandContextFromMetadata(action.MetadataJSON)
 	if err != nil {
 		return false, &errRepositoryMonitorAskTarget{reason: err.Error()}
@@ -328,6 +326,9 @@ func (r *RepositoryMonitorReconciler) startRepositoryMonitorAsk(ctx context.Cont
 		target.reviewContext = &reviewContext
 	}
 	task := r.buildRepositoryMonitorAskTask(monitor, command, target, owner, repository, *agent, commandContext)
+	if err := r.checkRepositoryMonitorAskReplyPolicy(ctx, monitor, task); err != nil {
+		return false, err
+	}
 	if err := controllerutil.SetControllerReference(monitor, task, r.Scheme); err != nil {
 		return false, err
 	}
@@ -596,7 +597,7 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorAskTask(monitor *cor
 		workspace.Branch = target.BaseBranch
 		workspace.ReadCredentialRef = workspaceCredentialReference(repositoryMonitorReadCredentialRef(monitor))
 	}
-	return &corev1alpha1.Task{
+	task := &corev1alpha1.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      repositoryMonitorAskTaskName(monitor, command),
 			Namespace: monitor.Namespace,
@@ -628,6 +629,10 @@ func (r *RepositoryMonitorReconciler) buildRepositoryMonitorAskTask(monitor *cor
 			Workspace:    workspace,
 		},
 	}
+	if repositoryMonitorAskReplyGated(monitor) {
+		task.Annotations[repositoryMonitorAnnotationAskReplyPolicy] = repositoryMonitorAskPolicyPin(monitor)
+	}
+	return task
 }
 
 const (
@@ -663,6 +668,23 @@ func buildRepositoryMonitorAskPrompt(monitor *corev1alpha1.RepositoryMonitor, ow
 		changeSet = "\n\nPull request context (untrusted):\n" + renderRepositoryMonitorReviewContext(*target.reviewContext)
 	}
 	return fmt.Sprintf("%s\n\n%s\n\nInput:\n%s%s\n\nReturn exactly one JSON object matching this schema example:\n%s\n", repositoryMonitorAskInstruction, repositoryMonitorAskGuidance, string(payloadJSON), changeSet, repositoryMonitorAskSchema)
+}
+
+func (r *RepositoryMonitorReconciler) recheckRepositoryMonitorAskTarget(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository, readToken string) error {
+	if _, err := r.repositoryMonitorAskTarget(ctx, monitor, command, owner, repository, readToken); err != nil {
+		return err
+	}
+	if command.Kind != repositoryMonitorPullRequestKind || strings.TrimSpace(action.TargetSHA) == "" {
+		return nil
+	}
+	sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, command.Number, action.TargetSHA)
+	if err != nil {
+		return err
+	}
+	if sensitive {
+		return &errRepositoryMonitorAskTarget{reason: "pull request head is blocked: " + repositoryMonitorReviewVerdictSecuritySensitive}
+	}
+	return nil
 }
 
 func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, command *store.CommandEvent, action *store.WorkAction, owner, repository string) (bool, error) {
@@ -708,20 +730,11 @@ func (r *RepositoryMonitorReconciler) completeRepositoryMonitorAsk(ctx context.C
 	if err != nil {
 		return false, err
 	}
-	if _, err := r.repositoryMonitorAskTarget(ctx, monitor, command, owner, repository, readToken); err != nil {
+	if err := r.recheckRepositoryMonitorAskTarget(ctx, monitor, command, action, owner, repository, readToken); err != nil {
 		if targetErr, ok := errors.AsType[*errRepositoryMonitorAskTarget](err); ok {
 			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, targetErr.reason)
 		}
 		return false, err
-	}
-	if command.Kind == repositoryMonitorPullRequestKind && strings.TrimSpace(action.TargetSHA) != "" {
-		sensitive, err := r.repositoryMonitorPullRequestHeadReviewedSensitive(ctx, monitor, command.Number, action.TargetSHA)
-		if err != nil {
-			return false, err
-		}
-		if sensitive {
-			return true, r.finishRepositoryMonitorAskCommand(ctx, command, action, repositoryMonitorWorkActionStatusBlocked, "pull request head is blocked: "+repositoryMonitorReviewVerdictSecuritySensitive)
-		}
 	}
 	allowed, err := r.repositoryMonitorAskReplyAllowed(ctx, repositoryMonitorAskReply{
 		monitor: monitor, command: command, action: action, task: &task,

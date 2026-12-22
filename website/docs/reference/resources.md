@@ -1143,6 +1143,10 @@ The hourly limits are 10 per author and 20 per target per monitor. These caps
 exclude stop requests. Over-limit commands produce no public reply.
 
 To check outgoing `ask` replies, set `spec.policy.askReplyPolicySecretRef.name`.
+Gated asks require a built-in Claude or OpenCode researcher restricted to
+read-only file tools. Orka checks the runtime again before execution and
+compares the execution binding with the current researcher before replying.
+Removing or renaming the policy while an ask runs withholds its answer.
 Supply `denied-terms` or `identifier-patterns` in the named Secret, one term
 or Go regular expression per line. Use `agent-configuration: public` only
 for configuration that can be shared publicly. The `internal` label limits

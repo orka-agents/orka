@@ -86,6 +86,7 @@ func (e *gatedAskTestEnv) answer(t *testing.T, task *corev1alpha1.Task, answer s
 	if err != nil {
 		t.Fatalf("encode answer: %v", err)
 	}
+	e.bindTask(t, task.Name, nil)
 	e.finishTask(t, task.Name, corev1alpha1.TaskPhaseSucceeded, string(result))
 }
 
@@ -391,4 +392,32 @@ func TestRepositoryMonitorGatedAskNeverReleasesAWithheldReply(t *testing.T) {
 	})
 	env.reconciler.Store = env.store
 	env.requireWithheld(t)
+}
+
+func TestRepositoryMonitorGatedAskRetainsPolicyRequirement(t *testing.T) {
+	for name, retry := range map[string]bool{"before first decision": false, "after withheld outcome write failed": true} {
+		t.Run(name, func(t *testing.T) {
+			env := newGatedAskTestEnv(t)
+			env.answer(t, env.start(t), "Part of Project Nightfall.")
+			if retry {
+				env.reconciler.Store = askFailingBlockedStore{RepositoryMonitorStore: env.store}
+				if !env.reconcile(t) {
+					t.Fatal("expected retry after a failed outcome write")
+				}
+				env.reconciler.Store = env.store
+			}
+			env.monitor.Spec.Policy.AskReplyPolicySecretRef = nil
+			env.requireWithheld(t)
+		})
+	}
+	t.Run("replacement policy allows the answer", func(t *testing.T) {
+		env := newGatedAskTestEnv(t)
+		env.answer(t, env.start(t), "Part of Project Nightfall.")
+		replacement := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "replacement", Namespace: env.monitor.Namespace}, Data: map[string][]byte{replypolicy.DeniedTermsKey: []byte("an unrelated term")}}
+		if err := env.reconciler.Create(t.Context(), replacement); err != nil {
+			t.Fatal(err)
+		}
+		env.monitor.Spec.Policy.AskReplyPolicySecretRef.Name = replacement.Name
+		env.requireWithheld(t)
+	})
 }

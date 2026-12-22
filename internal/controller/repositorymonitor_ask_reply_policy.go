@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +22,7 @@ const (
 	repositoryMonitorAskReplyWithheldReason  = "reply withheld by the ask reply policy"
 	repositoryMonitorAskPolicyUnusableReason = "spec.policy.askReplyPolicySecretRef does not name a usable reply policy Secret"
 	repositoryMonitorAskPolicyRuntimeReason  = "spec.agents.researcher must use the built-in claude or opencode runtime when an ask reply policy is set"
+	repositoryMonitorAskPolicyToolsReason    = "spec.agents.researcher must limit asks to read-only file tools when an ask reply policy is set"
 	repositoryMonitorAskPolicyConfigReason   = "the researcher has a system prompt, soul or skills, so the reply policy Secret must set " + replypolicy.AgentConfigurationKey
 )
 
@@ -36,11 +38,15 @@ type repositoryMonitorAskReply struct {
 	posted     string
 }
 
+func repositoryMonitorAskPolicyPin(monitor *corev1alpha1.RepositoryMonitor) string {
+	return store.CanonicalBytesDigest([]byte(localObjectReferenceName(monitor.Spec.Policy.AskReplyPolicySecretRef)))
+}
+
 func repositoryMonitorAskReplyGated(monitor *corev1alpha1.RepositoryMonitor) bool {
 	return monitor.Spec.Policy.AskReplyPolicySecretRef != nil
 }
 
-func (r *RepositoryMonitorReconciler) checkRepositoryMonitorAskReplyPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, ref *corev1alpha1.AgentReference) error {
+func (r *RepositoryMonitorReconciler) checkRepositoryMonitorAskReplyPolicy(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, planned *corev1alpha1.Task) error {
 	if !repositoryMonitorAskReplyGated(monitor) {
 		return nil
 	}
@@ -51,13 +57,13 @@ func (r *RepositoryMonitorReconciler) checkRepositoryMonitorAskReplyPolicy(ctx c
 	if err != nil {
 		return err
 	}
-	configured, reason, err := r.repositoryMonitorGatedAskAgent(ctx, monitor, ref)
+	agent, reason, err := r.repositoryMonitorGatedAskAgent(ctx, monitor, planned)
 	switch {
 	case err != nil:
 		return err
 	case reason != "":
 		return &errRepositoryMonitorAskTarget{reason: reason}
-	case configured && !policy.LabelsAgentConfiguration():
+	case repositoryMonitorAskAgentConfigured(agent) && !policy.LabelsAgentConfiguration():
 		return &errRepositoryMonitorAskTarget{reason: repositoryMonitorAskPolicyConfigReason}
 	default:
 		return nil
@@ -76,24 +82,63 @@ func (r *RepositoryMonitorReconciler) loadRepositoryMonitorAskReplyPolicy(ctx co
 	return replypolicy.Parse(secret.Data)
 }
 
-func (r *RepositoryMonitorReconciler) repositoryMonitorGatedAskAgent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, ref *corev1alpha1.AgentReference) (bool, string, error) {
-	agent, reason, message, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "researcher", ref)
+func (r *RepositoryMonitorReconciler) repositoryMonitorGatedAskAgent(ctx context.Context, monitor *corev1alpha1.RepositoryMonitor, task *corev1alpha1.Task) (*corev1alpha1.Agent, string, error) {
+	agent, reason, message, err := r.resolveRepositoryMonitorAgent(ctx, monitor, "researcher", task.Spec.AgentRef)
 	if err != nil {
-		return false, "", err
+		return nil, "", err
 	}
 	if reason != "" {
-		return false, message, nil
+		return nil, message, nil
+	}
+	if unproven := repositoryMonitorAskRuntimeReason(task, agent); unproven != "" {
+		return nil, unproven, nil
+	}
+	return agent, "", nil
+}
+
+func repositoryMonitorAskAgentConfigured(agent *corev1alpha1.Agent) bool {
+	return agent.Spec.SystemPrompt != nil || agent.Spec.Soul != nil || len(agent.Spec.Skills) > 0 || len(agent.Spec.Runtime.Skills) > 0
+}
+
+func repositoryMonitorAskRuntimeReason(task *corev1alpha1.Task, agent *corev1alpha1.Agent) string {
+	if agent == nil {
+		return repositoryMonitorAskPolicyRuntimeReason
 	}
 	cli := agent.Spec.Runtime
 	if cli == nil || cli.RuntimeRef != nil || (cli.Type != corev1alpha1.AgentRuntimeClaude && cli.Type != corev1alpha1.AgentRuntimeOpencode) {
-		return false, repositoryMonitorAskPolicyRuntimeReason, nil
+		return repositoryMonitorAskPolicyRuntimeReason
 	}
-	return agent.Spec.SystemPrompt != nil || agent.Spec.Soul != nil || len(agent.Spec.Skills) > 0 || len(cli.Skills) > 0, "", nil
+	if validateACPAgentTools(agent) != nil {
+		return repositoryMonitorAskPolicyToolsReason
+	}
+	allowed, bash := resolvedCeilingRuntimeTools(task, agent, effectiveACPAllowedTools(task, agent))
+	fileTools := teammateBrokerFileTools(cli.Type)
+	outside := slices.ContainsFunc(allowed, func(tool string) bool {
+		return !slices.ContainsFunc(fileTools, func(name string) bool { return strings.EqualFold(name, tool) })
+	})
+	if allowed == nil || bash || outside {
+		return repositoryMonitorAskPolicyToolsReason
+	}
+	return ""
+}
+
+func repositoryMonitorAskRanOnAgent(task *corev1alpha1.Task, agent *corev1alpha1.Agent) bool {
+	binding := executionBinding(task)
+	if binding == nil || binding.Agent == nil || binding.RuntimeRef != nil ||
+		binding.Backend != corev1alpha1.AgentExecutionBackendRuntimePool || binding.RuntimeType != agent.Spec.Runtime.Type ||
+		binding.Task.UID != task.UID || binding.Task.BoundSpecGeneration != task.Generation ||
+		binding.Agent.Namespace != agent.Namespace || binding.Agent.Name != agent.Name ||
+		binding.Agent.UID != agent.UID || binding.Agent.Generation != agent.Generation {
+		return false
+	}
+	digest, err := canonicalAgentExecutionBindingDigest(*binding)
+	return err == nil && digest == binding.BindingDigest
 }
 
 func (r *RepositoryMonitorReconciler) repositoryMonitorAskReplyAllowed(ctx context.Context, reply repositoryMonitorAskReply) (bool, error) {
 	monitor, command := reply.monitor, reply.command
-	if !repositoryMonitorAskReplyGated(monitor) {
+	_, pinned := reply.task.Annotations[repositoryMonitorAnnotationAskReplyPolicy]
+	if !pinned && !repositoryMonitorAskReplyGated(monitor) {
 		return true, nil
 	}
 	eventID := store.RepositoryMonitorEventID(monitor.Namespace, monitor.Name, command.Kind, command.Number, "", repositoryMonitorEventAskReplyWithheld, command.ID)
@@ -118,14 +163,19 @@ func (r *RepositoryMonitorReconciler) repositoryMonitorAskReplyAllowed(ctx conte
 
 func (r *RepositoryMonitorReconciler) evaluateRepositoryMonitorAskReply(ctx context.Context, reply repositoryMonitorAskReply) replypolicy.Decision {
 	input := replypolicy.Input{Raw: reply.raw, Posted: reply.posted, AuthorAssociation: reply.command.AuthorAssociation}
+	if !repositoryMonitorAskReplyGated(reply.monitor) || reply.task.Annotations[repositoryMonitorAnnotationAskReplyPolicy] != repositoryMonitorAskPolicyPin(reply.monitor) {
+		return replypolicy.Evaluate(nil, input)
+	}
 	policy, err := r.loadRepositoryMonitorAskReplyPolicy(ctx, reply.monitor)
 	if err != nil {
 		return replypolicy.Evaluate(nil, input)
 	}
 	if repositoryMonitorAskReplyInScope(reply) {
-		configured, reason, agentErr := r.repositoryMonitorGatedAskAgent(ctx, reply.monitor, reply.task.Spec.AgentRef)
-		input.InScope = agentErr == nil && reason == ""
-		input.AgentConfigured = configured
+		agent, reason, agentErr := r.repositoryMonitorGatedAskAgent(ctx, reply.monitor, reply.task)
+		if agentErr == nil && reason == "" {
+			input.InScope = repositoryMonitorAskRanOnAgent(reply.task, agent)
+			input.AgentConfigured = repositoryMonitorAskAgentConfigured(agent)
+		}
 	}
 	input.RepositoryVisibility = r.repositoryMonitorAskRepositoryVisibility(ctx, reply.owner, reply.repository, reply.token)
 	return replypolicy.Evaluate(policy, input)
