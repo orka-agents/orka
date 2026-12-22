@@ -44,7 +44,9 @@ type RepositoryScanDependencyResolutionSpec struct {
 
 	// BundleClaimName is the tenant-scoped PVC name where immutable resolved
 	// dependency bundles are stored by commit and mirror digest and mounted
-	// read-only into offline verification Pods.
+	// read-only into offline verification Pods. The PVC must be dedicated to bundles and
+	// labelled orka.ai/dependency-bundles=true. Setting or changing dependencyResolution
+	// requires the use verb on this PVC.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`

@@ -145,6 +145,8 @@ const (
 	AnnotationCancelWait                = "orka.ai/cancel-wait"
 )
 
+const LabelDependencyBundles = "orka.ai/dependency-bundles"
+
 const LabelWorkspaceAttachment = "workspace.orka.ai/attachment-for"
 
 const ACPSuspendQuotaLeaseNamePrefix = "acp-suspend-quota-"
