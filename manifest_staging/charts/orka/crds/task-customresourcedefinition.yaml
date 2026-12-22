@@ -252,6 +252,27 @@ spec:
                 - Allow
                 - Forbid
                 type: string
+              delegationBudget:
+                properties:
+                  maxChildTasks:
+                    format: int32
+                    maximum: 128
+                    minimum: 0
+                    type: integer
+                  maxChildTurns:
+                    format: int32
+                    maximum: 128000
+                    minimum: 0
+                    type: integer
+                required:
+                - maxChildTasks
+                - maxChildTurns
+                type: object
+                x-kubernetes-validations:
+                - message: delegationBudget must set both limits to zero, or both
+                    positive with maxChildTurns at least maxChildTasks
+                  rule: (self.maxChildTasks == 0 && self.maxChildTurns == 0) || (self.maxChildTasks
+                    > 0 && self.maxChildTurns >= self.maxChildTasks)
               env:
                 description: Env is a list of environment variables to set in the
                   container
@@ -2303,6 +2324,9 @@ spec:
               rule: (has(self.ai) && has(self.ai.memoryConsolidation)) == (has(oldSelf.ai)
                 && has(oldSelf.ai.memoryConsolidation)) && (!has(self.ai) || !has(self.ai.memoryConsolidation)
                 || self.ai.memoryConsolidation == oldSelf.ai.memoryConsolidation)
+            - message: delegationBudget requires an unscheduled agent Task
+              rule: '!has(self.delegationBudget) || (self.type == ''agent'' && (!has(self.schedule)
+                || size(self.schedule) == 0))'
           status:
             description: |-
               TaskStatus defines the observed state of Task
@@ -2835,6 +2859,25 @@ spec:
                   - uid
                   type: object
                 type: array
+              delegationUsage:
+                properties:
+                  childTasks:
+                    format: int32
+                    maximum: 128
+                    minimum: 1
+                    type: integer
+                  childTurns:
+                    format: int32
+                    maximum: 128000
+                    minimum: 1
+                    type: integer
+                required:
+                - childTasks
+                - childTurns
+                type: object
+                x-kubernetes-validations:
+                - message: delegationUsage.childTurns must be at least childTasks
+                  rule: self.childTurns >= self.childTasks
               delivery:
                 description: Delivery reports trusted workspace validation and publication
                   reconciliation.
@@ -3944,10 +3987,27 @@ spec:
             == has(oldSelf.spec.workspace) && (!has(self.spec.workspace) || self.spec.workspace
             == oldSelf.spec.workspace) && has(self.spec.priorTaskRef) == has(oldSelf.spec.priorTaskRef)
             && (!has(self.spec.priorTaskRef) || self.spec.priorTaskRef == oldSelf.spec.priorTaskRef)
-            && has(self.spec.requestedBy) == has(oldSelf.spec.requestedBy) && (!has(self.spec.requestedBy)
-            || self.spec.requestedBy == oldSelf.spec.requestedBy) && has(self.spec.transaction)
-            == has(oldSelf.spec.transaction) && (!has(self.spec.transaction) || self.spec.transaction
-            == oldSelf.spec.transaction))))'
+            && has(self.spec.delegationBudget) == has(oldSelf.spec.delegationBudget)
+            && (!has(self.spec.delegationBudget) || self.spec.delegationBudget ==
+            oldSelf.spec.delegationBudget) && has(self.spec.requestedBy) == has(oldSelf.spec.requestedBy)
+            && (!has(self.spec.requestedBy) || self.spec.requestedBy == oldSelf.spec.requestedBy)
+            && has(self.spec.transaction) == has(oldSelf.spec.transaction) && (!has(self.spec.transaction)
+            || self.spec.transaction == oldSelf.spec.transaction))))'
+        - message: delegationBudget is immutable
+          rule: (has(self.spec) && has(self.spec.delegationBudget)) == (has(oldSelf.spec)
+            && has(oldSelf.spec.delegationBudget)) && (!has(self.spec) || !has(self.spec.delegationBudget)
+            || self.spec.delegationBudget == oldSelf.spec.delegationBudget)
+        - message: delegationUsage requires spec.delegationBudget and must not exceed
+            it
+          rule: '!has(self.status) || !has(self.status.delegationUsage) || (has(self.spec)
+            && has(self.spec.delegationBudget) && self.status.delegationUsage.childTasks
+            <= self.spec.delegationBudget.maxChildTasks && self.status.delegationUsage.childTurns
+            <= self.spec.delegationBudget.maxChildTurns)'
+        - message: delegationUsage cannot be removed or decreased
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.delegationUsage) || (has(self.status)
+            && has(self.status.delegationUsage) && self.status.delegationUsage.childTasks
+            >= oldSelf.status.delegationUsage.childTasks && self.status.delegationUsage.childTurns
+            >= oldSelf.status.delegationUsage.childTurns)'
     selectableFields:
     - jsonPath: .spec.sessionRef.name
     served: true

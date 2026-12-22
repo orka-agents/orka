@@ -186,6 +186,9 @@ func (t *RunValidationTool) validateParent(ctx context.Context, toolCtx *ToolCon
 	if parent == nil || string(parent.UID) != toolCtx.TaskUID || parent.Namespace != toolCtx.Namespace {
 		return nil, "", "", fmt.Errorf("authenticated review task identity does not match the current Task")
 	}
+	if err := refuseBudgetedTask(RunValidationToolName, parent); err != nil {
+		return nil, "", "", err
+	}
 	if parent.Spec.Type != corev1alpha1.TaskTypeAgent || parent.Annotations[labels.AnnotationAgentReadOnly] != trueStr || parent.Labels[labels.LabelCreatedBy] != repositoryValidationCreatedBy {
 		return nil, "", "", fmt.Errorf("task is not a read-only repository monitor review")
 	}
